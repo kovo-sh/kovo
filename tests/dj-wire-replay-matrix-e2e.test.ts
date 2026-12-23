@@ -299,6 +299,9 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin, backgroundJob?: Ba
           },
           locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
           captureScope: signal => lab.captureScope(signal),
+          discover: signal => lab.discover(signal),
+          capturePlant: (at, targets, ownership, signal) =>
+            lab.capturePlant(at, targets, ownership, signal),
           captureCreatePre: (canary, ownership, signal) =>
             lab.captureCreatePre(canary, ownership, signal),
           captureCreatePost: (canary, ownership, signal) =>

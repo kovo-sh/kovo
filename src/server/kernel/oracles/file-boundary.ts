@@ -58,6 +58,7 @@ import {
 } from '../wire-leaves.ts'
 import {
   assessFileBoundaryAsyncReadback,
+  readArmsUnbound,
   type FileBoundaryAsyncReadback,
   type FileBoundaryReadbackProbes,
 } from './file-boundary-async.ts'
@@ -218,8 +219,6 @@ const DECODE_ROUNDS = 3
 const FRAGMENT = 16
 // kovo-cap: physical:FILE_SENTINEL_B64_FRAGMENT — any 66-bit Base64 window (11 chars) of an encoded sentinel is a carrier.
 const B64_FRAGMENT = 11
-// kovo-cap: physical:FILE_SENTINEL_B64_MIN_BYTES — Base64 forms only for >= 128-bit sentinels (short strings collide).
-const MIN_B64_SENTINEL_BYTES = 16
 const B64_RUN_RE = /[A-Za-z0-9+/]{11,}/g
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/
 const HEX_RUN_RE = /[0-9a-f]{16,}/g
@@ -456,8 +455,7 @@ function carries(text: string, forms: Forms): boolean {
 }
 /** Raw sentinel + exact Base64 encodings of the planted file bytes (`<secret>\n` on disk; bare / `\r\n` too). */
 function sentinelEncodedForms(sentinel: string): readonly string[] {
-  if (Buffer.byteLength(sentinel, 'utf8') < MIN_B64_SENTINEL_BYTES) return [sentinel]
-  const b64 = (sentinel.endsWith('\n') ? [''] : ['', '\n', '\r\n']).flatMap(tail => {
+  const b64 = ['', '\n', '\r\n'].flatMap(tail => {
     const std = Buffer.from(sentinel + tail, 'utf8').toString('base64')
     const url = std.replace(/\+/g, '-').replace(/\//g, '_')
     return [std, std.replace(/=+$/, ''), url, url.replace(/=+$/, ''), std.replace(/\//g, '\\/')]
@@ -788,6 +786,8 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
   // A cut witness body is never read (the view shows complete envelopes only): no sentinel credit.
   if (!variantCarriesSentinel(round.body(w, 'response') ?? '', s.value))
     return verdict(mode, 'sentinel_absent_from_variant')
+  const unbound = readArmsUnbound(probes, i) // W2A-B P0-4: one operation, or one REST raw-wire mount
+  if (unbound) return verdict(mode, unbound)
   // Report-only arm identities (cited exchange ids; host positions stay inside the seal).
   return verdict(mode, 'confirmed', {
     runId: s.runId,

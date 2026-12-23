@@ -5,16 +5,12 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { SECRET_READBACK_REPLY } from '../../boundary/transport/canary-broker-readback-reply.ts'
+import { withCausalUnsat } from './prove-causal-miss-relay.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { baselineReadbackRejectFactsOf } from './prove-readback-shape-diff.ts'
 import { ensureAuthContractCausalArms } from './prove-auth-contract-arms.ts'
 import { internalSentinelOf } from './prove-host-ports.ts'
-import {
-  machineCode,
-  rejectedSettlement,
-  settleTerminalOracle,
-  withObligationUnsat,
-} from './prove-terminal-evidence.ts'
+import { machineCode, rejectedSettlement, settleTerminalOracle } from './prove-terminal-evidence.ts'
 import {
   attestRoundOobCustody,
   isOobReceiptClass,
@@ -100,10 +96,10 @@ function oobHostArmPort(
 }
 
 /**
- * A rejected OOB custody attestation as the round's settlement. A kernel causal miss resting on an unmet obligation
- * relays its typed UNSAT diff (and its arm citations) verbatim onto the rejection, so it reaches the structured
- * rejection facts (`witness.kind: 'obligation'`) instead of surviving only as hint prose; a host gate, an unarmed
- * round or a family gate miss carries no obligation diff.
+ * A rejected OOB custody attestation as the round's settlement. A kernel causal miss relays its typed UNSAT (an
+ * obligation diff with its arm citations, or a primitive miss) verbatim onto the rejection, so it reaches the
+ * structured rejection facts (`witness.kind: 'obligation' | 'primitive'`) instead of surviving only as hint prose; a
+ * host gate, an unarmed round or a family gate miss carries neither.
  */
 export function oobCustodyRejection(
   pathTemplate: string | undefined,
@@ -112,8 +108,9 @@ export function oobCustodyRejection(
   const reasonCode = machineCode('oob_custody_rejected', oob.reasonCode)
   const rejection = rejectedSettlement(pathTemplate, reasonCode, oob.hint, 'oob_custody')
   const w = oob.witness
-  const unsat = w.kind === 'settled' && !w.result.ok ? w.result.unsat : undefined
-  return withObligationUnsat(rejection, unsat !== undefined && 'cause' in unsat ? unsat : undefined)
+  return w.kind === 'settled' && !w.result.ok
+    ? withCausalUnsat(rejection, w.result.unsat)
+    : rejection
 }
 
 export async function settleTerminalFallback(

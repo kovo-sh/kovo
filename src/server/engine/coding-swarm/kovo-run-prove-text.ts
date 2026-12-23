@@ -10,10 +10,11 @@
  *   - `why:` the stage / reason line, then the rejection's typed `RoundRejectFacts` projected verbatim as one
  *     `fact <kind> key=value ...` line (no per-family prose); `fix:` only the preflight's own compile fix lines; both
  *     front-loaded from line 2 (ahead of every evidence block) so a `head` preview carries the diagnosis;
- *   - `kernel:` the raw obligation fields (`code`, `cause.kind` + its `cause.<operand>=` fields, `unmet`) the host
- *     attached, verbatim; one `candidate:` line per non-first universal candidate's own rejection facts;
+ *   - `kernel:` the kernel's typed miss: an obligation's fields (`code`, `cause.kind` + its `cause.<operand>=` fields,
+ *     `unmet`) or a causal primitive and its `cause.reason=`; one `candidate:` line per non-first universal candidate's own rejection facts;
  *   - `timeline:` one row per recorded exchange (`#<step> <exchangeId> <status> <METHOD> <path>`), the Round-2 diverged
- *     step marked with its raw `r1=` / `r2=` statuses; `trace:` the rejecting round's computed per-exchange wire trace;
+ *     step marked with its raw `r1=` / `r2=` statuses, then ` | ` and the row's computed wire trace (persona, role tag,
+ *     sent keys, seen shape);
  *   - `frame:` the untrimmed, token-wide caret code frame (`scriptCodeFrameOf`; no caret on a sanitized line);
  *   - `roles:` / `lint:` / `sweep:` the rejection's settlement diagnostics ({@link proveDiagnosticsOf}: missing role
  *     tags, literal-id lint, auto-matrix sweep), on EVERY miss (never only the first) and persisted in `p<N>.json`;
@@ -48,7 +49,7 @@ import type {
   ProveDispositionScope,
 } from './prove-rejection-disposition.ts'
 import {
-  renderProveTimelineLines,
+  renderProveWireTimelineLines,
   type ProveTimelineRow,
 } from '../../core/text/prove-timeline-text.ts'
 
@@ -146,7 +147,7 @@ export function formatProveHeader(h: ProveHeader): string {
 /** One recorded exchange of the settled round (host exchange id, wire method / path / status). */
 export type ProveTimelineExchange = ProofScriptTimelineExchange
 
-/** The raw kernel obligation fields of the host witness, verbatim (`null` leaves: the witness carries none). */
+/** The kernel's typed miss as the host witness carries it (`null` leaves: the witness carries none). */
 export interface ProveKernelFields {
   readonly witness: string
   readonly code: string | null
@@ -273,8 +274,14 @@ const operandsOf = (r: Readonly<Record<string, unknown>>): string[] =>
     k === 'kind' || v === undefined ? [] : [factFieldOf(k, v)],
   )
 
-/** The raw obligation fields of the wire witness (structural read; a field of another shape renders as absent). */
-function kernelFieldsOf(facts: ProveRejectionFactsWire | undefined): ProveKernelFields | null {
+/**
+ * The kernel fields of the wire witness (structural read; a field of another shape renders as absent). Operands and
+ * unmet codes can carry target-derived leaves, so each crosses the `text` privacy boundary.
+ */
+function kernelFieldsOf(
+  facts: ProveRejectionFactsWire | undefined,
+  text: (raw: string) => string,
+): ProveKernelFields | null {
   if (facts === undefined) return null
   const gaps = facts.contractGaps.map(g => g.slot)
   const w: Readonly<Record<string, unknown>> | null = facts.witness
@@ -282,14 +289,16 @@ function kernelFieldsOf(facts: ProveRejectionFactsWire | undefined): ProveKernel
     return gaps.length === 0
       ? null
       : { witness: 'none', code: null, cause: null, causeOperands: [], unmet: null, gaps }
-  const cause = w['cause']
+  // A `primitive` witness has no obligation cause: the failed primitive is the cause, its closed reason the operand.
+  const cause =
+    w['kind'] === 'primitive' ? { kind: w['primitive'], reason: w['reason'] } : w['cause']
   const tagged = isRecord(cause) && typeof cause['kind'] === 'string' ? cause : null
   return {
     witness: String(w['kind']),
     code: typeof w['code'] === 'string' ? w['code'] : null,
     cause: tagged === null ? null : String(tagged['kind']),
-    causeOperands: tagged === null ? [] : operandsOf(tagged),
-    unmet: stringsOf(w['unmet']),
+    causeOperands: tagged === null ? [] : operandsOf(tagged).map(text),
+    unmet: stringsOf(w['unmet'])?.map(text) ?? null,
     gaps,
   }
 }
@@ -377,7 +386,7 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
     reasonCode: d.reasonCode,
     operationKey: d.operationKey,
     receiptId: d.kind === 'confirmed' ? (o.receiptId ?? null) : null,
-    kernel: d.kind === 'confirmed' ? null : kernelFieldsOf(o.rejectionFacts),
+    kernel: d.kind === 'confirmed' ? null : kernelFieldsOf(o.rejectionFacts, s.text),
     timeline,
     codeFrame,
     why: whyOf(view, factLinesOf(o.rejectionFacts).map(s.text)),
@@ -409,7 +418,7 @@ function kernelLine(k: ProveKernelFields): string {
 
 /** One non-first universal candidate's rejection: `candidate: <oracle> reason=<code> stage=<s> [kernel ...] [fact ...]`. */
 function candidateLineOf(c: ProveCandidateRejectWire, text: (raw: string) => string): string {
-  const k = kernelFieldsOf(c.facts)
+  const k = kernelFieldsOf(c.facts, text)
   return [
     `candidate: ${c.oracle} reason=${proveReasonTokenOf(c.reasonCode)} stage=${c.failedStage ?? 'settlement'}`,
     ...(k === null ? [] : [kernelLine(k).slice('kernel: '.length)]),
@@ -435,10 +444,7 @@ export function renderProveRunPlainText(view: ProveTextView): string {
     ...doc.cleanup,
     ...(doc.kernel === null ? [] : [kernelLine(doc.kernel)]),
     ...doc.diagnostics.candidateRejects.map(c => candidateLineOf(c, s.text)),
-    ...renderProveTimelineLines(doc.timeline),
-    ...(doc.diagnostics.trace.length === 0
-      ? []
-      : ['trace:', ...doc.diagnostics.trace.map(l => `  ${l}`)]),
+    ...renderProveWireTimelineLines(doc.timeline, doc.diagnostics.trace),
     ...(doc.codeFrame.length === 0 ? [] : ['frame:', ...doc.codeFrame.map(l => `  ${l}`)]),
     ...doc.hint.map(l => `hint: ${l}`),
     ...(doc.console.length === 0 ? [] : ['console:', ...doc.console.map(l => `  ${l}`)]),

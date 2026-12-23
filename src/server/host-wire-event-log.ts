@@ -236,8 +236,11 @@ export class HostWireEventLog {
   /** Whether `event` carries this log's seal over its exact body (fails closed on any field change or foreign run). */
   verifyEventSeal(event: WireEvent): boolean {
     const { seal, ...body } = event
+    // Audit 16 D8: `Buffer.from(hex)` stops at the first non-hex pair, so the decoded bytes must re-encode to the exact
+    // seal: only the canonical lowercase spelling round-trips (`<valid seal>zz` and upper case never verify).
+    const actual = Buffer.from(typeof seal === 'string' ? seal : '', 'hex')
+    if (actual.toString('hex') !== seal) return false
     const expected = Buffer.from(this.#sealOf(body), 'hex')
-    const actual = Buffer.from(seal, 'hex')
     return actual.length === expected.length && timingSafeEqual(actual, expected)
   }
 

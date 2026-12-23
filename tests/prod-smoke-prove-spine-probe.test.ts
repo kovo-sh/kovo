@@ -4,7 +4,8 @@
  * exact `PROVE_SPINE_PROBE` the smoke hands `node -e` inside the container and runs it as a real child process (same
  * hardening flags, app root = this repo) against two loopback twins: the clean twin must be kernel-refuted with
  * recorded 200 exchanges (`KOVO_PROVE_SPINE_OK`), and a twin that evaluates the minted expression must make the
- * probe fail closed, so the smoke leg can never pass vacuously.
+ * probe fail closed, so the smoke leg can never pass vacuously. The clean run must also report a non-zero activation
+ * counter for every prove capability its script exercises.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -12,6 +13,10 @@ import type { RequestListener } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import {
+  PROVE_SPINE_CAPABILITY_COUNTERS,
+  proveSpineActivations,
+} from '../scripts/lib/prove-spine-activation.mts'
 import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -65,8 +70,28 @@ describe('docker-prod-smoke kovo-run --prove spine probe', { concurrency: true }
     assert.equal(code, 0, out)
     assert.match(
       out,
-      /^KOVO_PROVE_SPINE_OK oracle=compute_expr confirmed=false reason=causal_effect_unwitnessed exchanges=\d+ statuses=200$/m,
+      /^KOVO_PROVE_SPINE_OK oracle=compute_expr confirmed=false reason=causal_effect_unwitnessed exchanges=\d+ statuses=200 activations=\S+$/m,
     )
+    const activations = /activations=(\S+)$/m.exec(out)?.[1]?.split(',') ?? []
+    assert.deepEqual(
+      activations.map(row => row.split(':')[0]),
+      Object.keys(PROVE_SPINE_CAPABILITY_COUNTERS),
+    )
+    for (const row of activations) assert.match(row, /^[a-z_]+:[1-9]\d*$/)
+  })
+
+  test('a zero or absent activation counter fails, naming the silent capability', () => {
+    const live = Object.fromEntries(
+      Object.values(PROVE_SPINE_CAPABILITY_COUNTERS).map(counter => [counter, 1]),
+    )
+    assert.match(proveSpineActivations(live), /^http:1,/)
+    for (const [capability, counter] of Object.entries(PROVE_SPINE_CAPABILITY_COUNTERS)) {
+      const { [counter]: _dropped, ...absent } = live
+      for (const counters of [{ ...live, [counter]: 0 }, absent])
+        assert.throws(() => proveSpineActivations(counters), {
+          message: `FAIL prove capabilities never activated: ${capability} (${counter})`,
+        })
+    }
   })
 
   test('vulnerable twin: an evaluated minted expression makes the probe fail closed', async t => {

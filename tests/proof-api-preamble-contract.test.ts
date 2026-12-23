@@ -59,7 +59,13 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
   test('core carries the no-import/require, minted-value and source-to-live guidance (no Next.js nouns)', () => {
     assert.match(CORE, /BODY of an async function with kovo as a global/)
     assert.match(CORE, /NEVER top-level import \/ export or require\(\)/)
-    assert.match(CORE, /Live HTTP goes through user\.fetch \/ kovo\.http/)
+    assert.match(CORE, /Live HTTP goes through user\.fetch\. /)
+    assert.doesNotMatch(CORE, /kovo\.http/)
+    // Canonical cross-tenant write (mutationCanary + observe readback) and vertical RBAC (lower-role control).
+    assert.match(CORE, /observe: \(\) => owner\.fetch\('\/api\/items\/' \+ id\), probe: \(\) =>/)
+    assert.match(CORE, /kovo\.mint\('mutationCanary'\)/)
+    assert.match(CORE, /kovo\.prove\(\{ control: \(\) => viewer\.fetch\(/)
+    assert.match(CORE, /\[prove-only\] personas send only inside kovo\.prove/)
     // ONE proof path: the universal kovo.prove marker; no competing kovo.diff / kovo.bind lead instruction.
     assert.match(CORE, /^Proofs: mark the ONE probe once with ONE call/m)
     assert.match(

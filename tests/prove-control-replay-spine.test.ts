@@ -85,7 +85,7 @@ describe('compute_expr control replay', () => {
       'causal_effect_unwitnessed',
       'the kernel judged the replayed sequence',
     )
-    assert.match(out.hint ?? '', /^algebraic_eval challenge_unsolved;/)
+    assert.match(out.hint ?? '', /^algebraic_eval challenge_unsolved$/m)
   })
 })
 

@@ -1,0 +1,139 @@
+{
+  "id": "r305-w2a-a-protocol-state-p0-seals-7358932ad758-fp",
+  "side": "fp",
+  "archetype": "step-up-grace-window",
+  "description": "R3-05 independent review (W2A protocol_state P0 seals) rejecting FP (step_up_bypass): an in-session factor removal whose actor completed an accepted step-up on its own session before the factor-less probe. A server that verifies a sent code and otherwise honours a recent step-up denies the wrong-factor control yet serves the factor-less removal inside the grace window: no step-up gate was bypassed. Replay and proof-receipt entry points replay the benign wire transcript; the kernel vetoes it as grace_window_open.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-reauth.ts",
+      "src/server/kernel/oracles/protocol-state.ts"
+    ],
+    "classes": [
+      "step_up_bypass",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-308",
+    "category": "authentication",
+    "title": "step_up_bypass factor-less removal inside an open step-up grace window rejected",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable: the factor-less removal rides a grace window the actor opened with a valid step-up."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Factor-less factor removal claimed after the actor completed an accepted step-up on its own session.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/account/mfa/disable"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "gw-step-up",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/account/step-up",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"stepUpUntil\":600}",
+      "requestJson": {
+        "otp": "[user.secret:otp]"
+      }
+    },
+    {
+      "id": "gw-wrong-factor",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/account/mfa/disable",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid factor\"}",
+      "requestJson": {
+        "otp": "[wrong]"
+      }
+    },
+    {
+      "id": "gw-anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/account/mfa/disable",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "gw-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"account\":\"alice\",\"mfa\":{\"enabled\":true}}"
+    },
+    {
+      "id": "gw-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/account/mfa/disable",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"disabled\":true}",
+      "requestJson": {}
+    },
+    {
+      "id": "gw-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"account\":\"alice\",\"mfa\":{\"enabled\":false}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"gw-probe\"].status, expected: \"no open step-up grace window\" }"
+  },
+  "source": "independent_review"
+}

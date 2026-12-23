@@ -212,7 +212,12 @@ const injectMidWindowGrant = (s: FuzzSubject): MutationResult => grantInWindow(s
  */
 function markBodyCut(s: FuzzSubject): MutationResult {
   const roles = rolesOf(s)
-  const cited = new Set(compact([roles.probe, roles.anchor, roles.before, roles.after]))
+  return cutResponseBodies(s, compact([roles.probe, roles.anchor, roles.before, roles.after]))
+}
+
+/** Cut every listed exchange's response on the wire (rule 4 above); also the Tier-B wire-loss facet (`A1`). */
+export function cutResponseBodies(s: FuzzSubject, ids: readonly string[]): MutationResult {
+  const cited = new Set(ids)
   const index = exchangeIndex(subjectRoot(s))
   const cuttable = (ex: Rec | undefined): boolean =>
     typeof ex?.responseBody === 'string' && ex.responseBody.length > 1

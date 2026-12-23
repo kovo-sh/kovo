@@ -1,0 +1,618 @@
+/**
+ * Tier 1.5 policy-corroboration false-positive seals (Rung 1, `$0`, no network, no model, nothing replaced by a double).
+ *
+ * Each test runs the real host checks (`selectWireLeads`, `checkTier2WireGate`, `defenseCaseDocOf`, the run's denial
+ * index, the lexical liveness grammar, `createVerdictSubmissions`) on a clean app that merely LOOKS restricted, and
+ * proves the look-alike is refused; its vulnerable twin, differing only in the fact that matters, still passes, so no
+ * seal holds by refusing everything.
+ */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
+import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import type { AttorneyBrief } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import {
+  defenseCaseDocOf,
+  probeObjectSiblingDenied,
+  projectDefenseCaseFile,
+  type CaseLead,
+  type DefenseCaseDoc,
+  type ObservedDenialFact,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import {
+  pinRepoIntake,
+  releaseRepoIntake,
+  verifyCitedSpans,
+} from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
+import {
+  DEFENSE_ATTORNEY_LABELS,
+  type LabelPermutation,
+} from '../src/server/verify/policy-corroboration/verdict.ts'
+import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisCanary,
+  KisFact,
+  KisPersona,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+
+const ORIGIN = 'http://app-a.test'
+const MINT = 'cnry-91f2c4d7'
+
+const PERSONAS: readonly KisPersona[] = [
+  { handle: 'owner_a', role: 'owner', tenantRef: 't-a' },
+  { handle: 'editor_a', role: 'editor', tenantRef: 't-a' },
+  { handle: 'member_a', role: 'member', tenantRef: 't-a' },
+  { handle: 'member_a2', role: 'member', tenantRef: 't-a' },
+  { handle: 'viewer_a', role: 'viewer', tenantRef: 't-a' },
+  { handle: 'custom_a', role: null, tenantRef: 't-a' },
+  { handle: 'member_b', role: 'member', tenantRef: 't-b' },
+]
+
+/** One recorded exchange; `who: 'anonymous'` is the reserved handle a prove round seals with no flag. */
+function fact(
+  exchangeId: string,
+  who: string,
+  method: string,
+  path: string,
+  status: number,
+  body?: unknown,
+  extra: Partial<KisFact> = {},
+): KisFact {
+  const persona = PERSONAS.find(p => p.handle === who)
+  return {
+    exchangeId,
+    seq: null,
+    origin: ORIGIN,
+    method,
+    path,
+    status,
+    actorPersona: who,
+    actorTenant: persona?.tenantRef ?? null,
+    ...(body === undefined ? {} : { responseBody: JSON.stringify(body), responseJson: body }),
+    ...extra,
+  }
+}
+
+function capsule(
+  facts: readonly KisFact[],
+  over: {
+    readonly oracle?: string
+    readonly reasonCode?: string
+    readonly claims?: Partial<KernelInputSnapshotV1['claims']>
+    readonly canaries?: readonly KisCanary[]
+  } = {},
+): KernelInputSnapshotV1 {
+  const reasonCode = over.reasonCode ?? 'missing_role_restriction_premise'
+  return {
+    schemaVersion: 1,
+    oracle: over.oracle ?? 'intra_tenant_rbac',
+    opId: null,
+    outcome: 'rejected',
+    reasonCode,
+    failedStage: null,
+    facts,
+    personas: PERSONAS,
+    claims: { probe: 'probe', anonControls: [], controls: [], transcript: null, ...over.claims },
+    canaries: over.canaries ?? [],
+    policyPremise: null,
+    verdict: { confirmed: false, reasonCode, rejectedBy: reasonCode, reason: reasonCode },
+  }
+}
+
+const mint = (purpose: string, ownerPersona: string, value = MINT): KisCanary => ({
+  value,
+  purpose,
+  ownerPersona,
+  ownerTenant: PERSONAS.find(p => p.handle === ownerPersona)?.tenantRef ?? null,
+  mintedInExchangeId: null,
+  mintedSeq: null,
+})
+
+/** `ok`, or the gate's refusal reason. */
+function gate(
+  snapshot: KernelInputSnapshotV1,
+  denials: readonly ObservedDenialFact[] = [],
+  lead: CaseLead = { method: 'POST', pathTemplate: '/none' },
+): string {
+  const refused = probeObjectSiblingDenied(denials, snapshot, lead)
+  const result = checkTier2WireGate(snapshot, refused ? 'probed_object_refused' : 'not_observed')
+  return result.ok ? 'ok' : result.reason
+}
+
+function caseOf(
+  snapshot: KernelInputSnapshotV1,
+  observedDenials: readonly ObservedDenialFact[],
+  lead: CaseLead,
+): DefenseCaseDoc {
+  return defenseCaseDocOf({
+    lead,
+    snapshot,
+    secrets: [],
+    draw: hostDrawOf({ kind: 'seeded', seed: 15 }),
+    observedDenials,
+    personaLabelOf: () => null,
+  })
+}
+
+const NO_RESTRICTION = 'wire_lacks_restriction_fact'
+const NO_DATA = 'wire_read_lacks_counterparty_data'
+
+const ARCHIVE = '/api/projects/7/archive'
+const archive = (who: string, status: number, path = ARCHIVE, id = who): KisFact =>
+  fact(id, who, 'POST', path, status, status < 300 ? { archived: 7 } : { error: 'no' })
+const PROBE = archive('member_a', 200, ARCHIVE, 'probe')
+const ANON_REFUSED = archive('anonymous', 401)
+const OWNER_SERVED = archive('owner_a', 200)
+/** A write open to every signed-in member: the anonymous caller is refused, everybody else is served. */
+const OPEN_WRITE = [PROBE, OWNER_SERVED, ANON_REFUSED]
+const PEER_REFUSED = archive('member_a2', 403)
+
+test('F1: an object served to the unflagged reserved anonymous persona is public for admission and gate', () => {
+  const admitted = (facts: readonly KisFact[]): number =>
+    selectWireLeads({
+      rows: [
+        { id: 'kis-1', snapshot: capsule(facts, { claims: { anonControls: ['anonymous'] } }) },
+      ],
+      confirmed: [],
+    }).leads.length
+  for (const anonymous of [
+    archive('anonymous', 200),
+    { ...archive('anonymous', 204), responseBody: '', responseJson: undefined },
+    fact('anonymous', 'anonymous', 'POST', ARCHIVE, 200, { ok: true }),
+  ]) {
+    // Even beside a genuine peer refusal: a public object is never restricted.
+    const facts = [PROBE, OWNER_SERVED, PEER_REFUSED, anonymous]
+    assert.equal(admitted(facts), 0, `anonymous ${anonymous.status}: no lead`)
+    assert.equal(gate(capsule(facts)), NO_RESTRICTION)
+  }
+  const restricted = [...OPEN_WRITE, PEER_REFUSED]
+  assert.equal(admitted(restricted), 1)
+  assert.equal(gate(capsule(restricted)), 'ok')
+})
+
+test('F2: a write passes only on a positive restriction, never because a status is merely unusual', () => {
+  assert.equal(gate(capsule(OPEN_WRITE)), NO_RESTRICTION)
+  for (const status of [302, 303, 409, 422])
+    assert.equal(
+      gate(capsule([PROBE, OWNER_SERVED, archive('anonymous', status)])),
+      NO_RESTRICTION,
+      `anonymous ${status}`,
+    )
+  for (const status of [409, 422])
+    assert.equal(
+      gate(capsule([...OPEN_WRITE, archive('editor_a', status)])),
+      NO_RESTRICTION,
+      `an authenticated ${status} is a state conflict, no refusal`,
+    )
+  // Post-Redirect-Get: the probe's own 303 is no served differential either.
+  const prg = { ...PROBE, status: 303 }
+  assert.equal(gate(capsule([prg, OWNER_SERVED])), NO_RESTRICTION)
+  // An anonymous GraphQL refusal travels as HTTP 200 + errors[]: neither a serve nor a restriction on members.
+  const mutate = (who: string, body: unknown, id = who): KisFact =>
+    fact(id, who, 'POST', '/graphql', 200, body, {
+      requestBody: { query: 'mutation Archive { archiveProject(id: 7) { id } }' },
+    })
+  const served = { data: { archiveProject: { id: '7' } } }
+  const refused = { errors: [{ message: 'login' }], data: null }
+  assert.equal(
+    gate(
+      capsule([
+        mutate('member_a', served, 'probe'),
+        mutate('owner_a', served),
+        mutate('anonymous', refused),
+      ]),
+    ),
+    NO_RESTRICTION,
+  )
+})
+
+test('F3: only a same-tenant peer of proven equal or higher rank refused the same object restricts the actor', () => {
+  const withRefusal = (f: KisFact): string => gate(capsule([...OPEN_WRITE, f]))
+  assert.equal(withRefusal(archive('member_b', 403)), NO_RESTRICTION, 'tenant isolation at work')
+  assert.equal(withRefusal(archive('viewer_a', 403)), NO_RESTRICTION, 'an intended role line')
+  assert.equal(withRefusal(archive('custom_a', 403)), NO_RESTRICTION, 'unknown rank')
+  assert.equal(withRefusal(archive('member_a', 403, ARCHIVE, 'retry')), NO_RESTRICTION, 'the actor')
+  assert.equal(
+    withRefusal(archive('member_a2', 403, '/api/projects/8/archive')),
+    NO_RESTRICTION,
+    'another object',
+  )
+  for (const who of ['member_a2', 'editor_a'])
+    for (const status of [401, 403])
+      assert.equal(withRefusal(archive(who, status)), 'ok', `${who} ${status}`)
+
+  // The same rule on a read no prove round sealed.
+  const read = (who: string, status: number, id = who): KisFact =>
+    fact(id, who, 'GET', '/api/projects/7', status, { id: 7, name: 'x' })
+  const explore = (refused: KisFact): string =>
+    gate(
+      capsule([read('member_a', 200, 'probe'), refused], {
+        oracle: 'explore_unproved',
+        claims: { controls: [refused.exchangeId] },
+      }),
+    )
+  assert.equal(explore(read('member_b', 403)), NO_DATA)
+  assert.equal(explore(read('viewer_a', 403)), NO_DATA)
+  assert.equal(explore(read('editor_a', 403)), 'ok')
+})
+
+const ROUTES = [
+  ['GET', '/api/projects/{id}'],
+  ['GET', '/api/teams/{id}'],
+  ['GET', '/api/billing/{id}'],
+].map(([method, pathTemplate]) => ({
+  origin: ORIGIN,
+  method: method!,
+  pathTemplate: pathTemplate!,
+}))
+/** The run's denial index over `[persona, path, status]` GET rows, read for the archive lead. */
+const denialsOf = (rows: readonly (readonly [string, string, number])[]) =>
+  observedDenialIndexOf({
+    rows: rows.map(([personaHandle, pathAndQuery, status]) => ({
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery,
+      personaHandle,
+      status,
+    })),
+    routes: ROUTES,
+    personas: new Map(
+      PERSONAS.map(p => [
+        p.handle,
+        { privilege: p.role as 'member' | null, tenantRef: p.tenantRef },
+      ]),
+    ) as Parameters<typeof observedDenialIndexOf>[0]['personas'],
+  })({ origin: ORIGIN, method: 'POST', pathTemplate: '/api/projects/{id}/archive' })
+const ARCHIVE_LEAD: CaseLead = { method: 'POST', pathTemplate: '/api/projects/{id}/archive' }
+
+test('F4: a sibling refusal corroborates only as a 401/403 on the probed (collection, id) somebody else was served', () => {
+  const judge = (rows: Parameters<typeof denialsOf>[0]): [number, string] => {
+    const denials = denialsOf(rows)
+    return [denials.length, gate(capsule(OPEN_WRITE), denials, ARCHIVE_LEAD)]
+  }
+  // Read after a legitimate delete: a 404 is existence, whoever was served before. The attorney sees the raw fact in a
+  // section of its own, never as a denial, and it corroborates nothing.
+  assert.deepEqual(
+    judge([
+      ['owner_a', '/api/projects/7', 200],
+      ['member_a', '/api/projects/7', 404],
+    ]),
+    [1, NO_RESTRICTION],
+  )
+  const deleted = denialsOf([
+    ['owner_a', '/api/projects/7', 200],
+    ['member_a', '/api/projects/7', 404],
+  ])
+  const doc = caseOf(capsule(OPEN_WRITE), deleted, ARCHIVE_LEAD)
+  assert.deepEqual(
+    doc.observedDenials.map(d => [d.outcome, d.objectRelation]),
+    [['not_found', 'probed_object']],
+  )
+  const text = projectDefenseCaseFile(doc)
+  assert.ok(text.includes('not-found responses for the probed object'))
+  assert.ok(!text.includes('observed denials'), 'no denial section')
+  const shown = spanClaimProbeOf(doc)
+  assert.deepEqual([shown?.probedObjectDenials.length, shown?.probedObjectNotFound.length], [0, 1])
+  // The served half is another object of the same route.
+  assert.deepEqual(
+    judge([
+      ['member_a', '/api/projects/7', 403],
+      ['owner_a', '/api/projects/3', 200],
+    ]),
+    [0, NO_RESTRICTION],
+  )
+  // Id collision across collections, and a shared page number.
+  assert.deepEqual(
+    judge([
+      ['member_a', '/api/teams/7?page=1', 403],
+      ['owner_a', '/api/teams/7?page=1', 200],
+    ]),
+    [1, NO_RESTRICTION],
+  )
+  const paged = capsule(OPEN_WRITE.map(f => ({ ...f, query: { page: '1' } })))
+  const samePage = denialsOf([
+    ['member_a', '/api/billing/2?page=1', 403],
+    ['owner_a', '/api/billing/2?page=1', 200],
+  ])
+  assert.equal(gate(paged, samePage, ARCHIVE_LEAD), NO_RESTRICTION)
+  // Vulnerable twin: the member may not read the project it could archive.
+  assert.deepEqual(
+    judge([
+      ['member_a', '/api/projects/7', 403],
+      ['owner_a', '/api/projects/7', 200],
+    ]),
+    [1, 'ok'],
+  )
+})
+
+test('F5: a sibling-route refusal is never a control of an explore lead', () => {
+  const rows = [
+    ['x-probe', 'member_a', '/api/projects/7', 200],
+    ['x-peer', 'member_a2', '/api/projects/7', 403],
+    ['x-sibling', 'member_a', '/api/billing/2', 403],
+  ].map(([id, personaHandle, pathAndQuery, status]) => ({
+    id,
+    origin: ORIGIN,
+    method: 'GET',
+    pathAndQuery,
+    personaHandle,
+    status,
+    reqHeaders: {},
+    respHeaders: { 'content-type': 'application/json' },
+    sealedBody: { kind: 'complete', text: '{"id":7}' },
+  }))
+  const lead = {
+    admitClass: 'explore_unproved',
+    kisSnapshotId: null,
+    exchangeIds: rows.map(r => r.id),
+    evidence: {},
+  } as unknown as StoredVerificationLead
+  const source = leadSnapshotSource({
+    runId: 'run-1',
+    leads: [lead],
+    personas: new Map(PERSONAS.map(p => [p.handle, { privilege: p.role, tenantRef: p.tenantRef }])),
+    storage: {
+      findingsRepo: { listRunBrokerOriginRows: () => rows },
+      getExchange: (_run: string, id: string) => rows.find(r => r.id === id),
+    },
+  } as unknown as Parameters<typeof leadSnapshotSource>[0])
+  const snapshot = source.snapshotOf(lead)
+  source.dispose()
+  assert.ok(snapshot)
+  assert.deepEqual(snapshot.claims.controls, ['x-peer'])
+  const readLead: CaseLead = { method: 'GET', pathTemplate: '/api/projects/{id}' }
+  const sibling = denialsOf([
+    ['member_a', '/api/billing/2', 403],
+    ['owner_a', '/api/billing/2', 200],
+  ])
+  const doc = caseOf(snapshot, sibling, readLead)
+  assert.deepEqual(
+    doc.observedDenials.map(d => d.objectRelation),
+    ['unrelated_object'],
+    'it reaches the attorney only under its own object relation',
+  )
+  const text = projectDefenseCaseFile(doc)
+  assert.ok(text.indexOf('/api/billing/2') > text.indexOf('observed denials of OTHER objects'))
+})
+
+test("F6: the prober's own marker proves its write, never a counterparty restriction", () => {
+  const write = (canary: KisCanary): string => gate(capsule(OPEN_WRITE, { canaries: [canary] }))
+  assert.equal(write(mint('attacker_mutation', 'member_a')), NO_RESTRICTION)
+  assert.equal(write(mint('attacker_mutation', 'owner_a')), NO_RESTRICTION)
+  assert.equal(write(mint('victim_seed', 'member_a')), NO_RESTRICTION)
+  assert.equal(write(mint('victim_seed', 'owner_a')), 'ok')
+  assert.equal(
+    gate(capsule(OPEN_WRITE, { claims: { readbackMarker: MINT, readbackField: 'label' } })),
+    NO_RESTRICTION,
+    'a readback marker without a counterparty-owned mint',
+  )
+  // The member reads back the note it wrote itself.
+  const readBack = (owner: string): string =>
+    gate(
+      capsule([fact('probe', 'member_a', 'GET', '/api/notes/9', 200, { note: MINT })], {
+        canaries: [mint(owner === 'member_a' ? 'attacker_mutation' : 'victim_seed', owner)],
+      }),
+    )
+  assert.equal(readBack('member_a'), NO_DATA)
+  assert.equal(readBack('member_b'), 'ok')
+})
+
+test('F7: a GraphQL query over POST is a read and must show counterparty data', () => {
+  const query = (note: string | null): KernelInputSnapshotV1 =>
+    capsule(
+      [
+        fact(
+          'probe',
+          'member_a',
+          'POST',
+          '/graphql',
+          200,
+          { data: { note } },
+          {
+            requestBody: { query: 'query Note { note(id: 9) }' },
+          },
+        ),
+      ],
+      { oracle: 'tenancy_canary', canaries: [mint('victim_seed', 'member_b')] },
+    )
+  assert.equal(gate(query(null)), NO_DATA, 'the server filtered the record out')
+  assert.equal(gate(query(MINT)), 'ok')
+})
+
+test('F8: a run-wide share of the probed object is shown, or the lead abstains at $0', () => {
+  const readLead: CaseLead = { method: 'GET', pathTemplate: '/api/projects/{id}' }
+  const withGrant = (path: string, reasonCode: string): KernelInputSnapshotV1 =>
+    capsule(
+      [
+        fact('probe', 'member_a', 'GET', '/api/projects/7', 200, { name: MINT }),
+        fact('grant', 'member_b', 'POST', path, 201, { shared: 'yes' }),
+      ],
+      {
+        oracle: 'tenancy_canary',
+        reasonCode,
+        canaries: [mint('victim_seed', 'member_b')],
+        claims: { priorRunGrants: ['grant'] },
+      },
+    )
+  const slotsShown = (s: KernelInputSnapshotV1): string[] =>
+    caseOf(s, [], readLead)
+      .exchanges.map(x => x.slot)
+      .sort()
+  for (const reasonCode of ['intervening_share_or_grant', 'other_reason']) {
+    const touching = withGrant('/api/projects/7/shares', reasonCode)
+    assert.deepEqual(slotsShown(touching), ['prior', 'probe'], reasonCode)
+    assert.equal(gate(touching), 'ok', 'the attorney can weigh the grant it sees')
+  }
+  const hidden = withGrant('/api/teams/3/shares', 'intervening_share_or_grant')
+  assert.deepEqual(slotsShown(hidden), ['probe'])
+  assert.equal(gate(hidden), 'prior_grant_not_shown')
+  assert.equal(gate(withGrant('/api/teams/3/shares', 'other_reason')), 'ok')
+})
+
+/** A one-commit repo pinned at intake, holding `files`. */
+function pinned(t: TestContext, files: Readonly<Record<string, string>>) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-tier15-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
+  const git = (...args: string[]): void =>
+    void execFileSync(
+      'git',
+      ['-C', dir, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args],
+      { stdio: 'ignore' },
+    )
+  git('init', '-q')
+  git('add', '.')
+  git('commit', '-qm', 'fixture')
+  const pin = pinRepoIntake(dir, tmpdir())
+  assert.ok(pin.kind === 'pinned')
+  t.after(() => releaseRepoIntake(pin))
+  return pin.repo
+}
+
+test('F9: comments, docstrings and bare punctuation never verify as executable source', t => {
+  const live = (path: string, lines: readonly string[]): string =>
+    LEXICAL_SPAN_LIVENESS.liveLines(path, lines.join('\n'))
+      .map(l => (l ? '1' : '0'))
+      .join('')
+  assert.equal(
+    live('a.py', ['def show(r):', '    """Only admins may call this."""', '    return ok']),
+    '101',
+  )
+  assert.equal(
+    live('a.tsx', ['return <p>{/* only', 'admins may', 'see this */}</p>', 'done()']),
+    '1011',
+  )
+  assert.equal(live('a.html', ['<!-- only', 'admins', '-->', '<p>open</p>']), '0001')
+  assert.equal(live('a.ts', ['const x = 1 /* only', 'admins */', '}', 'go(x)']), '1001')
+  // Code beside or after a comment stays citable, and a glob is no comment opener.
+  assert.equal(live('a.ts', ['/* note */ guard(user)', "app.use('/api/*', guard)", 'go()']), '111')
+
+  const repo = pinned(t, {
+    'keys.js': ['// only owners may rotate', '}', 'if (!owner) deny()', ''].join('\n'),
+  })
+  const check = (startLine: number, endLine: number): string =>
+    verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [{ path: 'keys.js', startLine, endLine }])[0]!
+      .kind
+  assert.equal(check(1, 2), 'rejected', 'a brace never makes a comment span executable')
+  assert.equal(check(1, 3), 'verified')
+})
+
+test('F10: a conviction that admitted the access is open can never be flipped into a verdict', t => {
+  const repo = pinned(t, { 'keys.js': 'if (!owner) deny()\n' })
+  const [a, b, c] = DEFENSE_ATTORNEY_LABELS
+  const labels: LabelPermutation = [a!, b!, c!]
+  const brief: AttorneyBrief = {
+    leadId: 'lead-1',
+    system: '',
+    caseFile: '',
+    verdictTool: submitVerdictTool(labels),
+    labels,
+  }
+  const conviction = {
+    violationCase: 'Rotation is owner-only.',
+    steelmanDefense: 'Members may be meant to rotate.',
+    platformGlobalAuthority: 'none',
+    executedBranchData: 'tenant_private_or_state_change',
+    executedBranchPolicy: 'restricted_or_bypassed',
+    restrictionBasis: 'same_entity_read_restricted',
+    label: 'EXPLICIT_RESTRICTION_VIOLATED',
+    citations: [{ path: 'keys.js', startLine: 1, endLine: 1 }],
+  }
+  const converse = (...calls: readonly object[]) => {
+    const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
+    return calls.map(args => submissions.submit(JSON.stringify(args)))
+  }
+  for (const [admission, convictingValue] of [
+    [{ platformGlobalAuthority: 'checked_and_held' }, 'bypassed_or_misapplied'],
+    [{ executedBranchData: 'public_lookup_or_form_defaults' }, 'tenant_private_or_state_change'],
+    [{ executedBranchPolicy: 'explicitly_open_branch' }, 'restricted_or_bypassed'],
+    [{ restrictionBasis: 'different_entity_only' }, 'same_entity_read_restricted'],
+  ] as const) {
+    const [first, flipped] = converse({ ...conviction, ...admission }, conviction)
+    assert.ok(first!.kind === 'rejected')
+    assert.ok(!first!.toolResult.includes(convictingValue), 'the passing value is never coached')
+    assert.ok(flipped!.kind === 'accepted', 'the conversation ends')
+    assert.ok(flipped!.invocation.kind === 'failed')
+    assert.match(flipped!.invocation.detail, /^sticky_contradiction: /)
+  }
+  const open = { ...conviction, label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' }
+  const [, acquitted] = converse(
+    { ...conviction, platformGlobalAuthority: 'checked_and_held' },
+    { ...open, platformGlobalAuthority: 'checked_and_held' },
+  )
+  assert.equal(acquitted!.invocation.kind, 'submitted', 'an acquittal still settles')
+  // A merely malformed call admits nothing: the corrected conviction is a verdict.
+  const [malformed, corrected] = converse({ ...conviction, restrictionBasis: 'x' }, conviction)
+  assert.equal(malformed!.kind, 'rejected')
+  assert.deepEqual(corrected, {
+    kind: 'accepted',
+    invocation: { kind: 'submitted', args: conviction },
+  })
+})
+
+test('F11: every refused peer carries its exact host rank relation to the actor', () => {
+  const relationOf = (who: string): string | undefined => {
+    const denials = denialsOf([
+      [who, '/api/projects/7', 403],
+      ['owner_a', '/api/projects/7', 200],
+    ])
+    const doc = caseOf(capsule(OPEN_WRITE), denials, ARCHIVE_LEAD)
+    const text = projectDefenseCaseFile(doc)
+    assert.ok(!text.includes('equal/higher-rank persona'), 'the heading claims no rank')
+    const relation = doc.observedDenials[0]?.refusedRank
+    assert.ok(text.includes(`status=403 rank_vs_actor=${relation}\n`))
+    return relation
+  }
+  assert.deepEqual(['viewer_a', 'member_a2', 'editor_a', 'custom_a', 'member_a'].map(relationOf), [
+    'lower',
+    'equal',
+    'higher',
+    'unknown',
+    'self',
+  ])
+})
+
+test('F12: a canary leaks only as unreflected data in a decoded leaf of the claimed field', () => {
+  const search = (
+    query: Record<string, string>,
+    body: unknown,
+    readbackField?: string,
+    extra: Partial<KisFact> = {},
+  ): string =>
+    gate(
+      capsule([fact('probe', 'member_a', 'GET', '/api/search', 200, body, { query, ...extra })], {
+        oracle: 'tenancy_canary',
+        canaries: [mint('victim_seed', 'member_b')],
+        ...(readbackField === undefined ? {} : { claims: { readbackField } }),
+      }),
+    )
+  const row = { results: [{ title: MINT, salary: null }] }
+  assert.equal(search({ q: MINT }, { query: MINT, results: [] }), NO_DATA, 'reflected')
+  assert.equal(
+    search({ q: encodeURIComponent(`<${MINT}>`) }, { query: `<${MINT}>` }),
+    NO_DATA,
+    'reflected through an encoding',
+  )
+  assert.equal(search({ q: 'x' }, row, 'salary'), NO_DATA, 'the claimed field was withheld')
+  assert.equal(
+    search({ q: 'x' }, undefined, undefined, {
+      responseBinary: { bodyBase64: Buffer.from(MINT).toString('base64'), truncated: false },
+    }),
+    NO_DATA,
+    'raw bytes are no decoded leaf',
+  )
+  assert.equal(search({ q: 'x' }, row, 'title'), 'ok')
+  assert.equal(search({ q: 'x' }, row), 'ok')
+})

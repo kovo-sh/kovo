@@ -116,7 +116,7 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     '(wireHops: host-recorded wire exchanges; proves: host-run prove rounds; confirmed: kernel ' +
     'confirmations so far). openLeadCount counts every kovo-board lead note posted so far (the host ' +
     'never marks a lead covered: judge that from reports and confirmations); openLeads lists only the leads posted ' +
-    'since your previous call. idleSurface ' +
+    'since your previous call that no board update has shown you yet. idleSurface ' +
     '(slots idle) names the untouched surface: idleWorkerSlots, remainingWallSec, tier0Open, unprovedLive2xxOps, ' +
     'unprobedWriteRoutes (unprobed METHOD /template writes, live-2xx siblings first), noWriteSiblingOps ' +
     '(live-2xx GETs with their unsentWriteSiblings), unprobedRouteFamilies, unprobedRouteCount, routeCoverageFile, ' +

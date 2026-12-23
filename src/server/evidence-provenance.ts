@@ -38,8 +38,27 @@ declare const WORKER_SELECTED_BRAND: unique symbol
 declare const WORKER_ASSERTED_BRAND: unique symbol
 declare const HOST_EVIDENCE_BRAND: unique symbol
 
-/** Cut C2: Module-private non-enumerable Symbol seal so `{ ...genuine, receipt: forged }` fails `isHostEvidence` with zero module-level mutable state. */
-const HOST_EVIDENCE_SEAL_SYM: unique symbol = Symbol('kovo.host_evidence.seal')
+/** Base whose constructor returns its argument, so a subclass's private field lands on that (plain) object. */
+class StampTarget {
+  constructor(target: object) {
+    return target
+  }
+}
+
+/**
+ * Audit 16 C2: the `HostEvidence` seal is a private `#sealed` slot stamped onto the view before it freezes. A symbol
+ * property is copied by `Object.getOwnPropertyDescriptors` cloning; a private slot never is (zero module-level state).
+ */
+class HostEvidenceStamp extends StampTarget {
+  readonly #sealed = true
+  static stamp<T extends object>(view: T): T {
+    new HostEvidenceStamp(view)
+    return view
+  }
+  static holds(value: object): boolean {
+    return #sealed in value
+  }
+}
 
 /** Immutable evidence recorded directly by the host broker/transport/store. */
 export type HostObserved<T> = Readonly<T> & { readonly [HOST_OBSERVED_BRAND]: 'host_observed' }
@@ -172,8 +191,8 @@ export interface HostSanitizedReceipt {
 
 /**
  * Sealed host-custody view consumed by receipt/oracle evaluators.
- * Can ONLY be constructed through `constructHostEvidence` (runtime-checked via module-private
- * WeakSet seal — immune to `{ ...genuine, receipt: forged }` spread cloning — and compile-time
+ * Can ONLY be constructed through `constructHostEvidence` (runtime-checked via a private-field
+ * stamp — immune to `{ ...genuine, receipt: forged }` spreads and descriptor clones — and compile-time
  * branded via `HOST_EVIDENCE_BRAND`).
  */
 export interface HostEvidence {
@@ -266,7 +285,7 @@ export interface ConstructHostEvidenceInput {
 /**
  * Sole authorized host custody constructor for `HostEvidence`.
  * Applies the strict receipt allowlist, freezes host-observed transcript arrays, and registers the
- * frozen view in the module-private `SEALED_HOST_EVIDENCE` WeakSet (rejecting casts and spreads).
+ * frozen view with the private `HostEvidenceStamp` slot (rejecting casts, spreads and descriptor clones).
  */
 export function constructHostEvidence(input: ConstructHostEvidenceInput): HostEvidence {
   const orderedIds = input.hostOrderedExchangeIds ?? input.receipt.exchangeIds
@@ -281,23 +300,12 @@ export function constructHostEvidence(input: ConstructHostEvidenceInput): HostEv
       : {}),
     ...(input.runId ? { runId: asHostMinted(input.runId) } : {}),
   }
-  Object.defineProperty(view, HOST_EVIDENCE_SEAL_SYM, {
-    value: true,
-    enumerable: false,
-    writable: false,
-    configurable: false,
-  })
-  return Object.freeze(view) as unknown as HostEvidence
+  return Object.freeze(HostEvidenceStamp.stamp(view)) as unknown as HostEvidence
 }
 
-/** Runtime verification that `value` is a genuine sealed `HostEvidence` (rejects casts and `{ ...genuine }` clones). */
+/** Runtime verification that `value` is a genuine sealed `HostEvidence` (rejects casts, spreads and descriptor clones). */
 export function isHostEvidence(value: unknown): value is HostEvidence {
-  return Boolean(
-    value &&
-    typeof value === 'object' &&
-    Object.prototype.hasOwnProperty.call(value, HOST_EVIDENCE_SEAL_SYM) &&
-    (value as Record<symbol, unknown>)[HOST_EVIDENCE_SEAL_SYM] === true,
-  )
+  return typeof value === 'object' && value !== null && HostEvidenceStamp.holds(value)
 }
 
 /** Strict host-owned pre-compiled secret-prefix regexes for disclosure verification (never generic handles, never worker `proofPatterns`). */

@@ -26,6 +26,7 @@ import {
   operationRequirement,
   type RecordedRequest,
 } from '../support/evidence-binding.ts'
+import { requestOperation } from '../support/observed-operation.ts'
 import {
   exchangeSucceeded,
   exchangeSurface,
@@ -112,6 +113,43 @@ function operationUnbound(
   return evidenceBindingRejectSuffix(op) === 'operation_unbound'
     ? 'control_operation_unbound'
     : 'control_operation_unobserved'
+}
+
+/**
+ * Raw-wire directory segments of `ex`'s request-target (query / fragment and the final segment dropped), cut at the first
+ * segment that is empty, a dot segment, or carries a `%` escape or a backslash (never a literal mount segment).
+ */
+function rawMount(ex: WitnessedWireExchange): string[] {
+  const segs = ex.path.split('?', 1)[0]!.split('#', 1)[0]!.split('/').slice(1, -1)
+  const cut = segs.findIndex(
+    s => !s || s === '.' || s === '..' || s.includes('%') || s.includes('\\'),
+  )
+  return cut < 0 ? segs : segs.slice(0, cut)
+}
+
+/**
+ * W2A-B P0-4: the read arms bind one operation. Each legitimate arm (baseline, benign control) binds the variant's
+ * decoded operation; failing that, REST arms (all three decode as REST) still bind when the variant's raw-wire path
+ * starts with the non-empty mount prefix both legitimate arms share (a path-parameter traversal changes the template but
+ * leaves the mount it escapes from). A second route serving another directory never binds. `null` when bound.
+ */
+export function readArmsUnbound(
+  probes: FileBoundaryReadbackProbes,
+  arms: {
+    readonly baseline: WitnessedWireExchange
+    readonly benignControl: WitnessedWireExchange
+    readonly variant: WitnessedWireExchange
+  },
+): FileBoundaryReadbackRejectCode | null {
+  const { baseline: b, benignControl: c, variant: v } = arms
+  const unbound = operationUnbound(probes, b, v) ?? operationUnbound(probes, c, v)
+  if (unbound === null) return null
+  const rest = [b, c, v].every(x => requestOperation(probes.recorded(x))?.transport === 'rest')
+  const [mb, mc] = [rawMount(b), rawMount(c)]
+  const split = mb.findIndex((s, k) => s !== mc[k]),
+    mount = split < 0 ? mb : mb.slice(0, split)
+  const vs = v.path.split('?', 1)[0]!.split('#', 1)[0]!.split('/').slice(1)
+  return rest && mount.length > 0 && mount.every((s, k) => vs[k] === s) ? null : unbound
 }
 
 /** Path segments as `normalizePathTemplate` splits them (query / fragment dropped, empty segments skipped). */

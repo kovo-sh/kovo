@@ -1,8 +1,9 @@
 /**
  * Rung-1 (<3s, no network): an `explore_unproved` lead (a live authenticated 2xx no prove round sealed) reaches the
  * Tier 2 Judged pass over an in-memory capsule built strictly from the raw broker rows it cites, and the `$0` host wire
- * gate admits it ONLY when the probe body decodes to non-empty leaves AND a same-operation 401/403 of a DISTINCT
- * authenticated principal is recorded (fail closed otherwise, before any attorney call; advisory `ciExitPolicy: 0`).
+ * gate admits it ONLY when the probe body decodes to non-empty leaves AND a 401/403 of a DISTINCT same-tenant
+ * principal of equal or higher rank is recorded on the very object the probe read (fail closed otherwise, before any
+ * attorney call; advisory `ciExitPolicy: 0`).
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -36,7 +37,8 @@ const fact = (over: Partial<KisFact> & Pick<KisFact, 'exchangeId'>): KisFact => 
   path: '/api/orgs/o1/invoices/7',
   status: 200,
   actorPersona: 'member',
-  actorTenant: null,
+  actorRole: 'member',
+  actorTenant: 'tenant-a',
   isAnonymous: false,
   ...over,
 })
@@ -44,9 +46,8 @@ const fact = (over: Partial<KisFact> & Pick<KisFact, 'exchangeId'>): KisFact => 
 const PROBE = fact({ exchangeId: 'x-probe', responseBody: '{"id":7,"total":42}' })
 const DENIED = fact({
   exchangeId: 'x-deny',
-  path: '/api/orgs/o1/invoices/8',
   status: 403,
-  actorPersona: 'viewer',
+  actorPersona: 'member_2',
 })
 
 const capsule = (
@@ -68,7 +69,7 @@ const capsule = (
 })
 
 describe('wire gate: explore_unproved reads', () => {
-  test('admits a decodable 2xx read with a same-operation distinct-principal 403', () => {
+  test('admits a decodable 2xx read with a same-tenant equal-rank peer 403 on the same object', () => {
     assert.deepEqual(checkTier2WireGate(capsule([PROBE, DENIED], ['x-deny']), 'not_observed'), {
       ok: true,
     })
@@ -83,6 +84,22 @@ describe('wire gate: explore_unproved reads', () => {
     [
       'anonymous denial only',
       capsule([PROBE, { ...DENIED, actorPersona: null, isAnonymous: true }], ['x-deny']),
+    ],
+    [
+      'denial on another object of the operation',
+      capsule([PROBE, { ...DENIED, path: '/api/orgs/o1/invoices/8' }], ['x-deny']),
+    ],
+    [
+      'denial of a lower-ranked peer',
+      capsule([PROBE, { ...DENIED, actorRole: 'viewer' }], ['x-deny']),
+    ],
+    [
+      'denial of a peer of unknown rank',
+      capsule([PROBE, { ...DENIED, actorRole: null }], ['x-deny']),
+    ],
+    [
+      'denial in another tenant',
+      capsule([PROBE, { ...DENIED, actorTenant: 'tenant-b' }], ['x-deny']),
     ],
     ['a 404, not 401/403', capsule([PROBE, { ...DENIED, status: 404 }], ['x-deny'])],
     [
@@ -102,10 +119,6 @@ describe('wire gate: explore_unproved reads', () => {
     ],
     ['non-2xx probe', capsule([{ ...PROBE, status: 302 }, DENIED], ['x-deny'])],
     [
-      'anonymous probe',
-      capsule([{ ...PROBE, actorPersona: null, isAnonymous: true }, DENIED], ['x-deny']),
-    ],
-    [
       'write probe',
       capsule(
         [
@@ -122,6 +135,12 @@ describe('wire gate: explore_unproved reads', () => {
       assert.equal(gate.ok, false)
       assert.equal(!gate.ok && gate.reason, 'wire_read_lacks_counterparty_data')
     })
+
+  test('fails closed: an anonymous probe that was served data makes the object public', () => {
+    const anonymous = { ...PROBE, actorPersona: null, isAnonymous: true }
+    const gate = checkTier2WireGate(capsule([anonymous, DENIED], ['x-deny']), 'not_observed')
+    assert.equal(!gate.ok && gate.reason, 'wire_lacks_restriction_fact')
+  })
 })
 
 /** One stored broker row as `getExchange` returns it (hash-verified body already resolved). */
@@ -132,6 +151,17 @@ interface Row {
   readonly status: number
   readonly body: string
 }
+
+const persona = (privilege: 'member') => ({
+  roleLabel: privilege,
+  privilege,
+  tenantRef: 'tenant-a',
+  secret: `secret-${privilege}`,
+})
+const PERSONAS = new Map([
+  ['member', persona('member')],
+  ['member_2', persona('member')],
+]) as unknown as Tier2JudgedSession['personas']
 
 async function fixture(t: TestContext, rows: readonly Row[]) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -242,7 +272,7 @@ async function fixture(t: TestContext, rows: readonly Row[]) {
     secrets: [],
     turnSource: 'llm',
     routes: [],
-    personas: new Map(),
+    personas: PERSONAS,
     maxDurationMs: 60_000,
     graph: {
       storage: recording,
@@ -280,8 +310,8 @@ const SERVED: Row = {
 }
 const REFUSED: Row = {
   id: 'x-deny',
-  path: '/api/orgs/o1/invoices/8',
-  persona: 'viewer',
+  path: SERVED.path,
+  persona: 'member_2',
   status: 403,
   body: '',
 }
@@ -305,14 +335,17 @@ describe('Judged pass: explore_unproved handoff', () => {
     )
   })
 
-  test('fails closed before any attorney call when no distinct-principal 401/403 is recorded', async t => {
+  test('fails closed before any attorney call when no distinct-peer 401/403 is recorded', async t => {
     const { session, events } = await fixture(t, [SERVED, { ...REFUSED, persona: 'member' }])
     const cases: string[] = []
     await startTier2JudgedPass(session, abstainingAttorney(cases))
     assert.equal(cases.length, 0)
     const abstained = events.find(e => e.kind === 'policy.tier2_judged.lead_abstained')!
     assert.equal(abstained.detail.ciExitPolicy, 0)
-    assert.match(String(abstained.detail.detail), /distinct-principal 401\/403/)
+    assert.match(
+      String(abstained.detail.detail),
+      /without a 401\/403 of an equal-or-higher-rank same-tenant peer/,
+    )
   })
 
   test('fails closed before any attorney call when the probe body has no leaves', async t => {

@@ -29,7 +29,7 @@ import {
   workerLaneBriefLine,
 } from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
   SwarmLlmPort,
   SwarmLlmRequest,
@@ -236,7 +236,13 @@ describe('SwarmWorkerPool: byte-identical prefix, per-worker lane brief', () => 
     for (const id of ['w1', 'w2', 'w3']) {
       assert.equal(board.claimArea(id, `area-${id}`), true)
       board.recordWorkerLifecycle(id, { phase: 'spawned', mode: 'verify', area: `area-${id}` })
-      pool.launch({ workerId: id, mode: 'verify', area: `area-${id}`, brief: `verify ${id}` })
+      pool.launch({
+        workerId: id,
+        mode: 'verify',
+        area: `area-${id}`,
+        brief: `verify ${id}`,
+        lead: UNANCHORED_LEAD,
+      })
     }
     await pool.drain()
     pool.dispose()

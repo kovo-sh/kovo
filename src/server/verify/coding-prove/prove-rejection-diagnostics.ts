@@ -130,6 +130,13 @@ export interface CodingProveRejection {
 /** A round's (non-confirmed) settlement result as the diagnostics see it (typed facts / citations, never re-parsed). */
 export type RejectedRoundResult = Omit<RoundExecutionResult, 'confirmed' | 'receipt'>
 
+/**
+ * The oracle a rejection rests on: an unconfirmed universal set's first candidate (the verdict's reason, stage and facts
+ * are that candidate's own), else the oracle the proof was called with.
+ */
+export const rejectingOracleOf = (called: string, r: RejectedRoundResult): string =>
+  r.witness?.kind === 'unconfirmed' ? (r.witness.rejects[0]?.oracle ?? called) : called
+
 export const probeExchangeOf = (exchanges: readonly RecordedProveExchange[]) =>
   roundProbeOf(exchanges)
 
@@ -142,7 +149,7 @@ export function roundRejection(
 ): CodingProveRejection {
   const probe = probeExchangeOf(exchanges)
   return {
-    oracle: input.oracle,
+    oracle: rejectingOracleOf(input.oracle, r),
     mode: input.mode ?? null,
     round,
     reasonCode: r.reasonCode,
@@ -537,7 +544,9 @@ function candidateRejectsOf(
  * `detail:` lines, host notes), the structured fields, the typed `rejectionFacts` and the rejection's script position.
  */
 export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptOutcome {
-  const { input, result: r } = ctx
+  const { result: r } = ctx
+  // The contract checklist reads the rejecting oracle's registry row, never the unregistered universal placeholder.
+  const input = { ...ctx.input, oracle: rejectingOracleOf(ctx.input.oracle, r) }
   const clip = clipperOf(ctx.onCounter)
   const rejecting = ctx.round === 2 ? ctx.round2 : ctx.round1
   const diff = ctx.round === 2 ? roundDiffOf(ctx.round1.exchanges, ctx.round2.exchanges) : undefined

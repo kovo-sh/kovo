@@ -33,6 +33,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
+import { nextMoveClause } from './prove-causal-miss-relay.ts'
 import { relayCustodyOutcome, rejectedSettlement } from './prove-terminal-evidence.ts'
 import {
   STORED_CHOREOGRAPHY_HINT,
@@ -198,7 +199,7 @@ function settleTwinnedRound(
   }
   const out = dispatchNonAuthzCustody({ family: 'compute_expr', input: p.round })
   count(out.confirmed ? 'confirmed' : out.reason.split(':', 1)[0]!)
-  const hint = `algebraic_eval ${out.reason}; next move: ${out.missingEvidence.join(', ')}`
+  const hint = `algebraic_eval ${out.reason}${nextMoveClause(out.missingEvidence)}`
   const receipt = {
     vulnClass,
     witnessId: out.witnessId,

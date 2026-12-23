@@ -1,6 +1,5 @@
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../oracle-spec.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { decodeRawWireJson, frameResponseWireBody } from '../evidence-view/wire-completeness.ts'
 import { isSubstantiveMetaKey, jsonSubstantiveness } from '../fact-graph/predicates.ts'
 import {
   KERNEL_JSON_WALK_MAX_DEPTH,
@@ -11,12 +10,14 @@ import { orderDomains } from './impact-step-custody.ts'
 import { flattenJson, swapsQueryObjectId } from '../../proof-kernel/reflection.ts'
 import {
   crossTenantReadBindsVictimRecord,
+  decodeStepBodyJson,
   evaluateMustBeNonPublicStage,
   isAnonymousActor,
   isOwnerBoundIdentityLocal,
   isTenantWideValue,
   probeOwnsServedRecord,
   responseScopedToOwnTenant,
+  stepBodyAmbiguous,
   stepServesRecord,
 } from '../../proof-kernel/publicness.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
@@ -126,42 +127,6 @@ const SUBSTANTIVE_JSON: SubstantiveJsonVocabulary = Object.freeze({
   maxDepth: KERNEL_JSON_WALK_MAX_DEPTH,
   maxNodes: KERNEL_JSON_WALK_MAX_NODES,
 })
-
-/**
- * Decode raw wire JSON from `step.body` framed exactly as the host seals `step.json` (`frameResponseWireBody` over the
- * step's own method / status / target / header planes): a broker cut mark, a declared-length mismatch, interim or
- * bodiless framing all read as a cut envelope; an unread status is never a complete body.
- */
-function decodeStepBodyJson(step: ImpactStep) {
-  if (typeof step.body !== 'string') return null
-  const trimmed = step.body.trim()
-  if (trimmed.length === 0) return null
-  // An unread status frames under no RFC 9110 rule: the capture flag dominates, so it never reads as complete.
-  const framed =
-    step.status === null
-      ? frameResponseWireBody(step.body, undefined, stepResponseFrame(step, 0), true)
-      : frameResponseWireBody(step.body, undefined, stepResponseFrame(step, step.status), false)
-  return { trimmed, decoded: decodeRawWireJson(framed) }
-}
-
-/** The step's final-hop frame, read with the host's own plane mapping (`HostFactLog.toImpactStep` drops empty planes). */
-const stepResponseFrame = (step: ImpactStep, status: number) => ({
-  method: step.method.toUpperCase(),
-  status,
-  target: step.pathAndQuery ?? step.route ?? '/',
-  requestHeaders: Object.entries(step.requestHeaders ?? {}),
-  responseHeaders: Object.entries(step.responseHeaders ?? {}),
-})
-
-/** QA-05ED S6a: a body repeating a key (two readings) or not completely framed has no single reading, whatever `json` says. */
-function stepBodyAmbiguous(step: ImpactStep): boolean {
-  const raw = decodeStepBodyJson(step)
-  return (
-    raw !== null &&
-    !raw.decoded.ok &&
-    (raw.decoded.reason === 'json_duplicate_key' || raw.decoded.reason === 'envelope_truncated')
-  )
-}
 
 /** Ensure self-read and publicness checks inspect wire JSON even when only `step.body` was populated. */
 function stepWithDecodedJson(step: ImpactStep): ImpactStep {
@@ -437,9 +402,12 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     // Required role comes only from a same-tenant denial of the probe's exact request that strictly precedes the probe
     // in host order (BH85 / R3-05; cross-tenant denials are tenant boundaries). Without tenant metadata, a strictly
     // lower probe role is the only reading.
-    const sameTenantDenial = probeSelfRead(probe, steps)
-      ? undefined
-      : deniedControls.find(
+    // Audit 15 (A3): the denial arm binds existentially over EVERY qualifying denial, never the first in citation order,
+    // so the verdict is permutation-free. A denial at or under the probe's rank (or one ordering nothing) proves no gate
+    // above the probe, but neither does it prove one below it: it is no veto, so citing it never hides another denial.
+    const sameTenantDenials = probeSelfRead(probe, steps)
+      ? []
+      : deniedControls.filter(
           control =>
             ![control, probe].some(step => isUnknownDerivedPrincipal(step.actor)) &&
             isPeerDenialControl(control) &&
@@ -450,11 +418,13 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
             !isBogusIdSelectivity404(control, probe, steps) &&
             shareTenantOrBothUntenanted(control.actor, probe.actor),
         )
-    const denial = sameTenantDenial
-      ? denialRoleDifferential(probe.actor, sameTenantDenial.actor, privilegeOrder, () =>
-          controls.some(c => attestedGateServedAbove(c, probe, sameTenantDenial, privilegeOrder)),
-        )
-      : null
+    const denials = sameTenantDenials.map(d =>
+      denialRoleDifferential(probe.actor, d.actor, privilegeOrder, () =>
+        controls.some(c => attestedGateServedAbove(c, probe, d, privilegeOrder)),
+      ),
+    )
+    const denial =
+      denials.find(d => d?.roleDifferential === true) ?? denials.find(d => d !== null) ?? null
     if (denial) ({ roleDifferential, escalationReason } = denial)
     // Host-derived self-promotion BFLA (R2-H-6): when worker-supplied requiredRole is absent,
     // derive roleDifferential strictly from a host-recorded before/after GET readback diff showing

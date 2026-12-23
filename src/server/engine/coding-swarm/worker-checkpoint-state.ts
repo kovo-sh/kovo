@@ -4,7 +4,8 @@
  * scripts, the closing conversation) and renders it twice:
  *
  *   - the opening header: POINTERS only (zero tail carry-over, Harness Law 1): the ledger, the verbatim conversation
- *     archive, the spill dir, the explore scripts `--from r<N>` replays, and where the last reasoning lives;
+ *     archive, the spill dir, the explore scripts `--from r<N>` replays, where the last reasoning lives, and the archive
+ *     line of every tool result no turn has read (it landed after the last assistant turn: a worker report included);
  *   - the write-once ledger `checkpoints/r<N>.md`: the same header plus the closing conversation's last reasoning,
  *     either its verbatim assistant prose (`text`) or, for a prose-less reasoning turn, the archive line holding the
  *     provider's verbatim reasoning blocks (`transcript_pointer`), never a summary.
@@ -38,8 +39,16 @@ export interface CheckpointHostStateInput {
   readonly closing: { readonly id: string; readonly messages: readonly SwarmLlmMessage[] }
 }
 
+/** One tool result that landed after the closing conversation's last assistant turn: 1-based archive `line`. */
+export interface UnreadToolResult {
+  readonly tool: string
+  readonly line: number
+}
+
 export interface CheckpointHostState {
   readonly input: CheckpointHostStateInput
+  /** The tool results no served turn had in context, in archive order. */
+  readonly unread: readonly UnreadToolResult[]
   readonly lastReasoning: LastReasoning
 }
 
@@ -56,8 +65,36 @@ function lastReasoningOf(messages: readonly SwarmLlmMessage[]): LastReasoning {
   return { kind: 'none' }
 }
 
+/** Every tool result after the last assistant turn, named by the call that turn made. */
+function unreadToolResultsOf(messages: readonly SwarmLlmMessage[]): UnreadToolResult[] {
+  const last = messages.findLastIndex(m => m.role === 'assistant')
+  if (last < 0) return []
+  const toolOf = new Map(messages[last]!.tool_calls?.map(c => [c.id, c.function.name]))
+  return messages.flatMap((m, i) =>
+    i > last && m.role === 'tool'
+      ? [{ tool: toolOf.get(m.tool_call_id ?? '') ?? 'tool', line: i + 1 }]
+      : [],
+  )
+}
+
 export function buildCheckpointHostState(input: CheckpointHostStateInput): CheckpointHostState {
-  return { input, lastReasoning: lastReasoningOf(input.closing.messages) }
+  const { messages } = input.closing
+  return {
+    input,
+    unread: unreadToolResultsOf(messages),
+    lastReasoning: lastReasoningOf(messages),
+  }
+}
+
+/** `null` when the last turn's results were all read. */
+function unreadPointer(s: CheckpointHostState): string | null {
+  const first = s.unread[0]
+  if (first === undefined) return null
+  const at = s.unread.map(r => `${r.tool} at line ${r.line}`).join(', ')
+  return (
+    `Unread tool results (they arrived after your last turn; no turn has read them): ${at} of ${s.input.archive};` +
+    ` sed -n '${first.line}p' ${s.input.archive} | jq -r .content`
+  )
 }
 
 function exploreLine(s: CheckpointHostStateInput): string {
@@ -104,7 +141,10 @@ export function renderCheckpointHeader(s: CheckpointHostState): string {
     `Spilled outputs: ${i.spills} file(s) under ${i.spillDir} (ls it; read ranges with sed -n)`,
     exploreLine(i),
     reasoningPointer(s),
-  ].join('\n')
+    unreadPointer(s),
+  ]
+    .filter(line => line !== null)
+    .join('\n')
 }
 
 /**

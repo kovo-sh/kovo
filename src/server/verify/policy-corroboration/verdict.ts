@@ -14,7 +14,7 @@
 import { JUDGED_EXPORTED_TIER } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CitedSpan, SpanCitation, SpanVerification } from './span-attestor.ts'
-import type { ExecutedBranchPolicy, RestrictionBasis } from './submit-verdict.ts'
+import type { VerdictFacts } from './submit-verdict.ts'
 import type { Tier2WireGateResult } from './wire-gate.ts'
 
 export { JUDGED_EXPORTED_TIER } from '../../../lead.ts'
@@ -33,14 +33,14 @@ export type LabelPermutation = readonly [
   DefenseAttorneyLabel,
 ]
 
-/** A structurally valid verdict call: the violation case and the steelman are argued before the label. */
-export interface DefenseAttorneyReply {
+/**
+ * A structurally valid verdict call: the violation case and the steelman are argued before the label. Its four
+ * structured facts (`VerdictFacts`) are kept whole: the span-claim check tests each against the cited bytes, and a
+ * `judged` verdict persists each for post-run audit.
+ */
+export interface DefenseAttorneyReply extends VerdictFacts {
   readonly violationCase: string
   readonly steelmanDefense: string
-  /** The executed-branch policy fact the reply submitted (the span-claim check tests it against the cited bytes). */
-  readonly executedBranchPolicy: ExecutedBranchPolicy
-  /** The restriction basis the reply submitted (persisted on a `judged` verdict for post-run audit). */
-  readonly restrictionBasis: RestrictionBasis
   readonly label: DefenseAttorneyLabel
   readonly citations: readonly SpanCitation[]
 }
@@ -60,7 +60,7 @@ export type ParsedDefenseAttorneyReply =
   | { readonly kind: 'malformed'; readonly reason: MalformedReplyReason; readonly detail: string }
 
 /** Tier 2 Judged: advisory, CI exit locked to `0`, never a Tier 1 Proven finding. */
-export interface JudgedAssessment {
+export interface JudgedAssessment extends VerdictFacts {
   readonly tier: 'judged'
   /** The exported tier token every operator-facing projection shows (`src/lead.ts#ExportedTier`). */
   readonly exportedTier: typeof JUDGED_EXPORTED_TIER
@@ -69,8 +69,6 @@ export interface JudgedAssessment {
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
   /** The reply's argued violation and the branch facts it convicted on (every conviction is auditable post-run). */
   readonly violationCase: string
-  readonly executedBranchPolicy: ExecutedBranchPolicy
-  readonly restrictionBasis: RestrictionBasis
   readonly steelmanDefense: string
   readonly citedSpans: readonly CitedSpan[]
   /** SHA-256 of the exact brief the attorney saw (system prompt + case file + label order). */
@@ -88,6 +86,7 @@ export type AbstainReason =
   | 'wire_read_lacks_counterparty_data'
   | 'control_operation_mismatch'
   | 'wire_lacks_restriction_fact'
+  | 'prior_grant_not_shown'
 
 export interface AbstainAssessment {
   readonly tier: 'abstain'
@@ -173,6 +172,8 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     operation,
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     violationCase: reply.violationCase,
+    platformGlobalAuthority: reply.platformGlobalAuthority,
+    executedBranchData: reply.executedBranchData,
     executedBranchPolicy: reply.executedBranchPolicy,
     restrictionBasis: reply.restrictionBasis,
     steelmanDefense: reply.steelmanDefense,

@@ -8,13 +8,15 @@
  * child starts another turn), and never later than the run's live deadline read at the stop. The deadline already sits
  * one drain reserve inside the outer hard stop (`computeV9DeadlineMs`), so the grace can never overrun `hardStopMs`;
  * the run's own abort (deadline timer, operator stop, failure) still cancels the child at once through
- * `AbortSignal.any([runSignal, childSignal])`. No deadline (`null`) or none left: the stop aborts immediately.
+ * `AbortSignal.any([runSignal, childSignal])`. A run with no deadline (`null`) has no wall bound to protect: the stop
+ * waits for the round, which its own timeout bounds. Only a deadline already reached aborts immediately.
  */
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 
 interface PendingStop {
   readonly abort: () => void
-  readonly timer: ReturnType<typeof setTimeout>
+  /** The deadline timer; `null` on a run without a deadline (the round's own timeout bounds the wait). */
+  readonly timer: ReturnType<typeof setTimeout> | null
 }
 
 export class WorkerSettlementGrace {
@@ -45,22 +47,26 @@ export class WorkerSettlementGrace {
     return { ...rt, kernel }
   }
 
-  /** The Root's stop: `abort` now when idle (or no wall budget remains), else once the active round settles. */
+  /** The Root's stop: `abort` now when idle (or the deadline is reached), else once the active round settles. */
   requestStop(abort: () => void, deadlineMs: number | null, nowMs: number): void {
-    const graceMs = deadlineMs === null ? 0 : deadlineMs - nowMs
-    if (this.active === 0 || graceMs <= 0) {
+    const graceMs = deadlineMs === null ? null : deadlineMs - nowMs
+    if (this.active === 0 || (graceMs !== null && graceMs <= 0)) {
       if (this.active > 0) this.counter('worker.stop_grace_no_wall_budget')
       abort()
       return
     }
     this.counter('worker.stop_deferred_active_settlement')
-    const timer = setTimeout(() => this.fire('worker.stop_grace_deadline_expired'), graceMs)
+    const timer =
+      graceMs === null
+        ? null
+        : setTimeout(() => this.fire('worker.stop_grace_deadline_expired'), graceMs)
     this.pending = { abort, timer }
   }
 
   /** Run-scoped disposal: the settled (or abandoned) child never keeps a grace timer alive. */
   dispose(): void {
-    if (this.pending !== null) clearTimeout(this.pending.timer)
+    const timer = this.pending?.timer ?? null
+    if (timer !== null) clearTimeout(timer)
     this.pending = null
   }
 

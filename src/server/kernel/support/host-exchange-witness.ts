@@ -5,7 +5,8 @@
  * and the oracle may import the seal without a runtime import cycle. Zero I/O, no kernel imports.
  */
 
-const HOST_VERIFIED_WITNESS_BRAND: unique symbol = Symbol('kovo.kernel.hostVerifiedExchangeWitness')
+/** Compile-time brand only: runtime custody is the `#sealed` private field (spread / descriptor clones never copy it). */
+declare const HOST_VERIFIED_WITNESS_BRAND: unique symbol
 const VALID_WITNESS_SOURCES: ReadonlySet<string> = new Set(['broker_transcript', 'proof_receipt'])
 export const CONTROL_OR_SPACE_RE = /[\s\u0000-\u001f\u007f]/
 const HEX_DIGEST_RE = /^[0-9a-f]{32,128}$/i
@@ -19,6 +20,29 @@ export interface HostVerifiedExchangeWitness {
 
 export const cleanStr = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 
+/** Base whose constructor returns its argument, so a subclass's private field lands on that (plain) object. */
+class StampTarget {
+  constructor(target: object) {
+    return target
+  }
+}
+
+/**
+ * Audit 16 C1: the witness brand is a private `#sealed` slot stamped onto the plain witness record (it stays a plain
+ * `Object.prototype` record, as the seal's `frozenData` requires). `{ ...genuine, signedExchangeId: 'forged' }` and
+ * descriptor clones never copy a private slot, so they fail the brand check; no module-level registry is mutated.
+ */
+class HostExchangeWitnessStamp extends StampTarget {
+  readonly #sealed = true
+  static stamp<T extends object>(record: T): T {
+    new HostExchangeWitnessStamp(record)
+    return record
+  }
+  static holds(value: object): boolean {
+    return #sealed in value
+  }
+}
+
 export function createHostVerifiedExchangeWitness(
   signedExchangeId: string,
   verifiedBy: 'broker_transcript' | 'proof_receipt' = 'broker_transcript',
@@ -30,20 +54,21 @@ export function createHostVerifiedExchangeWitness(
   const digest = contentDigest === undefined ? undefined : cleanStr(contentDigest).toLowerCase()
   if (digest !== undefined && !HEX_DIGEST_RE.test(digest))
     throw new TypeError('Invalid hex contentDigest.')
-  return Object.freeze({
-    [HOST_VERIFIED_WITNESS_BRAND]: true as const,
+  const record = {
     signedExchangeId: id,
     verifiedBy,
     ...(digest !== undefined ? { contentDigest: digest } : {}),
-  })
+  }
+  return Object.freeze(HostExchangeWitnessStamp.stamp(record)) as HostVerifiedExchangeWitness
 }
 
+/** A genuine host-minted witness (its `#sealed` slot) whose fields are unchanged since minting (frozen). */
 export function isHostVerifiedExchangeWitness(
   value: unknown,
 ): value is HostVerifiedExchangeWitness {
-  if (value === null || typeof value !== 'object') return false
+  if (value === null || typeof value !== 'object' || !HostExchangeWitnessStamp.holds(value))
+    return false
   const r = value as Record<PropertyKey, unknown>
-  if (r[HOST_VERIFIED_WITNESS_BRAND] !== true) return false
   if (
     r.contentDigest !== undefined &&
     (typeof r.contentDigest !== 'string' || !HEX_DIGEST_RE.test(r.contentDigest))

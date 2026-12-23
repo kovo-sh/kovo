@@ -29,6 +29,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { causalMissRejection } from './prove-causal-veto.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 
 /** The round's revocation arms (each a distinct recorded exchange of the round). */
@@ -302,8 +303,5 @@ export function settleTemporalRevocationCausal(
     return confirmedSettlement(verdict.confirmed, pathTemplate, 'confirmed', receipt)
   }
   core.onCounter?.(`coding_prove.causal_temporal.rejected.${verdict.rejectCode}`)
-  const u = verdict.unsat
-  const miss = 'cause' in u ? `obligation:${u.code}` : `${u.kind}:${u.reason}`
-  const hint = `causal ${verdict.rejectCode} (${miss}); next move: ${u.nextMove}`
-  return rejectedSettlement(pathTemplate, verdict.rejectCode, hint, 'temporal_revocation')
+  return causalMissRejection(pathTemplate, verdict, 'temporal_revocation')
 }

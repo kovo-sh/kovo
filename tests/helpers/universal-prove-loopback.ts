@@ -177,6 +177,7 @@ export function loopbackBrokerSend(
       headers: { ...(req.headers ?? {}) },
       ...(req.body !== undefined ? { body: req.body } : {}),
       ...(actor === 'anonymous' ? {} : { persona: actor }),
+      ...(req.forkDial ? { forkDial: req.forkDial } : {}),
     }
     // The production hop recorder (`broker-prove-hop.ts`): host clock stamp, wire-auth + credential custody.
     const startedAt = Date.now()
@@ -208,6 +209,8 @@ export interface LoopbackProveHostPorts {
   readonly browserPort?: (
     send: CodingProveHostOptions['send'],
   ) => CodingProveHostOptions['browserPort']
+  /** `unavailable` unless bound: the lab fork universe `kovo.fork` checks out (its hops ride the real broker fork dial). */
+  readonly forkUniverse?: CodingProveHostOptions['forkUniverse']
   /** `loopback_broker`: `kovo.ws` rides {@link loopbackWsSend}; `unavailable` otherwise. */
   readonly sendWebsocket?: 'loopback_broker'
 }

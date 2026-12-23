@@ -24,7 +24,7 @@ import {
   hardStopCappedDeadlineMs,
 } from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   SwarmWorkerPool,
   type SwarmWorkerReport,
@@ -299,7 +299,13 @@ function settlementPool(deadlineMs: () => number | null) {
   })
   assert.equal(board.claimArea('w1', 'items'), true)
   board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'items' })
-  pool.launch({ workerId: 'w1', mode: 'verify', area: 'items', brief: 'prove items' })
+  pool.launch({
+    workerId: 'w1',
+    mode: 'verify',
+    area: 'items',
+    brief: 'prove items',
+    lead: UNANCHORED_LEAD,
+  })
   const round: RoundProbe = {
     started: startedRound.promise,
     release: () => gate.resolve(),
@@ -369,7 +375,7 @@ describe('(b) stop_worker grants an active settlement round its grace', () => {
     )
   })
 
-  it('the grace never outlives the run deadline; no deadline or none left aborts immediately', async () => {
+  it('the grace never outlives the run deadline: one already reached aborts immediately', async () => {
     const bounded = settlementPool(() => Date.now() + 50)
     await bounded.round.started
     bounded.pool.stop('w1', 'stop')
@@ -378,15 +384,26 @@ describe('(b) stop_worker grants an active settlement round its grace', () => {
     assert.equal(bounded.round.rejectedOnAbort(), true)
     assert.equal(bounded.c('worker.stop_grace_deadline_expired'), 1)
 
-    for (const deadline of [() => null, () => Date.now() - 1]) {
-      const f = settlementPool(deadline)
-      await f.round.started
-      f.pool.stop('w1', 'stop')
-      const r = await f.report()
-      assert.equal(r.status, 'stopped_by_root')
-      assert.equal(f.round.rejectedOnAbort(), true)
-      assert.equal(f.c('worker.stop_deferred_active_settlement'), undefined)
-      assert.equal(f.c('worker.stop_grace_no_wall_budget'), 1)
-    }
+    const f = settlementPool(() => Date.now() - 1)
+    await f.round.started
+    f.pool.stop('w1', 'stop')
+    const r = await f.report()
+    assert.equal(r.status, 'stopped_by_root')
+    assert.equal(f.round.rejectedOnAbort(), true)
+    assert.equal(f.c('worker.stop_deferred_active_settlement'), undefined)
+    assert.equal(f.c('worker.stop_grace_no_wall_budget'), 1)
+  })
+
+  it('a run with no deadline waits for the active round (the round timeout bounds it)', async () => {
+    const f = settlementPool(() => null)
+    await f.round.started
+    f.pool.stop('w1', 'stop')
+    f.round.release()
+    const r = await f.report()
+    assert.equal(r.status, 'stopped_by_root')
+    assert.equal(f.round.rejectedOnAbort(), false)
+    assert.equal(f.c('worker.stop_deferred_active_settlement'), 1)
+    assert.equal(f.c('worker.stop_grace_round_settled'), 1)
+    assert.equal(f.c('worker.stop_grace_no_wall_budget'), undefined)
   })
 })

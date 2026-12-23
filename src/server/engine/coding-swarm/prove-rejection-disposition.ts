@@ -105,7 +105,8 @@ function operationKeyFrom(op: string, oracle: string): string | null {
 
 /**
  * The oracle a verdict settled through: a universal (flagless `kovo.prove` / bare `--prove`) proof's verdict `oracle`
- * (the one its set settlement confirmed; still `universal` when none did), else the declared oracle.
+ * (the one its set settlement confirmed, else the first candidate, whose rejection it reports; still `universal` for an
+ * ambiguous or candidate-less round), else the declared oracle.
  */
 export function settledOracleOf(
   declared: string,

@@ -119,6 +119,10 @@ const SEAL_PRIMITIVES: ReadonlySet<string> = new Set([
   'decodeRawWireJson',
   'parseWireJsonText',
   'frameResponseWireBody',
+  // `src/server/proof-kernel/publicness.ts`: a step's response framed (`frameResponseWireBody`) and decoded
+  // (`decodeRawWireJson`) as the host seals it, and its cut / repeated-key verdict over that decode.
+  'decodeStepBodyJson',
+  'stepBodyAmbiguous',
 ])
 /** Shrink-only: untouched legacy `toRecord(...)` / `parseRecJson(...)` callers that route through no seal primitive. */
 const LEGACY_REC_HELPER_ALLOWLIST: ReadonlySet<string> = new Set<string>([])

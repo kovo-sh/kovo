@@ -13,7 +13,7 @@ import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { renderRootWorkerBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   buildWorkerSystemPrompt,
   SWARM_IMPACT_GOAL,
@@ -146,7 +146,13 @@ test(
       // The Root's orchestrator admits a launch: lease claimed + `spawned` recorded before the pool starts it.
       assert.equal(board.claimArea('w1', 'area'), true)
       board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'area' })
-      pool.launch({ workerId: 'w1', mode: 'verify', area: 'area', brief: 'verify' })
+      pool.launch({
+        workerId: 'w1',
+        mode: 'verify',
+        area: 'area',
+        brief: 'verify',
+        lead: UNANCHORED_LEAD,
+      })
       const result = await pool.wait(controller.signal)
       assert.deepEqual(result.wokeOn, ['heartbeat'])
       assert.equal(result.workers[0]?.status, 'running')
@@ -311,7 +317,13 @@ test(
     try {
       assert.equal(board.claimArea('w1', 'items'), true)
       board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'items' })
-      pool.launch({ workerId: 'w1', mode: 'verify', area: 'items', brief: 'brief' })
+      pool.launch({
+        workerId: 'w1',
+        mode: 'verify',
+        area: 'items',
+        brief: 'brief',
+        lead: UNANCHORED_LEAD,
+      })
       const until = Date.now() + 4000
       while ((pool.activeFacts()[0]?.proves ?? 0) < 1 && Date.now() < until)
         await new Promise(r => setImmediate(r))

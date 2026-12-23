@@ -16,6 +16,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, before } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
+import { installHydrationLatch, waitHydratedAndSettled } from './hydration-latch.ts'
 import { spawnKovoServer } from './kovo-server.ts'
 import type { KovoServerProcess } from './kovo-server.ts'
 import { seedEnabledModelProfile } from './seed-model-profile.ts'
@@ -26,6 +27,7 @@ const HOOK_TIMEOUT_MS = 90_000 * CI_MULT
 const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
 /** Upper bound for finite load-time animations to finish before `settle` fails loudly. */
 const SETTLE_LATCH_MS = 5_000 * CI_MULT
+const HYDRATION_TIMEOUT_MS = 20_000 * CI_MULT
 
 const SYSTEM_CHROMIUM = [
   '/usr/bin/chromium',
@@ -523,21 +525,6 @@ async function settleFixedWindow(page: Page): Promise<void> {
   await delay(350)
 }
 
-async function waitHydrated(page: Page): Promise<void> {
-  await page.waitForFunction(
-    () => {
-      if (document.readyState !== 'complete') return false
-      const el = document.querySelector('main button, nav button')
-      return (
-        !!el &&
-        Object.keys(el).some(k => k.startsWith('__reactProps$') || k.startsWith('__reactFiber$'))
-      )
-    },
-    undefined,
-    { timeout: 20_000 * CI_MULT },
-  )
-}
-
 export async function shot(page: Page, name: string): Promise<void> {
   if (!SHOTS_DIR) return
   mkdirSync(SHOTS_DIR, { recursive: true })
@@ -615,6 +602,7 @@ export function useRunWorkbenchHarness(): RunWorkbenchHarness {
         args: ['--no-sandbox'],
       })
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+      await installHydrationLatch(ctx)
       const page = await ctx.newPage()
       await page.goto(`${kovo.origin}/?bootstrap=${encodeURIComponent(kovo.bootstrapSecret)}`, {
         waitUntil: 'load',
@@ -622,7 +610,7 @@ export function useRunWorkbenchHarness(): RunWorkbenchHarness {
       await page
         .getByRole('heading', { name: 'Projects', level: 1 })
         .waitFor({ state: 'visible', timeout: 20_000 * CI_MULT })
-      await waitHydrated(page).catch(() => undefined)
+      await waitHydratedAndSettled(page, HYDRATION_TIMEOUT_MS)
       await page.getByLabel('Project name').fill('PR3 polish stress')
       await page.getByLabel('Sites').fill(ORIGINS.slice(0, 2).join('\n'))
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
@@ -671,6 +659,7 @@ export function useRunWorkbenchHarness(): RunWorkbenchHarness {
     // Log every transition/animation that starts from first paint, so a load-time state flip fails
     // deterministically instead of only when CI samples it mid-flight (A-137).
     if (opts.recordMotion) await ctx.addInitScript({ content: MOTION_RECORDER })
+    await installHydrationLatch(ctx)
     const page = await ctx.newPage()
     page.setDefaultTimeout(20_000 * CI_MULT)
     page.on('pageerror', err => {
@@ -678,7 +667,9 @@ export function useRunWorkbenchHarness(): RunWorkbenchHarness {
     })
     await page.goto(`${kovo!.origin}${path}`, { waitUntil: 'load' })
     await page.locator('main').first().waitFor({ state: 'attached' })
-    await waitHydrated(page)
+    // React's hydration commit (not just fibers attached mid-render): layout effects such as the run-line and tab
+    // fitters have run, so the geometry gates never measure raw SSR markup on a CPU-starved runner.
+    await waitHydratedAndSettled(page, HYDRATION_TIMEOUT_MS)
     await (opts.recordMotion ? settleFixedWindow(page) : settle(page))
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), combo.theme)
     return { page, ctx }

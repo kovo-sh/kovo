@@ -4,25 +4,25 @@
  * decides a verdict and a causal confirmation never replaces the legacy kernel's own confirmation.
  */
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
+import { nextMoveClause, withCausalUnsat } from './prove-causal-miss-relay.ts'
 import { settleMixedOpRaceCausal } from './prove-causal-race-producer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import { rejectedSettlement, withObligationUnsat } from './prove-terminal-evidence.ts'
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
 
 /** A causal evaluation the kernel refused. */
 export type CausalProofMiss = Extract<CausalProofFacadeResult, { readonly ok: false }>
 
-/** The kernel's causal refusal as a settlement rejection: its reject code, UNSAT locus and next move, verbatim. */
+/** The kernel's causal refusal as a settlement rejection: its reject code, UNSAT locus, worker move and typed UNSAT. */
 export function causalMissRejection(
   pathTemplate: string | undefined,
   miss: CausalProofMiss,
   failedStage: string = miss.rejectCode,
-): ReturnType<typeof withObligationUnsat<string>> {
+): ReturnType<typeof withCausalUnsat<string>> {
   const u = miss.unsat
-  const locus = 'cause' in u ? `obligation:${u.cause.kind}` : `${u.kind}:${u.reason}`
-  const hint = `causal ${miss.rejectCode} (${locus}); next move: ${u.nextMove}`
-  const rejection = rejectedSettlement(pathTemplate, miss.rejectCode, hint, failedStage)
-  return 'cause' in u ? withObligationUnsat(rejection, u) : rejection
+  const locus = 'cause' in u ? `obligation:${u.code}` : `${u.kind}:${u.reason}`
+  const hint = `causal ${miss.rejectCode} (${locus})${nextMoveClause([u.nextMove])}`
+  return withCausalUnsat(rejectedSettlement(pathTemplate, miss.rejectCode, hint, failedStage), u)
 }
 
 /**

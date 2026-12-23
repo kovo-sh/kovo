@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @coord-callable: durable design-jam sign-off ledger (register / mark-due / accept / list / overdue / digest)
+// @coord-callable: durable design-jam sign-off ledger (register / mark-due / accept / list / overdue / verify-audit / digest)
 /**
  * pending-signoffs: the compaction-proof sign-off ledger. A design-jam room that hands a milestone to dispatch
  * (`kovo-dispatch.mjs --origin-room/--milestone-id`, DAG `originRoom`/`milestoneId`, or a backlog item's
@@ -11,10 +11,15 @@
  * `KOVO_PENDING_SIGNOFFS_PATH`), one strict record per line, keyed by `originRoom` + `milestoneId`. Every mutation runs under `<file>.lock` and publishes with a
  * same-directory temp + rename. A malformed line fails the read loudly (never an empty ledger).
  *
+ * The same file holds audit deliveries (lib/audit-deliveries.mts, `AUDIT_*` statuses, keyed by stream + report):
+ * kovo-dispatch records each clean read-only Opus 5.6 research job, and `overdue` lists it until a cross-family
+ * reviewer's `verify-audit` closes it.
+ *
  *   register --room <slug> --milestone <id> [--branches <a,b>] [--dag <runId>] [--base <sha>] [--note <text>]
  *   mark-due --room <slug> [--milestone <id>] [--sha <sha>]... [--dag <runId>]... [--repo <dir>]
  *   accept   --room <slug> [--milestone <id>] [--sha <sha>]
- *   list     [--status open|SIGNOFF_DUE|ACCEPTED] [--json]
+ *   verify-audit (alias mark-verified) --stream <s> [--report <path>] --verifier <ref> [--note <text>]
+ *   list     [--status open|SIGNOFF_DUE|ACCEPTED|AUDIT_DELIVERED|AUDIT_VERIFIED] [--json]
  *   overdue  [--minutes 15] [--json] [--check-git [--repo <dir>]]
  *   digest   --base <sha> [--head <sha>] [--repo <dir>] [--json]   (sign-off hygiene facts, lib/signoff-audit-digest.mts)
  *
@@ -24,16 +29,37 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { writeFileAtomic } from './lib/atomic-write.mts'
+import {
+  AUDIT_STATUSES,
+  type AuditDelivery,
+  type AuditDeliveryInput,
+  type VerifyAuditInput,
+  auditKey,
+  auditLine,
+  deliverAudit,
+  isAuditStatus,
+  parseAuditDelivery,
+  verifyAudit,
+} from './lib/audit-deliveries.mts'
 import { withFileLockSync } from './lib/file-lock.mts'
 import { branchLandedOnMainline } from './lib/kovo-dispatch-dag-landed.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import { collectSignoffAuditDigest, signoffAuditMarkdown } from './lib/signoff-audit-digest.mts'
+import {
+  SignoffLedgerError,
+  fail,
+  iso,
+  nullable,
+  rejectUnknownKeys,
+  signoffSlug,
+} from './lib/signoff-ledger-fields.mts'
 
 export const PENDING_SIGNOFFS_PATH_ENV = 'KOVO_PENDING_SIGNOFFS_PATH'
 const PENDING_SIGNOFFS_FILENAME = 'pending-signoffs.jsonl'
 export const SIGNOFF_STATUSES = ['open', 'SIGNOFF_DUE', 'ACCEPTED'] as const
 export type SignoffStatus = (typeof SIGNOFF_STATUSES)[number]
-/** The sign-off ping SLA: a due record unacknowledged this long is overdue (`overdue --minutes` overrides). */
+const LEDGER_STATUSES: readonly string[] = [...SIGNOFF_STATUSES, ...AUDIT_STATUSES]
+/** The sign-off ping SLA: a due record unacknowledged (or a delivered audit unverified) this long is overdue (`overdue --minutes` overrides). */
 export const OVERDUE_AFTER_MINUTES = 15
 
 interface SignoffCore {
@@ -61,14 +87,10 @@ export type PendingSignoff =
       readonly acceptedAt: string
     })
 
-export type OverdueReason = 'due_elapsed' | 'branches_landed'
-export interface OverdueSignoff {
-  readonly record: PendingSignoff
-  readonly reason: OverdueReason
-}
-
-/** Validation / state-transition failure: the CLI reports it as a usage error (exit 2) and writes nothing. */
-export class SignoffLedgerError extends Error {}
+type LedgerRecord = PendingSignoff | AuditDelivery
+export type OverdueSignoff =
+  | { readonly record: PendingSignoff; readonly reason: 'due_elapsed' | 'branches_landed' }
+  | { readonly record: AuditDelivery; readonly reason: 'audit_unverified' }
 
 const KEYS: readonly string[] = [
   'status',
@@ -92,30 +114,17 @@ const LOCK_OPTS = {
   busyCode: 'PENDING_SIGNOFFS_BUSY',
 }
 
-const fail = (msg: string): never => {
-  throw new SignoffLedgerError(msg)
-}
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** A non-empty, non-whitespace string (trimmed); `what` names the field in the error. */
-export function signoffSlug(v: unknown, what: string): string {
-  return typeof v === 'string' && v.trim() ? v.trim() : fail(`${what} must be a non-empty string`)
-}
-const iso = (v: unknown, what: string): string =>
-  typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : fail(`${what} must be an ISO time`)
-const nullable = <T,>(v: unknown, parse: (x: unknown) => T): T | null =>
-  v === null ? null : parse(v)
 const sha = (v: unknown, what: string): string =>
   typeof v === 'string' && SHA_RE.test(v) ? v : fail(`${what} must be a hex commit sha`)
 const list = (v: unknown, what: string, item: (x: unknown, w: string) => string): string[] =>
   Array.isArray(v) ? v.map((x, i) => item(x, `${what}[${i}]`)) : fail(`${what} must be an array`)
 const union = (a: readonly string[], b: readonly string[]): string[] => [...new Set([...a, ...b])]
 
-function parseRecord(raw: unknown): PendingSignoff {
-  if (!isObj(raw)) return fail('record must be a JSON object')
-  const unknown = Object.keys(raw).filter(k => !KEYS.includes(k))
-  if (unknown.length) fail(`unknown key(s) ${unknown.join(', ')}`)
+function parseSignoff(raw: Record<string, unknown>): PendingSignoff {
+  rejectUnknownKeys(raw, KEYS)
   const core: SignoffCore = {
     originRoom: signoffSlug(raw.originRoom, 'originRoom'),
     milestoneId: signoffSlug(raw.milestoneId, 'milestoneId'),
@@ -142,7 +151,7 @@ function parseRecord(raw: unknown): PendingSignoff {
         acceptedAt: iso(raw.acceptedAt, 'acceptedAt'),
       }
     default:
-      return fail(`status must be one of ${SIGNOFF_STATUSES.join('|')}`)
+      return fail(`status must be one of ${LEDGER_STATUSES.join('|')}`)
   }
 }
 
@@ -157,44 +166,92 @@ export function pendingSignoffsPath(env: Readonly<Record<string, string | undefi
     : join(resolveKovoStateDir(env), PENDING_SIGNOFFS_FILENAME)
 }
 
+interface Ledger {
+  readonly signoffs: PendingSignoff[]
+  readonly audits: AuditDelivery[]
+}
+
 /** Parse the JSONL ledger (missing file = empty); any bad line throws `<file>:<line>: <reason>`. */
-export function loadPendingSignoffs(file: string): PendingSignoff[] {
+function loadLedger(file: string): Ledger {
+  const ledger: Ledger = { signoffs: [], audits: [] }
   let text: string
   try {
     text = readFileSync(file, 'utf8')
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return ledger
     throw err
   }
   const seen = new Set<string>()
-  return text.split('\n').flatMap((line, i) => {
-    if (!line.trim()) return []
+  const once = (key: string, what: string): void => {
+    if (seen.has(key)) fail(`duplicate record ${what}`)
+    seen.add(key)
+  }
+  for (const [i, line] of text.split('\n').entries()) {
+    if (!line.trim()) continue
     try {
-      const r = parseRecord(JSON.parse(line))
-      const key = JSON.stringify([r.originRoom, r.milestoneId])
-      if (seen.has(key)) fail(`duplicate record room=${r.originRoom} milestone=${r.milestoneId}`)
-      seen.add(key)
-      return [r]
+      const raw: unknown = JSON.parse(line)
+      if (!isObj(raw)) fail('record must be a JSON object')
+      else if (isAuditStatus(raw.status)) {
+        const a = parseAuditDelivery(raw)
+        once(`audit ${auditKey(a)}`, `audit stream=${a.stream} report=${a.report}`)
+        ledger.audits.push(a)
+      } else {
+        const r = parseSignoff(raw)
+        const key = JSON.stringify([r.originRoom, r.milestoneId])
+        once(`signoff ${key}`, `room=${r.originRoom} milestone=${r.milestoneId}`)
+        ledger.signoffs.push(r)
+      }
     } catch (err) {
       throw new Error(`${file}:${i + 1}: ${err instanceof Error ? err.message : String(err)}`)
     }
-  })
+  }
+  return ledger
 }
 
-/** Read-modify-write under `<file>.lock`; `records: null` leaves the file untouched. */
-function mutate<T>(
-  file: string,
-  fn: (records: PendingSignoff[]) => { records: PendingSignoff[] | null; result: T },
-): T {
+/** The ledger's milestone sign-offs (audit deliveries excluded). */
+export const loadPendingSignoffs = (file: string): PendingSignoff[] => loadLedger(file).signoffs
+
+/** Read-modify-write under `<file>.lock`; `next: null` leaves the file untouched. */
+function mutateLedger<T>(file: string, fn: (l: Ledger) => { next: Ledger | null; result: T }): T {
   return withFileLockSync(
     file,
     () => {
-      const { records, result } = fn(loadPendingSignoffs(file))
-      if (records) writeFileAtomic(file, records.map(r => `${JSON.stringify(r)}\n`).join(''))
+      const { next, result } = fn(loadLedger(file))
+      if (next) {
+        const records: LedgerRecord[] = [...next.signoffs, ...next.audits]
+        writeFileAtomic(file, records.map(r => `${JSON.stringify(r)}\n`).join(''))
+      }
       return result
     },
     LOCK_OPTS,
   )
+}
+
+/** `mutateLedger` over the sign-offs alone (audit deliveries carry over); `records: null` writes nothing. */
+function mutate<T>(
+  file: string,
+  fn: (records: PendingSignoff[]) => { records: PendingSignoff[] | null; result: T },
+): T {
+  return mutateLedger(file, ledger => {
+    const { records, result } = fn(ledger.signoffs)
+    return { next: records && { ...ledger, signoffs: records }, result }
+  })
+}
+
+/** Record a delivered read-only audit (unverified until `verifyAuditDelivery`). */
+export function recordAuditDelivery(input: AuditDeliveryInput, file: string): AuditDelivery {
+  return mutateLedger(file, ledger => {
+    const { audits, record } = deliverAudit(ledger.audits, input)
+    return { next: { ...ledger, audits }, result: record }
+  })
+}
+
+/** Close one delivered audit as verified; none (or an ambiguous stream) is a usage error. */
+function verifyAuditDelivery(input: VerifyAuditInput, file: string): AuditDelivery {
+  return mutateLedger(file, ledger => {
+    const { audits, record } = verifyAudit(ledger.audits, input)
+    return { next: { ...ledger, audits }, result: record }
+  })
 }
 
 const sameKey = (r: PendingSignoff, room: string, milestone: string): boolean =>
@@ -411,10 +468,11 @@ export function recordSignoffAccepted(input: AcceptInput, file: string): Pending
 
 /**
  * Overdue sign-offs: every `SIGNOFF_DUE` record due for at least `minutes`, plus (when `landed` is given) every
- * open record whose expected branches are non-empty and all landed on the mainline.
+ * open record whose expected branches are non-empty and all landed on the mainline, plus every delivered audit
+ * still unverified after `minutes`.
  */
 export function listOverdueSignoffs(
-  records: readonly PendingSignoff[],
+  records: readonly LedgerRecord[],
   {
     now,
     minutes,
@@ -423,11 +481,21 @@ export function listOverdueSignoffs(
 ): OverdueSignoff[] {
   const cutoff = Date.parse(iso(now, 'now')) - minutes * 60_000
   return records.flatMap((record): OverdueSignoff[] => {
-    if (record.status === 'SIGNOFF_DUE')
-      return Date.parse(record.dueAt) <= cutoff ? [{ record, reason: 'due_elapsed' }] : []
-    if (record.status === 'open' && landed && record.expectedBranches.length && landed(record))
-      return [{ record, reason: 'branches_landed' }]
-    return []
+    switch (record.status) {
+      case 'SIGNOFF_DUE':
+        return Date.parse(record.dueAt) <= cutoff ? [{ record, reason: 'due_elapsed' }] : []
+      case 'open':
+        return landed && record.expectedBranches.length && landed(record)
+          ? [{ record, reason: 'branches_landed' }]
+          : []
+      case 'AUDIT_DELIVERED':
+        return Date.parse(record.deliveredAt) <= cutoff
+          ? [{ record, reason: 'audit_unverified' }]
+          : []
+      case 'ACCEPTED':
+      case 'AUDIT_VERIFIED':
+        return []
+    }
   })
 }
 
@@ -458,7 +526,7 @@ export function signoffDueLine(r: PendingSignoff): string {
   return `SIGNOFF_DUE room=${r.originRoom} milestone=${r.milestoneId} shas=${r.landedShas.join(',')}`
 }
 
-const recordLine = (r: PendingSignoff): string =>
+const signoffLine = (r: PendingSignoff): string =>
   [
     r.status,
     `room=${r.originRoom}`,
@@ -470,12 +538,14 @@ const recordLine = (r: PendingSignoff): string =>
     ...(r.acceptedAt ? [`accepted=${r.acceptedAt}`] : []),
     ...(r.note ? [`note=${JSON.stringify(r.note)}`] : []),
   ].join('  ')
+const recordLine = (r: LedgerRecord): string => ('stream' in r ? auditLine(r) : signoffLine(r))
 
-const USAGE = `usage: node scripts/pending-signoffs.mts <register|mark-due|accept|list|overdue|digest> [options]
+const USAGE = `usage: node scripts/pending-signoffs.mts <register|mark-due|accept|verify-audit|list|overdue|digest> [options]
   register --room <slug> --milestone <id> [--branches <a,b>] [--dag <runId>] [--base <sha>] [--note <text>]
   mark-due --room <slug> [--milestone <id>] [--sha <sha>]... [--dag <runId>]... [--repo <dir>]
   accept   --room <slug> [--milestone <id>] [--sha <sha>]
-  list     [--status open|SIGNOFF_DUE|ACCEPTED] [--json]
+  verify-audit (alias mark-verified) --stream <s> [--report <path>] --verifier <ref> [--note <text>]
+  list     [--status ${LEDGER_STATUSES.join('|')}] [--json]
   overdue  [--minutes ${OVERDUE_AFTER_MINUTES}] [--json] [--check-git [--repo <dir>]]
   digest   --base <sha> [--head <sha>] [--repo <dir>] [--json]
 Ledger: $${PENDING_SIGNOFFS_PATH_ENV}, else <kovo state dir>/${PENDING_SIGNOFFS_FILENAME}
@@ -489,6 +559,9 @@ const OPTIONS = {
   base: { type: 'string' },
   head: { type: 'string' },
   note: { type: 'string' },
+  stream: { type: 'string' },
+  report: { type: 'string' },
+  verifier: { type: 'string' },
   status: { type: 'string' },
   minutes: { type: 'string' },
   repo: { type: 'string' },
@@ -496,10 +569,13 @@ const OPTIONS = {
   'check-git': { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
+const VERIFY_AUDIT_OPTIONS = ['stream', 'report', 'verifier', 'note'] as const
 const ALLOWED: Record<string, readonly string[]> = {
   register: ['room', 'milestone', 'branches', 'dag', 'base', 'note'],
   'mark-due': ['room', 'milestone', 'sha', 'dag', 'repo'],
   accept: ['room', 'milestone', 'sha'],
+  'verify-audit': VERIFY_AUDIT_OPTIONS,
+  'mark-verified': VERIFY_AUDIT_OPTIONS,
   list: ['status', 'json'],
   overdue: ['minutes', 'json', 'check-git', 'repo'],
   digest: ['base', 'head', 'repo', 'json'],
@@ -599,11 +675,26 @@ export function main(
         stdout.write(`ACCEPTED room=${r.originRoom} milestone=${r.milestoneId}\n`)
       return 0
     }
-    const records = loadPendingSignoffs(file)
+    if (cmd === 'verify-audit' || cmd === 'mark-verified') {
+      const record = verifyAuditDelivery(
+        {
+          stream: signoffSlug(v.stream, '--stream'),
+          report: v.report === undefined ? null : resolve(cwd, signoffSlug(v.report, '--report')),
+          verifier: signoffSlug(v.verifier, '--verifier'),
+          note: v.note ?? null,
+          now: now(),
+        },
+        file,
+      )
+      stdout.write(`${recordLine(record)}\n`)
+      return 0
+    }
+    const ledger = loadLedger(file)
+    const records: LedgerRecord[] = [...ledger.signoffs, ...ledger.audits]
     if (cmd === 'list') {
       const status = v.status
-      if (status !== undefined && !(SIGNOFF_STATUSES as readonly string[]).includes(status))
-        fail(`--status must be one of ${SIGNOFF_STATUSES.join('|')}`)
+      if (status !== undefined && !LEDGER_STATUSES.includes(status))
+        fail(`--status must be one of ${LEDGER_STATUSES.join('|')}`)
       const rows = records.filter(r => status === undefined || r.status === status)
       print(rows, rows.length ? `${rows.map(recordLine).join('\n')}\n` : 'no pending sign-offs\n')
       return 0

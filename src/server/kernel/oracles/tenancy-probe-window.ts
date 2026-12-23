@@ -61,6 +61,13 @@ const PROBE_CONTROL_QUIET = quiet(
   'muts',
   'tenancy_probe_control_window_unquiet',
 )
+/** W2A-B P0-5: the symmetric leg: no group member may lie in the pre-probe control -> probe window. */
+const CONTROL_PROBE_QUIET = quiet(
+  'control',
+  'probe',
+  'muts',
+  'tenancy_control_probe_window_unquiet',
+)
 /** The raw-graph exchange carried a host `seq`: its fact key is `exchangeId#seq` (a seq-less fact's seq is its index). */
 const sequenced = (x: TenancyCanaryExchange): boolean => oracleFactId(x) !== x.exchangeId
 /**
@@ -115,7 +122,8 @@ function sameSealedRequestBody(a: FactExchange, b: FactExchange): boolean {
  * only when nothing that may have changed that state lies between the probe and the control: a committed-or-uncertain
  * mutation of the exact target (any actor: an owner privatize / delete) or any principal_b-tenant mutation. `seq` is
  * completion-ordered, so sealed host order (`order` / `placeIn`) places the window; an unplaceable mutation in a
- * stamped run counts (fail closed). Pre-probe controls are left to the anchor -> probe window. Returns the control
+ * stamped run counts (fail closed). A pre-probe control binds symmetrically: nothing may lie in control -> probe
+ * either (W2A-B P0-5). Returns the control
  * predicate, applied to every selector's pick (boundary-witness E1, `findDeniedControl`, the unauth private witness);
  * the final pick is gated by its bare id, so every same-id exchange must pass (fail closed on id reuse).
  */
@@ -140,13 +148,14 @@ export function probeStateBound(
   return c => {
     const cf = graph.exchangesById.get(oracleFactId(c))
     if (!cf) return false
-    if (placedBefore(view, cf, pf)) return true // pre-probe control: the anchor -> probe window decides
     const group = muts.flatMap(m => (m.exchangeId === cf.exchangeId ? [] : [m.exchangeId]))
+    if (group.length === 0) return true
     const arms = { probe: pf.exchangeId, control: cf.exchangeId }
     const ctx = { arms, groups: { muts: group } }
-    return (
-      group.length === 0 || (!!view && evaluateObligationTree(PROBE_CONTROL_QUIET, view, ctx).ok)
-    )
+    // W2A-B P0-5: a pre-probe control (a tenant denial before a parent publish) binds probe-time state only while the
+    // control -> probe window is quiet too: the veto is symmetric, never deferred to the anchor -> probe window.
+    const spec = placedBefore(view, cf, pf) ? CONTROL_PROBE_QUIET : PROBE_CONTROL_QUIET
+    return !!view && evaluateObligationTree(spec, view, ctx).ok
   }
 }
 /** BH95: `x` (fact `xf`) was surely sent after `y` (fact `yf`) completed; seq-less never is. */

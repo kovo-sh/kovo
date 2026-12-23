@@ -30,6 +30,8 @@ import {
   autoRefusedThenDoneConfirmationsOf,
   exploreAutoMatrixConfirmationsOf,
 } from './host-confirmation-boarding.ts'
+import { RoundProjections } from './round-projections.ts'
+import { messagesPast } from './board-read-cursors.ts'
 import { leadRouteOf, renderSwarmBoardEvent, type SwarmBoard } from './swarm-board.ts'
 import * as role from './root-session.ts'
 import { PREFIX_CACHE_HIT_TURNS_COUNTER } from './types.ts'
@@ -59,7 +61,12 @@ import {
   type CodingSwarmToolOutput,
   type ToolCallBatch,
 } from './tool-surface.ts'
-import { kovoRunHostError, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
+import {
+  errorSummary,
+  kovoRunHostError,
+  WorkerScratch,
+  type SwarmWorkspace,
+} from './run-artifacts.ts'
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { SessionShell } from './session-shell.ts'
 import { WorkerTurnShape } from './worker-turn-shape.ts'
@@ -288,7 +295,6 @@ class MinimalCodingWorker {
         stopReason = 'budget'
         break
       }
-      role.beginRoleTurn(this.o.role)
       // Append-only host progress line (never a rewrite of prior history; the KV-cached prefix stays intact),
       // rendered once the engine threaded the run's budget / deadline in; a fresh session opens with its brief.
       if (this.progress && session.sessionTurns > 0) {
@@ -324,13 +330,18 @@ class MinimalCodingWorker {
       }
       this.usage.noteServed(res) // billed even when served after the stop
       if (signal.aborted) {
-        // Served after the stop: no turn, no transcript record (its tool calls would never run).
+        // Served after the stop: its tool calls never run, but a tool-less reply is the session's paid-for last word.
         this.counter('turn.served_after_stop')
+        await this.keepReplyAfterStop(res, turnStartMs)
         stopReason = 'aborted'
         break
       }
       this.usage.noteActive(this.now())
       this.turns += 1
+      // The first turn after a checkpoint reset had only pointers to the archived results: it read no delivery yet.
+      const resumed = session.checkpointResets > 0 && session.sessionTurns === 0
+      if (!resumed) role.acknowledgeRoleDeliveries(this.o.role)
+      this.o.board.reads.acknowledge(workerId, session.seenSeq)
       session.noteResponse(res) // re-bases the proactive overflow estimate on the provider-reported usage
       this.o.ledger.turns += 1
       this.counter('turn')
@@ -339,21 +350,9 @@ class MinimalCodingWorker {
       this.counter('llm.cached_input_tokens', cachedInputTokens)
       if (cachedInputTokens > 0) this.o.rt.telemetry.recordCounter(PREFIX_CACHE_HIT_TURNS_COUNTER)
       this.turnShape.noteTurn(res)
-      await session.append(
-        {
-          role: 'assistant',
-          content: res.text,
-          ...(res.toolCalls.length > 0 ? { tool_calls: res.toolCalls } : {}),
-          ...(res.reasoning ? { reasoning: res.reasoning } : {}), // verbatim, replayed every later turn (Law 1)
-        },
-        {
-          metadata: {
-            ...turnUsageMetadata(res, this.now() - turnStartMs),
-            ...(res.thinking?.trim() ? { thinking: res.thinking } : {}),
-          },
-        },
-      )
+      await this.appendServedTurn(res, turnStartMs)
       if (signal.aborted) {
+        if (res.toolCalls.length === 0) this.leads.finalReply(res.text)
         stopReason = 'aborted' // stopped while the pre-stop turn was appended: its tool calls never execute
         break
       }
@@ -381,7 +380,15 @@ class MinimalCodingWorker {
           await session.append({ role: 'user', content: notice }, { metadata: { narration: true } })
           continue
         }
-        if (textOnly.kind === 'reply') this.leads.finalReply(res.text) // persisted before the session ends
+        if (textOnly.kind === 'reply') {
+          this.leads.finalReply(res.text) // persisted before the session ends
+          // A Root message landed while this reply was generated: the loop's next board delta delivers it.
+          if (messagesPast(this.o.board, workerId, session.seenSeq).length > 0) {
+            this.counter('message.read_before_finish')
+            this.turnShape.holdReply()
+            continue
+          }
+        }
         stopReason = textOnly.kind === 'exhausted' ? 'empty_response' : 'finished'
         break
       }
@@ -393,6 +400,36 @@ class MinimalCodingWorker {
     const counts = { turns, toolCalls, spills, checkpointResets: session.checkpointResets }
     const summary = this.turnShape.exitSummary()
     return { workerId, area: o.area, ...counts, confirmed, stopReason, summary }
+  }
+
+  /** One served turn, appended verbatim with its usage. */
+  private appendServedTurn(res: SwarmLlmResponse, turnStartMs: number): Promise<void> {
+    return this.session.append(
+      {
+        role: 'assistant',
+        content: res.text,
+        ...(res.toolCalls.length > 0 ? { tool_calls: res.toolCalls } : {}),
+        ...(res.reasoning ? { reasoning: res.reasoning } : {}), // verbatim, replayed every later turn (Law 1)
+      },
+      {
+        metadata: {
+          ...turnUsageMetadata(res, this.now() - turnStartMs),
+          ...(res.thinking?.trim() ? { thinking: res.thinking } : {}),
+        },
+      },
+    )
+  }
+
+  /** A tool-less reply served after the stop: durable lead, report summary and transcript (no counted turn). */
+  private async keepReplyAfterStop(res: SwarmLlmResponse, turnStartMs: number): Promise<void> {
+    if (res.toolCalls.length > 0 || res.text.trim() === '') return
+    const { board, workerId } = this.o
+    if (board.isDisposed()) return this.counter('turn.final_reply_after_dispose') // abandoned past the drain grace
+    this.counter('turn.final_reply_after_stop')
+    this.turnShape.noteTurn(res)
+    board.reads.acknowledge(workerId, this.session.seenSeq)
+    this.leads.finalReply(res.text)
+    await this.appendServedTurn(res, turnStartMs)
   }
 
   /** A fresh `wN.rK` session's resume facts (latest `r<N>`); the Root's footer re-bases to a full one. */
@@ -560,13 +597,12 @@ class MinimalCodingWorker {
     this.recordRunExchanges(out.exchanges)
     // `kovo.diff` reading: raw facts + copy-paste `--prove` commands; the agent decides whether to prove.
     this.counter(`kovo_run.diff_settle.${out.autoSettle.kind}`)
-    const text = renderExploreOutput(id, out, this.scratch.shared, a.json)
-    try {
-      this.scratch.shareExploreArchive(out.exchanges)
-    } catch (err) {
-      this.counter('kovo_run.archive_share_error')
-      return kovoRunHostError(`${text}\nkovo-run: host error: `, err)
-    }
+    // The round already ran: a failed share is a host note on its outcome, never a retryable host error.
+    const projections = new RoundProjections('explore', this.swarmCounter)
+    projections.run('archive_share', undefined, () =>
+      this.scratch.shareExploreArchive(out.exchanges),
+    )
+    const text = renderExploreOutput(id, projections.annotate(out), this.scratch.shared, a.json)
     return { exitCode: out.exitCode, text }
   }
 
@@ -654,8 +690,12 @@ class MinimalCodingWorker {
     try {
       this.scratch.stageProveRun(seq, { ...run, ...at }, n => this.counter(n))
     } catch (err) {
+      // The verdict stands (never a retryable host error); `--json` stays one parseable document (counted only).
       this.counter('kovo_run.prove_run_stage_error')
-      return kovoRunHostError(`${r.text}\nkovo-run: host error: `, err)
+      if (!args.json) {
+        const notice = `[host notice] exchanges/p${seq}.json not written (this verdict is final): ${errorSummary(err)}`
+        return { exitCode: r.exitCode, text: `${r.text}\n${notice}` }
+      }
     }
     return { exitCode: r.exitCode, text: r.text }
   }

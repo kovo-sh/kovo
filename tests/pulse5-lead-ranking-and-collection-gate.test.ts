@@ -48,13 +48,13 @@ import { strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 const PUBLIC_OBJECT = '7301'
 const RESTRICTED_OBJECT = '7302'
 
-/** The premise-stripped rejected capsule, its probe retargeted onto `object` (the other facts untouched). */
+/** The premise-stripped rejected capsule, its probe and the refused peer retargeted onto `object`. */
 function capsuleOn(object: string): KernelInputSnapshotV1 {
   const snap = JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSnapshotV1
   return {
     ...snap,
     facts: snap.facts.map(f =>
-      f.exchangeId === snap.claims.probe
+      f.exchangeId === snap.claims.probe || f.exchangeId === 'peer_rotate'
         ? { ...f, path: `/api/orgs/${object}/api-keys/rotate` }
         : f,
     ),
@@ -108,7 +108,7 @@ const SIBLING_DENIAL: ObservedDenialFact = {
   refused: {
     persona: { handle: 'member_a', role: 'member', tenantRef: 'tenant-a' },
     path: `/api/orgs/${RESTRICTED_OBJECT}/members`,
-    status: 404,
+    status: 403,
   },
   served: {
     persona: { handle: 'owner_a', role: 'owner', tenantRef: 'tenant-a' },

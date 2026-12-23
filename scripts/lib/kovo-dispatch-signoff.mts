@@ -10,15 +10,21 @@
  * A brief whose heading cites a Design-Jam authority (`` `DESIGN-JAM-<ID>: <opt>` ``, `designJamAuthority`) MUST
  * declare the pair: otherwise the jam never learns its implement branches landed. The parse fails closed with
  * `SIGNOFF_ORIGIN_MISSING` (exit 2, pre-spawn); briefs without that heading stay ad-hoc and never need it.
+ *
+ * Read-only Opus 5.6 audits (`recordAuditDeliveries`) land nothing, so they never enter the milestone path: each
+ * clean delivery is recorded in the same ledger and stays `overdue` until `pending-signoffs.mts verify-audit`.
  */
 import { designJamAuthority } from './cutover-manifest-check.mts'
 import {
   markSignoffDue,
   pendingSignoffsPath,
+  recordAuditDelivery,
   registerPendingSignoff,
   signoffDueLine,
 } from '../pending-signoffs.mts'
+import { OPUS_CYBER_56_MODEL } from './dispatch-cyber-env.mts'
 import { branchLandedOnMainline } from './kovo-dispatch-dag-landed.mts'
+import { OPUS56_MODEL } from './kovo-dispatch-escalation.mts'
 import { STREAM_BRANCH_PREFIX } from './merge-train-stream-key.mts'
 
 export const ORIGIN_ROOM_FLAG = '--origin-room'
@@ -220,6 +226,50 @@ function groupSignoffJobs(jobs: readonly SignoffJob[]): Map<string, Group> {
     groups.set(key, g)
   }
   return groups
+}
+
+/** A settled dispatch row (kovo-dispatch.mjs `executePlan`): `out` is set only once the report file was written. */
+export interface SettledRow {
+  readonly stream: string
+  readonly mode: string
+  readonly model: string
+  readonly exit: number
+  readonly out?: string | null
+  readonly log?: string | null
+}
+/** Dispatch aliases (and the pinned id) of the zero-trust model whose audits need a cross-family check. */
+const OPUS56_AUDIT_MODELS: readonly string[] = [
+  OPUS56_MODEL,
+  OPUS_CYBER_56_MODEL,
+  'claude-opus-5-6',
+]
+
+/** Record every clean read-only Opus 5.6 research row as a delivered, still unverified audit. */
+export function recordAuditDeliveries(
+  rows: readonly SettledRow[],
+  {
+    env,
+    say,
+    now = () => new Date().toISOString(),
+  }: {
+    env: Readonly<Record<string, string | undefined>>
+    say: (line: string) => void
+    now?: () => string
+  },
+): void {
+  for (const r of rows) {
+    if (r.exit !== 0 || r.mode !== 'research' || !OPUS56_AUDIT_MODELS.includes(r.model)) continue
+    const report = r.out ?? r.log ?? null
+    const where = `stream=${r.stream} model=${r.model} report=${report ?? ''}`
+    try {
+      const input = { stream: r.stream, model: r.model, report, now: now() }
+      recordAuditDelivery(input, pendingSignoffsPath(env))
+      say(`${PRE} AUDIT_DELIVERED ${where} (close with pending-signoffs.mts verify-audit)`)
+    } catch (err) {
+      // The report is already delivered: the job's exit stands, the missed record is reported loudly.
+      say(`${PRE} AUDIT_LEDGER_FAILED ${where} error=${JSON.stringify(String(err))}`)
+    }
+  }
 }
 
 export function createDispatchSignoffs(

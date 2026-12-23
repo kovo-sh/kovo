@@ -181,6 +181,7 @@ function candidateRejectOf(s: {
     failedStage: r.failedStage,
     facts: r.facts,
     obligationUnsat: r.obligationUnsat,
+    primitiveMiss: r.primitiveMiss,
     citations: r.citations,
     errorLine: r.errorLine,
   }

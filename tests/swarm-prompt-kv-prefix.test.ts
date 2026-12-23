@@ -17,7 +17,7 @@ import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swa
 import { renderRootProgressLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import {
   buildWorkerSystemPrompt,
-  POST_CONFIRM_ESCALATION_LINE,
+  NON_DESTRUCTIVE_SAFETY_RULES,
   ROOT_RUNWAY_FRAMING,
   SESSION_OPENING_TAIL,
   type WorkerPromptRuntime,
@@ -186,8 +186,8 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
       assert.equal(staticHead(prompt).includes(strata), false, 'hunting hint deleted')
       assert.equal(staticHead(prompt).includes(unproved), false, 'hunting hint deleted')
       assert.ok(
-        staticHead(prompt).includes('blind empty-body ({}) POST'),
-        'settings-write rule is a safety bullet',
+        staticHead(prompt).includes(NON_DESTRUCTIVE_SAFETY_RULES),
+        'the two operational safety lines ride every head',
       )
     }
     assert.ok(
@@ -207,17 +207,18 @@ test('wait_for_workers schema exposes waitSec only (no timeoutSec alias)', () =>
   assert.doesNotMatch(WAIT_FOR_WORKERS_PI_TOOL.description, /timeoutSec/)
 })
 
-test('root / child_verify heads carry the post-confirm escalation line byte-identically; child_audit omits it', () => {
+test('session heads stay byte-identical across rebuilds and targets; no post-confirm escalation prose rides any', () => {
   const build = (kind: 'root' | 'child_verify' | 'child_audit', origin: string) =>
     buildWorkerSystemPrompt(runtime(origin, 'p', oracleNames, true), `${origin}/`, kind)
-  for (const kind of ['root', 'child_verify'] as const) {
+  for (const kind of ['root', 'child_verify', 'child_audit'] as const) {
     const first = staticHead(build(kind, 'http://a.test'))
     // A later turn / checkpoint reset re-renders the prompt; the head never drifts across rebuilds or targets.
     assert.equal(staticHead(build(kind, 'http://a.test')), first, kind)
     assert.equal(staticHead(build(kind, 'https://b.example')), first, kind)
-    assert.ok(first.includes(POST_CONFIRM_ESCALATION_LINE), kind)
+    // kovo.chain stays reachable through the preamble Recipes line; the escalation paragraph is gone.
+    assert.equal(first.includes('foothold, not an endpoint'), false, kind)
+    assert.ok(first.includes('kovo.chain()'), kind)
   }
-  assert.equal(build('child_audit', 'http://a.test').includes(POST_CONFIRM_ESCALATION_LINE), false)
 })
 
 describe('capability manifest run facts: Tier-1 head byte-identical across run topologies', () => {

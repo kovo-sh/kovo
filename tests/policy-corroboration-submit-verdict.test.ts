@@ -142,9 +142,24 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
       OFFERED,
     )
     assert.match(text, new RegExp(`^submit_verdict rejected \\(${reason}: d\\)`))
-    assert.match(text, /call submit_verdict again\.$/)
-    assert.ok(text.includes('platformGlobalAuthority'), reason)
   }
+  const malformed = submitVerdictRejectionText(
+    { kind: 'authority_rejected', reason: 'platform_global_authority_not_offered', detail: 'd' },
+    OFFERED,
+  )
+  assert.ok(malformed.includes('platformGlobalAuthority'))
+  assert.match(malformed, /call submit_verdict again\.$/)
+  // A self-contradiction is settled by its own fact: the reply never coaches the value a conviction would need.
+  const contradiction = submitVerdictRejectionText(
+    {
+      kind: 'authority_rejected',
+      reason: 'restriction_contradicts_platform_global_authority',
+      detail: 'd',
+    },
+    OFFERED,
+  )
+  assert.match(contradiction, /a later EXPLICIT_RESTRICTION_VIOLATED is not accepted/)
+  assert.ok(!contradiction.includes('bypassed_or_misapplied'))
   const text = submitVerdictRejectionText(
     { kind: 'malformed', reason: 'violation_case_not_string', detail: 'blank' },
     OFFERED,

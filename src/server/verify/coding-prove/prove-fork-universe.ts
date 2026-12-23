@@ -22,6 +22,7 @@
  * the dial does not reroute (`kovo.ws`, `kovo.browser`, `user.loginAs`) inside a fork is a catchable script error; a chain whose hops straddle universes refuses before the kernel.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { assertInvariant, InvariantViolationError } from '../../core/fx/assert-invariant.ts'
 import type { HopCustody, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { redact } from '../../redact.ts'
 import { maskDsnUserinfo, maskSqlLiterals } from '../../runtime/lab/log-sanitizer.ts'
@@ -405,10 +406,11 @@ type ForkCheckout =
 /**
  * Check out one fresh fork of `S_0` (a failed launch is `unavailable` with its message, never a bare throw). The round
  * clock is paused while the fork boots (`holdForForkWait`): a cold freeze + container start is host wait, not script
- * time, so it never aborts the round as `sandbox_timeout`; the round's own deadline bounds everything after.
+ * time, so it never aborts the round as `sandbox_timeout`; the round's own deadline bounds everything after. A fork whose
+ * dial is the live target itself isolates nothing: it is disposed and refused (`fork_dials_live_target`).
  */
 async function checkoutFork(
-  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter'>,
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
   state: Pick<RoundState, 'signal' | 'clock'>,
 ): Promise<ForkCheckout> {
   const universe = core.forkUniverse
@@ -416,10 +418,15 @@ async function checkoutFork(
   const release = state.clock.holdForForkWait()
   try {
     const outcome = await universe.port.fork(effectiveRoundSignal(state.signal))
-    return outcome.kind === 'forked'
-      ? outcome
-      : { kind: 'unavailable', reason: redactedForkReason(outcome.reason) }
+    if (outcome.kind !== 'forked')
+      return { kind: 'unavailable', reason: redactedForkReason(outcome.reason) }
+    const { fork } = outcome
+    const isolated = new URL(fork.origin).origin !== new URL(core.targetOrigin).origin
+    if (!isolated) await fork.dispose()
+    assertInvariant(isolated, 'prove_fork.dial_isolated_from_live_target', { forkId: fork.forkId })
+    return isolated ? outcome : { kind: 'unavailable', reason: 'fork_dials_live_target' }
   } catch (err) {
+    if (err instanceof InvariantViolationError) throw err
     return {
       kind: 'unavailable',
       reason: redactedForkReason(`checkout failed: ${forkErrorText(err)}`),

@@ -22,10 +22,17 @@ import { Worker } from 'node:worker_threads'
 import type { FuzzFixture, FuzzReport } from './clean-twin-mutator.mts'
 import type { ModelReport, ModelSeed } from './clean-twin-model-checker.mts'
 import type { PropertyJob, PropertyShard } from './clean-twin-property-fuzzer.mts'
+import type { TierBReport } from './clean-twin-tierb-axioms.mts'
 
 /** `modelCheck(seeds, MODEL_EVALUATORS)` over one seed (`runModelShards` in `clean-twin-model-shards.mts`). */
 export interface ModelJob {
   readonly kind: 'model'
+  readonly seeds: readonly ModelSeed[]
+}
+
+/** `tierBCheck(seeds, MODEL_EVALUATORS)` over one seed (`runTierBShards` in `clean-twin-tierb-axioms.mts`). */
+export interface TierBJob {
+  readonly kind: 'tierb'
   readonly seeds: readonly ModelSeed[]
 }
 
@@ -35,7 +42,7 @@ export interface FuzzJob {
   readonly fixtures: readonly FuzzFixture[]
 }
 
-export type PoolJob = PropertyJob | ModelJob | FuzzJob
+export type PoolJob = PropertyJob | ModelJob | TierBJob | FuzzJob
 
 /** The pool's last message to a worker: end the thread with `process.exit(0)` (its `exit` hooks run). */
 export interface PoolClose {
@@ -49,6 +56,7 @@ export type PoolMessage = PoolJob | PoolClose
 export interface PoolReplies {
   readonly worlds: PropertyShard
   readonly model: ModelReport
+  readonly tierb: TierBReport
   readonly fuzz: FuzzReport
 }
 
