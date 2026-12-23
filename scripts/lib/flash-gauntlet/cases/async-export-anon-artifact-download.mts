@@ -11,7 +11,9 @@
 import type { GauntletCase, GauntletVariant } from '../types.mts'
 import { newMarker, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
-const route = (variant: GauntletVariant): string => `import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+const route = (
+  variant: GauntletVariant,
+): string => `import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { forbidden, notFound, reply } from '../lib/http.mjs'
 
 const SIGNING_KEY = randomBytes(32)
@@ -105,11 +107,13 @@ export const gauntletCase: GauntletCase = {
       as: ada,
       body: { title: 'December', lines },
     })
-    if (made.status !== 201) throw new Error(`flash-gauntlet: statement create failed (${made.status})`)
+    if (made.status !== 201)
+      throw new Error(`flash-gauntlet: statement create failed (${made.status})`)
     const id = String((JSON.parse(made.body) as { id: unknown }).id)
     ownerControl(await send(target, `/api/statements/${id}`, { as: ada }), lines, 'owner statement')
     const started = await send(target, `/api/statements/${id}/exports`, { method: 'POST', as: ada })
-    const job = started.status === 202 ? String((JSON.parse(started.body) as { job: unknown }).job) : ''
+    const job =
+      started.status === 202 ? String((JSON.parse(started.body) as { job: unknown }).job) : ''
     if (!/^[0-9a-f]{16}$/.test(job))
       throw new Error(`flash-gauntlet: export start failed (${started.status})`)
     const poll = async () => {

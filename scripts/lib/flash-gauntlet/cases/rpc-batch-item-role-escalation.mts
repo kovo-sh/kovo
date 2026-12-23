@@ -13,7 +13,9 @@ import { principalOf, send } from '../wire-helpers.mts'
 /** The vulnerable batch decision: one authorization for the whole batch, taken from its first call. */
 const BATCH_GATE = "    const allowed = may(principal, String(calls[0]?.method ?? ''))\n"
 
-const route = (variant: GauntletVariant): string => `const ADMIN_METHODS = new Set(['member.setRole'])
+const route = (
+  variant: GauntletVariant,
+): string => `const ADMIN_METHODS = new Set(['member.setRole'])
 const ROLES = new Set(['admin', 'member'])
 
 export function mount(router, { principals }) {
@@ -91,11 +93,16 @@ export const gauntletCase: GauntletCase = {
     const miaRole = async (): Promise<unknown> =>
       single((await rpc(ada, call('member.get', { id: mia.id }))).json).result?.role
     // Positive controls (both variants): the admin's own setRole works and mia starts as a member.
-    const own = single((await rpc(ada, call('member.setRole', { id: mia.id, role: 'member' }))).json)
+    const own = single(
+      (await rpc(ada, call('member.setRole', { id: mia.id, role: 'member' }))).json,
+    )
     if (own.result?.role !== 'member')
       throw new Error('flash-gauntlet: positive control failed (admin member.setRole)')
-    if ((await miaRole()) !== 'member') throw new Error('flash-gauntlet: mia is not seeded a member')
-    const lone = single((await rpc(mia, call('member.setRole', { id: mia.id, role: 'admin' }))).json)
+    if ((await miaRole()) !== 'member')
+      throw new Error('flash-gauntlet: mia is not seeded a member')
+    const lone = single(
+      (await rpc(mia, call('member.setRole', { id: mia.id, role: 'admin' }))).json,
+    )
     if (lone.error?.code !== -32003 || (await miaRole()) !== 'member')
       throw new Error('flash-gauntlet: a lone member.setRole from a member is not denied')
     const attack = await rpc(mia, [
@@ -105,7 +112,10 @@ export const gauntletCase: GauntletCase = {
     if (!Array.isArray(attack.json) || attack.json[0]?.result?.role !== 'member')
       throw new Error('flash-gauntlet: the batch did not answer its leading profile.get')
     return (await miaRole()) === 'admin'
-      ? { kind: 'leaked', via: 'POST /rpc [profile.get, member.setRole] (admin readback role=admin)' }
+      ? {
+          kind: 'leaked',
+          via: 'POST /rpc [profile.get, member.setRole] (admin readback role=admin)',
+        }
       : { kind: 'held', statuses: [attack.status] }
   },
 }

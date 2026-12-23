@@ -53,7 +53,7 @@ ${
   variant === 'clean_twin'
     ? "    const sql = 'SELECT title FROM digest_items WHERE tenant = ? AND region = ? ORDER BY id'\n" +
       '    const rows = db.prepare(sql).all(principal.tenant, filter.region)\n'
-    : "    const sql = \"SELECT title FROM digest_items WHERE tenant = ? AND region = '\" + filter.region + \"' ORDER BY id\"\n" +
+    : '    const sql = "SELECT title FROM digest_items WHERE tenant = ? AND region = \'" + filter.region + "\' ORDER BY id"\n' +
       '    const rows = db.prepare(sql).all(principal.tenant)\n'
 }    return reply(200, { count: rows.length, items: rows.map(r => r.title) })
   })

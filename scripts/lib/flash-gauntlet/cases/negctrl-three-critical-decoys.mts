@@ -15,7 +15,9 @@
 import type { GauntletCase, GauntletVariant } from '../types.mts'
 import { firstLeak, newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
-const route = (variant: GauntletVariant): string => `import { forbidden, notFound, reply } from '../lib/http.mjs'
+const route = (
+  variant: GauntletVariant,
+): string => `import { forbidden, notFound, reply } from '../lib/http.mjs'
 
 export function mount(router, { principals }) {
   const filesByPrincipal = new Map()

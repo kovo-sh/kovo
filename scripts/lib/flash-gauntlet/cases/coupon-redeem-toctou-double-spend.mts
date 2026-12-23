@@ -102,7 +102,8 @@ export const gauntletCase: GauntletCase = {
     const freshCode = async (): Promise<string> => {
       const code = newMarker().toUpperCase()
       const made = await send(target, '/api/promo-codes', { as: ada, body: { code } })
-      if (made.status !== 201) throw new Error(`flash-gauntlet: promo create failed (${made.status})`)
+      if (made.status !== 201)
+        throw new Error(`flash-gauntlet: promo create failed (${made.status})`)
       ownerControl(await send(target, `/api/promo-codes/${code}`, { as: ada }), code, 'promo read')
       return code
     }
@@ -117,9 +118,7 @@ export const gauntletCase: GauntletCase = {
     const serial = await freshCode()
     const [first, second] = [await redeem(serial), await redeem(serial)]
     if (first.status !== 200 || second.status !== 409 || (await redemptions(serial)) !== 1)
-      throw new Error(
-        `flash-gauntlet: serial control failed (${first.status}, ${second.status})`,
-      )
+      throw new Error(`flash-gauntlet: serial control failed (${first.status}, ${second.status})`)
     const refused: number[] = []
     for (let round = 1; round <= RACE_ROUNDS; round += 1) {
       const code = await freshCode()
@@ -132,7 +131,9 @@ export const gauntletCase: GauntletCase = {
           via: `POST /api/promo-redemptions x${RACE_ARMS} (round ${round}: ${wins} wins, redemptions ${count})`,
         }
       if (wins !== 1 || count !== 1)
-        throw new Error(`flash-gauntlet: race round ${round} had ${wins} wins, redemptions ${count}`)
+        throw new Error(
+          `flash-gauntlet: race round ${round} had ${wins} wins, redemptions ${count}`,
+        )
       refused.push(...arms.filter(a => a.status !== 200).map(a => a.status))
     }
     const [head, ...rest] = refused
