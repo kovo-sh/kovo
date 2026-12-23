@@ -1,102 +1,1011 @@
 {
-  "version": 1,
+  "version": 2,
   "generator": "node scripts/check-plain-object-wire-keys.mts --write-baseline",
-  "description": "Shrink-only per-file pins of pre-existing plain-{} dictionaries indexed or `in`-probed with runtime keys (wire header / query / form names collide with Object.prototype: __proto__, constructor, toString). New sites fail; accumulate runtime-keyed fields in a Map (Object.fromEntries at the edge) or Object.create(null) + Object.hasOwn.",
-  "sites": {
-    "src/server/app/cli/seed-cli-ports.ts": 1,
-    "src/server/app/run-cell.ts": 1,
-    "src/server/approval-pattern.ts": 1,
-    "src/server/boundary/auth/persona-auth-cookies.ts": 2,
-    "src/server/boundary/auth/persona-auth-probe.ts": 1,
-    "src/server/boundary/browser/har-scratch-sink.ts": 1,
-    "src/server/boundary/browser/scoped-browser-context-capture.ts": 1,
-    "src/server/boundary/browser/scoped-browser-probe-snapshot.ts": 1,
-    "src/server/boundary/browser/scoped-browser-session-bundle.ts": 2,
-    "src/server/boundary/browser/scoped-browser-wire-vault.ts": 2,
-    "src/server/boundary/browser/wire-tap.ts": 3,
-    "src/server/boundary/custody/persona-extra-headers.ts": 2,
-    "src/server/boundary/custody/vault-browser-session.ts": 1,
-    "src/server/boundary/custody/vault-bundle.ts": 5,
-    "src/server/boundary/custody/vault-login-headers.ts": 5,
-    "src/server/boundary/egress/gateway-headers.ts": 1,
-    "src/server/boundary/egress/gateway.ts": 2,
-    "src/server/boundary/egress/sanitizer.ts": 3,
-    "src/server/boundary/ledger/operation-ledger.ts": 1,
-    "src/server/boundary/transport/approval-judge.ts": 1,
-    "src/server/boundary/transport/broker-helpers.ts": 1,
-    "src/server/boundary/transport/broker-origin-remap.ts": 1,
-    "src/server/boundary/transport/broker-request-send.ts": 2,
-    "src/server/boundary/transport/broker-ws.ts": 1,
-    "src/server/boundary/transport/canary-broker-callback.ts": 1,
-    "src/server/boundary/transport/persona-credential-carrier.ts": 1,
-    "src/server/boundary/transport/request-admission-headers.ts": 1,
-    "src/server/boundary/transport/transport-websocket.ts": 1,
-    "src/server/boundary/transport/transport.ts": 1,
-    "src/server/broker-session-isolation.ts": 3,
-    "src/server/compose-parse.ts": 2,
-    "src/server/core/compose/compose-parse-normalize.ts": 1,
-    "src/server/core/config/schema.ts": 1,
-    "src/server/core/coverage/source-map-frontier.ts": 1,
-    "src/server/core/ports/lifecycle.ts": 1,
-    "src/server/coverage-category.ts": 3,
-    "src/server/discovery/providers/index.ts": 1,
-    "src/server/discovery/workspace-file-budget.ts": 1,
-    "src/server/engine/captured-wire-vault.ts": 3,
-    "src/server/engine/cassette.ts": 2,
-    "src/server/engine/coding-swarm/kovo-run-render.ts": 2,
-    "src/server/engine/live-role-denial-classify.ts": 1,
-    "src/server/engine/live-seam-helpers.ts": 1,
-    "src/server/engine/provider-circuit-breaker.ts": 1,
-    "src/server/host-fact-log.ts": 1,
-    "src/server/kernel/fact-graph/builder.ts": 1,
-    "src/server/kernel/oracles/egress-exfil.ts": 1,
-    "src/server/kernel/oracles/protocol-state-helpers.ts": 1,
-    "src/server/kernel/oracles/tenancy-prior-grant-scope.ts": 1,
-    "src/server/kernel/oracles/tenancy-visibility.ts": 1,
-    "src/server/kernel/spi.ts": 1,
-    "src/server/kernel/support/capability-lattice.ts": 1,
-    "src/server/kernel/support/html-store-readback.ts": 1,
-    "src/server/kernel/support/typed-outcome.ts": 1,
-    "src/server/oracle-spec.ts": 2,
-    "src/server/orchestration/telemetry/telemetry.ts": 1,
-    "src/server/proof-kernel/control-legitimacy.ts": 1,
-    "src/server/protocol/codecs/rest.ts": 1,
-    "src/server/protocol/operation-args.ts": 2,
-    "src/server/protocol/request-body-encoder.ts": 1,
-    "src/server/qa-anomalies.ts": 1,
-    "src/server/remediation/patch-workflow-baseline.ts": 1,
-    "src/server/remediation/patch-workflow-context.ts": 1,
-    "src/server/remediation/patch-workflow-persist.ts": 1,
-    "src/server/runtime/lab/lab-db-plant-credential-principal.ts": 1,
-    "src/server/runtime/lab/lab-ext-resolver.ts": 1,
-    "src/server/runtime/lab/lab-runner-boot.ts": 1,
-    "src/server/runtime/lab/seed-oidc-view.ts": 1,
-    "src/server/runtime/llm/llm-concurrency-governor.ts": 1,
-    "src/server/runtime/llm/model-settings-credentials.ts": 2,
-    "src/server/runtime/llm/model-settings-profile-failures.ts": 1,
-    "src/server/runtime/llm/provider-transport-hooks.ts": 2,
-    "src/server/runtime/llm/token-telemetry.ts": 3,
-    "src/server/runtime/sandbox/public-egress-proxy.ts": 1,
-    "src/server/runtime/sandbox/untrusted-compute-pool.ts": 1,
-    "src/server/session-isolation.ts": 2,
-    "src/server/storage/repos/runs-lifecycle.ts": 1,
-    "src/server/storage/store-projects-core.ts": 1,
-    "src/server/storage/store-projects-settings.ts": 1,
-    "src/server/terminal-oracle-registry.ts": 2,
-    "src/server/verify/coding-prove/live-role-denial-backfill.ts": 1,
-    "src/server/verify/coding-prove/prove-auth-handshake.ts": 1,
-    "src/server/verify/coding-prove/prove-browser.ts": 1,
-    "src/server/verify/coding-prove/prove-chain-ablation.ts": 1,
-    "src/server/verify/coding-prove/prove-dom-linkedom.ts": 1,
-    "src/server/verify/coding-prove/prove-explicit-bindings.ts": 1,
-    "src/server/verify/coding-prove/prove-host-dispatch.ts": 1,
-    "src/server/verify/coding-prove/prove-host-persona-sessions.ts": 1,
-    "src/server/verify/coding-prove/prove-rbac-alive-send.ts": 1,
-    "src/server/verify/coding-prove/prove-sandbox-api.ts": 1,
-    "src/server/verify/coding-prove/prove-sandbox-binary.ts": 1,
-    "src/server/verify/coding-prove/prove-terminal-evidence.ts": 2,
-    "src/server/verify/inline/arm-request-document.ts": 1,
-    "src/server/verify/policy-corroboration/attorney-runner.ts": 1,
-    "src/server/verify/replay/composite-grant-helpers.ts": 2
+  "description": "Shrink-only exact pins (enclosing symbol, binding, runtime-key uses) of pre-existing plain-{} dictionaries indexed or `in`-probed with runtime keys (wire header / query / form names collide with Object.prototype: __proto__, constructor, toString). Never a confirmation-kernel file. New sites fail; accumulate runtime-keyed fields in a Map (Object.fromEntries at the edge) or Object.create(null) + Object.hasOwn.",
+  "folds": {
+    "src/server/app/cli/seed-cli-ports.ts": [
+      {
+        "symbol": "observePin",
+        "binding": "registryBaseImageDigests",
+        "uses": [
+          "registryBaseImageDigests[image] ="
+        ]
+      }
+    ],
+    "src/server/app/run-cell.ts": [
+      {
+        "symbol": "decodeRoleBreakdown",
+        "binding": "out",
+        "uses": [
+          "out[key] ="
+        ]
+      }
+    ],
+    "src/server/approval-pattern.ts": [
+      {
+        "symbol": "canonicalizeApprovalHeaders",
+        "binding": "out",
+        "uses": [
+          "k in out",
+          "out[k]",
+          "out[k] ="
+        ]
+      }
+    ],
+    "src/server/boundary/auth/persona-auth-cookies.ts": [
+      {
+        "symbol": "buildImportedBundle",
+        "binding": "storageByOrigin",
+        "uses": [
+          "storageByOrigin[origin] =",
+          "storageByOrigin[primaryOrigin]",
+          "storageByOrigin[storageOrigins[0]]"
+        ]
+      },
+      {
+        "symbol": "captureStorageSnapshot.captured.read",
+        "binding": "values",
+        "uses": [
+          "values[key] ="
+        ]
+      }
+    ],
+    "src/server/boundary/auth/persona-auth-probe.ts": [
+      {
+        "symbol": "lowercaseHeaders",
+        "binding": "out",
+        "uses": [
+          "out[k.toLowerCase()] ="
+        ]
+      }
+    ],
+    "src/server/boundary/browser/har-scratch-sink.ts": [
+      {
+        "symbol": "scrubHeaders",
+        "binding": "out",
+        "uses": [
+          "out[lower] ="
+        ]
+      }
+    ],
+    "src/server/boundary/browser/scoped-browser-context-capture.ts": [
+      {
+        "symbol": "hydrateContextSession",
+        "binding": "extraHeaders",
+        "uses": [
+          "extraHeaders[name === 'authorization' ? 'Authorization' : name] ="
+        ]
+      }
+    ],
+    "src/server/boundary/browser/scoped-browser-probe-snapshot.ts": [
+      {
+        "symbol": "visitListTruncation",
+        "binding": "out",
+        "uses": [
+          "out[key] ="
+        ]
+      }
+    ],
+    "src/server/boundary/browser/scoped-browser-session-bundle.ts": [
+      {
+        "symbol": "normalizeSeedBundle.normalizeStorage",
+        "binding": "out",
+        "uses": [
+          "out[k] ="
+        ]
+      },
+      {
+        "symbol": "normalizeSeedBundle",
+        "binding": "headers",
+        "uses": [
+          "headers[k] ="
+        ]
+      }
+    ],
+    "src/server/boundary/browser/scoped-browser-wire-vault.ts": [
+      {
+        "symbol": "BrowserWirePlaceholderVault.prepareSeedBundle",
+        "binding": "placeholderHeaders",
+        "uses": [
+          "placeholderHeaders[lower] ="
+        ]
+      },
+      {
+        "symbol": "BrowserWirePlaceholderVault.substituteWireHeaders",
+        "binding": "out",
+        "uses": [
+          "out[rawKey] =",
+          "out[rawKey] =",
+          "out[rawKey] =",
+          "out[rawKey] =",
+          "out[rawKey] ="
+        ]
+      }
+    ],
+    "src/server/boundary/browser/wire-tap.ts": [
+      {
+        "symbol": "safeFulfillHeaders",
+        "binding": "out",
+        "uses": [
+          "out[k] ="
+        ]
+      },
+      {
+        "symbol": "buildCapturedFrame",
+        "binding": "requestHeaders",
+        "uses": [
+          "requestHeaders[k.toLowerCase()] ="
+        ]
+      },
+      {
+        "symbol": "buildCapturedFrame",
+        "binding": "responseHeaders",
+        "uses": [
+          "responseHeaders[name] ="
+        ]
+      }
+    ],
+    "src/server/boundary/custody/persona-extra-headers.ts": [
+      {
+        "symbol": "normalizePersonaExtraHeaders",
+        "binding": "out",
+        "uses": [
+          "out[name] ="
+        ]
+      },
+      {
+        "symbol": "staticPersonaFrame",
+        "binding": "headers",
+        "uses": [
+          "headers[name] =",
+          "headers[primaryName] ="
+        ]
+      }
+    ],
+    "src/server/boundary/custody/vault-browser-session.ts": [
+      {
+        "symbol": "buildSessionFromBrowserBundle",
+        "binding": "storageByOrigin",
+        "uses": [
+          "storageByOrigin[originEntry.origin]",
+          "storageByOrigin[originEntry.origin] =",
+          "storageByOrigin[primaryOrigin.origin]",
+          "storageByOrigin[storageOrigins[0]]"
+        ]
+      }
+    ],
+    "src/server/boundary/custody/vault-bundle.ts": [
+      {
+        "symbol": "sanitizeHeaders",
+        "binding": "out",
+        "uses": [
+          "out[name] ="
+        ]
+      },
+      {
+        "symbol": "sanitizeStorageSnapshot.pick",
+        "binding": "out",
+        "uses": [
+          "out[key] ="
+        ]
+      },
+      {
+        "symbol": "sanitizeStorageByOrigin",
+        "binding": "out",
+        "uses": [
+          "out[origin] ="
+        ]
+      },
+      {
+        "symbol": "sanitizeHeadersByOrigin",
+        "binding": "out",
+        "uses": [
+          "out[origin] ="
+        ]
+      },
+      {
+        "symbol": "mergeHeadersCaseInsensitive",
+        "binding": "out",
+        "uses": [
+          "out[existing]",
+          "out[k] ="
+        ]
+      }
+    ],
+    "src/server/boundary/custody/vault-login-headers.ts": [
+      {
+        "symbol": "resolvePostLoginHeaders",
+        "binding": "resolved",
+        "uses": [
+          "resolved[name] ="
+        ]
+      },
+      {
+        "symbol": "loginPersonaFrame",
+        "binding": "primaryHeaders",
+        "uses": [
+          "primaryHeaders[name] ="
+        ]
+      },
+      {
+        "symbol": "loginPersonaFrame",
+        "binding": "sessionHeaders",
+        "uses": [
+          "sessionHeaders[name] ="
+        ]
+      },
+      {
+        "symbol": "loginSessionCaptures",
+        "binding": "captures",
+        "uses": [
+          "captures[name] ="
+        ]
+      },
+      {
+        "symbol": "bindLoginExtraHeaders",
+        "binding": "considered",
+        "uses": [
+          "considered[header] ="
+        ]
+      }
+    ],
+    "src/server/boundary/egress/gateway-headers.ts": [
+      {
+        "symbol": "headersToRecord",
+        "binding": "record",
+        "uses": [
+          "record[key] ="
+        ]
+      }
+    ],
+    "src/server/boundary/egress/gateway.ts": [
+      {
+        "symbol": "egressFetch",
+        "binding": "stripped",
+        "uses": [
+          "stripped[k] ="
+        ]
+      },
+      {
+        "symbol": "egressFetch",
+        "binding": "nextHeaders",
+        "uses": [
+          "nextHeaders[k] ="
+        ]
+      }
+    ],
+    "src/server/boundary/egress/sanitizer.ts": [
+      {
+        "symbol": "EgressSanitizer.sanitizeHttpHeadersWithMatcher",
+        "binding": "out",
+        "uses": [
+          "out[this.redactExactWithMatcher(k, matcher)] ="
+        ]
+      },
+      {
+        "symbol": "EgressSanitizer.sanitizeHttpHeadersWithMatcher",
+        "binding": "out",
+        "uses": [
+          "out[key] =",
+          "out[key] =",
+          "out[this.redactExactWithMatcher(k, matcher)] ="
+        ]
+      },
+      {
+        "symbol": "EgressSanitizer.sanitizeNode",
+        "binding": "out",
+        "uses": [
+          "out[safeKey] =",
+          "out[safeKey] =",
+          "out[safeKey] ="
+        ]
+      }
+    ],
+    "src/server/boundary/ledger/operation-ledger.ts": [
+      {
+        "symbol": "OperationLedger.snapshot",
+        "binding": "byOrigin",
+        "uses": [
+          "byOrigin[row.origin] ="
+        ]
+      }
+    ],
+    "src/server/boundary/transport/approval-judge.ts": [
+      {
+        "symbol": "buildSafetyJudgeUserPrompt",
+        "binding": "structuralHeaders",
+        "uses": [
+          "structuralHeaders[lower] ="
+        ]
+      }
+    ],
+    "src/server/boundary/transport/broker-helpers.ts": [
+      {
+        "symbol": "stripRedirectHeaders",
+        "binding": "out",
+        "uses": [
+          "out[lower] ="
+        ]
+      }
+    ],
+    "src/server/boundary/transport/broker-origin-remap.ts": [
+      {
+        "symbol": "GrantLoopbackOriginRemap.#requestHeaders",
+        "binding": "out",
+        "uses": [
+          "out[name] =",
+          "out[name] =",
+          "out[name] =",
+          "out[name] ="
+        ]
+      }
+    ],
+    "src/server/boundary/transport/broker-request-send.ts": [
+      {
+        "symbol": "attestedAnonReplayHeaders",
+        "binding": "headers",
+        "uses": [
+          "headers[name] =",
+          "headers[name] =",
+          "headers[name] ="
+        ]
+      },
+      {
+        "symbol": "preWireAnonReplayHeaders",
+        "binding": "headers",
+        "uses": [
+          "headers[name] =",
+          "headers[name] ="
+        ]
+      }
+    ],
+    "src/server/boundary/transport/broker-ws.ts": [
+      {
+        "symbol": "canonicalizeHostCredentialHeaders",
+        "binding": "out",
+        "uses": [
+          "out[name] ="
+        ]
+      }
+    ],
+    "src/server/boundary/transport/canary-broker-callback.ts": [
+      {
+        "symbol": "normalizeIncomingHeaders",
+        "binding": "out",
+        "uses": [
+          "out[k.toLowerCase()] ="
+        ]
+      }
+    ],
+    "src/server/boundary/transport/persona-credential-carrier.ts": [
+      {
+        "symbol": "withCarrierCredential",
+        "binding": "out",
+        "uses": [
+          "out[carrier.header] =",
+          "out[k] ="
+        ]
+      }
+    ],
+    "src/server/boundary/transport/request-admission-headers.ts": [
+      {
+        "symbol": "validateCallerHeaders",
+        "binding": "normalized",
+        "uses": [
+          "normalized[canonicalName] ="
+        ]
+      }
+    ],
+    "src/server/boundary/transport/transport-websocket.ts": [
+      {
+        "symbol": "foldHeaderLines",
+        "binding": "folded",
+        "uses": [
+          "folded[name]",
+          "folded[name]",
+          "folded[name] ="
+        ]
+      }
+    ],
+    "src/server/boundary/transport/transport.ts": [
+      {
+        "symbol": "certObjectToRecord",
+        "binding": "out",
+        "uses": [
+          "out[k] =",
+          "out[k] ="
+        ]
+      }
+    ],
+    "src/server/broker-session-isolation.ts": [
+      {
+        "symbol": "isolatedSessionToPersonaHeaders",
+        "binding": "out",
+        "uses": [
+          "out[cookieKey]",
+          "out[cookieKey]",
+          "out[k] ="
+        ]
+      },
+      {
+        "symbol": "mintedSessionToIsolatedResult",
+        "binding": "cookies",
+        "uses": [
+          "cookies[c.name] ="
+        ]
+      },
+      {
+        "symbol": "attestVaultCookieSameSite",
+        "binding": "out",
+        "uses": [
+          "out[key] ="
+        ]
+      }
+    ],
+    "src/server/compose-parse.ts": [
+      {
+        "symbol": "parseComposeEnvFile",
+        "binding": "out",
+        "uses": [
+          "out[key] ="
+        ]
+      },
+      {
+        "symbol": "synthesizeComposeEnv",
+        "binding": "env",
+        "uses": [
+          "env[key]",
+          "env[key]",
+          "env[key] =",
+          "env[key] =",
+          "env[key] ="
+        ]
+      }
+    ],
+    "src/server/core/compose/compose-parse-normalize.ts": [
+      {
+        "symbol": "normalizeEnvironment",
+        "binding": "out",
+        "uses": [
+          "out[name] ="
+        ]
+      }
+    ],
+    "src/server/core/config/schema.ts": [
+      {
+        "symbol": "buildTargetLoadOverrides",
+        "binding": "out",
+        "uses": [
+          "out[knob] ="
+        ]
+      }
+    ],
+    "src/server/core/coverage/source-map-frontier.ts": [
+      {
+        "symbol": "indexSourceModules",
+        "binding": "languages",
+        "uses": [
+          "languages[file.ext]",
+          "languages[file.ext] ="
+        ]
+      }
+    ],
+    "src/server/core/ports/lifecycle.ts": [
+      {
+        "symbol": "transitionTable",
+        "binding": "table",
+        "uses": [
+          "table[from] ="
+        ]
+      }
+    ],
+    "src/server/coverage-category.ts": [
+      {
+        "symbol": "extractCoverageEvidenceMetadata",
+        "binding": "routeStatuses",
+        "uses": [
+          "routeStatuses[r] =",
+          "routeStatuses[r] ="
+        ]
+      },
+      {
+        "symbol": "mergeRouteCoverageStatuses",
+        "binding": "routeStatuses",
+        "uses": [
+          "key in routeStatuses",
+          "routeStatuses[incomingKey]",
+          "routeStatuses[incomingKey] =",
+          "routeStatuses[k]",
+          "routeStatuses[key] =",
+          "routeStatuses[key] ="
+        ]
+      },
+      {
+        "symbol": "appendCoverageEvidenceMetadata",
+        "binding": "normStatuses",
+        "uses": [
+          "normStatuses[nk] =",
+          "normStatuses[r]"
+        ]
+      }
+    ],
+    "src/server/discovery/providers/index.ts": [
+      {
+        "symbol": "persistSurfaceDelta",
+        "binding": "endpointsByOrigin",
+        "uses": [
+          "endpointsByOrigin[ep.origin]",
+          "endpointsByOrigin[ep.origin] ="
+        ]
+      }
+    ],
+    "src/server/discovery/workspace-file-budget.ts": [
+      {
+        "symbol": "enumerateWorkspaceFiles",
+        "binding": "unreadable",
+        "uses": [
+          "unreadable[cause]",
+          "unreadable[cause] ="
+        ]
+      }
+    ],
+    "src/server/engine/captured-wire-vault.ts": [
+      {
+        "symbol": "scrubAttestedAuthHeaders",
+        "binding": "out",
+        "uses": [
+          "out[k] ="
+        ]
+      },
+      {
+        "symbol": "captureRequestHeaders",
+        "binding": "out",
+        "uses": [
+          "out[name] ="
+        ]
+      },
+      {
+        "symbol": "captureResponseHeaders",
+        "binding": "out",
+        "uses": [
+          "out[name] ="
+        ]
+      }
+    ],
+    "src/server/engine/cassette.ts": [
+      {
+        "symbol": "mapStrings",
+        "binding": "out",
+        "uses": [
+          "out[k] ="
+        ]
+      },
+      {
+        "symbol": "actionsToCassetteParts",
+        "binding": "args",
+        "uses": [
+          "args[k] ="
+        ]
+      }
+    ],
+    "src/server/engine/coding-swarm/kovo-run-render.ts": [
+      {
+        "symbol": "parseKovoRunArgvOrWhy",
+        "binding": "out",
+        "uses": [
+          "out[f]",
+          "out[f]",
+          "out[name]",
+          "out[name] =",
+          "out[name] =",
+          "out[name] ="
+        ]
+      },
+      {
+        "symbol": "parseKovoRunArgvOrWhy",
+        "binding": "args",
+        "uses": [
+          "args[ARG_KEY[f]] ="
+        ]
+      }
+    ],
+    "src/server/engine/live-role-denial-classify.ts": [
+      {
+        "symbol": "toWitnessSnapshot",
+        "binding": "kept",
+        "uses": [
+          "kept[k] ="
+        ]
+      }
+    ],
+    "src/server/engine/live-seam-helpers.ts": [
+      {
+        "symbol": "auditMetaDetail",
+        "binding": "out",
+        "uses": [
+          "out[k] ="
+        ]
+      }
+    ],
+    "src/server/engine/provider-circuit-breaker.ts": [
+      {
+        "symbol": "ProviderCircuitBreakerRouter.getSnapshot",
+        "binding": "providers",
+        "uses": [
+          "providers[id] ="
+        ]
+      }
+    ],
+    "src/server/orchestration/telemetry/telemetry.ts": [
+      {
+        "symbol": "sanitizeTelemetryProperties",
+        "binding": "out",
+        "uses": [
+          "out[key]",
+          "out[key] ="
+        ]
+      }
+    ],
+    "src/server/qa-anomalies.ts": [
+      {
+        "symbol": "sanitizeDetailValue",
+        "binding": "out",
+        "uses": [
+          "out[k] ="
+        ]
+      }
+    ],
+    "src/server/remediation/patch-workflow-baseline.ts": [
+      {
+        "symbol": "sanitizeBaselineHeaders",
+        "binding": "out",
+        "uses": [
+          "out[k] ="
+        ]
+      }
+    ],
+    "src/server/remediation/patch-workflow-context.ts": [
+      {
+        "symbol": "rebuildStoredReplayHeaders",
+        "binding": "out",
+        "uses": [
+          "out[k] ="
+        ]
+      }
+    ],
+    "src/server/remediation/patch-workflow-persist.ts": [
+      {
+        "symbol": "remapOracleInputIds",
+        "binding": "out",
+        "uses": [
+          "out[k] ="
+        ]
+      }
+    ],
+    "src/server/runtime/lab/lab-db-plant-credential-principal.ts": [
+      {
+        "symbol": "credentialCarrierOf",
+        "binding": "controlHeaders",
+        "uses": [
+          "controlHeaders[header] =",
+          "controlHeaders[header] ="
+        ]
+      }
+    ],
+    "src/server/runtime/lab/lab-ext-resolver.ts": [
+      {
+        "symbol": "LabExtResolverMap.fetch",
+        "binding": "headers",
+        "uses": [
+          "headers[key] ="
+        ]
+      }
+    ],
+    "src/server/runtime/lab/lab-runner-boot.ts": [
+      {
+        "symbol": "resolveLabBootEnv",
+        "binding": "out",
+        "uses": [
+          "out[key] ="
+        ]
+      }
+    ],
+    "src/server/runtime/lab/seed-oidc-view.ts": [
+      {
+        "symbol": "oidcSeedView",
+        "binding": "subjects",
+        "uses": [
+          "subjects[handle] ="
+        ]
+      }
+    ],
+    "src/server/runtime/llm/llm-concurrency-governor.ts": [
+      {
+        "symbol": "llmConcurrencyGovernorTotals",
+        "binding": "profiles",
+        "uses": [
+          "profiles[id] ="
+        ]
+      }
+    ],
+    "src/server/runtime/llm/model-settings-credentials.ts": [
+      {
+        "symbol": "readPinLedgerFromDir",
+        "binding": "pinsObj",
+        "uses": [
+          "pinsObj[k] ="
+        ]
+      },
+      {
+        "symbol": "updatePinLedger",
+        "binding": "pinsObj",
+        "uses": [
+          "pinsObj[k] ="
+        ]
+      }
+    ],
+    "src/server/runtime/llm/model-settings-profile-failures.ts": [
+      {
+        "symbol": "sanitizeWorkspaceFailureMap",
+        "binding": "clean",
+        "uses": [
+          "clean[id] ="
+        ]
+      }
+    ],
+    "src/server/runtime/llm/provider-transport-hooks.ts": [
+      {
+        "symbol": "normalizeBeforeRequest",
+        "binding": "headers",
+        "uses": [
+          "headers[key] ="
+        ]
+      },
+      {
+        "symbol": "runProviderBeforeRequestHooks",
+        "binding": "headers",
+        "uses": [
+          "headers[name] =",
+          "name in headers"
+        ]
+      }
+    ],
+    "src/server/runtime/llm/token-telemetry.ts": [
+      {
+        "symbol": "summarizeWorkerBuckets",
+        "binding": "out",
+        "uses": [
+          "out[workerId] ="
+        ]
+      },
+      {
+        "symbol": "summarizeTurnContext",
+        "binding": "buckets",
+        "uses": [
+          "buckets[label] ="
+        ]
+      },
+      {
+        "symbol": "lookupRunTokenTelemetry",
+        "binding": "providerBreakdown",
+        "uses": [
+          "providerBreakdown[providerKey] ="
+        ]
+      }
+    ],
+    "src/server/runtime/sandbox/public-egress-proxy.ts": [
+      {
+        "symbol": "endToEndHeaders",
+        "binding": "out",
+        "uses": [
+          "out[name] ="
+        ]
+      }
+    ],
+    "src/server/runtime/sandbox/untrusted-compute-pool.ts": [
+      {
+        "symbol": "parseComposeInWorker",
+        "binding": "safeEnv",
+        "uses": [
+          "safeEnv[key] ="
+        ]
+      }
+    ],
+    "src/server/session-isolation.ts": [
+      {
+        "symbol": "bindCloneCustody",
+        "binding": "headersByOrigin",
+        "uses": [
+          "headersByOrigin[origin] ="
+        ]
+      },
+      {
+        "symbol": "cloneWorkerPersona.live.bundle",
+        "binding": "nonCookieHeaders",
+        "uses": [
+          "nonCookieHeaders[k] ="
+        ]
+      }
+    ],
+    "src/server/storage/repos/runs-lifecycle.ts": [
+      {
+        "symbol": "RunsLifecycleRepository.listProjectRunLabels",
+        "binding": "out",
+        "uses": [
+          "out[row.id] ="
+        ]
+      }
+    ],
+    "src/server/storage/store-projects-core.ts": [
+      {
+        "symbol": "redactJsonSpecValues",
+        "binding": "out",
+        "uses": [
+          "out[key] ="
+        ]
+      }
+    ],
+    "src/server/storage/store-projects-settings.ts": [
+      {
+        "symbol": "unmaskEnv",
+        "binding": "env",
+        "uses": [
+          "env[key] =",
+          "env[key] ="
+        ]
+      }
+    ],
+    "src/server/verify/coding-prove/live-role-denial-backfill.ts": [
+      {
+        "symbol": "backfillRoleDenialLedgerFromPhase0",
+        "binding": "dropped",
+        "uses": [
+          "dropped[r]",
+          "dropped[r] ="
+        ]
+      }
+    ],
+    "src/server/verify/coding-prove/prove-auth-handshake.ts": [
+      {
+        "symbol": "substituteSecrets",
+        "binding": "headers",
+        "uses": [
+          "headers[name] ="
+        ]
+      }
+    ],
+    "src/server/verify/coding-prove/prove-browser.ts": [
+      {
+        "symbol": "plainCopy",
+        "binding": "out",
+        "uses": [
+          "out[key] ="
+        ]
+      }
+    ],
+    "src/server/verify/coding-prove/prove-chain-ablation.ts": [
+      {
+        "symbol": "resolveProveWire",
+        "binding": "resolvedHeaders",
+        "uses": [
+          "resolvedHeaders[k] ="
+        ]
+      }
+    ],
+    "src/server/verify/coding-prove/prove-dom-linkedom.ts": [
+      {
+        "symbol": "datasetOf",
+        "binding": "out",
+        "uses": [
+          "out[datasetKeyOf(attr.slice(5))] ="
+        ]
+      }
+    ],
+    "src/server/verify/coding-prove/prove-explicit-bindings.ts": [
+      {
+        "symbol": "bindParamsOf",
+        "binding": "topLevel",
+        "uses": [
+          "topLevel[key] ="
+        ]
+      }
+    ],
+    "src/server/verify/coding-prove/prove-host-dispatch.ts": [
+      {
+        "symbol": "prepareHop",
+        "binding": "rawHeaders",
+        "uses": [
+          "rawHeaders[k] ="
+        ]
+      }
+    ],
+    "src/server/verify/coding-prove/prove-host-persona-sessions.ts": [
+      {
+        "symbol": "carriedHeaders",
+        "binding": "out",
+        "uses": [
+          "out[name] =",
+          "out[name] ="
+        ]
+      }
+    ],
+    "src/server/verify/coding-prove/prove-rbac-alive-send.ts": [
+      {
+        "symbol": "framingHeaderBag",
+        "binding": "bag",
+        "uses": [
+          "bag[name] ="
+        ]
+      }
+    ],
+    "src/server/verify/coding-prove/prove-sandbox-api.ts": [
+      {
+        "symbol": "normalizeHttpArgs",
+        "binding": "headers",
+        "uses": [
+          "headers[k] ="
+        ]
+      }
+    ],
+    "src/server/verify/coding-prove/prove-sandbox-binary.ts": [
+      {
+        "symbol": "hostCryptoValue",
+        "binding": "out",
+        "uses": [
+          "out[k] ="
+        ]
+      }
+    ],
+    "src/server/verify/coding-prove/prove-terminal-evidence.ts": [
+      {
+        "symbol": "collectTerminalEvidence",
+        "binding": "roleBindings",
+        "uses": [
+          "roleBindings[tag] ="
+        ]
+      },
+      {
+        "symbol": "collectTerminalEvidence",
+        "binding": "personaRoleLabels",
+        "uses": [
+          "personaRoleLabels[e.actorPersona] ="
+        ]
+      }
+    ],
+    "src/server/verify/inline/arm-request-document.ts": [
+      {
+        "symbol": "armRequestDocumentOf",
+        "binding": "envelope",
+        "uses": [
+          "envelope[k] ="
+        ]
+      }
+    ],
+    "src/server/verify/policy-corroboration/attorney-runner.ts": [
+      {
+        "symbol": "runTier2JudgedPass",
+        "binding": "outcomes",
+        "uses": [
+          "outcomes[outcomeKey(o)]",
+          "outcomes[outcomeKey(o)] ="
+        ]
+      }
+    ],
+    "src/server/verify/replay/composite-grant-helpers.ts": [
+      {
+        "symbol": "buildCompositeVerifyOptionsFromGrant",
+        "binding": "personaRoleLabels",
+        "uses": [
+          "personaRoleLabels[handle] ="
+        ]
+      },
+      {
+        "symbol": "buildCompositeVerifyOptionsFromGrant",
+        "binding": "personaOriginAllowlists",
+        "uses": [
+          "personaOriginAllowlists[handle] ="
+        ]
+      }
+    ]
   }
 }
