@@ -17,6 +17,7 @@ import {
   computeDbSnapshotDigest,
   signHostDbRowSnapshotFact,
   type DbRowObservation,
+  type DbOmittedTable,
   type DbSnapshotPhase,
   type HostDbRowSnapshotFact,
 } from '../src/server/host-db-snapshot-log.ts'
@@ -32,7 +33,10 @@ import {
   decodeSessionReplyLine,
   decodeSpilledReply,
 } from '../src/server/runtime/sandbox/sandbox-reply-codecs.ts'
-import { createSpanSignedUnder } from '../src/server/verify/coding-prove/prove-db-create-bracket.ts'
+import {
+  createSpanCoversTables,
+  createSpanSignedUnder,
+} from '../src/server/verify/coding-prove/prove-db-create-bracket.ts'
 
 const ROUND_KEY = randomBytes(32).toString('hex')
 
@@ -86,7 +90,11 @@ const row = (spelling: string): DbRowObservation => ({
   cells: [{ column: 'body', valueClass: 'text', value: { kind: 'text', spelling } }],
 })
 
-const signedRead = (phase: DbSnapshotPhase, rows: readonly DbRowObservation[]) =>
+const signedRead = (
+  phase: DbSnapshotPhase,
+  rows: readonly DbRowObservation[],
+  omitted: { readonly omittedTables?: readonly DbOmittedTable[] } = {},
+) =>
   signHostDbRowSnapshotFact(
     {
       snapshotId: `epoch-1:${phase}`,
@@ -99,6 +107,7 @@ const signedRead = (phase: DbSnapshotPhase, rows: readonly DbRowObservation[]) =
       capture: {
         kind: 'complete',
         rows,
+        ...omitted,
         rowCount: rows.length,
         digest: computeDbSnapshotDigest(rows),
       },
@@ -256,5 +265,29 @@ describe('F11: compute-pool replies are decoded before they settle', () => {
       kind: 'malformed',
       reason: 'not_an_object',
     })
+  })
+})
+
+describe('AUDIT20 PR3: an owner-create span naming an uncovered table is never cited', () => {
+  const uncovered = { omittedTables: [{ table: 'note_links', reason: 'no_primary_key' as const }] }
+
+  test('a span whose every read covers its tables is citable (an empty list omits nothing)', () => {
+    const span = createSpan(signedRead('sPreProbe', [row('owner note')], { omittedTables: [] }))
+    assert.equal(createSpanSignedUnder(span, ROUND_KEY), true)
+    assert.equal(createSpanCoversTables(span), true)
+  })
+
+  test('any one signed read omitting a table (pre, post, pre-probe or post-probe) fails closed', () => {
+    const base = createSpan(signedRead('sPreProbe', [row('owner note')]))
+    const spans: DbOwnerCreateSpan[] = [
+      { ...base, sCreatePre: signedRead('sCreatePre', [], uncovered) },
+      { ...base, sCreatePost: signedRead('sCreatePost', [row('owner note')], uncovered) },
+      { ...base, sPreProbe: signedRead('sPreProbe', [row('owner note')], uncovered) },
+      { ...base, sPostProbe: { kind: 'read', fact: signedRead('sPostProbe', [], uncovered) } },
+    ]
+    for (const span of spans) {
+      assert.equal(createSpanSignedUnder(span, ROUND_KEY), true)
+      assert.equal(createSpanCoversTables(span), false)
+    }
   })
 })

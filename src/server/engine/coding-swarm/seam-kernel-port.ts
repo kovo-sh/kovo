@@ -352,7 +352,13 @@ export function createSeamKernelPort(
     dbSnapshots: seamDbSnapshotPort(st.seam, name => st.bump(name)),
     planeCaptures: seamPlaneCapturePort(st.seam, name => st.bump(name)),
     // Every checkout outcome is recorded against the universe: a refused explore write's lead reads it (`forkFactOf`).
-    forkUniverse: recordingForkUniverse(seamForkUniversePort(st.seam, name => st.bump(name))),
+    forkUniverse: recordingForkUniverse(
+      seamForkUniversePort(st.seam, name => st.bump(name)),
+      reason =>
+        recordSeamEvent(st, 'fork_checkout.unavailable', 'Fork universe checkout unavailable.', {
+          reason,
+        }),
+    ),
     getRoleDenialWitnesses: createRoleWitnessPort(
       st.seam.swarmRuntime?.liveRoleDenialLedger ?? null,
     ),

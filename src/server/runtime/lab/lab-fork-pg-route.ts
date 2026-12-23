@@ -217,6 +217,11 @@ const PACKAGED_SOCKET_DIRS: readonly string[] = [
   ...new Set(CLONED_SERVER_ADAPTERS.flatMap(adapter => adapter.packagedSocketDirs)),
 ]
 
+/** Every registered engine's cloned-server role label: this run's own clones never count as a live server. */
+const CLONE_ROLES: ReadonlySet<string> = new Set(
+  CLONED_SERVER_ADAPTERS.map(adapter => adapter.names.cloneRole),
+)
+
 /**
  * How a fork could reach a live process over its mounts, or null when it cannot: the frozen servers' mounts and socket
  * dirs unioned with every other container's mounts (an unattestable container shares everything); then, for the mounts
@@ -226,7 +231,10 @@ const PACKAGED_SOCKET_DIRS: readonly string[] = [
 async function forkReachesLiveMount(io: ForkIo, input: IsolatedForkInput): Promise<string | null> {
   const { runId, primary, primaryMounts, signal } = input
   const protectedIds = new Set([primary.id, ...input.servers.map(s0 => s0.spec.liveId)])
-  const others = await otherContainerMounts(io.exec, { runId, primary, protectedIds, signal })
+  const others = await otherContainerMounts(io.exec, {
+    ...{ runId, primary, protectedIds, signal },
+    cloneRoles: CLONE_ROLES,
+  })
   if (others.kind === 'unattested') return others.detail
   const live = input.servers.map(s0 => s0.spec)
   const shared = {

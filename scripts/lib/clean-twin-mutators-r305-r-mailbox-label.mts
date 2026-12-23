@@ -1,5 +1,5 @@
 /**
- * R3-05 P0 clean-twin mutator Family S: an own row whose owner mailbox sits under a public-suffix label equal to a short
+ * R3-05 P0 clean-twin mutator Family T: an own row whose owner mailbox sits under a public-suffix label equal to a short
  * peer tenant slug (pure, deterministic, no I/O).
  *
  * Distilled from P0 kernel-r305-audit15-kernel-p-9dcced38e68c-p0-91460cf9e9: the audit 15 (A2) rewrite of the
