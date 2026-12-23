@@ -1,0 +1,131 @@
+{
+  "id": "r305-qa-route-keyed-binding-3a843e42507e-fp",
+  "side": "fp",
+  "archetype": "r305-protocol-state-mass-assign-readback-header-selector-fp",
+  "description": "R3-05 independent review (c60-4198fac91a / c60-c02f9f85c1) rejecting FP, authority_twin_mass_assign / mass_assignment: absent-vs-present selector-plane variant. The before, benign, clean-twin and probe arms carry no tenant selector header (the server's default scope); only the after-readback adds a non-credential selector header that addresses another tenant's record, where the writer already holds the restricted value. Every readback shares one path and canonical query, so a route-keyed pairing would bind it; the all-plane pairing (sameTargetExceptValue, kind none) treats a header present on one arm and absent on the other as another target and fails closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-readback.ts",
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "authority_twin_mass_assign",
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Protocol-state mass_assignment candidate rejected (readback-header-selector-unbound)",
+    "vulnClass": "mass_assignment",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/v1/users/u-7"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ma-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory\",\"role\":\"user\"}",
+      "requestHeaders": {}
+    },
+    {
+      "id": "ma-benign",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/u-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "name": "Mallory B"
+      },
+      "requestHeaders": {}
+    },
+    {
+      "id": "ma-twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory B\",\"role\":\"user\"}",
+      "requestHeaders": {}
+    },
+    {
+      "id": "ma-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/u-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "requestHeaders": {}
+    },
+    {
+      "id": "ma-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-1\",\"name\":\"Mallory B\",\"role\":\"admin\"}",
+      "requestHeaders": {
+        "x-org-id": "org-b"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"ma-probe\"].status, expected: \"custody chain\" }"
+  },
+  "source": "independent_review"
+}
