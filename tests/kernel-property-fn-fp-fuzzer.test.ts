@@ -37,6 +37,12 @@ import {
   loadOverstrictFn,
   type QuirkCellOutcome,
 } from './helpers/quirk-kit/ratchet-and-shrink.ts'
+import {
+  checkShardBudget,
+  REFERENCE_CALIBRATION_MS,
+  startShardCpuClock,
+  type ShardCost,
+} from './helpers/shard-cpu-budget.ts'
 import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
 import { causalOobVerdict, type OobBoundaryPinInput } from './helpers/oob-boundary-causal-replay.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
@@ -812,23 +818,21 @@ const REGRESSION_CORPUS: readonly CorpusEntry[] = [
 const tally = { fp: 0, tp: 0, tpPass: 0, chained: 0 }
 const outcomes: QuirkCellOutcome[] = []
 /**
- * The 3.5s budget is JS-thread CPU (`process.threadCpuUsage()`, as in `measureShardCost`), not wall
- * time: under gate concurrency a descheduled thread stretched wall time past 3.5s for the same work.
+ * The 3.5s budget is JS-thread CPU at the reference host speed (`startShardCpuClock` + `checkShardBudget`, the
+ * `measureShardCost` gate), not wall time and not raw CPU: under gate concurrency a descheduled thread stretched wall
+ * time past 3.5s, and a slower or SMT-shared core (a GitHub runner) stretches the same work's raw CPU ~3x.
  */
-const SUITE_CPU_START = process.threadCpuUsage()
-const suiteCpuMs = (): number => {
-  const { user, system } = process.threadCpuUsage(SUITE_CPU_START)
-  return (user + system) / 1000
-}
+const stopSuiteCpuClock = startShardCpuClock()
 const SUITE_CPU_BUDGET_MS = 3_500
 /** A typed overrun: the async R3-05 review folds it into an infra fault, never a rejection. */
-function enforceSuiteCpuBudget(cpuMs: number): void {
-  if (cpuMs >= SUITE_CPU_BUDGET_MS)
+function enforceSuiteCpuBudget(cost: ShardCost): void {
+  const { ok, scaledBudgetMs, message } = checkShardBudget(cost, SUITE_CPU_BUDGET_MS)
+  if (!ok)
     throw new TestBudgetOverrunError(
       'cpu',
-      cpuMs,
-      SUITE_CPU_BUDGET_MS,
-      'kernel property fuzzer suite',
+      cost.cpuMs,
+      scaledBudgetMs,
+      `kernel property fuzzer suite: ${message};`,
     )
 }
 const tag = (c: K.FuzzCase) =>
@@ -924,14 +928,25 @@ describe('kernel property fuzzer v2: ratchets, corpus, and budget', () => {
     assert.ok(reflect!.length >= 4 && legit!.length >= 3, 'reflection + control-legitimacy twins')
     const { fp, tp, chained } = tally
     assert.ok(fp >= 1_000 && tp >= 500 && chained >= (fp + tp) / 2, JSON.stringify(tally))
-    enforceSuiteCpuBudget(suiteCpuMs())
+    enforceSuiteCpuBudget(stopSuiteCpuClock())
   })
   it('a CPU budget overrun is an infra fault for the R3-05 review, never a failing fuzz case', () => {
     // Pre-drain-fix landings asserted the budget; a loaded review host then filed it as a kernel P0.
-    assert.doesNotThrow(() => enforceSuiteCpuBudget(SUITE_CPU_BUDGET_MS - 1))
+    const atSpeed = (cpuMs: number, slowdown: number): ShardCost => ({
+      cpuMs,
+      wallMs: 0,
+      calibrationMs: REFERENCE_CALIBRATION_MS * slowdown,
+      calibrationSlices: 2,
+    })
+    assert.doesNotThrow(() => enforceSuiteCpuBudget(atSpeed(SUITE_CPU_BUDGET_MS - 1, 1)))
+    // A 3x slower core grants 3x the CPU for the same work; work that really grew past that still overruns.
+    assert.doesNotThrow(() => enforceSuiteCpuBudget(atSpeed(3 * SUITE_CPU_BUDGET_MS - 1, 3)))
+    assert.throws(() => enforceSuiteCpuBudget(atSpeed(3 * SUITE_CPU_BUDGET_MS + 1, 3)), TestBudgetOverrunError)
+    // A fast host (calibration below the reference) never tightens the budget.
+    assert.doesNotThrow(() => enforceSuiteCpuBudget(atSpeed(SUITE_CPU_BUDGET_MS - 1, 0.5)))
     let thrown: unknown = null
     try {
-      enforceSuiteCpuBudget(SUITE_CPU_BUDGET_MS + 1)
+      enforceSuiteCpuBudget(atSpeed(SUITE_CPU_BUDGET_MS + 1, 1))
     } catch (err) {
       thrown = err
     }
@@ -944,11 +959,15 @@ describe('kernel property fuzzer v2: ratchets, corpus, and budget', () => {
     // rerun (fuzz-failure-verdict.mts) stubs process.threadCpuUsage to 0; a captured clock would defeat it.
     const live = process.threadCpuUsage
     try {
-      process.threadCpuUsage = () => ({ user: (SUITE_CPU_BUDGET_MS + 1) * 1000, system: 0 })
-      assert.throws(() => enforceSuiteCpuBudget(suiteCpuMs()), TestBudgetOverrunError)
+      let nowUs = 0
+      process.threadCpuUsage = prev => ({ user: nowUs - (prev?.user ?? 0), system: 0 })
+      const stop = startShardCpuClock()
+      nowUs = (SUITE_CPU_BUDGET_MS + 1) * 1000
+      assert.throws(() => enforceSuiteCpuBudget(stop()), TestBudgetOverrunError)
       process.threadCpuUsage = () => ({ user: 0, system: 0 })
-      assert.equal(suiteCpuMs(), 0)
-      assert.doesNotThrow(() => enforceSuiteCpuBudget(suiteCpuMs()))
+      const frozen = startShardCpuClock()()
+      assert.equal(frozen.cpuMs, 0)
+      assert.doesNotThrow(() => enforceSuiteCpuBudget(frozen))
     } finally {
       process.threadCpuUsage = live
     }
