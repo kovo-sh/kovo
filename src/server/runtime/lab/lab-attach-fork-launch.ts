@@ -87,23 +87,12 @@ export interface AttachForkTemplate {
   readonly internalPort: number
 }
 
-/** tmpfs flags a fork keeps verbatim (`suid`, `dev` and any other option are dropped; `nosuid,nodev` always ride). */
-const TMPFS_FLAGS: ReadonlySet<string> = new Set(['rw', 'ro', 'exec', 'noexec', 'nosuid', 'nodev'])
-/** tmpfs `key=value` options a fork keeps (an alphanumeric value only: a size, an octal mode, an id or a count). */
-const TMPFS_VALUED: ReadonlySet<string> = new Set(['size', 'mode', 'nr_inodes', 'uid', 'gid'])
-
-const isAlnum = (value: string): boolean =>
-  value !== '' &&
-  [...value].every(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
-
-/** The safe subset of a primary tmpfs's comma-separated options, always `nosuid,nodev`. */
+/**
+ * A primary tmpfs's comma-separated options as the fork's: verbatim (the primary already ran with them; the engine
+ * validates each), except that `suid` / `dev` are dropped and `nosuid,nodev` always ride.
+ */
 function safeTmpfsOptions(raw: string): string[] {
-  const kept = new Set<string>()
-  for (const option of raw.split(',')) {
-    const eq = option.indexOf('=')
-    if (eq < 0 ? TMPFS_FLAGS.has(option) : TMPFS_VALUED.has(option.slice(0, eq)) && isAlnum(option.slice(eq + 1)))
-      kept.add(option)
-  }
+  const kept = new Set(raw.split(',').filter(o => o !== '' && o !== 'suid' && o !== 'dev'))
   kept.add('nosuid')
   kept.add('nodev')
   return [...kept]
@@ -118,7 +107,9 @@ export function attachTmpfsMounts(mounts: unknown, hostTmpfs: unknown): AttachTm
   const byTarget = new Map<string, AttachTmpfsMount>()
   const add = (target: string, options: string): void => {
     if (!posix.isAbsolute(target) || target.includes(':') || target.includes(','))
-      throw new Error(`lab attach fork: primary tmpfs target ${JSON.stringify(target)} is not forkable`)
+      throw new Error(
+        `lab attach fork: primary tmpfs target ${JSON.stringify(target)} is not forkable`,
+      )
     const normalized = posix.normalize(target)
     if (!byTarget.has(normalized))
       byTarget.set(normalized, { target: normalized, options: safeTmpfsOptions(options) })
@@ -129,7 +120,8 @@ export function attachTmpfsMounts(mounts: unknown, hostTmpfs: unknown): AttachTm
   for (const m of Array.isArray(mounts) ? (mounts as unknown[]) : []) {
     if (m === null || typeof m !== 'object') continue
     const { Type, Destination, RW } = m as Record<string, unknown>
-    if (Type === 'tmpfs' && typeof Destination === 'string') add(Destination, RW === false ? 'ro' : '')
+    if (Type === 'tmpfs' && typeof Destination === 'string')
+      add(Destination, RW === false ? 'ro' : '')
   }
   return [...byTarget.values()]
 }
@@ -291,7 +283,9 @@ export function buildAttachForkRunArgs(input: {
       : input.appVolumes.find(c => c.live === m.name && c.target === posix.normalize(m.target))
           ?.cloneName
     if (clone === undefined)
-      throw new Error(`lab attach fork: writable volume ${m.name} at ${m.target} has no per-fork clone`)
+      throw new Error(
+        `lab attach fork: writable volume ${m.name} at ${m.target} has no per-fork clone`,
+      )
     mountArgs.push('--mount', `type=volume,source=${clone},target=${m.target}`)
   }
   switch (volume.kind) {

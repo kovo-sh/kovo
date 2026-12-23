@@ -609,7 +609,11 @@ export class LabForkRouter {
       trackForwarderSockets(bound.server)
       const origin = `http://127.0.0.1:${bound.port}`
       const { healthPath, healthTimeoutMs: timeoutMs } = template
-      await waitForForkHealthOrExit(docker, { origin, healthPath, timeoutMs, containerName }, signal)
+      await waitForForkHealthOrExit(
+        docker,
+        { origin, healthPath, timeoutMs, containerName },
+        signal,
+      )
       return {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',

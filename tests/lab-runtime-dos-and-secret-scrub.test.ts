@@ -346,7 +346,11 @@ describe('boot-failure state: healthcheck output passes the container env saniti
 })
 
 describe('attach fork argv: cgroup limits and no shared writable mount', () => {
-  const uploads = { live: 'app-a_uploads', target: '/app/uploads', cloneName: 'kovo-lab-up-fork-0011' }
+  const uploads = {
+    live: 'app-a_uploads',
+    target: '/app/uploads',
+    cloneName: 'kovo-lab-up-fork-0011',
+  }
   const data = { live: 'app-a_data', target: '/data', cloneName: 'kovo-lab-data-fork-0022' }
   const template: AttachForkTemplate = {
     image: 'sha256:0011',
@@ -366,7 +370,11 @@ describe('attach fork argv: cgroup limits and no shared writable mount', () => {
     networks: ['app-a_default'],
     internalPort: 3000,
   }
-  const build = (env: NodeJS.ProcessEnv, cloned: boolean, appVolumes = cloned ? [uploads] : [uploads, data]) =>
+  const build = (
+    env: NodeJS.ProcessEnv,
+    cloned: boolean,
+    appVolumes = cloned ? [uploads] : [uploads, data],
+  ) =>
     buildAttachForkRunArgs({
       runId: RUN_ID,
       containerName: 'kovo-lab-fork-0011',
@@ -423,7 +431,10 @@ describe('attach fork argv: cgroup limits and no shared writable mount', () => {
       !live.some(m => m.includes('source=app-a_data') || m.includes('source=app-a_uploads')),
       'the fork never mounts a live writable volume',
     )
-    assert.throws(() => build({}, true, []), /app-a_uploads at \/app\/uploads has no per-fork clone/)
+    assert.throws(
+      () => build({}, true, []),
+      /app-a_uploads at \/app\/uploads has no per-fork clone/,
+    )
     const argv = build({}, true)
     assert.equal(flag(argv, '--tmpfs'), '/tmp:rw,size=64m,nosuid,nodev')
   })

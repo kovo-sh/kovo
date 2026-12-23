@@ -24,6 +24,7 @@ import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.t
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
@@ -100,7 +101,11 @@ function fakeEngine(forkHostPort: number, opts: EngineOptions = {}) {
       })
     if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Networks}}')
       return JSON.stringify({ 'app-a_backend': {} })
-    if (verb === 'inspect' && args.includes('{{json .State}}') && target.startsWith('kovo-lab-fork-'))
+    if (
+      verb === 'inspect' &&
+      args.includes('{{json .State}}') &&
+      target.startsWith('kovo-lab-fork-')
+    )
       return JSON.stringify(
         opts.exited
           ? { Running: false, Status: 'exited', ExitCode: 1, OOMKilled: false }
@@ -175,18 +180,27 @@ test('attach fork clones every writable app volume RW, keeps binds readonly and 
   const { helper, name: clone } = appCloneOf(engine.calls, '/app/var')
   assertSandboxRuleArgv(helper, 'lab')
   // The clone is seeded read-only from the live volume, as the fork's own user, on the primary's image, offline.
-  assert.ok(flagValues(helper, '--mount').includes('type=volume,source=app-a_var,target=/kovo-baseline,readonly'))
+  assert.ok(
+    flagValues(helper, '--mount').includes(
+      'type=volume,source=app-a_var,target=/kovo-baseline,readonly',
+    ),
+  )
   assert.deepEqual(flagValues(helper, '--user'), ['1000:1000'])
   assert.deepEqual(flagValues(helper, '--network'), ['none'])
   assert.ok(helper.includes(IMAGE))
-  const create = engine.calls.find(a => a[0] === 'volume' && a[1] === 'create' && a.at(-1) === clone)
+  const create = engine.calls.find(
+    a => a[0] === 'volume' && a[1] === 'create' && a.at(-1) === clone,
+  )
   assert.ok(create?.includes('dev.kovo.role=fork'), 'the clone volume is labelled role=fork')
   assert.deepEqual(flagValues(run, '--mount'), [
     `type=volume,source=${clone},target=/app/var`,
     'type=volume,source=app-a_assets,target=/app/public/assets,readonly',
     'type=bind,source=/srv/app-a/config,target=/app/config,readonly',
   ])
-  assert.ok(!run.some(a => a.includes('source=app-a_var,')), 'the live writable volume is never mounted')
+  assert.ok(
+    !run.some(a => a.includes('source=app-a_var,')),
+    'the live writable volume is never mounted',
+  )
   assert.deepEqual(flagValues(run, '--tmpfs'), [
     '/tmp:rw,exec,size=64m,nosuid,nodev',
     '/run/app:nosuid,nodev',
@@ -198,7 +212,11 @@ test('attach fork clones every writable app volume RW, keeps binds readonly and 
   assert.ok(engine.pg.removedVolumes.includes(clone), 'dispose removes the app clone')
   assert.ok(!readLabRunRecord(h.stateDir, 'run-rw')?.volumes.includes(clone))
   await h.router.disposeRun('run-rw')
-  assert.deepEqual([...engine.pg.removedVolumes].sort(), [...engine.pg.volumes].sort(), '0 leaked volumes')
+  assert.deepEqual(
+    [...engine.pg.removedVolumes].sort(),
+    [...engine.pg.volumes].sort(),
+    '0 leaked volumes',
+  )
   assert.equal(readLabRunRecord(h.stateDir, 'run-rw'), null)
 })
 
@@ -206,15 +224,19 @@ test('a fork container that exits while booting fails fast (30s window) with its
   const engine = fakeEngine(await health(t, 503), { exited: true })
   const h = harness(t, engine, 30_000)
   const startedAt = Date.now()
-  await assert.rejects(h.router.portFor('run-exit', ORIGIN).fork(AbortSignal.timeout(10_000)), err => {
-    assert.ok(err instanceof Error)
-    assert.match(err.message, /stopped before its health check passed/)
-    assert.match(err.message, /status=exited exitCode=1 oomKilled=false/)
-    assert.ok(err.message.includes(LOG_TAIL), err.message)
-    assert.doesNotMatch(err.message, /timed out/)
-    return true
-  })
-  assert.ok(Date.now() - startedAt < 2_000, `failed fast (${Date.now() - startedAt}ms)`)
+  await assert.rejects(
+    h.router.portFor('run-exit', ORIGIN).fork(AbortSignal.timeout(10_000)),
+    err => {
+      assert.ok(err instanceof Error)
+      assert.match(err.message, /stopped before its health check passed/)
+      assert.match(err.message, /status=exited exitCode=1 oomKilled=false/)
+      assert.ok(err.message.includes(LOG_TAIL), err.message)
+      assert.doesNotMatch(err.message, /timed out/)
+      return true
+    },
+  )
+  // Structural: the caller's 10s signal is far inside the 30s health window, so only the liveness poll ends it.
+  checkPerfBudget({ file: import.meta.filename, name: 'fork-exit-fast-fail', ms: Date.now() - startedAt, budgetMs: 2_000 })
   const run = forkRunOf(engine.calls)
   assert.ok(run)
   const container = nameOf(run) ?? ''
@@ -226,17 +248,28 @@ test('a fork container that exits while booting fails fast (30s window) with its
   assert.ok(engine.pg.removedVolumes.includes(clone), 'the failed launch removes the app clone')
   assert.ok(!readLabRunRecord(h.stateDir, 'run-exit')?.volumes.includes(clone))
   await h.router.disposeRun('run-exit')
-  assert.deepEqual([...engine.pg.removedVolumes].sort(), [...engine.pg.volumes].sort(), '0 leaked volumes')
+  assert.deepEqual(
+    [...engine.pg.removedVolumes].sort(),
+    [...engine.pg.volumes].sort(),
+    '0 leaked volumes',
+  )
   assert.equal(readLabRunRecord(h.stateDir, 'run-exit'), null)
 })
 
 test('a failed fork `docker run` reaps every cloned app volume', async t => {
   const engine = fakeEngine(await health(t, 200), { failRun: true })
   const h = harness(t, engine, 3_000)
-  await assert.rejects(h.router.portFor('run-fail', ORIGIN).fork(AbortSignal.timeout(4_000)), /run failed/)
+  await assert.rejects(
+    h.router.portFor('run-fail', ORIGIN).fork(AbortSignal.timeout(4_000)),
+    /run failed/,
+  )
   const { name: clone } = appCloneOf(engine.calls, '/app/var')
   assert.ok(engine.pg.removedVolumes.includes(clone))
   await h.router.disposeRun('run-fail')
-  assert.deepEqual([...engine.pg.removedVolumes].sort(), [...engine.pg.volumes].sort(), '0 leaked volumes')
+  assert.deepEqual(
+    [...engine.pg.removedVolumes].sort(),
+    [...engine.pg.volumes].sort(),
+    '0 leaked volumes',
+  )
   assert.equal(readLabRunRecord(h.stateDir, 'run-fail'), null)
 })
