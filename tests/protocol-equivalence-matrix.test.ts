@@ -283,14 +283,10 @@ const RECALL_GAPS: ReadonlyMap<string, string> = new Map([
 
 /**
  * Flagless === flagged gaps (shrink-only, never a false positive): the flagged run confirms, the flagless one fails closed
- * with the pinned typed rejection.
- *   - JSON-RPC IDOR: the wire never says whether a JSON-RPC method reads, so the universal settlement judges the probe as
- *     a write (`cross_tenant_write`, which needs a mutation canary); the flagged run says `--mode read`, which a flagless
- *     run cannot. (A GraphQL query decodes to a read, so its flagless run confirms.)
+ * with the pinned typed rejection. None today: a flagless JSON-RPC IDOR (whose wire never says the method reads) routes
+ * to `cross_tenant_read` because its round planted an owner canary and minted no mutation canary.
  */
-const FLAGLESS_GAPS: ReadonlyMap<string, string> = new Map([
-  ['JSON-RPC 2.0 x cross-tenant IDOR', 'missing_mutation_canary'],
-])
+const FLAGLESS_GAPS: ReadonlyMap<string, string> = new Map<string, string>([])
 
 type CellRun = Awaited<ReturnType<typeof proveCell>>
 

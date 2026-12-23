@@ -266,17 +266,54 @@ describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel
     })
   }
 
-  it('twins without a lab fork universe reject fork_unavailable (fail closed)', async t => {
+  it('twins without a lab fork universe run in order on the live target (each setup serves a new code)', async t => {
+    const liveLog: string[] = []
     const live = await listen(
       t,
-      couponApp('vulnerable', () => canonicalOf(live.origin), []),
+      couponApp('vulnerable', () => canonicalOf(live.origin), liveLog),
     )
     const rt = await createSeamScanRuntime({ target: live.origin, personas: MEMBER })
     t.after(() => rt.dispose())
     const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: RACE_TWINS })
-    assert.equal(out.confirmed, false)
-    assert.match(JSON.stringify(out), /fork_unavailable/)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.ok(liveLog.includes('POST /redeem'), liveLog.join(','))
   })
+
+  for (const lab of ['checkout_throws', 'refuses_after_forking'] as const)
+    it(`twins on a forkable lab whose checkout fails (${lab}) never write to the live target`, async t => {
+      const liveLog: string[] = []
+      const live = await listen(
+        t,
+        couponApp('vulnerable', () => canonicalOf(live.origin), liveLog),
+      )
+      const { port } = couponForkPort(t, 'vulnerable', () => canonicalOf(live.origin))
+      let calls = 0
+      const flaky: LabForkPort = {
+        ...port,
+        fork: async signal => {
+          if (lab === 'checkout_throws') throw new Error('container start failed')
+          if (++calls === 1) return port.fork(signal)
+          return { kind: 'unavailable', reason: 'run_disposed' }
+        },
+      }
+      const rt = await createSeamScanRuntime({
+        target: live.origin,
+        personas: MEMBER,
+        forkUniverse: { kind: 'bound', port: flaky },
+      })
+      t.after(() => rt.dispose())
+      const prove = () =>
+        rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: RACE_TWINS })
+      // `refuses_after_forking`: the first proof forks once, then the second one's first checkout is already refused.
+      for (const out of [await prove(), await prove()]) {
+        assert.equal(out.confirmed, false, JSON.stringify(out))
+        assert.equal(out.reasonCode, 'fork_unavailable', JSON.stringify(out))
+      }
+      assert.deepEqual(
+        liveLog.filter(l => l.startsWith('POST')),
+        [],
+      )
+    })
 })
 
 const canonicalOf = (origin: string) => new URL(origin).host

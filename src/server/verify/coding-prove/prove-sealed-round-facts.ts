@@ -76,13 +76,21 @@ export const isProveTwinKind = (v: unknown): v is ProveTwinKind =>
 export type ProveTwinRole = 'parallel' | 'serial' | 'refusal' | 'omission' | 'control'
 
 /**
- * One twin the host ran on its own fresh fork of `S_0`, as recorded exchange ids: its fresh-state setup (the setup
+ * The universe one twin ran in: its own fresh fork of `S_0`, or (the run has no fork universe) the live target, where
+ * the host admitted it only because its setup minted a fresh state no other twin of the call shares.
+ */
+export type ProveTwinUniverse =
+  | { readonly kind: 'fork'; readonly forkId: string }
+  | { readonly kind: 'live_fresh_state'; readonly forkUnavailable: string }
+
+/**
+ * One twin the host ran in its own {@link ProveTwinUniverse}, as recorded exchange ids: its fresh-state setup (the setup
  * thunk's last request), owner readbacks (`afterConfirm`: the settled tail re-read of a `race` twin, else `null`), its
  * arms (a `kovo.sync` burst, serial awaits or one terminal request) and the host barrier tick of a burst twin.
  */
 export interface ProveTwinRun {
   readonly role: ProveTwinRole
-  readonly forkId: string
+  readonly universe: ProveTwinUniverse
   readonly fresh: string
   readonly before: string
   readonly prerequisite: string | null

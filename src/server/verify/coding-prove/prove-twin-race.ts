@@ -13,6 +13,10 @@
  *   - `prerequisite`: refusal (`control` alone: the terminal request without its prerequisite), omission (`probe`, a
  *     different terminal request) and control (`prerequisite`, then `control`) twins, in that order.
  *
+ * A run without a fork universe runs the same twins in order on the live target: the host admits them only when each
+ * twin's setup minted its own fresh state ({@link liveFreshStateRefusalOf}); twins sharing state fail closed as
+ * `fork_unavailable` before any kernel runs.
+ *
  * Every twin: `setup` (its LAST request is the twin's `freshState`), `before` (`beforeRead`), the twin's arms, `after`
  * (`afterRead`); every thunk but `setup` receives what `setup` returned. A phase sending a wrong request count, a burst
  * twin whose probe sent outside its one barrier, or a round that already sent a request fails closed before any
@@ -27,6 +31,7 @@ import { runTwinForks, type TwinForkRole } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { servedFreshStateValue } from './prove-race-fresh-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   isProveTwinKind,
@@ -35,6 +40,7 @@ import {
   type ProveTwinKind,
   type ProveTwinRole,
   type ProveTwinRun,
+  type ProveTwinUniverse,
 } from './prove-sealed-round-facts.ts'
 
 export const KOVO_PROVE_TWINS_USAGE =
@@ -43,8 +49,8 @@ export const KOVO_PROVE_TWINS_USAGE =
   " | kovo.prove({ twins: 'prerequisite', setup, before, control: s => terminal(s), probe: s => omission(s), " +
   'prerequisite: s => approve(s), after })'
 
-const misuse = (problem: string): ProveSandboxApiMisuseError =>
-  new ProveSandboxApiMisuseError(`kovo.prove twins: ${problem}`, KOVO_PROVE_TWINS_USAGE)
+const misuse = (problem: string, code = 'sandbox_api_misuse'): ProveSandboxApiMisuseError =>
+  new ProveSandboxApiMisuseError(`kovo.prove twins: ${problem}`, KOVO_PROVE_TWINS_USAGE, code)
 
 /** The phases of a twins call, each a script thunk (validated by {@link twinProveOptionsOf}). */
 export interface TwinProveOptions {
@@ -180,10 +186,14 @@ export function runTwinProve(
       deps.state,
       KOVO_PROVE_TWINS_USAGE,
       plan.map(s => s.fork),
-      (i, forkId) =>
-        withSyncTwinMode(deps.state, plan[i]!.sync, () => runOneTwin(deps, opts, plan[i]!, forkId)),
+      (i, universe) =>
+        withSyncTwinMode(deps.state, plan[i]!.sync, () =>
+          runOneTwin(deps, opts, plan[i]!, universe),
+        ),
     )
     const exOf = (id: string) => deps.state.exchanges.find(e => e.exchangeId === id)!
+    const refusal = liveFreshStateRefusalOf(runs, exOf)
+    if (refusal !== null) throw misuse(refusal, 'fork_unavailable')
     const [first] = runs
     const probeTwin = runs.find(r => r.role === 'parallel' || r.role === 'omission') ?? first!
     return {
@@ -200,7 +210,7 @@ async function runOneTwin(
   deps: TwinProveDeps,
   opts: TwinProveOptions,
   step: TwinStep,
-  forkId: string,
+  universe: ProveTwinUniverse,
 ): Promise<ProveTwinRun> {
   const xs = deps.state.exchanges
   let setupValue: unknown = undefined
@@ -235,7 +245,7 @@ async function runOneTwin(
   })
   return Object.freeze({
     role: step.role,
-    forkId,
+    universe,
     fresh: fresh.exchangeId,
     before: before.exchangeId,
     prerequisite: arms.prerequisite?.exchangeId ?? null,
@@ -319,4 +329,39 @@ function armSlotsOf(role: ProveTwinRole, arms: TwinArms): Readonly<Record<string
     default:
       return assertNever(role, 'ProveTwinRole')
   }
+}
+
+/**
+ * Why live fresh-state twins (no fork universe: they share the live target) cannot be admitted, or `null` (forked
+ * twins, or every live twin minted its own state). A twin's state is its own when its setup carried a host mint handle
+ * every one of its acting requests (prerequisite + arms) carries, else the ONE value its setup response served that
+ * every acting request sends ({@link servedFreshStateValue}); none, or one another twin also minted, is shared state
+ * a sibling twin may already have spent, so the round fails closed.
+ */
+function liveFreshStateRefusalOf(
+  runs: readonly ProveTwinRun[],
+  exOf: (id: string) => RecordedProveExchange,
+): string | null {
+  const live = runs.flatMap(r => (r.universe.kind === 'live_fresh_state' ? [r.universe] : []))
+  if (live.length === 0) return null
+  const prefix = `fork_unavailable — ${live[0]!.forkUnavailable}; the twins ran in order on the live target, but`
+  const seen = new Map<string, ProveTwinRole>()
+  for (const run of runs) {
+    const fresh = exOf(run.fresh)
+    const acting = [...(run.prerequisite === null ? [] : [run.prerequisite]), ...run.arms].map(exOf)
+    const handle = fresh.usedHandles.find(h => acting.every(a => a.usedHandles.includes(h)))
+    const served = handle === undefined ? servedFreshStateValue(fresh, acting) : null
+    const id =
+      handle !== undefined ? `minted:${handle}` : served === null ? null : `served:${served}`
+    if (id === null)
+      return (
+        `${prefix} the ${run.role} twin's setup minted no fresh state its requests address (a fresh ` +
+        "kovo.mint('mutationCanary') handle, or one id its response served that every arm sends)"
+      )
+    const twin = seen.get(id)
+    if (twin !== undefined)
+      return `${prefix} the ${twin} and ${run.role} twins share one setup state: each setup must create its own`
+    seen.set(id, run.role)
+  }
+  return null
 }

@@ -481,12 +481,14 @@ describe('kovo.prove({ twins }) fails closed', () => {
       assert.match(JSON.stringify(out), hint)
     })
 
-  it('twins without a lab fork universe reject fork_unavailable', async t => {
+  it('conservation twins without a lab fork universe run live but never confirm (isolation unattested)', async t => {
     const live = await listen(t, walletApp('lost_update')())
     const rt = await createSeamScanRuntime({ target: live.origin, personas: MEMBER })
     t.after(() => rt.dispose())
     const out = await rt.kernel.runProofScript({ oracle: 'universal', script: WALLET_TWINS })
     assert.equal(out.confirmed, false)
-    assert.match(JSON.stringify(out), /fork_unavailable/)
+    // Each setup minted its own wallet, so the twins ran on the live target; it is shared with every other client, so
+    // the host never attests that no foreign write reached either window and the kernel fails closed.
+    assert.equal(out.reasonCode, 'intervening_mutations_not_excluded', JSON.stringify(out))
   })
 })
