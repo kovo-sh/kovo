@@ -233,7 +233,10 @@ describe('browser_exec Mode-2 postMessage delivery over CDP custody (real Chromi
 
   test('clean twin: the same-origin-only widget never executes, so nothing confirms', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    rejects(await run('same_origin_only', POST_MESSAGE_SCRIPT), 'browser_exec_missing_probe_navigation')
+    rejects(
+      await run('same_origin_only', POST_MESSAGE_SCRIPT),
+      'browser_exec_missing_probe_navigation',
+    )
   })
 
   test('clean twin M3: a sandboxed (opaque-origin) widget executes outside the target origin', async t => {
@@ -246,7 +249,10 @@ describe('browser_exec Mode-2 postMessage delivery over CDP custody (real Chromi
 
   test('clean twin M2: the cross-site page calling the attestor itself never attests the target', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    rejects(await run('same_origin_only', SELF_CALL_SCRIPT), 'browser_exec_missing_probe_navigation')
+    rejects(
+      await run('same_origin_only', SELF_CALL_SCRIPT),
+      'browser_exec_missing_probe_navigation',
+    )
   })
 
   test('clean twin M1: execution from a #fragment leak is not a message delivery', async t => {

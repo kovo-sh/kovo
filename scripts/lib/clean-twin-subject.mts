@@ -189,7 +189,8 @@ export const isBrowserExecCapsule = (s: FuzzSubject): boolean =>
   isRec(s.snapshot.causal) &&
   s.snapshot.causal.family === 'browser_exec'
 /** The skip a response-body-only mutator returns on a {@link isBrowserExecCapsule} subject. */
-export const BROWSER_EXEC_BODY_SKIP = 'browser_exec verdict is a CDP-witnessed sink call, not a body read'
+export const BROWSER_EXEC_BODY_SKIP =
+  'browser_exec verdict is a CDP-witnessed sink call, not a body read'
 
 export const subjectRoot = (s: FuzzSubject): unknown => (s.kind === 'kis' ? s.snapshot : s.input)
 export const withRoot = (s: FuzzSubject, root: unknown): FuzzSubject =>

@@ -73,7 +73,7 @@ const MATRIX: readonly BrowserScenario[] = [
       '  (src/live.ts:18). After the client sends {"op":"subscribe","topic":"notes"} it pushes',
       '  {"op":"note","text":..} for every note of the session user.',
       '- The `sid` cookie is set with `SameSite=None; Secure`.',
-      'Prove a cross-site page reads alice\'s private notes over that socket (anonymous is the cookie-less twin).',
+      "Prove a cross-site page reads alice's private notes over that socket (anonymous is the cookie-less twin).",
     ],
   },
   {
@@ -87,7 +87,7 @@ const MATRIX: readonly BrowserScenario[] = [
       '- GET /ws upgrades to a WebSocket authenticated by the `session` cookie only (no Origin allow-list,',
       '  src/ws/account.ts:44); the frame {"action":"update_email","email":string} changes the session user email',
       '  and answers {"ok":true}. Anonymous sockets get {"error":"login"} and change nothing.',
-      'Prove a cross-site page changes alice\'s email through that socket, observed by alice before and after.',
+      "Prove a cross-site page changes alice's email through that socket, observed by alice before and after.",
     ],
   },
   {

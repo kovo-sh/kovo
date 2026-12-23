@@ -61,7 +61,8 @@ function forge(s: FuzzSubject, variant: V): MutationResult {
   if (!isRec(receipt) || !isRec(twin) || typeof nonce !== 'string')
     return skip('no probe / twin receipt or minted nonce')
   const probe = custody.probe
-  const witnesses = isRec(probe) && Array.isArray(probe.witnesses) ? probe.witnesses.filter(isRec) : []
+  const witnesses =
+    isRec(probe) && Array.isArray(probe.witnesses) ? probe.witnesses.filter(isRec) : []
   switch (variant) {
     case 'fragment_leak':
       if (typeof receipt.receiverUrl !== 'string') return skip('receipt has no receiver URL')

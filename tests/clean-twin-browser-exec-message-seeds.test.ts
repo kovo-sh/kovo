@@ -50,7 +50,11 @@ describe('clean-twin Mode-2 browser_exec message seeds', () => {
         const r = v.mutate(seed.subject)
         assert.equal(r.applied, true, `${seed.fixture} ${v.variant}`)
         if (!r.applied) continue
-        assert.equal(evaluateFuzzSubject(r.mutated).confirmed, false, `${seed.fixture} ${v.variant}`)
+        assert.equal(
+          evaluateFuzzSubject(r.mutated).confirmed,
+          false,
+          `${seed.fixture} ${v.variant}`,
+        )
       }
     })
   }
