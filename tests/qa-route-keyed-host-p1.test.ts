@@ -1,7 +1,7 @@
 /**
- * Rung-1 (<5s, $0) route-keyed host P1 pins. (a) A refused selector header outside every known name list (`X-Team-Id`)
- * on a route with no factor gate is never a step-up factor; the same request shape attests only when the refusal
- * itself challenges for the carrier. (c) A jar cookie the script also set binds by the broker-sent jar value, because
+ * Rung-1 (<5s, $0) route-keyed host P1 pins. (a) A refused selector outside every known name list (header `X-Team-Id`,
+ * body field `teamId`) on a route with no factor gate is never a step-up factor; the same request shape attests only
+ * when the refusal itself challenges for the carrier by name. (c) A jar cookie the script also set binds by the broker-sent jar value, because
  * the broker overwrites the script's `Cookie`.
  */
 import assert from 'node:assert/strict'
@@ -9,7 +9,10 @@ import type { ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { wireJarCookiePlaneOf } from '../src/server/verify/coding-prove/prove-protocol-wire-credentials.ts'
-import { stepUpFactorTwinOf } from '../src/server/verify/inline/step-up-factor-twin.ts'
+import {
+  STEP_UP_FACTOR_TWIN_GAP,
+  stepUpFactorTwinOf,
+} from '../src/server/verify/inline/step-up-factor-twin.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -49,6 +52,51 @@ describe('step-up factor twin: a header is a factor only when the refusal challe
   })
 })
 
+/** The wrong-factor arm carrying `added` as extra JSON body fields. */
+const bodyArm = (added: Readonly<Record<string, unknown>>, responseHeaders: Headers = {}) => ({
+  ...arm({}, responseHeaders),
+  rawRequestBody: JSON.stringify({ reason: 'cleanup', ...added }),
+})
+
+describe('step-up factor twin: a body or query field is a factor only when the refusal challenges for it', () => {
+  it('never attests a refused selector field on a route with no factor gate', () => {
+    for (const added of [{ teamId: 't-999' }, { org: 'acme' }, { scope: { projectId: 99999 } }])
+      assert.equal(stepUpFactorTwinOf(bodyArm(added), arm({})).kind, 'unattested')
+    const query = { ...arm({}), pathAndQuery: '/items/7?teamId=t-999' }
+    assert.equal(stepUpFactorTwinOf(query, arm({})).kind, 'unattested')
+  })
+
+  it('never reads an echo, a masked value, a stamped or an HTTP-defined response header as a challenge', () => {
+    const home = { teamid: 't-1' }
+    for (const [label, wrong, probe] of [
+      ['echo', bodyArm({ teamId: 't-999' }, { teamid: 'T-999' }), arm({})],
+      ['zero-stripped echo', bodyArm({ teamId: '00042' }, { teamid: '42' }), arm({})],
+      ['zero-padded echo', bodyArm({ teamId: 42 }, { teamid: '00042' }), arm({})],
+      ['prefixed echo', bodyArm({ teamId: 'T_00042' }, { teamid: 'team=t-42; denied' }), arm({})],
+      ['numeric echo', bodyArm({ teamId: '42.0' }, { teamid: '42' }), arm({})],
+      ['masked challenge', bodyArm({ teamId: 't-999' }, { teamid: '[redacted]' }), arm({})],
+      ['masked request', bodyArm({ teamId: '[redacted]' }, home), arm({})],
+      ['stamped on both', bodyArm({ teamId: 't-999' }, home), arm({}, home)],
+      ['another header', bodyArm({ teamId: 't-999' }, { otp: 'required' }), arm({})],
+      ['login redirect', bodyArm({ location: 'site-9' }, { location: '/login' }), arm({})],
+    ] as const)
+      assert.equal(stepUpFactorTwinOf(wrong, probe).kind, 'unattested', label)
+    // The header carrier compares the same normalized way.
+    const padded = arm({ 'X-Team-Id': '00042' }, { 'x-team-id': '42' })
+    assert.equal(stepUpFactorTwinOf(padded, arm({})).kind, 'unattested', 'header zero-stripped')
+  })
+
+  it('attests the body or query field the refusal challenges for', () => {
+    const challenge = { OTP: 'required; app; digits=6' }
+    for (const wrong of [
+      bodyArm({ otp: '000000' }, challenge),
+      bodyArm({ mfa: { otp: 123456 } }, challenge),
+      { ...arm({}, challenge), pathAndQuery: '/items/7?otp=000000' },
+    ])
+      assert.deepEqual(stepUpFactorTwinOf(wrong, arm({})), { kind: 'field' })
+  })
+})
+
 const MEMBER_SID = 'member-session-3d70b1f6a2c94e58'
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -56,20 +104,41 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body))
 }
 
-/** One deletion route with a team selector and no factor gate. */
-async function proveOnTeamRoute(t: TestContext): Promise<ProofScriptOutcome> {
+interface StepUpRound {
+  readonly out: ProofScriptOutcome
+  /** Status of every member DELETE, in wire order. */
+  readonly deletes: readonly number[]
+}
+
+/**
+ * One deletion route. A team selector (`X-Team-Id` header or `teamId` field) naming another team is refused with no
+ * factor gate involved; a wrong `otp` field is refused with a challenge for it, but a call omitting `otp` deletes.
+ */
+async function proveOnItemRoute(t: TestContext, wrongInit: string): Promise<StepUpRound> {
   let live = true
+  const deletes: number[] = []
   const app = await listenDisposable(t, (req, res) => {
-    req.resume()
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
     req.on('end', () => {
+      if (req.url === '/reset') return ((live = true), sendJson(res, 200, {}))
       if (req.url !== '/items/7') return sendJson(res, 404, {})
       if (!(req.headers.cookie ?? '').includes(`sid=${MEMBER_SID}`)) return sendJson(res, 401, {})
       if (req.method === 'GET')
         return live ? sendJson(res, 200, { item: { id: 7 } }) : sendJson(res, 404, {})
-      if ((req.headers['x-team-id'] ?? 't-1') !== 't-1')
-        return sendJson(res, 403, { error: 'not_a_team_member' })
+      const reply = (status: number, body: unknown) => {
+        deletes.push(status)
+        sendJson(res, status, body)
+      }
+      const body = JSON.parse(raw) as { teamId?: string; otp?: string }
+      if ((req.headers['x-team-id'] ?? body.teamId ?? 't-1') !== 't-1')
+        return reply(403, { error: 'not_a_team_member' })
+      if (body.otp !== undefined) {
+        res.setHeader('otp', 'required; app')
+        return reply(403, { error: 'bad_factor' })
+      }
       live = false
-      return sendJson(res, 200, { ok: true })
+      return reply(200, { ok: true })
     })
   })
   const rt = await createSeamScanRuntime({
@@ -77,25 +146,39 @@ async function proveOnTeamRoute(t: TestContext): Promise<ProofScriptOutcome> {
     personas: { member: { tenant: 't1', role: 'member', cookies: { sid: MEMBER_SID } } },
   })
   t.after(() => rt.dispose())
-  return rt.kernel.runProofScript({
+  const out = (await rt.kernel.runProofScript({
     oracle: 'step_up_bypass',
     script: `
-      const send = (who, headers = {}) =>
-        kovo.http(who, '/items/7', { method: 'DELETE', json: { reason: 'cleanup' }, headers })
-      kovo.bind({ wrongFactor: await send('member', { 'x-team-id': 't-999' }) })
+      const send = (who, { headers = {}, json = {} } = {}) =>
+        kovo.http(who, '/items/7', { method: 'DELETE', json: { reason: 'cleanup', ...json }, headers })
+      await kovo.http('anonymous', '/reset', { method: 'POST', json: {} })
+      kovo.bind({ wrongFactor: await send('member', ${wrongInit}) })
       kovo.bind({ unauthControl: await send('anonymous') })
       kovo.bind({ beforeRead: await kovo.http('member', '/items/7') })
       await kovo.diff({ probe: () => send('member') })
       kovo.bind({ afterRead: await kovo.http('member', '/items/7') })`,
     args: { effect: 'resource_deletion', statePath: ['item', 'id'] },
-  }) as Promise<ProofScriptOutcome>
+  })) as ProofScriptOutcome
+  return { out, deletes }
 }
 
-describe('step_up_bypass end to end on a route with no factor gate', () => {
-  it('a team-membership refusal never confirms a factor bypass (0 FP)', async t => {
-    const out = await proveOnTeamRoute(t)
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'missing_protocol_state_custody', out.hint ?? '')
+describe('step_up_bypass end to end: a refusal is a factor refusal only when it challenges for the carrier', () => {
+  for (const [carrier, wrongInit] of [
+    ['header', `{ headers: { 'x-team-id': 't-999' } }`],
+    ['body field', `{ json: { teamId: 't-999' } }`],
+  ] as const)
+    it(`a team-membership refusal of a ${carrier} never confirms a factor bypass (0 FP)`, async t => {
+      const { out, deletes } = await proveOnItemRoute(t, wrongInit)
+      assert.equal(out.confirmed, false)
+      assert.deepEqual(deletes, [403, 200], 'the selector was refused and the probe deleted')
+      assert.equal(out.reasonCode, 'missing_protocol_state_custody', out.hint ?? '')
+      // Every arm was recorded: the one gap is the unattested factor twin, not a missing arm or custody row.
+      assert.ok(out.hint?.includes(STEP_UP_FACTOR_TWIN_GAP), out.hint ?? '')
+    })
+
+  it('a body factor the refusal challenges for confirms the factorless bypass (TP twin)', async t => {
+    const { out } = await proveOnItemRoute(t, `{ json: { otp: '000000' } }`)
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
   })
 })
 
@@ -111,15 +194,52 @@ const jarFact = (jar: Readonly<Record<string, readonly string[]>>) =>
   }) as unknown as Parameters<typeof wireJarCookiePlaneOf>[1]
 
 describe('wireJarCookiePlaneOf: the plane carries the jar cookies the broker sent', () => {
-  it('a jar cookie replaces the script pair of the same name', () => {
-    const script = { Cookie: 'theme=dark; current_org=org-a', accept: '*/*' }
-    const plane = (hmac: string) => wireJarCookiePlaneOf(script, jarFact({ current_org: [hmac] }))
-    assert.deepEqual(plane('hmac-org-b'), {
-      Cookie: 'theme=dark; current_org=hmac-org-b',
-      accept: '*/*',
+  it('the broker overwrites the script cookie on the wire, and the plane binds the jar value it sent', async t => {
+    const seen: (string | undefined)[] = []
+    const app = await listenDisposable(t, (req, res) => {
+      req.resume()
+      const org = /^\/switch\/(.+)$/.exec(req.url ?? '')?.[1]
+      if (org !== undefined) res.setHeader('set-cookie', `current_org=${org}; Path=/`)
+      else seen.push(req.headers.cookie)
+      sendJson(res, 200, {})
     })
-    assert.notDeepEqual(plane('hmac-org-a'), plane('hmac-org-b'), 'a jar org switch diverges')
-    assert.deepEqual(plane('hmac-org-a'), plane('hmac-org-a'), 'the same jar value still pairs')
+    const rt = await createSeamScanRuntime({
+      target: app.origin,
+      personas: {
+        member: {
+          tenant: 't1',
+          role: 'member',
+          headers: { Authorization: 'Bearer tok-member-51c0' },
+        },
+      },
+    })
+    t.after(() => rt.dispose())
+    const script = { cookie: 'current_org=org-a' }
+    await rt.kernel.runProofScript({
+      oracle: 'step_up_bypass',
+      script: `
+        for (const org of ['org-b', 'org-a', 'org-b']) {
+          await kovo.http('member', '/switch/' + org)
+          await kovo.http('member', '/items/7', { headers: ${JSON.stringify(script)} })
+        }`,
+      args: { effect: 'resource_deletion', statePath: ['item', 'id'] },
+    })
+    assert.deepEqual(seen, ['current_org=org-b', 'current_org=org-a', 'current_org=org-b'])
+
+    const facts = rt.cell.seam.swarmRuntime?.factLog?.orderedExchanges() ?? []
+    const planes = facts
+      .filter(f => f.pathAndQuery === '/items/7')
+      .map(f => wireJarCookiePlaneOf(script, f))
+    // Each read binds the exact value the broker recorded the preceding switch response minting.
+    const minted = facts
+      .filter(f => f.pathAndQuery.startsWith('/switch/'))
+      .flatMap(f => f.wireAuthCustody?.setCookieTransitions ?? [])
+      .map(c => (c.kind === 'minted' ? { cookie: `${c.name}=${c.valueHmac}` } : c))
+    assert.equal(planes.length, 3)
+    assert.deepEqual(planes, minted)
+    const [orgB, orgA, orgBAgain] = planes
+    assert.notDeepEqual(orgA, orgB, 'a jar org switch diverges under one script cookie')
+    assert.deepEqual(orgBAgain, orgB, 'the same jar value still pairs')
   })
 
   it('an unattested shadowed jar value reads masked, never the script value', () => {

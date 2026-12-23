@@ -49,9 +49,11 @@ const DEL = `${ITEM}/delete`
 
 /** Clean app: the factor-less probe is answered `mfa_required` and deletes nothing. */
 function choreography(straySeq: number, stray: readonly [number, number]) {
-  const wrong = fact(10, 'POST', DEL, 'alice', 403, [0, 10], '{"confirm":true,"otp":"000000"}', {
+  const refused = fact(10, 'POST', DEL, 'alice', 403, [0, 10], '{"confirm":true,"otp":"000000"}', {
     error: 'bad_factor',
   })
+  // The refusal challenges for the wrong factor it was sent, so the factor gate is host-attested.
+  const wrong = { ...refused, responseHeaders: { ...JSON_HDR, otp: 'required; app' } }
   const unauth = fact(20, 'POST', DEL, null, 401, [20, 30], '{"confirm":true}', { error: 'auth' })
   const before = fact(30, 'GET', ITEM, 'alice', 200, [40, 50], null, { item: { id: 42 } })
   const probe = fact(40, 'POST', DEL, 'alice', 200, [60, 70], '{"confirm":true}', {

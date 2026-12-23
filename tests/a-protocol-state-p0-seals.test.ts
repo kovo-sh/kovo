@@ -254,13 +254,19 @@ const fact = (a: StepUpArm, startedAt: number): HostExchangeFact =>
     durationMs: 5,
   }) as unknown as HostExchangeFact
 
+/** The refusal challenges for the wrong `code` it was sent (the factor-gate proof of a body-carried factor). */
+const challenged = (f: HostExchangeFact): HostExchangeFact => ({
+  ...f,
+  responseHeaders: { ...f.responseHeaders, code: 'required; app' },
+})
+
 function hostRequest(prior: readonly StepUpArm[]) {
   const i = stepUpInput(prior)
   const f = (x: StepUpArm | null | undefined) => fact(x!, x!.seq * 10)
   const req = stepUpContractCustodyRequest({
     effect: 'factor_removal',
     statePath: ['user', 'mfa'],
-    wrongFactorControl: f(i.wrongFactorControl),
+    wrongFactorControl: challenged(f(i.wrongFactorControl)),
     unauthControl: f(i.unauthControl),
     beforeStateReadback: f(i.beforeStateReadback),
     factorlessProbe: f(i.factorlessProbe),
