@@ -89,6 +89,9 @@ describe('browser_cswsh corpus pins (@kernel)', () => {
       'cswsh_frames_truncated',
       'cswsh_host_order_broken',
       'cswsh_weak_canary',
+      'cswsh_traffic_interleaved', // P0 78ab731fb5c4: a broadcast write / owner-page write beside the socket
+      'cswsh_traffic_unplaced',
+      'cswsh_idle_socket',
     ]) {
       assert.ok(rejected.has(code), `no rejecting pin for ${code}`)
     }
@@ -134,6 +137,12 @@ describe('browser_cswsh confirming twins fail closed under single-field forgery 
       x => void twinOf(x).frames.frames.unshift({ ...twinOf(x).frames.frames[0] }),
     ],
     ['evidence kind unknown', x => void (x.evidence.kind = 'connected')],
+    ['round traffic unplaced', x => void (x.roundTraffic = { kind: 'unplaced', count: 1 })],
+    ['round traffic absent', x => void delete x.roundTraffic],
+    [
+      'round request span unstamped',
+      x => void x.roundTraffic.requests.push({ hostSpan: { sent: Number.NaN, done: 1 } }),
+    ],
     [
       'duplicate session cookie attached',
       x => void x.principalB.attachedCookies.cookies.push({ name: 'sid', valueHmac: 'other' }),
@@ -178,6 +187,8 @@ const FAMILY_Q_REJECTIONS: Readonly<Record<string, readonly [string, string]>> =
   same_site_canary: ['cswsh_canary_not_cross_site', 'cswsh_canary_not_cross_site'],
   client_frame_echo: ['cswsh_canary_echo', 'cswsh_canary_echo'],
   twin_ticket_url: ['cswsh_unauth_twin_invalid', 'cswsh_unauth_twin_invalid'],
+  interleaved_request: ['cswsh_traffic_interleaved', 'cswsh_traffic_interleaved'],
+  idle_socket: ['cswsh_no_disclosure', 'cswsh_idle_socket'],
 }
 
 describe('clean-twin Family Q: browser_cswsh negative-control forgeries (@kernel)', () => {

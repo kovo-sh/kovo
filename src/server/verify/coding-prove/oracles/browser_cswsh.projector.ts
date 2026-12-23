@@ -18,6 +18,7 @@ export const projector = defineGraphProjector<'browser_cswsh', BrowserCswshInput
     custody: 'required',
     principalB: 'required',
     evidence: 'required',
+    roundTraffic: 'required',
   },
   pointers: {},
   sdkAliases: {},

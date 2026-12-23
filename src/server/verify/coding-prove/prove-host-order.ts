@@ -5,6 +5,7 @@
  * before b was sent". The host stamps one monotonic per-round counter when it hands a request to the transport and
  * again when the response lands; the kernel's custody windows and chronology compare these stamps (never wall time).
  */
+import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 /** Host order stamps as kernel exchange fields (`null` = not dispatched by this round's host: unstamped). */
@@ -16,6 +17,8 @@ export interface HostOrderFields {
 interface RoundOrder {
   tick: number
   readonly byId: Map<string, HostOrderFields>
+  /** The host clock (`crossSiteHostNow()`, the browser recorders' axis) at each tick: `clockAt[tick - 1]`. */
+  readonly clockAt: number[]
 }
 
 const UNSTAMPED: HostOrderFields = Object.freeze({ sentOrder: null, doneOrder: null })
@@ -25,7 +28,7 @@ const ORDER_OF_ROUND = new WeakMap<RoundState, RoundOrder>()
 function roundOrder(state: RoundState): RoundOrder {
   const known = ORDER_OF_ROUND.get(state)
   if (known) return known
-  const fresh: RoundOrder = { tick: 0, byId: new Map() }
+  const fresh: RoundOrder = { tick: 0, byId: new Map(), clockAt: [] }
   ORDER_OF_ROUND.set(state, fresh)
   return fresh
 }
@@ -39,6 +42,7 @@ export function shareRoundHostOrder(child: RoundState, parent: RoundState): void
 export function nextHostTick(state: RoundState): number {
   const o = roundOrder(state)
   o.tick += 1
+  o.clockAt.push(crossSiteHostNow())
   return o.tick
 }
 
@@ -55,6 +59,19 @@ export function recordHostOrder(
 /** The round's stamps for `exchangeId` (unstamped when this round's host never dispatched it). */
 export const roundHostOrder = (state: RoundState, exchangeId: string): HostOrderFields =>
   ORDER_OF_ROUND.get(state)?.byId.get(exchangeId) ?? UNSTAMPED
+
+/** The host-clock span of a stamped exchange (its send / completion ticks' clock), `null` when unstamped. */
+export function roundHostClockSpan(
+  state: RoundState,
+  exchangeId: string,
+): { readonly sent: number; readonly done: number } | null {
+  const o = ORDER_OF_ROUND.get(state)
+  const stamps = o?.byId.get(exchangeId)
+  if (o === undefined || stamps === undefined) return null
+  const at = (tick: number | null) => (tick === null ? undefined : o.clockAt[tick - 1])
+  const [sent, done] = [at(stamps.sentOrder), at(stamps.doneOrder)]
+  return sent === undefined || done === undefined ? null : { sent, done }
+}
 
 /** The run ledger's n14 order of one recorded witness: completion `seq` and ledger completions seen at dispatch. */
 export interface WitnessDispatchOrder {

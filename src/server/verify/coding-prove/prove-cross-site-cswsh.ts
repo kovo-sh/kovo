@@ -10,20 +10,33 @@
  * whose `SameSite` custody attested AND whose value rode the probe handshake is judged in custody order. The first
  * kernel confirmation stands; otherwise the first rejection is relayed unchanged. A page with zero, several or an
  * unsettled target socket is an explicit fail-closed gap, never a guess.
+ *
+ * Round traffic (`cswshRoundTraffic`): every other HTTP exchange of the round on the host clock, so the kernel credits
+ * the socket only when nothing else reached the server inside the evidence: each ledger hop the host dispatched (its
+ * round ticks' clock) and every request a round page issued off its own host-served origin, read from the page's CDP
+ * log (any resource type, sealed or not; its enrolled `crossSiteCdp` ledger copies are not counted twice). A request
+ * the host clock never placed makes the log `unplaced` (the kernel fails closed).
  */
 import {
   wsHttpOrigin,
+  type HostSpanRecord,
   type SealedBrowserStackCustody,
   type SealedWebSocketSession,
   type SealedWsHandle,
 } from '../../kernel/support/browser-stack-custody.ts'
-import { evaluateBrowserCswsh, type CswshEvidence } from '../../kernel/oracles/browser-cswsh.ts'
+import {
+  evaluateBrowserCswsh,
+  type CswshEvidence,
+  type CswshRoundRequest,
+  type CswshRoundTraffic,
+} from '../../kernel/oracles/browser-cswsh.ts'
 import type { CrossSiteSessionCookie } from '../../boundary/browser/cross-site-browser-session.ts'
 import {
   sealCrossSiteWsSession,
   type CrossSiteWsCapture,
 } from '../../boundary/browser/cross-site-ws-recorder.ts'
 import type { CrossSiteDiffInput } from './prove-diff.ts'
+import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import type { CrossSitePageRecord, CrossSiteStateReadback } from './prove-cross-site-settlement.ts'
 import type { CrossSiteWindowBreach } from './prove-cross-site-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -32,6 +45,32 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 export interface CrossSiteCswshDeps {
   readonly readbackOf: (ex: RecordedProveExchange) => CrossSiteStateReadback | null
   readonly windowBreach: (input: CrossSiteDiffInput) => CrossSiteWindowBreach | null
+  /** Every other HTTP exchange of the round on the host clock (`cswshRoundTraffic`). */
+  readonly roundTraffic: () => CswshRoundTraffic
+}
+
+/** The round's other HTTP traffic: ledger hops (CDP copies excluded) plus every page's own off-origin requests. */
+export function cswshRoundTraffic(
+  ledger: readonly RecordedProveExchange[],
+  pages: readonly CrossSitePageRecord[],
+  clockSpanOf: (ex: RecordedProveExchange) => HostSpanRecord | null,
+): CswshRoundTraffic {
+  const requests: CswshRoundRequest[] = []
+  let unplaced = 0
+  const place = (span: HostSpanRecord | null) => {
+    if (span !== null && Number.isFinite(span.sent) && Number.isFinite(span.done))
+      requests.push({ hostSpan: { sent: span.sent, done: span.done } })
+    else unplaced += 1
+  }
+  for (const ex of ledger) if (ex.roleTag !== CROSS_SITE_CDP_TAG) place(clockSpanOf(ex))
+  for (const page of new Set(pages))
+    for (const { exchange } of page.session.exchanges()) {
+      const url = URL.parse(exchange.url)
+      // The host-served canary page's own origin (and non-network schemes) never reaches the application.
+      if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) continue
+      if (url.origin !== page.origin) place(exchange.hostSpan)
+    }
+  return unplaced > 0 ? { kind: 'unplaced', count: unplaced } : { kind: 'lossless', requests }
 }
 
 /** The kernel's oracle / code / reason for one recording, relayed unchanged. */
@@ -215,6 +254,7 @@ export function judgeCrossSiteCswsh(
       'no host-minted canary to scan frames for and no observe readbacks bracketing both arms',
     )
   let first: { judgement: CrossSiteCswshJudgement; mode: CswshEvidence['kind'] } | null = null
+  const roundTraffic = deps.roundTraffic()
   for (const custody of custodiesOf(ownerPage, owner.capture)) {
     for (const candidate of evidence) {
       const [ev, canary] = candidate.build()
@@ -224,6 +264,7 @@ export function judgeCrossSiteCswsh(
         custody,
         principalB: sealedCswshSession(owner.capture, canary),
         evidence: ev,
+        roundTraffic,
       })
       const { oracle, confirmed, reasonCode, reason } = verdict
       const judged = { judgement: { oracle, confirmed, reasonCode, reason }, mode: candidate.kind }
