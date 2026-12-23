@@ -38,7 +38,10 @@ import { pathSegments } from '../../kernel/oracles/tenancy-peer-denial-witness.t
 import { walkJsonLeavesBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { opKey } from '../../kernel/support/capability-lattice.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
-import { foldTranscriptEntryOutcome, outcomeIsNotFound } from '../../kernel/support/typed-outcome.ts'
+import {
+  foldTranscriptEntryOutcome,
+  outcomeIsNotFound,
+} from '../../kernel/support/typed-outcome.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { findMarkerField } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
@@ -190,21 +193,25 @@ export function globalDominanceCounterCell(
   return [...cells(a, b)].some(r1 => [...down].some(r2 => r1 !== r2))
 }
 
-/** The kernel lattice's own-record id reading (`scoped-capability-lattice.ts` `primaryIdOf`): same keys, same depth. */
+/** The kernel lattice's own-record id keys (`scoped-capability-lattice.ts` `PRIMARY_ID_KEYS`). */
 const PRIMARY_ID_KEYS = ['id', '_id', 'uuid'] as const
-const MAX_PRIMARY_WRAPS = 4
 
-/** The primary ids of a response record: on its root, or on a record reached through single-key envelopes. */
+/** A decoded id leaf as text (`null`: no id, or a number JSON decoding rounded away from its wire spelling). */
+const idTextOf = (v: unknown): string | null => {
+  if (typeof v === 'string') return v
+  return typeof v === 'number' && Number.isSafeInteger(v) ? String(v) : null
+}
+
+/**
+ * The primary ids of a response record: on its root, or on a record reached through single-key envelopes (the kernel
+ * re-reads the claim under its own envelope depth).
+ */
 function primaryIdsOf(json: unknown): readonly string[] {
   const out: string[] = []
   let node = json
-  for (let d = 0; d <= MAX_PRIMARY_WRAPS; d++) {
-    if (node === null || typeof node !== 'object' || Array.isArray(node)) break
+  while (node !== null && typeof node === 'object' && !Array.isArray(node)) {
     const rec = node as Record<string, unknown>
-    for (const k of PRIMARY_ID_KEYS) {
-      const v = rec[k]
-      if (typeof v === 'string' || typeof v === 'number') out.push(String(v))
-    }
+    out.push(...PRIMARY_ID_KEYS.flatMap(k => idTextOf(rec[k]) ?? []))
     const vals = Object.values(rec)
     node = vals.length === 1 ? vals[0] : null
   }
@@ -213,10 +220,7 @@ function primaryIdsOf(json: unknown): readonly string[] {
 
 /** `id` is a leaf of the decoded response (an exhausted walk shows nothing). */
 const responseShows = (ex: RecordedProveExchange, id: string): boolean => {
-  const r = walkJsonLeavesBounded(
-    ex.responseJson,
-    l => typeof l.value !== 'boolean' && String(l.value) === id,
-  )
+  const r = walkJsonLeavesBounded(ex.responseJson, l => idTextOf(l.value) === id)
   return r.kind === 'ok' && r.value
 }
 

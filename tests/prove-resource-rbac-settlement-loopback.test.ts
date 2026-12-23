@@ -351,8 +351,18 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
   test('(c3) an own edit echoing R1 is no second claim; an own write serving an unminted id still rejects', () => {
     const withOwnWrite = (path: string, id: string) => {
       const xs = round({ r2Create: { name: 'Roadmap', parentId: 'prj_root1' }, r1First: true })
-      const own = ex('a_own', 'alice', 'PATCH', path, 200, { id, name: 'Notes 2' }, { name: 'Notes 2' })
-      const { out } = settleDirect([xs[0]!, own, ...xs.slice(1)].map((e, n) => ({ ...e, seq: n + 1 })))
+      const own = ex(
+        'a_own',
+        'alice',
+        'PATCH',
+        path,
+        200,
+        { id, name: 'Notes 2' },
+        { name: 'Notes 2' },
+      )
+      const { out } = settleDirect(
+        [xs[0]!, own, ...xs.slice(1)].map((e, n) => ({ ...e, seq: n + 1 })),
+      )
       if (out.kind !== 'settled') throw new Error(out.reason)
       return out.result
     }
