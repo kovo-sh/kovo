@@ -65,11 +65,7 @@ const BANNED = ['repo-map.json', 'repo map', 'repo_map=']
 
 describe('Root orientation card: code graph section', () => {
   test('a built graph renders its summary under the code-graph heading', () => {
-    const c = card(
-      plane(SUMMARY),
-      true,
-      resolveSwarmSessionBriefMaxBytes(128_000),
-    )
+    const c = card(plane(SUMMARY), true, resolveSwarmSessionBriefMaxBytes(128_000))
     assert.match(c.text, /^Code graph \(code-graph\.md; query: kovo-graph\):$/m)
     for (const line of SUMMARY.split('\n').filter(Boolean)) assert.ok(c.text.includes(line), line)
     assert.equal(c.omittedLines, 0)
@@ -86,13 +82,10 @@ describe('Root orientation card: code graph section', () => {
   })
 
   test('the observed surface and the code graph share a tight ceiling proportionally', () => {
-    const routes = Array.from(
-      { length: 200 },
-      (_, i): ObservedSurfaceLine => ({
-        protocol: 'rest',
-        record: { source: 'wire', method: 'GET', pathTemplate: `/area/module-${i}` },
-      }),
-    )
+    const routes = Array.from({ length: 200 }, (_, i): ObservedSurfaceLine => ({
+      protocol: 'rest',
+      record: { source: 'wire', method: 'GET', pathTemplate: `/area/module-${i}` },
+    }))
     const bigGraph = Array.from(
       { length: 200 },
       (_, i) => `fan-in      svc.handler${i} (${i})`,

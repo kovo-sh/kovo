@@ -115,9 +115,11 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   },
   {
     path: S('personas.json'),
-    writer: 'plane preparation: the roster kovo.personas returns (never credentials or canary values)',
+    writer:
+      'plane preparation: the roster kovo.personas returns (never credentials or canary values)',
     schema:
-      '{personas: [{id, tenant, role, authenticated, rank, label, custody, exploreSendable, plantedRowCount}]}',
+      'JSON object with one key, personas: an array whose entries hold id, tenant, role, authenticated, rank, label, ' +
+      'custody, exploreSendable, plantedRowCount',
     oneLiner: `jq -c '.personas[] | [.id, .tenant, .role, .exploreSendable]' ${S('personas.json')}`,
   },
   {
@@ -128,7 +130,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   },
   {
     path: S('route-coverage.json'),
-    writer: 'the host at boot, after every explore round and at finish_scan (rewritten whole; raw facts, never a gate)',
+    writer:
+      'the host at boot, after every explore round and at finish_scan (rewritten whole; raw facts, never a gate)',
     schema:
       '{unprobedRoutes, notFoundOnlyRoutes, observedLivePrefixes, unprefixedNotFoundOnly, unprovedLive2xxOps, ' +
       'routeStrataGaps, untouchedDirs, thrashRoutes: [{op, nonConfirming}]}',

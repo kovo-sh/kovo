@@ -117,7 +117,9 @@ export function renderOverview(db: DatabaseSync): string {
   const heads = headerHeads(db)
   const allDecs = heads.filter(h => h.role === 'decoration')
   const allBases = heads.filter(h => h.role === 'heritage')
+  // kovo-cap: render:overview head line; the omitted count is printed and code-graph-heads.tsv holds every head
   const decs = allDecs.slice(0, 12)
+  // kovo-cap: render:overview head line; the omitted count is printed and code-graph-heads.tsv holds every head
   const bases = allBases.slice(0, 10)
   // Fan-in over resolved edges (rank <= import) first; name-unique guesses only when no resolved edge exists.
   const hubs = fanInHubs(db, tierToRank('import'))

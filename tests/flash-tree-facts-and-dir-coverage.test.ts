@@ -88,7 +88,10 @@ describe('folded repo-tree.md', () => {
         maxBytes: 64 * 1024,
       })
       assert.equal(card.text.includes(DEEP), false, 'the tree is never inlined')
-      assert.match(card.text, /Source topology on disk \(rg \/ sed it\): repo-tree\.md \(\d+ line\(s\)\)/)
+      assert.match(
+        card.text,
+        /Source topology on disk \(rg \/ sed it\): repo-tree\.md \(\d+ line\(s\)\)/,
+      )
       assert.equal(card.text.includes('entrypoints='), false, card.text)
     } finally {
       rmSync(dir, { recursive: true, force: true })

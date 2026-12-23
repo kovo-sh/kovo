@@ -96,11 +96,7 @@ describe('resolvePersonaAuthPaths: non-secret in-scope pathnames only', () => {
 })
 
 describe('dynamic surfacing', () => {
-  const card = (
-    planeHostDir: string,
-    authPaths: readonly string[],
-    wire: readonly string[],
-  ) =>
+  const card = (planeHostDir: string, authPaths: readonly string[], wire: readonly string[]) =>
     buildRootOrientationCard({
       whitebox: false,
       planeHostDir,

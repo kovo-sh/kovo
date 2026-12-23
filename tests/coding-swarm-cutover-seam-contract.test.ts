@@ -229,10 +229,7 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
 
     const root = seen.find(s => s.id === ROOT_ID)!
     const opening = text(root.req, 1)
-    assert.ok(
-      !opening.includes(REPO_TREE.split('\n')[0]!),
-      'the repo-tree.md digest stays on disk',
-    )
+    assert.ok(!opening.includes(REPO_TREE.split('\n')[0]!), 'the repo-tree.md digest stays on disk')
     assert.match(opening, /Source topology on disk \(rg \/ sed it\): repo-tree\.md \(/)
     assert.doesNotMatch(opening, /not inlined|Live wire scout/)
     assert.match(opening, /Run-shared plane \(read-only, the same for every worker\): /)
