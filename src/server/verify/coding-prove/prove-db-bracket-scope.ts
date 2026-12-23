@@ -81,12 +81,16 @@ export const norm = (s: string): string => s.trim().toLowerCase()
 const keyOf = (r: { readonly table: string; readonly pk: string }): string =>
   JSON.stringify([r.table, r.pk])
 
-/** Seal one read as the kernel's capture: a `complete` read gains its row count and its rows + frontier digest. */
+/**
+ * Seal one read as the kernel's capture: a `complete` read gains its row count and its rows + frontier digest, and its
+ * uncovered tables ride host-signed (`omittedTables`, AUDIT20 PR3) whenever it names one.
+ */
 export function sealedCapture(read: DbRowRead): DbSnapshotCapture {
   if (read.kind !== 'complete') return read
-  const { rows, links } = read
+  const { rows, links, omittedTables } = read
   const digest = computeDbSnapshotDigest(rows, links)
-  return { kind: 'complete', rows, links, rowCount: rows.length, digest }
+  const omitted = omittedTables.length === 0 ? {} : { omittedTables }
+  return { kind: 'complete', rows, links, ...omitted, rowCount: rows.length, digest }
 }
 
 /**

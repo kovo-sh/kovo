@@ -50,7 +50,10 @@ export interface DbCellObservation {
   readonly value: { readonly kind: 'text'; readonly spelling: string } | { readonly kind: 'null' }
 }
 
-/** One keyed row as the host read it (`absent`: the key was read and no row exists). */
+/**
+ * One keyed row as the host read it (`absent`: the key was read and no row exists). `pk`: the single primary-key
+ * column's spelling, or for a composite primary key its canonical `compositeRowPk` encoding.
+ */
 export interface DbRowObservation {
   readonly table: string
   readonly pk: string
@@ -70,11 +73,26 @@ export interface DbFkEdge {
 }
 
 /**
+ * Why the host could not read a table its capture's claims span (AUDIT20 PR3): `no_primary_key` (the catalog declares
+ * none, so no row of it can be keyed), `fk_unwalkable` (a declared FK into or out of a captured row the frontier walk
+ * cannot follow: a multi-column FK, or one referencing a column other than a single primary key).
+ */
+export type DbOmissionReason = 'no_primary_key' | 'fk_unwalkable'
+
+/** One table the capture could not cover, and why (`DbOmissionReason`). */
+export interface DbOmittedTable {
+  readonly table: string
+  readonly reason: DbOmissionReason
+}
+
+/**
  * A whole read (`complete`), or one that is not whole and carries no rows. `links` (when the host read it): the judged
  * row's grant frontier, i.e. the rows whose declared FKs point at it, its ancestor chain and the parties' identity
  * rows. Absent on a read that never walked the frontier; when present the capture digest covers it. `fkEdges` (when the
  * host read the catalog's declared FKs): HMAC-signed with the fact, outside the row digest, so a recorded capture
  * without them verifies byte-for-byte as before; a reader that needs them fails closed on their absence.
+ * `omittedTables` (AUDIT20 PR3, when the host could not cover a table the read's claims span): HMAC-signed with the fact
+ * (outside the row digest); a capture omitting nothing carries none, so a recorded capture verifies as before.
  */
 export type DbSnapshotCapture =
   | {
@@ -82,6 +100,7 @@ export type DbSnapshotCapture =
       readonly rows: readonly DbRowObservation[]
       readonly links?: readonly DbRowObservation[]
       readonly fkEdges?: readonly DbFkEdge[]
+      readonly omittedTables?: readonly DbOmittedTable[]
       readonly rowCount: number
       readonly digest: string
     }
@@ -148,6 +167,49 @@ export function computeDbSnapshotDigest(
 ): string {
   const covered = links === undefined ? canonicalJson(rows) : canonicalJson({ rows, links })
   return createHash('sha256').update(covered, 'utf8').digest('hex')
+}
+
+/**
+ * AUDIT20 PR3: the canonical row key of a composite primary key, `[[column, spelling], ...]` in the catalog's declared
+ * key order (JSON), so two reads of one row always spell one key and no component can be confused with another.
+ */
+export function compositeRowPk(components: readonly (readonly [string, string])[]): string {
+  return JSON.stringify(components.map(([column, spelling]) => [column, spelling]))
+}
+
+/**
+ * The components of a `compositeRowPk` key (two or more `[column, spelling]` pairs), or `null` for any other spelling
+ * (a single-column key). Pure: no table or column vocabulary.
+ */
+export function compositePkComponents(pk: string): readonly (readonly [string, string])[] | null {
+  if (!pk.startsWith('[[')) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(pk)
+  } catch {
+    // A single-column key that merely starts with `[[` is no composite encoding.
+    return null
+  }
+  if (!Array.isArray(parsed) || parsed.length < 2) return null
+  const pairs: (readonly [string, string])[] = []
+  for (const pair of parsed as unknown[]) {
+    if (!Array.isArray(pair) || pair.length !== 2) return null
+    const [column, spelling] = pair as unknown[]
+    if (typeof column !== 'string' || typeof spelling !== 'string') return null
+    pairs.push([column, spelling])
+  }
+  return compositeRowPk(pairs) === pk ? pairs : null
+}
+
+/**
+ * AUDIT20 PR3: the capture's claims do not span every table (`omittedTables` names one, or is not a well-formed list).
+ * A row-free capture is not whole either; its own readers fail closed on it.
+ */
+export function captureOmitsTables(capture: DbSnapshotCapture): boolean {
+  if (capture.kind !== 'complete') return true
+  const omitted: unknown = capture.omittedTables
+  if (omitted === undefined) return false
+  return !Array.isArray(omitted) || omitted.length !== 0
 }
 
 type UnsignedFact = Omit<HostDbRowSnapshotFact, 'hostSignature'>
