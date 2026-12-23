@@ -1,0 +1,79 @@
+/**
+ * merge-batch preflight R3-05 `violation` settlement. Preflight merges batch members one after another into ONE
+ * worktree, so member N's review base `pre` already carries the merges of earlier siblings that passed (their
+ * `Closes-post-review` / `Reviewed-by` closures, ledger rows). A refusal seen on top of siblings is blamed on the
+ * member only when it reproduces solo on `startBase`: a sibling-induced refusal re-queues (GATE_UNAVAILABLE), since
+ * the siblings may still fail their gate and never land. A member reviewed directly on `startBase` (the first one, or
+ * any member once every earlier sibling was reset away) needs no re-check: its refusal is already solo.
+ */
+import { preflightReviewStatus } from './merge-batch-gate-exit.mts'
+import { git } from './merge-batch-default-gate.mts'
+import { preflightMergeStep } from './merge-batch-git-verdict.mts'
+import { assertNever, type InfraFault, type KernelReviewResult, reviewOutcome } from './merge-infra-verdict.mts'
+import { resolveManifestConflict } from './merge-train-manifest-conflict.mts'
+
+type Member = { readonly name: string; readonly sha: string }
+
+/** Terminal block of the member, or a re-queue (never blamed) with the fault kind its MERGE_INFRA_FAULT line carries. */
+export type PreflightViolationDecision =
+  | { readonly kind: 'blocked'; readonly status: 'BLOCKED_KERNEL_REVIEW'; readonly note: string }
+  | { readonly kind: 'requeue'; readonly fault: InfraFault; readonly note: string }
+
+/**
+ * Settle a preflight review `violation` (`note`) of `member`, reviewed on `pre` in `worktree` (HEAD = `pre` on entry
+ * and on return). When `pre` != `startBase`, the member is re-merged and re-reviewed solo on `startBase`.
+ */
+export async function settlePreflightViolation(o: {
+  readonly repo: string
+  readonly worktree: string
+  readonly startBase: string
+  readonly pre: string
+  readonly member: Member
+  readonly env: Record<string, string | undefined>
+  readonly note: string
+  readonly kernelReview: (r: {
+    readonly repo: string
+    readonly worktree: string
+    readonly base: string
+    readonly branch: string
+  }) => KernelReviewResult | Promise<KernelReviewResult>
+}): Promise<PreflightViolationDecision> {
+  if (o.pre === o.startBase) return { kind: 'blocked', ...preflightReviewStatus({ note: o.note }) }
+  const requeue = (fault: InfraFault, why: string): PreflightViolationDecision => ({
+    kind: 'requeue',
+    fault,
+    note: `preflight R3-05 review ${why}`,
+  })
+  const { worktree, startBase, member } = o
+  try {
+    git(worktree, ['reset', '--hard', '-q', startBase])
+    const pm = preflightMergeStep({ worktree, base: startBase, branch: member, depsSource: o.repo, env: o.env,
+      resolve: resolveManifestConflict })
+    switch (pm.kind) {
+      case 'fault':
+        return requeue(pm.fault, `solo re-merge faulted: ${pm.detail}`)
+      case 'conflict': // merges only on top of siblings: its refusal is theirs too
+        return requeue('no_verdict', `refused on top of earlier batch siblings (${o.note}); solo merge conflicts`)
+      case 'merged':
+        break
+      default:
+        return assertNever(pm)
+    }
+    const solo = reviewOutcome(await o.kernelReview({ repo: o.repo, worktree, base: startBase, branch: member.name }))
+    switch (solo.kind) {
+      case 'violation':
+        return { kind: 'blocked', ...preflightReviewStatus({ note: solo.note }) }
+      case 'pass':
+        return requeue('no_verdict', `refused only on top of earlier batch siblings (${o.note}); solo review passes`)
+      case 'infra_fault':
+        return requeue(solo.fault, `solo re-review faulted: ${solo.detail}`)
+      default:
+        return assertNever(solo)
+    }
+  } catch (err) {
+    return requeue('setup', `solo re-review setup failed: ${err instanceof Error ? err.message : String(err)}`)
+  } finally {
+    git(worktree, ['merge', '--abort'], { allowFail: true })
+    git(worktree, ['reset', '--hard', '-q', o.pre]) // throws: a worktree off `pre` must never take the next member
+  }
+}

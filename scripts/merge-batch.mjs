@@ -55,7 +55,7 @@ import { landingReviewDecision } from './lib/merge-batch-kernel-isolation.mts'
 import { assertNever, blameVerdict, faultOutcome, foldInfraVerdict, gateResultOutcome, infraFaultLine, reviewOutcome }
   from './lib/merge-infra-verdict.mts'
 import { liveClaimBranches } from './lib/merge-train-operator.mts'
-import { preflightReviewStatus } from './lib/merge-batch-gate-exit.mts'
+import { settlePreflightViolation } from './lib/merge-batch-preflight-review.mts'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { clearOwnedRedLock, clearRedLockById, readRedLock } from './lib/main-red-lock-ownership.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-state-dir.mts'
@@ -413,9 +413,10 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
             case 'infra_fault': // the checker never ran (timeout / spawn / no verdict): re-queue, never blame
               fault([b], 'preflight_review', review.fault, `preflight R3-05 review faulted: ${review.detail}`)
               continue
-            case 'violation': { // the checker returned a verdict: terminal, whether or not the branch is kernel-lane
-              const st = preflightReviewStatus({ note: review.note })
-              set(b.name, st.status, b.sha, st.note)
+            case 'violation': { // terminal only if it reproduces solo on startBase (`pre` carries earlier siblings)
+              const d = await settlePreflightViolation({ repo, worktree: wt, startBase, pre, member: b, env: idEnv,
+                note: review.note, kernelReview })
+              if (d.kind === 'requeue') fault([b], 'preflight_review', d.fault, d.note); else set(b.name, d.status, b.sha, d.note)
               continue
             }
             default: assertNever(review)
