@@ -62,6 +62,10 @@ try {
 If the installer fails, show the user its error and read "The installer" in
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troubleshooting.md (it covers npm's `min-release-age`).
 
+The installer may take an older commit while the newest one's server images are still building: check the `warnings[]` of
+the first `kovo setup --json` for `install_behind` (`data.install` has the installed and newest commits), tell the user, and
+run the update line in its message once the images are published.
+
 The PATH change only applies to new shells. **In this session, call Kovo by its absolute path:**
 
 - macOS or Linux: `~/.kovo/bin/kovo` (for example `~/.kovo/bin/kovo setup --json`)

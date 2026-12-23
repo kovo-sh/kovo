@@ -7,7 +7,8 @@
  *   - `inspect` of the admin-login format answers the server's env (`<PREFIX>_ROOT_PASSWORD` when `rootPassword`);
  *   - `<bin> --version` answers only the flavor's own binaries (`mariadb*` / `mysql*`), `cat /proc/1/cmdline` the
  *     scripted PID 1 argv (NUL-separated), `<server> [--defaults-*] --print-defaults` the `optionFiles` settings;
- *   - client `--execute=` reads answer `VERSION()` and the server variables, `mysqlx_socket` (MySQL only), the
+ *   - client `--execute=` reads answer `VERSION()` and the server variables, `mysqlx_socket` and the `persisted`
+ *     settings (MySQL only; `performance_schema`'s persistence tables fail elsewhere, as on a real server), the
  *     login's `CURRENT_USER()` and `SELECT` privilege, `mysql.user` / `mysql.role_edges` / `mysql.plugin` rows, the
  *     sibling `SCHEMATA` listing, and `SHOW CREATE USER` / `SHOW GRANTS` per account from `accounts`;
  *   - the dump exec, the `S_0` init container and the cloned servers (`kovo-lab-mys0init-` / `kovo-lab-forkmy-`) and
@@ -107,6 +108,8 @@ export function mysqlForkEngine(input: {
   readonly cmdline?: readonly string[]
   /** The live option files' settings, as `--print-defaults` lists them (default: none), by the flags naming the files. */
   readonly optionFiles?: (fileFlags: readonly string[]) => readonly string[]
+  /** The running value of each `SET PERSIST` setting (`null`: a MySQL 5.7, which has none; default: none saved). */
+  readonly persisted?: readonly (readonly [string, string])[] | null
   /** Sibling databases the `SCHEMATA` listing answers (default `app2`). */
   readonly siblings?: readonly string[]
   readonly roleEdges?: readonly (readonly [string, string])[]
@@ -193,6 +196,12 @@ export function mysqlForkEngine(input: {
       ])
     if (sql === "SHOW VARIABLES WHERE Variable_name = 'mysqlx_socket'")
       return flavor === 'mysql' ? rows([['mysqlx_socket', '/var/run/mysqld/mysqlx.sock']]) : ''
+    const saved = input.persisted === undefined ? [] : input.persisted
+    const persisted = flavor === 'mysql' ? saved : null
+    if (sql === "SHOW VARIABLES WHERE Variable_name = 'persisted_globals_load'")
+      return persisted === null ? '' : rows([['persisted_globals_load', 'ON']])
+    if (sql.includes('performance_schema.persisted_variables'))
+      return persisted === null ? undefined : rows(persisted)
     if (sql.startsWith('SELECT CURRENT_USER(), (SELECT COUNT(*)'))
       return rows([[currentUser, admin ? '1' : '0']])
     if (sql.startsWith('SELECT User, Host, '))

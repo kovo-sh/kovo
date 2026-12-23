@@ -256,11 +256,13 @@ function serveProto(
   // Priority order: the body factor wins over the header factor when an app reads both.
   const factors = (['body', 'header'] as const)
     .filter(c => w.app.otp.includes(c))
-    .map(c => (c === 'header' ? h['x-otp'] : body.otp))
-    .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
-  const challenge: Hdrs = w.app.otp.includes('header') ? { 'x-otp': 'required; app' } : {}
-  if (factors.length === 0) return [401, { error: 'step_up_required' }, challenge]
-  if (factors[0] !== OTP[pid]) return [403, { error: 'invalid_otp' }, challenge]
+    .map(c => [c === 'header' ? 'x-otp' : 'otp', c === 'header' ? h['x-otp'] : body.otp] as const)
+    .filter(([, v]) => typeof v === 'string' && v.trim() !== '')
+  const [factor] = factors
+  if (factor === undefined) return [401, { error: 'step_up_required' }]
+  // Only a refused factor is challenged for (by its own carrier name), so clean twins attest and reach the kernel.
+  if (factor[1] !== OTP[pid])
+    return [403, { error: 'invalid_otp' }, { [factor[0]]: 'required; app' }]
   if (path.endsWith('/disable')) {
     a.mfa = false
     return [200, { ok: true }]

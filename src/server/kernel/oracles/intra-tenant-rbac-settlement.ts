@@ -343,7 +343,8 @@ function settleWriteReadback(
         const unseen = verifyWriteMarkerReadback(c, { chain, before, bFact, after, aFact }, evRb)
         if (unseen) return unseen
       }
-      if (isDynPremise) {
+      // CRP D2: a write-side field-mask premise settles its privileged before / after `F` readback here too.
+      if (isDynPremise || premiseKind === 'write_field_mask') {
         const dynRb = verifyDynamicReadback(
           input.premise as DynamicRolePremise,
           dynCtx(requiredRole),

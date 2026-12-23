@@ -214,31 +214,21 @@ describe('route-keyed P1 clean twin', () => {
 
 // --- 1. capability control carrying a session ----------------------------------------------------------------------
 
-/**
- * The broker's sealed provenance of a send whose caller set an `authorization` header: caller-auth custody (the
- * session), never the capability carrier (rk2 P0 340b0e03a0).
- */
+/** The broker's sealed provenance of a capability send whose value rode a caller `authorization` header. */
 const CAP_WIRE = {
   callerAuthHeaderNames: ['authorization'],
   vaultHeaderNames: [],
 } as unknown as NonNullable<HostTranscriptEntry['wireCredentialProvenance']>
 const SESSION = { cookie: 'sid=s1; current_org=org-a' }
-const CAP_VALUE = 'inv-7f3a91c2'
-const digest = (v: string): string => createHash('sha256').update(v).digest('hex')
-/** `injected`: the host recorded injecting the capability value (the only attested carrier). */
-const capabilityProbe = (headers: Headers, injected = true) => ({
+const capabilityProbe = (headers: Headers, wire = true) => ({
   step: { requestHeaders: { ...headers } },
-  extra: {
-    actorPersona: null,
-    wireCredentialProvenance: CAP_WIRE,
-    ...(injected ? { injectedRequestDigests: [digest(CAP_VALUE)] } : {}),
-  },
+  extra: { actorPersona: null, ...(wire ? { wireCredentialProvenance: CAP_WIRE } : {}) },
 })
 const personaLessControl = (headers: Headers) => ({
   step: { requestHeaders: { ...headers } },
   extra: { actorPersona: null },
 })
-const CAP_AND_SESSION = { ...PROBE_HEADERS, ...SESSION, authorization: `Bearer ${CAP_VALUE}` }
+const CAP_AND_SESSION = { ...PROBE_HEADERS, ...SESSION, authorization: 'Bearer inv-7f3a91c2' }
 
 describe('capability pre-chain control (c60-d0952c460f)', () => {
   it('@kernel FP: an anonymous control never stands in for a capability probe carrying a session', () => {
@@ -246,15 +236,51 @@ describe('capability pre-chain control (c60-d0952c460f)', () => {
       modeB({ probe: capabilityProbe(CAP_AND_SESSION), preCtl: personaLessControl(PROBE_HEADERS) }),
     )
   })
-  it('@kernel FP: caller-auth custody alone never sheds (only a host-injected value names the carrier)', () => {
+  it('@kernel FP: an unattested carrier never sheds (only host custody names the capability carrier)', () => {
     const control = personaLessControl({ ...PROBE_HEADERS, ...SESSION })
     rejectsPreChain(modeB({ probe: capabilityProbe(CAP_AND_SESSION, false), preCtl: control }))
   })
-  it('@kernel clean twins: the session-bearing control shedding only the attested carrier, and a carrier-only probe', () => {
+  it('@kernel clean twins: the session-bearing control shedding only the host-injected carrier, and a carrier-only probe', () => {
+    const injected = (headers: Headers) => {
+      const probe = capabilityProbe(headers)
+      const digest = createHash('sha256').update('inv-7f3a91c2').digest('hex')
+      return { ...probe, extra: { ...probe.extra, injectedRequestDigests: [digest] } }
+    }
     const shed = personaLessControl({ ...PROBE_HEADERS, ...SESSION })
-    clearsPreChain(modeB({ probe: capabilityProbe(CAP_AND_SESSION), preCtl: shed }))
-    const carrierOnly = capabilityProbe({ ...PROBE_HEADERS, authorization: `Bearer ${CAP_VALUE}` })
+    clearsPreChain(modeB({ probe: injected(CAP_AND_SESSION), preCtl: shed }))
+    const carrierOnly = injected({ ...PROBE_HEADERS, authorization: 'Bearer inv-7f3a91c2' })
     clearsPreChain(modeB({ probe: carrierOnly, preCtl: personaLessControl(PROBE_HEADERS) }))
+  })
+  it('@kernel FP (P0 340b0e03a0): a caller-set or vault credential header never sheds as the capability carrier', () => {
+    // The caller's own bearer session beside a non-session cookie: a control keeping the cookie, dropping the bearer,
+    // is denied for missing authentication alone. `callerAuthHeaderNames` attests who set the header, not what it carries.
+    const keepsCookie = personaLessControl({ ...PROBE_HEADERS, ...SESSION })
+    rejectsPreChain(modeB({ probe: capabilityProbe(CAP_AND_SESSION), preCtl: keepsCookie }))
+    const vault = {
+      callerAuthHeaderNames: [],
+      vaultHeaderNames: ['authorization'],
+    } as unknown as NonNullable<HostTranscriptEntry['wireCredentialProvenance']>
+    const vaultProbe = capabilityProbe(CAP_AND_SESSION)
+    const viaVault = {
+      ...vaultProbe,
+      extra: { ...vaultProbe.extra, wireCredentialProvenance: vault },
+    }
+    rejectsPreChain(modeB({ probe: viaVault, preCtl: keepsCookie }))
+    const carrierOnly = capabilityProbe({ ...PROBE_HEADERS, authorization: 'Bearer inv-7f3a91c2' })
+    rejectsPreChain(modeB({ probe: carrierOnly, preCtl: personaLessControl(PROBE_HEADERS) }))
+  })
+  it('@kernel FP (R3-05 review of 340b0e03a0): a host-injected value riding a cookie pair never sheds', () => {
+    // Pin r305-review-capability-cookie-carrier-shed-340b0e03a0-fp: only a non-cookie header carries a sheddable
+    // capability, so a control dropping the injected cookie pair (keeping the selector cookie) stays unbound.
+    const digest = createHash('sha256').update('inv-7f3a91c2').digest('hex')
+    const probe = capabilityProbe({
+      ...PROBE_HEADERS,
+      cookie: 'invite=inv-7f3a91c2; current_org=org-a',
+    })
+    const viaCookie = { ...probe, extra: { ...probe.extra, injectedRequestDigests: [digest] } }
+    const keepsSelector = personaLessControl({ ...PROBE_HEADERS, cookie: 'current_org=org-a' })
+    rejectsPreChain(modeB({ probe: viaCookie, preCtl: keepsSelector }))
+    rejectsPreChain(modeB({ probe: viaCookie, preCtl: personaLessControl(PROBE_HEADERS) }))
   })
   it('@kernel the emitter persona sheds a host-injected carrier; another persona never stands in (twin + FP)', () => {
     const raw = 'rkp1-exported-token-7f3a'
@@ -262,7 +288,7 @@ describe('capability pre-chain control (c60-d0952c460f)', () => {
       step: { requestHeaders: { ...PROBE_HEADERS, authorization: `Bearer ${raw}` } },
       extra: {
         actorPersona: null,
-        injectedRequestDigests: [digest(raw)],
+        injectedRequestDigests: [createHash('sha256').update(raw).digest('hex')],
       },
     }
     clearsPreChain(modeB({ probe, preCtl: { step: { requestHeaders: { ...PROBE_HEADERS } } } }))
@@ -432,6 +458,8 @@ describe('safe-method pre-chain control (c60-f923305f96 / pmr-6d2ef2cf0a31)', ()
 
 // --- 5. rk2: session custody never sheds, reader identity, content negotiation (c60-f5e7249f93 / P0 340b0e03a0) ------
 
+const CAP_VALUE = 'inv-7f3a91c2'
+const capDigest = (v: string): string => createHash('sha256').update(v).digest('hex')
 const CAP_BODY = `{"role":"admin","inviteCode":"${CAP_VALUE}"}`
 /** A capability whose value rides the body beside a caller-set session Bearer (caller-auth custody). */
 const bodyCapProbe = (headers: Headers) => ({
@@ -443,7 +471,7 @@ const bodyCapProbe = (headers: Headers) => ({
   extra: {
     actorPersona: null,
     wireCredentialProvenance: CAP_WIRE,
-    injectedRequestDigests: [digest(CAP_VALUE)],
+    injectedRequestDigests: [capDigest(CAP_VALUE)],
   },
 })
 const bodyCapControl = (headers: Headers, extra: Extra = { actorPersona: null }) => ({

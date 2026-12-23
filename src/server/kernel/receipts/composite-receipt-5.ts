@@ -119,11 +119,15 @@ const injectedCarrierNames = (p: Ex): string[] => {
     return lk !== 'cookie' && values.some(x => x !== '' && injected.has(sha256Hex(x))) ? [lk] : []
   })
 }
-/** A capability probe's planes attest its capability carrier: only the headers carrying a value the host injected. */
-const preChainProbePlanes = (p: Ex, planes: SealedRequestPlanes): SealedRequestPlanes =>
-  !isCapabilityProbe(p) || planes.headers === null
-    ? planes
-    : { ...planes, headers: { ...planes.headers, attestedAuthHeaders: injectedCarrierNames(p) } }
+/**
+ * A capability probe's planes attest its capability carrier: only a header carrying a value the host recorded injecting.
+ * P0 340b0e03a0: the broker's caller-auth / vault header names attest who set a credential header (the caller's own
+ * bearer session, a vault persona credential), never that it carries the consumed capability, so they never shed.
+ */
+const preChainProbePlanes = (p: Ex, planes: SealedRequestPlanes): SealedRequestPlanes => {
+  if (!isCapabilityProbe(p) || planes.headers === null) return planes
+  return { ...planes, headers: { ...planes.headers, attestedAuthHeaders: injectedCarrierNames(p) } }
+}
 /**
  * Route-keyed P1 / rk2: the host-attested principal key of a Mode B pairing, read from the host's `actorPersona` only
  * (never the model-authored `step.actor`): `persona:<handle>` (a login capability resolves to its host-indexed

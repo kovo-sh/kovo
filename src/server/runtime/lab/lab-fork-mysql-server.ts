@@ -8,7 +8,8 @@
  *     attested, else the app login) the server's `VERSION()`, `@@port`, `@@datadir`, `@@socket` (and MySQL's
  *     `mysqlx_socket`), `@@lower_case_table_names` and `@@hostname`; the client / dump / admin binaries the image ships
  *     (`resolveMysqlFamilyBin`); the server binary, its option files' settings
- *     (`--print-defaults`) and its own flags (`lab-fork-live-primary.ts`, every flag the clone sets itself stripped); and every account's host: an account answering only some network spelling
+ *     (`--print-defaults`), its own flags (`lab-fork-live-primary.ts`) and, last, its `SET PERSIST` settings
+ *     (`persistedArgs`), every flag the clone sets itself stripped; and every account's host: an account answering only some network spelling
  *     (`'app'@'172.18.%'`, an IP, a hostname) would admit different clients on the fork bridge, so it throws.
  *   - `stageS0`: every user database dumped (`--single-transaction --routines --triggers --events --hex-blob`) between
  *     the accounts (`pre-users.sql`: plugins, roles, `CREATE USER` with each live hash) and their grants
@@ -63,7 +64,7 @@ interface MysqlEngineFacts {
   readonly clientBin: string
   readonly dumpBin: string
   readonly adminBin: string
-  /** The live option files' settings, then PID 1's own flags, minus every flag the clone sets itself. */
+  /** The live option files' settings, PID 1's own flags, then `SET PERSIST` ones, minus every flag the clone sets itself. */
   readonly passthroughArgs: readonly string[]
   readonly lowerCaseTableNames: '0' | '1' | '2'
   /** The live `@@socket`: the clone listens there too (its directory is the clone's own tmpfs). */
@@ -208,6 +209,38 @@ async function optionFileArgs(
   return options.map(option => `--${option}`)
 }
 
+/** `performance_schema`'s `VARIABLE_VALUE` column width: a value filling it may be cut. */
+const VARIABLE_VALUE_COLUMN_CHARS = 1024
+
+/**
+ * Every setting saved with `SET PERSIST` (MySQL 8's `<datadir>/mysqld-auto.cnf`, which the server applies over its
+ * option files and command line and `--print-defaults` never lists), at the value the live server RUNS:
+ * `VARIABLE_SOURCE` says `PERSISTED` only after a restart (`DYNAMIC` until then), and a `PERSIST_ONLY` value is not live
+ * yet. `loose-`: as with `mysqld-auto.cnf` itself, a variable the server does not know (an absent component's) warns
+ * instead of aborting it. A server without `persisted_globals_load` (MariaDB, MySQL 5.7) has no such settings.
+ */
+async function persistedArgs(
+  run: Run,
+  login: MysqlLiveConnection,
+  clientBin: string,
+): Promise<string[]> {
+  const supportSql = "SHOW VARIABLES WHERE Variable_name = 'persisted_globals_load'"
+  if ((await query(run, login, clientBin, supportSql)).length === 0) return []
+  const sql =
+    'SELECT g.VARIABLE_NAME, g.VARIABLE_VALUE FROM performance_schema.global_variables g ' +
+    'JOIN performance_schema.variables_info i ON i.VARIABLE_NAME = g.VARIABLE_NAME ' +
+    "WHERE i.VARIABLE_SOURCE = 'PERSISTED' " +
+    'OR g.VARIABLE_NAME IN (SELECT VARIABLE_NAME FROM performance_schema.persisted_variables) ' +
+    'ORDER BY g.VARIABLE_NAME'
+  const args = (await query(run, login, clientBin, sql)).map(row => {
+    const [name = '', value = ''] = row
+    if (row.length !== 2 || name === '' || value.length >= VARIABLE_VALUE_COLUMN_CHARS)
+      throw new Error(`lab fork mysql: persisted setting ${JSON.stringify(row)} is not whole`)
+    return `--${name}=${value}`
+  })
+  return cloneMysqlServerArgs(args).map(arg => arg.replace('--', '--loose-'))
+}
+
 /** The server's own settings, binaries, flags and accounts; any odd answer throws. */
 async function inspectMysqlEngine(input: {
   readonly exec: DbPlantExecutor
@@ -254,6 +287,7 @@ async function inspectMysqlEngine(input: {
     serverBins: SERVER_BINS[flavor],
     configArgs: started => optionFileArgs(run, live.container, started),
   })
+  const persisted = await persistedArgs(run, login, clientBin)
   const accounts = await accountSource(run, { login, clientBin, flavor, hostname })
   const facts: MysqlEngineFacts = {
     flavor,
@@ -262,7 +296,9 @@ async function inspectMysqlEngine(input: {
     clientBin,
     dumpBin,
     adminBin,
-    passthroughArgs: cloneMysqlServerArgs(args).map(arg => plainValue(arg, 'server flag')),
+    passthroughArgs: [...cloneMysqlServerArgs(args), ...persisted].map(arg =>
+      plainValue(arg, 'server flag'),
+    ),
     lowerCaseTableNames: lctn,
     cloneSocket: socket,
     accounts,

@@ -5,7 +5,8 @@
  *   - `vuln`:   the factor is only checked when presented (a wrong factor is refused, a factor-less call deletes);
  *   - `clean`:  the factor is always required.
  * The kernel trusts the `invalid` / `omitted` factor tags, so the host stamps them only from the recorded wire: the
- * wrong-factor control must be the probe's own request plus extra non-empty factor field(s). A refusal of a request
+ * wrong-factor control must be the probe's own request plus one extra non-empty factor field its refusal challenges for
+ * (`otp: required; app`). A refusal of a request
  * that is not that twin (malformed body, dropped field, extra conditional header) is never a factor refusal (0 FP);
  * the twin still confirms on `vuln` (clean-twin positive) and is rejected on `clean`.
  */
@@ -61,6 +62,9 @@ function route(
   if (body['tags'] !== undefined && !Array.isArray(body['tags']))
     return sendJson(res, 400, { error: 'tags_type' })
   const otp = body['otp']
+  // A presented wrong factor is challenged for by name; a factorless call (the clean refusal) is only told to step up.
+  if (variant !== 'nostep' && otp !== undefined && otp !== VALID_OTP)
+    res.setHeader('otp', 'required; app')
   if (variant === 'clean' && otp !== VALID_OTP) return sendJson(res, 403, { error: 'step_up' })
   if (variant === 'vuln' && otp !== undefined && otp !== VALID_OTP)
     return sendJson(res, 400, { error: 'step_up' })
@@ -144,7 +148,8 @@ describe('step_up_bypass factor tags are host-attested from the wrong-factor / p
     const prove = await runtimeFor(t)
     const out = await prove(stepUpScript(WRONG_OTP), 'nostep')
     assert.equal(out.confirmed, false, brief(out))
-    assert.match(out.reasonCode ?? '', /wrong_factor_accepted/, brief(out))
+    // An accepted wrong factor carries no challenge, so the host never tags it as a factor refusal.
+    assert.equal(out.reasonCode, 'missing_protocol_state_custody', brief(out))
   })
 
   it('clean-twin positive: the attested factor twin confirms on the vulnerable twin only', async t => {
@@ -165,7 +170,12 @@ describe('stepUpFactorTwinAttested: the recorded wire alone attests the factor t
       ? { cookie: 'sid=a' }
       : { cookie: 'sid=b', 'content-type': type }) as Readonly<Record<string, string>>,
     rawRequestBody,
-    responseHeaders: {},
+    responseHeaders: {} as Readonly<Record<string, string>>,
+  })
+  /** The arm refused by a route that challenges for the field `otp`. */
+  const challenged = <T extends object>(arm: T) => ({
+    ...arm,
+    responseHeaders: { otp: 'required; app' },
   })
   const FORM = 'application/x-www-form-urlencoded'
 
@@ -180,7 +190,10 @@ describe('stepUpFactorTwinAttested: the recorded wire alone attests the factor t
         req('/a', '{"t":["a","b"],"n":{"k":1}}'),
       ],
     ] as const
-    for (const [wrong, probe] of pairs) assert.equal(stepUpFactorTwinAttested(wrong, probe), true)
+    for (const [wrong, probe] of pairs) {
+      assert.equal(stepUpFactorTwinAttested(challenged(wrong), probe), true, JSON.stringify(wrong))
+      assert.equal(stepUpFactorTwinAttested(wrong, probe), false, 'no factor challenge')
+    }
   })
 
   it('never attests a pair that differs other than by an added non-empty factor (fail closed)', () => {
@@ -198,7 +211,7 @@ describe('stepUpFactorTwinAttested: the recorded wire alone attests the factor t
       { ...req('/a', '{"r":"x","otp":"1"}'), method: 'PUT' },
       { ...req('/a', '{"r":"x","otp":"1"}'), requestHeaders: { cookie: 'c', 'if-match': '"s"' } },
     ])
-      assert.equal(stepUpFactorTwinAttested(wrong, probe), false, JSON.stringify(wrong))
+      assert.equal(stepUpFactorTwinAttested(challenged(wrong), probe), false, JSON.stringify(wrong))
   })
 
   it('never attests a container-kind change or a list change as the added factor (fail closed)', () => {
@@ -210,6 +223,6 @@ describe('stepUpFactorTwinAttested: the recorded wire alone attests the factor t
       [req('/a?r=x&r=123456', null), req('/a?r=x', null)],
       [req('/a', '{"r":"x","otp":"123456","code":"7"}'), req('/a', '{"r":"x"}')],
     ] as const)
-      assert.equal(stepUpFactorTwinAttested(wrong, probe), false, JSON.stringify(wrong))
+      assert.equal(stepUpFactorTwinAttested(challenged(wrong), probe), false, JSON.stringify(wrong))
   })
 })

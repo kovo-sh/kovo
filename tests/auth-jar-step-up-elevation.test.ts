@@ -186,6 +186,8 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
           })
           return res.end(JSON.stringify({ signedIn: true, echo: { password: echoed, b64 } }))
         }
+        // A presented factor is refused with the login gate's own challenge for it.
+        if (typeof parsed['otp'] === 'string') res.setHeader('otp', 'required; app')
         if (mode === 'factor_500' && typeof parsed['otp'] === 'string') {
           res.writeHead(500, { 'content-type': 'application/json' })
           return res.end('{"error":"internal"}')

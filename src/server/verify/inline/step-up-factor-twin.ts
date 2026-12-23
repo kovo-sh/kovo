@@ -8,9 +8,9 @@
  * the probe never sends) OR exactly one factor header (absent or empty on the probe, non-empty on the control) with
  * query / body unchanged. A factor header is never a principal credential (the
  * kernel's exact forwarding vocabulary plus the names the broker attested on either arm's wire, no name stems) nor an
- * anti-forgery / request-shaping header (`core/http/credential-headers.ts`), and it is a factor only when the target's
- * own refusal challenges for it ({@link refusalChallengesCarrier}): a refused tenant selector (`X-Team-Id`) is the same
- * request shape, so a header name alone proves no factor gate. A refusal of any other request (malformed body, a
+ * anti-forgery / request-shaping header (`core/http/credential-headers.ts`). Either carrier is a factor only when the
+ * target's own refusal challenges for it by name ({@link refusalChallengesCarrier}): a refused tenant selector
+ * (`X-Team-Id`, `{"teamId":"t-999"}`) is the same request shape, so a carrier name alone proves no factor gate. A refusal of any other request (malformed body, a
  * dropped probe field, an added conditional header) is not a factor refusal, so attestation fails closed.
  */
 import { isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
@@ -40,8 +40,10 @@ export const STEP_UP_FACTOR_TWIN_GAP =
   "role:'wrongFactor' must be the role:'probe' request plus the wrong factor: same method, path and headers, every " +
   'probe query / body field unchanged (same container types), and exactly one extra non-empty factor field the ' +
   'probe omits (a named JSON / form body field outside any array, or a new query parameter) or one non-credential ' +
-  'factor header the probe omits or sends empty, which counts only when the wrongFactor refusal itself challenges for ' +
-  'it with a response header of the same name (e.g. `X-OTP: required`) that the probe response does not carry; a refusal of any other request (malformed body, missing or ' +
+  'factor header the probe omits or sends empty. Either one counts only when the wrongFactor refusal itself challenges ' +
+  'for it with a response header of the same name (`X-OTP: required` for header X-OTP, `otp: required` for field otp) ' +
+  'that is no echo of the sent value and that the probe response does not carry; a refused selector field (a team or ' +
+  'tenant id) is not a factor, and a refusal of any other request (malformed body, missing or ' +
   'retyped field, added array element, added auth / CSRF / conditional header) never attests the factor'
 
 /** Body framing headers: they follow the body bytes, so a factor field may change them. */
@@ -110,6 +112,13 @@ function isAddedFieldLeaf(path: string, probeLeaves: ReadonlyMap<string, unknown
   return index === '0' && ![...probeLeaves.keys()].some(k => k.startsWith(`q/${name}/`))
 }
 
+/** The field name of an added leaf ({@link isAddedFieldLeaf}): its query parameter or innermost object key. */
+function addedFieldName(path: string): string {
+  const [carrier, ...segments] = path.split('/')
+  const segment = carrier === 'b' ? (segments.at(-1) ?? '').slice('o:'.length) : (segments[0] ?? '')
+  return segment.replaceAll('~1', '/').replaceAll('~0', '~')
+}
+
 const headerNames = (f: Fact): ReadonlySet<string> =>
   new Set(
     Object.keys(f.requestHeaders)
@@ -138,17 +147,88 @@ const isFactorCarrierHeader = (lower: string, ...arms: readonly Fact[]): boolean
   )
 
 /**
- * The route-gate proof of a header-carried factor: the refusal of `wrong` answers with a challenge field of the
- * carrier's own name (`X-OTP: required; app`), which the accepted probe's response does not carry. A refused tenant or
- * mode selector gets no such challenge. Never a challenge: an echo of the presented value, a masked value, or a field
- * the route also stamps on the probe's response (a resolved-tenant header). Without it the pair reads the same as a
- * selector refusal, so it fails closed.
+ * Response fields HTTP itself defines: a refusal carries them for the protocol's own reasons (`Location` on a login
+ * redirect, `Retry-After` on a throttle), so one sharing a body field's name is never a challenge for that field.
  */
-function refusalChallengesCarrier(wrong: Fact, probe: Fact, lower: string): boolean {
-  const [challenge, presented] = [headerCI(wrong.responseHeaders, lower), headerValue(wrong, lower)]
+// @syntactic-regex: wire-grammar RFC 9110 §7-§15, RFC 9111 §5, RFC 9112, RFC 8288, RFC 6265: response field names
+const PROTOCOL_RESPONSE_FIELDS: ReadonlySet<string> = new Set([
+  'accept-ranges',
+  'age',
+  'allow',
+  'cache-control',
+  'connection',
+  'content-encoding',
+  'content-language',
+  'content-length',
+  'content-location',
+  'content-range',
+  'content-type',
+  'date',
+  'etag',
+  'expires',
+  'keep-alive',
+  'last-modified',
+  'link',
+  'location',
+  'pragma',
+  'proxy-authenticate',
+  'retry-after',
+  'server',
+  'set-cookie',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+  'vary',
+  'via',
+  'warning',
+  'www-authenticate',
+])
+
+/** Echo comparison: caseless, digit runs by numeric value (no leading zeros), punctuation ignored. */
+const ECHO_COLLATOR = new Intl.Collator('en', {
+  usage: 'search',
+  sensitivity: 'accent',
+  numeric: true,
+  ignorePunctuation: true,
+})
+
+// @syntactic-regex: wire-grammar RFC 9110 §5.6 (whitespace, list, parameter and quoted-string delimiters)
+const FIELD_VALUE_DELIMITERS = /[\s;,="]+/
+
+/**
+ * Whether `challenge` restates the `presented` value: verbatim inside it, or as the whole field or one of its tokens
+ * once the server normalized it (`00042` answered `42`, `T_999` answered `t-999`).
+ */
+function echoesPresented(challenge: string, presented: string): boolean {
+  if (challenge.toLowerCase().includes(presented.toLowerCase())) return true
+  return [challenge, ...challenge.split(FIELD_VALUE_DELIMITERS)].some(
+    token =>
+      token !== '' &&
+      (ECHO_COLLATOR.compare(token, presented) === 0 || Number(token) === Number(presented)),
+  )
+}
+
+/**
+ * The route-gate proof of a presented factor: the refusal of `wrong` answers with a challenge field of the carrier's
+ * own name (`X-OTP: required; app` for that header, `otp: required` for that body / query field), which the accepted
+ * probe's response does not carry. A refused tenant or mode selector gets no such challenge. Never a challenge: an
+ * echo of the presented value (also normalized), a masked value, a field HTTP itself defines, or a field the route
+ * also stamps on the probe's response (a resolved-tenant header). A response body naming the field is no challenge
+ * either: a validation error names a refused selector the same way. Without it the pair reads the same as a selector
+ * refusal, so it fails closed.
+ */
+function refusalChallengesCarrier(
+  wrong: Fact,
+  probe: Fact,
+  carrier: { readonly name: string; readonly presented: string },
+): boolean {
+  const lower = carrier.name.trim().toLowerCase()
+  const presented = carrier.presented.trim()
+  const challenge = headerCI(wrong.responseHeaders, lower)
+  if (PROTOCOL_RESPONSE_FIELDS.has(lower)) return false
   if (challenge === '' || [challenge, presented].some(isMaskedWireValue)) return false
   if (Object.keys(probe.responseHeaders).some(k => k.trim().toLowerCase() === lower)) return false
-  return !challenge.toLowerCase().includes(presented.toLowerCase())
+  return !echoesPresented(challenge, presented)
 }
 
 /**
@@ -226,10 +306,19 @@ export function stepUpFactorTwinOf(wrong: Fact, probe: Fact): StepUpFactorTwin {
   if (header !== undefined)
     return factor.length === 0 &&
       isFactorCarrierHeader(header, wrong, probe) &&
-      refusalChallengesCarrier(wrong, probe, header)
+      refusalChallengesCarrier(wrong, probe, {
+        name: header,
+        presented: headerValue(wrong, header),
+      })
       ? { kind: 'header', name: header }
       : UNATTESTED
-  return factor.length === 1 && factor.every(([k, v]) => isFactorValue(v) && isAddedFieldLeaf(k, p))
+  return factor.length === 1 &&
+    factor.every(
+      ([k, v]) =>
+        isFactorValue(v) &&
+        isAddedFieldLeaf(k, p) &&
+        refusalChallengesCarrier(wrong, probe, { name: addedFieldName(k), presented: String(v) }),
+    )
     ? { kind: 'field' }
     : UNATTESTED
 }

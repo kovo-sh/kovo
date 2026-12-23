@@ -190,6 +190,8 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
       "CREATE DEFINER = 'app'@'%' TRIGGER app.t_ai AFTER INSERT ON app.t FOR EACH ROW INSERT INTO app.audit VALUES (NEW.id)",
       "CREATE DEFINER = 'app'@'%' PROCEDURE app.rows_of_t() SELECT COUNT(*) FROM app.t",
       "GRANT SELECT, INSERT ON app2.s TO 'app'@'%'",
+      // Saved in the data dir only (`mysqld-auto.cnf`): no option file or flag names it.
+      ...(flavor.engine === 'mysql' ? ["SET PERSIST sql_mode = 'ANSI_QUOTES'"] : []),
     ].join('; '),
   )
   const liveIp = JSON.parse(
@@ -322,6 +324,8 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   const configSql = 'SELECT @@GLOBAL.max_connections, @@GLOBAL.init_connect, @@GLOBAL.sql_mode'
   assert.ok((await rootSql(configSql)).startsWith('77\tSET NAMES utf8mb4\t'))
   assert.equal(await fork(configSql, root), await rootSql(configSql))
+  if (flavor.engine === 'mysql')
+    assert.equal(await fork('SELECT @@GLOBAL.sql_mode', root), 'ANSI_QUOTES', 'SET PERSIST rides')
 
   // 2. Destructive fork statements stay in the fork (the trigger fires there only).
   await fork("INSERT INTO app.t VALUES (2, 'fork-only')")

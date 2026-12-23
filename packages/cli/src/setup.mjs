@@ -21,6 +21,7 @@ import {
   stopSignInListener,
 } from './openrouter-signin.mjs'
 import { startImagePrefetch } from './image-prefetch.mjs'
+import { withInstallBehind } from './install-behind.mjs'
 import { creditWarning, recheckModelCredit, testModelProfile, withCreditWarning } from './model-credit.mjs'
 import { hostPreflightContext, preflight } from './preflight.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -299,7 +300,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       let code
       do {
         stop = null
-        const report = withCreditWarning(recordEmit, home, () => ctx.now())
+        const report = withCreditWarning(withInstallBehind(recordEmit, ctx), home, () => ctx.now())
         code = await runSetup(ctx, flags, deps, home, surface.kind, show, report)
       } while (window && stop?.data?.next?.kind === 'running')
       if (window && stop) await notifyStopped(ctx, deps, stop, home)
@@ -606,7 +607,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
   return onboardingCommand(ctx, flags, 'status', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx, flags.dir)
-    const emit = withCreditWarning(plainEmit, home, () => ctx.now())
+    const emit = withCreditWarning(withInstallBehind(plainEmit, ctx), home, () => ctx.now())
     const run = activeSetupRun(home)
     // A finished background sign-in that failed is reported (and recorded) at once; no listener is started.
     const onDisk = loadSetupState(home, ctx.now())
