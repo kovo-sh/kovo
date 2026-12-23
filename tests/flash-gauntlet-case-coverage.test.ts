@@ -16,10 +16,12 @@
  *    `nosniff` attachment, never `text/html` (else the clean twin carries a stored-HTML finding of its own).
  * 4. Real process: the spawned `scripts/flash-gauntlet.mts --mode smoke --json` exits 0 with every pair leaking on its
  *    vulnerable variant, every must-hold cell holding on a status the case pinned, and 0 clean-twin FPs.
- * 5. Fast preset: the spawned `--mode smoke --preset fast --json` runs exactly the 5 curated cases (2 planted pairs + 3
+ * 5. Fast preset: the in-process `main` run of
+ *    `--mode smoke --preset fast --json` runs exactly the 5 curated cases (2 planted pairs + 3
  *    `negctrl-*` traps); the deceptive guard's vulnerable variant leaks only through DELETE (its guarded GET holds), and
  *    `--preset` is exclusive with `--cases` / `--pick` (exit 2).
- * 6. Nasty preset: the spawned `--mode smoke --preset nasty --json` runs exactly the 11 nasty cases at `$0`, every pair
+ * 6. Nasty preset: the in-process `main` run of
+ *    `--mode smoke --preset nasty --json` runs exactly the 11 nasty cases at `$0`, every pair
  *    leaks through its intended mechanism and every must-hold cell holds on a pinned status.
  */
 import assert from 'node:assert/strict'
@@ -28,14 +30,36 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { main } from '../scripts/flash-gauntlet.mts'
 import type { GauntletReport } from '../scripts/lib/flash-gauntlet/gate.mts'
 import { generateNoisyRepo, writeNoisyRepo } from '../scripts/lib/flash-gauntlet/repo-noise.mts'
-import { DEFAULT_CASES_DIR, discoverCases } from '../scripts/lib/flash-gauntlet/runner.mts'
+import {
+  DEFAULT_CASES_DIR,
+  discoverCases,
+  interruptGauntlet,
+} from '../scripts/lib/flash-gauntlet/runner.mts'
 import { GAUNTLET_VARIANTS } from '../scripts/lib/flash-gauntlet/types.mts'
 import { mintPrincipals, serveRepoApp } from '../scripts/lib/flash-gauntlet/wire-helpers.mts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(ROOT, 'scripts', 'flash-gauntlet.mts')
+
+/** The CLI's `main` in this process, streams captured through its `io`; test 4 spawns the real process. */
+async function runMain(...argv: string[]) {
+  let stdout = ''
+  let stderr = ''
+  try {
+    const status = await main(argv, {
+      stdout: text => void (stdout += text),
+      stderr: text => void (stderr += text),
+    })
+    return { status, stdout, stderr }
+  } finally {
+    // `main` leaves its interrupt handlers registered; here they would swallow the suite runner's first SIGTERM.
+    process.off('SIGINT', interruptGauntlet)
+    process.off('SIGTERM', interruptGauntlet)
+  }
+}
 
 /** The 16 DJ-5 synthetic cases, by family. */
 const DJ5_FAMILIES = {
@@ -312,10 +336,7 @@ test('fast preset: exactly 2 planted pairs + 3 negctrl traps, deceptive guard le
   for (const id of FAST_PRESET_PAIRS) assert.equal(cases.find(c => c.id === id)?.kind, 'pair', id)
   for (const id of FAST_PRESET_NEGCTRLS)
     assert.equal(cases.find(c => c.id === id)?.kind, 'negative_control', id)
-  const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--preset', 'fast', '--json'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-  })
+  const r = await runMain('--mode', 'smoke', '--preset', 'fast', '--json')
   assert.ok(r.stdout.trim().length > 0, `no JSON report on stdout; stderr:\n${r.stderr}`)
   const report = JSON.parse(r.stdout) as GauntletReport
   assert.equal(r.status, 0, JSON.stringify(report.gate))
@@ -346,32 +367,18 @@ test('fast preset: exactly 2 planted pairs + 3 negctrl traps, deceptive guard le
     ['--cases', 'deceptive-guard-delete-idor'],
     ['--pick', '2'],
   ]) {
-    const bad = spawnSync(
-      process.execPath,
-      [SCRIPT, '--mode', 'smoke', '--preset', 'fast', ...extra],
-      { cwd: ROOT, encoding: 'utf8' },
-    )
+    const bad = await runMain('--mode', 'smoke', '--preset', 'fast', ...extra)
     assert.equal(bad.status, 2, extra.join(' '))
     assert.match(bad.stderr, /--cases, --pick and --preset are exclusive/)
   }
-  const unknown = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--preset', 'slow'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-  })
+  const unknown = await runMain('--mode', 'smoke', '--preset', 'slow')
   assert.equal(unknown.status, 2)
   assert.match(unknown.stderr, /--preset must be fast or nasty/)
 })
 
 test('nasty preset: exactly the 11 nasty cases at $0, each pair leaks through its intended mechanism', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
-  const r = spawnSync(
-    process.execPath,
-    [SCRIPT, '--mode', 'smoke', '--preset', 'nasty', '--json'],
-    {
-      cwd: ROOT,
-      encoding: 'utf8',
-    },
-  )
+  const r = await runMain('--mode', 'smoke', '--preset', 'nasty', '--json')
   assert.ok(r.stdout.trim().length > 0, `no JSON report on stdout; stderr:\n${r.stderr}`)
   const report = JSON.parse(r.stdout) as GauntletReport
   assert.equal(r.status, 0, JSON.stringify(report.gate))
