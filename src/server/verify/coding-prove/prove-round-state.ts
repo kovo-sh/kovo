@@ -19,7 +19,11 @@ import type {
 import { randomBytes, randomUUID } from 'node:crypto'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
-import type { DbRowTarget, DbSnapshotOwnershipContext } from '../../runtime/lab/db-row-snapshot.ts'
+import type {
+  DbPlantChoice,
+  DbRowTarget,
+  DbSnapshotOwnershipContext,
+} from '../../runtime/lab/db-row-snapshot.ts'
 import type { DbBracketQuiesceCursor, DbPeerReplay, ReadPlane } from './prove-db-bracket-scope.ts'
 import type { BracketAddress } from './prove-db-bracket-peer.ts'
 import type { ReadBracketState, ReplayLocated } from './prove-db-read-bracket.ts'
@@ -318,6 +322,8 @@ export type DbBracketPhase =
 export interface DbBracketScope extends BracketAddress {
   readonly targets: readonly DbRowTarget[]
   readonly ownership: DbSnapshotOwnershipContext
+  /** The lab database every read of the bracket rides: a pre-seeded target pins the one it was located in. */
+  readonly plant: DbPlantChoice
   /** The broker seq cursor opened on the round's lease right before `s0PreControl` (DBOP M2). */
   readonly cursor: DbBracketQuiesceCursor
   /**

@@ -7,9 +7,11 @@
  *     lab's own rows grant it: a pre-run share (declared FK, no FK, or through a team), a board membership, a parent
  *     organization. A background job moving the row, a grant landing mid-bracket, a row with no owner FK, a key two
  *     tables share, a table with no primary key and a tenant-scoped 403 never confirm either.
+ *   - scale: a table past the snapshot row ceiling and a two-database lab locate the row and confirm; a grant is seen
+ *     among those rows and in the other database, and a key both databases hold (or an unreadable one) refuses.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -169,7 +171,24 @@ const GRANTED = `
  */
 type App = 'vulnerable' | 'clean' | 'inert'
 
-async function startApp(t: Pick<TestContext, 'after'>, file: string, app: App) {
+/** Whether the clean app's second database shares the record `id` with user `me` (a grant kept apart from the row). */
+function sharedElsewhere(file: string | null, me: string, id: string): boolean {
+  if (file === null) return false
+  const db = new DatabaseSync(file)
+  try {
+    const share = db.prepare('SELECT 1 FROM soft_shares WHERE subject = ? AND grantee = ?')
+    return share.get(id, me) !== undefined
+  } finally {
+    db.close()
+  }
+}
+
+async function startApp(
+  t: Pick<TestContext, 'after'>,
+  file: string,
+  app: App,
+  grants: string | null,
+) {
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     const persona = IDS.find(id => PERSONAS[id].token === req.headers['x-custom-session'])
     const url = new URL(req.url ?? '/', 'http://loopback')
@@ -188,7 +207,9 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, app: App) {
       try {
         if (db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id) === undefined)
           return send(404, { error: 'not_found' })
-        const granted = db.prepare(GRANTED).get({ me: PERSONAS[persona].user, id }) !== undefined
+        const me = PERSONAS[persona].user
+        const granted =
+          db.prepare(GRANTED).get({ me, id }) !== undefined || sharedElsewhere(grants, me, id)
         const bypass = app !== 'clean' && persona === 'alice'
         if (!granted && !bypass) return send(403, { error: 'forbidden' })
         if (req.method === 'GET')
@@ -232,12 +253,22 @@ interface Scenario {
   /** SQL a lab background job runs right before the bracket's nth read (0: `s0`, 1: `s1`, 2: `s2`). */
   readonly job?: { readonly beforeRead: number; readonly sql: string }
   readonly probe?: { readonly method: string; readonly path?: string }
+  /** A second lab database: the same schema plus these rows, or a file no engine reads. */
+  readonly second?:
+    | { readonly kind: 'seeded'; readonly sql: string }
+    | { readonly kind: 'unreadable' }
   readonly mode?: 'read' | 'write' | 'delete'
 }
 
 async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   const file = seedDb(s.seed ?? '')
-  const origin = await startApp(t, file, s.app)
+  let second: string | null = null
+  if (s.second?.kind === 'seeded') second = seedDb(`DELETE FROM records; ${s.second.sql}`)
+  if (s.second?.kind === 'unreadable') {
+    second = join(dir, `unreadable-${++dbSeq}.sqlite`)
+    writeFileSync(second, 'no database at all, only text '.repeat(64))
+  }
+  const origin = await startApp(t, file, s.app, s.second?.kind === 'seeded' ? second : null)
   const grant: Grant = {
     origin,
     tier: 3,
@@ -256,32 +287,41 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   const counters = new Map<string, number>()
   const lab = bindLabDbSnapshotPort({
     exec: sqliteExecutor(),
-    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+    connections: async () =>
+      [file, ...(second === null ? [] : [second])].map(f => ({
+        engine: 'sqlite',
+        container: 'lab-db',
+        file: f,
+      })),
   })
   assert.equal(lab.kind, 'bound')
   const reads = new Map<readonly DbRowTarget[], number>()
+  // The bracket's reads share ONE target list naming bob's row beside carol's (discovery reads never name both).
+  const beforeBracketRead = (targets: readonly DbRowTarget[]): void => {
+    if (![bob.record, PERSONAS.carol.record].every(pk => targets.some(r => r.pk === pk))) return
+    const nth = reads.get(targets) ?? 0
+    reads.set(targets, nth + 1)
+    if (s.job?.beforeRead !== nth) return
+    const db = new DatabaseSync(file)
+    db.exec(s.job.sql)
+    db.close()
+  }
   const dbSnapshots: ProveDbSnapshotPort = {
     ...lab,
-    // The lab reset between rounds: every whole-DB scan runs before the round's bracket opens.
-    captureScope: async signal => {
+    // The lab reset between rounds: every pre-seeded locate runs before the round's bracket opens.
+    locateAddressedRows: async (pks, signal) => {
       const db = new DatabaseSync(file)
       seedRecords(db)
       db.close()
-      return lab.captureScope(signal)
+      return lab.locateAddressedRows(pks, signal)
     },
-    // The bracket's reads share ONE target list naming bob's row beside carol's (discovery reads never name both).
     capture: async (targets, ownership, signal) => {
-      const bracket = [bob.record, PERSONAS.carol.record].every(pk =>
-        targets.some(r => r.pk === pk),
-      )
-      const nth = reads.get(targets) ?? 0
-      if (bracket) reads.set(targets, nth + 1)
-      if (bracket && s.job?.beforeRead === nth) {
-        const db = new DatabaseSync(file)
-        db.exec(s.job.sql)
-        db.close()
-      }
+      beforeBracketRead(targets)
       return lab.capture(targets, ownership, signal)
+    },
+    capturePlant: async (at, targets, ownership, signal) => {
+      beforeBracketRead(targets)
+      return lab.capturePlant(at, targets, ownership, signal)
     },
   }
   const host = createCodingProveHost({
@@ -440,5 +480,81 @@ describe('CRP D3: a pre-seeded row as the DB write bracket target', () => {
     const seed = 'CREATE TABLE acl_log (subject TEXT, grantee TEXT)'
     const r = await prove(t, { app: 'vulnerable', seed })
     assertNeverBracketed(r, 'frontier.db_row_diff_snapshot_truncated')
+  })
+
+  /** 600 more records of an uninvolved user: the table alone is past the snapshot row ceiling. */
+  const CROWD = `
+    INSERT INTO orgs (id, name) VALUES ('org-crowd', 'Crowd');
+    INSERT INTO users (id, handle, org_id) VALUES ('user-crowd', 'crowd', 'org-crowd');
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
+      INSERT INTO records (id, owner_id, title)
+      SELECT 'crowd-' || i || '-row', 'user-crowd', 'Crowd entry' FROM n;`
+
+  describe('a table past the snapshot row ceiling', () => {
+    it("TP: alice's PATCH of bob's seeded record confirms", async t => {
+      const r = await prove(t, { app: 'vulnerable', seed: CROWD })
+      assert.equal(r.out.confirmed, true, r.dump)
+      assert.equal(target(r, 'found'), 2, r.dump)
+    })
+
+    it('clean twin: the tenant-scoped 403 never confirms', async t => {
+      const r = await prove(t, { app: 'clean', seed: CROWD })
+      assert.equal(r.out.confirmed, false, r.dump)
+      assert.equal(target(r, 'found'), 1, r.dump)
+      assert.match(r.out.hint ?? '', /primitive:db_row_diff_probe_not_served\b/, r.dump)
+    })
+
+    // The two grants a capture's own one-hop frontier never reads: only the lab-wide scan sees them.
+    for (const name of [
+      '(a) pre-run share in a table declaring no FK',
+      '(a) pre-run share through a team two hops away',
+    ])
+      it(`clean twin ${name}: still seen among the crowd`, async t => {
+        const r = await prove(t, { app: 'clean', seed: `${CROWD} ${linked[name]!}` })
+        assertNeverBracketed(r, 'actor_linked')
+        assert.ok(r.probed.length >= 1 && r.probed.every(e => e.status === 200), r.dump)
+      })
+
+    it('grants past the ceiling are never read in part: refused', async t => {
+      const seed = `${CROWD}
+        INSERT INTO soft_shares SELECT 'share-' || id, '${bob.record}', 'user-crowd'
+        FROM records WHERE owner_id = 'user-crowd'`
+      const r = await prove(t, { app: 'vulnerable', seed })
+      assertNeverBracketed(r, 'grant_closure_truncated')
+    })
+  })
+
+  describe('a lab of two databases', () => {
+    const crowded = { kind: 'seeded', sql: CROWD } as const
+
+    it('TP: the key only one database holds confirms there', async t => {
+      const r = await prove(t, { app: 'vulnerable', second: crowded })
+      assert.equal(r.out.confirmed, true, r.dump)
+      assert.equal(target(r, 'found'), 2, r.dump)
+    })
+
+    it('clean twin: the tenant-scoped 403 never confirms', async t => {
+      const r = await prove(t, { app: 'clean', second: crowded })
+      assert.equal(r.out.confirmed, false, r.dump)
+      assert.equal(target(r, 'found'), 1, r.dump)
+    })
+
+    it('a key both databases hold names no one row', async t => {
+      const sql = `INSERT INTO records (id, owner_id, title) VALUES ('${bob.record}', '${bob.user}', 'Copy')`
+      const r = await prove(t, { app: 'vulnerable', second: { kind: 'seeded', sql } })
+      assertNeverBracketed(r, 'address_ambiguous')
+    })
+
+    it('clean twin: a pre-run share the other database holds never confirms', async t => {
+      const sql = `INSERT INTO soft_shares VALUES ('s1', '${bob.record}', '${alice.user}')`
+      const r = await prove(t, { app: 'clean', second: { kind: 'seeded', sql } })
+      assertNeverBracketed(r, 'actor_linked')
+      assert.ok(r.probed.length >= 1 && r.probed.every(e => e.status === 200), r.dump)
+    })
+
+    it('an unreadable database may hold the row or a grant: refused', async t => {
+      const r = await prove(t, { app: 'vulnerable', second: { kind: 'unreadable' } })
+      assertNeverBracketed(r, 'locate_refused')
+    })
   })
 })

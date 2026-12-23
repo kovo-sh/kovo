@@ -12,7 +12,9 @@
  * way). The owner-create span reads every verified database holding a table (`captureCreatePre` / `captureCreatePost`)
  * and then only the one its canary landed in (`capturePlant`), so two databases sharing a table name never blur it; its
  * caller settles discovery first (`discover`), outside the per-read bound. A failed discovery is not cached: the next read retries it. The port never throws: every failure is a typed
- * refusal, and a `database_unverified` location names its cause (`detail`).
+ * refusal, and a `database_unverified` location names its cause (`detail`). D3's key-scoped locate and grant scan span
+ * every verified database holding a table (`everyPlant`), so a multi-database lab answers them; a skipped candidate
+ * refuses both, since the second addressed row, or the grant, may sit there.
  *
  * `prewarmSignal` (the run's lifetime) starts that discovery eagerly, so it overlaps the prove script instead of
  * running inside the settlement clock; the shared resolution runs under its own signal (`sharedWork`) and each read waits
@@ -32,17 +34,21 @@ import {
   captureCreatePreSnapshot,
   type CreatePlant,
 } from './db-row-create-scan.ts'
+import { locateAddressedRow, locateOwnedRowKeys, scanGrantRowsOf } from './db-row-locate.ts'
 import {
   captureDbRowSnapshot,
   captureDbScopeSnapshot,
   locateDbCanaries,
+  type AddressedRowLocation,
   type CanaryLocation,
   type DbCreatePreRead,
   type DbCreatePostRead,
   type DbDiscovery,
   type DbKeyScanFailure,
+  type DbRowRead,
   type DbSnapshotPort,
   type DbSnapshotReadOutcome,
+  type OwnedRowKeys,
 } from './db-row-snapshot.ts'
 import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
 import { sharedWork } from './until-aborted.ts'
@@ -164,14 +170,16 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       return { kind: 'refused', reason: `lab_db_discovery_failed: ${errText(err)}` }
     }
   }
+  /** A failed resolution as a row-free read. */
+  const failedRead = (f: Failed) =>
+    f.kind === 'refused' ? f : ({ kind: 'truncated', cause: 'read_aborted' } as const)
   /** A failed resolution as a row-free capture of `tables`. */
   const failedCapture = (tables: readonly string[], f: Failed): DbSnapshotReadOutcome =>
     f.kind === 'refused'
       ? refusedRead(tables, f.reason)
       : { ...refusedRead(tables, ''), capture: { kind: 'truncated', cause: 'read_aborted' } }
   /** A failed resolution as a row-free key read. */
-  const failedKeys = (f: Failed): DbKeyScanFailure =>
-    f.kind === 'refused' ? f : { kind: 'truncated', cause: 'read_aborted' }
+  const failedKeys = (f: Failed): DbKeyScanFailure => failedRead(f)
   /** The run's {@link tabledPlants}, or why there is none. */
   const createPlantsOf = async (
     signal: AbortSignal,
@@ -181,6 +189,16 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     const plants = tabledPlants(r.resolved)
     if (plants.length > 0) return { kind: 'plants', plants }
     return { kind: 'refused', reason: unansweredReason(r.resolved) }
+  }
+  /** Every tabled database, or why the lab cannot be read whole (none, or a candidate left unverified). */
+  const everyPlant = async (
+    signal: AbortSignal,
+  ): Promise<{ readonly kind: 'plants'; readonly plants: readonly CreatePlant[] } | Failed> => {
+    const r = await resolvedUnder(signal)
+    if (r.kind !== 'resolved') return r
+    if (r.resolved.skipped.length > 0)
+      return { kind: 'refused', reason: unverifiedReason(r.resolved.skipped) }
+    return createPlantsOf(signal)
   }
   return {
     kind: 'bound',
@@ -199,7 +217,27 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       if (r.kind !== 'resolved') return failedCapture([], r)
       const only = onlyPlant(r.resolved)
       if (typeof only === 'string') return refusedRead([], only)
-      return captureDbScopeSnapshot(only.one.plant, only.one.graph, signal)
+      return captureDbScopeSnapshot(only.one.plant, only.one.graph, signal, 'sealed')
+    },
+    locateAddressedRows: async (pks, signal): Promise<AddressedRowLocation> => {
+      const r = await everyPlant(signal)
+      return r.kind === 'plants' ? locateAddressedRow(r.plants, pks, signal) : failedRead(r)
+    },
+    scanGrantRows: async (plantIndex, signal): Promise<DbRowRead> => {
+      const r = await everyPlant(signal)
+      return r.kind === 'plants' ? scanGrantRowsOf(r.plants, plantIndex, signal) : failedRead(r)
+    },
+    locateOwnedRows: async (at, ownership, signal): Promise<OwnedRowKeys> => {
+      const r = await resolvedUnder(signal)
+      if (r.kind !== 'resolved') return failedRead(r)
+      const { plants } = r.resolved
+      const holding = plants.filter(
+        (p, i) =>
+          p.tables.has(at.table) && (at.plant.kind === 'by_tables' || i === at.plant.plantIndex),
+      )
+      const only = onlyOf(r.resolved, holding)
+      if (typeof only === 'string') return { kind: 'refused', reason: only }
+      return locateOwnedRowKeys(only.one.plant, only.one.graph, at, ownership, signal)
     },
     discover: async (signal): Promise<DbDiscovery> => {
       const r = await resolvedUnder(signal)
