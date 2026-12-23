@@ -228,3 +228,14 @@ it('an unreadable train queue is a FAULT, never a second dispatch over a heal th
   assert.match(String(r.json.detail), /exit 1: ssh: forward refused/)
   assert.equal(sb.dispatches().length, 1)
 })
+
+it('a heal ticket the train settled landed/NOOP (already in base) is rejected: the next tick re-heals', t => {
+  const sb = sandbox(t)
+  assert.equal(sb.heal(2).json.status, 'HEAL_ENQUEUED')
+  // NOOP: the heal added nothing over base, so it is not a fix still in flight (never NOOP_HEAL_ENQUEUED forever).
+  sb.settle(HEAL_BRANCH, { state: 'landed', status: 'NOOP' })
+  const again = sb.heal(2)
+  assert.equal(again.json.status, 'HEAL_ENQUEUED', JSON.stringify(again.json))
+  assert.equal(again.json.attempt, 2)
+  assert.equal(sb.dispatches().length, 2)
+})
