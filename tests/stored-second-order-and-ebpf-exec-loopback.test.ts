@@ -40,7 +40,10 @@ import type {
   QuotientArmName,
   QuotientCanary,
 } from '../src/server/kernel/causal/effects/observational-quotient-effect.ts'
-import { listenDisposable, listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
+import {
+  listenDisposable,
+  listenDisposableStream,
+} from '../src/server/runtime/disposable-handles.ts'
 import {
   attachLabEbpfSensors,
   type LabEbpfSensorCollector,

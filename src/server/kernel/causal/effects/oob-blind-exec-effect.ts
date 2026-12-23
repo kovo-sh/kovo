@@ -531,7 +531,14 @@ function execObserverWitness(
 ): EffectReject | { readonly observedAtMs: number } {
   const m = (code: EffectCode, reason: string) => miss('blind_exec', code, reason)
   const env = s.envelope
-  const raw = [s.watch.fromNs, s.watch.untilNs, s.probe.sentNs, s.probe.doneNs, s.control.sentNs, s.control.doneNs]
+  const raw = [
+    s.watch.fromNs,
+    s.watch.untilNs,
+    s.probe.sentNs,
+    s.probe.doneNs,
+    s.control.sentNs,
+    s.control.doneNs,
+  ]
   const readings = [...raw, ...env.records.map(r => r.monotonicNs)].map(nsOf)
   if (readings.some(x => x === null)) return m('causal_spec_malformed', 'blind_exec_arms_malformed')
   // Every clock reading as its dense rank (exact bigint order, no float rounding), ordered through `host-order.ts`.
