@@ -9,7 +9,11 @@ import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
-const idOf = (name: string): string => name.replace(/[^a-f0-9]/g, 'a').padEnd(64, '0').slice(0, 64)
+const idOf = (name: string): string =>
+  name
+    .replace(/[^a-f0-9]/g, 'a')
+    .padEnd(64, '0')
+    .slice(0, 64)
 const PRIMARY = { name: 'app-a-db-1', id: idOf('primary') }
 const VANISHED = idOf('fade')
 const SIBLING = idOf('b1b')
@@ -22,7 +26,10 @@ const siblingDoc = {
 const siblingMounts = [{ kind: 'volume', name: 'app-b_data', target: '/data', readOnly: false }]
 
 /** A scripted engine: `ps` answers `psSets` in order (the last repeats); `inspect` answers `docs` or throws. */
-function engine(psSets: readonly (readonly string[])[], docs: ReadonlyMap<string, Record<string, unknown>>) {
+function engine(
+  psSets: readonly (readonly string[])[],
+  docs: ReadonlyMap<string, Record<string, unknown>>,
+) {
   const calls: (readonly string[])[] = []
   let psAt = 0
   const exec: DbPlantExecutor = {
@@ -41,7 +48,11 @@ function engine(psSets: readonly (readonly string[])[], docs: ReadonlyMap<string
 }
 
 const run = (exec: DbPlantExecutor) =>
-  otherContainerMounts(exec, { runId: 'run-a', primary: PRIMARY, signal: new AbortController().signal })
+  otherContainerMounts(exec, {
+    runId: 'run-a',
+    primary: PRIMARY,
+    signal: new AbortController().signal,
+  })
 
 test('an unrelated container exiting between ps and inspect is skipped, the live sibling still attested', async () => {
   const { exec, calls } = engine(
@@ -59,7 +70,10 @@ test('a still-running container that cannot be inspected stays unattested (fail 
   const { exec } = engine([[PRIMARY.id, BROKEN]], new Map())
   const got = await run(exec)
   assert.equal(got.kind, 'unattested')
-  assert.match(got.kind === 'unattested' ? got.detail : '', new RegExp(`running container ${BROKEN}`))
+  assert.match(
+    got.kind === 'unattested' ? got.detail : '',
+    new RegExp(`running container ${BROKEN}`),
+  )
 })
 
 test('mid-fallback: a container gone on re-check is skipped; one still listed is unattested', async () => {
@@ -112,5 +126,7 @@ test('an aborted caller still rejects from the fallback', async () => {
       throw new Error('aborted')
     },
   }
-  await assert.rejects(otherContainerMounts(exec, { runId: 'run-a', primary: PRIMARY, signal: ac.signal }))
+  await assert.rejects(
+    otherContainerMounts(exec, { runId: 'run-a', primary: PRIMARY, signal: ac.signal }),
+  )
 })

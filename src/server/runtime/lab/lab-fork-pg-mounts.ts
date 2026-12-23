@@ -189,13 +189,16 @@ function containerMounts(
   id: string,
   input: { readonly runId: string; readonly primary: { readonly name: string } },
 ): AttachMount[] | 'skip' | { readonly unattested: string } {
-  if (asString(doc.Id) !== id) return { unattested: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}` }
+  if (asString(doc.Id) !== id)
+    return { unattested: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}` }
   const rawName = asString(doc.Name)
   const name = rawName.startsWith('/') ? rawName.slice(1) : rawName
   if (name === input.primary.name) return 'skip'
   const labels = asRecord(asRecord(doc.Config).Labels)
   const ownFork =
-    labels[LAB_LABELS.lab] === '1' && labels[LAB_LABELS.run] === input.runId && labels[LAB_LABELS.role] === 'fork'
+    labels[LAB_LABELS.lab] === '1' &&
+    labels[LAB_LABELS.run] === input.runId &&
+    labels[LAB_LABELS.role] === 'fork'
   if (ownFork) return 'skip'
   return inspectedMounts(doc, name === '' ? shortId(id) : name)
 }
