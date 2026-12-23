@@ -251,7 +251,11 @@ function assertKernelRejects(
   )
 }
 
-describe('S2-B async cross-tenant exported artifact (real host -> live egress -> settle seal -> kernel)', () => {
+// Concurrent: every case owns its app, listener, broker, fact log and counters, so only the host's settle sleeps overlap.
+// The one shared input (`KOVO_ALLOW_LOCAL_LAB`) is set once around the whole suite; the nested suite inherits this.
+const SUITE =
+  'S2-B async cross-tenant exported artifact (real host -> live egress -> settle seal -> kernel)'
+describe(SUITE, { concurrency: true }, () => {
   let saved: string | undefined
   before(() => {
     saved = process.env.KOVO_ALLOW_LOCAL_LAB
