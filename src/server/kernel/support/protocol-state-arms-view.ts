@@ -118,11 +118,16 @@ export function failureServesPartialData(json: unknown): boolean {
   return Object.entries(json as Obj).some(([k, v]) => !isFailureMember(k, v) && servesData(v))
 }
 
-/** The structured-failure grammar members `isStructuredFailure` reads, by their exact (lower-case) spelling. */
-const FAILURE_MEMBERS: ReadonlySet<string> = new Set(['ok', 'success', 'error', 'errors'])
+/**
+ * A member name the exact grammar ({@link isStructuredFailure}) reads, derived from that one grammar (never a second
+ * name list): `ok` / `success` read a `false`, `error` / `errors` a non-empty list.
+ */
+const readsFailureMember = (canon: string): boolean =>
+  isStructuredFailure({ [canon]: false }) || isStructuredFailure({ [canon]: [0] })
 /** `canon: v` signals a failure: the exact grammar, or a non-empty field-to-messages `errors` map (Rails / ActiveModel). */
 const memberSignalsFailure = (canon: string, v: unknown): boolean =>
-  isStructuredFailure({ [canon]: v }) || (canon === 'errors' && isRecord(v) && Object.keys(v).length > 0)
+  isStructuredFailure({ [canon]: v }) ||
+  (canon === 'errors' && isRecord(v) && Object.keys(v).length > 0)
 /**
  * c60-94843e8634 (Leak 8): a record whose failure-grammar members the exact-case reading misreads. A case variant
  * (`Success`, `OK`, `Error`, `ERRORS`) or an `errors` map signals a failure the exact reading misses, or a variant
@@ -132,7 +137,7 @@ function caseVariantAmbiguous(rec: Obj): boolean {
   const exact = isStructuredFailure(rec)
   return Object.entries(rec).some(([k, v]) => {
     const canon = k.toLowerCase()
-    if (!FAILURE_MEMBERS.has(canon)) return false
+    if (!readsFailureMember(canon)) return false
     const signals = memberSignalsFailure(canon, v)
     if (k === canon) return signals && !isStructuredFailure({ [k]: v })
     return signals ? !exact : exact && (canon === 'ok' || canon === 'success') && v === true

@@ -87,8 +87,7 @@ interface Knobs {
 
 /** A disposable-twin REST DELETE answered by a bare `204`, read back through admin collection reads. */
 function slotInput(k: Knobs = {}): IntraTenantRbacInput {
-  const status = (id: string): number =>
-    (k.multiStatus ?? []).some(m => m === id) ? 207 : 200
+  const status = (id: string): number => ((k.multiStatus ?? []).some(m => m === id) ? 207 : 200)
   const read = (id: string, seq: number, json: unknown) =>
     k.objectReadback
       ? ex(id, seq, 'admin', 'GET', `/api/keys/${T}`, status(id), row(T, 'CI deploy key'))

@@ -38,7 +38,12 @@ interface Pin {
 const CASE_ID = 'r305-207-hop1-case-variant-envelope-fp'
 const corpus = JSON.parse(
   readFileSync(new URL(`./parity/corpus/${CASE_ID}.json`, import.meta.url), 'utf8'),
-) as { readonly id: string; readonly side: string; readonly expected: { confirmed: boolean }; readonly c21Pins: Pin[] }
+) as {
+  readonly id: string
+  readonly side: string
+  readonly expected: { confirmed: boolean }
+  readonly c21Pins: Pin[]
+}
 
 const ex = (status: number, responseJson: unknown): H.ProtocolExchange =>
   ({ exchangeId: 'x', status, responseJson }) as unknown as H.ProtocolExchange
@@ -68,7 +73,9 @@ describe('the sealed envelope reading has one polarity-typed answer per body (@k
     assert.equal(corpus.id, CASE_ID)
     assert.equal(corpus.side, 'fp')
     assert.equal(corpus.expected.confirmed, false)
-    assert.ok(corpus.c21Pins.some(p => p.side === 'fp') && corpus.c21Pins.some(p => p.side === 'tp'))
+    assert.ok(
+      corpus.c21Pins.some(p => p.side === 'fp') && corpus.c21Pins.some(p => p.side === 'tp'),
+    )
   })
 
   for (const p of corpus.c21Pins) {
@@ -85,11 +92,17 @@ describe('the sealed envelope reading has one polarity-typed answer per body (@k
   }
 
   test('readEnvelope: case variants, errors maps and object-wrapped batches read ambiguous', () => {
-    for (const [want, body] of READINGS) assert.equal(readEnvelope(body), want, JSON.stringify(body))
+    for (const [want, body] of READINGS)
+      assert.equal(readEnvelope(body), want, JSON.stringify(body))
   })
 
   test('pre-fix leak: the deprecated exact-case boolean reads a case-variant failure as no failure', () => {
-    for (const body of [{ Success: false }, { OK: false }, { results: [{ error: 'x' }] }, { errors: { a: ['b'] } }])
+    for (const body of [
+      { Success: false },
+      { OK: false },
+      { results: [{ error: 'x' }] },
+      { errors: { a: ['b'] } },
+    ])
       assert.equal(isStructuredFailure(body), false, JSON.stringify(body))
   })
 
@@ -107,7 +120,11 @@ describe('the sealed envelope reading has one polarity-typed answer per body (@k
   })
 
   test('helpers: an ambiguous 200 is no credit, still a veto, and never a refusal or a denial', () => {
-    for (const body of [{ Success: false }, { ok: true, OK: false }, { results: [{ error: 'denied' }] }]) {
+    for (const body of [
+      { Success: false },
+      { ok: true, OK: false },
+      { results: [{ error: 'denied' }] },
+    ]) {
       const x = ex(200, body)
       assert.equal(H.accepted(x, 'credit'), false, JSON.stringify(body))
       assert.equal(H.accepted(x, 'veto'), true, JSON.stringify(body))
@@ -118,7 +135,9 @@ describe('the sealed envelope reading has one polarity-typed answer per body (@k
   })
 
   test('helpers: exact refusals, JSON:API error documents and per-item 207 keep their readings', () => {
-    const jsonApi = ex(200, { errors: [{ status: '403', code: 'invalid_factor', title: 'Forbidden' }] })
+    const jsonApi = ex(200, {
+      errors: [{ status: '403', code: 'invalid_factor', title: 'Forbidden' }],
+    })
     assert.equal(H.isExplicitDenial(jsonApi), true)
     assert.equal(H.isSemanticRefusal(jsonApi), true)
     assert.equal(H.accepted(jsonApi, 'veto'), false)

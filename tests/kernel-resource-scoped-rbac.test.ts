@@ -726,7 +726,10 @@ describe('R3-05 P0: an unstable (ambiguous duplicate-key GraphQL) outcome never 
 
 describe('c60-94843e8634: a per-item 207 / 208 never credits a premise denial or narrows the identity scope', () => {
   type Ex = Omit<RawFactExchangeInput, 'seq'>
-  const QUERY = { query: 'query Project($id: ID!) { project(id: $id) { id title } }', variables: { id: R2 } }
+  const QUERY = {
+    query: 'query Project($id: ID!) { project(id: $id) { id title } }',
+    variables: { id: R2 },
+  }
   const SERVED = JSON.stringify({ data: { project: { id: R2, title: 'Q3 plan' } } })
   const FORBIDDEN = JSON.stringify({
     data: null,
@@ -745,11 +748,18 @@ describe('c60-94843e8634: a per-item 207 / 208 never credits a premise denial or
   function withWitness(status: number): RawFactExchangeInput[] {
     const t: Ex[] = transcript({ noR1: true }).map(({ seq: _s, ...x }) => x)
     const at = (id: string): number => t.findIndex(x => x.exchangeId === id)
-    t.splice(at('a_me0'), 0, gql('b_gql', 'bob', 200, SERVED), gql('a_gql', 'alice', status, FORBIDDEN))
+    t.splice(
+      at('a_me0'),
+      0,
+      gql('b_gql', 'bob', 200, SERVED),
+      gql('a_gql', 'alice', status, FORBIDDEN),
+    )
     return seq(t)
   }
   const witnessVerdict = (status: number) =>
-    evaluateResourceScopedRbac(input(withWitness(status), { premise: WITNESS, inferiorEntitledIds: [] }))
+    evaluateResourceScopedRbac(
+      input(withWitness(status), { premise: WITNESS, inferiorEntitledIds: [] }),
+    )
   test('a whole-200 clean typed FORBIDDEN envelope witness still confirms (true positive kept)', () => {
     const v = witnessVerdict(200)
     assert.equal(v.rejectedBy, null, v.reason)

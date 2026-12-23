@@ -12,7 +12,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { decodeErrorEnvelope, restEnvelopeServesRecord } from '../src/server/protocol/codecs/rest.ts'
+import {
+  decodeErrorEnvelope,
+  restEnvelopeServesRecord,
+} from '../src/server/protocol/codecs/rest.ts'
 import { foldOutcome } from '../src/server/kernel/support/typed-outcome.ts'
 
 const RECORD = { id: 'doc_7f2', title: 'Payroll Q3', owner: 'usr_b' }
@@ -28,7 +31,9 @@ const SERVED: Readonly<Record<string, unknown>> = {
 const REFUSED: Readonly<Record<string, unknown>> = {
   'bare error object': { error: { code: 'FORBIDDEN', message: 'no' }, requestId: 'r-1' },
   'ok:false with a scalar lockout': { ok: false, error: 'forbidden', retryAfter: 30 },
-  'JSON:API errors document': { errors: [{ status: '403', code: 'FORBIDDEN', title: 'Forbidden' }] },
+  'JSON:API errors document': {
+    errors: [{ status: '403', code: 'FORBIDDEN', title: 'Forbidden' }],
+  },
   'RFC 9457 problem': { type: 'about:blank', title: 'Forbidden', status: 403, detail: 'no access' },
 }
 

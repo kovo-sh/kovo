@@ -58,7 +58,10 @@ function isValueRead(id: ts.Identifier): boolean {
   if (ts.isNamespaceImport(p) || ts.isTypeReferenceNode(p) || ts.isQualifiedName(p)) return false
   if (ts.isPropertyAccessExpression(p) && p.name === id) return true
   if ((ts.isPropertyAssignment(p) || ts.isPropertySignature(p)) && p.name === id) return false
-  if ((ts.isVariableDeclaration(p) || ts.isFunctionDeclaration(p) || ts.isParameter(p)) && p.name === id)
+  if (
+    (ts.isVariableDeclaration(p) || ts.isFunctionDeclaration(p) || ts.isParameter(p)) &&
+    p.name === id
+  )
     return false
   return !(ts.isBindingElement(p) && (p.name === id || p.propertyName === id))
 }
@@ -66,7 +69,11 @@ function isValueRead(id: ts.Identifier): boolean {
 /** Inside the declaration of a deprecated reader (its own compatibility body). */
 function insideDeprecatedDeclaration(n: ts.Node): boolean {
   for (let p: ts.Node | undefined = n.parent; p; p = p.parent) {
-    if ((ts.isVariableDeclaration(p) || ts.isFunctionDeclaration(p)) && p.name && ts.isIdentifier(p.name))
+    if (
+      (ts.isVariableDeclaration(p) || ts.isFunctionDeclaration(p)) &&
+      p.name &&
+      ts.isIdentifier(p.name)
+    )
       if (DEPRECATED_READERS.has(p.name.text)) return true
   }
   return false

@@ -325,7 +325,7 @@ export function accepted(ex: ProtocolExchange, polarity: OutcomePolarity): boole
 }
 
 /** c60-94843e8634: an envelope with one reading (no partial data, no second reading). */
-const ONE_READING: ReadonlySet<EnvelopeReading> = new Set(['clean', 'whole_failure'])
+const oneReading = (r: EnvelopeReading): boolean => r === 'clean' || r === 'whole_failure'
 /**
  * Semantic refusal (2xx failure envelope, conflict/validation, denial, gone): never throttle / 5xx / auth noise.
  * P0 925732f11620: never a per-item `207` (`multi_status`, any envelope: any item may have succeeded), so a serial
@@ -334,7 +334,7 @@ const ONE_READING: ReadonlySet<EnvelopeReading> = new Set(['clean', 'whole_failu
  * envelope (`readEnvelope` `ambiguous`: a case-variant failure member, an object-wrapped batch with a failure slot).
  */
 export const isSemanticRefusal = (ex: ProtocolExchange): boolean =>
-  (okReading(ex.status) === 'whole_ok' && ONE_READING.has(readEnvelope(ex.responseJson))) ||
+  (okReading(ex.status) === 'whole_ok' && oneReading(readEnvelope(ex.responseJson))) ||
   ['refused', 'forbidden', 'not_found'].includes(foldStatus(ex.status).kind)
 
 const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k)

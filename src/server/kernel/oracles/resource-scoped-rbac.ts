@@ -836,7 +836,8 @@ export function evaluateResourceScopedRbac(i: ResourceScopedRbacInput): Resource
       return l && tokens.every(s => l.has(s)) ? l : null
     }
     const reads = g.exchanges.filter(x => by(x, actor) && x.isReadOperation && carried(x))
-    if (reads.some(x => servesSubstantive(x, 'veto') && !servesSubstantive(x, 'credit'))) return null
+    if (reads.some(x => servesSubstantive(x, 'veto') && !servesSubstantive(x, 'credit')))
+      return null
     const x = reads.find(granted)
     return x ? carried(x) : null
   }

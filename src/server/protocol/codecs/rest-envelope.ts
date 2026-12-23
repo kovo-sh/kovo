@@ -194,7 +194,9 @@ export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
       ])
       // A refusal hit (an `invalid` / `error` hit is never a refusal credit) beside a served record is `mixed`.
       const refusal = hit.outcome === 'denied' || hit.outcome === 'not_found'
-      return source === 'envelope' && refusal && (carriesRecord(env, cls) || dropsRecord(json, env, cls))
+      return source === 'envelope' &&
+        refusal &&
+        (carriesRecord(env, cls) || dropsRecord(json, env, cls))
         ? { kind: 'mixed', source, hit }
         : { kind, source, hit }
     }
@@ -202,7 +204,7 @@ export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
 }
 
 /** The members that carry the refusal hit itself (its error object / error list), never a served record. */
-const FAILURE_CARRIERS: ReadonlySet<string> = new Set(['error', 'errors'])
+const isFailureCarrier = (k: string): boolean => k === 'error' || k === 'errors'
 /**
  * The envelope carries a record: a substantive `data` payload member; a substantive structured (object / array) value
  * under any other envelope-grammar member but the failure carriers (c60-dc4b0b2759: `details` / `detail` / `reason` /
@@ -215,7 +217,7 @@ const carriesRecord = (env: Record<string, unknown>, cls: EnvelopeClassifiers): 
   if (cls.substantive(env.data)) return true
   const declared = env.success === false || env.ok === false
   return Object.entries(env).some(([k, v]) => {
-    if (FAILURE_CARRIERS.has(k) || !cls.substantive(v)) return false
+    if (isFailureCarrier(k) || !cls.substantive(v)) return false
     if (ENVELOPE_KEYS.has(k)) return typeof v === 'object' && v !== null
     return !declared && !isScalarEnvelopeMetadata(k, v)
   })
@@ -233,7 +235,7 @@ const dropsRecord = (
 ): boolean =>
   Object.entries(json).some(([k, v]) => {
     const canon = ENVELOPE_SLOT_FOLD.get(k.toLowerCase()) ?? k
-    if (FAILURE_CARRIERS.has(canon) || env[canon] === v) return false
+    if (isFailureCarrier(canon) || env[canon] === v) return false
     return typeof v === 'object' && v !== null && cls.substantive(v)
   })
 

@@ -328,6 +328,7 @@ describe('c60-94843e8634: the baseline before-read credits only a whole-request 
   }
   it('a whole-200 before-read confirms; a per-item 207 / 208 before-read rejects', () => {
     confirms(shape)
-    for (const beforeStatus of [207, 208]) rejects({ ...shape, beforeStatus }, 'before_readback_not_ok')
+    for (const beforeStatus of [207, 208])
+      rejects({ ...shape, beforeStatus }, 'before_readback_not_ok')
   })
 })
