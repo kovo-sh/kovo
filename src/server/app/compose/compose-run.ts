@@ -11,6 +11,7 @@ import type { PersonaAuthManager } from '../../boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
 import type { RequestBroker } from '../../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
+import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { createRunScopePort, createSeamTrace } from '../../core/ports/run-graph.ts'
 import { categoryToOwaspCoverageCategory } from '../../coverage-category.ts'
 import {
@@ -25,6 +26,7 @@ import {
   type V9CoverageRecorder,
   type V9PriorQuarantine,
 } from '../../engine/live-graph-types.ts'
+import type { RunForkSource } from '../../engine/live-bootstrap.ts'
 import type { V9TurnTimeoutOverrides } from '../../engine/live-turn-driver.ts'
 import type { RunHardStop } from '../../engine/provider-stall-credit.ts'
 import { resolveRunCapturedWireVault } from '../../engine/run-world-state.ts'
@@ -42,6 +44,8 @@ import { createFindingSink, type FindingSink } from '../../verify/finding-sink.t
 
 // A run's vault disposable pool slots outlive each prove host core (retests) and clear only with the run scope.
 registerRunDisposer('coding-prove:vault-disposable-pool', disposeRunVaultPoolSlots)
+
+const LAB_RUNNER_FORKS: RunForkSource = Object.freeze({ kind: 'lab_runner' })
 
 /** Composition-root inputs: app-lifetime collaborators + per-run policy hooks (defaults resolved by `composeRun`). */
 export interface RunComposeDeps {
@@ -61,6 +65,8 @@ export interface RunComposeDeps {
   readonly providerSeams?: ProviderTestSeams
   /** The CLI's `--timeout-sec` hard stop armed at wake (`Execution.armRunHardStop`); absent: no outer abort timer. */
   readonly hardStop?: RunHardStop
+  /** Fork source of an in-process embedder (default `lab_runner`: this process's shared LabRunner). */
+  readonly forkSource?: RunForkSource
   readonly claimLiveAssignment?: (assignment: Assignment) => (() => void) | null
   readonly priorQuarantine?: (run: Run) => readonly V9PriorQuarantine[]
   readonly recordCoverage?: V9CoverageRecorder
@@ -95,13 +101,17 @@ function createCoverageRecorder(
 }
 
 /** The run's ONE finding sink: bound exactly once by `openRunSession`; a second bind fails fast. */
-function createFindingSinkSlot(storage: Store, run: Run): RunFindingSinkSlot {
+function createFindingSinkSlot(
+  storage: Store,
+  run: Run,
+  runtime: Pick<HostRuntime, 'wallNow'>,
+): RunFindingSinkSlot {
   let sink: FindingSink | null = null
   return {
     bind(deps) {
       if (sink)
         throw new Error(`RunGraph ${run.id}: FindingSink is already bound (one sink per run).`)
-      sink = createFindingSink({ storage, run, ...deps })
+      sink = createFindingSink({ storage, run, runtime, ...deps })
       return sink
     },
     get bound() {
@@ -136,6 +146,7 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
       turnTimeouts: deps.turnTimeouts ?? {},
       providerSeams: deps.providerSeams ?? noProviderTestSeams,
       hardStop: deps.hardStop ?? null,
+      forkSource: deps.forkSource ?? LAB_RUNNER_FORKS,
     }),
     storage,
     broker: deps.broker,
@@ -153,7 +164,7 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
       resolveHostTimeoutConfig({ now: deps.broker.runtime.monotonicNow, ...deps.hostTimeouts }),
     ),
     frontierStore: { db: storage.client, runId },
-    findingSink: createFindingSinkSlot(storage, run),
+    findingSink: createFindingSinkSlot(storage, run, deps.broker.runtime),
     exchangeRecorder: { record: input => recordWireExchange(storage, { run, ...input }) },
     capturedWireVault,
     scope: createRunScopePort(native.child(), trace),

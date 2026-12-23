@@ -22,6 +22,7 @@ import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
 import type { GraphqlSdlOperation } from '../discovery/route-ir/graphql-sdl.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
+import type { LabRunner } from '../lab-runner.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { FrontierBacking } from '../storage/repos/frontier-store.ts'
 import { latestRunCoverageSummary } from '../storage/repos/run-coverage-reads.ts'
@@ -70,6 +71,14 @@ export interface V9LiveMetrics {
   terminationReason: V9TerminationReason
 }
 
+/** Where a run's lab forks come from: this process's LabRunner, or an embedder's own port (the boundary seam). */
+export type RunForkSource =
+  | { readonly kind: 'lab_runner' }
+  | {
+      readonly kind: 'port'
+      readonly source: Pick<LabRunner, 'forkPortFor' | 'disposeAttachForks' | 'disposeBootedForks'>
+    }
+
 export interface LiveRunConfig {
   readonly maxDurationMs: number
   readonly turnTimeouts: V9TurnTimeoutOverrides
@@ -77,9 +86,12 @@ export interface LiveRunConfig {
   readonly providerSeams: ProviderTestSeams
   /** The outer abort timer's hard stop the run's driver owns (CLI `--timeout-sec`); `null`: none (never clamped). */
   readonly hardStop: RunHardStop | null
+  readonly forkSource: RunForkSource
 }
 export interface RunFindingSinkSlot {
-  bind(deps: Omit<Parameters<typeof createFindingSink>[0], 'storage' | 'run'>): FindingSink
+  bind(
+    deps: Omit<Parameters<typeof createFindingSink>[0], 'storage' | 'run' | 'runtime'>,
+  ): FindingSink
   readonly bound: FindingSink | null
 }
 export interface RunExchangeRecorder {

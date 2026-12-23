@@ -81,6 +81,7 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
     forkUniverse: bound,
     sourceKind: 'llm',
     runSignal: run.signal,
+    now: () => 0,
     event: (kind, _message, detail) => void events.push({ kind, detail }),
   })
   await handle.done
@@ -104,6 +105,7 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
     forkUniverse: { kind: 'bound', port: unreachable },
     sourceKind: 'llm',
     runSignal: new AbortController().signal,
+    now: () => 0,
     event: (kind, _message, detail) => void unavailable.push({ kind, detail }),
   }).done
   assert.deepEqual(
@@ -111,7 +113,7 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
     ['fork_prewarm.started', 'fork_prewarm.unavailable'],
   )
   assert.equal(unavailable[1]!.detail?.reason, 'fork_peers_unreachable')
-  assert.deepEqual(runForkUniverseBinding(undefined, 'run-1', { kind: 'lab' }), {
+  assert.deepEqual(runForkUniverseBinding(null, 'run-1', { kind: 'lab' }), {
     kind: 'unavailable',
     reason: 'run_no_lab_runner',
   })

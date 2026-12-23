@@ -7,6 +7,7 @@
  */
 import { assertNever } from '../../shared/run-status.ts'
 import type { RunScopeDrainReport } from '../core/ports/run-graph.ts'
+import type { RunForkSource } from '../engine/live-bootstrap.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import type { LabRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
 import type { LabForkPort } from '../runtime/lab/lab-fork-router.ts'
@@ -18,14 +19,29 @@ type RunForkUniverse =
   | { readonly kind: 'bound'; readonly port: LabForkPort }
   | Extract<ProveForkUniversePort, { readonly kind: 'unavailable' }>
 
-/** P5C: a live run's lab fork universe (`LabRunner.forkPortFor`), else `unavailable`: `kovo.fork` then fails closed. */
+/** The run's fork source: its embedder's port, else this process's LabRunner (`null`: none, so nothing forks). */
+export function runForkSourceOf(
+  forkSource: RunForkSource,
+  labRunner: LabRunner | null,
+): Pick<LabRunner, 'forkPortFor' | 'disposeAttachForks' | 'disposeBootedForks'> | null {
+  switch (forkSource.kind) {
+    case 'lab_runner':
+      return labRunner
+    case 'port':
+      return forkSource.source
+    default:
+      return assertNever(forkSource)
+  }
+}
+
+/** P5C: a live run's lab fork universe (`LabRunner.forkPortFor`, or the embedder's port), else `unavailable`: `kovo.fork` then fails closed. */
 export function runForkUniverseBinding(
-  labRunner: Pick<LabRunner, 'forkPortFor'> | undefined,
+  source: Pick<LabRunner, 'forkPortFor'> | null,
   runId: string,
   scope: LabRunAttachScope,
 ): RunForkUniverse {
-  if (labRunner === undefined) return { kind: 'unavailable', reason: 'run_no_lab_runner' }
-  return { kind: 'bound', port: labRunner.forkPortFor(runId, scope) }
+  if (source === null) return { kind: 'unavailable', reason: 'run_no_lab_runner' }
+  return { kind: 'bound', port: source.forkPortFor(runId, scope) }
 }
 
 export interface RunForkPrewarmHandle {
@@ -44,9 +60,11 @@ export function startRunForkPrewarm(input: {
   readonly forkUniverse: RunSession['forkUniverse']
   readonly sourceKind: TurnSource<unknown>['kind']
   readonly runSignal: AbortSignal
+  /** Monotonic milliseconds of the run's `HostRuntime`. */
+  readonly now: () => number
   readonly event: (kind: string, message: string, detail?: Record<string, unknown>) => void
 }): RunForkPrewarmHandle {
-  const { forkUniverse, runSignal } = input
+  const { forkUniverse, runSignal, now } = input
   // `--no-llm` never forks, a run without a lab runner has no universe, and an aborted run starts nothing.
   if (input.sourceKind === 'null' || forkUniverse.kind !== 'bound' || runSignal.aborted) return IDLE
   const stopCtrl = new AbortController()
@@ -59,11 +77,11 @@ export function startRunForkPrewarm(input: {
       console.warn(`[run-fork-prewarm] ${kind} event dropped: ${messageOf(err)}`)
     }
   }
-  const startedAt = Date.now()
+  const startedAt = now()
   event('fork_prewarm.started', 'Fork universe prewarm started (S_0 freeze + hot standby).', {})
   const done = forkUniverse.port.prewarm(signal).then(
     outcome => {
-      const elapsedMs = Date.now() - startedAt
+      const elapsedMs = now() - startedAt
       switch (outcome.kind) {
         case 'ready':
           return event('fork_prewarm.ready', 'Fork universe prewarm ready.', { elapsedMs })
@@ -79,7 +97,7 @@ export function startRunForkPrewarm(input: {
       }
     },
     (err: unknown) => {
-      const elapsedMs = Date.now() - startedAt
+      const elapsedMs = now() - startedAt
       if (signal.aborted)
         event('fork_prewarm.aborted', 'Fork universe prewarm released.', { elapsedMs })
       else
@@ -98,13 +116,13 @@ export function startRunForkPrewarm(input: {
  * labelled, warned once, and appended to the drain report's `errors`.
  */
 export async function disposeRunForksThenDrain(
-  labRunner: Pick<LabRunner, 'disposeAttachForks' | 'disposeBootedForks'> | undefined,
+  source: Pick<LabRunner, 'disposeAttachForks' | 'disposeBootedForks'> | null,
   runId: string,
   drain: () => Promise<RunScopeDrainReport>,
 ): Promise<RunScopeDrainReport> {
   const settled = await Promise.allSettled([
-    labRunner?.disposeAttachForks(runId),
-    labRunner?.disposeBootedForks(runId),
+    source?.disposeAttachForks(runId),
+    source?.disposeBootedForks(runId),
   ])
   const faults = settled.flatMap((s, i) =>
     s.status === 'rejected'
