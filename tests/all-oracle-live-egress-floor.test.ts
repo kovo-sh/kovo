@@ -12,14 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
@@ -39,7 +32,10 @@ import {
   type SeamScanRuntime,
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
-import { createSignedUrlHandlerRepo, SIGNED_URL_HANDLER_REF } from './helpers/signed-url-handler-repo.ts'
+import {
+  createSignedUrlHandlerRepo,
+  SIGNED_URL_HANDLER_REF,
+} from './helpers/signed-url-handler-repo.ts'
 
 type Twin = 'vuln' | 'clean'
 type Fixture = (
@@ -74,7 +70,8 @@ const parseJson = (raw: string): Record<string, unknown> =>
 
 /** Evaluates `<lhs> = <rhs>` scalar comparisons the way an unparameterized WHERE clause would. */
 function predicateHolds(raw: string): boolean {
-  for (const m of raw.matchAll(/(['"]?)(\w+)\1\s*=\s*(['"]?)(\w+)\3/g)) if (m[2] !== m[4]) return false
+  for (const m of raw.matchAll(/(['"]?)(\w+)\1\s*=\s*(['"]?)(\w+)\3/g))
+    if (m[2] !== m[4]) return false
   return true
 }
 const ROWS = [{ id: 1, label: 'alpha-record', owner: 'fixture' }]
@@ -92,7 +89,9 @@ const computeFixture: Fixture = (twin, _req, url, _path, _body, res) => {
   const v = url.searchParams.get('v') ?? ''
   const rendered =
     twin === 'vuln'
-      ? v.replace(/\{\{(\d+)\*(\d+)\}\}/g, (_m, a: string, b: string) => String(Number(a) * Number(b)))
+      ? v.replace(/\{\{(\d+)\*(\d+)\}\}/g, (_m, a: string, b: string) =>
+          String(Number(a) * Number(b)),
+        )
       : v.replace(/[<>&{}$]/g, ch => `&#${ch.charCodeAt(0)};`)
   res.writeHead(200, { 'content-type': 'text/html' })
   res.end(`<p>Hello ${rendered}</p>`)
@@ -181,7 +180,8 @@ function presignedUrl(twin: Twin): string {
   )
 }
 const presignFixture: Fixture = (twin, req, _url, path, _body, res) => {
-  if (req.headers.authorization !== MEMBER_AUTH) return sendJson(res, 401, { error: 'unauthorized' })
+  if (req.headers.authorization !== MEMBER_AUTH)
+    return sendJson(res, 401, { error: 'unauthorized' })
   if (path !== '/presign') return sendJson(res, 404, { error: 'not_found' })
   return sendJson(res, 200, { uploadUrl: presignedUrl(twin), method: 'PUT' })
 }
@@ -275,7 +275,10 @@ const rbacFixture: Fixture = (twin, req, _url, path, body, res) => {
 }
 
 /** field_scope_rls (membership): `?notes=` filters every doc (vuln) vs only the caller's own (clean). */
-const scopedDocs: Record<Twin, { id: string; owner: string; notes: string }[]> = { vuln: [], clean: [] }
+const scopedDocs: Record<Twin, { id: string; owner: string; notes: string }[]> = {
+  vuln: [],
+  clean: [],
+}
 const fieldScopeFixture: Fixture = (twin, req, url, path, body, res) => {
   const auth = req.headers.authorization ?? ''
   const user = auth.startsWith('Bearer ') ? auth.slice(7) : null
@@ -290,7 +293,11 @@ const fieldScopeFixture: Fixture = (twin, req, url, path, body, res) => {
   const q = url.searchParams.get('notes')
   const scope = q === null || twin === 'vuln' ? all : all.filter(d => d.owner === user)
   const rows = q === null ? scope : scope.filter(d => d.notes === q)
-  return sendJson(res, 200, rows.map(d => (d.owner === user ? { id: d.id, notes: d.notes } : { id: d.id })))
+  return sendJson(
+    res,
+    200,
+    rows.map(d => (d.owner === user ? { id: d.id, notes: d.notes } : { id: d.id })),
+  )
 }
 
 /**
@@ -345,7 +352,9 @@ const commentsFixture: Fixture = (twin, req, _url, path, body, res) => {
 
 /** The arm's declared personas (each arm binds its own seam cell on the shared host). */
 type Cast = Readonly<Record<string, SeamScanPersonaWire>>
-const MEMBER: Cast = { member: { tenant: 't1', role: 'member', headers: { authorization: MEMBER_AUTH } } }
+const MEMBER: Cast = {
+  member: { tenant: 't1', role: 'member', headers: { authorization: MEMBER_AUTH } },
+}
 
 interface ArmCase {
   readonly oracle: string
@@ -368,7 +377,9 @@ const PLAIN_CELL = { repoDir: null, browser: false } as const
 const anonGet = (url: string, extra = '', role?: string): string => {
   const call = `kovo.http('anonymous', { method: 'GET', url: kovo.args.base + ${url}${extra} })`
   if (role === undefined) return `await ${call};`
-  return role === 'probe' ? `await kovo.diff({ probe: () => ${call} });` : `kovo.bind({ ${role}: await ${call} });`
+  return role === 'probe'
+    ? `await kovo.diff({ probe: () => ${call} });`
+    : `kovo.bind({ ${role}: await ${call} });`
 }
 
 const CASES = {
@@ -728,7 +739,8 @@ before(async () => {
     req.on('end', () => {
       const url = new URL(req.url ?? '/', 'http://loopback')
       const [, arm = '', twin = '', ...rest] = url.pathname.split('/')
-      if (!isArm(arm) || (twin !== 'vuln' && twin !== 'clean')) return sendJson(res, 404, { error: 'nf' })
+      if (!isArm(arm) || (twin !== 'vuln' && twin !== 'clean'))
+        return sendJson(res, 404, { error: 'nf' })
       Promise.resolve(CASES[arm].fixture(twin, req, url, `/${rest.join('/')}`, body, res)).catch(
         (err: unknown) => {
           if (!res.headersSent) sendJson(res, 500, { error: String(err) })
@@ -780,7 +792,9 @@ async function prove(arm: Arm, twin: Twin): Promise<ProofScriptOutcome> {
 }
 
 type TwinOutcomes = Readonly<Record<Twin, PromiseSettledResult<ProofScriptOutcome>>>
-const settle = (p: Promise<ProofScriptOutcome>): Promise<PromiseSettledResult<ProofScriptOutcome>> =>
+const settle = (
+  p: Promise<ProofScriptOutcome>,
+): Promise<PromiseSettledResult<ProofScriptOutcome>> =>
   p.then(
     value => ({ status: 'fulfilled', value }),
     (reason: unknown) => ({ status: 'rejected', reason }),
@@ -807,19 +821,30 @@ describe('all-oracle live-egress floor: every settlement arm confirms its vulner
   it('the case table covers exactly the generated settlement arms and every generated route', () => {
     assert.deepEqual([...ARMS].sort(), Object.keys(GENERATED_ROUTE_SETTLEMENTS).sort())
     for (const arm of ARMS)
-      assert.equal(resolveOracleRoute(CASES[arm].oracle)?.settlement, arm, `${arm}: its oracle routes to the arm`)
+      assert.equal(
+        resolveOracleRoute(CASES[arm].oracle)?.settlement,
+        arm,
+        `${arm}: its oracle routes to the arm`,
+      )
     const routes = Object.keys(GENERATED_ROUTE_SPECS)
     assert.ok(routes.length > 0)
     for (const route of routes) {
       const settlement = resolveOracleRoute(route)?.settlement
-      assert.ok(settlement !== undefined && isArm(settlement), `${route} settles through a covered arm`)
+      assert.ok(
+        settlement !== undefined && isArm(settlement),
+        `${route} settles through a covered arm`,
+      )
     }
   })
 
   for (const arm of ARMS) {
     it(`${arm}: variant_vulnerable -> confirmed (round 2, receipt persisted)`, async () => {
       const out = await outcome(arm, 'vuln')
-      assert.equal(out.confirmed, true, JSON.stringify({ rc: out.reasonCode, fs: out.failedStage, hint: out.hint }))
+      assert.equal(
+        out.confirmed,
+        true,
+        JSON.stringify({ rc: out.reasonCode, fs: out.failedStage, hint: out.hint }),
+      )
       assert.equal(out.round, 2, 'confirmation is replayed across both isolated rounds')
       assert.match(out.reasonCode ?? '', MACHINE_CODE)
       assert.ok(out.receiptId, 'the confirmed receipt is persisted as a run finding')
