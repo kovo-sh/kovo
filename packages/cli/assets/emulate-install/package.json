@@ -1,0 +1,7 @@
+{
+  "name": "kovo-lab-emulate",
+  "private": true,
+  "dependencies": {
+    "emulate": "0.15.0"
+  }
+}

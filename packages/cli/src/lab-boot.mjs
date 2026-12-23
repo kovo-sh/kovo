@@ -56,7 +56,8 @@ import { planTransparentMode, removeLabCa } from './lab-ca.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, labClerkWiring, prepareLabClerk, registerLabSignIn } from './lab-clerk.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
-import { probeEmulateCredentials } from './lab-emulate.mjs'
+import { withBuildHeartbeat } from './lab-build-progress.mjs'
+import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
 import {
   boundedLogTail,
@@ -493,6 +494,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const policy = validateLabCompose(model, { root: input.labRoot, hostRoot: repoDir, project, text, shown })
   if (policy.kind === 'refused') return failed('validate', 'compose_file', policy.services, policy.hint)
   const { emulate } = policy
+  const sidecars = [...new Set(emulate.probes.map(p => p.composeService))]
   const fakes = await checkVendorFakes(repoDir, vendors.vendors, emulate.services)
   if (fakes.kind === 'invalid') return failed('validate', 'compose_file', [], fakes.reason)
   if (fakes.kind === 'ask') return { kind: 'vendor_choice', reason: fakes.reason, questions: fakes.questions }
@@ -520,7 +522,11 @@ async function bootLab(ctx, input, secrets, egress) {
   const pulls = baseImages.refs.length > 0 ? 1 : 0
   const total = builds.length + pulls + 5 + (emulate.probes.length > 0 ? 1 : 0)
   let step = 1
-  const stage = label => input.onProgress({ label, step: ++step, total })
+  const stage = label => {
+    const progress = { label, step: ++step, total }
+    input.onProgress(progress)
+    return progress
+  }
   // A faked vendor's hosts route to its sidecar, never out: settle them first, then the hosts the lab may reach.
   const fakedHosts = await fakedVendorHosts(vendors.vendors)
   const faked = new Set(fakedHosts.map(f => f.host))
@@ -549,11 +555,12 @@ async function bootLab(ctx, input, secrets, egress) {
   let buildReport = /** @type {EgressReport | null} */ (null)
   try {
     for (const name of builds) {
-      stage(`building ${name}`)
+      const base = stage(`building ${name}`)
       const flags = [...(gate?.buildArgs ?? []), name]
-      const built = await (contexts === null
-        ? lab(['build', ...flags])
-        : lab(['-f', '-', 'build', ...flags], { input: contexts }))
+      const heartbeat = { report: input.onProgress, base, emulate: sidecars.includes(name), now: ctx.now }
+      const built = await withBuildHeartbeat(heartbeat, () =>
+        contexts === null ? lab(['build', ...flags]) : lab(['-f', '-', 'build', ...flags], { input: contexts }),
+      )
       if (built.code !== 0) {
         const services = [{ name, healthy: false, logTail: buildFailureLog(output(built)) }]
         const oom = await outOfMemory(`Building ${name}`, [output(built)], false)
@@ -578,7 +585,8 @@ async function bootLab(ctx, input, secrets, egress) {
   stage('starting the lab')
   // Transparent mode: faked vendor hosts resolve inside the lab to the sidecar faking them, over lab-CA HTTPS.
   const transparent = planTransparentMode(input.home, project, await fakeVendorRoutes(vendors.vendors, emulate.probes), ctx.now())
-  const override = egressOverride(aliasesOverride(targets), model, externalServices, plan.subnets.lab, transparent)
+  const aliases = withSeedHash(aliasesOverride(targets), repoDir, sidecars)
+  const override = egressOverride(aliases, model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }

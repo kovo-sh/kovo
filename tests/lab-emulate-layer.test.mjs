@@ -79,7 +79,9 @@ test('a seeded lab gets the pinned Dockerfile and a byte-identical copy of the c
   const lines = dockerfile.split('\n').filter(line => line !== '' && !line.startsWith('#'))
   assert.deepEqual(lines, [
     'FROM node:22-bookworm-slim',
-    'RUN npm install -g --ignore-scripts emulate@0.15.0 && npm cache clean --force',
+    'COPY emulate-install/ /opt/emulate/',
+    'RUN cd /opt/emulate && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=http && npm cache clean --force',
+    'ENV PATH=/opt/emulate/node_modules/.bin:$PATH',
     'COPY kovo-compat/ /opt/kovo-compat/',
     'USER node',
     'WORKDIR /cfg',

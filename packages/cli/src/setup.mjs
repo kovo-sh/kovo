@@ -7,6 +7,7 @@ import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown, labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
+import { stopLabJob } from './lab-lock.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { askLabVendors, scopeVendorQuestions } from './lab-vendors.mjs'
 import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
@@ -203,6 +204,7 @@ const setupDeps = {
   resolveChoice,
   gitTopLevel,
   labDown,
+  stopLabJob,
   askLabVendors: repo => askLabVendors(repo, process.stderr),
   openBrowser,
   bootId,
@@ -770,14 +772,20 @@ export async function cmdLabDown(ctx, flags, overrides = {}) {
     const { repo } = lab
     const emit = labScopedEmit(plainEmit, lab)
     const project = labProjectName(repo)
+    const retry = [remediation('Retry removing the lab', flags.purge ? 'kovo lab down --purge --json' : 'kovo lab down --json')]
+    // A boot or restore under way holds the lab (its background job): stop it before removing what it is using.
+    const stop = await deps.stopLabJob(home, repo)
+    if (stop.kind === 'failed') return emit('error', stop.reason, {}, retry)
     const result = await deps.labDown(deps.labEngine(ctx, home), home, project)
-    if (result.kind === 'failed')
-      return emit('error', redactText(result.reason), result, [
-        remediation('Retry removing the lab', flags.purge ? 'kovo lab down --purge --json' : 'kovo lab down --json'),
-      ])
-    const message = result.removed.length
+    if (result.kind === 'failed') return emit('error', redactText(result.reason), result, retry)
+    const stopped =
+      stop.kind === 'stopped'
+        ? `Stopped the lab ${stop.task === 'lab_boot' ? 'boot' : 'restore'} that was under way (it was ${stop.was}). `
+        : ''
+    const removed = result.removed.length
       ? `Removed the lab (${result.removed.join(', ')}).`
-      : 'No lab was running for this app.'
+      : stopped === '' ? 'No lab was running for this app.' : 'It had started no lab containers yet.'
+    const message = `${stopped}${removed}`
     if (!flags.purge) return emit('ok', message, result)
     // The keys of the Clerk development app Kovo created for the lab (`lab-clerk.mjs`); a plain down keeps them for reuse.
     const purged = purgeLabClerk(home, project)
