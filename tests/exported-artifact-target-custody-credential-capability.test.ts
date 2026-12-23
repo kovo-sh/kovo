@@ -241,33 +241,37 @@ interface CorpusPin {
   readonly expected: { readonly confirmed: boolean; readonly reason: string }
   readonly request: Request
 }
-const CORPUS = JSON.parse(
-  readFileSync(
-    new URL('./parity/corpus/r305-ku4-credential-capability-4e8436a07c53-fp.json', import.meta.url),
-    'utf8',
-  ),
-) as {
+interface Corpus {
   readonly side: string
   readonly expected: { readonly confirmed: boolean }
   readonly credentialCapabilityPins: readonly CorpusPin[]
 }
+const corpus = (id: string): Corpus =>
+  JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as Corpus
 
-describe('r305-ku4-credential-capability-4e8436a07c53-fp corpus pins (@kernel)', () => {
-  it('the corpus case is a rejecting FP pin carrying both TP and FP kernel pins', () => {
-    assert.equal(CORPUS.side, 'fp')
-    assert.equal(CORPUS.expected.confirmed, false)
-    const sides = new Set(CORPUS.credentialCapabilityPins.map(p => p.side))
-    assert.ok(sides.has('fp') && sides.has('tp'))
-  })
-  for (const pin of CORPUS.credentialCapabilityPins) {
-    it(`${pin.side} pin ${pin.id}`, () => {
-      assert.equal(pin.expected.confirmed, pin.side === 'tp')
-      const r = settleCausalProofRequest(pin.request)
-      assert.equal(r.ok && r.confirmed, pin.expected.confirmed, reason(r))
-      assert.equal(reason(r), pin.expected.reason)
+// The base fix-forward pin, and the independent review's ANOTHER-principal-credential handout pin.
+for (const id of [
+  'r305-ku4-credential-capability-4e8436a07c53-fp',
+  'r305-ku4-owner-jar-credential-capability-fp',
+]) {
+  const CORPUS = corpus(id)
+  describe(`${id} corpus pins (@kernel)`, () => {
+    it('the corpus case is a rejecting FP pin carrying both TP and FP kernel pins', () => {
+      assert.equal(CORPUS.side, 'fp')
+      assert.equal(CORPUS.expected.confirmed, false)
+      const sides = new Set(CORPUS.credentialCapabilityPins.map(p => p.side))
+      assert.ok(sides.has('fp') && sides.has('tp'))
     })
-  }
-})
+    for (const pin of CORPUS.credentialCapabilityPins) {
+      it(`${pin.side} pin ${pin.id}`, () => {
+        assert.equal(pin.expected.confirmed, pin.side === 'tp')
+        const r = settleCausalProofRequest(pin.request)
+        assert.equal(r.ok && r.confirmed, pin.expected.confirmed, reason(r))
+        assert.equal(reason(r), pin.expected.reason)
+      })
+    }
+  })
+}
 
 // R3-05 closed loop (rule 8): clean-twin Family J `credential_cookie` reproduces this P0 on a confirming outsider round,
 // so the <5s pre-check refuses any later bypass of the credential-name exemption.
