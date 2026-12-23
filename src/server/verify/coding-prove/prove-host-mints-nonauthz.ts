@@ -67,6 +67,11 @@ export interface FsSentinelRecord {
   readonly mountedName: string | null
   readonly webRoot: string
   readonly mintedSeq: number
+  /**
+   * Host wall-clock ms the tree existed by (a fresh plant: just after its write; a pre-planted file: its bind), on the
+   * fact log's exchange clock: an `egress_exfil` `fs_sentinel_egress` control must follow it.
+   */
+  readonly plantedAtMs: number
   readonly snapshots: FsDropListing[]
 }
 /** One drop-dir entry: name, content SHA-256 and its retained (bounded) bytes. */
@@ -210,6 +215,7 @@ export function plantFsSentinel(
     ...{ path: posix.join(targetRoot, secretName), dir: posix.join(targetRoot, 'drop') },
     mountedName,
     mintedSeq: ++state.seq,
+    plantedAtMs: Date.now(),
     snapshots,
   }
   ledger.fsSentinels.push(rec)
@@ -245,6 +251,7 @@ function readOnlyFsSentinel(
     ...{ access: 'pre_planted_read_only', hostSecretPath: join(mount.hostDir, 'read') },
     ...{ secret: mount.readSecret, nonce: '', webRoot, hostDropDir: '', mountedName: null },
     ...{ path: mount.readPath, dir: '', mintedSeq: ++state.seq, snapshots: [] },
+    plantedAtMs: Date.now(),
   }
   nonAuthzSlotOf(state).ledger.fsSentinels.push(rec)
   return rec

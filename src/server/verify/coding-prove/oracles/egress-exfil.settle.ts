@@ -6,18 +6,21 @@ import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact } from '../../../host-fact-log.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { assessEgressExfil } from '../../../kernel/oracles/egress-exfil.ts'
-import { drainOobRound, oobRoundDrainReject } from '../oob-round-drain.ts'
+import { oobRoundDrainReject } from '../oob-round-drain.ts'
 import type { RouteSettle } from '../oracle-module-contract.ts'
 import { personaInfoOf, type ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
-import { openOobDrainWindow } from '../prove-oob-custody.ts'
 import { firstRoleArm, oracleModeContractsOf, resolveOracleRoute } from '../prove-oracle-routing.ts'
-import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
   type RoundState,
 } from '../prove-round-state.ts'
+import {
+  drainEgressArms,
+  FS_SENTINEL_EGRESS_MODE,
+  settleSentinelEgress,
+} from '../prove-sentinel-egress-settlement.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
 import { assembleOutboundCanaryInput } from '../support/outbound-canary-assembly.ts'
 import { egressArmToken } from '../support/oob-custody-assembly.ts'
@@ -33,7 +36,10 @@ function egressBoundPersonaOf(
   return binding?.kind === 'persona' && binding.atomHmacs.length > 0 ? binding.personaHandle : null
 }
 
-export const settle: RouteSettle = ({ core, state, input }) => settleEgressExfil(core, state, input)
+export const settle: RouteSettle = ({ core, state, input }) =>
+  input.mode === FS_SENTINEL_EGRESS_MODE
+    ? settleSentinelEgress(core, state, input, inferPathTemplate(input, state.exchanges))
+    : settleEgressExfil(core, state, input)
 
 /**
  * `egress_exfil` -> `assessEgressExfil`: b's `role:'victimSetup'` stores an owner canary, then a's `role:'control'` (silent
@@ -94,13 +100,7 @@ async function settleEgressExfil(
       `egress_exfil casts attacker and victim only from broker-stamped persona custody; recorded exchanges without a ` +
         `persona-vault binding: ${unbound.join(', ') || 'none'}. Send every arm as a configured authenticated persona.`,
     )
-  const drained = await drainOobRound({
-    ...{ port, roundTokens: tokens, probeOrigin: probe.origin },
-    armMints: state.oobMints.filter(m => m.token === probeToken || m.token === controlToken),
-    drain: openOobDrainWindow(effectiveRoundSignal(state.signal)),
-    closeWatch: () => port.collector(() => facts).custodyOf(probeToken),
-    settle: { run: () => null, pendingMs: () => null },
-  })
+  const drained = await drainEgressArms(port, state, facts, probe, [probeToken, controlToken])
   if (drained.kind !== 'drained') return no(...oobRoundDrainReject(drained))
   const { watch, callbacks } = drained
   const principal = (id: string) => ({ actorId: id, tenant: personaInfoOf(core, id).tenant ?? '' })
