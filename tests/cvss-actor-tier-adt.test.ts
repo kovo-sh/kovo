@@ -68,6 +68,7 @@ describe('KernelCustodyActor -> persisted actorTier -> PR', () => {
       exchangeIds: ['ex_1'],
       oobEventIds: [],
       actor,
+      tenancy: { kind: 'not_crossed' },
       confirmed: true,
       rule: 'coding_prove:compute_expr',
       reason: 'kernel_confirmed',

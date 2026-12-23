@@ -7,8 +7,10 @@
  * (verified class, terminal method, host-custody `actorTier` / `requiredRole` / `resourceTenant`, host-custody
  * `secret_disclosed`), so a persisted replay spec never disagrees with its finding row and no producer hardcodes,
  * guesses, or trusts a worker band. Only a host-custody receipt attesting an anonymous actor scores `PR:N`; missing or
- * ambiguous actor provenance scores `PR:L` (fail-closed against over-claiming Critical). A kernel-confirmed composite
- * chain grades through the pure host `gradeComposite` (`composite-grade.ts`).
+ * ambiguous actor provenance scores `PR:L` (fail-closed against over-claiming Critical). Only a host-custody receipt's
+ * `resourceTenant` (a host-sealed cross-tenant confirmation, `kernelCustodyTenancyOf`) changes scope; a worker-asserted
+ * tenant never raises a score. A kernel-confirmed composite chain grades through the pure host `gradeComposite`
+ * (`composite-grade.ts`).
  */
 import type { Finding, HttpMethod } from '../../domain.ts'
 import type { RoleName } from '../oracle-invariants.ts'
@@ -16,6 +18,7 @@ import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { ReplayProofReceiptRow } from '../storage/schema.ts'
 import { assertNever } from '../run-status.ts'
 import { gradeComposite, type CompositeGradeInput } from './composite-grade.ts'
+import type { PersonaPairing } from './coding-prove/oracle-spec-persona-preamble.ts'
 import { deriveVerifiedCvss31, type CvssActorTier, type VerifiedCvss31 } from './cvss-v31.ts'
 
 /** Band of a confirmed class with no registered CVSS v3.1 profile; the sink keeps it and attaches no score. */
@@ -42,8 +45,8 @@ interface SingleHopSeverityInput {
     >
   }
   /**
-   * Host-built receipt (kernel / matrix custody): only then may its `secret_disclosed` event mark sensitive data, or
-   * its `actorTier: 'unauthenticated'` score `PR:N`.
+   * Host-built receipt (kernel / matrix custody): only then may its `secret_disclosed` event mark sensitive data, its
+   * `resourceTenant` mark a cross-tenant effect, or its `actorTier: 'unauthenticated'` score `PR:N`.
    */
   readonly hostCustody: boolean
 }
@@ -100,18 +103,24 @@ export function confirmedCvssOf(input: ConfirmedSeverityInput): VerifiedCvss31 |
   }
 }
 
+/**
+ * Single-hop CVSS of a confirmed receipt. Scope and data class rise only on host-sealed facts of a confirmed host-custody
+ * receipt: its `resourceTenant` (the owning tenant of a host-sealed cross-tenant confirmation) changes scope, and the
+ * owning tenant's records reachable across that missing tenant boundary are its sensitive data (`C:H` read / `I:H`
+ * write, the impacted component being the other tenant's authority); a `secret_disclosed` event marks sensitive data.
+ */
 function singleHopCvssOf(input: SingleHopSeverityInput): VerifiedCvss31 | null {
   const provenance: ReceiptProvenance = input.receipt?.receipt ?? {}
   const verification = input.receipt?.verification
+  const hostSealed = input.hostCustody && verification?.confirmed === true
+  const crossTenant = hostSealed && Boolean(provenance.resourceTenant)
   const sensitive =
-    input.hostCustody &&
-    verification?.confirmed === true &&
-    (provenance.oracleEvents ?? []).includes('secret_disclosed')
+    hostSealed && (crossTenant || (provenance.oracleEvents ?? []).includes('secret_disclosed'))
   return deriveVerifiedCvss31({
     vulnClass: verification?.vulnClass || input.vulnClass,
     method: provenance.target?.method || input.method || 'GET',
     actorTier: receiptActorTier(provenance, input.hostCustody),
-    crossTenant: Boolean(provenance.resourceTenant),
+    crossTenant,
     ...(sensitive ? { effectDataClass: 'sensitive' as const } : {}),
   })
 }
@@ -134,6 +143,41 @@ export type KernelCustodyActor =
   | { readonly kind: 'attested'; readonly privilege: RoleName }
   | { readonly kind: 'unattested' }
 
+/**
+ * Host-sealed tenancy of a kernel custody verdict:
+ *   - `cross_tenant`: the kernel confirmed a route whose persona premise is two tenants (`personas: 'cross_tenant'`),
+ *     and the fact log binds the decisive probe's actor to one tenant and every other tenant-bound cited exchange to
+ *     exactly one other tenant, the owning tenant (`principal_b`) of the confirmed resource;
+ *   - `not_crossed`: same-tenant, unrouted, single-tenant, or ambiguous (several foreign tenants, no decisive probe
+ *     tenant) — never scored as a tenant crossing.
+ */
+export type KernelCustodyTenancy =
+  | { readonly kind: 'cross_tenant'; readonly ownerTenant: string }
+  | { readonly kind: 'not_crossed' }
+
+/** Host facts a kernel producer resolves its custody tenancy from (fact-log tenant bindings, never worker prose). */
+export interface KernelCustodyTenancyFacts {
+  /** The confirming route's declared persona pairing; `null` for an oracle outside the route table. */
+  readonly pairing: PersonaPairing | null
+  /** Fact-log tenant of the decisive probe exchange; `null` when unbound or no decisive probe was attributed. */
+  readonly probeTenant: string | null
+  /** Fact-log tenants of every cited exchange (`null` where the host bound none). */
+  readonly citedTenants: readonly (string | null)[]
+}
+
+const NOT_CROSSED: KernelCustodyTenancy = Object.freeze({ kind: 'not_crossed' })
+
+/** Resolve a kernel custody verdict's tenancy from host facts; any ambiguity fails closed to `not_crossed`. */
+export function kernelCustodyTenancyOf(facts: KernelCustodyTenancyFacts): KernelCustodyTenancy {
+  const { pairing, probeTenant } = facts
+  if (pairing !== 'cross_tenant' || !probeTenant) return NOT_CROSSED
+  const foreign = new Set(
+    facts.citedTenants.filter((t): t is string => Boolean(t) && t !== probeTenant),
+  )
+  const [ownerTenant] = foreign
+  return foreign.size === 1 && ownerTenant ? { kind: 'cross_tenant', ownerTenant } : NOT_CROSSED
+}
+
 /** Host custody verdict of one confirmed operation, as a kernel producer records it. */
 export interface KernelCustodyReceiptInput {
   readonly vulnClass: string
@@ -142,6 +186,8 @@ export interface KernelCustodyReceiptInput {
   /** Host-recorded OOB callback events the kernel cited (empty only when the confirmation cited none). */
   readonly oobEventIds: readonly string[]
   readonly actor: KernelCustodyActor
+  /** Host-sealed tenancy of the verdict (`kernelCustodyTenancyOf`); `cross_tenant` persists `resourceTenant`. */
+  readonly tenancy: KernelCustodyTenancy
   readonly confirmed: boolean
   readonly rule: string
   /** Redacted kernel reason (also the receipt's claimed delta). */
@@ -160,7 +206,7 @@ export function kernelCustodyReceiptRow(input: KernelCustodyReceiptInput): Repla
       oobEventIds: [...input.oobEventIds],
       browserTraceIds: [],
       claimedDelta: reason,
-      ...custodyActorProvenance(input.actor),
+      ...custodyProvenance(input.actor, input.tenancy),
     },
     verification: {
       confirmed: input.confirmed,
@@ -184,6 +230,25 @@ function privilegeTierOf(role: RoleName): 'low_privilege' | 'high_privilege' {
       return 'high_privilege'
     default:
       return assertNever(role, 'kernel custody privilege')
+  }
+}
+
+/**
+ * Actor / tenant provenance of a custody verdict. A host-sealed cross-tenant confirmation scores `PR` against the
+ * owning tenant: the actor holds no role there (its role in its own tenant is irrelevant), only an authenticated
+ * account, so it persists `low_privilege` with the owning `resourceTenant` and no `requiredRole`.
+ */
+function custodyProvenance(
+  actor: KernelCustodyActor,
+  tenancy: KernelCustodyTenancy,
+): Pick<ReplayProofReceiptRow['receipt'], 'requiredRole' | 'actorTier' | 'resourceTenant'> {
+  switch (tenancy.kind) {
+    case 'cross_tenant':
+      return { actorTier: 'low_privilege', resourceTenant: tenancy.ownerTenant }
+    case 'not_crossed':
+      return custodyActorProvenance(actor)
+    default:
+      return assertNever(tenancy, 'kernel custody tenancy')
   }
 }
 
