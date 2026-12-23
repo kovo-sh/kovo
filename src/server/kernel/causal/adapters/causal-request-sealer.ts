@@ -90,6 +90,7 @@ import {
 import {
   floorDisclosure,
   floorEffect,
+  ledgerPoisonArms,
   ledgerWriteFloor,
   namingCitation,
 } from './ledger-write-floor.ts'
@@ -642,15 +643,17 @@ function settleSealed(
         ...reads.flatMap(r => (r.kind === 'unobserved' ? [] : [r.id])),
         ...req.race.otherWrites.map(w => w.id),
       ]
+      const { cite: c, named } = namingCitation(cite)
       const e = {
         family: req.family,
-        racers: [cite.arm(first), cite.arm(second), ...rest.map(cite.arm)] as const,
-        twins: req.twins.map(run => run.map(cite.arm)),
+        racers: [c.arm(first), c.arm(second), ...rest.map(c.arm)] as const,
+        twins: req.twins.map(run => run.map(c.arm)),
         race: req.race,
-        leafArms: leafIds.map(cite.arm),
+        leafArms: leafIds.map(c.arm),
         premises: handoffs,
       }
-      return tag(adaptMixedOpRace(e, p))
+      // PPIR-W0: every unnamed poisoning ledger exchange must lie outside each run's window (`./ledger-write-floor.ts`).
+      return tag(adaptMixedOpRace({ ...e, ledgerWrites: ledgerPoisonArms(p, ledger, named) }, p))
     }
     case 'missing_authentication': {
       const resolve = { ...cite, delta: (d: CitedTypedStateDelta) => typedStateDelta(d, cite) }
