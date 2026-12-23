@@ -295,8 +295,8 @@ export interface Kovo {
   /** Carry a value read at a JSON pointer of `res` into a later arm, recording its provenance. */
   chain(res: Response, pointer: string, opts: { from: KovoUser }): Promise<string>
   /** Poll a read thunk until the target state settles (async jobs, eventual consistency). */
-  settle<R>(
+  readonly settle: <R>(
     read: () => R | Promise<R>,
     opts?: KovoSettleOptions<Awaited<R>>,
-  ): Promise<KovoSettleResult<Awaited<R>>>
+  ) => Promise<KovoSettleResult<Awaited<R>>>
 }

@@ -81,9 +81,9 @@ const MINIMAL_KOVO_MEMBERS: readonly MinimalMember[] = [
   {
     name: 'settle',
     doc: 'Poll a read thunk until the target state settles (async jobs, eventual consistency).',
-    // Rendered pre-wrapped exactly as oxfmt prints it (the generated d.ts is format-checked).
+    // A generic property signature (`readonly settle: <R>(...)`), rendered pre-wrapped as oxfmt prints it.
     declaration:
-      'settle<R>(\n    read: () => R | Promise<R>,\n    opts?: KovoSettleOptions<Awaited<R>>,\n  ): ' +
+      'readonly settle: <R>(\n    read: () => R | Promise<R>,\n    opts?: KovoSettleOptions<Awaited<R>>,\n  ) => ' +
       'Promise<KovoSettleResult<Awaited<R>>>',
   },
 ]
