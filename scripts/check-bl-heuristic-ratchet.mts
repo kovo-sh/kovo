@@ -23,6 +23,8 @@
  * that needs it (`poolLiveShimPair`), never raising the allowance.
  * Exit (`blRatchetExitCode` over the `pass | growth | invalid_input` verdict): 0 pass, 1 heuristic growth (or a
  * raised baseline), 2 usage / IO / corrupt or integrity-failing baseline (subdir/total sums recomputed from files).
+ * A `baseline.files` entry naming a file absent from the scan (and not live-shim pooled) fails closed as stale slack
+ * (`stale allowance for missing file <f>: run --write-baseline`), even while its subdir sum still passes.
  * The baseline is written in the compact `scripts/lib/bl-baseline-format.mts` layout.
  */
 import { spawnSync } from 'node:child_process'
@@ -200,7 +202,8 @@ export function main(args: readonly string[], ctx?: StaticCheckContext): number 
     throw Object.assign(new Error(`scan root ${root} does not exist`), { exitCode: 2 })
   const baselinePath = resolve(cwd, values.baseline)
   const rootLabel = relative(cwd, root).split(sep).join('/') || '.'
-  const current = buildBlHeuristicBaseline(rootLabel, scanBlHeuristicFiles(root))
+  const scanned = scanBlHeuristicFiles(root)
+  const current = buildBlHeuristicBaseline(rootLabel, scanned)
   const decoded = existsSync(baselinePath)
     ? decodeBlHeuristicBaseline(readFileSync(baselinePath, 'utf8'), baselinePath)
     : null
@@ -240,7 +243,10 @@ export function main(args: readonly string[], ctx?: StaticCheckContext): number 
       new Error(`${values.baseline} missing (initialize with --write-baseline)`),
       { exitCode: 2 },
     )
-  const verdict = compare(committed, current)
+  const verdict = withStaleAllowances(
+    compare(committed, current),
+    staleAllowances(committed, new Set(scanned.map(f => f.file)), buckets),
+  )
   const base = enforceBaseRatchet({
     root: cwd,
     baselineRel: relative(cwd, baselinePath).split(sep).join('/'),
@@ -286,6 +292,35 @@ export function main(args: readonly string[], ctx?: StaticCheckContext): number 
     return blRatchetExitCode(verdict)
   }
   return report(verdict, false)
+}
+
+/**
+ * Baseline per-file allowances naming a file the scan no longer sees (deleted or moved) and not pooled into a live-shim
+ * bucket: phantom slack that would let a sibling in the same subdir grow unnoticed, so it fails closed.
+ */
+function staleAllowances(
+  committed: BlHeuristicBaseline,
+  scannedFiles: ReadonlySet<string>,
+  bucketOf: ReadonlyMap<string, string>,
+): string[] {
+  const named = new Set([
+    ...Object.keys(committed.files.regexHits),
+    ...Object.keys(committed.files.wordlistSets),
+  ])
+  return [...named]
+    .filter(f => !scannedFiles.has(f) && !bucketOf.has(f))
+    .sort()
+    .map(f => `stale allowance for missing file ${committed.root}/${f}: run --write-baseline`)
+}
+
+function withStaleAllowances(
+  verdict: ReturnType<typeof compareBlHeuristicBaseline>,
+  stale: readonly string[],
+): ReturnType<typeof compareBlHeuristicBaseline> {
+  const [first, ...rest] = [...stale, ...(verdict.kind === 'growth' ? verdict.growth : [])]
+  return first === undefined
+    ? verdict
+    : { kind: 'growth', growth: [first, ...rest], shrunk: verdict.shrunk }
 }
 
 function assertNever(x: never): never {
