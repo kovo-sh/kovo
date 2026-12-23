@@ -14,7 +14,11 @@
  * A seal only SELECTS among host records and the kernel still judges every one of them. When the records do not name
  * exactly one, it refuses before any kernel call; it never picks one of several.
  */
-import type { HostCanaryMintRecord, IntraTenantRolePremise } from '../../../kernel/index.ts'
+import type {
+  HostCanaryMintRecord,
+  IntraTenantRbacExchange,
+  IntraTenantRolePremise,
+} from '../../../kernel/index.ts'
 import { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 
 /** Why a round's custody could not be sealed (no kernel call was made). */
@@ -37,18 +41,19 @@ export type Sealed<C> =
   | { readonly kind: 'refused'; readonly refusal: SealRefusal }
 
 /** The recorded request, response and attested actor fields of a placed exchange the sealer reads. */
-export interface SealableExchange {
-  readonly exchangeId: string
-  readonly origin: string
-  readonly method: string
-  readonly path: string
-  readonly query?: Readonly<Record<string, string>>
-  readonly requestHeaders?: Readonly<Record<string, string>>
-  readonly requestBody?: unknown
-  readonly responseBody?: string
-  readonly actorPersona: string | null
-  readonly actorTenant: string | null
-}
+export type SealableExchange = Pick<
+  IntraTenantRbacExchange,
+  | 'exchangeId'
+  | 'origin'
+  | 'method'
+  | 'path'
+  | 'query'
+  | 'requestHeaders'
+  | 'requestBody'
+  | 'responseBody'
+  | 'actorPersona'
+  | 'actorTenant'
+>
 
 /** The canary claims the sealer derives; the host supplies only its mint ledger. */
 export interface CanaryClaims {
@@ -168,8 +173,8 @@ export function sealPremiseCustody<
     origin: probe.origin,
     method: probe.method,
     path: probe.path,
-    query: probe.query,
-    headers: probe.requestHeaders,
+    ...(probe.query ? { query: probe.query } : {}),
+    ...(probe.requestHeaders ? { headers: probe.requestHeaders } : {}),
     body: probe.requestBody,
   })
   const hits =
