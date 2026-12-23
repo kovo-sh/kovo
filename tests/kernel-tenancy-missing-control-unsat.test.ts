@@ -289,11 +289,11 @@ describe('W0C reject lattice + tactic engine consume the closed arms', () => {
     ])
       assert.equal(isKernelRefutation(code), false, code)
   })
-  const plan = (canonical: string): AutoArmerPlan =>
+  const plan = (canonical: string, mode?: string): AutoArmerPlan =>
     ({
       kind: 'resolved',
       route: { canonical, settlement: canonical },
-      mode: undefined,
+      mode,
       anonControl: { kind: 'armed' },
     }) as AutoArmerPlan
   type Unresolved = 'no_denial_witnesses' | 'missing_member_active_exchange'
@@ -322,10 +322,10 @@ describe('W0C reject lattice + tactic engine consume the closed arms', () => {
   })
   const tacticOf = (
     arm: MissingControl,
-    canonical = 'tenancy',
+    of = plan('tenancy'),
     facts = premiseGap('GET', 'no_denial_witnesses'),
   ): DischargerTactic | 'llm_owned_move' => {
-    const g = goalStateOf(rejected(missingControlUnsat('c', [arm], ['p']), facts), plan(canonical))
+    const g = goalStateOf(rejected(missingControlUnsat('c', [arm], ['p']), facts), of)
     if (g.kind === 'open_goals') return g.goals[0].tactic
     assert.equal(g.kind, 'refuted')
     assert.equal(g.kind === 'refuted' ? g.refutation.kind : null, 'llm_owned_move')
@@ -342,11 +342,15 @@ describe('W0C reject lattice + tactic engine consume the closed arms', () => {
     })
   })
   it('an anonymous claim lacks a guard denial, never an anonymous replay of its own anonymous probe', () => {
-    assert.equal(tacticOf('anon_replay', 'missing_authentication'), 'NeedUnauthPrivateWitness')
+    assert.equal(tacticOf('anon_replay', plan('missing_authentication', 'read')), 'NeedUnauthPrivateWitness')
   })
   it('a role-denial miss opens only what the dominance broker can close (pmr-8755fbd08194)', () => {
     const role = (method: string, unresolved: Unresolved) =>
-      tacticOf('role_denial_witness', 'intra_tenant_rbac', premiseGap(method, unresolved))
+      tacticOf(
+        'role_denial_witness',
+        plan('intra_tenant_rbac'),
+        premiseGap(method, unresolved),
+      )
     assert.equal(role('GET', 'no_denial_witnesses'), 'NeedRoleDominanceWitness')
     // A write probe is never re-sent, and a liveness miss is no dominance pair.
     assert.equal(role('PUT', 'no_denial_witnesses'), 'llm_owned_move')

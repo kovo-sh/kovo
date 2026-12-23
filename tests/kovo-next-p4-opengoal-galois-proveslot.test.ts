@@ -210,17 +210,20 @@ test('the production table binds a broker by gate and persona pairing', () => {
     return HOST_TACTICS.filter(t => table[t].kind === 'broker')
   }
   const armed = { kind: 'armed', modes: ['m'] } as const
-  const always = ['NeedSecondMetamorphicPair', 'NeedFreshPersistenceRead']
+  const pair = ['NeedSecondMetamorphicPair', 'NeedFreshPersistenceRead']
+  const always = [...pair, 'NeedSiblingGuardWitness']
   assert.deepEqual(boundOf(plan('cross_tenant_read', armed)), [
     'NeedAnonControl',
     'NeedThirdTenantControl',
     'NeedFreshRebracket',
     ...always,
   ])
-  assert.deepEqual(boundOf(plan('missing_authentication', armed)), [
+  // Its `read` mode judges only an anonymous probe.
+  const anonRead = { ...plan('missing_authentication', armed), mode: 'read' }
+  assert.deepEqual(boundOf(anonRead), [
     'NeedAnonControl',
     'NeedFreshRebracket',
-    ...always,
+    ...pair,
     'NeedUnauthPrivateWitness',
     'NeedSiblingGuardWitness',
   ])

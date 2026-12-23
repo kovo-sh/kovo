@@ -114,9 +114,13 @@ const roleBoundary = (plan: AutoArmerPlan): boolean => {
   return pairing === 'same_tenant' || pairing === 'same_tenant_principals'
 }
 
-/** The CWE-306 settlement: its probe is anonymous, so an anonymous replay of that probe is never its control. */
-const anonymousClaim = (plan: AutoArmerPlan): boolean =>
-  plan.kind === 'resolved' && plan.route.settlement === 'missing_authentication'
+/** The plan's declared mode judges only an anonymous probe, so an anonymous replay of that probe is never its control. */
+const anonymousProbeMode = (plan: AutoArmerPlan): boolean => {
+  if (plan.kind !== 'resolved') return false
+  const route = resolveOracleRoute(plan.route.canonical)
+  const mode = plan.mode ?? route?.defaultMode
+  return route?.spec.modes.some(m => m.mode === mode && m.probePrincipal === 'anonymous') ?? false
+}
 
 /** The principal-dimension control tactic of a route row's pairing (tenant boundary, role boundary, else anonymous). */
 function principalTacticOf(plan: AutoArmerPlan): DischargerTactic {
@@ -195,7 +199,7 @@ function goalOfUnsat(
     case 'arm_unsealed':
       switch (cause.arm) {
         case ANON_ARM:
-          return open(anonymousClaim(plan) ? 'NeedUnauthPrivateWitness' : 'NeedAnonControl')
+          return open(anonymousProbeMode(plan) ? 'NeedUnauthPrivateWitness' : 'NeedAnonControl')
         case CONTROL_ARM:
           return open(principalTacticOf(plan))
         case READBACK_ARM:
@@ -304,8 +308,8 @@ export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): 
 
 /**
  * The production tactic bindings of a plan: `NeedAnonControl` and `NeedFreshRebracket` on an armed anonymous gate, a
- * same-tenant row's `NeedRoleDominanceWitness`, a cross-tenant row's `NeedThirdTenantControl`, the CWE-306 row's
- * `NeedUnauthPrivateWitness` / `NeedSiblingGuardWitness`, and
+ * same-tenant row's `NeedRoleDominanceWitness`, a cross-tenant row's `NeedThirdTenantControl`, an anonymous-probe
+ * mode's `NeedUnauthPrivateWitness`, and `NeedSiblingGuardWitness` /
  * `NeedSecondMetamorphicPair` / `NeedFreshPersistenceRead` on every plan (each broker fails closed on the round's own
  * recorded facts). A declined anonymous gate is `gate_declined`; a principal control the route row's persona pairing
  * does not name has no host broker on this arm.
@@ -331,12 +335,10 @@ export function settlementTacticTableOf(
     NeedFreshRebracket: armed ? { kind: 'broker', discharge: brokers.freshRebracket() } : ungated,
     NeedSecondMetamorphicPair: { kind: 'broker', discharge: brokers.secondMetamorphicPair() },
     NeedFreshPersistenceRead: { kind: 'broker', discharge: brokers.freshPersistenceRead() },
-    NeedUnauthPrivateWitness: anonymousClaim(plan)
+    NeedUnauthPrivateWitness: anonymousProbeMode(plan)
       ? { kind: 'broker', discharge: brokers.unauthPrivateWitness() }
       : none,
-    NeedSiblingGuardWitness: anonymousClaim(plan)
-      ? { kind: 'broker', discharge: brokers.siblingGuard() }
-      : none,
+    NeedSiblingGuardWitness: { kind: 'broker', discharge: brokers.siblingGuard() },
   }
 }
 
