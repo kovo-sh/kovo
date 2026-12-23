@@ -45,7 +45,11 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
   Live HTTP goes through user.fetch. A user by persona id: const alice = kovo.user('<id>') (ids come from
   kovo.personas: metadata only, no fetch); kovo.users.anon is the unauthenticated '${ANONYMOUS_PERSONA}' user.
   await alice.fetch(url, { method, json }) returns a Response.
-- Explore rounds send as untagged / [explore-only] personas; [prove-only] personas send only inside kovo.prove(...).
+- Explore user.fetch sends as any persona on a lab fork; without a fork, [prove-only] personas send only inside
+  kovo.prove(...).
+- const page = await alice.newPage() is a Playwright page on alice's session (goto, getByRole, fill, click,
+  waitForResponse), closed at round end. Pages always load the live target, never a fork: in explore they miss
+  user.fetch writes and refuse [prove-only] personas.
 - ${SCRIPT_MEMBERS_LINE}
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.
   Send kovo.mint values verbatim in the target slot (never wrap or invent them);
@@ -88,5 +92,6 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's OOB listener
   - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks
   Families it never infers (cross-site, other kernel v8 families) still name their oracle (catalog --help).
-Each script runs TWICE with fresh mints: write ONE round. A rejection's failedStage / reasonCode / hint name
+A script calling kovo.prove(...) runs TWICE on the live target with fresh mints and no reset in between: write ONE
+round that creates the records it probes. Any other script explores once. A rejection's failedStage / reasonCode / hint name
 the gap: fix exactly it and resubmit.`

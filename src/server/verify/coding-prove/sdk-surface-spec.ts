@@ -362,7 +362,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   users: member(
     'KovoUsers',
     '`const { owner, outsider, peer, admin, anon, all } = kovo.users`: `kovo.personas` views + `fetch(url, init?)`',
-    '(brokered `kovo.http` as that persona, no `role`: see `kovo.diff`) + `secret(slot)`. Slots come from tenant +',
+    '(brokered `kovo.http` as that persona, no `role`: see `kovo.diff`) + `newPage()` (a Playwright page on its session,',
+    'always on the live target, closed at round end) + `secret(slot)`. Slots come from tenant +',
     'declared rank alone; `anon` is always present, any other slot the topology cannot fill is `undefined`',
     'A fixed slot map, NOT an array and NOT keyed by persona id (`kovo.users.find` / `kovo.users.<personaId>` throw):',
     "by id `kovo.user('<personaId>')`; iterate / search `kovo.users.all.find(...)` / `kovo.users.all.map(...)`.",
@@ -487,7 +488,7 @@ interface KovoHttpOptions {
    * and/or form / JSON / multipart field) plus same-origin Origin / Referer, so a script that writes no token may still
    * send a valid one (trace \`host:[...]\` lists the header names the host added). \`'omit'\`: the request goes out
    * exactly as written; every csrf_bypass \`probe\` slot needs it (a host-bound probe settles as carrying a valid
-   * token). Never call account-deletion or other destructive self-service endpoints on seeded personas.
+   * token).
    */
   csrf?: 'auto' | 'omit'
   /** Explore-only redirect following (the host decides whether it is allowed). */
