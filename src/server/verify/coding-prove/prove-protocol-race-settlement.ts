@@ -25,6 +25,8 @@ import type { RaceExchangeRecord, RaceTranscript } from '../inline/race-twin-req
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { servedFreshStateValue } from './prove-race-fresh-state.ts'
@@ -162,20 +164,36 @@ function precedesRound(
  * The race custody view: the round's host facts (start time + duration from the run fact log) merged in host `seq`
  * order with every run-wide sealed exchange the round did not record (sibling rounds / workers), so the readback-window
  * write-quiescence veto (`readbackWindowQuiescent`) inspects every write inside a twin's window. It reads the sealed
- * facts directly and holds all of them: a bounded copy would evict the very write the veto exists to see.
+ * facts directly and holds all of them: a bounded copy would evict the very write the veto exists to see. A write the
+ * run dispatched but has not recorded (a sibling hop in flight at settlement, an abandoned hop, an evicted abandoned
+ * span) overlapping the round's window has no sealed fact the veto could read, so the view fails closed (a typed
+ * `witness_unbound` gap): the
+ * veto reads the same window the quiesce credit reads (`unrecordedInWindow`), in-flight dispatches included.
  */
 function raceTranscriptOf(
   core: ProveHostCore,
   exchanges: readonly RecordedRoundExchange[],
-): RaceTranscript | null {
+):
+  | RaceTranscript
+  | { readonly kind: 'no_custody' }
+  | Extract<RaceShapeGap, { kind: 'witness_unbound' }> {
   const factLog = evidenceFactLog(core.evidence)
-  if (!factLog) return null
+  if (!factLog) return { kind: 'no_custody' }
   const round = exchanges.map(ex => roundEntryOf(core, ex, factLog.getExchange(ex.exchangeId)))
   const roundIds = new Set(exchanges.map(ex => ex.exchangeId))
   const first = round.reduce<RaceExchangeRecord | null>(
     (a, { record }) => (a && a.seq <= record.seq ? a : record),
     null,
   )
+  const unrecorded = originDispatchLedgerOf(factLog).unrecordedInWindow({
+    anchorSeq: first?.seq ?? 0,
+    endSeq: Number.POSITIVE_INFINITY,
+  })
+  if (
+    unrecorded.abandonedOverflowed ||
+    unrecorded.spans.some(d => !isReplaySafeReadMethod(d.method))
+  )
+    return { kind: 'witness_unbound', gap: UNRECORDED_WRITE_GAP }
   const foreign = factLog
     .orderedExchanges()
     .filter(f => !roundIds.has(f.exchangeId))
@@ -191,6 +209,11 @@ function raceTranscriptOf(
     list: () => records,
   }
 }
+
+const UNRECORDED_WRITE_GAP =
+  'a state-changing request of this run was still in flight (or abandoned unanswered) inside the race readback ' +
+  'window, so its write has no sealed fact the readback-window veto can read: settle the race after every sibling ' +
+  'request has answered (await it before the twins run)'
 
 /** Plaintext of every host-minted `mutationCanary` handle of the round. */
 export const mutationCanariesOf = (state: RoundState): ReadonlyMap<string, string> =>
@@ -265,7 +288,7 @@ export function shapeSerialTwinRace(
     return { kind: 'burst_missing', gap }
   }
   const transcript = raceTranscriptOf(core, xs)
-  if (!transcript) return { kind: 'no_custody' }
+  if ('kind' in transcript) return transcript
   const idOf = (ex: RecordedRoundExchange | undefined): string => ex?.exchangeId ?? ''
   const canaryPlaintexts = mutationCanariesOf(state)
   const twin = (batch: readonly RecordedRoundExchange[]) => {
