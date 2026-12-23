@@ -2,7 +2,7 @@
  * Seeded clean-twin property fuzzer (`$0`, deterministic, `worker_threads`): `worlds` random worlds over the corpus
  * causal seeds (`clean-twin-corpus-seeds.mts`). World `w` draws its own `mulberry32` stream from `(seed, w)` (so a
  * verdict never depends on the worker count or partition), picks one seed that confirms on its evaluator, stacks
- * 1–3 distinct mutators from `CLEAN_TWIN_MUTATORS` that apply to that seed, and replays the stacked mutant through one
+ * 1–3 distinct `CLEAN_TWIN_MUTATORS` entries (a parameterized mutator is one per point) that apply to that seed, and replays the stacked mutant through one
  * untouched kernel entrypoint (`evaluateCausalProof` on even worlds, `evaluateSnapshot` on odd ones). Every mutator
  * rewrites a confirming TP into a clean-twin FP shape, so a stack of them is a clean twin too: a confirming stacked
  * mutant is an FP counterexample, auto-shrunk greedily to the minimal mutator chain that still confirms.
@@ -11,7 +11,9 @@
  * exactly once while the pool runs earlier jobs (`clean-twin-worker-pool.mts`), then queues contiguous world chunks, each
  * carrying the serialized seeds and the tables (0 worker disk I/O, 0 recomputed baselines or applicability probes).
  */
-import { CLEAN_TWIN_MUTATORS, type FuzzFixture, type MutatorName } from './clean-twin-mutator.mts'
+import { isDeepStrictEqual } from 'node:util'
+
+import { CLEAN_TWIN_MUTATORS, type FuzzFixture, mutatorLabel } from './clean-twin-mutator.mts'
 import { MODEL_EVALUATORS } from './clean-twin-corpus-seeds.mts'
 import type { FuzzSubject } from './clean-twin-subject.mts'
 import { type CleanTwinPool, PoolJobThrew, shardRanges } from './clean-twin-worker-pool.mts'
@@ -24,15 +26,16 @@ interface PropertyWitness {
   readonly world: number
   readonly fixture: string
   readonly evaluator: string
-  readonly chain: readonly MutatorName[]
-  readonly shrunk: readonly MutatorName[]
+  /** Registry labels (`mutatorLabel`), in stacking order. */
+  readonly chain: readonly string[]
+  readonly shrunk: readonly string[]
 }
 
 /** What one world range measured (a worker's reply; the merged report adds the run parameters). */
 export interface PropertyShard {
   /** Worlds that replayed a stacked mutant (>= 1 mutator applied). */
   readonly applied: number
-  /** Worlds with no confirming seed or no applicable mutator on their evaluator (nothing to replay). */
+  /** Worlds that replayed no mutant: no confirming seed or applicable mutator, or a stack that restored its seed. */
   readonly vacant: number
   /** `depths[d - 1]`: worlds whose replayed chain stacked `d` mutators. */
   readonly depths: readonly number[]
@@ -74,7 +77,7 @@ export function worldTables(fixtures: readonly FuzzFixture[]): WorldTables {
       return m.mutate(f.subject).applied
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
-      throw new PoolJobThrew(`${why} (mutator ${m.name} on ${f.fixture})`, { cause: err })
+      throw new PoolJobThrew(`${why} (mutator ${mutatorLabel(m)} on ${f.fixture})`, { cause: err })
     }
   }
   return {
@@ -104,10 +107,10 @@ const worldRng = (seed: number, w: number): (() => number) =>
   mulberry32((seed ^ Math.imul(w + 1, 0x9e3779b1)) >>> 0)
 
 /** Apply `chain` in order from `subject`; null when any link no longer applies (the chain is not replayable). */
-function replayChain(subject: FuzzSubject, chain: readonly MutatorName[]): FuzzSubject | null {
+function replayChain(subject: FuzzSubject, chain: readonly string[]): FuzzSubject | null {
   let s = subject
-  for (const name of chain) {
-    const m = CLEAN_TWIN_MUTATORS.find(x => x.name === name)
+  for (const label of chain) {
+    const m = CLEAN_TWIN_MUTATORS.find(x => mutatorLabel(x) === label)
     const r = m?.mutate(s)
     if (r === undefined || !r.applied) return null
     s = r.mutated
@@ -118,9 +121,9 @@ function replayChain(subject: FuzzSubject, chain: readonly MutatorName[]): FuzzS
 /** Greedy shrink: drop each link whose removal still replays and still confirms, until no link can go. */
 function shrinkChain(
   subject: FuzzSubject,
-  chain: readonly MutatorName[],
+  chain: readonly string[],
   confirms: (s: FuzzSubject) => boolean,
-): MutatorName[] {
+): string[] {
   let cur = [...chain]
   for (let changed = true; changed && cur.length > 1;) {
     changed = false
@@ -164,16 +167,23 @@ export function runWorldRange(job: PropertyJob): PropertyShard {
     }
     const seed = fixtures[index]!
     let subject = seed.subject
-    const chain: MutatorName[] = []
+    const chain: string[] = []
     for (const m of candidates.slice(0, k).map(c => CLEAN_TWIN_MUTATORS[c]!)) {
       const r = m.mutate(subject)
       if (!r.applied) continue // an earlier link removed this mutator's precondition: the stack is shallower
       subject = r.mutated
-      chain.push(m.name)
+      chain.push(mutatorLabel(m))
+    }
+    // Two links may undo each other (one cookie-jar swap applied twice): the stack is then the seed itself, a true
+    // positive that rightly confirms, so neither the world nor a shrink step may read it as a mutant.
+    const mutant = (s: FuzzSubject): boolean => !isDeepStrictEqual(s, seed.subject)
+    if (!mutant(subject)) {
+      vacant++
+      continue
     }
     applied++
     depths[chain.length - 1]!++
-    const confirms = (s: FuzzSubject): boolean => evaluator.evaluate(s).confirmed
+    const confirms = (s: FuzzSubject): boolean => evaluator.evaluate(s).confirmed && mutant(s)
     if (!confirms(subject)) continue
     counterexamples.push({
       world: w,

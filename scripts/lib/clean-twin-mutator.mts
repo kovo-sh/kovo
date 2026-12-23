@@ -140,10 +140,17 @@ type BaseMutatorName =
   | 'invertCausalHostOrder'
   | 'injectDuplicateJsonKey'
 
+/** One registry entry: a mutator, at one parameter point when it is parameterized. */
 export interface CleanTwinMutator {
   readonly name: MutatorName
+  /** The parameter point (`null`: the mutator takes none). `mutatorLabel` is the entry's unique identity. */
+  readonly variant: string | null
   readonly mutate: (subject: FuzzSubject) => MutationResult
 }
+
+/** `name`, or `name(variant)` at a parameter point: unique across `CLEAN_TWIN_MUTATORS`. */
+export const mutatorLabel = (m: Pick<CleanTwinMutator, 'name' | 'variant'>): string =>
+  m.variant === null ? m.name : `${m.name}(${m.variant})`
 
 export interface FuzzVerdict {
   readonly confirmed: boolean
@@ -158,6 +165,7 @@ export interface FuzzFixture {
 export interface FuzzCounterexample {
   readonly fixture: string
   readonly mutator: MutatorName
+  readonly variant: string | null
   readonly confirmed: true
 }
 export interface FuzzReport {
@@ -171,11 +179,13 @@ export interface FuzzReport {
   readonly applied: readonly {
     readonly fixture: string
     readonly mutator: MutatorName
+    readonly variant: string | null
     readonly rejectedBy: string | null
   }[]
   readonly skipped: readonly {
     readonly fixture: string
     readonly mutator: MutatorName
+    readonly variant: string | null
     readonly reason: string
   }[]
   readonly counterexamples: readonly FuzzCounterexample[]
@@ -389,37 +399,25 @@ export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = [
   ...variantsOf(DBROW_CLEAN_TWIN_MUTATORS.variants, DBROW_CLEAN_TWIN_MUTATORS.factories),
 ]
 
-/** The registry face of a parameterized mutator: its first applicable variant (every skip reason, else). */
-const R305_MUTATORS: readonly CleanTwinMutator[] = [
-  ...new Set(PARAMETERIZED_MUTATOR_VARIANTS.map(v => v.name)),
-].map(name => {
-  const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(v => v.name === name)
-  return {
-    name,
-    mutate: (subject: FuzzSubject): MutationResult => {
-      const reasons: string[] = []
-      for (const p of points) {
-        const r = p.mutate(subject)
-        if (r.applied) return r
-        reasons.push(`${p.variant}: ${r.reason}`)
-      }
-      return skip(reasons.join('; '))
-    },
-  }
-})
-
-export const CLEAN_TWIN_MUTATORS: readonly CleanTwinMutator[] = [
+type Unparameterized = Omit<CleanTwinMutator, 'variant'>
+const BASE_MUTATORS: readonly Unparameterized[] = [
   { name: 'swap403To401', mutate: swap403To401 },
   { name: 'makeAnonControl200', mutate: makeAnonControl200 },
   { name: 'injectMidWindowGrant', mutate: injectMidWindowGrant },
   { name: 'markBodyCut', mutate: markBodyCut },
   { name: 'invertCausalHostOrder', mutate: invertCausalHostOrder },
   { name: 'injectDuplicateJsonKey', mutate: injectDuplicateJsonKey },
-  ...ALGEBRAIC_MUTATORS,
-  ...REDTEAM_MUTATORS,
-  ...R305_MUTATORS,
-  ...EVAL_FRAME_MUTATORS,
-  ...OWNER_SENT_MUTATORS,
+]
+const single = (m: Unparameterized): CleanTwinMutator => ({ ...m, variant: null })
+
+/** Every mutator, a parameterized one once per parameter point: every point runs in every lane. */
+export const CLEAN_TWIN_MUTATORS: readonly CleanTwinMutator[] = [
+  ...BASE_MUTATORS.map(single),
+  ...ALGEBRAIC_MUTATORS.map(single),
+  ...REDTEAM_MUTATORS.map(single),
+  ...PARAMETERIZED_MUTATOR_VARIANTS,
+  ...EVAL_FRAME_MUTATORS.map(single),
+  ...OWNER_SENT_MUTATORS.map(single),
 ]
 
 /** Which library a mutator comes from; an R3-05 mutator names its protocol-algebraic family (A–M). */
@@ -495,7 +493,7 @@ const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   prefixAnonProbeWithIssuedShareToken: 'r305_s_share_prefix_issuance',
   serveOwnRowUnderPeerSlugMailboxSuffix: 'r305_t_mailbox_suffix_tenant',
 }
-const BASE_NAMES: ReadonlySet<string> = new Set(CLEAN_TWIN_MUTATORS.slice(0, 6).map(m => m.name))
+const BASE_NAMES: ReadonlySet<string> = new Set(BASE_MUTATORS.map(m => m.name))
 const ALGEBRAIC_NAMES: ReadonlySet<string> = new Set(ALGEBRAIC_MUTATORS.map(m => m.name))
 const REDTEAM_NAMES: ReadonlySet<string> = new Set(REDTEAM_MUTATORS.map(m => m.name))
 const EVAL_FRAME_NAMES: ReadonlySet<string> = new Set(EVAL_FRAME_MUTATORS.map(m => m.name))
@@ -517,8 +515,8 @@ export function fuzzCleanTwins(
   mutators: readonly CleanTwinMutator[] = CLEAN_TWIN_MUTATORS,
 ): FuzzReport {
   const skippedBaselines: { fixture: string; rejectedBy: string | null }[] = []
-  const applied: { fixture: string; mutator: MutatorName; rejectedBy: string | null }[] = []
-  const skipped: { fixture: string; mutator: MutatorName; reason: string }[] = []
+  const applied: FuzzReport['applied'][number][] = []
+  const skipped: FuzzReport['skipped'][number][] = []
   const counterexamples: FuzzCounterexample[] = []
   for (const f of fixtures) {
     const base = evaluate(f.subject)
@@ -528,14 +526,14 @@ export function fuzzCleanTwins(
     }
     for (const m of mutators) {
       const r = m.mutate(f.subject)
+      const at = { fixture: f.fixture, mutator: m.name, variant: m.variant }
       if (!r.applied) {
-        skipped.push({ fixture: f.fixture, mutator: m.name, reason: r.reason })
+        skipped.push({ ...at, reason: r.reason })
         continue
       }
       const v = evaluate(r.mutated)
-      applied.push({ fixture: f.fixture, mutator: m.name, rejectedBy: v.rejectedBy })
-      if (v.confirmed)
-        counterexamples.push({ fixture: f.fixture, mutator: m.name, confirmed: true })
+      applied.push({ ...at, rejectedBy: v.rejectedBy })
+      if (v.confirmed) counterexamples.push({ ...at, confirmed: true })
     }
   }
   return {

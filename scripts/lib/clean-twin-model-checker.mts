@@ -21,6 +21,7 @@ import {
   type FuzzEvaluator,
   type MutatorName,
 } from './clean-twin-mutator.mts'
+import { mutantCorpusCase } from './clean-twin-bmc-pin.mts'
 import { dropFrontierLinks, setOwnershipDigest } from './clean-twin-mutators-redteam.mts'
 import {
   done,
@@ -429,7 +430,7 @@ function shrinkWitness(
     entitled: entitled(cell),
     ambiguousWire: ambiguousWire(cell),
     refusedProbe: refusedProbe(cell),
-    skeleton: corpusSkeletonOf(
+    skeleton: mutantCorpusCase(
       seed,
       `model-${moved.map(a => `${a}=${cell[a]}`).join('+')}`,
       realized.subject,
@@ -446,41 +447,6 @@ function dedupe(ws: readonly ModelWitness[]): ModelWitness[] {
     seen.add(k)
     return true
   })
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Corpus skeletons: a drop-in `tests/parity/corpus/*.json` rejecting-FP case for one confirming mutant.
-
-/** A drop-in parity-corpus FP case skeleton pinning `subject` (the confirming mutant) as `expected.confirmed: false`. */
-function corpusSkeletonOf(seed: string, label: string, subject: FuzzSubject): Rec {
-  const slug = `clean-twin-${label}`.replaceAll(':', '-').replaceAll('=', '-')
-  const head: Rec = {
-    id: `${slug}-fp`,
-    side: 'fp',
-    archetype: 'clean-twin-model-checker',
-    description: `Clean-twin model checker FP counterexample (${label}) realized on ${seed}; the kernel must reject it.`,
-    expected: { confirmed: false },
-  }
-  const root = subjectRoot(subject)
-  if (isRec(root) && isRec(root.causal))
-    return {
-      ...head,
-      causalSealerPins: [{ id: `${slug}-pin`, side: 'fp', note: label, request: root.causal }],
-    }
-  if (subject.kind === 'oracle_input')
-    return {
-      ...head,
-      c13Pins: [
-        {
-          id: `${slug}-pin`,
-          side: 'fp',
-          oracle: subject.oracle,
-          input: subject.input,
-          expected: { confirmed: false },
-        },
-      ],
-    }
-  return { ...head, kernelInputSnapshot: root }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -688,7 +654,7 @@ export function modelCheckDbFrame(
           moved,
           mutators: minR.mutators,
           knownLive: knownOf(moved, min),
-          skeleton: corpusSkeletonOf(seed, `db-frame-${label}`, minR.subject),
+          skeleton: mutantCorpusCase(seed, `db-frame-${label}`, minR.subject),
           confirmed: true,
         })
       }
@@ -781,7 +747,7 @@ export function checkLifecycleInvariants(seeds: readonly LifecycleSeed[]): Lifec
           seed,
           invariant,
           evaluator: evaluator.name,
-          skeleton: corpusSkeletonOf(seed, `lifecycle-${invariant}`, r.mutated),
+          skeleton: mutantCorpusCase(seed, `lifecycle-${invariant}`, r.mutated),
           confirmed: true,
         })
     }

@@ -35,6 +35,8 @@ import { fileURLToPath } from 'node:url'
 
 import {
   CLEAN_TWIN_MUTATORS,
+  mutatorLabel,
+  PARAMETERIZED_MUTATOR_VARIANTS,
   fuzzCleanTwins,
   type FuzzSubject,
   type FuzzVerdict,
@@ -235,7 +237,12 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
     ['KIS snapshot', KIS_SUBJECT],
   ] as const) {
     test(`${label}: all 16 core mutators apply and a signal-aware kernel rejects every mutant`, () => {
-      assert.equal(CLEAN_TWIN_MUTATORS.length, 16 + 11 + 23 + 12 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1)
+      // Every parameter point is an entry of its own, never folded into its mutator's first applicable one.
+      assert.deepEqual(
+        CLEAN_TWIN_MUTATORS.filter(m => m.variant !== null),
+        PARAMETERIZED_MUTATOR_VARIANTS,
+      )
+      assert.equal(new Set(CLEAN_TWIN_MUTATORS.map(mutatorLabel)).size, CLEAN_TWIN_MUTATORS.length)
       assert.equal(
         new Set(CLEAN_TWIN_MUTATORS.map(m => m.name)).size,
         16 + 11 + 23 + 12 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1,
@@ -260,7 +267,7 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
       for (const m of CORE) {
         const report = fuzzCleanTwins([{ fixture: label, subject }], mockKernel(m.name), CORE)
         assert.deepEqual(report.counterexamples, [
-          { fixture: label, mutator: m.name, confirmed: true },
+          { fixture: label, mutator: m.name, variant: null, confirmed: true },
         ])
       }
       const broken = fuzzCleanTwins(
@@ -719,6 +726,8 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
     writeFileSync(bad, '{"neither":true}')
     assert.equal((await cli('--no-scenarios', '--input', bad)).status, 2)
     assert.equal((await cli('--bogus')).status, 2)
+    // The BMC lane runs with the corpus lanes: `--deep` without them would silently check nothing.
+    assert.equal((await cli('--no-scenarios', '--deep')).status, 2)
   })
 })
 
@@ -843,7 +852,7 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     const pass = lines.find(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_PASS job=fuzz-stream '))
     assert.match(
       pass ?? lines.join('\n'),
-      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ model_unrealized=\d+ tierb_anchors=[1-9]\d* tierb_checked=[1-9]\d* tierb_recall_flips=\d+ db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 .*lifecycle_checked=\d+/,
+      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ model_unrealized=\d+ tierb_anchors=[1-9]\d* tierb_checked=[1-9]\d* tierb_recall_flips=\d+ bmc_families=2 bmc_checked=[1-9]\d* bmc_unrealized=0 bmc_tp=4 bmc_missing_guards=0 db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 .*lifecycle_checked=\d+/,
     )
     assert.match(
       pass ?? '',

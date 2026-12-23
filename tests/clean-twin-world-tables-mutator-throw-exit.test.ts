@@ -23,6 +23,7 @@ test('a mutator throw inside worldTables exits 2 (deterministic harness fault), 
   const registry = CLEAN_TWIN_MUTATORS as CleanTwinMutator[]
   const throwing: CleanTwinMutator = {
     name: 'swap403To401' as MutatorName,
+    variant: null,
     mutate: () => {
       throw new Error('mutator precondition trips on a non-confirming seed shape')
     },

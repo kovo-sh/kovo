@@ -182,7 +182,7 @@ describe('Family M DB-create clean-twin mutators (real kernel)', () => {
     const faces = CLEAN_TWIN_MUTATORS.filter(
       m => mutatorCategoryOf(m.name) === 'r305_m_db_create_binding',
     )
-    assert.equal(faces.length, 12)
+    assert.deepEqual(faces, POINTS)
   })
 
   test('every point applies, keeps its input, re-captures its reads and trips its exact guard', () => {

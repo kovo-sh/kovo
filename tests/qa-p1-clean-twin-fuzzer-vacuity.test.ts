@@ -8,6 +8,9 @@
  * 3. a full run whose twin-cell scenario seeds got 0 applied mutants while corpus seeds alone carried `appliedCount`;
  * 4. the DB-create sub-cube with 0 seeds, 0 realized cells, or a Family M variant point no seed realized alone.
  *
+ * 5. a bounded-model-checker run in which a family checked nothing, left a cell unrealized, lost a paired positive
+ *    witness or a declared reject guard, or was rejected before any guard judged it.
+ *
  * Each case below drives the real exit logic with the minimal report that reproduces the blind spot; the full in-process
  * `main` run in `tests/kernel-clean-twin-fuzzer.test.ts` proves this tree stays OK and non-vacuous on every gated lane.
  * Skipped DB-frame / lifecycle baselines (silently dropped before) are reported.
@@ -16,6 +19,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import { type FuzzerRun, settleFuzzerRun } from '../scripts/kernel-clean-twin-fuzzer.mts'
+import { type BmcFamilyReport, bmcSuiteReportOf } from '../scripts/lib/clean-twin-bmc.mts'
 import type { FuzzReport } from '../scripts/lib/clean-twin-mutator.mts'
 import type {
   DbFrameReport,
@@ -77,13 +81,26 @@ const dbCreate: DbCreateCubeReport = {
   unrealizedPoints: [],
   counterexamples: [],
 }
+const bmcFamily: BmcFamilyReport = {
+  family: 'jwt_auth',
+  checked: 5,
+  positiveCells: 1,
+  unrealizedCells: [],
+  positiveWitnessesExpected: 2,
+  positiveWitnessesConfirmed: 2,
+  coveredRejectGuards: ['alg_none_baseline_unsigned'],
+  missingRejectGuards: [],
+  vacuousRejects: 0,
+  counterexamples: [],
+}
 const clean: FuzzerRun = {
   report: fuzz([
-    { fixture: SCENARIO, mutator: 'swap403To401', rejectedBy: 'x' },
-    { fixture: CORPUS, mutator: 'swap403To401', rejectedBy: 'x' },
+    { fixture: SCENARIO, mutator: 'swap403To401', variant: null, rejectedBy: 'x' },
+    { fixture: CORPUS, mutator: 'swap403To401', variant: null, rejectedBy: 'x' },
   ]),
   model,
   tierB: null,
+  bmc: bmcSuiteReportOf([bmcFamily]),
   dbFrame,
   lifecycle,
   dbCreate,
@@ -171,7 +188,9 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
   })
 
   test('proof 3: corpus seeds never stand in for a twin-cell scenario lane that fuzzed nothing', () => {
-    const corpusOnly = fuzz([{ fixture: CORPUS, mutator: 'swap403To401', rejectedBy: 'x' }])
+    const corpusOnly = fuzz([
+      { fixture: CORPUS, mutator: 'swap403To401', variant: null, rejectedBy: 'x' },
+    ])
     const r = settle({ ...clean, report: corpusOnly })
     assert.equal(r.status, 2, r.stdout)
     assert.match(
@@ -218,6 +237,35 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     })
     assert.equal(skipped.status, 0, skipped.stderr)
     assert.match(skipped.stderr, /db-create seed dbc-seed does not confirm \(r3\)/)
+  })
+
+  test('proof 5: a BMC run with a gap in any family is VACUOUS, not OK', () => {
+    const ok = settle(clean)
+    assert.match(
+      ok.stdout,
+      / bmc_families=1 bmc_checked=5 bmc_unrealized=0 bmc_tp=2 bmc_missing_guards=0 /,
+    )
+    const gaps: readonly (readonly [Partial<BmcFamilyReport>, RegExp])[] = [
+      [{ checked: 0 }, /VACUOUS bmc check: 0 checked clean twins \[jwt_auth\]/],
+      [{ unrealizedCells: ['jwt_auth:{}: x'] }, /VACUOUS bmc check: unrealized cell\(s\)/],
+      [{ positiveWitnessesConfirmed: 0 }, /VACUOUS bmc check: 0 of 2 paired positive witness/],
+      [
+        { missingRejectGuards: ['anon_control_not_auth_denied'] },
+        /uncovered reject guard\(s\) \[jwt_auth:anon_control_not_auth_denied\]/,
+      ],
+      [{ vacuousRejects: 1 }, /1 clean twin\(s\) rejected before any guard judged them/],
+    ]
+    for (const [patch, want] of gaps) {
+      const r = settle({ ...clean, bmc: bmcSuiteReportOf([{ ...bmcFamily, ...patch }]) })
+      assert.equal(r.status, 2, r.stdout)
+      assert.match(r.stderr, want)
+    }
+    // A healthy family never stands in for an idle one, and no family at all is no check.
+    const idle: BmcFamilyReport = { ...bmcFamily, family: 'header_redirect_cors', checked: 0 }
+    const half = settle({ ...clean, bmc: bmcSuiteReportOf([bmcFamily, idle]) })
+    assert.equal(half.status, 2, half.stdout)
+    assert.match(half.stderr, /0 checked clean twins \[header_redirect_cors\]/)
+    assert.equal(settle({ ...clean, bmc: bmcSuiteReportOf([]) }).status, 2)
   })
 
   test('skipped DB-frame and lifecycle baselines are reported, never dropped', () => {
