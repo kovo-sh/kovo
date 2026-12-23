@@ -43,7 +43,8 @@ function podmanAddresses(
   if (!isRecord(interfaces)) return { kind: 'malformed', detail: 'interfaces is not an object' }
   const ips: string[] = []
   for (const [ifName, iface] of Object.entries(interfaces)) {
-    if (!isRecord(iface)) return { kind: 'malformed', detail: `interface ${ifName} is not an object` }
+    if (!isRecord(iface))
+      return { kind: 'malformed', detail: `interface ${ifName} is not an object` }
     const subnets = iface.subnets ?? []
     if (!Array.isArray(subnets))
       return { kind: 'malformed', detail: `interface ${ifName} subnets is not an array` }
@@ -60,9 +61,7 @@ function podmanAddresses(
 function decodeMember(id: string, raw: unknown): MemberDecode {
   // A member the engine lists without any detail is still a member (callers inspect it by id).
   if (!isRecord(raw)) return { kind: 'member', member: { id, name: '', ips: [] } }
-  const names = [raw.Name, raw.name].filter(
-    (n): n is string => typeof n === 'string' && n !== '',
-  )
+  const names = [raw.Name, raw.name].filter((n): n is string => typeof n === 'string' && n !== '')
   if (new Set(names).size > 1)
     return { kind: 'malformed', detail: `member ${id} names both ${JSON.stringify(names)}` }
   const ips: string[] = []

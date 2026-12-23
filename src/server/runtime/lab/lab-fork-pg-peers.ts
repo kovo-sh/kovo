@@ -91,7 +91,9 @@ async function inspectMember(
 function networkEndpoint(
   doc: Record<string, unknown>,
   networkName: string,
-): { readonly kind: 'endpoint'; readonly ep: Record<string, unknown> } | { readonly kind: 'missing' } {
+):
+  | { readonly kind: 'endpoint'; readonly ep: Record<string, unknown> }
+  | { readonly kind: 'missing' } {
   const networks = asRecord(asRecord(doc.NetworkSettings).Networks)
   const byName = networks[networkName]
   if (byName !== null && typeof byName === 'object' && !Array.isArray(byName))
@@ -100,7 +102,9 @@ function networkEndpoint(
     .map(asRecord)
     .filter(ep => asString(ep.NetworkID) === networkName)
   const [only] = byId
-  return byId.length === 1 && only !== undefined ? { kind: 'endpoint', ep: only } : { kind: 'missing' }
+  return byId.length === 1 && only !== undefined
+    ? { kind: 'endpoint', ep: only }
+    : { kind: 'missing' }
 }
 
 /** The engine's own container name (Docker answers `/name`, Podman `name`). */

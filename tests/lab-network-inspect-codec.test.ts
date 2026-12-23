@@ -73,7 +73,11 @@ function inspectDoc(engine: Engine, h: Host): Record<string, unknown> {
     Config: { Labels: h.labels },
     NetworkSettings: {
       Networks: {
-        [NETWORK]: { NetworkID: NETWORK_ID, Aliases: [...h.aliases], DNSNames: [h.name, ...h.aliases] },
+        [NETWORK]: {
+          NetworkID: NETWORK_ID,
+          Aliases: [...h.aliases],
+          DNSNames: [h.name, ...h.aliases],
+        },
       },
     },
   }
