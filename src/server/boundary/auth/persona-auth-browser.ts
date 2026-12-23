@@ -33,6 +33,7 @@ import {
 import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
 import { answerLabVendorHop, matchLabVendorHost } from '../egress/lab-vendor-route.ts'
+import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import type { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
@@ -189,7 +190,7 @@ export async function installFormLoginRouteGuard(
         {
           method: (request.method?.() ?? 'GET').toUpperCase(),
           url: parsed,
-          headers: request.headers?.() ?? {},
+          headers: asRawCallerHeaders(request.headers?.() ?? {}),
           body: request.postDataBuffer?.() ?? null,
         },
         guard.vendor.secrets,

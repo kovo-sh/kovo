@@ -26,6 +26,8 @@ import type { LabVendorRoutes } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { CREDENTIAL_HEADERS, RFC_CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { CONNECTION_SPECIFIC, HOP_BY_HOP_HEADERS } from '../../core/http/hop-by-hop.ts'
+import { toLosslessHeaderList } from '../../core/http/header-planes.ts'
+import type { LosslessHeaderList, RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
 
 /** The registered routes of a project's lab (the `gate` variant). */
@@ -71,15 +73,15 @@ export function matchLabVendorHost(routes: LabVendorRoutes, url: URL): LabVendor
 export interface LabVendorRequest {
   readonly method: string
   readonly url: URL
-  /** The browser's request headers (lowercase or not); credential and hop-by-hop headers are dropped here. */
-  readonly headers: Readonly<Record<string, string>>
+  /** The browser's request headers (any case); credential and transport-managed headers are dropped here. */
+  readonly headers: RawCallerHeaders
   readonly body: Buffer | null
 }
 
 export interface LabVendorResponse {
   readonly status: number
-  /** Response headers for the page, without transport-managed headers or `Set-Cookie` (kept host-side). */
-  readonly headers: Readonly<Record<string, string>>
+  /** Response header lines as sent, without transport-managed headers or `Set-Cookie` (kept host-side). */
+  readonly headers: LosslessHeaderList
   readonly body: Buffer
 }
 
@@ -156,8 +158,7 @@ export class LabVendorSession {
       forwarded.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '))
     if (req.body !== null) forwarded.set('content-length', String(req.body.length))
     forwarded.set('host', match.host)
-    const headers = Object.fromEntries(forwarded)
-    const outcome = await exchangeThroughGate(match, req, headers, signal)
+    const outcome = await exchangeThroughGate(match, req, forwarded, signal)
     if (outcome.kind === 'answered') this.#remember(match.host, outcome.setCookies)
     return outcome.kind === 'answered' ? { kind: 'answered', response: outcome.response } : outcome
   }
@@ -278,7 +279,7 @@ function errorCode(error: unknown): string {
 async function exchangeThroughGate(
   match: Extract<LabVendorMatch, { kind: 'vendor' }>,
   req: LabVendorRequest,
-  headers: Record<string, string>,
+  headers: ReadonlyMap<string, string>,
   signal: AbortSignal,
 ): Promise<GateExchange> {
   const tunnel = await connectThroughGate(match.routes, match.host, signal)
@@ -323,7 +324,7 @@ async function exchangeThroughGate(
         createConnection: () => secure,
         method: req.method,
         path: req.url.pathname + req.url.search,
-        headers,
+        headers: Object.fromEntries(headers),
       })
       request.once('error', error =>
         finish(
@@ -359,17 +360,18 @@ async function exchangeThroughGate(
           ),
         )
         res.once('end', () => {
-          const out = new Map<string, string>()
-          for (const [name, value] of Object.entries(res.headers)) {
-            if (value === undefined || droppedResponseHeader(name)) continue
-            out.set(name, Array.isArray(value) ? value.join(', ') : value)
+          const lines: Array<readonly [string, string]> = []
+          for (let i = 0; i + 1 < res.rawHeaders.length; i += 2) {
+            const name = res.rawHeaders[i]!
+            if (!droppedResponseHeader(name.toLowerCase()))
+              lines.push([name, res.rawHeaders[i + 1]!])
           }
           const raw = res.headers['set-cookie']
           finish({
             kind: 'answered',
             response: {
               status: res.statusCode ?? 502,
-              headers: Object.fromEntries(out),
+              headers: toLosslessHeaderList(lines),
               body: Buffer.concat(chunks),
             },
             setCookies: raw === undefined ? [] : raw,
@@ -404,9 +406,23 @@ export async function answerLabVendorHop(
   const outcome = await session.exchange(match, req, secrets, signal)
   if (outcome.kind === 'answered') {
     const { status, headers, body } = outcome.response
-    await route.fulfill({ status, headers, body }).catch(() => undefined)
+    await route.fulfill({ status, headers: fulfillHeaders(headers), body }).catch(() => undefined)
   } else {
     await route.abort('blockedbyclient').catch(() => undefined)
   }
   return outcome
+}
+
+/**
+ * The Playwright `fulfill` edge takes one value per header name: repeated lines of a name are joined with `, ` (RFC
+ * 9110 §5.3 list syntax; `Set-Cookie`, the one header that cannot be joined, never reaches the page).
+ */
+function fulfillHeaders(lines: LosslessHeaderList): Record<string, string> {
+  const folded = new Map<string, string>()
+  for (const [name, value] of lines) {
+    const lower = name.toLowerCase()
+    const seen = folded.get(lower)
+    folded.set(lower, seen === undefined ? value : `${seen}, ${value}`)
+  }
+  return Object.fromEntries(folded)
 }

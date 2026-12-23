@@ -44,6 +44,7 @@ const { resolveAuthOriginPolicy } =
   await import('../src/server/boundary/auth/auth-origin-policy.ts')
 const { createAuthWireObserver } = await import('../src/server/boundary/auth/auth-wire-observer.ts')
 const { RequestBroker } = await import('../src/server/boundary/transport/broker.ts')
+const { asRawCallerHeaders } = await import('../src/server/core/http/header-planes.ts')
 type PlaywrightFormContext =
   import('../src/server/boundary/auth/persona-auth-types.ts').PlaywrightFormContext
 const { installFormLoginRouteGuard } =
@@ -163,7 +164,7 @@ test('a lab context reaches a faked vendor host through the lab gate and accepts
     {
       method: 'GET',
       url: new URL(`https://${CHECKOUT}/c/pay/cs_test_1?x=1`),
-      headers: { accept: 'text/html' },
+      headers: asRawCallerHeaders({ accept: 'text/html' }),
       body: null,
     },
     [],
@@ -214,7 +215,12 @@ test('the same faked host outside the lab is refused: no route for a non-lab tar
   const other = { ...lab.routes, caPem: labCa.createLabCa('app-b', NOW).cert } as LabVendorRoutes
   const refused = await new LabVendorSession().exchange(
     vendorOf(other, `https://${CHECKOUT}/`),
-    { method: 'GET', url: new URL(`https://${CHECKOUT}/`), headers: {}, body: null },
+    {
+      method: 'GET',
+      url: new URL(`https://${CHECKOUT}/`),
+      headers: asRawCallerHeaders({}),
+      body: null,
+    },
     [],
     signal(),
   )
@@ -243,7 +249,12 @@ test('a non-declared host is never a vendor hop, and the gate refuses a CONNECT 
   } as LabVendorRoutes
   const outcome = await new LabVendorSession().exchange(
     vendorOf(stale, 'https://api.example.test/'),
-    { method: 'GET', url: new URL('https://api.example.test/'), headers: {}, body: null },
+    {
+      method: 'GET',
+      url: new URL('https://api.example.test/'),
+      headers: asRawCallerHeaders({}),
+      body: null,
+    },
     [],
     signal(),
   )
@@ -261,7 +272,12 @@ test('no persona credential or cookie reaches the vendor host; only the cookies 
   ) =>
     session.exchange(
       vendorOf(lab.routes, `https://${CHECKOUT}${path}`),
-      { method, url: new URL(`https://${CHECKOUT}${path}`), headers, body },
+      {
+        method,
+        url: new URL(`https://${CHECKOUT}${path}`),
+        headers: asRawCallerHeaders(headers),
+        body,
+      },
       [PERSONA_PASSWORD, PERSONA_SESSION],
       signal(),
     )
@@ -273,9 +289,8 @@ test('no persona credential or cookie reaches the vendor host; only the cookies 
   })
   assert.equal(first.kind, 'answered')
   if (first.kind === 'answered')
-    assert.equal(
-      first.response.headers['set-cookie'],
-      undefined,
+    assert.ok(
+      !first.response.headers.some(([name]) => name.toLowerCase() === 'set-cookie'),
       'the vendor cookie stays host-side',
     )
   const sent = lab.seen[0]!.headers
@@ -305,7 +320,12 @@ test('no persona credential or cookie reaches the vendor host; only the cookies 
   // Another host never gets this host's cookie.
   await session.exchange(
     vendorOf(lab.routes, `https://${PORTAL}/p/session`),
-    { method: 'GET', url: new URL(`https://${PORTAL}/p/session`), headers: {}, body: null },
+    {
+      method: 'GET',
+      url: new URL(`https://${PORTAL}/p/session`),
+      headers: asRawCallerHeaders({}),
+      body: null,
+    },
     [],
     signal(),
   )
@@ -603,7 +623,12 @@ test('answerLabVendorHop aborts (never continues) a refused hop', async () => {
     },
     new LabVendorSession(),
     vendorOf(routes, `https://${CHECKOUT}/`),
-    { method: 'GET', url: new URL(`https://${CHECKOUT}/`), headers: {}, body: null },
+    {
+      method: 'GET',
+      url: new URL(`https://${CHECKOUT}/`),
+      headers: asRawCallerHeaders({}),
+      body: null,
+    },
     [],
     signal(),
   )

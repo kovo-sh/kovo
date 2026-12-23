@@ -18,13 +18,13 @@ import { deniedRequestOf } from './wire-tap-nav-ledger.ts'
 import { wireGuardRefuses } from './wire-tap-request-guard.ts'
 import type { TappedBody } from './wire-tap-resource-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import type { WireTapContext, WireTapRoute, WireTapSite } from './wire-tap.ts'
 
 /** The request facts a vendor hop reads (structurally the WireTap's own tapped request). */
 export interface LabVendorTappedRequest {
   readonly url: URL
   readonly method: string
-  readonly headers: Record<string, string>
   readonly wireBody: TappedBody
   readonly navigation: TappedNavigation
 }
@@ -81,7 +81,12 @@ export async function answerLabVendorRequest(
     route,
     sessionOf(context),
     match,
-    { method: req.method, url: req.url, headers: req.headers, body: bodyOf(req.wireBody) },
+    {
+      method: req.method,
+      url: req.url,
+      headers: asRawCallerHeaders(route.request().headers()),
+      body: bodyOf(req.wireBody),
+    },
     site.secrets.map(s => s.value),
     AbortSignal.any([site.signal, AbortSignal.timeout(site.timeoutMs)]),
   )
