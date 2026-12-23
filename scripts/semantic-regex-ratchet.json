@@ -501,6 +501,42 @@
     {
       "identifier": "REDIRECT_PAYLOAD_KEYS",
       "reason": "redirect payload-key vocabulary retired (DJ-ZSW Wave 1): redirect sinks are read from the wire codec's structural slots, never a key-name list; do not resurrect"
+    },
+    {
+      "identifier": "NON_RESOURCE_ID_KEY_RE",
+      "reason": "dead resource-id key-name veto retired (DJ-ZSW Wave 2A W2A-1): resource ids bind from host-attested wire values, never a key-name regex; do not resurrect"
+    },
+    {
+      "identifier": "isScopeQueryKey",
+      "reason": "scope query-key name matcher retired (DJ-ZSW Wave 2A): dead receipt guard deleted; scope binds from sealed wire planes, never key names; do not resurrect"
+    },
+    {
+      "identifier": "SCOPE_KEY_B_RE",
+      "reason": "scope key-name regex retired (DJ-ZSW Wave 2A): dead receipt guard deleted; scope binds from sealed wire planes, never key names; do not resurrect"
+    },
+    {
+      "identifier": "SCOPE_KEY_C_RE",
+      "reason": "scope key-name regex retired (DJ-ZSW Wave 2A): dead receipt guard deleted; scope binds from sealed wire planes, never key names; do not resurrect"
+    },
+    {
+      "identifier": "CONSUMED_STATE_RES",
+      "reason": "consumed-state body-prose regexes retired (DJ-ZSW Wave 2A): Mode B binds RFC 9110 409/410 status only, never response prose; do not resurrect"
+    },
+    {
+      "identifier": "AUTH_LOGIC_CLS_RES",
+      "reason": "auth-logic class-name regexes retired (DJ-ZSW Wave 2A): the typed auth-boundary predicate classifies, never a class-name wordlist; do not resurrect"
+    },
+    {
+      "identifier": "SIMPLE_CSRF_CONTENT_TYPES",
+      "reason": "private CSRF simple content-type list retired (DJ-ZSW Wave 2A): CSRF sendability delegates to the one Fetch CORS safelist (SIMPLE_MEDIA / corsUnsafeHeaderNames); do not resurrect"
+    },
+    {
+      "identifier": "ALLOWED_SIMPLE_CSRF_HEADERS",
+      "reason": "private CSRF simple-header allowlist retired (DJ-ZSW Wave 2A): CSRF sendability delegates to the one Fetch CORS safelist (corsUnsafeHeaderNames); do not resurrect"
+    },
+    {
+      "identifier": "GQL_AUTHZ_CODES",
+      "reason": "private GraphQL authz code list retired (DJ-ZSW Wave 2A): typed denial codes are single-sourced in core/http/auth-denial-codes.ts AUTH_DENIAL_CODE_KINDS; do not resurrect"
     }
   ],
   "files": {

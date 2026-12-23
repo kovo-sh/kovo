@@ -460,6 +460,36 @@ describe('classifyCapabilityOutcome: GraphQL 2xx typed denial rests on the canon
     )
   })
 
+  it('denial-code parity: the shared table is the 0c57d03557 builder list plus exactly INVALID_SESSION', () => {
+    // Verbatim `TYPED_DENIAL_CODES` from `git show 0c57d03557:src/server/kernel/fact-graph/builder.ts`.
+    const preDedup = [
+      ...['UNAUTHENTICATED', 'UNAUTHORIZED', 'UNAUTHORISED', 'FORBIDDEN', 'ACCESS_DENIED'],
+      ...['PERMISSION_DENIED', 'NOT_AUTHORIZED', 'NOT_AUTHENTICATED', 'AUTH_REQUIRED'],
+      ...['AUTHENTICATION_REQUIRED', 'LOGIN_REQUIRED', 'INSUFFICIENT_PERMISSIONS', 'SESSION_EXPIRED'],
+    ]
+    const widenedBy = ['INVALID_SESSION']
+    assert.deepEqual(
+      Object.keys(AUTH_DENIAL_CODE_KINDS).sort(),
+      [...preDedup, ...widenedBy].sort(),
+    )
+    for (const code of preDedup) assert.ok(Object.hasOwn(AUTH_DENIAL_CODE_KINDS, code), code)
+    assert.equal(AUTH_DENIAL_CODE_KINDS.INVALID_SESSION, 'unauthenticated')
+  })
+
+  it('clean twin: the widened INVALID_SESSION code never reads `denied` beside surviving data or a non-denial', () => {
+    const invalid = err({ code: 'INVALID_SESSION' })
+    assert.notEqual(
+      outcome({ data: { orgSettings: { id: 'o1', plan: 'gold' } }, errors: [invalid] }),
+      'denied',
+    )
+    assert.equal(outcome({ data: null, errors: [invalid, { message: 'not allowed' }] }), 'neutral')
+    assert.equal(outcome({ data: null, errors: [invalid, err({ code: 'NOT_FOUND' })] }), 'neutral')
+    assert.equal(
+      errorObjMatchesTypedCode({ extensions: { code: 'INVALID_SESSION' } }, 'not_found'),
+      false,
+    )
+  })
+
   it('FP: a prose-only or non-denial error beside a typed denial never reads `denied`', () => {
     const forbidden = err({ code: 'FORBIDDEN' })
     assert.equal(
