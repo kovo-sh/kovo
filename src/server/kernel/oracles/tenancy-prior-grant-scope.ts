@@ -386,24 +386,35 @@ function proberIssued(ex: OracleExchangeLike, probe: OracleExchangeLike): boolea
     (fp !== null && ex.credentialFingerprint === fp)
   )
 }
+/** BH95 outcome of an outside grant: no veto, a veto, or a third-tenant veto naming its `thirdPartyReachOf` conjunct. */
+type OutsideGrant =
+  | { readonly kind: 'clear' }
+  | { readonly kind: 'vetoes' }
+  | { readonly kind: 'third_party'; readonly via: TPR.ThirdPartyReachVia }
 /**
  * BH95: the one classifier for an effective grant recorded outside the proof window (pre-anchor pool or run-wide). An
  * owner-tenant non-prober grant vetoes only on the proof object (`sameObject`) or when `grantReachesProof`; a prober /
  * anonymous / third-tenant grant vetoes unless `inertOutsideHop` (UNBLOCK-BIG-4 A) / `thirdPartyReachOf`. */
-function outsideGrantVetoes(
+function outsideGrantOf(
   ex: OracleExchangeLike,
   f: FactExchange,
   owner: string | null,
   probe: OracleExchangeLike,
   sameObject: boolean,
   ctx: () => ScopeCtx,
-): boolean {
-  if (!TV.isEffectiveGrant(f, ex.isShareOrGrantMutation)) return false
-  if (sameObject || proberIssued(ex, probe)) return true
-  if (inertOutsideHop(ex, f, ctx())) return false
-  if (normStr(ex.actorTenant) !== normStr(owner))
-    return TPR.thirdPartyReachOf(ex, f, ctx()).kind === 'reaches'
-  return grantReachesProof(ex, f, ctx())
+): OutsideGrant {
+  if (!TV.isEffectiveGrant(f, ex.isShareOrGrantMutation)) return { kind: 'clear' }
+  if (sameObject || proberIssued(ex, probe)) return { kind: 'vetoes' }
+  if (inertOutsideHop(ex, f, ctx())) return { kind: 'clear' }
+  if (normStr(ex.actorTenant) !== normStr(owner)) {
+    const reach = TPR.thirdPartyReachOf(ex, f, ctx())
+    return reach.kind === 'reaches' ? { kind: 'third_party', via: reach.via } : { kind: 'clear' }
+  }
+  return { kind: grantReachesProof(ex, f, ctx()) ? 'vetoes' : 'clear' }
+}
+/** `outsideGrantOf` vetoes (any arm). */
+function outsideGrantVetoes(...a: Parameters<typeof outsideGrantOf>): boolean {
+  return outsideGrantOf(...a).kind !== 'clear'
 }
 
 /**
@@ -584,15 +595,23 @@ export function priorRunGrantVeto<
     ids = new Set(pool.map(k)),
     cv = sealScope([...pool, ...run])
   const ctx = scopeCtx(cv, pool, run, owner, i.probeExchange)
-  const hit = run.find(
-    ex =>
-      !ids.has(k(ex)) &&
-      !TPR.sentAfterProofWindow(cv, pool, ex) &&
-      (scopeBareGet(i, ex, cv.fact(ex), owner, sealScope) ||
-        (outsideGrantVetoes(ex, cv.fact(ex), owner, i.probeExchange, false, () => ctx) &&
-          !scopeGrantAblated(i, cv, [...pool, ...run], TV.isEffectiveGrant, ex) &&
-          !isPriorRoundSetupGrant(i, ex, cv, ctx, owner, TV.isShareOrGrantFact))),
-  )
+  // P35: the run-wide hit, plus the `thirdPartyReachOf` conjunct when that arm vetoed (persisted in `evidence`).
+  let hit: OracleExchangeLike | undefined,
+    via: TPR.ThirdPartyReachVia | null = null
+  for (const ex of run) {
+    if (ids.has(k(ex)) || TPR.sentAfterProofWindow(cv, pool, ex)) continue
+    if (scopeBareGet(i, ex, cv.fact(ex), owner, sealScope)) {
+      hit = ex
+      break
+    }
+    const o = outsideGrantOf(ex, cv.fact(ex), owner, i.probeExchange, false, () => ctx)
+    if (o.kind === 'clear' || scopeGrantAblated(i, cv, [...pool, ...run], TV.isEffectiveGrant, ex))
+      continue
+    if (isPriorRoundSetupGrant(i, ex, cv, ctx, owner, TV.isShareOrGrantFact)) continue
+    hit = ex
+    via = o.kind === 'third_party' ? o.via : null
+    break
+  }
   // C69 M5: tenancy-canary reads only (a squatted handle IS a prober-issued value the principal_b anchor names).
   const causal =
     hit || !ctx.proberForeign || v.oracleId !== 'tenancy_canary'
@@ -606,7 +625,8 @@ export function priorRunGrantVeto<
         ...v,
         confirmed: false,
         rejectedBy: 'intervening_share_or_grant',
-        evidence: { ...v.evidence, ...ev },
+        // P35: the exact `thirdPartyReachOf` conjunct that kept a third-tenant run-wide grant's veto.
+        evidence: { ...v.evidence, ...ev, ...(via === null ? {} : { thirdPartyReachVia: via }) },
         reason: `intervening_share_or_grant: ${hit ? `run-wide grant ${hit.exchangeId}` : causal!.text}`,
         ...(citations ? { citations } : {}),
       }
