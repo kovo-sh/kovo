@@ -6,6 +6,7 @@
  * (released at round end), an explore barrier holds its own exclusive lease, released in `finally` even when an arm
  * fails.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -68,7 +69,7 @@ interface SendSeen {
 
 async function harness(t: TestContext) {
   const origin = await startServer(t)
-  const barrier = new OriginQuiesceBarrierRegistry().forRun(`burst-${randomUUID()}`)
+  const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun(`burst-${randomUUID()}`)
   const inner = barrierQuiescePort(barrier, 'burst-worker')
   assert.equal(inner.kind, 'bound')
   const held = new Set<string>()

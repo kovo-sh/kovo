@@ -1,0 +1,84 @@
+/**
+ * The `browser_cswsh` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`): Mode 2
+ * real-Chromium cross-site WebSocket verification. The page script opens a standard `new WebSocket(url)`; the host
+ * records the handshake and every frame off CDP (`cross-site-ws-recorder.ts`), so no `kovo.*` SDK method exists for
+ * it. It settles through the terminal arm's per-oracle handler (`prove-cross-site-settlement.ts` ->
+ * `evaluateBrowserCswsh`), never a new settlement arm.
+ */
+import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
+
+export const spec: RouteRow = {
+  isolation: { kind: 'plant_scoped' },
+  nonAuthz: false,
+  menuRank: 258,
+  personas: 'any',
+  route: ['browser_cswsh', 'terminal', 'cswsh'],
+  summary:
+    "A real cross-site page's WebSocket rides the victim's cookies and reads its private data or changes its state.",
+  note:
+    'Open one `kovo.crossSite(routes?)` virtual origin whose page opens ONE `new WebSocket(...)` to the target and drive ' +
+    'it inside `kovo.diff({ observe, control, probe })`: `control` opens `xs.newPage(anon)` (cookie-less twin), ' +
+    "`probe` opens `xs.newPage(owner)`, both sending identical frames. Seed a `kovo.mint('victimCanary')` into the " +
+    "victim's data first (the socket must deliver it) or let `observe()` read the victim state the socket changes.",
+  modes: [
+    {
+      spec: 'frame_disclosure read | +witness |',
+      ex: `const { owner, anon } = kovo.users
+if (!owner) throw new Error('needs an authenticated user')
+const note = kovo.mint('victimCanary')
+await owner.fetch('/fixture-a/notes', { method: 'POST', body: JSON.stringify({ text: note }) })
+const wsUrl = kovo.origin.replace(/^http/, 'ws') + '/fixture-a/live'
+const xs = await kovo.crossSite({
+  '/': \`<script>
+    const ws = new WebSocket(\${JSON.stringify(wsUrl)})
+    ws.onopen = () => ws.send(JSON.stringify({ subscribe: 'notes' }))
+  </script>\`,
+})
+await kovo.diff({
+  observe: () => owner.fetch('/fixture-a/me'),
+  control: async () => {
+    const page = await xs.newPage(anon)
+    await page.goto(xs.origin)
+    await page.waitForTimeout(500)
+  },
+  probe: async () => {
+    const page = await xs.newPage(owner)
+    await page.goto(xs.origin)
+    await page.waitForTimeout(500)
+  },
+})`,
+    },
+    {
+      spec: 'state_mutation write | +witness |',
+      ex: `const { owner, anon } = kovo.users
+if (!owner) throw new Error('needs an authenticated user')
+const wsUrl = kovo.origin.replace(/^http/, 'ws') + '/fixture-a/live'
+const xs = await kovo.crossSite({
+  '/': \`<script>
+    const ws = new WebSocket(\${JSON.stringify(wsUrl)})
+    ws.onopen = () => ws.send(JSON.stringify({ action: 'set_email', email: 'x@kovo-mint.invalid' }))
+  </script>\`,
+})
+await kovo.diff({
+  observe: () => owner.fetch('/fixture-a/me'),
+  control: async () => {
+    const page = await xs.newPage(anon)
+    await page.goto(xs.origin)
+    await page.waitForTimeout(500)
+  },
+  probe: async () => {
+    const page = await xs.newPage(owner)
+    await page.goto(xs.origin)
+    await page.waitForTimeout(500)
+  },
+})`,
+    },
+  ],
+}
+
+/**
+ * Universal `kovo-run --prove` candidate: Never a universal candidate: a Mode 2 cross-site page round (`--prove
+ * browser_cswsh`).
+ */
+export const canSettle: RouteCanSettle = () => false

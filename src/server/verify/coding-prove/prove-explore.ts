@@ -93,6 +93,7 @@ import {
   type OwnedPersonaCanary,
 } from './prove-explore-foreign-canary.ts'
 import { NO_AUTO_SETTLE } from '../../core/ports/explore-auto-settle.ts'
+import { refusedExploreOutcome } from './prove-explore-refused.ts'
 import { exploreLogScratchOf, type ProveLogsPort, type ProveLogScratch } from './prove-logs.ts'
 
 /** Wrapper lines that precede the script's first line (`(async () => {` / `(async () => (`). */
@@ -465,6 +466,8 @@ export interface OpenedExploreRound {
 
 export interface ExploreRoundDeps {
   readonly timeoutMs: number
+  /** Upstream cancellation ending the script phase (`null`: only the round timeout bounds it). */
+  readonly cancel: AbortSignal | null
   readonly onCounter: ((name: string, delta?: number) => void) | undefined
   /** Structured reason of a typed host error (`undefined` for plain script errors). */
   readonly reasonCodeOf: (err: unknown) => string | undefined
@@ -509,20 +512,11 @@ export const PROOF_ROUND_IO: ExploreRoundIo = Object.freeze({
   onTargetLogs: () => undefined,
 })
 
-const INVALID_EXPLORE_SCRIPT: ProveExploreOutcome = Object.freeze<ProveExploreOutcome>({
-  ok: false,
-  exitCode: 1,
-  consoleLines: [],
-  notes: [],
-  exchanges: [],
-  browserExchanges: 0,
-  autoSettle: NO_AUTO_SETTLE,
-  error: {
-    name: 'TypeError',
-    message: 'script must be a non-empty string of JS (or a 1-line expression) using kovo.*',
-    errorClass: 'script_error',
-    reasonCode: 'invalid_args',
-  },
+const INVALID_EXPLORE_SCRIPT = refusedExploreOutcome({
+  name: 'TypeError',
+  message: 'script must be a non-empty string of JS (or a 1-line expression) using kovo.*',
+  errorClass: 'script_error',
+  reasonCode: 'invalid_args',
 })
 
 /**
@@ -603,7 +597,7 @@ export async function runExploreRound(
       scope: round.scope,
       abort: round.roundAbort,
       driven: { realm: round.vmContext, clock: round.clock },
-      cancel: null,
+      cancel: deps.cancel,
       onCounter,
     })
     const floating = round.scope.unhandled()

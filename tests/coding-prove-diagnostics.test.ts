@@ -9,6 +9,7 @@
  *   4. protocol-faithful `ensureAnonControl`: the automatic anonymous control keeps Server Action framing headers and
  *      the body envelope (minted secrets blanked, credentials dropped) -> public-action clean twin stays unconfirmed.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { after, describe, it } from 'node:test'
@@ -176,7 +177,7 @@ describe('per-hop origin quiesce admission', () => {
     const proveHeld = new Promise<void>(resolve => {
       releaseProve = resolve
     })
-    const barrier = new OriginQuiesceBarrierRegistry().forRun('c40-yield')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('c40-yield')
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'c40-yield',

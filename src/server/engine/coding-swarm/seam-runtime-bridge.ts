@@ -546,11 +546,12 @@ export function buildCodingSwarmRuntimeFromSeam(
       try {
         await transcript.close()
       } finally {
-        await surface.drainCodeGraph() // teardown join: no code-graph build writes into a plane being cleaned
+        // Durable run facts before any teardown join: a slow join (or a SIGTERM during it) never costs them.
+        mirrorSeamCoverage(st, coverage)
+        flushLlmTelemetry(st)
+        await surface.drainCodeGraph() // aborts, then joins: no code-graph build writes into a plane being cleaned
         await disposeSeamWorkspace(workspace)
       }
-      mirrorSeamCoverage(st, coverage)
-      flushLlmTelemetry(st)
       const final = snapshot()
       coverage.dispose()
       duplicates.dispose()

@@ -5,6 +5,7 @@
  * dropped as `host_receipt_target_unrecorded`; an unrecorded exchange id, an executing page whose navigation the
  * confirming round never recorded, and an empty-citation receipt on any other target / route still fail closed.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
@@ -48,7 +49,7 @@ function newState(round: 1 | 2): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: `r${round}:1`,

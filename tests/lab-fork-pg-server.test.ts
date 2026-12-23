@@ -880,6 +880,9 @@ async function admit(
   const admission = await admitIsolatedFork(h.io, {
     ...input,
     servers,
+    otherNetworks: [],
+    replacedMounts: [],
+    env: {},
     externalBridgePeerIds: new Set<string>(),
     signal: signal(),
   })

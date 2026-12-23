@@ -20,6 +20,7 @@ import {
 } from '../../core/dedup/finding-codec.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../../redact.ts'
 import type { BlobRef, RunId } from '../../../shared/brands.ts'
+import { POST_RUN_SEALED_EVENT } from '../../core/ports/post-worker-adjudicator.ts'
 import { mintScopedArtifactPath } from '../../core/fs/scoped-path.ts'
 import { parseBlobRef, parseRunId } from '../../core/ids/custody-ids.ts'
 import * as tables from '../schema.ts'
@@ -581,6 +582,7 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
     this.assertTenantRun(runId)
     this.session.flushNow()
     const x = tables.brokerExchanges
+    const postRun = this.postRunExchangeIds(runId)
     return this.session.db
       .select({
         id: x.id,
@@ -599,6 +601,21 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
       .from(x)
       .where(eq(x.runId, runId))
       .all()
+      .filter(row => !postRun.has(row.id))
+  }
+
+  /** The exchanges the Tier 2 attorney sent after a scan of this run ended (`POST_RUN_SEALED_EVENT`). */
+  private postRunExchangeIds(runId: string): ReadonlySet<unknown> {
+    const sealed = this.session.db
+      .select({ detail: tables.events.detail })
+      .from(tables.events)
+      .where(and(eq(tables.events.runId, runId), eq(tables.events.kind, POST_RUN_SEALED_EVENT)))
+      .all()
+    return new Set(
+      sealed.flatMap(({ detail }) =>
+        Array.isArray(detail.exchangeIds) ? (detail.exchangeIds as unknown[]) : [],
+      ),
+    )
   }
 
   listCoverageEntries(runId: string, goalRevision?: number): CoverageEntry[] {

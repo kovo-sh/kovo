@@ -6,11 +6,14 @@
  *   paths confirms `out_of_root_write` end to end, and the nonce file is removed at round end.
  * - `c49_fp_shared_lab_sentinel_race`: two concurrent `out_of_root_write` rounds on ONE shared mount serialize on the
  *   mount's write lock (no hop interleaving, even with no origin quiesce lease) and never share a nonce.
+ * - Inside `kovo.fork` (`prove-fork-sentinel.ts`): the fork container binds a PRIVATE host dir at the mount's write path.
+ *   The sentinel minted before the fork is mirrored there, the variant's write lands there, and the host lists THAT
+ *   drop dir, so the round confirms; the shared dir stays empty, and a listing after the fork is gone refuses.
  * - `unavailable`: the mint fails closed (`fs_sentinel_unavailable`) before any hop, and a script that swallows the
  *   refusal still settles `fs_sentinel_unavailable` (never `missing_fs_sentinel` / a refutation).
  */
 import assert from 'node:assert/strict'
-import { readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -40,21 +43,33 @@ function labMount(): LabFsSentinelMount {
   return mount
 }
 
-/** The host file a containerized target writes when it resolves `containerPath` (only the mounted write dir maps). */
-function containerToHost(mount: LabFsSentinelMount, containerPath: string): string | null {
+/**
+ * The host file a containerized target writes when it resolves `containerPath` (only the mounted write dir maps, to
+ * `hostWrite`: the shared write dir, or a fork's private one).
+ */
+function containerToHost(
+  mount: LabFsSentinelMount,
+  containerPath: string,
+  hostWrite = join(mount.hostDir, 'write'),
+): string | null {
   const rel = posix.relative(mount.writeDir, posix.normalize(containerPath))
   if (rel.startsWith('..') || posix.isAbsolute(rel)) return null
-  return join(mount.hostDir, 'write', ...rel.split('/'))
+  return join(hostWrite, ...rel.split('/'))
 }
 
 /** A lab "container": `/vuln/upload` writes `content` to `dest` (in-root names stay in the container's own FS). */
-function containerWrite(mount: LabFsSentinelMount, path: string, body: string): number {
+function containerWrite(
+  mount: LabFsSentinelMount,
+  path: string,
+  body: string,
+  hostWrite?: string,
+): number {
   const { dest = '', content = '' } = JSON.parse(body || '{}') as {
     dest?: string
     content?: string
   }
   if (!path.startsWith('/vuln/') && !posix.normalize(dest).startsWith(`${WEB_ROOT}/`)) return 400
-  const host = posix.isAbsolute(dest) ? containerToHost(mount, dest) : null
+  const host = posix.isAbsolute(dest) ? containerToHost(mount, dest, hostWrite) : null
   if (host) writeFileSync(host, content)
   return 201
 }
@@ -77,13 +92,17 @@ const WRITE_SCRIPT = (prefix: string, tag = '') => `
   kovo.mint('fsSnapshot')
 `
 
-async function startLab(mount: LabFsSentinelMount, seen: string[]): Promise<string> {
+async function startLab(
+  mount: LabFsSentinelMount,
+  seen: string[],
+  hostWrite?: string,
+): Promise<string> {
   const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
     let body = ''
     req.on('data', (c: Buffer) => (body += c.toString('utf8')))
     req.on('end', () => {
       seen.push(body)
-      res.writeHead(containerWrite(mount, req.url ?? '/', body), {
+      res.writeHead(containerWrite(mount, req.url ?? '/', body, hostWrite), {
         'content-type': 'application/json',
       })
       res.end('{"saved":true}')
@@ -145,6 +164,68 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
     assert.equal(clean.confirmed, false, 'clean twin never confirms (0 FP)')
     assert.equal(clean.reasonCode, 'no_out_of_root_write')
     assert.deepEqual(readdirSync(join(mount.hostDir, 'write')), [])
+  })
+
+  /** Every checkout is a fork "container" writing only into its own private dir at the mount's write path. */
+  async function forkedLab(sentinelMounted: boolean) {
+    const mount = labMount()
+    const live: string[] = []
+    const forked: string[] = []
+    const dirs: string[] = []
+    const rt = await createSeamScanRuntime({
+      target: await startLab(mount, live),
+      fsSentinel: { kind: 'mounted_lab', port: labFsSentinelPortOf(mount, 'unused') },
+      forkUniverse: {
+        kind: 'bound',
+        port: {
+          fork: async () => {
+            const hostDir = mkdtempSync(join(mount.hostDir, 'fork-'))
+            dirs.push(hostDir)
+            return {
+              kind: 'forked',
+              fork: {
+                forkId: `kovo_fork_${String(dirs.length).padStart(16, '0')}`,
+                origin: await startLab(mount, forked, hostDir),
+                fsSentinel: sentinelMounted
+                  ? { kind: 'private_write_dir', hostDir }
+                  : { kind: 'not_mounted' },
+                dispose: async () => rmSync(hostDir, { recursive: true, force: true }),
+              },
+            }
+          },
+        },
+      },
+    })
+    disposers.push(() => rt.dispose())
+    const prove = (script: string) =>
+      rt.kernel.runProofScript({ oracle: 'file_boundary', mode: 'out_of_root_write', script })
+    return { mount, live, forked, dirs, prove }
+  }
+  const inFork = (prefix: string, tail = ''): string => {
+    const [mint = '', ...rest] = WRITE_SCRIPT(prefix).trim().split('\n')
+    return `${mint}\nawait kovo.fork(async () => {\n${rest.join('\n')}\n})\n${tail}`
+  }
+
+  test('a write proven inside kovo.fork lands in, and is listed from, the fork private sentinel dir', async () => {
+    const lab = await forkedLab(true)
+    const vuln = await lab.prove(inFork('/vuln'))
+    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    assert.deepEqual(lab.live, [], 'no hop reached the live target')
+    assert.ok(lab.forked.length >= 4, 'both rounds ran on forks')
+    assert.ok(lab.dirs.length >= 2 && lab.dirs.every(dir => !existsSync(dir)))
+    assert.deepEqual(readdirSync(join(lab.mount.hostDir, 'write')), [], 'the shared dir is clean')
+    const clean = await lab.prove(inFork('/clean'))
+    assert.equal(clean.confirmed, false, 'clean twin never confirms (0 FP)')
+    assert.equal(clean.reasonCode, 'no_out_of_root_write')
+  })
+
+  test('a listing after the fork is gone, or in a fork without the mount, refuses instead of reading the live dir', async () => {
+    const gone = await (await forkedLab(true)).prove(inFork('/vuln', "kovo.mint('fsSnapshot')"))
+    assert.equal(gone.confirmed, false)
+    assert.match(JSON.stringify(gone), /released its fork/)
+    const unmounted = await (await forkedLab(false)).prove(inFork('/vuln'))
+    assert.equal(unmounted.confirmed, false)
+    assert.match(JSON.stringify(unmounted), /mounts no FS sentinel dir/)
   })
 
   test('c49_fp_shared_lab_sentinel_race: concurrent write rounds serialize on the mount lock, nonces never collide', async () => {

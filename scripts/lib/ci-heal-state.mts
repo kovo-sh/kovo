@@ -45,7 +45,8 @@ export interface HealRun {
 /**
  * The ONE owned fix job a red run gets once its heal attempts are exhausted. `running` names its owner (the
  * ci-auto-heal process that dispatches and lands it): while that owner is alive nothing escalates. `deferred` never ran
- * (dispatch infra unavailable: the next tick starts it again); `failed` escalates; `merged` healed the run.
+ * (dispatch infra unavailable: the next tick starts it again); `failed` escalates; `merged` healed the run; `enqueued`
+ * handed it to the merge train (which lands and pushes it).
  */
 interface OwnedFixOwner {
   readonly stream: string
@@ -58,7 +59,7 @@ interface OwnedFixOwner {
 export type OwnedFix =
   | (OwnedFixOwner & { readonly status: 'running' })
   | (OwnedFixOwner & {
-      readonly status: 'merged' | 'failed' | 'deferred'
+      readonly status: 'merged' | 'enqueued' | 'failed' | 'deferred'
       readonly endedAt: string
       readonly detail: string
     })
@@ -134,9 +135,9 @@ export function saveState(paths: HealStatePaths, state: HealState): void {
   writeFileAtomic(paths.stateFile, `${JSON.stringify(state, null, 2)}\n`)
 }
 
-/** Forward-only outcome order: an in-flight attempt yields to any terminal outcome; `merged` never yields. */
+/** Forward-only outcome order: an in-flight attempt yields to any terminal outcome; `merged` / `enqueued` never yield. */
 function outcomeRank(outcome: string): number {
-  if (outcome === 'merged') return 2
+  if (outcome === 'merged' || outcome === 'enqueued') return 2
   return outcome === 'dispatching' ? 0 : 1
 }
 

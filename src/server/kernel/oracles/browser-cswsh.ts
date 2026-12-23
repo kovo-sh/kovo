@@ -1,0 +1,401 @@
+/**
+ * `browser_cswsh` oracle (pure, sync, fail-closed; CWE-1385 cross-site WebSocket hijacking): a real browser holding
+ * principal_b's ambient session opened ONE WebSocket from the host-served cross-site canary page, the server upgraded
+ * it with principal_b's authority, and the identical socket from a credential-free context did not get that authority.
+ *
+ * Confirms only from host-sealed browser-stack facts (`browser-stack-custody.ts`, CDP `Network.webSocket*`):
+ *   - custody: the principal_b context is sealed and host-attested authenticated; its session cookie's name, value HMAC
+ *     and `SameSite` were attested from the login `Set-Cookie`, and `SameSite=None` (Chromium never attaches a `Lax` /
+ *     `Strict` / defaulted cookie to a cross-site WebSocket handshake);
+ *   - site: the canary origin is provably cross-site (`schemeful-site.ts`) to the socket's http(s) origin, which is the
+ *     target origin;
+ *   - session (`SealedWebSocketSession`): sealed in the principal_b context, initiated by the canary origin, its
+ *     handshake carrying exactly one `Origin` line equal to the canary origin and the attested session cookie (exactly
+ *     once, on the browser's lossless attached-cookie list), answered by an RFC 6455 `101` whose `Sec-WebSocket-Accept`
+ *     the host verified, and a lossless frame log;
+ *   - authority, one of two closed-world shapes (`CswshEvidence`):
+ *       frame_disclosure: a server frame carries principal_b's host-minted private canary while no client frame, the
+ *       socket URL or a handshake line carries it (an echo never discloses), and the identical credential-free twin
+ *       socket (same URL, same ordered client-frame digests, zero attached cookies, every frame scanned) received no
+ *       frame carrying it;
+ *       state_mutation: strict host order `before < handshake < frames < after` over lossless readbacks whose digests
+ *       differ, and the identical credential-free twin, host-ordered wholly before principal_b's window on the same
+ *       pristine pre-state, left the protected state unchanged.
+ *   A missing twin fails closed. Digest-only differences, `connected` and close codes never confirm.
+ */
+import {
+  disjointBrowserContexts,
+  headerValues,
+  httpUrlOf,
+  isRecord,
+  strictHostChain,
+  wsHttpOrigin,
+  type AttachedCookie,
+  type ChainLink,
+  type HostSpanRecord,
+  type SealedBrowserStackCustody,
+  type SealedWebSocketSession,
+  type SealedWsFrame,
+} from '../support/browser-stack-custody.ts'
+import {
+  bindEvidence,
+  operationRequirement,
+  type RecordedRequest,
+} from '../support/evidence-binding.ts'
+import { compareSchemefulSite } from '../support/schemeful-site.ts'
+import { foldStatus } from '../support/typed-outcome.ts'
+
+/** Host readback of principal_b's protected state (digest of the lossless readback body). */
+export interface SealedReadback {
+  readonly lossless: boolean
+  readonly stateDigest: string
+  readonly hostSpan: HostSpanRecord
+}
+
+export type CswshEvidence =
+  | {
+      readonly kind: 'frame_disclosure'
+      readonly principalBPrivateCanary: string
+      readonly twin: SealedWebSocketSession
+    }
+  | {
+      readonly kind: 'state_mutation'
+      readonly principalBReadback: {
+        readonly before: SealedReadback
+        readonly after: SealedReadback
+      }
+      readonly twin: {
+        readonly session: SealedWebSocketSession
+        readonly before: SealedReadback
+        readonly after: SealedReadback
+      }
+    }
+  | { readonly kind: 'missing_twin' }
+
+export interface BrowserCswshInput {
+  readonly targetOrigin: string
+  readonly canaryOrigin: string
+  readonly custody: SealedBrowserStackCustody
+  readonly principalB: SealedWebSocketSession
+  readonly evidence: CswshEvidence
+}
+
+export type BrowserCswshReasonCode =
+  | 'confirmed'
+  | 'cswsh_malformed_input'
+  | 'cswsh_custody_unsealed'
+  | 'cswsh_canary_not_cross_site'
+  | 'cswsh_session_unsealed'
+  | 'cswsh_initiator_unbound'
+  | 'cswsh_ambient_cookie_unattested'
+  | 'cswsh_samesite_blocks'
+  | 'cswsh_not_upgraded'
+  | 'cswsh_frames_truncated'
+  | 'cswsh_weak_canary'
+  | 'cswsh_canary_echo'
+  | 'cswsh_no_disclosure'
+  | 'cswsh_host_order_broken'
+  | 'cswsh_no_state_change'
+  | 'cswsh_missing_unauth_twin'
+  | 'cswsh_unauth_twin_invalid'
+  | 'cswsh_unauth_twin_disclosed'
+  | 'cswsh_unauth_twin_changed_state'
+
+export interface BrowserCswshVerdict {
+  readonly oracle: 'browser_cswsh'
+  readonly confirmed: boolean
+  readonly reasonCode: BrowserCswshReasonCode
+  readonly reason: string
+}
+
+type Issue = readonly [BrowserCswshReasonCode, string]
+
+/** Floor aligned with `browser-sso.ts`'s strong canary: a short marker could occur in any frame by chance. */
+const MIN_CANARY_CHARS = 16
+
+const reject = (reasonCode: BrowserCswshReasonCode, reason: string): BrowserCswshVerdict => ({
+  oracle: 'browser_cswsh',
+  confirmed: false,
+  reasonCode,
+  reason,
+})
+
+const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
+
+const readbackOk = (r: unknown): r is SealedReadback =>
+  isRecord(r) && r.lossless === true && nonEmpty(r.stateDigest)
+
+const isFrame = (f: unknown): f is SealedWsFrame =>
+  isRecord(f) &&
+  (f.direction === 'sent' || f.direction === 'received') &&
+  (f.opcode === 'text' || f.opcode === 'binary') &&
+  nonEmpty(f.digest) &&
+  isRecord(f.canary) &&
+  (f.canary.kind === 'carries' || f.canary.kind === 'absent' || f.canary.kind === 'unreadable')
+
+/** Every frame of a lossless log, or `null` when the log is truncated or malformed. */
+function framesOf(s: SealedWebSocketSession): readonly SealedWsFrame[] | null {
+  const log: unknown = s.frames
+  if (!isRecord(log) || log.kind !== 'lossless' || !Array.isArray(log.frames)) return null
+  const frames = log.frames as readonly unknown[]
+  return frames.every(isFrame) ? (frames as readonly SealedWsFrame[]) : null
+}
+
+/** Every attached cookie, or `null` when the list is truncated or malformed. */
+function attachedList(s: SealedWebSocketSession): readonly AttachedCookie[] | null {
+  const a: unknown = s.attachedCookies
+  if (!isRecord(a) || a.kind !== 'lossless' || !Array.isArray(a.cookies)) return null
+  const cookies = a.cookies as readonly unknown[]
+  return cookies.every(c => isRecord(c) && nonEmpty(c.name) && typeof c.valueHmac === 'string')
+    ? (cookies as readonly AttachedCookie[])
+    : null
+}
+
+const sentDigests = (frames: readonly SealedWsFrame[]): string =>
+  JSON.stringify(frames.filter(f => f.direction === 'sent').map(f => [f.opcode, f.digest]))
+
+/** A sealed session in `contextId` initiated by the canary page, with one `Origin` line of the canary. */
+function sessionIssue(
+  s: SealedWebSocketSession,
+  contextId: string,
+  canaryOrigin: string,
+  targetOrigin: string,
+): Issue | null {
+  if (
+    !isRecord(s) ||
+    s.kind !== 'sealed_ws_session' ||
+    !nonEmpty(s.handle) ||
+    s.browserContextId !== contextId ||
+    !isRecord(s.handshake) ||
+    !isRecord(s.handshakeSpan)
+  ) {
+    return ['cswsh_session_unsealed', 'no sealed CDP record of the WebSocket in its context']
+  }
+  if (wsHttpOrigin(s.wsUrl) !== targetOrigin) {
+    return ['cswsh_session_unsealed', 'socket URL is not a ws(s) URL on the target origin']
+  }
+  if (s.initiatorOrigin !== canaryOrigin) {
+    return ['cswsh_initiator_unbound', 'socket initiator is not the canary origin']
+  }
+  const origins = headerValues(s.handshakeHeaders, 'origin')
+  if (origins === null || origins.length !== 1 || origins[0]!.trim() !== canaryOrigin) {
+    return [
+      'cswsh_initiator_unbound',
+      'handshake lacks exactly one Origin line of the canary origin',
+    ]
+  }
+  return framesOf(s) === null
+    ? ['cswsh_frames_truncated', 'the socket frame log is truncated or malformed']
+    : null
+}
+
+/** An RFC 6455 upgrade: an informational-band answer whose `Sec-WebSocket-Accept` the host verified for this key. */
+function upgraded(s: SealedWebSocketSession): boolean {
+  if (s.handshake.kind !== 'upgraded' || s.handshake.acceptVerified !== true) return false
+  const outcome = foldStatus(s.handshake.status)
+  return outcome.kind === 'ambiguous' && outcome.band === 'informational'
+}
+
+/** The handshake as a host-recorded `GET` on the socket's http(s) origin (no entity), or `null` when unreadable. */
+function handshakeRequest(s: SealedWebSocketSession): RecordedRequest | null {
+  const origin = wsHttpOrigin(s.wsUrl)
+  if (origin === null) return null
+  const u = new URL(s.wsUrl)
+  return { origin, method: 'GET', pathAndQuery: `${u.pathname}${u.search}`, requestHeaders: null }
+}
+
+/** Principal_b gates up to (not including) the authority evidence. */
+function principalIssue(input: BrowserCswshInput): Issue | null {
+  const { custody, principalB: s } = input
+  const session = isRecord(custody) ? custody.sessionCookie : null
+  if (
+    !isRecord(custody) ||
+    custody.sealed !== true ||
+    custody.authenticated !== true ||
+    !nonEmpty(custody.browserContextId) ||
+    !isRecord(session) ||
+    !nonEmpty(session.name) ||
+    !nonEmpty(session.valueHmac)
+  ) {
+    return ['cswsh_custody_unsealed', 'principal_b context custody is not sealed and authenticated']
+  }
+  const wsOrigin = isRecord(s) ? wsHttpOrigin(s.wsUrl) : null
+  const site = compareSchemefulSite(input.canaryOrigin, wsOrigin ?? input.targetOrigin)
+  if (site.kind !== 'cross-site') {
+    const why = site.kind === 'indeterminate' ? site.reason : site.kind
+    return ['cswsh_canary_not_cross_site', `canary origin is not provably cross-site (${why})`]
+  }
+  const sealed = sessionIssue(s, custody.browserContextId, input.canaryOrigin, input.targetOrigin)
+  if (sealed !== null) return sealed
+  const cookies = attachedList(s)
+  const rode =
+    cookies !== null &&
+    cookies.filter(c => c.name === session.name).length === 1 &&
+    cookies.some(c => c.name === session.name && c.valueHmac === session.valueHmac)
+  if (!rode) {
+    return [
+      'cswsh_ambient_cookie_unattested',
+      'handshake Cookie line does not carry exactly the attested session cookie',
+    ]
+  }
+  if (session.sameSite !== 'None') {
+    return [
+      'cswsh_samesite_blocks',
+      `session cookie SameSite ${String(session.sameSite)} never rides a cross-site WebSocket handshake`,
+    ]
+  }
+  return upgraded(s)
+    ? null
+    : ['cswsh_not_upgraded', 'the server did not upgrade the socket with a verified 101 handshake']
+}
+
+/** The twin socket is a distinct, credential-free, identical replay of principal_b's socket. */
+function twinIssue(input: BrowserCswshInput, twin: SealedWebSocketSession): string | null {
+  if (!isRecord(twin)) return 'twin socket record is malformed'
+  if (!disjointBrowserContexts([input.custody.browserContextId, twin.browserContextId]))
+    return 'twin shares the principal_b browser context'
+  const sealed = sessionIssue(twin, twin.browserContextId, input.canaryOrigin, input.targetOrigin)
+  if (sealed !== null) return `twin socket: ${sealed[1]}`
+  const [twinReq, ownReq] = [handshakeRequest(twin), handshakeRequest(input.principalB)]
+  const identical =
+    twin.wsUrl === input.principalB.wsUrl &&
+    twinReq !== null &&
+    ownReq !== null &&
+    bindEvidence([operationRequirement(ownReq, twinReq)]).bound
+  if (!identical) return 'twin socket URL is not the identical decoded handshake operation'
+  const cookies = attachedList(twin)
+  if (cookies === null || cookies.length > 0)
+    return 'twin handshake attached cookies (or its cookie list is truncated)'
+  const [tf, pf] = [framesOf(twin)!, framesOf(input.principalB)!]
+  if (sentDigests(tf) !== sentDigests(pf))
+    return 'twin did not send the identical ordered client frames'
+  if (tf.some(f => f.canary.kind === 'unreadable'))
+    return 'a twin frame is unreadable (its canary absence is unproven)'
+  return null
+}
+
+const frameLinks = (pre: string, s: SealedWebSocketSession): ChainLink[] => [
+  { label: `${pre}handshake`, hostSpan: s.handshakeSpan },
+  ...framesOf(s)!.map((f, i) => ({ label: `${pre}frame ${i}`, hostSpan: f.hostSpan })),
+]
+
+function disclosure(
+  input: BrowserCswshInput,
+  ev: Extract<CswshEvidence, { kind: 'frame_disclosure' }>,
+): BrowserCswshVerdict {
+  const canary = ev.principalBPrivateCanary
+  if (typeof canary !== 'string' || canary.length < MIN_CANARY_CHARS)
+    return reject('cswsh_weak_canary', 'no strong host-minted principal_b canary')
+  const s = input.principalB
+  const frames = framesOf(s)!
+  const lines = s.handshakeHeaders.kind === 'lossless' ? s.handshakeHeaders.lines : null
+  if (
+    s.wsUrl.includes(canary) ||
+    lines === null ||
+    lines.some(l => l.value.includes(canary)) ||
+    frames.some(f => f.direction === 'sent' && f.canary.kind !== 'absent')
+  ) {
+    return reject(
+      'cswsh_canary_echo',
+      'the canary rode the socket URL, a handshake line or a client frame (an echo discloses nothing)',
+    )
+  }
+  if (!frames.some(f => f.direction === 'received' && f.canary.kind === 'carries'))
+    return reject('cswsh_no_disclosure', "no server frame carried principal_b's private canary")
+  const order = strictHostChain(frameLinks('', s))
+  if (!order.ok) return reject('cswsh_host_order_broken', order.reason)
+  const invalid = twinIssue(input, ev.twin)
+  if (invalid !== null) return reject('cswsh_unauth_twin_invalid', invalid)
+  if (framesOf(ev.twin)!.some(f => f.canary.kind === 'carries'))
+    return reject(
+      'cswsh_unauth_twin_disclosed',
+      'the credential-free twin socket also carried the canary (no principal_b authority is exercised)',
+    )
+  return {
+    oracle: 'browser_cswsh',
+    confirmed: true,
+    reasonCode: 'confirmed',
+    reason:
+      "a cross-site WebSocket rode principal_b's ambient session and disclosed its private canary",
+  }
+}
+
+function mutation(
+  input: BrowserCswshInput,
+  ev: Extract<CswshEvidence, { kind: 'state_mutation' }>,
+): BrowserCswshVerdict {
+  const rb = isRecord(ev.principalBReadback) ? ev.principalBReadback : null
+  if (rb === null || !readbackOk(rb.before) || !readbackOk(rb.after))
+    return reject('cswsh_malformed_input', 'a principal_b readback is not lossless')
+  const own: ChainLink[] = [
+    { label: 'beforeReadback', hostSpan: rb.before.hostSpan },
+    ...frameLinks('', input.principalB),
+    { label: 'afterReadback', hostSpan: rb.after.hostSpan },
+  ]
+  const order = strictHostChain(own)
+  if (!order.ok) return reject('cswsh_host_order_broken', order.reason)
+  if (rb.after.stateDigest === rb.before.stateDigest)
+    return reject('cswsh_no_state_change', 'protected state did not change across the socket')
+  const twin = isRecord(ev.twin) ? ev.twin : null
+  if (twin === null) return reject('cswsh_unauth_twin_invalid', 'twin record is malformed')
+  const invalid = twinIssue(input, twin.session)
+  if (invalid !== null) return reject('cswsh_unauth_twin_invalid', invalid)
+  if (!readbackOk(twin.before) || !readbackOk(twin.after))
+    return reject('cswsh_unauth_twin_invalid', 'twin readbacks are not lossless')
+  const twinLinks: ChainLink[] = [
+    { label: 'twin beforeReadback', hostSpan: twin.before.hostSpan },
+    ...frameLinks('twin ', twin.session),
+    { label: 'twin afterReadback', hostSpan: twin.after.hostSpan },
+  ]
+  const twinOrder = strictHostChain(twinLinks)
+  if (!twinOrder.ok) return reject('cswsh_unauth_twin_invalid', twinOrder.reason)
+  // The twin runs first, on the pristine pre-state (after principal_b it could re-apply an already-set value).
+  if (!strictHostChain([...twinLinks, ...own]).ok)
+    return reject(
+      'cswsh_unauth_twin_invalid',
+      'twin is not host-ordered wholly before the principal_b window',
+    )
+  if (twin.after.stateDigest !== twin.before.stateDigest)
+    return reject(
+      'cswsh_unauth_twin_changed_state',
+      'the credential-free twin socket also changed the protected state (no principal_b authority is exercised)',
+    )
+  if (twin.before.stateDigest !== rb.before.stateDigest)
+    return reject(
+      'cswsh_unauth_twin_invalid',
+      "twin did not run on principal_b's pristine pre-state (before digests differ)",
+    )
+  return {
+    oracle: 'browser_cswsh',
+    confirmed: true,
+    reasonCode: 'confirmed',
+    reason: "a cross-site WebSocket rode principal_b's ambient session and changed protected state",
+  }
+}
+
+/** Evaluate one recorded cross-site WebSocket session; every gate fails closed. */
+export function evaluateBrowserCswsh(input: BrowserCswshInput): BrowserCswshVerdict {
+  if (!isRecord(input) || !isRecord(input.principalB) || !isRecord(input.evidence))
+    return reject('cswsh_malformed_input', 'input lacks the socket or evidence record')
+  for (const [label, raw] of [
+    ['target', input.targetOrigin],
+    ['canary', input.canaryOrigin],
+  ] as const) {
+    const u = httpUrlOf(raw)
+    if (u === null || u.origin !== raw)
+      return reject('cswsh_malformed_input', `${label} origin is not a serialised http(s) origin`)
+  }
+  const issue = principalIssue(input)
+  if (issue !== null) return reject(issue[0], issue[1])
+  const ev = input.evidence
+  switch (ev.kind) {
+    case 'frame_disclosure':
+      return disclosure(input, ev)
+    case 'state_mutation':
+      return mutation(input, ev)
+    case 'missing_twin':
+      return reject('cswsh_missing_unauth_twin', 'no credential-free cross-site negative control')
+    default:
+      return reject('cswsh_malformed_input', 'unknown evidence kind')
+  }
+}

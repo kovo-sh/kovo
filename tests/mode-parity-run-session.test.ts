@@ -6,6 +6,7 @@
  *
  * Hermetic: temp data dir, loopback-free egress stub (no request leaves the process), < 5s.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -31,6 +32,7 @@ const ORIGIN = 'https://parity.example.test'
 
 /** Every probe answers a JSON 404: the session shape, not a verdict, is under test. */
 const broker = {
+  runtime: liveHostRuntime,
   ...brokerQuiesceLeaseMethods(),
   releaseRoundSessionJar: () => 0,
   executeHttp: async (req: BrokerHttpRequest) => ({

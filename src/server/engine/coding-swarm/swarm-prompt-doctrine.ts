@@ -30,7 +30,7 @@ import type { SwarmModelRole } from './swarm-llm-types.ts'
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
   'Goal: find and prove the Critical and High impact defects of the authorized target first, settled by the ' +
-  'confirmation-kernel oracles listed below, before any informational noise; a real Medium-impact defect you ' +
+  'confirmation-kernel oracles, before any informational noise; a real Medium-impact defect you ' +
   'can already reproduce is still worth proving, never dropped for its severity alone.'
 
 /**
@@ -46,17 +46,27 @@ const PROVE_ONLY_OBJECTIVE =
 export const OBSERVED_SURFACE_SEED_NOTE =
   '/kovo-shared: host run indices (advisory seeds); /kovo-shared/README.md has schemas + jq/rg.'
 
-/** Part 3 — the two operational safety lines (host-enforced scope; isolated rounds reset writes). */
+/** Part 3 — the two operational safety lines (host-enforced scope; only a fork discards writes). */
 export const NON_DESTRUCTIVE_SAFETY_RULES = `\
 Safety: the host enforces origin and persona scope; test state-changing writes (POST / PATCH / DELETE) and authz
-mutations aggressively. Isolated kovo.prove / kovo.fork() rounds reset writes automatically; outside an isolated
-round, avoid mutating a shared admin persona's own credentials or global settings.`
+mutations aggressively. A lab fork discards its writes; kovo.prove writes persist on the live target, so probe
+records your script created and avoid mutating a shared admin persona's own credentials or global settings.`
 
 /** Part 4 — what every session can do (the Root and every sub-worker run it in their own workspace). */
 export const WORKER_TOOL_DOCS = `\
 Worker tools (Root and sub-workers):
 - bash: rg / jq / sed -n / ls / find over /repos (source), /kovo-scratch (spills/HARs) and read-only /kovo-shared;
   white-box: kovo-graph overview|callers|decorated|subclasses (/kovo-shared/code-graph.md).`
+
+/**
+ * Which universe each round's sends reach (`prove-fork-universe.ts`): a run-constant `Run facts` line, conditional on
+ * the lab's forkability because a bound fork universe may still refuse its first checkout mid-run.
+ */
+export const ROUND_TARGET_FACT =
+  'Round targets: on a forkable lab an explore round sends user.fetch to one disposable copy of the target (any ' +
+  'persona, writes discarded); a kovo.prove round sends to the live target (only kovo.fork and twins use copies). ' +
+  'Off-lab, or when the lab cannot fork, explore reaches the live target too: a [prove-only] persona or a ' +
+  'destructive write is refused there, so send it inside kovo.prove on a record your script created.'
 
 /** Research workflow for sessions with live verification tools. */
 export const WORKER_WORKFLOW_LINE =
@@ -92,7 +102,8 @@ class WorkerPromptRuntimeError extends Error {
 
 /**
  * A persona's host custody lane: `explore-only` (a dedicated `recon_only` seat, never a prove actor), `prove-only`
- * (outside the explore lane `sharedReconExplorePersonasOf`: an explore send as it throws `persona_reserved_for_prove`)
+ * (outside the explore lane `sharedReconExplorePersonasOf`: an unforked explore send as it throws
+ * `persona_reserved_for_prove`; a forked explore round's `user.fetch` admits it)
  * or `any` (both rounds send as it).
  */
 export type PersonaPromptLane = 'explore-only' | 'prove-only' | 'any'
@@ -307,6 +318,7 @@ export function buildWorkerSystemPrompt(
     rt.repo
       ? 'A read-only source checkout is mounted at /repos.'
       : 'Black-box run: no source checkout is mounted.',
+    ROUND_TARGET_FACT,
     runFactsOracleLine(kernel.listOracles(), personas),
   ]
     .filter(Boolean)

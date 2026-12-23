@@ -9,6 +9,9 @@
 import type { KernelConfirmedVerdict } from '../../shared/brands.ts'
 import { PROTO_KEYS } from './support/v8-family-evidence.ts'
 
+/** Single-source Tier 1 witness brand (`src/shared/brands.ts`), minted only by `mintKernelConfirmedVerdict` below. */
+export type { KernelConfirmedVerdict } from '../../shared/brands.ts'
+
 /** SPI contract revision; bumped on any breaking change to the shapes below. */
 export const KERNEL_SPI_VERSION = 'w4b1.3' as const
 

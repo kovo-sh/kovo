@@ -11,6 +11,7 @@
  *  Parity:      a credentialed persona's page keeps riding the round jar itself; an anon page's own jar is released on
  *               the lease's teardown, a round jar never is.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
@@ -101,7 +102,10 @@ function roundTap(): LiveRoundTap {
   const core = testProveHostCore({
     runId: RUN,
     targetOrigin: ORIGIN,
-    originQuiesce: barrierQuiescePort(new OriginQuiesceBarrierRegistry().forRun(RUN), ASSIGNMENT),
+    originQuiesce: barrierQuiescePort(
+      new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun(RUN),
+      ASSIGNMENT,
+    ),
   })
   const state = { session: 'r1:3', exchanges: [], seq: 0 } as unknown as RoundState
   return openPlaywrightRoundRecorder(core, state)

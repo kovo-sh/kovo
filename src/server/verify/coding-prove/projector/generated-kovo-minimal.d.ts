@@ -54,6 +54,9 @@ export type KovoProveSpec =
       oracle: 'browser_csrf'
     }
   | {
+      oracle: 'browser_cswsh'
+    }
+  | {
       oracle: 'browser_exec'
     }
   | {

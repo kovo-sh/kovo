@@ -124,6 +124,7 @@ function forkUniverseOf(forkId: string, dispose: () => Promise<void>): LabForkUn
     backend: 'sqlite_tmpfs',
     origin: `http://127.0.0.1:${41000 + Number(forkId.slice(-2))}`,
     containerName: connection.container,
+    fsSentinel: { kind: 'not_mounted' },
     connections: [connection],
     dispose,
   }

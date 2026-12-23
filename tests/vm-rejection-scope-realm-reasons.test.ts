@@ -1,3 +1,4 @@
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { type Context, Script } from 'node:vm'
@@ -72,7 +73,7 @@ async function withHostRejectionWatch(body: () => Promise<void>): Promise<unknow
 
 describe('vm rejection scope: script-controlled settlement values stay inside the realm drain', () => {
   it('a realm Proxy rejection reason reaches the script untouched (no trap runs, no host rejection)', async () => {
-    const { realm } = openProveRealm(new ProveRoundClock())
+    const { realm } = openProveRealm(new ProveRoundClock(liveHostRuntime))
     const scope = openVmRejectionScope(realm)
     realm['traps'] = 0
     const proxy = realmValue(
@@ -91,7 +92,7 @@ describe('vm rejection scope: script-controlled settlement values stay inside th
   })
 
   it('a script fault while reading a realm error stays an attributable script rejection', async () => {
-    const { realm } = openProveRealm(new ProveRoundClock())
+    const { realm } = openProveRealm(new ProveRoundClock(liveHostRuntime))
     const scope = openVmRejectionScope(realm)
     const exotic = realmValue(
       realm,
@@ -112,7 +113,7 @@ describe('vm rejection scope: script-controlled settlement values stay inside th
 
   it('a fulfilment value whose then-getter spins is cut by the realm watchdog, not run on the host', async () => {
     // The getter answers its first read (the op's own adoption) and spins on the next: the realm-side settlement.
-    const clock = new ProveRoundClock()
+    const clock = new ProveRoundClock(liveHostRuntime)
     const expiries: RoundClockExpiry[] = []
     const { realm } = openProveRealm(clock)
     const scope = openVmRejectionScope(realm)
@@ -136,7 +137,7 @@ describe('vm rejection scope: script-controlled settlement values stay inside th
   })
 
   it('a host failure still names the calling script line', async () => {
-    const { realm } = openProveRealm(new ProveRoundClock())
+    const { realm } = openProveRealm(new ProveRoundClock(liveHostRuntime))
     const scope = openVmRejectionScope(realm)
     callOnce(realm, scope, () => Promise.reject(new Error('host capability failed')))
     await drainWithinGuard(scope)
@@ -149,7 +150,7 @@ describe('vm rejection scope: script-controlled settlement values stay inside th
 
 /** A realm whose `globalThis.hits` counts every script hook the host might run (getter, trap, `toString`). */
 function countingRealm(): { readonly realm: Context; readonly scope: VmRejectionScope } {
-  const { realm } = openProveRealm(new ProveRoundClock())
+  const { realm } = openProveRealm(new ProveRoundClock(liveHostRuntime))
   realm['hits'] = 0
   return { realm, scope: openVmRejectionScope(realm) }
 }

@@ -139,6 +139,9 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
       primary: PRIMARY,
       primaryMounts: [],
       servers: [s0],
+      otherNetworks: [],
+      replacedMounts: [],
+      env: {},
       externalBridgePeerIds,
       signal: signal(),
     })

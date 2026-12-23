@@ -196,6 +196,8 @@ export interface MixedOpRaceEvidence {
   readonly race: MixedOpRaceEffectInput
   /** QA-36471066E n4: the sealed arm of every readback and other write the leaf names by id (resolved by the sealer). */
   readonly leafArms: readonly CustodyArm[]
+  /** PPIR-W0: the sealed ledger's unnamed poisoning exchanges (the sealer's `ledgerPoisonArms` write floor). */
+  readonly ledgerWrites: readonly CustodyArm[]
   readonly premises: readonly PremiseHandoff[]
 }
 
@@ -368,12 +370,34 @@ function raceUnbound(p: FactEvidenceProjection, e: MixedOpRaceEvidence): boolean
   }
 }
 
+/**
+ * PPIR-W0: the quiet-window floor. Every unnamed poisoning ledger exchange (a write, a redirect, a `Set-Cookie` or
+ * statusless read) is host-stamped and its whole sealed span lies outside every run's outer span (baseline sent ..
+ * settled done; an unstamped or unobserved bound is unbounded). An unstamped exchange cannot be excluded: it intrudes.
+ */
+function windowsIntruded(e: MixedOpRaceEvidence): boolean {
+  const byId = new Map(e.leafArms.map(a => [a.fact.exchangeId, a] as const))
+  const stamp = (r: RaceReadback) => {
+    const arm = r.kind === 'unobserved' ? undefined : byId.get(r.id)
+    return arm === undefined ? null : stampsOf(arm)
+  }
+  const inv = e.race.invariant
+  const spans = [inv.burst, ...inv.sequential].map(
+    run => [stamp(run.baseline)?.sent ?? -Infinity, stamp(run.settled)?.done ?? Infinity] as const,
+  )
+  return e.ledgerWrites.some(w => {
+    const h = stampsOf(w)
+    return h === null || spans.some(([lo, hi]) => !(h.done < lo || h.sent > hi))
+  })
+}
+
 export function adaptMixedOpRace(
   e: MixedOpRaceEvidence,
   p: FactEvidenceProjection,
 ): CausalAdapterEvaluation {
   const fam = 'mixed_op_race'
-  const unowned = armsForeign(p, fam, [...e.racers, ...e.twins.flat(), ...e.leafArms], [])
+  const cited = [...e.racers, ...e.twins.flat(), ...e.leafArms, ...e.ledgerWrites]
+  const unowned = armsForeign(p, fam, cited, [])
   if (unowned !== null) return unowned
   const ids = [...e.racers, ...e.twins.flat()].map(r => r.fact.exchangeId)
   if (ids.some((id, i) => ids.indexOf(id) !== i))
@@ -388,6 +412,13 @@ export function adaptMixedOpRace(
     )
   if (raceUnbound(p, e) || !slotRequestsConsistent(p, e))
     return adapterMiss('causal_spec_malformed', fam, 'race_unbound', 'cite_projected_arms')
+  if (windowsIntruded(e))
+    return adapterMiss(
+      'causal_effect_unwitnessed',
+      fam,
+      'intervening_mutations_not_excluded',
+      'cite_projected_arms',
+    )
   return evaluateCausalProof(
     {
       boundary: 'effect_controlled',

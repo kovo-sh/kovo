@@ -60,7 +60,7 @@ type EnrolSkip =
   | 'repeated_query_key'
 
 /** The actor of a CDP-observed exchange: its own browser context (never a persona, never the anonymous alias). */
-const crossSiteContextActor = (browserContextId: string): string =>
+export const crossSiteContextActor = (browserContextId: string): string =>
   `cross-site-context:${browserContextId}`
 
 /** One header plane folded to the ledger's single-value record (repeated names joined; `Set-Cookie` by newline). */

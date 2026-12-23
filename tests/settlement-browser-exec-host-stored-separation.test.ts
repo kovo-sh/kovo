@@ -6,6 +6,7 @@
  * execution (the probe navigation carries the payload itself) still confirm. Pre-kernel custody gaps reject with
  * registered, never-refuting host codes.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
@@ -51,7 +52,7 @@ function newState(): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'r1:1',

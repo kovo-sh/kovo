@@ -33,6 +33,7 @@ import {
   type CrossSiteRecordedWireExchange,
   type CrossSiteWireRecorder,
 } from './cross-site-wire-recorder.ts'
+import type { CrossSiteWsRecord } from './cross-site-ws-recorder.ts'
 import {
   newHardenedBrowserContext,
   type PlaywrightBrowser,
@@ -428,6 +429,8 @@ export interface CrossSiteOriginPageSession {
   readonly witness: CrossSiteCdpWitness
   /** Every CDP wire exchange observed on this page (and any popup in its context), sealed when complete. */
   exchanges(): readonly CrossSiteRecordedWireExchange[]
+  /** Every WebSocket Chromium opened on this page (and any popup in its context), in recorder order. */
+  webSockets(): readonly CrossSiteWsRecord[]
   /** Input verbs dispatched anywhere in this context (every page and popup, any origin), counted before dispatch. */
   dispatchedInputs(): number
   /**
@@ -601,6 +604,7 @@ export async function openCrossSiteOriginPage(deps: {
       page: scoped,
       witness,
       exchanges: () => recorders.flatMap(r => r.exchanges()),
+      webSockets: () => recorders.flatMap(r => r.webSockets()),
       dispatchedInputs: () => inputs,
       setBeforeClickHook: hook => {
         beforeClick = hook

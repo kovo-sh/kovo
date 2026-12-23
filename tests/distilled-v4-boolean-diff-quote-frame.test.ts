@@ -6,6 +6,7 @@
  * pattern). A clean twin never confirms; forged quote-parity or operator-asymmetric arms fail the host shape check and
  * the oracle (pinned by `r305-distilled-v4-quote-frame-asymmetry-fp`).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -237,7 +238,7 @@ function recordedPairReplay(
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(text => text),
     session: 'distilled-v4-quote-frame-replay',

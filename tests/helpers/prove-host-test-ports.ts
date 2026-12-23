@@ -4,6 +4,7 @@
  * `unavailable` role-denial ledger / rendered browser / WebSocket ports (a test binds one by overriding the field), and
  * a fresh in-memory origin quiesce barrier (proof rounds hold real exclusive leases on it).
  */
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { createHash } from 'node:crypto'
 import {
   OriginQuiesceBarrierRegistry,
@@ -165,6 +166,7 @@ export function proveHostTestPorts(
 ): Pick<
   import('../../src/server/verify/coding-prove/prove-host.ts').CodingProveHostOptions,
   | 'evidence'
+  | 'runtime'
   | 'kernel'
   | 'endSession'
   | 'sessionEndingRounds'
@@ -186,6 +188,7 @@ export function proveHostTestPorts(
 > {
   return {
     evidence,
+    runtime: liveHostRuntime,
     kernel: createKernel(),
     endSession: NO_SESSION_JARS,
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
@@ -197,7 +200,7 @@ export function proveHostTestPorts(
     browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
     sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
     originQuiesce: barrierQuiescePort(
-      new OriginQuiesceBarrierRegistry().forRun('test-run'),
+      new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('test-run'),
       'test:prove',
     ),
     fsSentinels: { kind: 'host_local_tmp', reason: 'test_loopback_colocated_target' },

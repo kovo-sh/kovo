@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { connect as tlsConnect } from 'node:tls'
+import type { HostOrderStamp } from '../src/server/core/ports/kernel-host-ports.ts'
 import { registerWatchedRunSecret } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import {
   LAB_DB_TAP_SCRIPT,
@@ -32,6 +33,7 @@ import type { LabContainerRunArgsInput } from '../src/server/runtime/lab/lab-pro
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DisposableStreamListener } from '../src/server/runtime/disposable-handles.ts'
+import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensors.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -517,6 +519,9 @@ async function until<T>(read: () => T[], predicate: (items: T[]) => boolean): Pr
   }
 }
 
+const strictlyOrdered = (stamps: readonly HostOrderStamp[]): boolean =>
+  stamps.every((s, i) => i === 0 || BigInt(s.monotonicNs) > BigInt(stamps[i - 1]!.monotonicNs))
+
 const RUN_LABELS = { 'dev.kovo.lab': '1', 'dev.kovo.run': RUN_ID }
 
 /** A stand-in DB upstream: replies to each client chunk via `reply`. */
@@ -564,6 +569,7 @@ async function withTap(
     emit: (kind, _message, detail) => {
       if (kind === 'lab.db_tap.witness') witnesses.push(detail as unknown as DbWireWitness)
     },
+    onObservation: () => undefined,
   })
   try {
     await client(listenPort)
@@ -640,9 +646,10 @@ describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded and s
         ],
       )
       assert.deepEqual(
-        witnesses.map(w => w.hostSeq),
-        [1, 2, 3],
+        witnesses.map(w => w.orderEpochId),
+        witnesses.map(() => processHostOrderClock().orderEpochId),
       )
+      assert.ok(strictlyOrdered(witnesses))
       for (const w of witnesses) {
         assert.deepEqual(w.peer, {
           kind: 'attested',
@@ -936,9 +943,6 @@ describe('kovo-net-sinkhole: host-decoded DNS / TLS SNI / HTTP / SMTP / raw TCP 
       '\x00\x01binary-handshake\r\n',
     )
     assert.equal(events.at(-1)?.kind, 'tcp_connect_only')
-    assert.deepEqual(
-      witnesses.map(w => w.hostSeq),
-      witnesses.map((_, i) => i + 1),
-    )
+    assert.ok(strictlyOrdered(witnesses))
   })
 })

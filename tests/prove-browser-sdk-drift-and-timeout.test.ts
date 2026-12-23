@@ -7,6 +7,7 @@
  *
  * Hermetic: in-memory browser port and a counting `send`; no Chromium, no network.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
@@ -55,7 +56,7 @@ function roundState(): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'r1:1',

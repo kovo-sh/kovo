@@ -6,11 +6,11 @@
  *     `-wal` / `-shm` / `-journal` siblings) is ONE writable named volume is volume-backed primary data rooted at that
  *     volume's target (so `<volTarget>/sub/app.db` qualifies); the fork then mounts its own clone of the volume.
  *   - Run argv: the volume clone replaces the live volume's `--mount` exactly once ({@link forkVolumeMountArgs}),
- *     so the fork never mounts the live data volume; every other writable named volume of the primary (its private
- *     cache / session / var state) is mounted as the fork's own writable clone ({@link cloneAttachAppVolumes}); a bind
- *     mount or a read-only volume is shared with the live primary and rides `readonly` (a fork never writes into live
- *     state); every primary tmpfs is the fork's own fresh `--tmpfs` ({@link attachTmpfsMounts}, `nosuid,nodev`); a
- *     Postgres fork joins only its own bridge, unpublished.
+ *     so the fork never mounts the live data volume; every other writable mount of the primary (its private cache /
+ *     session / var volumes, anonymous image `VOLUME`s, host binds) is the fork's own writable clone
+ *     (`lab-fork-app-mounts.ts`); only a mount the primary itself holds read-only is shared, `readonly`; every primary
+ *     tmpfs is the fork's own fresh `--tmpfs` ({@link attachTmpfsMounts}, `nosuid,nodev`); a Postgres fork joins
+ *     only its own bridge, unpublished.
  *     The fork runs under the same bounded memory / CPU / PIDs limits as a lab primary
  *     ({@link resolveLabServiceResourceLimits}, clamped by the operator ceilings).
  *   - Ledger: every fork container and cloned volume is named in the run's write-ahead record before it is created
@@ -18,7 +18,6 @@
  *   - Health: {@link waitForForkHealthOrExit} races the fork's HTTP health wait against its container's liveness, so a
  *     fork that exits while booting fails at once with its state and a sanitized log tail, never at the deadline.
  */
-import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
@@ -40,7 +39,6 @@ import {
   forkVolumeMountArgs,
   labVolumeCloneLabels,
 } from './lab-fork-volume-clone.ts'
-import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { labServiceMemoryRequest } from './lab-runner-base.ts'
@@ -60,6 +58,27 @@ export type AttachMount =
       readonly target: string
       readonly readOnly: boolean
     }
+
+/** One writable live mount and the `--mount` value a fork launches with instead. */
+export interface ForkOwnMount {
+  readonly live: AttachMount
+  readonly value: string
+}
+
+/** Whether two mounts are the same source at the same (normalized) target, whatever their access. */
+export function isSameMount(a: AttachMount, b: AttachMount): boolean {
+  if (posix.normalize(a.target) !== posix.normalize(b.target)) return false
+  if (a.kind === 'volume') return b.kind === 'volume' && a.name === b.name
+  return b.kind === 'bind' && a.source === b.source
+}
+
+/** The fork's own `--mount` value for writable live mount `live` (throws when nothing replaces it: never shared). */
+export function ownMountFor(own: readonly ForkOwnMount[], live: AttachMount): string {
+  const found = own.find(o => isSameMount(o.live, live))
+  if (found !== undefined) return found.value
+  const source = live.kind === 'volume' ? `volume ${live.name}` : `bind ${live.source}`
+  throw new Error(`lab fork: writable ${source} at ${live.target} has no per-fork clone`)
+}
 
 /** A primary tmpfs the fork gets its own fresh copy of: its target and the safe subset of its mount options. */
 export interface AttachTmpfsMount {
@@ -127,7 +146,7 @@ export function attachTmpfsMounts(mounts: unknown, hostTmpfs: unknown): AttachTm
 }
 
 /** Whether mount target `target` covers absolute path `path` (the path itself or anything beneath it). */
-const mountCovers = (target: string, path: string): boolean => {
+export const mountCovers = (target: string, path: string): boolean => {
   const t = posix.normalize(target)
   return t === '/' || path === t || path.startsWith(`${t}/`)
 }
@@ -207,7 +226,7 @@ export type AttachForkNetwork =
   | { readonly kind: 'isolated'; readonly name: string }
 
 /** Whether primary mount `m` is the live data volume the fork's clone replaces (the one mount the fork may write). */
-function isClonedLiveVolume(m: AttachMount, volume: AttachForkVolumeMount): boolean {
+export function isClonedLiveVolume(m: AttachMount, volume: AttachForkVolumeMount): boolean {
   if (volume.kind === 'live_mounts' || m.kind !== 'volume') return false
   return (
     m.name === volume.live.volumeName &&
@@ -217,9 +236,9 @@ function isClonedLiveVolume(m: AttachMount, volume: AttachForkVolumeMount): bool
 
 /**
  * The fork's hardened `docker run` argv (every value from the inspected primary rides as one argv element): bounded
- * cgroup limits, every writable named volume swapped for its per-fork clone (the SQLite data volume's, or one of
- * `appVolumes`: a writable live volume with neither throws), every bind / read-only volume `readonly`, and each primary
- * tmpfs as the fork's own `--tmpfs` (one colliding with any other fork mount target throws).
+ * cgroup limits, every writable mount swapped for the fork's own (the SQLite data volume's clone, or one of `ownMounts`:
+ * a writable live mount with neither throws), every read-only mount shared `readonly`, and each primary tmpfs as the
+ * fork's own `--tmpfs` (one colliding with any other fork mount target throws).
  */
 export function buildAttachForkRunArgs(input: {
   readonly runId: string
@@ -231,8 +250,8 @@ export function buildAttachForkRunArgs(input: {
   /** The streamed SQLite fork snapshot's mount (its private host dir at `/kovo-sqlite-fork`, or its file). */
   readonly staged: StagedForkMount
   readonly volume: AttachForkVolumeMount
-  /** The per-fork clone of every other writable named volume ({@link cloneAttachAppVolumes}). */
-  readonly appVolumes: readonly AttachAppVolumeClone[]
+  /** The fork's own replacement of every other writable mount (`cloneForkAppMounts`, its private sentinel dir). */
+  readonly ownMounts: readonly ForkOwnMount[]
   readonly owner: Record<string, string>
   /** Operator env holding the `KOVO_LAB_MAX_*` ceilings the fork's limits clamp to. */
   readonly env: NodeJS.ProcessEnv
@@ -271,22 +290,13 @@ export function buildAttachForkRunArgs(input: {
   const { volume } = input
   let mountArgs: string[] = []
   for (const m of t.mounts) {
-    if (m.kind === 'bind' || m.readOnly) {
-      const source =
-        m.kind === 'volume' ? `type=volume,source=${m.name}` : `type=bind,source=${m.source}`
-      mountArgs.push('--mount', `${source},target=${m.target},readonly`)
-      continue
-    }
+    const source =
+      m.kind === 'volume' ? `type=volume,source=${m.name}` : `type=bind,source=${m.source}`
+    if (m.readOnly) mountArgs.push('--mount', `${source},target=${m.target},readonly`)
     // The SQLite data volume rides writable here and is swapped for its clone below.
-    const clone = isClonedLiveVolume(m, volume)
-      ? m.name
-      : input.appVolumes.find(c => c.live === m.name && c.target === posix.normalize(m.target))
-          ?.cloneName
-    if (clone === undefined)
-      throw new Error(
-        `lab attach fork: writable volume ${m.name} at ${m.target} has no per-fork clone`,
-      )
-    mountArgs.push('--mount', `type=volume,source=${clone},target=${m.target}`)
+    else if (isClonedLiveVolume(m, volume))
+      mountArgs.push('--mount', `${source},target=${m.target}`)
+    else mountArgs.push('--mount', ownMountFor(input.ownMounts, m))
   }
   switch (volume.kind) {
     case 'live_mounts':
@@ -391,14 +401,6 @@ export function forgetAttachForkArtifact(
   })
 }
 
-/** A writable live named volume the fork mounts as its own clone (never the live volume). */
-export interface AttachAppVolumeClone {
-  readonly live: string
-  /** The normalized mount target. */
-  readonly target: string
-  readonly cloneName: string
-}
-
 /** One per-fork clone volume: named write-ahead before `volume create`, `created` once the engine made it. */
 export interface AttachForkVolumeClone {
   readonly volume: LabPrimaryVolume
@@ -412,9 +414,30 @@ export interface AttachForkVolumeIo {
 }
 
 /**
- * Names `into` write-ahead, appends it to `clones` (so teardown reaps it whatever fails next), creates it labelled
- * `role=fork` and copies the live `fromVolume` into it read-only (`copyIntoLabVolumeClone`, as `into.user`).
+ * Names `into` write-ahead, appends it to `clones` (so teardown reaps it whatever fails next) and creates it labelled
+ * `role=fork`; returns those labels for its copy helper.
  */
+export async function createForkCloneVolume(
+  io: AttachForkVolumeIo,
+  input: { readonly runId: string; readonly into: LabPrimaryVolume },
+  clones: AttachForkVolumeClone[],
+  signal: AbortSignal,
+): Promise<string[]> {
+  const { docker, supervisor } = io
+  const { runId, into } = input
+  const labels = labVolumeCloneLabels(runId, {
+    [LAB_LABELS.role]: 'fork',
+    ...supervisor.ownerExtraLabels(),
+  })
+  writeAheadAttachFork(supervisor, runId, { kind: 'volume', name: into.volumeName })
+  const clone: AttachForkVolumeClone = { volume: into, created: false }
+  clones.push(clone)
+  await createLabVolumeClone(docker, { volumeName: into.volumeName, labels }, signal)
+  clone.created = true
+  return labels
+}
+
+/** {@link createForkCloneVolume}, then the live `fromVolume` copied into it read-only, as `into.user`. */
 export async function cloneAttachForkVolume(
   io: AttachForkVolumeIo,
   input: {
@@ -426,56 +449,10 @@ export async function cloneAttachForkVolume(
   clones: AttachForkVolumeClone[],
   signal: AbortSignal,
 ): Promise<void> {
-  const { docker, supervisor } = io
-  const { runId, imageName, fromVolume, into } = input
-  const labels = labVolumeCloneLabels(runId, {
-    [LAB_LABELS.role]: 'fork',
-    ...supervisor.ownerExtraLabels(),
-  })
-  writeAheadAttachFork(supervisor, runId, { kind: 'volume', name: into.volumeName })
-  const clone: AttachForkVolumeClone = { volume: into, created: false }
-  clones.push(clone)
-  await createLabVolumeClone(docker, { volumeName: into.volumeName, labels }, signal)
-  clone.created = true
+  const { imageName, fromVolume, into } = input
+  const labels = await createForkCloneVolume(io, input, clones, signal)
   const context = 'lab attach fork volume clone'
-  await copyIntoLabVolumeClone(docker, { into, fromVolume, imageName, labels, context }, signal)
-}
-
-/**
- * Clones every writable named volume of the primary other than the SQLite data volume (its private cache / session /
- * var state: a volume shared with any other running container already refused the fork at admission) into a fresh
- * per-fork volume owned by `forkUser`, appending each to `clones`; returns the mounts {@link buildAttachForkRunArgs}
- * swaps in.
- */
-export async function cloneAttachAppVolumes(
-  io: AttachForkVolumeIo,
-  input: {
-    readonly runId: string
-    readonly template: AttachForkTemplate
-    readonly forkUser: string
-    readonly volume: AttachForkVolumeMount
-  },
-  clones: AttachForkVolumeClone[],
-  signal: AbortSignal,
-): Promise<AttachAppVolumeClone[]> {
-  const { runId, template, forkUser, volume } = input
-  const cloned: AttachAppVolumeClone[] = []
-  for (const m of template.mounts) {
-    if (m.kind !== 'volume' || m.readOnly || isClonedLiveVolume(m, volume)) continue
-    const target = posix.normalize(m.target)
-    const into: LabPrimaryVolume = {
-      kind: 'volume',
-      volumeName: labDataVolumeName(runId, 'fork', randomBytes(4).toString('hex')),
-      volumeNonce: '',
-      dataDir: target,
-      baselineVolume: null,
-      user: forkUser,
-    }
-    const clone = { runId, imageName: template.image, fromVolume: m.name, into }
-    await cloneAttachForkVolume(io, clone, clones, signal)
-    cloned.push({ live: m.name, target, cloneName: into.volumeName })
-  }
-  return cloned
+  await copyIntoLabVolumeClone(io.docker, { into, fromVolume, imageName, labels, context }, signal)
 }
 
 /** How often a booting fork's container liveness is read while its health check runs. */

@@ -119,6 +119,10 @@ import {
   canSettle as browser_sso_can_settle,
   spec as browser_sso_route,
 } from './browser_sso.route.ts'
+import {
+  canSettle as browser_cswsh_can_settle,
+  spec as browser_cswsh_route,
+} from './browser_cswsh.route.ts'
 import { canSettle as xss_stored_can_settle, spec as xss_stored_route } from './xss_stored.route.ts'
 import {
   canSettle as cryptographic_scope_replay_can_settle,
@@ -158,6 +162,7 @@ const ROUTE_SPECS = {
   browser_csrf: browser_csrf_route,
   browser_clickjacking: browser_clickjacking_route,
   browser_sso: browser_sso_route,
+  browser_cswsh: browser_cswsh_route,
   xss_stored: xss_stored_route,
 }
 
@@ -193,6 +198,7 @@ const ROUTE_CAN_SETTLE = {
   browser_csrf: browser_csrf_can_settle,
   browser_clickjacking: browser_clickjacking_can_settle,
   browser_sso: browser_sso_can_settle,
+  browser_cswsh: browser_cswsh_can_settle,
   xss_stored: xss_stored_can_settle,
   cryptographic_scope_replay: cryptographic_scope_replay_can_settle,
   economic_conservation: economic_conservation_can_settle,

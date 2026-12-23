@@ -6,6 +6,7 @@
  *   (c) AIMD recovery steps `+1 req/s` once per window (never per response), capped by a declared `quota / window`;
  *   (d) `retryAfterMs` survives from the `BROKER_THROTTLED` deferral into the script-visible prove error.
  */
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
@@ -56,7 +57,7 @@ function clockBroker(clock: { t: number }): ClockBroker {
     circuitWindowMs: 10_000,
     circuitBackoffBaseMs: 1_000,
     circuitBackoffMaxMs: 30_000,
-    now: () => clock.t,
+    runtime: liveRuntimeAtWall(() => clock.t),
   })
 }
 

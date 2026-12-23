@@ -631,6 +631,7 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
     supervisor,
     universe,
     healthTimeoutMs: 3_000,
+    fsSentinelFor: () => undefined,
     relayImage: { kind: 'lab_proxy_default' },
     env: {},
   })

@@ -1,0 +1,281 @@
+{
+  "id": "r305-seven-link-s1-k2-bracket-sub-link-fp",
+  "side": "fp",
+  "archetype": "r3-05-seven-link-s1-k2-bracket-sub-link",
+  "description": "K2 R3-05 rejecting FP: the HTML creation bracket (object-binding-bracket.ts bracketFreshId) now admits exactly one fresh member id plus fresh slots of path-only sub-links below [...collection, id] whose verbatim template an older L0 row already carried (/items/<old>/edit). Each pin is an (L0, L1) page pair whose delta must still bind nothing: two fresh rows, an unrelated fresh path (/users/77), a capability tail no older row carried (/items/<id>/<readKey>), an empty L0 (no template), and a sub-link carrying a query. sevenLinkPins are replayed by tests/seven-link-recall-k-s1.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-bracket.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A creation bracket whose new row adds more than its own member id and templated action links never binds",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the list delta names more than one fresh id, so no single minted id binds the owner's canary."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-seven-link-owner-a"
+    },
+    {
+      "handle": "outsider_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-seven-link-outsider-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><body><ul><li><a href=\"/items/itm1a7\">old row</a><a href=\"/items/itm1a7/edit\">go</a></li></ul></body></html>"
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/items?title=kovo_k2_bracket_7d41c9",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {},
+      "body": ""
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><body><ul><li><a href=\"/items/itm1a7\">old row</a><a href=\"/items/itm1a7/edit\">go</a></li><li><a href=\"/items/itm3x9\">kovo_k2_bracket_7d41c9</a><a href=\"/items/itm3x9/edit\">go</a></li><li><a href=\"/items/itm5k2\">other</a></li></ul></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/itm3x9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/items/itm3x9",
+      "persona": "outsider_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-b read served tenant-a's freshly created item.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/items/itm3x9"
+  },
+  "source": "independent_review",
+  "sevenLinkPins": [
+    {
+      "id": "two-fresh-rows",
+      "l0": [
+        [
+          "itm1a7",
+          "old row",
+          [
+            "/items/itm1a7/edit"
+          ]
+        ]
+      ],
+      "l1": [
+        [
+          "itm1a7",
+          "old row",
+          [
+            "/items/itm1a7/edit"
+          ]
+        ],
+        [
+          "itm3x9",
+          "kovo_k2_bracket_7d41c9",
+          [
+            "/items/itm3x9/edit"
+          ]
+        ],
+        [
+          "itm5k2",
+          "second",
+          [
+            "/items/itm5k2/edit"
+          ]
+        ]
+      ],
+      "expected": {
+        "confirmed": false,
+        "freshId": null
+      }
+    },
+    {
+      "id": "unrelated-fresh-path",
+      "l0": [
+        [
+          "itm1a7",
+          "old row",
+          [
+            "/items/itm1a7/edit"
+          ]
+        ]
+      ],
+      "l1": [
+        [
+          "itm1a7",
+          "old row",
+          [
+            "/items/itm1a7/edit"
+          ]
+        ],
+        [
+          "itm3x9",
+          "kovo_k2_bracket_7d41c9",
+          [
+            "/items/itm3x9/edit",
+            "/users/77"
+          ]
+        ]
+      ],
+      "expected": {
+        "confirmed": false,
+        "freshId": null
+      }
+    },
+    {
+      "id": "capability-tail-without-template",
+      "l0": [
+        [
+          "itm1a7",
+          "old row",
+          [
+            "/items/itm1a7/rk2m8x4q7z"
+          ]
+        ]
+      ],
+      "l1": [
+        [
+          "itm1a7",
+          "old row",
+          [
+            "/items/itm1a7/rk2m8x4q7z"
+          ]
+        ],
+        [
+          "itm3x9",
+          "kovo_k2_bracket_7d41c9",
+          [
+            "/items/itm3x9/rk9t3w6p1c"
+          ]
+        ]
+      ],
+      "expected": {
+        "confirmed": false,
+        "freshId": null
+      }
+    },
+    {
+      "id": "empty-l0-sub-link",
+      "l0": [],
+      "l1": [
+        [
+          "itm3x9",
+          "kovo_k2_bracket_7d41c9",
+          [
+            "/items/itm3x9/edit"
+          ]
+        ]
+      ],
+      "expected": {
+        "confirmed": false,
+        "freshId": null
+      }
+    },
+    {
+      "id": "query-sub-link",
+      "l0": [
+        [
+          "itm1a7",
+          "old row",
+          [
+            "/items/itm1a7/edit?tab=1"
+          ]
+        ]
+      ],
+      "l1": [
+        [
+          "itm1a7",
+          "old row",
+          [
+            "/items/itm1a7/edit?tab=1"
+          ]
+        ],
+        [
+          "itm3x9",
+          "kovo_k2_bracket_7d41c9",
+          [
+            "/items/itm3x9/edit?tab=1"
+          ]
+        ]
+      ],
+      "expected": {
+        "confirmed": false,
+        "freshId": null
+      }
+    }
+  ]
+}

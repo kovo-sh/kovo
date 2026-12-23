@@ -66,6 +66,7 @@ import {
   type DimensionBoundedEffect,
   type EffectControlledCausalProofSpec,
 } from '../src/server/kernel/causal/evaluator.ts'
+import { ledgerPoisonArms } from '../src/server/kernel/causal/adapters/ledger-write-floor.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
@@ -1185,6 +1186,8 @@ describe('mixed_op_race: mixed_op_race leaf over sealed burst and sequential-twi
       twins: [[s.arms[5]!, s.arms[6]!]],
       race,
       leafArms: [s.arms[0]!, s.arms[3]!, s.arms[4]!, s.arms[7]!],
+      // PPIR-W0: the sealer's floor (every unnamed poisoning arm; `extra` rows are never named).
+      ledgerWrites: ledgerPoisonArms(s.p, s.arms, new Set(s.ids.slice(0, 8))),
       premises: [],
     }
     return { s, e }
@@ -1312,6 +1315,68 @@ describe('mixed_op_race: mixed_op_race leaf over sealed burst and sequential-twi
     const twice = { ...e, racers: [s.arms[1]!, s.arms[1]!] as const }
     rejected(adaptMixedOpRace(twice, s.p), 'causal_spec_malformed', 'racers_not_distinct')
     rejected(adaptMixedOpRace({ ...e, twins: [] }, s.p), 'causal_spec_malformed', 'race_unbound')
+  })
+
+  /** PPIR-W0: an undeclared poisoning read (a `Set-Cookie` or `302` GET) and a statusless write. */
+  const poisoning: readonly (readonly [string, Raw])[] = [
+    [
+      'set-cookie GET',
+      {
+        method: 'GET',
+        pathAndQuery: '/api/session',
+        requestHeaders: plane('attacker'),
+        status: 200,
+        responseHeaders: { ...JSON_HDR, 'set-cookie': 'sid=rotated; Path=/' },
+        responseBody: '{}',
+      },
+    ],
+    [
+      '302 GET',
+      {
+        method: 'GET',
+        pathAndQuery: '/api/coupons/reset',
+        requestHeaders: plane('attacker'),
+        status: 302,
+        responseHeaders: { location: '/api/coupons' },
+        responseBody: '',
+      },
+    ],
+    // A `null` status never projects (the sealer's whole ledger is `ledger_unsealed`); `0` is the aborted wire's.
+    ['statusless write', { ...redeem(16, 200), status: 0, responseHeaders: {}, responseBody: '' }],
+  ]
+  for (const [label, raw] of poisoning) {
+    test(`TP PPIR-W0: an unnamed ${label} between the runs leaves the quiet windows intact`, () => {
+      const { s, e } = fixture([11, 12], 409, [stamped(raw, 22, 23)])
+      assert.equal(e.ledgerWrites.length, 1)
+      assert.ok(adaptMixedOpRace(e, s.p).ok)
+    })
+    test(`FP PPIR-W0: an unnamed ${label} inside a run window fails closed`, () => {
+      // Inside the burst (between the slots and the settled readback), and straddling the twin's baseline.
+      for (const [sent, done] of [
+        [17, 18],
+        [24, 26],
+      ] as const) {
+        const { s, e } = fixture([11, 12], 409, [stamped(raw, sent, done)])
+        rejected(
+          adaptMixedOpRace(e, s.p),
+          'causal_effect_unwitnessed',
+          'intervening_mutations_not_excluded',
+        )
+      }
+      // An unstamped poisoning exchange cannot be excluded from any window.
+      const { s, e } = fixture([11, 12], 409, [raw])
+      rejected(
+        adaptMixedOpRace(e, s.p),
+        'causal_effect_unwitnessed',
+        'intervening_mutations_not_excluded',
+      )
+    })
+  }
+
+  test('clean twin PPIR-W0: a cookie-less 200 GET inside the window is a safe read, never a floor write', () => {
+    const { s, e } = fixture([11, 12], 409, [stamped(couponState([]), 17, 18)])
+    assert.deepEqual(e.ledgerWrites, [])
+    assert.ok(adaptMixedOpRace(e, s.p).ok)
   })
 })
 

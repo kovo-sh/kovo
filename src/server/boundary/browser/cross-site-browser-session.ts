@@ -1,6 +1,6 @@
 /**
  * Mode 2 cross-site browser session (`layer: boundary`): the ONE real-Chromium primitive for cross-site witnesses (the
- * `header_contract` CORS credentialed read and the cross-origin WebSocket handshake). A sandboxed Chromium, launched with
+ * `header_contract` CORS credentialed read and the script-drivable `kovo.crossSite()` origin). A sandboxed Chromium, launched with
  * the session's ephemeral CA SPKI pin (`cross-site-proxy.ts`), opens a REAL network document on a host-owned virtual
  * origin (`kovo-xs-<hex>.invalid`, or the round's minted canary host) served through the loopback proxy, so the page is a
  * genuine cross-site context and Chromium's own SOP / CORS / SameSite / cookie policy decides every exchange:
@@ -56,8 +56,6 @@ import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.t
 
 export type { CrossSiteOriginPageSession, CrossSiteSessionCookie }
 
-// kovo-cap: physical:BROWSER_CSWSH_WITNESS_FRAMES — per-probe received-frame digests (surplus counted, never kept).
-export const CSWSH_WITNESS_MAX_FRAMES = 256
 /** Chromium's Local Network Access permission, granted to the virtual origin ONLY (orthogonal to SOP / CORS). */
 const LOCAL_NETWORK_ACCESS = 'local-network-access'
 const ROUTE_INSTALLERS = ['route', 'routeFromHAR', 'routeWebSocket'] as const
@@ -457,165 +455,6 @@ export async function runCrossSiteRead(
       body: r.body,
       seededCookies: seeds.length,
       attachedCookies,
-    }
-  } finally {
-    await session.close()
-    channel.close(true)
-  }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Cross-origin WebSocket (CSWSH) witness
-// ---------------------------------------------------------------------------------------------
-
-interface PageWsObservation {
-  readonly connected: boolean
-  readonly closeCode: number | null
-  readonly blockedByBrowser: boolean
-  readonly digests: string[]
-  readonly omitted: number
-}
-
-/** Runs inside Chromium on the cross-site page: one real cross-origin socket, frames digested in-page. */
-async function pageCrossOriginWs(arg: {
-  url: string
-  observeMs: number
-  maxFrames: number
-}): Promise<PageWsObservation> {
-  let ws: WebSocket
-  try {
-    ws = new WebSocket(arg.url)
-  } catch {
-    return { connected: false, closeCode: null, blockedByBrowser: true, digests: [], omitted: 0 }
-  }
-  ws.binaryType = 'arraybuffer'
-  const hex = (buf: ArrayBuffer) =>
-    Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('')
-  const digests: Array<Promise<string>> = []
-  let omitted = 0
-  let connected = false
-  const closeCode = await new Promise<number>(resolve => {
-    const timer = setTimeout(() => ws.close(1000), arg.observeMs)
-    ws.onopen = () => {
-      connected = true
-    }
-    ws.onmessage = (ev: MessageEvent<string | ArrayBuffer>) => {
-      if (digests.length >= arg.maxFrames) return void (omitted += 1)
-      const bytes =
-        typeof ev.data === 'string' ? new TextEncoder().encode(ev.data) : new Uint8Array(ev.data)
-      digests.push(crypto.subtle.digest('SHA-256', bytes).then(hex))
-    }
-    ws.onclose = ev => {
-      clearTimeout(timer)
-      resolve(ev.code)
-    }
-  })
-  return {
-    connected,
-    closeCode,
-    blockedByBrowser: false,
-    digests: await Promise.all(digests),
-    omitted,
-  }
-}
-
-/** Host-side cross-origin WebSocket (CSWSH) probe: the target socket and the persona whose issued cookies Chromium holds. */
-export interface CrossOriginWsProbeRequest {
-  readonly targetWsUrl: string
-  readonly persona: string
-  /** Operator wall-clock window (ms) the page keeps the socket before closing it (a pending handshake fails then). */
-  readonly observeMs: number
-}
-
-/** Chromium's own outcome of `new WebSocket(target)` run on a host-owned cross-site origin (never a forged cookie). */
-export type BrowserCrossOriginWsWitness =
-  | {
-      readonly kind: 'observed'
-      readonly browserContextId: string
-      readonly canaryOrigin: string
-      readonly connected: boolean
-      /** SHA-256 (hex) of each received frame's bytes in arrival order; payloads never leave the page. */
-      readonly receivedFrameDigests: readonly string[]
-      /** Frames past the registered digest ceiling (counted, never digested). */
-      readonly frameDigestsOmitted: number
-      readonly closeCode: number | null
-      /** Chromium refused the socket itself (constructor threw): no handshake ever left the browser. */
-      readonly blockedByBrowser: boolean
-      readonly seededCookies: number
-    }
-  | { readonly kind: 'unavailable'; readonly reason: string }
-
-/** `ws:` / `wss:` target and the http(s) origin its handshake (and cookie scope) belongs to; a string = refusal. */
-function wsProbeTarget(raw: string): { readonly url: URL; readonly httpOrigin: URL } | string {
-  if (!URL.canParse(raw)) return 'cswsh_probe_url_invalid'
-  const url = new URL(raw)
-  if (url.protocol !== 'ws:' && url.protocol !== 'wss:') return 'cswsh_probe_url_not_websocket'
-  return {
-    url,
-    httpOrigin: new URL(`${url.protocol === 'wss:' ? 'https:' : 'http:'}//${url.host}`),
-  }
-}
-
-/** One Mode 2 CSWSH witness: the persona's own cookies seeded, the socket opened from a fresh virtual cross-site page. */
-export async function runCrossSiteWsProbe(
-  req: CrossOriginWsProbeRequest,
-  grant: Grant,
-  signal: AbortSignal,
-  launcher?: CrossSiteLauncher,
-): Promise<BrowserCrossOriginWsWitness> {
-  assertBrowserTierEnabled(grant)
-  const target = wsProbeTarget(req.targetWsUrl)
-  if (typeof target === 'string') return { kind: 'unavailable', reason: target }
-  if (!Number.isFinite(req.observeMs) || req.observeMs <= 0)
-    return { kind: 'unavailable', reason: 'cswsh_probe_observe_window_invalid' }
-  if (!grant.canRead(target.httpOrigin.origin)) {
-    grant.audit('denied', target.httpOrigin.origin)
-    return { kind: 'unavailable', reason: 'cswsh_probe_target_out_of_grant' }
-  }
-  const cookies = personaCrossSiteCookies(grant.personas?.get(req.persona), target.httpOrigin)
-  const { seeds, dropped } = crossSiteSeedCookies(cookies, target.httpOrigin)
-  if (seeds.length === 0)
-    return {
-      kind: 'unavailable',
-      reason: nothingSeedable('cswsh_probe_persona_no_browser_cookies', dropped),
-    }
-  const session = await openCrossSiteBrowserSession(
-    {
-      target: target.httpOrigin,
-      virtualHost: mintCrossSiteVirtualHost(),
-      seeds,
-      origin: { scheme: crossSiteVirtualScheme(target.httpOrigin), extraUpstreams: new Map() },
-      signal,
-    },
-    launcher,
-  )
-  if (session.kind === 'unavailable') return session
-  const channel = openCrossSiteChannel(grant, req.persona)
-  try {
-    signal.throwIfAborted()
-    const seen = await session.page.evaluate(pageCrossOriginWs, {
-      url: target.url.href,
-      observeMs: req.observeMs,
-      maxFrames: CSWSH_WITNESS_MAX_FRAMES,
-    })
-    if (seen.omitted > 0) {
-      process.emitWarning(
-        `CSWSH witness kept ${seen.digests.length} frame digests, ${seen.omitted} omitted`,
-        {
-          code: 'KOVO_BROWSER_CSWSH_FRAMES_TRUNCATED',
-        },
-      )
-    }
-    return {
-      kind: 'observed',
-      browserContextId: session.browserContextId,
-      canaryOrigin: session.canaryOrigin,
-      connected: seen.connected,
-      receivedFrameDigests: seen.digests,
-      frameDigestsOmitted: seen.omitted,
-      closeCode: seen.closeCode,
-      blockedByBrowser: seen.blockedByBrowser,
-      seededCookies: seeds.length,
     }
   } finally {
     await session.close()

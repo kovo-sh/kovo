@@ -4,7 +4,10 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
+import { Worker } from 'node:worker_threads'
+import { LEAK_DETECTOR_PRELOAD_PATH } from '../scripts/runtime-profile.ts'
 import { buildCodeGraph } from '../src/server/discovery/code-graph/index.ts'
+import type { ShardItem, ShardMessage } from '../src/server/discovery/code-graph/types.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { CODE_GRAPH_CORPUS, writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 
@@ -18,7 +21,7 @@ describe('code-graph builder (Tree-sitter -> SQLite)', () => {
     root = writeCodeGraphCorpus()
     dbPath = join(root, '..', `${root.split('/').pop()}.sqlite`)
     const t0 = performance.now()
-    const stats = await buildCodeGraph(root, dbPath)
+    const stats = await buildCodeGraph(root, dbPath, null)
     buildMs = performance.now() - t0
     assert.equal(stats.files, Object.keys(CODE_GRAPH_CORPUS).length)
     assert.equal(stats.walkTruncated, false)
@@ -138,5 +141,25 @@ describe('code-graph builder (Tree-sitter -> SQLite)', () => {
       renameSync(roDb, dbPath)
       rmSync(roDir, { recursive: true, force: true })
     }
+  })
+
+  it('the parser worker exits cleanly under the test-runner flags it inherits in a gate', async () => {
+    // A `node:test` root started in the worker (by the preload) spins at exit until ERR_WORKER_OUT_OF_MEMORY.
+    const shard: ShardItem[] = [
+      { rel: 'a.ts', grammar: 'typescript', text: 'export const a = 1\n' },
+    ]
+    const worker = new Worker(
+      new URL('../src/server/discovery/code-graph/worker-entry.ts', import.meta.url),
+      {
+        workerData: { shard },
+        execArgv: ['--import', LEAK_DETECTOR_PRELOAD_PATH, '--test', '--test-force-exit'],
+      },
+    )
+    const kinds: string[] = []
+    const errors: string[] = []
+    worker.on('message', (msg: ShardMessage) => kinds.push(msg.kind))
+    worker.on('error', err => errors.push(String(err)))
+    const code = await new Promise<number>(res => worker.once('exit', res))
+    assert.deepEqual({ kinds, errors, code }, { kinds: ['ready', 'file'], errors: [], code: 0 })
   })
 })

@@ -86,6 +86,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       stages,
       onWireError: (_ctx, err) => this.recordExchangeWireError(s, grant, s.signal, err),
       onHopLimit: () => this.denyH1Hop(s, req, grant, 'The response exceeded the redirect limit.'),
+      onSettled: () => s.wireDeadline.dispose(),
     }
   }
 
@@ -229,8 +230,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         s.url = new URL(prepared.url.href)
         s.jar = this.getOrCreateSessionJar(req, grant)
 
-        s.started = Date.now()
-        s.deadline = AbortSignal.any([s.signal, AbortSignal.timeout(s.timeoutMs)])
+        s.started = this.now()
+        s.deadline = s.wireDeadline.arm(s.signal, s.timeoutMs)
         s.redirectOrigins = new Set<string>([s.url.origin])
         s.activeMethod = req.method
         s.activeBody = prepared.preparedBody

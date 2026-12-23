@@ -1,0 +1,273 @@
+{
+  "id": "r305-seven-link-recall-k-s2-8ea23e1f3e60-fp",
+  "side": "fp",
+  "archetype": "r305-seven-link-recall-k-s2-8ea23e1f3e60-fp",
+  "description": "Rejecting FP (R3-05 independent review of K13, 3A): an application/json redemption whose public `state` parameter carries the victim canary spelled with JSON solidus escapes, so the raw request text never shows the canary bytes while the endpoint echoes the decoded value into its 2xx response. Only the decoded-parameter echo veto (case-folded JSON pairs read through the canary byte view) sees the request-side canary; it must reject as sso_canary_echo, never confirm. The confirming twin is the flat public-parameter JSON token request redeeming the leaked code.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/browser-sso.ts"
+    ],
+    "classes": [
+      "sso_credential_leak"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-522",
+    "category": "authentication",
+    "title": "SSO credential leak candidate rejected without a trusted cross-site receipt and anonymous redemption",
+    "vulnClass": "sso_credential_leak",
+    "impact": "Non-vulnerable: no credential-free redemption of a leaked artifact is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sso_credential_leak",
+    "claimedDelta": "A leaked authorization code redeemed via a JSON token request into the victim private profile.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/oauth/callback"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a redemption request whose decoded JSON parameter already carries the canary is an echo, never a leak\" }"
+  },
+  "source": "independent_review",
+  "browserSsoPins": [
+    {
+      "id": "r305-8ea23e1f-tp-flat-json-token-request",
+      "side": "tp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "senderOrigin": "https://app-b.example.test",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "POST",
+          "url": "https://app-b.example.test/oauth/token",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"grant_type\":\"authorization_code\",\"redirect_uri\":\"https://receiver.example.invalid/cb\"}"
+          },
+          "status": 400,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_grant\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "POST",
+          "url": "https://app-b.example.test/oauth/token",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"grant_type\":\"authorization_code\",\"redirect_uri\":\"https://receiver.example.invalid/cb\",\"code\":\"ac_Zr8Kq3Lm9Tx2Vb7Np4\"}"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"access_token\":\"at_opaque\",\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "r305-8ea23e1f-fp-json-solidus-escaped-canary-echo",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc/7Qm2Lx9Rt4/Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "senderOrigin": "https://app-b.example.test",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "POST",
+          "url": "https://app-b.example.test/oauth/token",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"grant_type\":\"authorization_code\",\"redirect_uri\":\"https://receiver.example.invalid/cb\",\"state\":\"vpc\\/7Qm2Lx9Rt4\\/Kz8WbN3\"}"
+          },
+          "status": 400,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_grant\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "POST",
+          "url": "https://app-b.example.test/oauth/token",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"grant_type\":\"authorization_code\",\"redirect_uri\":\"https://receiver.example.invalid/cb\",\"code\":\"ac_Zr8Kq3Lm9Tx2Vb7Np4\",\"state\":\"vpc\\/7Qm2Lx9Rt4\\/Kz8WbN3\"}"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"access_token\":\"at_opaque\",\"profile\":{\"privateNote\":\"vpc/7Qm2Lx9Rt4/Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_canary_echo"
+      }
+    }
+  ]
+}

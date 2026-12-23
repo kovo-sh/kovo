@@ -43,13 +43,25 @@ export function ledgerWriteFloor(
   ledger: readonly CustodyArm[],
   named: ReadonlySet<string>,
 ): WriteFloor {
-  const poison = ledger
-    .filter(a => !named.has(a.fact.exchangeId) && poisons(p, a) && !isCleanClientRejection(p, a))
-    .map(a => a.fact.exchangeId)
+  const poison = ledgerPoisonArms(p, ledger, named).map(a => a.fact.exchangeId)
   return (cited, members) => {
     const own = new Set(members)
     return [...new Set([...cited, ...poison.filter(id => !own.has(id))])]
   }
+}
+
+/**
+ * PPIR-W0: the floor's injected arms (every unnamed poisoning exchange of the sealed ledger), for a leaf that judges
+ * its quiet window by sealed host spans rather than by a cited write group (the mixed-op race's run windows).
+ */
+export function ledgerPoisonArms(
+  p: FactEvidenceProjection,
+  ledger: readonly CustodyArm[],
+  named: ReadonlySet<string>,
+): readonly CustodyArm[] {
+  return ledger.filter(
+    a => !named.has(a.fact.exchangeId) && poisons(p, a) && !isCleanClientRejection(p, a),
+  )
 }
 
 export function floorDisclosure(d: ReadDisclosureEffect, floor: WriteFloor): ReadDisclosureEffect {

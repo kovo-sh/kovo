@@ -12,6 +12,7 @@
  *   4. A non-plain realm shim no carrier reads (a realm `URL` / `TextEncoder`) at `form` / `query` / `body` was copied to
  *      `{}` and sent an EMPTY carrier; now `sandbox_api_misuse` with zero requests sent.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { describe, it } from 'node:test'
@@ -73,7 +74,7 @@ async function inRealm(src: string): Promise<unknown> {
   const ctx = buildProveSandboxGlobals(
     Object.freeze({}),
     Object.freeze({ log: () => undefined }),
-    new ProveRoundClock(),
+    new ProveRoundClock(liveHostRuntime),
     INERT_PROVE_SCRIPT_GLOBALS,
   )
   return settleFromRealm(ctx, new Script(`(async () => {${src}})()`).runInContext(ctx))

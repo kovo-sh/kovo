@@ -278,7 +278,7 @@ export function openRunSession(
   source: Pick<TurnSource<unknown>, 'kind' | 'worker'>,
 ): RunSession {
   const { storage, trace } = graph
-  const startedAt = Date.now()
+  const startedAt = graph.runtime.wallNow()
   const maxDurationMs = graph.config.maxDurationMs
   // Opened after Phase-0 setup (`prepareRunForV9`), so a slow setup would push the duration-derived deadline past the
   // CLI's wake-armed hard stop: the session deadline is capped inside it (the horizon caps every stall credit too).

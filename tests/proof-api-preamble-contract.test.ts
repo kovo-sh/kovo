@@ -65,7 +65,7 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.match(CORE, /observe: \(\) => owner\.fetch\('\/api\/items\/' \+ id\), probe: \(\) =>/)
     assert.match(CORE, /kovo\.mint\('mutationCanary'\)/)
     assert.match(CORE, /kovo\.prove\(\{ control: \(\) => viewer\.fetch\(/)
-    assert.match(CORE, /\[prove-only\] personas send only inside kovo\.prove/)
+    assert.match(CORE, /without a fork, \[prove-only\] personas send only inside\s+kovo\.prove/)
     // ONE proof path: the universal kovo.prove marker; no competing kovo.diff / kovo.bind lead instruction.
     assert.match(CORE, /^Proofs: mark the ONE probe once with ONE call/m)
     assert.match(

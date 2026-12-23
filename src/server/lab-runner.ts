@@ -216,7 +216,8 @@ export class LabRunner extends LabRunnerBase {
         await binding.close() // fail closed: nothing left listening for a binding that never bound
         throw err
       })
-    return this.extServices.bind(runId, binding, { containers, docker: this.docker })
+    const attachDbWireJournal = this.wireSensors.attachDbWireJournal.bind(this.wireSensors, labRunId)
+    return this.extServices.bind(runId, binding, { containers, docker: this.docker, attachDbWireJournal })
   }
   /** The run's split-horizon resolver map (`LiveRunSession.labExtResolverMap`); empty when none is bound. */
   extResolverFor(runId: string): LabExtResolverMap {
@@ -289,6 +290,7 @@ export class LabRunner extends LabRunnerBase {
     exec: this.forkExec, supervisor: this.supervisor, universe: this.universePort,
     healthTimeoutMs: LAB_COLD_BOOT_DISCOVERY_MAX_MS, // no labConfig in attach mode: the cold-boot physical ceiling
     relayImage: labForkRelayImage(this.env),
+    fsSentinelFor: id => this.fsSentinelMountFor(id),
     env: this.env,
     discover: (origin, signal) => discoverAttachLiveDbs(this.forkExec, origin, signal),
   })

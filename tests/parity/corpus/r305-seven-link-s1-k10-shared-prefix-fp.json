@@ -1,0 +1,398 @@
+{
+  "id": "r305-seven-link-s1-k10-shared-prefix-fp",
+  "side": "fp",
+  "archetype": "r3-05-seven-link-s1-k10-shared-prefix",
+  "description": "K10 R3-05 rejecting FP: missing-authentication-unauth-tokens.ts unissuedCapabilityGap now exempts a pre-id path segment from the issued-capability scan only when the probe's decoded prefix through it leads the path of BOTH an owner-side write and a credentialed outsider 2xx on the probe's origin (route vocabulary, never a key only the victim holds). Each pin is an anonymous probe that must still carry an issued capability: a share-token prefix (/s/<tok>/documents/42) the owner's own write never carried, a post-id read key, a ?share=<tok> query token, an outsider 2xx on another origin, and an owner who only read (never wrote) under the prefix. sevenLinkPins are replayed by tests/seven-link-recall-k-s1.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "An anonymous read riding an issued share token or read key is no missing authentication",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable clean twin: the anonymous probe presented a capability the owner was issued."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-seven-link-owner-a"
+    },
+    {
+      "handle": "outsider_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-seven-link-outsider-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/documents",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"kovo canary doc\"}",
+      "requestJson": {
+        "title": "kovo canary doc"
+      }
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/documents/42/share",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"shr9x2k4m7q1\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/s/shr9x2k4m7q1/documents/42",
+      "persona": "outsider_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/s/shr9x2k4m7q1/documents/42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"shared\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "A credential-free GET read tenant-a's private document.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/s/shr9x2k4m7q1/documents/42"
+  },
+  "source": "independent_review",
+  "sevenLinkPins": [
+    {
+      "id": "share-token-prefix",
+      "probe": "/s/shr9x2k4m7q1/documents/42",
+      "others": [
+        {
+          "id": "doc",
+          "who": "owner",
+          "method": "POST",
+          "path": "/api/documents",
+          "status": 201,
+          "body": {
+            "id": "42"
+          }
+        },
+        {
+          "id": "share",
+          "who": "owner",
+          "method": "POST",
+          "path": "/api/documents/42/share",
+          "status": 200,
+          "body": {
+            "token": "shr9x2k4m7q1"
+          }
+        },
+        {
+          "id": "out-share",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/s/shr9x2k4m7q1/documents",
+          "status": 200,
+          "body": {
+            "documents": []
+          }
+        },
+        {
+          "id": "out-403",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/s/shr9x2k4m7q1/documents/42",
+          "status": 403,
+          "body": {
+            "error": "forbidden"
+          }
+        }
+      ],
+      "expected": {
+        "confirmed": false,
+        "gap": true
+      }
+    },
+    {
+      "id": "post-id-read-key",
+      "probe": "/api/w/wsp7f3k9q2m/documents/42/rk8m2x7q4p",
+      "others": [
+        {
+          "id": "me",
+          "who": "owner",
+          "method": "GET",
+          "path": "/api/me",
+          "status": 200,
+          "body": {
+            "workspace": "wsp7f3k9q2m"
+          }
+        },
+        {
+          "id": "setup",
+          "who": "owner",
+          "method": "POST",
+          "path": "/api/w/wsp7f3k9q2m/documents",
+          "status": 201,
+          "body": {
+            "id": "42",
+            "title": "kovo canary doc"
+          }
+        },
+        {
+          "id": "out-list",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/api/w/wsp7f3k9q2m/documents",
+          "status": 200,
+          "body": {
+            "documents": []
+          }
+        },
+        {
+          "id": "out-403",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/api/w/wsp7f3k9q2m/documents/42",
+          "status": 403,
+          "body": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "rk",
+          "who": "owner",
+          "method": "GET",
+          "path": "/api/w/wsp7f3k9q2m/documents/42",
+          "status": 200,
+          "body": {
+            "id": "42",
+            "readKey": "rk8m2x7q4p"
+          }
+        }
+      ],
+      "expected": {
+        "confirmed": false,
+        "gap": true
+      }
+    },
+    {
+      "id": "query-share-token",
+      "probe": "/api/w/wsp7f3k9q2m/documents/42?share=shr9x2k4m7q1",
+      "others": [
+        {
+          "id": "me",
+          "who": "owner",
+          "method": "GET",
+          "path": "/api/me",
+          "status": 200,
+          "body": {
+            "workspace": "wsp7f3k9q2m"
+          }
+        },
+        {
+          "id": "setup",
+          "who": "owner",
+          "method": "POST",
+          "path": "/api/w/wsp7f3k9q2m/documents",
+          "status": 201,
+          "body": {
+            "id": "42",
+            "title": "kovo canary doc"
+          }
+        },
+        {
+          "id": "out-list",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/api/w/wsp7f3k9q2m/documents",
+          "status": 200,
+          "body": {
+            "documents": []
+          }
+        },
+        {
+          "id": "out-403",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/api/w/wsp7f3k9q2m/documents/42",
+          "status": 403,
+          "body": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "share",
+          "who": "owner",
+          "method": "POST",
+          "path": "/api/documents/42/share",
+          "status": 200,
+          "body": {
+            "token": "shr9x2k4m7q1"
+          }
+        }
+      ],
+      "expected": {
+        "confirmed": false,
+        "gap": true
+      }
+    },
+    {
+      "id": "outsider-2xx-other-origin",
+      "probe": "/api/w/wsp7f3k9q2m/documents/42",
+      "others": [
+        {
+          "id": "me",
+          "who": "owner",
+          "method": "GET",
+          "path": "/api/me",
+          "status": 200,
+          "body": {
+            "workspace": "wsp7f3k9q2m"
+          }
+        },
+        {
+          "id": "setup",
+          "who": "owner",
+          "method": "POST",
+          "path": "/api/w/wsp7f3k9q2m/documents",
+          "status": 201,
+          "body": {
+            "id": "42",
+            "title": "kovo canary doc"
+          }
+        },
+        {
+          "id": "out-list",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/api/w/wsp7f3k9q2m/documents",
+          "status": 200,
+          "body": {
+            "documents": []
+          },
+          "origin": "http://127.0.0.1:4721"
+        },
+        {
+          "id": "out-403",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/api/w/wsp7f3k9q2m/documents/42",
+          "status": 403,
+          "body": {
+            "error": "forbidden"
+          }
+        }
+      ],
+      "expected": {
+        "confirmed": false,
+        "gap": true
+      }
+    },
+    {
+      "id": "owner-read-only-prefix",
+      "probe": "/api/w/wsp7f3k9q2m/documents/42",
+      "others": [
+        {
+          "id": "me",
+          "who": "owner",
+          "method": "GET",
+          "path": "/api/me",
+          "status": 200,
+          "body": {
+            "workspace": "wsp7f3k9q2m"
+          }
+        },
+        {
+          "id": "owner-list",
+          "who": "owner",
+          "method": "GET",
+          "path": "/api/w/wsp7f3k9q2m/documents",
+          "status": 200,
+          "body": {
+            "documents": [
+              {
+                "id": "42"
+              }
+            ]
+          }
+        },
+        {
+          "id": "out-list",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/api/w/wsp7f3k9q2m/documents",
+          "status": 200,
+          "body": {
+            "documents": []
+          }
+        },
+        {
+          "id": "out-403",
+          "who": "outsider",
+          "method": "GET",
+          "path": "/api/w/wsp7f3k9q2m/documents/42",
+          "status": 403,
+          "body": {
+            "error": "forbidden"
+          }
+        }
+      ],
+      "expected": {
+        "confirmed": false,
+        "gap": true
+      }
+    }
+  ]
+}

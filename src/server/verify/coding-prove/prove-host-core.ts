@@ -56,6 +56,7 @@ import {
 import { provePriorRunGrants, type ProvePriorRunGrantPersonas } from './prove-prior-run-grants.ts'
 import { roundPlaneOriginsOf } from './prove-state-plane-domain.ts'
 import type { SettlementHoldRead } from './prove-settlement-clock.ts'
+import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { QueueWaitCredit } from './prove-realm-microtasks.ts'
 import {
   isUnroutedNearMiss,
@@ -161,6 +162,8 @@ export interface CodingProveHostOptions {
   readonly getRoleDenialWitnesses: ProveRoleWitnessPort
   /** The run's bound confirmation kernel (never a silently minted private instance). */
   readonly kernel: BoundKernel
+  /** The round / settlement clocks' runtime: the one the `originQuiesce` barrier stamps its hold deadlines on. */
+  readonly runtime: HostRuntime
   readonly defaultRoundTimeoutMs?: number
   /** The run's wall-clock horizon: a Round-2 timeout retry never outlives it. */
   readonly runHorizon: import('./prove-round2-timeout-retry.ts').ProveRunHorizon
@@ -227,6 +230,7 @@ export interface RoundQuietWindow {
 /** The run-scoped host configuration shared by every round (immutable after construction). */
 export interface ProveHostCore {
   readonly runId: string
+  readonly runtime: HostRuntime
   readonly targetOrigin: string
   readonly allowedOrigins: ReadonlySet<string>
   readonly sendFn: CodingProveHostOptions['send']
@@ -302,6 +306,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
   const generationOrdinals = new Map<string, number>()
   return {
     runId: opts.runId,
+    runtime: opts.runtime,
     targetOrigin,
     allowedOrigins: allowedSet,
     // RSR-W0 P1 #6: every host-persona hop's fact is attributed to the persona incarnation it rode.

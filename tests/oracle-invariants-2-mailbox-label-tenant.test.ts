@@ -5,7 +5,7 @@
  * disclosure on a bare-collection read. Only the whole domain, or a non-terminal label of >= 3 chars, names a tenant.
  *
  * Pins: the unit counterexamples, the rejecting corpus case `r305-a2-tld-label-peer-slug-e3f4a7426935-fp`, and the
- * clean-twin mutator Family Q (`scripts/lib/clean-twin-mutators-r305-q-mailbox-label.mts`), whose mutants confirm on
+ * clean-twin mutator Family R (`scripts/lib/clean-twin-mutators-r305-r-mailbox-label.mts`), whose mutants confirm on
  * the pre-fix kernel and must reject on every confirming proof-receipt corpus TP it applies to.
  */
 import assert from 'node:assert/strict'
@@ -21,7 +21,7 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import { PROOF_RECEIPT_ORACLE } from '../scripts/lib/clean-twin-mutators-r305-q-mailbox-label.mts'
+import { PROOF_RECEIPT_ORACLE } from '../scripts/lib/clean-twin-mutators-r305-r-mailbox-label.mts'
 import {
   loadCorpus,
   replayCase,
@@ -96,9 +96,9 @@ describe('P0 e3f4a7426935: a mailbox suffix label never names a short peer tenan
   })
 })
 
-describe('clean-twin Family Q: own row under a peer-slug mailbox suffix', () => {
+describe('clean-twin Family R: own row under a peer-slug mailbox suffix', () => {
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
-    v => mutatorCategoryOf(v.name) === 'r305_q_mailbox_suffix_tenant',
+    v => mutatorCategoryOf(v.name) === 'r305_r_mailbox_suffix_tenant',
   )
   const subjectOf = (c: CorpusCase): FuzzSubject => ({
     kind: 'oracle_input',

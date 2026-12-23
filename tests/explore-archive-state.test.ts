@@ -10,6 +10,7 @@
  *
  * Defensive QA verification only: every exchange is a benign loopback GET against a test-owned fixture.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -110,7 +111,7 @@ function openRound() {
     const vmContext = createContext({ kovo: { http, ...(io.state ? { state: io.state } : {}) } })
     return {
       vmContext,
-      clock: new ProveRoundClock(),
+      clock: new ProveRoundClock(liveHostRuntime),
       scope: openVmRejectionScope(vmContext),
       roundAbort: new AbortController(),
       deferred: [],
@@ -136,6 +137,7 @@ function deps(counters: Map<string, number>, archive?: { scratchDir: string; run
     onCounter: (name: string, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
     reasonCodeOf: (err: unknown) => (err instanceof ExploreStateError ? err.reasonCode : undefined),
     errorClassOf: () => 'script_error' as const,
+    cancel: null,
     ...(archive ? { archive: { ...archive, shared: sharedOf(archive.scratchDir) } } : {}),
   }
 }

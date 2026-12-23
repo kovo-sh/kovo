@@ -10,6 +10,7 @@
  *   - policy primitives: structural reference scan, SRI verdict, one-hop scope-policy asset grant;
  *   - `browser_exec` settlement: `xss_no_sink_witness` names probeDocumentBytes + subresourceDenied.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
@@ -357,7 +358,7 @@ describe('browser_exec xss_no_sink_witness diagnostics', () => {
       oobMints: [],
       seq: 0,
       signal: new AbortController().signal,
-      clock: new ProveRoundClock(),
+      clock: new ProveRoundClock(liveHostRuntime),
       notes: new Map(),
       console: new ProveConsoleBuffer(t => t),
       session: 'r1:1',

@@ -12,6 +12,7 @@
  *
  * Defensive QA verification only: benign loopback requests against host-owned fixtures.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import {
@@ -57,7 +58,7 @@ describe('origin quiesce lease owner: no shared default worker', () => {
     assert.notEqual(a, b)
     assert.ok(![a, b].includes('default'))
     assert.equal(quiesceWorkerId({ assignmentId: ' asg-1 ' }), 'asg-1')
-    const quiesce = new BrokerOriginQuiesce()
+    const quiesce = new BrokerOriginQuiesce(liveHostRuntime)
     await assert.rejects(
       quiesce.acquireLease({ runKey: 'r', origin: ORIGIN, workerId: ' ', signal: null }),
       /non-empty assignmentId/,
@@ -65,7 +66,7 @@ describe('origin quiesce lease owner: no shared default worker', () => {
   })
 
   it('two workers serialize on one origin: the second lease waits until the first releases', async () => {
-    const quiesce = new BrokerOriginQuiesce()
+    const quiesce = new BrokerOriginQuiesce(liveHostRuntime)
     const acquire = (workerId: string) =>
       quiesce.acquireLease({ runKey: 'r', origin: ORIGIN, workerId, signal: null })
     const first = await acquire('asg-a')
@@ -88,7 +89,7 @@ describe('origin quiesce lease owner: no shared default worker', () => {
 describe('lazy hop-1 lease: a tenancy round leases its target origin before its first exchange there', () => {
   function host(oracle: string) {
     const log: string[] = []
-    const barrier = new OriginQuiesceBarrierRegistry().forRun(`open-${oracle}`)
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun(`open-${oracle}`)
     const port = barrierQuiescePort(barrier, 'test:prove')
     if (port.kind !== 'bound') throw new Error('bound port expected')
     const originQuiesce: ProveOriginQuiescePort = {
@@ -143,6 +144,7 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
   /** Worker B's prove host on the run barrier that sibling worker A shares; every hop is admitted like the broker. */
   function siblingRun(waitMaxMs?: number) {
     const barrier = new OriginQuiesceBarrierRegistry(
+      liveHostRuntime,
       waitMaxMs === undefined ? {} : { waitMaxMs },
     ).forRun('contested')
     const log: string[] = []

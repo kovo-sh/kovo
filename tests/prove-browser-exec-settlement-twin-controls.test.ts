@@ -10,6 +10,7 @@
  * The in-memory page model arms the C-8 binding like the scoped browser: a render attests iff its markup executes
  * `__kovoAttestExecution(<armed nonce>)`; a call with any other value is a rejected attempt.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
@@ -54,7 +55,7 @@ function newState(): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'r1:1',

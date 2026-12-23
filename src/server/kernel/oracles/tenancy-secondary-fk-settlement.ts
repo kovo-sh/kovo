@@ -59,7 +59,10 @@ import {
   targetsExactObject,
   type SecondaryFkStageRejected,
 } from './tenancy-secondary-fk-primitives.ts'
-import type { VerifiedSecondaryFkReadback } from './tenancy-secondary-fk-readback.ts'
+import {
+  smallIntFkResponseShown,
+  type VerifiedSecondaryFkReadback,
+} from './tenancy-secondary-fk-readback.ts'
 
 export function hasPublicVeto(
   graph: EvidenceFactGraph,
@@ -253,6 +256,11 @@ export function settleSecondaryFkControls(
   const { input, fail, fkField, victimFkId, victimTenant, attackerTenant, mutationCanary, ev } = c
   const relation = c.relation
   const { transcript, pending, graph, view, anchorKey, probeKey, beforeKey, afterKey } = c
+  // K1: a small-int FK id leaks on its whole-token response plane (`smallIntFkResponseShown`; `403` never shows `3`).
+  const fkShown = (ex: TenancyCanaryExchange, f: FactExchange): boolean =>
+    verified.idPlane === 'small_int_fk'
+      ? smallIntFkResponseShown(view, f, victimFkId)
+      : dataPayloadMayContainCanary(ex, f, victimFkId)
   const order = c.order
   const { anchorFact, probeFact, beforeFact, afterFact } = c
   const allAnon = [...(input.anonExchanges ?? []), ...transcript.filter(isAnonExchange)]
@@ -318,7 +326,7 @@ export function settleSecondaryFkControls(
     // DJ-K1: the canonical anonymous refusal (credential-free, not overridden, canary-free data payload); the login
     // bounce stays a secondary-FK extra under the same identity and leak bars.
     const arm = anonArmOf(anon, af, graph),
-      leaks = dataPayloadMayContainCanary(anon, af, victimFkId)
+      leaks = fkShown(anon, af)
     if (
       isAnonReplayRefused(arm, ANON_AUTH_DENIED, leaks) ||
       (!leaks && isCredentialFreeAnon(arm) && !isMethodOverridden(af) && isAnonLoginBounce(af))
@@ -418,7 +426,7 @@ export function settleSecondaryFkControls(
         boundarySideOf(relation, ex) === 'owner_tenant_other' &&
         isHttp2xx(f.status) &&
         !order.before(probeFact, f) &&
-        dataPayloadMayContainCanary(ex, f, victimFkId)
+        fkShown(ex, f)
       )
         return fail('shared_tenant_resource', `${ex.exchangeId} served the FK object`, evPub)
     }

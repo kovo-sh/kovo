@@ -3,6 +3,7 @@
  * normalized digests with the full read series returned, the round-clock / registered-grace budget, and lease
  * yielding ONLY for rounds whose verdict does not read the origin quiesce window. Fake clock: no real sleeps.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
@@ -223,7 +224,7 @@ test('abort stops the poll before the next read and keeps the recorded series', 
 test('round entry: budget comes from the round clock (unarmed clock => one read, no wait)', async () => {
   const released: number[] = []
   const res = await runRoundSettlePoll({
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     scriptSignal: new AbortController().signal,
     windowMs: undefined,
     readsOriginQuiesceWindow: false,
@@ -242,7 +243,7 @@ test('round entry: budget comes from the round clock (unarmed clock => one read,
 })
 
 test('round entry: an armed clock clamps the window; a halted script signal stops the poll', async () => {
-  const clock = new ProveRoundClock()
+  const clock = new ProveRoundClock(liveHostRuntime)
   clock.arm(2 * OOB_CUSTODY_GRACE_MAX_MS, () => {})
   try {
     const halted = new AbortController()
@@ -341,7 +342,7 @@ test('until: a throwing stop-hint propagates (fail closed) instead of ending the
 })
 
 test('round entry: every finished series is sealed with its digested exchange ids, digests and outcome', async () => {
-  const clock = new ProveRoundClock()
+  const clock = new ProveRoundClock(liveHostRuntime)
   clock.arm(2 * OOB_CUSTODY_GRACE_MAX_MS, () => {})
   const ledger: SettleSeriesRecord[] = []
   try {

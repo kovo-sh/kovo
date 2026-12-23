@@ -44,6 +44,8 @@ export interface CitationSource {
 export interface VerdictSubmissions {
   /** Check one raw `submit_verdict` call: `accepted` ends the conversation, `rejected` is its tool result. */
   readonly submit: (rawArguments: string) => SubmitVerdictCall
+  /** A call the turn guard refused (`judged-turn-verdict-guard.ts`): never a verdict, but its admission still stands. */
+  readonly withhold: (rawArguments: string) => void
   /** What the conversation settles with when it ends without an accepted call. */
   readonly unfinished: () => AttorneyInvocation
 }
@@ -119,14 +121,22 @@ export function createVerdictSubmissions(
   let lastRejected: AttorneyInvocation | null = null
   let spanRetry: SpanRetry = 'available'
   let admission: Admission = { kind: 'none' }
+  const read = (rawArguments: string) => {
+    const checked = checkSubmitVerdictCall(brief, rawArguments)
+    const decoded =
+      checked.invocation.kind === 'submitted'
+        ? decodeSubmitVerdict(checked.invocation.args, brief.labels)
+        : null
+    return { checked, decoded, admitted: decoded === null ? null : selfContradictionOf(decoded) }
+  }
   return {
+    withhold: rawArguments => {
+      const { admitted } = read(rawArguments)
+      if (admitted !== null && admission.kind === 'none')
+        admission = { kind: 'admitted', detail: admitted }
+    },
     submit: rawArguments => {
-      const checked = checkSubmitVerdictCall(brief, rawArguments)
-      const decoded =
-        checked.invocation.kind === 'submitted'
-          ? decodeSubmitVerdict(checked.invocation.args, brief.labels)
-          : null
-      const admitted = decoded === null ? null : selfContradictionOf(decoded)
+      const { checked, decoded, admitted } = read(rawArguments)
       const convicts =
         decoded?.kind === 'parsed' && decoded.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED'
       if (admission.kind === 'admitted' && (admitted !== null || convicts))

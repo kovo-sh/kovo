@@ -4,6 +4,7 @@
  * (the settlement's `foreign_exchange_in_burst_window` guard rejects ANY foreign exchange in the burst -> control span).
  * A standard `exclusive_prove` window (an RBAC round) still lets foreign reads straight through.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
@@ -31,7 +32,9 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve))
 
 let runSeq = 0
 const newBarrier = (holdMaxMs = 2_000): OriginQuiesceBarrier =>
-  new OriginQuiesceBarrierRegistry({ waitMaxMs: 2_000, holdMaxMs }).forRun(`aa-${(runSeq += 1)}`)
+  new OriginQuiesceBarrierRegistry(liveHostRuntime, { waitMaxMs: 2_000, holdMaxMs }).forRun(
+    `aa-${(runSeq += 1)}`,
+  )
 
 function track<T>(promise: Promise<T>) {
   const state: { settled: boolean; value?: T; error?: unknown } = { settled: false }
@@ -75,7 +78,7 @@ function roundOpenCore(barrier: OriginQuiesceBarrier, session = 'round-1') {
   const state = {
     explore: false,
     session,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     signal: new AbortController().signal,
     caller: { kind: 'run_session' as const },
   }

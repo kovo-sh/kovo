@@ -5,17 +5,19 @@
  * (`createTestRuntimeEnv` in `tests/helpers/with-env.ts`).
  */
 
+import { liveHostRuntime } from './host-runtime.ts'
+
 export interface RuntimeEnv {
   readonly env: Readonly<Record<string, string | undefined>>
   now(): number
   random(): number
 }
 
-/** Live process runtime: reads `process.env`, `Date.now`, and `Math.random` at call time. */
+/** Live process runtime: reads `process.env`, the live `HostRuntime` wall clock, and `Math.random` at call time. */
 export function defaultRuntimeEnv(): RuntimeEnv {
   return {
     get env() { return process.env },
-    now: () => Date.now(),
+    now: () => liveHostRuntime.wallNow(),
     random: () => Math.random(),
   }
 }

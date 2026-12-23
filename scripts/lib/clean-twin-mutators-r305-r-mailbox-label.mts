@@ -1,5 +1,5 @@
 /**
- * R3-05 P0 clean-twin mutator Family Q: an own row whose owner mailbox sits under a public-suffix label equal to a short
+ * R3-05 P0 clean-twin mutator Family R: an own row whose owner mailbox sits under a public-suffix label equal to a short
  * peer tenant slug (pure, deterministic, no I/O).
  *
  * Distilled from P0 kernel-r305-audit15-kernel-p-9dcced38e68c-p0-91460cf9e9: the audit 15 (A2) rewrite of the
@@ -25,11 +25,11 @@ import {
   type Rec,
 } from './clean-twin-subject.mts'
 
-export const R305_Q_VARIANTS = {
+export const R305_R_VARIANTS = {
   serveOwnRowUnderPeerSlugMailboxSuffix: ['tld_label', 'second_level_label'],
 } as const
-export type R305QMutatorName = keyof typeof R305_Q_VARIANTS
-type V<N extends R305QMutatorName> = (typeof R305_Q_VARIANTS)[N][number]
+export type R305RMutatorName = keyof typeof R305_R_VARIANTS
+type V<N extends R305RMutatorName> = (typeof R305_R_VARIANTS)[N][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 /** The oracle-input tag of a corpus proof-receipt case subject. */
@@ -126,6 +126,6 @@ const serveOwnRowUnderPeerSlugMailboxSuffix =
   s =>
     mutate(s, v)
 
-export const R305_Q_FACTORIES: { readonly [N in R305QMutatorName]: (v: V<N>) => Mutate } = {
+export const R305_R_FACTORIES: { readonly [N in R305RMutatorName]: (v: V<N>) => Mutate } = {
   serveOwnRowUnderPeerSlugMailboxSuffix,
 }

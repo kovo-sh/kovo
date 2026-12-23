@@ -1,5 +1,6 @@
 /**
- * Browser-stack custody leaf (pure, sync, zero I/O) shared by the `browser_clickjacking` and `browser_sso` oracles:
+ * Browser-stack custody leaf (pure, sync, zero I/O) shared by the `browser_csrf`, `browser_clickjacking`, `browser_sso`
+ * and `browser_cswsh` oracles:
  * the host-sealed shapes the host records off the Chrome DevTools Protocol and its brokered wire, and the fail-closed
  * readers both oracles judge them through.
  *
@@ -43,6 +44,80 @@ export interface ChainLink {
 
 /** Strict causal host order of a chain, or the first link pair it cannot order. */
 export type ChainOrder = { readonly ok: true } | { readonly ok: false; readonly reason: string }
+
+/** Host-attested `SameSite` of the session cookie (`omitted`: the login `Set-Cookie` carried none). */
+export type AttestedSameSite = 'Strict' | 'Lax' | 'None' | 'omitted'
+
+/** One cookie the browser attached to a request (its own `Cookie` line / CDP association), value as a host HMAC. */
+export interface AttachedCookie {
+  readonly name: string
+  readonly valueHmac: string
+}
+
+/** The browser's attached-cookie list for one request, or a truncated record (proves nothing). */
+export type AttachedCookies =
+  | { readonly kind: 'lossless'; readonly cookies: readonly AttachedCookie[] }
+  | { readonly kind: 'truncated' }
+
+/** Host custody of one browser context and its attested session cookie. */
+export interface SealedBrowserStackCustody {
+  readonly sealed: boolean
+  readonly browserContextId: string
+  readonly authenticated: boolean
+  readonly sessionCookie: {
+    readonly name: string
+    readonly valueHmac: string
+    readonly sameSite: AttestedSameSite
+  }
+}
+
+declare const WS_BRAND: unique symbol
+/** Host-minted handle of one sealed WebSocket session (only the boundary recorder mints it). */
+export type SealedWsHandle = string & { readonly [WS_BRAND]: 'sealed_ws_session' }
+
+/**
+ * The host's canary scan of one frame's decoded payload bytes (the plaintext never enters the kernel): `carries` /
+ * `absent`, or `unreadable` (over-ceiling or undecodable payload: proves neither presence nor absence).
+ */
+export type CanaryHit =
+  | { readonly kind: 'carries' }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unreadable' }
+
+/** One data frame Chromium put on (or took off) the socket (`Network.webSocketFrameSent` / `...Received`). */
+export interface SealedWsFrame {
+  readonly direction: 'sent' | 'received'
+  readonly opcode: 'text' | 'binary'
+  /** SHA-256 (hex) of the decoded payload bytes. */
+  readonly digest: string
+  readonly canary: CanaryHit
+  readonly hostSpan: HostSpanRecord
+}
+
+/** Every data frame of one socket in wire order (`lossless`), or a truncated log (proves nothing). */
+export type WsFrameLog =
+  | { readonly kind: 'lossless'; readonly frames: readonly SealedWsFrame[] }
+  | { readonly kind: 'truncated'; readonly omitted: number }
+
+/** Chromium's own handshake outcome: an RFC 6455 upgrade, a refused handshake, or a socket the browser blocked itself. */
+export type WsHandshakeOutcome =
+  | { readonly kind: 'upgraded'; readonly status: 101; readonly acceptVerified: boolean }
+  | { readonly kind: 'refused'; readonly status: number }
+  | { readonly kind: 'blocked_by_browser' }
+
+/** Sealed CDP record of one browser WebSocket session (`Network.webSocket*`). */
+export interface SealedWebSocketSession {
+  readonly kind: 'sealed_ws_session'
+  readonly handle: SealedWsHandle
+  readonly browserContextId: string
+  readonly initiatorOrigin: string
+  readonly wsUrl: string
+  readonly handshakeHeaders: RecordedHeaders
+  readonly attachedCookies: AttachedCookies
+  readonly handshake: WsHandshakeOutcome
+  readonly handshakeSpan: HostSpanRecord
+  readonly frames: WsFrameLog
+}
 
 /** A non-array object (a recorded JSON record). */
 export const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
@@ -130,4 +205,21 @@ export function httpUrlOf(raw: unknown): URL | null {
     return null
   }
   return u.protocol === 'http:' || u.protocol === 'https:' ? u : null
+}
+
+/**
+ * The http(s) origin a `ws:` / `wss:` URL's handshake (and cookie scope) belongs to, else `null` (malformed, opaque,
+ * credential-bearing or not a WebSocket URL).
+ */
+export function wsHttpOrigin(wsUrl: unknown): string | null {
+  if (typeof wsUrl !== 'string') return null
+  let u: URL
+  try {
+    u = new URL(wsUrl)
+  } catch {
+    return null
+  }
+  if ((u.protocol !== 'ws:' && u.protocol !== 'wss:') || u.username !== '' || u.password !== '')
+    return null
+  return new URL(`${u.protocol === 'wss:' ? 'https:' : 'http:'}//${u.host}`).origin
 }

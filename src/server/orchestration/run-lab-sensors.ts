@@ -88,7 +88,7 @@ export function bindRunLabSensors(
   let disposed = false
   const sensors: LabExtPlaneCapturePort['sensors'] = {
     envelope: () => raw.sensors.envelope(),
-    status: () => raw.sensors.status(),
+    status: scope => raw.sensors.status(scope),
     telemetry: () => raw.sensors.telemetry(),
     watchSecret: secret => {
       if (disposed)

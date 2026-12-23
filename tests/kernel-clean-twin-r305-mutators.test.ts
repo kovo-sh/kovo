@@ -43,7 +43,8 @@ import type { DbRowMutatorName } from '../scripts/lib/clean-twin-mutators-dbrow.
 import type { R305NMutatorName } from '../scripts/lib/clean-twin-mutators-r305-n.mts'
 import type { R305OMutatorName } from '../scripts/lib/clean-twin-mutators-r305-o-flight.mts'
 import type { R305SignedUrlMutatorName } from '../scripts/lib/clean-twin-mutators-r305-signed-url.mts'
-import type { R305QMutatorName } from '../scripts/lib/clean-twin-mutators-r305-q-mailbox-label.mts'
+import type { R305CswshMutatorName } from '../scripts/lib/clean-twin-mutators-r305-cswsh.mts'
+import type { R305RMutatorName } from '../scripts/lib/clean-twin-mutators-r305-r-mailbox-label.mts'
 
 /**
  * Families A–L, the synthetic-shape meta-tests' scope. Family M (the 12 DB-plane owner-create arms) needs a sealed
@@ -51,7 +52,8 @@ import type { R305QMutatorName } from '../scripts/lib/clean-twin-mutators-r305-q
  * confirming `prerequisite_omission` input (`tests/protocol-state-prerequisite-clean-twin-mutator.test.ts`); Family O
  * needs a confirming composite Flight corpus TP (`tests/clean-twin-flight-auth-sink-row-mutator.test.ts`); Family P
  * needs a confirming `signed_url_mint` input (`tests/signed-url-parse-ambiguous-key-arm.test.ts`); Family Q needs a
- * confirming proof-receipt corpus TP (`tests/oracle-invariants-2-mailbox-label-tenant.test.ts`).
+ * confirming `browser_cswsh` input (`tests/kernel-browser-cswsh.test.ts`); Family R needs a confirming
+ * proof-receipt corpus TP (`tests/oracle-invariants-2-mailbox-label-tenant.test.ts`).
  */
 type ShapeMutatorName = Exclude<
   R305MutatorName,
@@ -59,14 +61,16 @@ type ShapeMutatorName = Exclude<
   | R305NMutatorName
   | R305OMutatorName
   | R305SignedUrlMutatorName
-  | R305QMutatorName
+  | R305CswshMutatorName
+  | R305RMutatorName
 >
 const SEEDED_FAMILIES: ReadonlySet<string> = new Set([
   'r305_m_db_create_binding',
   'r305_n_unattributed_effect',
   'r305_o_flight_auth_sink_row',
   'r305_p_signed_url_key_reading',
-  'r305_q_mailbox_suffix_tenant',
+  'r305_q_cswsh_negative_control',
+  'r305_r_mailbox_suffix_tenant',
 ])
 const SHAPE_POINTS = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => !SEEDED_FAMILIES.has(mutatorCategoryOf(v.name)),
@@ -577,7 +581,7 @@ const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
   test('22 Family A–L shape mutators register (27 -> 49, + 12 Family M -> 61) with distinct names', () => {
     assert.equal(R305.length, 22)
-    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 22 + 12 + 4 + 1 + 1 + 1 + 1)
+    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 22 + 12 + 4 + 1 + 1 + 1 + 1 + 1)
     assert.deepEqual(
       [...new Set(SHAPE_POINTS.map(v => v.name))].sort(),
       Object.keys(SIGNALS).sort(),

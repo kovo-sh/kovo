@@ -9,6 +9,7 @@
  *   (c) A C-8 binding call from an `about:srcdoc` / `about:blank` / `blob:` frame attests the inherited / creator
  *       origin; a foreign inherited origin, an opaque `data:` frame and `blob:null` never attest (0 FP).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -268,6 +269,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         personas: attestedPersonas([...PERSONAS]),
         send: recording.send,
         evidence: recording.evidence,
+        runtime: liveHostRuntime,
         kernel: createProveHostKernel(),
         endSession: NO_SESSION_JARS,
         sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },

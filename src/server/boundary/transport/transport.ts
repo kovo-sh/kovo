@@ -23,6 +23,8 @@ import { TLSSocket } from 'node:tls'
 import type { DetailedPeerCertificate } from 'node:tls'
 import type { Duplex } from 'node:stream'
 import type { PublicAddress, RawHttpResponse, TlsMetadata, Transport } from './broker.ts'
+import type { HostRuntime } from '../../core/fx/host-runtime.ts'
+import { TARGET_LOAD_POLICY_DEFAULTS } from '../../target-load-policy.ts'
 import { socketEgressIp } from '../egress/gateway.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -233,13 +235,44 @@ async function openMtlsHttp1Route(
 }
 
 /**
+ * Origins that recently failed to speak h2. The downgrade is a wait, not a verdict: once it lapses, the next idempotent
+ * request probes h2 again. A non-idempotent one stays on HTTP/1.1, since a failed probe could not be replayed.
+ */
+class H2DowngradeWaits {
+  readonly #runtime: HostRuntime
+  readonly #until = new Map<string, number>()
+
+  constructor(runtime: HostRuntime) {
+    this.#runtime = runtime
+  }
+
+  mark(key: string): void {
+    this.#until.set(key, this.#runtime.monotonicNow() + TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffMaxMs)
+  }
+
+  admitsH2(key: string, idempotent: boolean): boolean {
+    const until = this.#until.get(key)
+    return until === undefined || (idempotent && this.#runtime.monotonicNow() >= until)
+  }
+
+  /** The origin answered over h2: only now may non-idempotent requests ride it again. */
+  restore(key: string): void {
+    this.#until.delete(key)
+  }
+
+  clear(): void {
+    this.#until.clear()
+  }
+}
+
+/**
  * Build the broker's default transport: HTTP/2 when enabled, with a transparent fallback to the
  * supplied HTTP/1.1 implementation. Scope/approval/redaction all happen in the broker *before*
  * this function is called, so both paths share the exact same preflight.
  */
-export function createHttpTransport(config: TransportConfig, fallback: Transport): HttpTransport {
+export function createHttpTransport(config: TransportConfig, fallback: Transport, runtime: HostRuntime): HttpTransport {
   const sessions = new Map<string, Http2PoolEntry>()
-  const unavailable = new Set<string>()
+  const unavailable = new H2DowngradeWaits(runtime)
   const maxSessions = Math.max(1, Math.min(config.http2MaxSessions ?? 8, 64))
 
   const profileAgent = (headers: HeaderBag) => applyHeaderProfile(config, headers)
@@ -503,15 +536,17 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
     const methodName = (options.method ?? 'GET').toUpperCase()
     const idempotent = methodName === 'GET' || methodName === 'HEAD' || methodName === 'OPTIONS'
     const key = `${url.origin}\0${address.address}`
-    const canUseH2 = config.http2 && options.forceHttp1 !== true && !unavailable.has(key) &&
+    const canUseH2 = config.http2 && options.forceHttp1 !== true && unavailable.admitsH2(key, idempotent) &&
       !(config.proxy && url.protocol === 'http:')
 
     if (canUseH2) {
       try {
-        return await sendH2(url, address, signal, options)
+        const response = await sendH2(url, address, signal, options)
+        unavailable.restore(key)
+        return response
       } catch (err) {
         const protocolFailure = isH2ProtocolFailure(err)
-        if (protocolFailure) unavailable.add(key)
+        if (protocolFailure) unavailable.mark(key)
         // Never replay a non-idempotent request whose bytes may already have reached the target.
         const safe = err instanceof H2UnavailableError ? err.safeToRetry : (protocolFailure && (idempotent || !hasStartedH2(err as Error)))
         if (!safe && !idempotent) throw err
@@ -522,7 +557,7 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
     return sendHttp1(url, address, signal, options)
   }) as unknown as HttpTransport
 
-  transport.close = () => closeAllSessions(sessions)
+  transport.close = () => (unavailable.clear(), closeAllSessions(sessions))
   transport.mode = config.http2 ? 'http2' : 'http1'
   transport.isHttp2Enabled = () => config.http2
   return transport

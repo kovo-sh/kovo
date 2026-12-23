@@ -32,6 +32,7 @@
  *                         owner readback it lists settles as a tracked two-round proof (`prove-explore-auto-matrix.ts`)
  *                         unless the admission is `off` (an agent's own round: rows dropped, nothing swept);
  *                         explore + proof rounds' kernel-confirmed auto refused-then-done rows persist via FindingSink.
+ *   - Teardown         -> explore and proof rounds alike run under `roundCancelOf` and are joined by `drainProofs`.
  *   - Round custody   -> the prove host's origin quiesce port is the run broker's (`seam.v9ProveRoundBroker`, C47-MWPI
  *                         W1-S3a): a proof round's first hop on an origin acquires its `EXCLUSIVE_PROVE` lease, every
  *                         hop carrying the round's `leaseToken` re-enters it on the broker (`workerId` + token), and
@@ -40,6 +41,7 @@
  */
 import type {
   ExploreScriptOutcome,
+  KernelExploreInput,
   KovoScanRuntime,
   ProofScriptInput,
   ProofScriptOutcome,
@@ -47,7 +49,6 @@ import type {
   RuntimeHttpResponse,
   RuntimeProveInput,
   RuntimeProveResult,
-  RuntimeSourceLead,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { accountHostSideConfirmations } from '../../core/ports/host-side-confirmations.ts'
 import {
@@ -104,6 +105,8 @@ import { roundCancelOf } from './seam-worker-identity.ts'
 import { createSeamRoundCustody } from './seam-round-custody.ts'
 import { seamLogsPort } from './seam-logs-port.ts'
 import { recordingForkUniverse } from './refused-write-lead.ts'
+import { persistSourceLead, recordSeamEvent } from './seam-run-events.ts'
+import { refusedExploreOutcome } from '../../verify/coding-prove/prove-explore-refused.ts'
 
 export { createSeamRoundCustody, type SeamRoundCustody } from './seam-round-custody.ts'
 
@@ -214,7 +217,7 @@ export type SeamProveSend = (
 export type SeamKernelPort = KovoScanRuntime['kernel'] & {
   /** Read-only live view of the bridge's counters (`kernel.*`, `llm.*`, `broker.*`, `coverage.*`) mid-run. */
   liveCounters(): SeamLiveCounters
-  /** Bridge close: refuse new proofs, then await every in-flight proof's settlement (no confirm lands after the report). */
+  /** Bridge close: refuse new rounds, then await every in-flight one, explore or proof (no confirm lands after the report). */
   drainProofs(): Promise<void>
 }
 
@@ -269,38 +272,6 @@ function allRoundIds(outcome: ProofScriptOutcome, key: 'exchangeIds' | 'oobEvent
   return [...new Set(ids)]
 }
 
-/** One worker source lead -> the run's durable board (auxiliary to every verdict: a refusal is counted + evented). */
-function persistSourceLead(st: SeamKernelState, lead: RuntimeSourceLead): void {
-  const runtime = st.seam.swarmRuntime
-  const detail = { workerId: lead.workerId, mode: lead.mode, source: lead.source }
-  if (!runtime) {
-    st.bump('coding_swarm.source_lead.unbound')
-    st.seam.storage.event(
-      st.runId,
-      'coding_swarm.source_lead.unbound',
-      'Source lead not persisted',
-      detail,
-    )
-    return
-  }
-  try {
-    runtime.persistSwarmLead(lead)
-    st.bump('coding_swarm.source_lead.persisted')
-  } catch (err) {
-    st.bump('coding_swarm.source_lead.persist_failed')
-    const error = err instanceof Error ? err.message : String(err)
-    st.seam.storage.event(
-      st.runId,
-      'coding_swarm.source_lead.persist_failed',
-      'Source lead not persisted',
-      {
-        ...detail,
-        error,
-      },
-    )
-  }
-}
-
 /** The run FindingSink's answer to one host-confirmed receipt: its finding id, or the structured refusal code. */
 type HostReceiptPersistence =
   | { readonly kind: 'persisted'; readonly ref: HostReceiptRef }
@@ -348,11 +319,17 @@ export function createSeamKernelPort(
   // The run's upstream cancellation (the engine config's horizon signal): it aborts every running proof round.
   const runBounds = horizonEngineBounds(resolveRunTimeHorizon(st.seam), st.seam)
   const runSignal = runBounds.signal ?? null
-  // In-flight real proofs (run-scoped, emptied as each settles); `drainProofs` refuses new ones and awaits these.
-  const inFlight = new Set<Promise<ProofScriptOutcome>>()
+  // In-flight real rounds (run-scoped, emptied as each settles); `drainProofs` refuses new ones and awaits these. An
+  // explore round counts: its auto refused-then-done rows are kernel confirmations persisted after its script ends.
+  const inFlight = new Set<Promise<unknown>>()
   let draining = false
+  const tracked = <T>(round: Promise<T>): Promise<T> => {
+    inFlight.add(round)
+    return round.finally(() => inFlight.delete(round))
+  }
   const proveHost = createCodingProveHost({
     runId: st.runId,
+    runtime: rounds.runtime,
     targetOrigin: allowedOrigins[0]!,
     allowedOrigins,
     // A live read: a stall-credited horizon's deadline moves (`horizonEngineBounds`).
@@ -409,21 +386,15 @@ export function createSeamKernelPort(
     listOracles: () => proveHost.listOracles(),
     // The round itself never settles; its admitted planted owner readbacks settle as tracked two-round proofs. An
     // agent's own round (`off`) sweeps nothing: its outcome carries no auto-matrix rows (DJBLH S2a).
-    runExploreScript: async ({ autoMatrix, ...input }) => {
-      const out = autoRtd(await proveHost.runExploreScript(input))
-      if (autoMatrix.kind === 'off') {
-        st.bump('kernel.explore_auto_matrix_off')
-        return tally(withoutExploreAutoMatrix(out))
-      }
-      return settleExploreAutoMatrix(
-        out,
-        autoMatrix,
-        i =>
-          runProofScript(input.caller ? { ...i, caller: input.caller } : i, 'explore_auto_matrix'),
-        () => st.bump('kernel.explore_auto_matrix_unadmitted'),
-        proveHost.exploreReplay,
-        n => st.bump(n),
-      ).then(tally)
+    runExploreScript: async input => {
+      if (!draining) return tracked(runTrackedExplore(input))
+      st.bump('kernel.explore_refused_after_close')
+      return refusedExploreOutcome({
+        name: 'Error',
+        message: 'The run bridge is closing; no new explore round may start.',
+        errorClass: 'script_error',
+        reasonCode: 'seam_closed',
+      })
     },
     postSourceLead: lead => persistSourceLead(st, lead),
     // Zero-send premise query: no round, lease, verdict event or tap.
@@ -487,9 +458,29 @@ export function createSeamKernelPort(
         hint: 'The run bridge is closing; no new proof round may start.',
       }
     }
-    const proof = runTrackedProof(input, source)
-    inFlight.add(proof)
-    return proof.finally(() => inFlight.delete(proof))
+    return tracked(runTrackedProof(input, source))
+  }
+
+  /** One explore round (aborted like a proof round) plus the settlement of the rows it listed. */
+  async function runTrackedExplore({
+    autoMatrix,
+    ...input
+  }: KernelExploreInput): Promise<ExploreScriptOutcome> {
+    const cancel = roundCancelOf(runSignal, input.caller)
+    const out = autoRtd(await proveHost.runExploreScript(input, cancel))
+    if (autoMatrix.kind === 'off') {
+      st.bump('kernel.explore_auto_matrix_off')
+      return tally(withoutExploreAutoMatrix(out))
+    }
+    const settled = await settleExploreAutoMatrix(
+      out,
+      autoMatrix,
+      i => runProofScript(input.caller ? { ...i, caller: input.caller } : i, 'explore_auto_matrix'),
+      () => st.bump('kernel.explore_auto_matrix_unadmitted'),
+      proveHost.exploreReplay,
+      n => st.bump(n),
+    )
+    return tally(settled)
   }
 
   /** One real 2-round proof: host rounds (aborted by the run's or its swarm worker's cancellation), sink + verdict + taps. */
@@ -617,16 +608,7 @@ export function createSeamKernelPort(
     const error = err instanceof Error ? err.message : String(err)
     st.bump('finding.persist_failed')
     const detail = { oracle: receipt.oracle, settlement: receipt.settlement, error }
-    try {
-      st.seam.storage.event(
-        st.runId,
-        'finding.persist_failed',
-        'Confirmed finding not persisted',
-        detail,
-      )
-    } catch {
-      st.bump('finding.persist_failed_event_unwritten') // the store itself is down: the counter still reports it
-    }
+    recordSeamEvent(st, 'finding.persist_failed', 'Confirmed finding not persisted', detail)
     const hint = `The run FindingSink failed to persist ${receipt.oracle}: ${error}`
     return { kind: 'refused', reasonCode: 'finding_sink_persist_failed', hint }
   }
@@ -640,12 +622,8 @@ export function createSeamKernelPort(
     outcome: ProofScriptOutcome,
   ): ProofScriptOutcome {
     st.bump('kernel.script_unroutable')
-    st.seam.storage.event(
-      st.runId,
-      'kernel.script_unroutable',
-      `Proof-script oracle ${input.oracle} is not routable`,
-      { oracle: input.oracle },
-    )
+    const message = `Proof-script oracle ${input.oracle} is not routable`
+    recordSeamEvent(st, 'kernel.script_unroutable', message, { oracle: input.oracle })
     return outcome
   }
 
@@ -674,15 +652,9 @@ export function createSeamKernelPort(
       return artifact
     } catch (err) {
       st.bump('prove_artifact.persist_failed')
-      st.seam.storage.event(
-        st.runId,
-        'prove_artifact.persist_failed',
-        'Proof-script artifact not persisted',
-        {
-          findingId,
-          error: err instanceof Error ? err.message : String(err),
-        },
-      )
+      const error = err instanceof Error ? err.message : String(err)
+      const message = 'Proof-script artifact not persisted'
+      recordSeamEvent(st, 'prove_artifact.persist_failed', message, { findingId, error })
       return null
     }
   }

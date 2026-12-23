@@ -1,9 +1,9 @@
 /**
  * `otherContainerMounts` across an engine whose running set changes between `ps` and `inspect`: an unrelated container
- * that exited (`no such container` / `no such object`) is skipped; one still running that cannot be inspected, a
+ * that was removed (`no such container` / `no such object`) is skipped; one still listed that cannot be inspected, a
  * vanished primary or live DB container, and any other engine rejection (daemon error, timeout, a bare `not found`)
  * keep the result `unattested`. The engine is a scripted `docker` CLI at the `DbPlantExecutor` wire boundary (each
- * `ps` answers the next listed running set).
+ * `ps` answers the next listed set). `ps` lists stopped containers too: one can start (and serve its socket) any time.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -40,6 +40,7 @@ function engine(
     run: async argv => {
       assertSandboxRuleArgv([...argv], 'lab')
       calls.push(argv)
+      if (argv[0] === 'ps') assert.ok(argv.includes('--all'), 'stopped containers are listed')
       if (argv[0] === 'ps') return `${psSets[Math.min(psAt++, psSets.length - 1)].join('\n')}\n`
       assert.deepEqual(argv.slice(0, 3), ['inspect', '--type', 'container'])
       const ids = argv.slice(3)
@@ -64,7 +65,7 @@ const detailOf = (got: Awaited<ReturnType<typeof run>>): string =>
 const psCount = (calls: readonly (readonly string[])[]): number =>
   calls.filter(argv => argv[0] === 'ps').length
 
-test('an unrelated container exiting between ps and inspect is skipped, the live sibling still attested', async () => {
+test('an unrelated container removed between ps and inspect is skipped, the live sibling still attested', async () => {
   const { exec, calls } = engine(
     [
       [PRIMARY.id, VANISHED, SIBLING],
@@ -76,13 +77,13 @@ test('an unrelated container exiting between ps and inspect is skipped, the live
   assert.deepEqual(calls.at(-1), ['inspect', '--type', 'container', SIBLING])
 })
 
-test('a still-running container that cannot be inspected stays unattested (fail closed)', async () => {
+test('a still-listed container that cannot be inspected stays unattested (fail closed)', async () => {
   const { exec } = engine([[PRIMARY.id, BROKEN]], new Map())
   const got = await run(exec)
   assert.equal(got.kind, 'unattested')
   assert.match(
     got.kind === 'unattested' ? got.detail : '',
-    new RegExp(`running container ${BROKEN}`),
+    new RegExp(`listed container ${BROKEN}`),
   )
 })
 

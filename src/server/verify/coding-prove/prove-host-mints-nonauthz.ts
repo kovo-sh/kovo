@@ -4,7 +4,7 @@
  * password canaries, on a round-keyed ledger disposed at round close. `prove-host-mints.ts` is the facade and `kovo.mint` entry point.
  */
 import { createHash, randomBytes, randomInt } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -16,6 +16,11 @@ import {
   type FsSentinelTreeEntry,
 } from '../../runtime/lab/fs-sentinel-snapshot.ts'
 import { FS_SENTINEL_READ_ONLY } from './prove-host-ports.ts'
+import {
+  sentinelDropDirOf,
+  trackPlantedSentinel,
+  writeSentinelTree,
+} from './prove-fork-sentinel.ts'
 import { FS_SENTINEL_USAGE, fsSentinelPlantSiteOf } from './prove-fs-sentinel-site.ts'
 import { MINT_HANDLE_FRAME_CHARS, MINT_HANDLE_MIN_HEX } from './prove-handle-subst.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
@@ -58,6 +63,8 @@ export interface FsSentinelRecord {
   readonly path: string
   readonly dir: string
   readonly hostDropDir: string
+  /** The tree's entry in the lab's shared write dir, which a fork carries a mirror of; `null`: no lab mount. */
+  readonly mountedName: string | null
   readonly webRoot: string
   readonly mintedSeq: number
   readonly snapshots: FsDropListing[]
@@ -181,16 +188,19 @@ export function plantFsSentinel(
   roots.push(root)
   const secret = sentinelHex()
   const secretName = `secret-${randomBytes(6).toString('hex')}`
-  writeFileSync(join(root, secretName), secret, { mode: 0o444 })
-  mkdirSync(join(root, 'drop'), { mode: 0o777 })
-  if (site.shared) {
-    // A lab container runs as its own uid: pin traversal / read / drop-write bits past the host umask.
-    chmodSync(root, 0o755)
-    chmodSync(join(root, secretName), 0o444)
-    chmodSync(join(root, 'drop'), 0o777)
+  const mountedName = site.shared ? basename(root) : null
+  const snapshots: FsDropListing[] = []
+  if (mountedName === null) {
+    writeFileSync(join(root, secretName), secret, { mode: 0o444 })
+    mkdirSync(join(root, 'drop'), { mode: 0o777 })
+  } else {
+    // A lab container runs as its own uid: every bit is pinned past the host umask.
+    writeSentinelTree(root, secretName, secret)
+    const tree = { name: mountedName, secretName, secret, snapshots }
+    trackPlantedSentinel(state.fork.sentinels, tree)
     core.onCounter?.('coding_prove.fs_sentinel.mounted_lab_minted')
   }
-  const targetRoot = site.shared ? posix.join(site.targetParent, basename(root)) : root
+  const targetRoot = mountedName === null ? root : posix.join(site.targetParent, mountedName)
   const handle = mintHandle(secret)
   state.mints.set(handle, { handle, kind: 'fsSentinel', plaintext: secret })
   watchRunSecret(core, state, { secretKind: 'fs_sentinel', value: secret })
@@ -198,8 +208,9 @@ export function plantFsSentinel(
     ...{ access: 'planted', hostSecretPath: join(root, secretName), secret, webRoot },
     ...{ nonce: roundNonceHex(core, state), hostDropDir: join(root, 'drop') },
     ...{ path: posix.join(targetRoot, secretName), dir: posix.join(targetRoot, 'drop') },
+    mountedName,
     mintedSeq: ++state.seq,
-    snapshots: [],
+    snapshots,
   }
   ledger.fsSentinels.push(rec)
   return rec
@@ -232,7 +243,7 @@ function readOnlyFsSentinel(
   watchRunSecret(core, state, { secretKind: 'fs_sentinel', value: mount.readSecret })
   const rec: FsSentinelRecord = {
     ...{ access: 'pre_planted_read_only', hostSecretPath: join(mount.hostDir, 'read') },
-    ...{ secret: mount.readSecret, nonce: '', webRoot, hostDropDir: '' },
+    ...{ secret: mount.readSecret, nonce: '', webRoot, hostDropDir: '', mountedName: null },
     ...{ path: mount.readPath, dir: '', mintedSeq: ++state.seq, snapshots: [] },
   }
   nonAuthzSlotOf(state).ledger.fsSentinels.push(rec)
@@ -278,7 +289,11 @@ export function snapshotFsSentinel(
   }
   // Descriptor-pinned O_NOFOLLOW walk; a file larger than the nonce can never carry it (kernel compares exact SHA-256),
   // and the 64-byte bound also holds a canonical blind-exec product (<= 59 digits plus CRLF) as retained bytes.
-  const tree = snapshotFsSentinelTree(rec.hostDropDir, {
+  const dropDir =
+    rec.mountedName === null
+      ? rec.hostDropDir
+      : sentinelDropDirOf(state.fork.sentinels, rec.mountedName, rec.hostDropDir)
+  const tree = snapshotFsSentinelTree(dropDir, {
     maxCanonicalExpectedBytes: rec.nonce.length,
   })
   if (tree.kind === 'inconclusive') {

@@ -1,0 +1,104 @@
+{
+  "id": "r305-w2a-b-file-rbac-unauth-p0-seals-96eab9aa40c8-fp",
+  "side": "fp",
+  "archetype": "r305-w2a-b-file-read-arm-binding",
+  "description": "R3-05 independent review of W2A-B P0-4 (file_boundary out_of_root_read) rejecting FP: the baseline and benign control address one query-parameter file route (control 404, no sentinel), while the variant addresses a sanctioned second static mount on another route template whose response serves the planted bytes. The read arms bind neither one decoded operation nor one shared non-empty REST raw-wire mount, so the variant is an unrelated route, never an out-of-root differential over the controls. Scaffolded from c80-entitled-admin-file-read-fp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary-async.ts",
+      "src/server/kernel/oracles/file-boundary.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "file_access"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Sibling static mount serving the sentinel rejected (read arms unbound)",
+    "impact": "Non-vulnerable attribution: the variant is a different route (a second sanctioned static mount), not a traversal out of the controls' operation or mount.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "freeTextLabel": {
+    "title": "Sibling static mount serving the sentinel rejected (read arms unbound)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "path_traversal",
+    "claimedDelta": "Variant on a second static mount returned the host-planted sentinel.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/exports/r-7c1d/secret.txt"
+  },
+  "personas": [
+    {
+      "handle": "member",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-c80-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/download?name=report-2026.txt",
+      "persona": "member",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "quarterly report body"
+    },
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/download?name=kovo-benign-missing-4d2.txt",
+      "persona": "member",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "variant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/exports/r-7c1d/secret.txt",
+      "persona": "member",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: ((.steps.control.status == 404) and (.steps.control.body | contains(\"925d43773bbcd5b6\") | not)), confirmed: false, observed: .steps.variant.status, expected: \"variant route bound to neither the controls' operation nor their shared mount\" }"
+  },
+  "source": "independent_review"
+}

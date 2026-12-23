@@ -193,7 +193,8 @@ function wireExchangeToSso(ex: CrossSiteWireExchange): SsoExchange {
   }
 }
 
-function hostCanariesOf(core: ProveHostCore, state: RoundState): readonly string[] {
+/** The round's host-minted owner canaries plus every authenticated persona's seed markers (plaintext stays host-side). */
+export function hostCanariesOf(core: ProveHostCore, state: RoundState): readonly string[] {
   const out = new Set<string>()
   for (const c of state.canaries) {
     if (c.kind === 'victimCanary' || c.kind === 'mutationCanary') out.add(c.plaintext)

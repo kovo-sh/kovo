@@ -565,11 +565,12 @@ const finishNetworkConnect: Grammar['finish'] = (parsed, _role, fail) => {
   if (reason !== null) fail('forbidden_value', `network connect: ${reason}`)
 }
 
-/** Lab bridges are `--internal` (no egress) plain bridges. */
+/** Lab bridges are `--internal` (no egress) plain bridges, never IPv6-enabled. */
 const NETWORK_CREATE = grammar(
   [
     ['--driver', oneOf('bridge'), 'd'],
     ['--internal', BOOL],
+    ['--ipv6', oneOf('false')],
     ['--opt', oneOf('com.docker.network.bridge.inhibit_ipv4=true'), 'o'],
     ['--subnet', ANY],
     ['--label', ANY],

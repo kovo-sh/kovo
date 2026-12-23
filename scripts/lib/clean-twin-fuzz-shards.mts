@@ -5,6 +5,10 @@
  * so the report is identical to one `fuzzCleanTwins(fixtures, evaluateFuzzSubject)` call.
  */
 import { createKernel } from '../../src/server/kernel/index.ts'
+import {
+  evaluateBrowserCswsh,
+  type BrowserCswshInput,
+} from '../../src/server/kernel/oracles/browser-cswsh.ts'
 import type { IntraTenantRbacInput } from '../../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
   evaluateProtocolStateOracle,
@@ -50,6 +54,10 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const input = subject.input as Req['input']
       const v = evaluateProtocolStateOracle({ oracle: 'prerequisite_omission', input })
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
+    }
+    case 'browser_cswsh': {
+      const v = evaluateBrowserCswsh(subject.input as BrowserCswshInput)
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
     }
     case 'signed_url_mint': {
       const input = subject.input as Parameters<typeof assessSignedUrlMintDifferential>[0]
