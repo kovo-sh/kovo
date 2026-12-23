@@ -17,7 +17,7 @@ const LEAD_ADMIT_CLASSES = [
   'structural_block',
 ] as const
 export type LeadAdmitClass = (typeof LEAD_ADMIT_CLASSES)[number]
-const isLeadAdmitClass = (v: string): v is LeadAdmitClass =>
+export const isLeadAdmitClass = (v: string): v is LeadAdmitClass =>
   (LEAD_ADMIT_CLASSES as readonly string[]).includes(v)
 /**
  * Closed classification of every kernel / host reject code. `inconclusive` is the fail-safe class of an unregistered /

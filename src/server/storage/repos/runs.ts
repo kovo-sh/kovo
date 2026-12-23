@@ -49,7 +49,7 @@ import { RunsScopeRepository } from './runs-scope.ts'
 import {
   commitStaleApprovalCancelOnThrow, decideApprovalRequest, recordAutoApprovalAudit, type AutoApprovalDecisionInput,
 } from './runs-approval-decisions.ts'
-import { resolveBoardPost, seedRunBoardMembers, type BoardPostInput } from './runs-board.ts'
+import { resolveBoardPost, seedRunBoardMembers, writeBoardSourceLead, type BoardPostInput } from './runs-board.ts'
 import {
   addCandidateCommand, boardPostCommand, cancelStepCommand, injectHintCommand, operatorMessageCommand,
   raiseBudgetCommand, retestFindingCommand,
@@ -170,6 +170,7 @@ export class RunsRepository extends RunsScopeRepository {
         tainted: false,
         createdAt: now,
       }).returning().get()
+      if (input.sourceLead) writeBoardSourceLead(this.session.client, inserted.id, input.sourceLead, secrets)
       this.session.db.update(tables.boardMembers).set({
         postsCount: sql`${tables.boardMembers.postsCount} + 1`,
         updatedAt: now,

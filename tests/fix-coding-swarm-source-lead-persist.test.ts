@@ -173,6 +173,8 @@ describe('coding-swarm source leads persist at emission time', () => {
           area: 'src/api',
           targetArea: 'src/orders',
           text: LEAD_TEXT,
+          route: null,
+          oracle: null,
           source: 'board_lead',
         },
         {
@@ -181,6 +183,8 @@ describe('coding-swarm source leads persist at emission time', () => {
           area: 'src/api',
           targetArea: null,
           text: FINAL_TEXT,
+          route: null,
+          oracle: null,
           source: 'final_reply',
         },
       ],
@@ -194,6 +198,8 @@ describe('coding-swarm source leads persist at emission time', () => {
       area: 'src/api',
       targetArea: 'src/orders',
       text: LEAD_TEXT,
+      route: null,
+      oracle: null,
       source: 'board_lead',
     }
     const harness = (swarmRuntime: V9Option7ExecutionSeam['swarmRuntime']) => {
@@ -304,6 +310,8 @@ describe('coding-swarm source leads persist at emission time', () => {
       area: 'src/api',
       targetArea: 'src/orders',
       text: `${LEAD_TEXT} (fixture token ${synthetic}) @w9`,
+      route: null,
+      oracle: null,
       source: 'board_lead',
     })
     const rows = store.listBoardMessages(runId, {})
@@ -314,6 +322,25 @@ describe('coding-swarm source leads persist at emission time', () => {
     assert.ok(row.body.includes('[board_lead w1 (child) @ src/api -> src/orders]'))
     assert.ok(!row.body.includes(synthetic), 'run secret scrubbed before the row is written')
     assert.ok(row.body.includes('[persona:a:token]'))
+  })
+
+  it('a routed board lead persists its structured columns: raw markup kept, secrets scrubbed, no display cap', t => {
+    const { store, runId } = storeWithRun(t)
+    const synthetic = 'synthetic-canary-value-7f3a'
+    const persist = bindSwarmLeadPersistence(store, store.run(runId), [
+      { value: synthetic, placeholder: '[persona:a:token]' },
+    ])
+    const text = `renders <form action="/settings"> & uses ${synthetic} ${'handler detail '.repeat(100)}end`
+    const base = { workerId: 'w1', mode: 'child', area: 'src/api', targetArea: null } as const
+    const anchor = { route: 'POST /settings', oracle: 'csrf' }
+    persist({ ...base, ...anchor, text, source: 'board_lead' })
+    persist({ ...base, route: null, oracle: null, text: 'final words', source: 'final_reply' })
+    persist({ ...base, ...anchor, text: 'wire anomaly', source: 'wire_fact' })
+    const [lead, ...rest] = store.listBoardLeads(runId)
+    assert.deepEqual(rest, [], 'only kovo-board leads are Tier 3 intake')
+    assert.deepEqual([lead!.area, lead!.route, lead!.oracle], ['src/api', 'POST /settings', 'csrf'])
+    assert.ok(lead!.text.startsWith('renders <form action="/settings"> & uses [persona:a:token]'))
+    assert.ok(lead!.text.endsWith('end'))
   })
 })
 

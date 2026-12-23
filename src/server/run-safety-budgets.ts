@@ -93,11 +93,28 @@ export const TIER2_JUDGED_WALL_DEFAULTS = {
 } as const
 export const TIER2_JUDGED_WALL_HARD_CEILINGS = { maxWallMs: 1_800_000 } as const
 export function resolveTier2JudgedWallMs(maxDurationMs: number, leadCount: number): number {
-  const d = TIER2_JUDGED_WALL_DEFAULTS, h = TIER2_JUDGED_WALL_HARD_CEILINGS
+  return reviewWallMs(TIER2_JUDGED_WALL_DEFAULTS, TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs, maxDurationMs, leadCount)
+}
+
+// Tier 3 Source-Evidenced pass wall: its own registered window after the Judged pass, with the same proportional shape.
+// There is no review count cap: `--budget-usd` (`checkRunLimit`) and this wall are the pass's only limits. Outer pollers
+// read its deadline off `policy.tier3_source_evidence.started`.
+export const TIER3_SOURCE_EVIDENCE_WALL_DEFAULTS = {
+  minMs: 180_000, wallFraction: 0.35, perLeadMs: 120_000,
+} as const
+export const TIER3_SOURCE_EVIDENCE_WALL_HARD_CEILINGS = { maxWallMs: 1_800_000 } as const
+export function resolveTier3SourceEvidenceWallMs(maxDurationMs: number, candidateCount: number): number {
+  return reviewWallMs(
+    TIER3_SOURCE_EVIDENCE_WALL_DEFAULTS, TIER3_SOURCE_EVIDENCE_WALL_HARD_CEILINGS.maxWallMs, maxDurationMs, candidateCount,
+  )
+}
+
+/** The one proportional post-loop review wall both tiers resolve from their registered tables. */
+function reviewWallMs(d: { readonly minMs: number; readonly wallFraction: number; readonly perLeadMs: number },
+  ceilingMs: number, maxDurationMs: number, count: number): number {
   const runWallMs = Number.isNaN(maxDurationMs) ? 0 : Math.max(0, Math.floor(maxDurationMs)) // +Infinity: the ceiling
-  const leads = Number.isFinite(leadCount) ? Math.max(0, Math.floor(leadCount)) : 0
-  const scaledMs = Math.max(d.minMs, Math.floor(runWallMs * d.wallFraction), leads * d.perLeadMs)
-  return Math.min(h.maxWallMs, runWallMs, scaledMs)
+  const leads = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
+  return Math.min(ceilingMs, runWallMs, Math.max(d.minMs, Math.floor(runWallMs * d.wallFraction), leads * d.perLeadMs))
 }
 
 // ---- R2-16: Single host-owned TargetLoadPolicy & unified HTTP status taxonomy ----

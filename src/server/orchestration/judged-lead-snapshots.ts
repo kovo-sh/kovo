@@ -47,6 +47,10 @@ export type LeadSnapshotStore = Pick<
 /** The pass's lead -> sealed snapshot source; `dispose` releases its exchange reader once the pass ends. */
 export interface LeadSnapshotSource {
   readonly snapshotOf: (lead: StoredVerificationLead) => KernelInputSnapshotV1 | null
+  /** Every witness of a KIS-bound lead, its own first; `null` when it has none or any cannot be read back. */
+  readonly witnessesOf: (
+    lead: StoredVerificationLead,
+  ) => readonly [KernelInputSnapshotV1, ...KernelInputSnapshotV1[]] | null
   readonly dispose: () => void
 }
 
@@ -183,23 +187,33 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
     recorded ??= new Set(storage.findingsRepo.listRunBrokerOriginRows(runId).map(r => r.id))
     return recorded.has(id) ? storage.getExchange(runId, id) : null
   }
+  const sealedSnapshotOf = (kisSnapshotId: string): KernelInputSnapshotV1 | null => {
+    json ??= new Map(
+      storage
+        .listKernelInputSnapshots(runId)
+        .filter(row => wanted.has(row.id))
+        .map(row => [row.id, row.snapshotJson]),
+    )
+    const snapshotJson = json.get(kisSnapshotId)
+    if (snapshotJson === undefined) return null
+    reader ??= storage.createKisExchangeReader(runId)
+    const read = readKernelInputSnapshot(snapshotJson, reader.read)
+    return read.ok ? read.snapshot : null
+  }
   return {
     snapshotOf: lead => {
-      if (lead.kisSnapshotId === null)
-        return lead.admitClass === EXPLORE_UNPROVED
-          ? exploreUnprovedSnapshotOf(lead, readExchange, personaOf, runPollutionOf)
-          : null
-      json ??= new Map(
-        storage
-          .listKernelInputSnapshots(runId)
-          .filter(row => wanted.has(row.id))
-          .map(row => [row.id, row.snapshotJson]),
-      )
-      const snapshotJson = json.get(lead.kisSnapshotId)
-      if (snapshotJson === undefined) return null
-      reader ??= storage.createKisExchangeReader(runId)
-      const read = readKernelInputSnapshot(snapshotJson, reader.read)
-      return read.ok ? read.snapshot : null
+      if (lead.kisSnapshotId !== null) return sealedSnapshotOf(lead.kisSnapshotId)
+      return lead.admitClass === EXPLORE_UNPROVED
+        ? exploreUnprovedSnapshotOf(lead, readExchange, personaOf, runPollutionOf)
+        : null
+    },
+    witnessesOf: lead => {
+      if (lead.kisSnapshotId === null) return null
+      const own = sealedSnapshotOf(lead.kisSnapshotId)
+      if (own === null) return null
+      const alternates = alternateWitnessIdsOf(lead).map(sealedSnapshotOf)
+      const readable = alternates.filter(s => s !== null)
+      return readable.length === alternates.length ? [own, ...readable] : null
     },
     dispose: () => {
       reader?.dispose()

@@ -19,6 +19,7 @@
  */
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
+import { assertNever } from '../../../shared/run-status.ts'
 import { isSecretWorkspacePath } from '../../core/fs/secret-workspace-path.ts'
 import { gitRun, type PinnedRepo } from './intake-pin.ts'
 
@@ -80,6 +81,28 @@ export type SpanVerification =
       /** The committed file's line count (`wc -l` semantics: a trailing newline ends the last line). */
       readonly fileLineCount: number
     }
+
+type RejectedSpan = Extract<SpanVerification, { kind: 'rejected' }>
+
+/** One rejected citation as a reviewer's tool result names it: `path:start-end`, the reason and how to fix it. */
+export function rejectedSpanText(check: RejectedSpan): string {
+  const { path, startLine, endLine } = check.citation
+  const at = `${path}:${startLine}-${endLine}`
+  switch (check.reason) {
+    case 'line_range':
+      return `${at}: line_range (${path} has ${check.fileLineCount} lines at the intake commit)`
+    case 'not_a_committed_file':
+      return `${at}: not_a_committed_file (no regular file at this path in the intake commit)`
+    case 'path_escape':
+      return `${at}: path_escape (path must be repo-relative, normalized, without "..")`
+    case 'blob_over_ceiling':
+      return `${at}: blob_over_ceiling (the file is too large to cite)`
+    case 'prose_only':
+      return `${at}: prose_only (the span holds no executable source line: comments, blanks or prose only)`
+    default:
+      return assertNever(check, 'RejectedSpan')
+  }
+}
 
 const sha256Hex = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
 
