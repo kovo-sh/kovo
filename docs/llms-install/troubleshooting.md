@@ -74,7 +74,8 @@ the user says it is done, run `kovo setup --json` again.
 
 When the account running Kovo cannot use KVM and Kovo has to install rootless Docker, some system settings may need
 admin rights. Kovo never uses `sudo` itself: it writes the changes to `~/.kovo/run/enable-sandbox.sh` and setup returns
-`needs_human`. `data.message` says what is missing, and `remediation[].message` holds the exact line to run.
+`needs_human`. `data.message` says what is missing and lists each change the script makes and how to undo it
+(`data.sandboxScript.changes` holds the same list), and `remediation[].message` holds the exact line to run.
 
 1. Relay both texts word for word, with the full path. Never run the script for the user, even if `sudo` would work
    without a password, and do not edit it. They can read it first: `cat ~/.kovo/run/enable-sandbox.sh`.

@@ -1,6 +1,6 @@
 ---
 name: kovo
-description: Drive Kovo's first run from a coding agent — check the host, run the app in an isolated local lab, seed personas, scan, and read the machine-readable kovo.agent/v1 JSON envelope and 0..9 exit codes.
+description: Drive Kovo's first run from a coding agent — check the host, run the app in an isolated local lab, seed personas, scan, and read the machine-readable kovo.agent/v1 JSON envelope and 0..10 exit codes.
 ---
 
 # Kovo for coding agents
@@ -114,3 +114,4 @@ unprivileged container on an isolated network), never directly on the host.
 | `7`  | `inconclusive`           | The run finished without a definite answer.                  | Report it; do not claim a pass.           |
 | `8`  | `usage`                  | Invalid arguments.                                           | Fix the invocation.                       |
 | `9`  | `interrupted`            | Cancelled by a signal.                                       | Re-run if the cancel was unintended.      |
+| `10` | `lab_file_needed`        | Not a failure: the app has no lab file yet.                  | Write the lab file; boot the lab.         |

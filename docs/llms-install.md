@@ -4,7 +4,8 @@ You are a coding agent. The user asked you to install Kovo. Follow these steps i
 
 Kovo is an open-source, self-hosted defensive security testing tool. It tests apps the user owns, inside a sandboxed
 local lab. The user does not need Node, Docker or any other tool installed first. Kovo always installs into `~/.kovo`
-in the user's home folder, whatever your working directory is, with no admin rights (Windows asks once, for WSL).
+in the user's home folder, whatever your working directory is. It needs no admin rights, with two exceptions: Windows
+asks once, for WSL, and on Linux without KVM access an admin may have to run a one-time sandbox script (step 2).
 
 ## Source
 
@@ -66,7 +67,10 @@ The installer may take an older commit while the newest one's server images are 
 the first `kovo setup --json` for `install_behind` (`data.install` has the installed and newest commits), tell the user, and
 run the update line in its message once the images are published.
 
-The PATH change only applies to new shells. **In this session, call Kovo by its absolute path:**
+The PATH change only applies to new shells. On macOS and Linux the installer adds `export PATH="$HOME/.kovo/bin:$PATH"`
+to `~/.profile` and, where used, `~/.bashrc`, `~/.bash_profile`, `~/.zprofile` and `~/.zshrc` (fish:
+`~/.config/fish/conf.d/kovo.fish`, its own line); to undo it, delete the block from `# >>> kovo >>>` to `# <<< kovo <<<`.
+**In this session, call Kovo by its absolute path:**
 
 - macOS or Linux: `~/.kovo/bin/kovo` (for example `~/.kovo/bin/kovo setup --json`)
 - Windows: `$HOME\.kovo\bin\kovo.cmd` (for example `& "$HOME\.kovo\bin\kovo.cmd" setup --json`)
@@ -92,6 +96,7 @@ status is `ok` and `data.complete` is `true`. `data.message` says why setup stop
 | `3`  | `needs_human`     | Tell the user the one action in plain words. Re-run `kovo setup --json` (below).          |
 | `4`  | `env_missing`     | Run `remediation[].command`. Re-run `kovo setup`.                                         |
 | `5`  | `lab_boot_failed` | Fix the lab file (step 4). Re-run `kovo lab boot --json`, then `kovo setup --json`.       |
+| `10` | `lab_file_needed` | Not a failure: the lab file is not written yet. Write it (step 4), then boot the lab.     |
 | `8`  | `usage`           | You typed the command wrong. Fix it and re-run.                                           |
 | `1`  | `error`           | Show the user `data.message` and `remediation`. Re-run once. If it fails again, stop.     |
 
@@ -124,9 +129,10 @@ case not listed here.
 - **Virtualization is off in BIOS/UEFI.** "Hardware virtualization is turned off. Please turn it on in your
   computer's BIOS/UEFI settings, then restart." Kovo cannot do this for the user.
 - **One-time sandbox script (Linux without KVM access).** Kovo wrote `enable-sandbox.sh` and someone with admin rights
-  on this computer must run it once. Copy the `remediation[].message` text, with its full `sudo sh …/enable-sandbox.sh`
-  (or `pkexec sh …`) line, into your reply word for word. Never run that line yourself, and never ask for the admin
-  password. Wait until the user says it is done, then run `kovo setup --json`. If the text also offers the `kvm` group
+  on this computer must run it once. Relay the numbered list of changes in `data.message` (also in
+  `data.sandboxScript.changes`, each with its `undo`), so they know what it does. Copy the `remediation[].message`
+  text, with its full `sudo sh …/enable-sandbox.sh` (or `pkexec sh …`) line, into your reply word for word. Never run
+  that line yourself, and never ask for the admin password. Wait until the user says it is done, then run `kovo setup --json`. If the text also offers the `kvm` group
   route, the user picks one; details: "The one-time sandbox script (Linux)" in
   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troubleshooting.md.
 - **Reused sandbox.** If `data.runtimeNotice` is set (an earlier macOS install left its VM in `~/.colima`), tell the
@@ -174,6 +180,7 @@ kovo lab boot --json
 - `ok` with `data.job.kind` = `running`: the boot is still going. Wait about 30 seconds and run it again. Do not edit
   the lab file while a boot is running.
 - A first image build can take over 30 minutes: keep polling `kovo lab boot --json` while it reports progress.
+- `lab_file_needed`: `.kovo/lab.compose.yml` does not exist yet. Write it as above, then boot again.
 - `lab_boot_failed`: read `data.stage`, `data.fixBy`, `data.message` and `data.logs`. If `data.fixBy` is `compose_file`,
   fix the lab file and boot again; for any other value (`build_hosts`, `network`, `sandbox_memory`, `kovo`), follow
   `data.message` and `remediation`. The lab-file page ("When the boot fails") explains each case.

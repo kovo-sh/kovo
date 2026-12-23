@@ -440,8 +440,8 @@ export function pollTask(ctx, home, task, deps, deadline) {
  * @typedef {'agent' | 'window'} LabJobReader
  */
 
-/** The window leaves every end but a ready lab in the job record. @param {Exclude<JobPoll, { kind: 'running' }>} end */
-const leftForAgent = end => end.kind === 'crashed' || end.result?.kind !== 'ready'
+/** The window leaves every end the agent must read; a ready lab or a lab file not written yet is none. @param {Exclude<JobPoll, { kind: 'running' }>} end */
+const leftForAgent = end => end.kind === 'crashed' || !['ready', 'lab_file_missing'].includes(end.result?.kind)
 
 /**
  * Start or poll the per-lab job for `task` (a boot or a restore) until it finishes or the call's `deadline`.
@@ -521,6 +521,9 @@ const FIX_THEN_RETRY = {
   kovo: 'Retry once the Kovo problem in the message is resolved',
 }
 
+/** The install guide's page on writing the lab file. */
+const LAB_FILE_GUIDE = 'https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md'
+
 /** Retry advice that matches who can fix a lab boot failure (`LabBootResult.fixBy`). */
 export const labBootFixes = result =>
   result.kind === 'needs_human'
@@ -530,7 +533,9 @@ export const labBootFixes = result =>
     : result.kind === 'vendor_choice'
       ? // Each option's own command waits in data.vendorQuestions: the fix after the user's choice is a new boot.
         [remediation('Run the command of the option the user picks (data.vendorQuestions), then boot again', LAB_BOOT)]
-      : [remediation(FIX_THEN_RETRY[result.kind === 'failed' ? result.fixBy : 'kovo'], LAB_BOOT)]
+      : result.kind === 'lab_file_missing'
+        ? [remediation(`Read ${LAB_FILE_GUIDE}, write the lab file, then boot the lab`, LAB_BOOT)]
+        : [remediation(FIX_THEN_RETRY[result.kind === 'failed' ? result.fixBy : 'kovo'], LAB_BOOT)]
 
 const VENDOR_OR_ENTRY = {
   needs_human: 'Choose the service and port Kovo should test.',
@@ -543,13 +548,22 @@ export const labOutcome = (result, data) =>
     ? completed(data)
     : result.kind === 'needs_human' || result.kind === 'vendor_choice'
       ? { ...needsHuman(result.reason, VENDOR_OR_ENTRY[result.kind]), data, fixes: labBootFixes(result) }
-      : { ...failed(result.kind === 'failed' ? result.hint : result.reason, labBootFixes(result)), data }
+      : result.kind === 'lab_file_missing'
+        ? {
+            kind: 'pending',
+            reason: `The app is chosen. Next, write its lab file: ${result.path} does not exist yet.`,
+            fixes: labBootFixes(result),
+            data,
+          }
+        : { ...failed(result.kind === 'failed' ? result.hint : result.reason, labBootFixes(result)), data }
 
 /** Envelope data (health, logs) of a finished lab job. @param {LabJobResult} result */
 export function labData(result) {
   switch (result.kind) {
     case 'needs_human':
       return { candidates: result.candidates }
+    case 'lab_file_missing':
+      return { labFile: { kind: 'missing' } }
     case 'vendor_choice':
       return { vendorQuestions: result.questions }
     case 'error':

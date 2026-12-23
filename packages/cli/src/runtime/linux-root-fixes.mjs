@@ -9,14 +9,22 @@ import {
 } from './linux-host.mjs'
 import { kvmGroupRoute } from './linux-session.mjs'
 
-/** @typedef {import('./linux.mjs').RootFollowUp} RootFollowUp */
+/**
+ * @typedef {import('./linux.mjs').RootFollowUp} RootFollowUp
+ * @typedef {{ change: string, undo: string, lines: string[] }} RootStep one change of the root script: its shell `lines`
+ *   with the plain words the user reads before running them, and how to undo it (each a short phrase)
+ */
 
 const SYSCTL_FIXES = Object.freeze([
-  ['/proc/sys/kernel/unprivileged_userns_clone', 'kernel.unprivileged_userns_clone', '1'],
-  ['/proc/sys/user/max_user_namespaces', 'user.max_user_namespaces', '28633'],
+  ['/proc/sys/kernel/unprivileged_userns_clone', 'kernel.unprivileged_userns_clone', '1',
+    'lets every program on this computer create user namespaces (a system setting)'],
+  ['/proc/sys/user/max_user_namespaces', 'user.max_user_namespaces', '28633', 'raises the user namespace limit of this computer from 0 to 28633'],
 ])
 const SUBID_COUNT = 65_536
 const SUBID_FLOOR = 100_000
+
+const sysctlFile = key => `/etc/sysctl.d/99-kovo-${key.replaceAll('.', '-')}.conf`
+const profileFile = name => `/etc/apparmor.d/${name}`
 
 /** Next free subordinate-id start after every existing `/etc/subuid` + `/etc/subgid` range. */
 function nextSubidStart(...files) {
@@ -51,17 +59,18 @@ export function apparmorProfile(rootlesskitPath) {
 }
 
 /**
- * Host prerequisites rootless Docker needs and only root can fix. Returns the root-fix script lines (empty when
+ * Host prerequisites rootless Docker needs and only root can fix. Returns the root-fix script steps (empty when
  * none) plus human reasons, or a blocked result when no fix is known (no apt-get/dnf to install newuidmap).
  */
 export async function hostFixes(ctx, ident) {
   const p = linuxPaths(ctx.homedir)
   const reasons = []
-  const lines = []
+  /** @type {RootStep[]} */
+  const steps = []
   if (!(await hasCommand(ctx, 'newuidmap')) || !(await hasCommand(ctx, 'newgidmap'))) {
     reasons.push('newuidmap/newgidmap are missing')
-    if (await hasCommand(ctx, 'apt-get')) lines.push(...guardedAptInstall('uidmap'))
-    else if (await hasCommand(ctx, 'dnf')) lines.push('dnf install -y shadow-utils')
+    if (await hasCommand(ctx, 'apt-get')) steps.push(packageStep('apt-get', 'uidmap', guardedAptInstall('uidmap')))
+    else if (await hasCommand(ctx, 'dnf')) steps.push(packageStep('dnf', 'shadow-utils', ['dnf install -y shadow-utils']))
     else {
       return {
         kind: 'blocked',
@@ -78,21 +87,31 @@ export async function hostFixes(ctx, ident) {
   if (!subuidOk || !subgidOk) {
     reasons.push(`user ${ident.user} has no subordinate id range`)
     const start = nextSubidStart(subuid, subgid)
-    const entry = shQuote(`${ident.user}:${start}:${SUBID_COUNT}`)
-    if (!subuidOk) lines.push(`echo ${entry} >> /etc/subuid`)
-    if (!subgidOk) lines.push(`echo ${entry} >> /etc/subgid`)
+    const entry = `${ident.user}:${start}:${SUBID_COUNT}`
+    const range = (what, file) => ({
+      change: `adds a ${what} range (${SUBID_COUNT} ids) for your user ${ident.user} to ${file}`,
+      undo: `delete the line ${entry} from ${file}`,
+      lines: [`echo ${shQuote(entry)} >> ${file}`],
+    })
+    if (!subuidOk) steps.push(range('subuid', '/etc/subuid'))
+    if (!subgidOk) steps.push(range('subgid', '/etc/subgid'))
   }
-  for (const [path, key, value] of SYSCTL_FIXES) {
+  for (const [path, key, value, effect] of SYSCTL_FIXES) {
     if ((await readOrNull(ctx, path))?.trim() !== '0') continue
     reasons.push(`${key} is 0`)
-    lines.push(`echo ${key}=${value} > /etc/sysctl.d/99-kovo-${key.replaceAll('.', '-')}.conf`, `sysctl -w ${key}=${value}`)
+    const file = sysctlFile(key)
+    steps.push({
+      change: effect,
+      undo: `delete ${file}, then restart`,
+      lines: [`echo ${key}=${value} > ${file}`, `sysctl -w ${key}=${value}`],
+    })
   }
-  if ((await apparmorRestricted(ctx)) && !(await exists(ctx, `/etc/apparmor.d/${APPARMOR_PROFILE_NAME}`))) {
+  if ((await apparmorRestricted(ctx)) && !(await exists(ctx, profileFile(APPARMOR_PROFILE_NAME)))) {
     reasons.push('AppArmor blocks unprivileged user namespaces')
-    lines.push(...apparmorLines(p.rootlesskit))
+    steps.push(rootlesskitStep(p.rootlesskit))
   }
   const chromium = await chromiumFix(ctx)
-  return { kind: 'fixes', reasons: [...reasons, ...chromium.reasons], lines: [...lines, ...chromium.lines] }
+  return { kind: 'fixes', reasons: [...reasons, ...chromium.reasons], steps: [...steps, ...chromium.steps] }
 }
 
 async function apparmorRestricted(ctx) {
@@ -102,17 +121,34 @@ async function apparmorRestricted(ctx) {
 /**
  * The Chromium sandbox inside the kovo container needs userns, which `kernel.apparmor_restrict_unprivileged_userns=1`
  * denies on every engine (system or rootless Docker). The fix is the scoped profile, never the global sysctl.
- * @returns {Promise<{ kind: 'fixes', reasons: string[], lines: string[] }>}
+ * @returns {Promise<{ kind: 'fixes', reasons: string[], steps: RootStep[] }>}
  */
 export async function chromiumFix(ctx) {
   if (!(await apparmorRestricted(ctx)) || (await exists(ctx, CHROMIUM_PROFILE_PATH))) {
-    return { kind: 'fixes', reasons: [], lines: [] }
+    return { kind: 'fixes', reasons: [], steps: [] }
   }
-  return { kind: 'fixes', reasons: ['AppArmor blocks the Chromium sandbox (browser sign-in)'], lines: chromiumProfileLines() }
+  const step = profileStep(CHROMIUM_PROFILE_NAME, "only the Chromium in Kovo's container", chromiumProfileLines())
+  return { kind: 'fixes', reasons: ['AppArmor blocks the Chromium sandbox (browser sign-in)'], steps: [step] }
 }
 
-export function apparmorLines(rootlesskitPath) {
-  return profileLines(APPARMOR_PROFILE_NAME, apparmorProfile(rootlesskitPath))
+/** Grant userns to Kovo's rootlesskit. @param {string} rootlesskitPath @returns {RootStep} */
+export function rootlesskitStep(rootlesskitPath) {
+  const lines = profileLines(APPARMOR_PROFILE_NAME, apparmorProfile(rootlesskitPath))
+  return profileStep(APPARMOR_PROFILE_NAME, "only Kovo's Docker launcher", lines)
+}
+
+/** @param {string} name @param {string} who @param {string[]} lines @returns {RootStep} */
+function profileStep(name, who, lines) {
+  return { change: `lets ${who} create user namespaces (AppArmor)`, undo: `delete ${profileFile(name)}, then restart`, lines }
+}
+
+/** @param {'apt-get' | 'dnf'} manager @param {string} pkg @param {string[]} lines @returns {RootStep} */
+function packageStep(manager, pkg, lines) {
+  return {
+    change: `installs the system package ${pkg} (newuidmap, newgidmap) with ${manager}`,
+    undo: `run \`sudo ${manager} remove ${pkg}\` if nothing else needs it`,
+    lines,
+  }
 }
 
 /**
@@ -126,14 +162,22 @@ function guardedAptInstall(pkg) {
   return [trap, 'apt-get update', `apt-get install -y ${pkg}`, 'trap - EXIT']
 }
 
-/** Write the one root-fix script and hand it to the human: pkexec (GUI dialog) on a desktop, else sudo. */
-export async function needsHuman(ctx, reasons, lines) {
+/** "(1) a; (2) b" @param {string[]} items */
+const numbered = items => items.map((item, i) => `(${i + 1}) ${item}`).join('; ')
+
+/**
+ * Write the one root-fix script and hand it to the human: pkexec (GUI dialog) on a desktop, else sudo. The message and
+ * `script.changes` come from the same steps as the script, so they always say what it does.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string[]} reasons @param {RootStep[]} steps
+ */
+export async function needsHuman(ctx, reasons, steps) {
   const user = (await identity(ctx)).user
   const p = linuxPaths(ctx.homedir)
-  const script = ['#!/bin/sh', '# One-time root setup so Kovo can run its sandbox without sudo.', 'set -eu', ...lines, ''].join('\n')
+  const script = ['#!/bin/sh', '# One-time root setup so Kovo can run its sandbox without sudo.', 'set -eu',
+    ...steps.flatMap(step => [`# ${step.change}`, ...step.lines]), ''].join('\n')
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.writeFile(p.enableScript, script, { mode: 0o700 })
-  await recordRootPackages(ctx, lines)
+  await recordRootPackages(ctx, steps.flatMap(step => step.lines))
   ctx.log(`linux runtime: wrote ${p.enableScript} (${reasons.join('; ')})`)
   const desktop = Boolean(ctx.env.DISPLAY?.trim() || ctx.env.WAYLAND_DISPLAY?.trim())
   const viaPkexec = desktop && (await hasCommand(ctx, 'pkexec'))
@@ -143,7 +187,10 @@ export async function needsHuman(ctx, reasons, lines) {
   const kvm = await kvmGroupRoute(ctx, user)
   return {
     kind: 'needs_human',
-    reason: `The sandbox needs a one-time system change: ${reasons.join('; ')}.`,
+    reason:
+      `The sandbox needs a one-time system change: ${reasons.join('; ')}. The script makes only the changes ` +
+      `Kovo's sandbox needs: ${numbered(steps.map(s => s.change))}. To undo them later: ${numbered(steps.map(s => s.undo))}.`,
+    script: { changes: steps.map(({ change, undo }) => ({ change, undo })) },
     action: kvm.kind === 'kvm_group' ? `Quickest: ${kvm.title.replace(/^./, c => c.toLowerCase())} (\`${kvm.command}\`). Or: ${fix}` : fix,
     // The command matches the route the action leads with.
     resumeCommand: kvm.kind === 'kvm_group' ? kvm.command : RESUME_COMMAND,
@@ -179,13 +226,13 @@ export async function writeRootUninstall(ctx) {
   const leftovers = []
   const lines = []
   for (const name of [APPARMOR_PROFILE_NAME, CHROMIUM_PROFILE_NAME]) {
-    const file = `/etc/apparmor.d/${name}`
+    const file = profileFile(name)
     if (!(await exists(ctx, file))) continue
     leftovers.push(file)
     lines.push(`apparmor_parser -R ${file} || true`, `rm -f ${file}`)
   }
   for (const [, key] of SYSCTL_FIXES) {
-    const file = `/etc/sysctl.d/99-kovo-${key.replaceAll('.', '-')}.conf`
+    const file = sysctlFile(key)
     if (!(await exists(ctx, file))) continue
     leftovers.push(file)
     lines.push(`rm -f ${file}`)

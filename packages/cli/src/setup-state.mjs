@@ -59,6 +59,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `driver` is absent only in state files written before it was recorded
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
+ *   | {kind:'pending'}
  *   | {kind:'skipped', reason:string}
  *   | {kind:'needs_human', reason:string, action:string}
  *   | {kind:'restart_required', reason:string, action:string}
@@ -201,7 +202,7 @@ export function validateSetupState(value) {
 /**
  * Pure transition: record `outcome` for `step`. Steps complete strictly in order; an earlier unfinished step throws.
  * A `restart_required` outcome parks the step as `needs_human` and sets `restartPending`; the next outcome for that
- * step clears it.
+ * step clears it. A `pending` outcome (the step waits for the agent's own next move) clears an earlier failure.
  * @param {SetupState} state @param {SetupStep} step @param {StepOutcome} outcome @param {number} nowMs
  * @returns {SetupState}
  */
@@ -232,6 +233,9 @@ export function applyOutcome(state, step, outcome, nowMs) {
       record = { status: 'done', at, details: isObj(outcome.details) ? outcome.details : {} }
       break
     }
+    case 'pending':
+      record = { status: 'pending' }
+      break
     case 'skipped':
       if (!(step in SKIPPABLE_STEPS))
         throw new CliError(`Setup step "${step}" cannot be skipped.`, { exitCode: 8 })
