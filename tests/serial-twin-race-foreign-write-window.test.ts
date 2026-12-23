@@ -12,7 +12,13 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { balance, coupon, redeem, runSerialTwinRace, type Hop } from './helpers/serial-twin-race-run.ts'
+import {
+  balance,
+  coupon,
+  redeem,
+  runSerialTwinRace,
+  type Hop,
+} from './helpers/serial-twin-race-run.ts'
 
 /**
  * Parallel twin (burst of 3, all answered 200) then serial twin (3 awaited: 1 accepted, 2 semantic 409 refusals).

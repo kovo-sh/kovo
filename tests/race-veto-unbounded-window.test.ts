@@ -8,7 +8,13 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { balance, coupon, redeem, runSerialTwinRace, type Hop } from './helpers/serial-twin-race-run.ts'
+import {
+  balance,
+  coupon,
+  redeem,
+  runSerialTwinRace,
+  type Hop,
+} from './helpers/serial-twin-race-run.ts'
 
 /** Unrelated reads by sibling workers, more than the retired 512-record window held. */
 const siblingReads = (at: number): Hop[] =>
