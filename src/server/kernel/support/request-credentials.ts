@@ -339,8 +339,11 @@ function credentialPlane(ex: HeaderPlane): Map<string, string> | null {
  * cookie riding beside the capability stays bound and an anonymous control binds only a carrier-only probe.
  * `other_principal` (route-keyed P1): a cross-principal reader: its credential headers are its own principal, but a
  * selector cookie rides the cookie plane beside the session and no wire reading tells them apart, so a reader carrying
- * cookies re-carries the probe's cookie plane exactly (a `[redacted]` value exactly where the probe's is redacted) or
- * shares none of its visible cookie pairs (another principal's own jar); a cookie-free side binds.
+ * cookies re-carries the probe's cookie plane exactly (a `[redacted]` value exactly where the probe's is redacted); a
+ * cookie-free side binds, as does a jar sharing none of the probe's visible cookie pairs (another principal's own).
+ * `unattested_reader` (rk2): `other_principal` without the disjoint-jar fallback, for a reader its caller could not bind
+ * to another host-attested principal: `current_org=org-b` against `current_org=org-a`, the session riding vault custody
+ * off the plane, is a selector-only swap no wire reading tells from another principal's jar, so it fails closed.
  */
 export type CredentialParity =
   | 'identical'
@@ -348,6 +351,7 @@ export type CredentialParity =
   | 'principal_subset'
   | 'carrier_shed'
   | 'other_principal'
+  | 'unattested_reader'
 
 /**
  * c60-fce987ea7f G1 / c60-96d53360f6: credential-plane parity of a paired arm and its probe. A non-session selector
@@ -366,7 +370,8 @@ export function credentialPlaneMatch(
 ): boolean {
   const [pe, ce] = [credentialHeaderEntries(probe), credentialHeaderEntries(control)]
   if (pe.length === 0 && ce.length === 0) return true
-  if (mode === 'other_principal') return cookiePlanesBind(probe, control)
+  if (mode === 'other_principal' || mode === 'unattested_reader')
+    return cookiePlanesBind(probe, control, mode)
   if (ce.length === 0 && mode === 'control_subset') return true
   // `principal_subset` / `identical`: a credentialed control whose probe carries none falls through to the plane check.
   const [p, c] = [credentialPlane(probe), credentialPlane(control)]
@@ -408,17 +413,22 @@ function maskedCookiePlane(ex: HeaderPlane): Map<string, string | null> | null |
 
 /**
  * `other_principal` ({@link CredentialParity}): a cookie-free side binds; else the same cookie plane modulo masks (a
- * `[redacted]` value exactly where the probe's is), or a wholly other visible cookie plane (no cookie pair shared: another
- * principal's own session). A reader re-carrying only part of the probe's plane (its session beside a swapped, added or
+ * `[redacted]` value exactly where the probe's is), or for `other_principal` only a wholly other visible cookie plane
+ * (no cookie pair shared: another principal's own session; `unattested_reader` rejects it). A reader re-carrying only part of the probe's plane (its session beside a swapped, added or
  * dropped selector cookie, or one selector beside another session: the wire never tells which) fails closed, as does any
  * mask outside an identical plane.
  */
-function cookiePlanesBind(probe: HeaderPlane, control: HeaderPlane): boolean {
+function cookiePlanesBind(
+  probe: HeaderPlane,
+  control: HeaderPlane,
+  mode: 'other_principal' | 'unattested_reader',
+): boolean {
   const [p, c] = [maskedCookiePlane(probe), maskedCookiePlane(control)]
   if (p === undefined || c === undefined) return true
   if (p === null || c === null) return false
   if (p.size === c.size && [...p].every(([k, v]) => c.has(k) && c.get(k) === v)) return true
-  if ([...p.values(), ...c.values()].some(v => v === null)) return false
+  if (mode === 'unattested_reader' || [...p.values(), ...c.values()].some(v => v === null))
+    return false
   return [...p].every(([k, v]) => c.get(k) !== v)
 }
 
@@ -427,7 +437,8 @@ function cookiePlanesBind(probe: HeaderPlane, control: HeaderPlane): boolean {
  * caller's anti-forgery carrier and request-initiator context), the control carries exactly the probe's non-credential,
  * non-volatile headers with the same values. It never adds one (an extra selector or mode header may be what refused
  * it) nor swaps one; only an anonymous control (no credential header) may drop one (it sheds every custody carrier).
- * A repeated header name, or a masked / redacted value, fails closed.
+ * A repeated header name binds only a raw-identical repeat (an anonymous control may drop the whole name); a masked /
+ * redacted value fails closed.
  */
 export function nonCredHeadersCover(
   probe: HeaderPlane,
@@ -435,8 +446,12 @@ export function nonCredHeadersCover(
   skip: (lowerName: string) => boolean,
 ): boolean {
   const anonymous = credentialHeaderEntries(control).length === 0
-  if (repeatsHeaderName(probe) || repeatsHeaderName(control))
-    return rawNonCredPlane(probe, skip) === rawNonCredPlane(control, skip)
+  if (repeatsHeaderName(probe) || repeatsHeaderName(control)) {
+    // rk2: an anonymous control may drop a whole header name (every repeat of it), never fold or swap one it carries.
+    const carried = new Set(Object.keys(control.requestHeaders).map(k => k.trim().toLowerCase()))
+    const dropped = (lk: string): boolean => anonymous && !carried.has(lk)
+    return rawNonCredPlane(probe, lk => skip(lk) || dropped(lk)) === rawNonCredPlane(control, skip)
+  }
   const [p, c] = [nonCredPlane(probe, skip), nonCredPlane(control, skip)]
   if (p === null || c === null) return false
   if (![...c.keys()].every(k => p.has(k))) return false

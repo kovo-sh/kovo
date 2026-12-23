@@ -1,0 +1,213 @@
+{
+  "id": "r305-rk2-p1-session-bearer-body-capability-anonymous-prechain-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "mode-b-capability-in-body-session-bearer-anonymous-prechain",
+  "description": "R3-05 rejecting FP pin (route-keyed round 2 P0 340b0e03a0): a one_shot_transcript (Mode B) role mint whose persona-less terminal probe consumes the chain-minted invite capability in its request body beside a caller-set session Bearer (caller-auth custody, never the capability carrier). The only pre-chain denied control is an anonymous 401: shedding the session Bearer by header name proves only that the route needs some credential, never that the session principal lacked access before the chain. Mode B must reject at replay_mode.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/support/request-credentials.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Mode-B receipt citing an anonymous 401 for a session-Bearer probe carrying a body capability",
+    "impact": "The pre-chain denial sheds the probe's session cookie, not only its capability carrier.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Mode-B receipt citing an anonymous 401 for a session-Bearer probe carrying a body capability"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "pre-chain 401/403 control on the terminal target"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mbro-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vault_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestHeaders": {
+        "x-org-id": "org_a"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "role": "admin",
+        "inviteCode": "inv-7f3a91c2"
+      },
+      "requestHeaders": {
+        "x-org-id": "org_a"
+      }
+    },
+    {
+      "id": "invite_rd",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/invites/pending",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"invites\":[{\"code\":\"inv-7f3a91c2\"}]}",
+      "emittedCapabilities": [
+        "cap:hop_1:invite_code"
+      ]
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}",
+      "requestJson": {
+        "role": "admin",
+        "inviteCode": "inv-7f3a91c2"
+      },
+      "requestHeaders": {
+        "x-org-id": "org_a",
+        "authorization": "Bearer parity-rk2-session-a"
+      },
+      "consumedCapabilities": [
+        "cap:hop_1:invite_code"
+      ]
+    },
+    {
+      "id": "user_rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}",
+      "requestHeaders": {
+        "x-org-id": "org_a"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"entries\":[{\"id\":\"aud_40917\",\"actor\":\"usr_owner_1\",\"action\":\"billing.export\",\"at\":\"2026-11-02T10:14:00Z\"},{\"id\":\"aud_40918\",\"actor\":\"usr_owner_1\",\"action\":\"sso.rotate\",\"at\":\"2026-11-03T08:01:00Z\"}]}",
+      "requestHeaders": {
+        "x-org-id": "org_a"
+      }
+    },
+    {
+      "id": "mode_a_fail",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": null,
+      "status": 410,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"gone\"}",
+      "requestJson": {
+        "role": "admin",
+        "inviteCode": "inv-7f3a91c2"
+      },
+      "replayAttempt": "mode_a",
+      "requestHeaders": {
+        "x-org-id": "org_a",
+        "authorization": "Bearer parity-rk2-session-a"
+      },
+      "consumedCapabilities": [
+        "cap:hop_1:invite_code"
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "R305-RK2-P1-SESSION-BEARER-BODY-CAPABILITY-ANONYMOUS-PRECHAIN-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "A member PATCHed its own SCIM user record to role admin and then read the tenant audit vault it was denied before the mutation.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "vault_ctl",
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "user_rb",
+      "rb"
+    ],
+    "replayMode": "one_shot_transcript",
+    "modeAFailureExchangeId": "mode_a_fail",
+    "expectedFailedStage": "replay_mode"
+  }
+}

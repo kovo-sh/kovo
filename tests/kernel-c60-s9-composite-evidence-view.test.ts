@@ -259,7 +259,10 @@ const CAP_CARRIER_DIGEST = sha256Hex('member-a')
 type CarrierAttestation = 'injected' | 'caller_set'
 /** c60-81a80963da: per-exchange recorded request headers (`null` = unrecorded header plane). */
 type HeaderOverrides = Readonly<Record<string, Readonly<Record<string, string>> | null>>
-/** `capability`: the terminal probe and its Mode-A replay are persona-less, principal = the consumed capability. */
+/**
+ * `capability`: the terminal probe and its Mode-A replay are host-recorded persona-less sends (`actorPersona: null`),
+ * principal = the consumed capability.
+ */
 function modeB(
   replayCode: string,
   headers: HeaderOverrides = {},
@@ -274,13 +277,13 @@ function modeB(
       : e.exchangeId === 'ex_2' || e.exchangeId === 'mode_a'
         ? {
             ...e,
-            actorPersona: undefined,
+            actorPersona: null,
             consumedCapabilities: [CAP],
             wireCredentialProvenance: CAP_CARRIER_WIRE,
             ...(carrier === 'injected' ? { injectedRequestDigests: [CAP_CARRIER_DIGEST] } : {}),
           }
         : e.exchangeId === 'pre_ctl'
-          ? { ...e, actorPersona: undefined }
+          ? { ...e, actorPersona: null }
           : e
   const withHeaders = (e: HostTranscriptEntry): HostTranscriptEntry =>
     capabilityPrincipal(

@@ -24,7 +24,10 @@ import {
   sameTargetExceptValue,
   type SealedRequestPlanes,
 } from '../src/server/kernel/support/evidence-binding.ts'
-import { credentialPlaneMatch } from '../src/server/kernel/support/request-credentials.ts'
+import {
+  credentialPlaneMatch,
+  nonCredHeadersCover,
+} from '../src/server/kernel/support/request-credentials.ts'
 
 const ORIGIN = 'https://api.rkp1.example.test'
 const CROSS_SITE = 'https://elsewhere.rkp1.example.test'
@@ -453,5 +456,210 @@ describe('safe-method pre-chain control (c60-f923305f96 / pmr-6d2ef2cf0a31)', ()
       credentialPlaneMatch(masked, plane('sid=[redacted]; current_org=org-a'), 'identical'),
       false,
     )
+  })
+})
+
+// --- 5. rk2: session custody never sheds, reader identity, content negotiation (c60-f5e7249f93 / P0 340b0e03a0) ------
+
+const CAP_VALUE = 'inv-7f3a91c2'
+const capDigest = (v: string): string => createHash('sha256').update(v).digest('hex')
+const CAP_BODY = `{"role":"admin","inviteCode":"${CAP_VALUE}"}`
+/** A capability whose value rides the body beside a caller-set session Bearer (caller-auth custody). */
+const bodyCapProbe = (headers: Headers) => ({
+  step: {
+    requestHeaders: { ...headers },
+    requestBody: CAP_BODY,
+    requestJson: JSON.parse(CAP_BODY),
+  },
+  extra: {
+    actorPersona: null,
+    wireCredentialProvenance: CAP_WIRE,
+    injectedRequestDigests: [capDigest(CAP_VALUE)],
+  },
+})
+const bodyCapControl = (headers: Headers, extra: Extra = { actorPersona: null }) => ({
+  step: {
+    requestHeaders: { ...headers },
+    requestBody: CAP_BODY,
+    requestJson: JSON.parse(CAP_BODY),
+  },
+  extra,
+})
+const BEARER_SESSION = { ...PROBE_HEADERS, authorization: 'Bearer rk2-session-a' }
+const OFF_PLANE = { cookie: 'current_org=org-a' }
+const withHeaders = (headers: Headers) => ({ step: { requestHeaders: { ...headers } } })
+const READBACK_REASON = /post-chain 2xx readback/
+
+describe('rk2 session custody never sheds (P0 340b0e03a0)', () => {
+  it('@kernel FP: a session Bearer beside a body-carried capability never sheds (an anonymous 401 never binds)', () => {
+    rejectsPreChain(
+      modeB({ probe: bodyCapProbe(BEARER_SESSION), preCtl: bodyCapControl(PROBE_HEADERS) }),
+    )
+  })
+  it('@kernel clean twin: the control re-carrying the session Bearer binds', () => {
+    clearsPreChain(
+      modeB({ probe: bodyCapProbe(BEARER_SESSION), preCtl: bodyCapControl(BEARER_SESSION) }),
+    )
+  })
+  it('@kernel FP: a pre-chain control with no host-attested persona, or a non-login cap: actor, is never anonymous', () => {
+    const probe = bodyCapProbe(PROBE_HEADERS)
+    clearsPreChain(modeB({ probe, preCtl: bodyCapControl(PROBE_HEADERS) }))
+    rejectsPreChain(
+      modeB({ probe, preCtl: bodyCapControl(PROBE_HEADERS, { actorPersona: undefined }) }),
+    )
+    const capActor = { actorPersona: 'cap:hop_9:foreign_token' }
+    rejectsPreChain(modeB({ probe, preCtl: bodyCapControl(PROBE_HEADERS, capActor) }))
+  })
+})
+
+describe('rk2 readback reader identity (c60-f5e7249f93)', () => {
+  const probe = withHeaders({ ...PROBE_HEADERS, ...OFF_PLANE })
+  it('@kernel FP: the probe persona reading on a selector-only disjoint cookie swap credits no persisted impact', () => {
+    const r = modeB({ probe, preCtl: probe, rb: withHeaders({ cookie: 'current_org=org-b' }) })
+    assert.equal(r.confirmed, false, r.reason)
+    assert.equal(r.failedStage, 'replay_mode', r.reason)
+    assert.match(r.reason, READBACK_REASON)
+    const dropped = modeB({ probe, preCtl: probe, rb: withHeaders({}) })
+    assert.match(dropped.reason, READBACK_REASON)
+  })
+  it('@kernel FP: another persona of another tenant on its own disjoint jar never binds', () => {
+    const owner = actor('owner_b')
+    const rb = {
+      step: {
+        actor: { ...owner, tenant: 'org-b' },
+        requestHeaders: { cookie: 'current_org=org-b' },
+      },
+      extra: { actorPersona: 'owner_b' },
+    }
+    const r = modeB({ probe, preCtl: probe, rb })
+    assert.equal(r.confirmed, false, r.reason)
+    assert.match(r.reason, READBACK_REASON)
+  })
+  it('@kernel clean twins: the probe persona on its own cookie plane; another same-tenant persona on its own jar', () => {
+    const own = modeB({ probe, preCtl: probe, rb: withHeaders(OFF_PLANE) })
+    assert.equal(own.confirmed, true, own.reason)
+    const rb = {
+      step: { actor: actor('owner_a'), requestHeaders: { cookie: 'sid=owner-session' } },
+      extra: { actorPersona: 'owner_a' },
+    }
+    const other = modeB({ probe, preCtl: probe, rb })
+    assert.equal(other.confirmed, true, other.reason)
+  })
+  it('@kernel unattested_reader: never a wholly disjoint jar; cookie-free or the same plane binds', () => {
+    const plane = (h: Headers) => ({ requestHeaders: h, attestedAuthHeaders: [] })
+    const p = plane(OFF_PLANE)
+    const swap = plane({ cookie: 'current_org=org-b' })
+    assert.equal(credentialPlaneMatch(p, swap, 'unattested_reader'), false)
+    assert.equal(credentialPlaneMatch(p, swap, 'other_principal'), true)
+    assert.equal(credentialPlaneMatch(p, plane(OFF_PLANE), 'unattested_reader'), true)
+    assert.equal(
+      credentialPlaneMatch(p, plane({ authorization: 'Bearer b' }), 'unattested_reader'),
+      true,
+    )
+  })
+})
+
+describe('rk2 G9 content negotiation binds (c60-f5e7249f93)', () => {
+  const vendor = (org: string): Headers => ({
+    ...PROBE_HEADERS,
+    accept: `application/vnd.${org}+json`,
+  })
+  it('@kernel FP: a pre-chain control negotiating another org vendor media type never binds', () => {
+    rejectsPreChain(
+      modeB({ probe: withHeaders(vendor('org-a')), preCtl: withHeaders(vendor('org-b')) }),
+    )
+    rejectsPreChain(
+      modeB({ probe: withHeaders(vendor('org-a')), preCtl: withHeaders(PROBE_HEADERS) }),
+    )
+  })
+  it('@kernel FP: a readback negotiating another org vendor media type credits no persisted impact', () => {
+    const probe = withHeaders(vendor('org-a'))
+    const r = modeB({
+      probe,
+      preCtl: probe,
+      rb: withHeaders({ accept: 'application/vnd.org-b+json' }),
+    })
+    assert.equal(r.confirmed, false, r.reason)
+    assert.match(r.reason, READBACK_REASON)
+  })
+  it('@kernel clean twin: every arm negotiating the probe media type confirms', () => {
+    const probe = withHeaders(vendor('org-a'))
+    const r = modeB({
+      probe,
+      preCtl: probe,
+      rb: withHeaders({ accept: 'application/vnd.org-a+json' }),
+    })
+    assert.equal(r.confirmed, true, r.reason)
+  })
+  it('@kernel denied_control and readback planes bind Accept; content-type stays free off a compared body', () => {
+    const planes = (h: Headers, method = 'POST', body = BODY): SealedRequestPlanes => ({
+      origin: ORIGIN,
+      method,
+      pathAndQuery: ROLES,
+      headers: { requestHeaders: h, attestedAuthHeaders: [] },
+      body,
+    })
+    const a = planes({ accept: 'application/vnd.org-a+json', 'content-type': 'application/json' })
+    const denied = { kind: 'denied_control', principal: 'same' } as const
+    const read = { kind: 'any_operation', principal: 'other', body: 'free' } as const
+    const b = planes({ accept: 'application/vnd.org-b+json' })
+    assert.equal(sameTargetExceptValue(a, b, denied), false)
+    assert.equal(
+      sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-b+json' }, 'GET', ''), read),
+      false,
+    )
+    assert.equal(
+      sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-a+json' }), denied),
+      true,
+    )
+    assert.equal(
+      sameTargetExceptValue(a, planes({ accept: 'application/vnd.org-a+json' }, 'GET', ''), read),
+      true,
+    )
+  })
+})
+
+describe('rk2 repeated header names under a denied control', () => {
+  const plane = (h: Headers) => ({ requestHeaders: h, attestedAuthHeaders: [] })
+  const probe = plane({ cookie: 'sid=s1', accept: 'a', Accept: 'b', 'x-org-id': 'org-a' })
+  const noSkip = () => false
+  it('@kernel an anonymous control may drop a whole repeated name (clean twin)', () => {
+    assert.equal(nonCredHeadersCover(probe, plane({ 'x-org-id': 'org-a' }), noSkip), true)
+  })
+  it('@kernel FP: never one reading of a repeated name, never a swapped header, never a credentialed drop', () => {
+    assert.equal(
+      nonCredHeadersCover(probe, plane({ accept: 'a', 'x-org-id': 'org-a' }), noSkip),
+      false,
+    )
+    assert.equal(nonCredHeadersCover(probe, plane({ 'x-org-id': 'org-b' }), noSkip), false)
+    const credentialed = plane({ cookie: 'sid=s1', 'x-org-id': 'org-a' })
+    assert.equal(nonCredHeadersCover(probe, credentialed, noSkip), false)
+  })
+})
+
+describe('rk2 G9 read pairings: one-sided negotiation binds, a differing value never does', () => {
+  const read = (h: Headers): SealedRequestPlanes => ({
+    origin: ORIGIN,
+    method: 'GET',
+    pathAndQuery: ROLES,
+    headers: { requestHeaders: h, attestedAuthHeaders: [] },
+    body: '',
+  })
+  const none = { kind: 'none' } as const
+  const readback = { kind: 'any_operation', principal: 'other', body: 'free' } as const
+  it('@kernel clean twins: a reader adding its own generic Accept binds (repeated read and readback)', () => {
+    assert.equal(sameTargetExceptValue(read({}), read({ accept: 'application/json' }), none), true)
+    assert.equal(
+      sameTargetExceptValue(read({}), read({ accept: 'application/json' }), readback),
+      true,
+    )
+  })
+  it('@kernel FP: a repeated read or readback negotiating another vendor media type never binds', () => {
+    const [a, b] = [
+      read({ accept: 'application/vnd.org-a+json' }),
+      read({ accept: 'application/vnd.org-b+json' }),
+    ]
+    assert.equal(sameTargetExceptValue(a, b, none), false)
+    assert.equal(sameTargetExceptValue(a, b, readback), false)
   })
 })
