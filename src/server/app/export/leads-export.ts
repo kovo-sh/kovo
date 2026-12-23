@@ -308,7 +308,10 @@ export function buildRunUnverifiedLeadsDocument(
  * Markdown appendix and SARIF (secrets + ZDR PII on every leaf) BEFORE serialization. Titles, path templates and
  * missing facts carry worker / target text, so this file never ships raw.
  */
-export function formatUnverifiedLeadsJson(doc: UnverifiedLeadsDocument, policy: RedactionPolicy): string {
+export function formatUnverifiedLeadsJson(
+  doc: UnverifiedLeadsDocument,
+  policy: RedactionPolicy,
+): string {
   const redacted = redactExportJson(doc, policy, null)
   return JSON.stringify(redacted, null, 2) + '\n'
 }
