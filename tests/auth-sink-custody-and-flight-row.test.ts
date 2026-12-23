@@ -5,7 +5,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { bareNavigationDirective } from '../src/server/core/http/flight-row-classify.ts'
+import {
+  bareNavigationDirective,
+  navigationMembers,
+} from '../src/server/core/http/flight-row-classify.ts'
 import { classifyNextActionResponse } from '../src/server/core/http/next-flight.ts'
 
 const ORIGIN = 'https://app-a.test'
@@ -56,9 +59,29 @@ describe('bare navigation-directive Flight row (structural, no redirect-key voca
       { to: '/login', ok: false },
     ])
       assert.equal(bareNavigationDirective(row), null, JSON.stringify(row))
-    // A served record beside a login link keeps its data semantics.
-    assert.equal(flightCls('{"redirect":"/login","user":{"id":7}}'), 'success')
     // A non-auth directive is ordinary data.
     assert.equal(flightCls('{"to":"/dashboard"}'), 'success')
+  })
+
+  test('pmr-7d94c2ebb4e5: a mixed row with an auth-sink navigation member fails closed, never served data', () => {
+    // Probe side: a same-origin login redirect beside echoed public state is never `success` (nor a denial).
+    assert.equal(flightCls('{"redirect":"/sign-in","plan":"enterprise","seats":25}'), 'rsc_error')
+    assert.equal(flightCls('{"redirect":"/login","user":{"id":7}}'), 'rsc_error')
+    assert.equal(flightCls(`{"next":"${ORIGIN}/auth/signin","ok":true}`), 'rsc_error')
+    assert.deepEqual(navigationMembers({ a: ' /login ', b: 'login', c: '//x.test/login', d: 3 }), [
+      '/login',
+    ])
+    // Mixed rows whose navigation members are non-auth pages, bare words or cross-origin stay data.
+    assert.equal(flightCls('{"href":"/dashboard","plan":"enterprise"}'), 'success')
+    assert.equal(flightCls('{"name":"login","plan":"enterprise"}'), 'success')
+    assert.equal(flightCls('{"href":"https://other.test/login","plan":"enterprise"}'), 'success')
+    // An explicit in-band auth denial beside the link stays a denial (the control-side reading is unchanged).
+    assert.equal(flightCls('{"redirect":"/login","unauthorized":true}'), 'rsc_auth_denial')
+    // Control side: an explicit-success mixed auth-link row still vetoes a sibling denial row (contradictory stream).
+    assert.equal(
+      flightCls('{"ok":true,"next":"/login","plan":"pro"}\n2:{"error":"Unauthorized"}'),
+      'rsc_error',
+    )
+    assert.equal(flightCls('{"success":true,"to":"/sign-in","n":1}\n2:"UNAUTHORIZED"'), 'rsc_error')
   })
 })

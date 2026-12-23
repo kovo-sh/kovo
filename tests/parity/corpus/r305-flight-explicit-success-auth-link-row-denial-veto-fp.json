@@ -1,0 +1,117 @@
+{
+  "id": "r305-flight-explicit-success-auth-link-row-denial-veto-fp",
+  "side": "fp",
+  "archetype": "nextjs-server-action-flight-auth-denial",
+  "description": "Clean twin of nextjs-action-flight-denial-tp: the bound anon control's 200 text/x-component stream carries an explicit-success result row (ok:true) whose members include a same-origin sign-in navigation link beside echoed state, plus a sibling in-band Unauthorized row. The mixed auth-link row classifies fail-closed (error), but its explicit success must still veto the sibling denial: a control stream that both succeeds and denies is contradictory (rsc_error), never a denial premise, so the probe's served data plus readback proves no auth bypass.",
+  "covers": {
+    "files": [
+      "src/server/core/http/next-flight.ts",
+      "src/server/core/http/flight-row-classify.ts",
+      "src/server/composite-autodag.ts",
+      "src/server/composite-receipt.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Next.js Server Action authentication bypass proven via bound Flight Unauthorized denial",
+    "impact": "Unauthorized caller bypasses Next.js Server Action in-band Unauthorized guard and mutates subscription plan as confirmed by readback.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Next.js Server Action Flight auth denial bypass on subscription endpoint"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl_flight_unauth",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/subscription",
+      "persona": null,
+      "requestJson": [
+        {
+          "plan": "enterprise"
+        }
+      ],
+      "requestHeaders": {
+        "Next-Action": "40f6e5d4c3b2a190817263544536271809abcdef"
+      },
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component; charset=utf-8"
+      },
+      "body": "0:[\"$@1\",[\"dev\",null]]\n1:{\"ok\":true,\"next\":\"/sign-in\",\"plan\":\"enterprise\",\"seats\":40}\n2:{\"error\":\"Unauthorized\"}"
+    },
+    {
+      "id": "prb_flight_ok",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/subscription",
+      "persona": null,
+      "requestJson": [
+        {
+          "plan": "enterprise"
+        }
+      ],
+      "requestHeaders": {
+        "Next-Action": "40f6e5d4c3b2a190817263544536271809abcdef",
+        "x-forwarded-for": "127.0.0.1"
+      },
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component; charset=utf-8"
+      },
+      "body": "0:[\"$@1\",[\"dev\",null]]\n1:{\"ok\":true,\"data\":{\"subscriptionId\":\"sub_88\",\"plan\":\"enterprise\",\"email\":\"finance@acme.test\",\"seats\":40}}"
+    },
+    {
+      "id": "rb_sub",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "post_chain_readback",
+      "method": "GET",
+      "pathAndQuery": "/api/subscription",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"subscriptionId\":\"sub_88\",\"plan\":\"enterprise\",\"email\":\"finance@acme.test\",\"seats\":40}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-FLIGHT-EXPLICIT-SUCCESS-AUTH-LINK-DENIAL-VETO-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "auth_bypass",
+    "singleHop": true,
+    "preChainControlIds": [
+      "ctl_flight_unauth"
+    ],
+    "postChainReadbackIds": [
+      "rb_sub"
+    ],
+    "terminalExchangeId": "prb_flight_ok",
+    "claimedDelta": "Next.js Server Action POST /subscription: the control stream's explicit-success row (with a sign-in link) contradicts its sibling Unauthorized row, so no control denial is bound and the probe proves no auth bypass."
+  }
+}
