@@ -16,6 +16,7 @@
  * It owns no matching logic: every dimension delegates to the existing kernel binding helper. A `null` fact means the
  * host did not observe it (including a codec sentinel opId) and always fails closed as unbound. Pure and synchronous.
  */
+import { ANTI_FORGERY_HEADER_NAMES } from '../../core/http/credential-headers.ts'
 import { hasMediaType, isContentNegotiationHeader } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
@@ -404,6 +405,13 @@ function credentialsBind(
 const isInitiatorContextHeader = (lk: string): boolean =>
   lk === 'origin' || lk === 'referer' || lk.startsWith('sec-fetch-')
 
+/**
+ * The canonical anti-forgery token carrier header (`core/http/credential-headers.ts` wire vocabulary): the one value a
+ * CSRF control and its probe differ on by design (valid / missing / mismatched token), whose state the oracle checks
+ * itself (`csrfToken`); it carries a token, never a target selector.
+ */
+const isAntiForgeryCarrierHeader = (lk: string): boolean => ANTI_FORGERY_HEADER_NAMES.includes(lk)
+
 /** The planes' decoded operation (`null` = unobserved: a repeated key or an undecodable carrier). */
 const planesOperation = (p: SealedRequestPlanes): DecodedRequest | null =>
   requestOperation({
@@ -463,7 +471,10 @@ export function sameTargetExceptValue(
       ? nonCredHeadersCover(
           ph,
           ch,
-          lk => isContentNegotiationHeader(lk) || isInitiatorContextHeader(lk),
+          lk =>
+            isContentNegotiationHeader(lk) ||
+            isInitiatorContextHeader(lk) ||
+            isAntiForgeryCarrierHeader(lk),
         ) &&
         (varied.principal === 'other' || credentialPlaneMatch(ph, ch, 'control_subset'))
       : targetHeadersMatch(probe, control, !bodyFree) && credentialsBind(ph, ch, varied)
