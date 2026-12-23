@@ -239,7 +239,7 @@ the ready message says so in one line (`Stripe: using Kovo fake; ask to use your
 | `stripe` | `recurring_prices`       | Prices with `recurring` (plans)                             | works                                          |
 | `stripe` | `subscriptions`          | Create, change and cancel subscriptions                     | works                                          |
 | `stripe` | `subscription_schedules` | Planned subscription changes in phases                      | works                                          |
-| `stripe` | `invoices`               | Invoices, previews and paying them                          | works                                          |
+| `stripe` | `invoices`               | List, finalize, pay and void invoices                       | works                                          |
 | `stripe` | `invoice_payments`       | The payments recorded on an invoice                         | works                                          |
 | `stripe` | `payment_methods`        | Attach, detach, list and set default                        | works                                          |
 | `stripe` | `billing_portal`         | Portal sessions and the hosted portal page                  | works                                          |
