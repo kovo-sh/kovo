@@ -96,8 +96,8 @@ function committed(dir: string, files: Readonly<Record<string, string>>): string
   return root
 }
 
-function pinned(t: TestContext, root: string, pins: string): PinnedRepo {
-  const pin = pinRepoIntake(root, pins)
+async function pinned(t: TestContext, root: string, pins: string): Promise<PinnedRepo> {
+  const pin = await pinRepoIntake(root, pins, new AbortController().signal)
   assert.ok(pin.kind === 'pinned', JSON.stringify(pin))
   t.after(() => releaseRepoIntake(pin))
   return pin.repo
@@ -175,7 +175,7 @@ test('F14: a consistent report that names a contradiction verifies nothing', asy
   assert.equal(decode('line 2', 'contradicted'), 'contradicted')
 
   const dir = scratch(t)
-  const repo = pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
+  const repo = await pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
   const submitted = { kind: 'submitted', args: conviction } as const
   const mixed = JSON.stringify({ contradictions: 'line 2 is a role check', verdict: 'consistent' })
   const { summary } = await judgedWith(repo, submitted, mixed)
@@ -184,9 +184,9 @@ test('F14: a consistent report that names a contradiction verifies nothing', asy
   assert.equal((await judgedWith(repo, submitted, CONSISTENT)).summary.judged, 1)
 })
 
-test('F15: a verdict beside any other tool call never settles; its admission still stands', t => {
+test('F15: a verdict beside any other tool call never settles; its admission still stands', async t => {
   const dir = scratch(t)
-  const repo = pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
+  const repo = await pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
   const [a, b, c] = DEFENSE_ATTORNEY_LABELS
   const labels: LabelPermutation = [a!, b!, c!]
   const brief: AttorneyBrief = {
@@ -217,7 +217,7 @@ test('F15: a verdict beside any other tool call never settles; its admission sti
   assert.match(flipped.invocation.detail, /^sticky_contradiction: /)
 })
 
-test('F17: a clean checkout pins HEAD; a dirty one pins exactly the tree the scan ran against', t => {
+test('F17: a clean checkout pins HEAD; a dirty one pins exactly the tree the scan ran against', async t => {
   const dir = scratch(t)
   const pins = join(dir, 'pins')
   const root = committed(dir, {
@@ -228,7 +228,7 @@ test('F17: a clean checkout pins HEAD; a dirty one pins exactly the tree the sca
   })
   const head = gitIn(root, 'rev-parse', 'HEAD')
   writeFileSync(join(root, 'debug.log'), 'ignored\n')
-  const clean = pinned(t, root, pins)
+  const clean = await pinned(t, root, pins)
   assert.deepEqual([clean.store, clean.intakeHeadSha], ['repo_git', head])
   assert.deepEqual(readdirSync(pins), [], 'a clean pin leaves no store behind')
 
@@ -238,7 +238,7 @@ test('F17: a clean checkout pins HEAD; a dirty one pins exactly the tree the sca
   writeFileSync(join(root, '.gitattributes'), '* text=auto eol=lf\n')
   rmSync(join(root, 'gone.js'))
   const status = gitIn(root, 'status', '--porcelain')
-  const dirty = pinned(t, root, pins)
+  const dirty = await pinned(t, root, pins)
   assert.equal(dirty.store, 'intake_snapshot')
   assert.equal(gitIn(root, 'status', '--porcelain'), status, 'the checkout is never written')
   assert.equal(gitIn(root, 'rev-parse', 'HEAD'), head)
@@ -262,14 +262,14 @@ test('F17: a clean checkout pins HEAD; a dirty one pins exactly the tree the sca
   atHead.release()
 })
 
-test('F17: pinning and exporting run no command an untrusted checkout configures', t => {
+test('F17: pinning and exporting run no command an untrusted checkout configures', async t => {
   const dir = scratch(t)
   const root = committed(dir, { 'keys.js': KEYS_JS, '.gitattributes': '* filter=x\n' })
   const ran = join(dir, 'ran')
   for (const key of ['core.fsmonitor', 'filter.x.clean', 'filter.x.smudge'])
     gitIn(root, 'config', key, `touch ${ran}; cat`)
   writeFileSync(join(root, 'keys.js'), `${KEYS_JS}more()\n`)
-  const dirty = pinned(t, root, join(dir, 'pins'))
+  const dirty = await pinned(t, root, join(dir, 'pins'))
   exportPinnedTree(dirty).release()
   assert.equal(dirty.store, 'intake_snapshot')
   assert.equal(existsSync(ran), false)
@@ -285,7 +285,7 @@ test('F19: the checker reads masked source, and both prompts state the untrusted
     '}',
     '',
   ].join('\n')
-  const repo = pinned(t, committed(dir, { 'keys.js': source }), join(dir, 'pins'))
+  const repo = await pinned(t, committed(dir, { 'keys.js': source }), join(dir, 'pins'))
   const args = { ...conviction, citations: [{ path: 'keys.js', startLine: 2, endLine: 5 }] }
   const { summary, input } = await judgedWith(repo, { kind: 'submitted', args }, CONSISTENT)
   assert.equal(summary.judged, 1)
@@ -367,7 +367,7 @@ test('F20: live attorney responses are sealed as post_run and reach the checker 
   assert.notEqual(seals[1]!.sha256, seals[0]!.sha256, 'the seal binds the observed status')
 
   const dir = scratch(t)
-  const repo = pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
+  const repo = await pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
   const settled = recorder.settle(submitted)
   assert.equal(settled.kind, 'submitted_after_live')
   const { summary, input } = await judgedWith(repo, settled, CONSISTENT)

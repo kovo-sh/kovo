@@ -9,11 +9,16 @@
  *   bytes, not against `HEAD`), a `.git`-less local `--repo` intake, an unborn `HEAD`, or a directory nested inside some
  *   unrelated parent checkout.
  *
+ * Sealing is lazy and off the event loop: the Tier 2 Judged pass pins when it is about to run (a run that never reaches
+ * it never walks the tree), every `git` child runs asynchronously, and the pass's registered wall
+ * (`resolveTier2JudgedWallMs`) aborts a seal still running at the wall (the pass is then skipped, `repo_unpinned`).
+ *
  * The working tree and the repository's own files are never written. The comparison with `HEAD` runs in the fresh store
  * over a copy of the repository's index (unchanged files are matched by stat, not re-read) with the repository's objects
  * as alternates, and never reads the repository's config: an untrusted checkout can name no filter or monitor command.
  */
 import { execFileSync } from 'node:child_process'
+import { addAbortListener } from 'node:events'
 import {
   copyFileSync,
   existsSync,
@@ -30,6 +35,7 @@ import { devNull } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { TIER2_CITED_BLOB_MAX_BYTES } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 
 /**
  * Where the pinned intake commit lives: the repo's own object store (`repo_git`), or a bare store sealed from the
@@ -73,6 +79,55 @@ export const gitRun = (
     env: gitEnv(extra),
   })
 
+/**
+ * `gitRun` as an async child: a whole-tree seal never blocks the server event loop. The child is its own process group,
+ * reaped when it settles or `signal` aborts it (the Judged pass's registered wall); stdin is closed, stdout past
+ * `TIER2_CITED_BLOB_MAX_BYTES` fails closed (as `gitRun`'s `maxBuffer`), and a cut failure stderr says so.
+ */
+async function gitRunAsync(
+  args: readonly string[],
+  extra: Readonly<Record<string, string>>,
+  signal: AbortSignal,
+): Promise<string> {
+  signal.throwIfAborted()
+  await using teardown = new AsyncDisposableStack()
+  const { child } = spawnDisposable(teardown, 'git', args, {
+    env: gitEnv(extra),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const out: Buffer[] = []
+  let outBytes = 0
+  const err: Buffer[] = []
+  let errBytes = 0
+  return await new Promise<string>((resolveRun, rejectRun) => {
+    teardown.use(addAbortListener(signal, () => rejectRun(signal.reason)))
+    child.stdout?.on('data', (chunk: Buffer) => {
+      outBytes += chunk.length
+      if (outBytes <= TIER2_CITED_BLOB_MAX_BYTES) out.push(chunk)
+      else
+        rejectRun(
+          new Error(`git ${args.join(' ')}: stdout past ${TIER2_CITED_BLOB_MAX_BYTES} bytes`),
+        )
+    })
+    child.stderr?.on('data', (chunk: Buffer) => {
+      errBytes += chunk.length
+      if (errBytes <= TIER2_CITED_BLOB_MAX_BYTES) err.push(chunk)
+    })
+    child.once('error', rejectRun)
+    child.once('close', (code, exitSignal) => {
+      if (code === 0) return resolveRun(Buffer.concat(out).toString('utf8'))
+      const status = code === null ? `signal ${exitSignal ?? 'unknown'}` : `exit ${code}`
+      const cut =
+        errBytes > TIER2_CITED_BLOB_MAX_BYTES
+          ? ` [stderr cut at ${TIER2_CITED_BLOB_MAX_BYTES} bytes]`
+          : ''
+      rejectRun(
+        new Error(`git failed (${status}): ${Buffer.concat(err).toString('utf8').trim()}${cut}`),
+      )
+    })
+  })
+}
+
 const objectIdOf = (id: string, what: string): string => {
   if (!isObjectId(id)) throw new Error(`${what} returned a non-object id (${id.length} chars)`)
   return id
@@ -90,11 +145,12 @@ interface Checkout {
 }
 
 /** `root` is its own git toplevel with a resolvable `HEAD` commit -> that checkout; else `null`. */
-function checkoutOf(root: string): Checkout | null {
+async function checkoutOf(root: string, signal: AbortSignal): Promise<Checkout | null> {
   let top: string
   try {
-    top = gitRun(['-C', root, 'rev-parse', '--show-toplevel']).toString('utf8').trim()
-  } catch {
+    top = (await gitRunAsync(['-C', root, 'rev-parse', '--show-toplevel'], {}, signal)).trim()
+  } catch (err) {
+    if (signal.aborted) throw err
     return null // not inside any work tree
   }
   // A tree nested inside an unrelated parent checkout must never pin the parent's HEAD (paths are toplevel-relative).
@@ -103,8 +159,10 @@ function checkoutOf(root: string): Checkout | null {
   for (const path of ['objects', 'index', 'info/exclude']) query.push('--git-path', path)
   let out: string
   try {
-    out = gitRun(['-C', root, 'rev-parse', ...query, 'HEAD^{commit}', 'HEAD^{tree}']).toString()
-  } catch {
+    const args = ['-C', root, 'rev-parse', ...query, 'HEAD^{commit}', 'HEAD^{tree}']
+    out = await gitRunAsync(args, {}, signal)
+  } catch (err) {
+    if (signal.aborted) throw err
     return null // unborn HEAD: seal the tree as it stands
   }
   const [objectFormat, gitDir, objectsDir, indexFile, excludeFile, commit, tree] = out.split('\n')
@@ -123,11 +181,35 @@ function checkoutOf(root: string): Checkout | null {
 function initStore(gitDir: string, objectFormat: string, alternate: string | null): void {
   const format = `--object-format=${objectFormat}`
   gitRun(['init', '--bare', '--quiet', '--template=', format, gitDir], ISOLATED_CONFIG)
+  writeStoreConfig(gitDir, alternate)
+}
+
+/** Raw-bytes attributes plus `alternate` as the store's one object alternate. */
+function writeStoreConfig(gitDir: string, alternate: string | null): void {
   mkdirSync(join(gitDir, 'info'), { recursive: true })
   const raw = '* -text -ident !eol !filter !working-tree-encoding\n'
   writeFileSync(join(gitDir, 'info', 'attributes'), raw)
   if (alternate !== null)
     writeFileSync(join(gitDir, 'objects', 'info', 'alternates'), `${alternate}\n`)
+}
+
+/** `initStore` for the async seal (same layout, every `git` child off the event loop). */
+async function initStoreAsync(
+  gitDir: string,
+  objectFormat: string,
+  alternate: string | null,
+  signal: AbortSignal,
+): Promise<void> {
+  const args = [
+    'init',
+    '--bare',
+    '--quiet',
+    '--template=',
+    `--object-format=${objectFormat}`,
+    gitDir,
+  ]
+  await gitRunAsync(args, ISOLATED_CONFIG, signal)
+  writeStoreConfig(gitDir, alternate)
 }
 
 /** Copy the checkout's index (and a split index's shared part) with an mtime no later than its own. */
@@ -143,17 +225,25 @@ function copyIndex(checkout: Checkout, gitDir: string, indexFile: string): void 
 }
 
 /** Pin `root`: its own `HEAD` when the working tree equals it, else the tree sealed as one deterministic commit. */
-function pinTree(root: string, snapshotParent: string): PinnedRepo {
-  const checkout = checkoutOf(root)
+async function pinTree(
+  root: string,
+  snapshotParent: string,
+  signal: AbortSignal,
+): Promise<PinnedRepo> {
+  const checkout = await checkoutOf(root, signal)
   mkdirSync(snapshotParent, { recursive: true })
   const gitDir = mkdtempSync(join(snapshotParent, 'intake-git-pin-'))
   const discard = (): void => rmSync(gitDir, { recursive: true, force: true })
   try {
-    initStore(gitDir, checkout?.objectFormat ?? 'sha1', checkout?.objectsDir ?? null)
-    const at = (args: readonly string[], extra: Readonly<Record<string, string>> = {}): string =>
-      gitRun(['--git-dir', gitDir, '--work-tree', root, ...args], { ...ISOLATED_CONFIG, ...extra })
-        .toString('utf8')
-        .trim()
+    const format = checkout?.objectFormat ?? 'sha1'
+    await initStoreAsync(gitDir, format, checkout?.objectsDir ?? null, signal)
+    const at = async (
+      args: readonly string[],
+      extra: Readonly<Record<string, string>> = {},
+    ): Promise<string> => {
+      const argv = ['--git-dir', gitDir, '--work-tree', root, ...args]
+      return (await gitRunAsync(argv, { ...ISOLATED_CONFIG, ...extra }, signal)).trim()
+    }
     const indexFile = join(gitDir, 'intake-index')
     if (checkout !== null) {
       copyIndex(checkout, gitDir, indexFile)
@@ -161,15 +251,18 @@ function pinTree(root: string, snapshotParent: string): PinnedRepo {
         copyFileSync(checkout.excludeFile, join(gitDir, 'info', 'exclude'))
     }
     const index = { GIT_INDEX_FILE: indexFile }
-    at(['-c', 'core.autocrlf=false', '-c', 'core.symlinks=true', 'add', '--all', '--', '.'], index)
-    const tree = objectIdOf(at(['write-tree', '--missing-ok'], index), 'write-tree')
+    await at(
+      ['-c', 'core.autocrlf=false', '-c', 'core.symlinks=true', 'add', '--all', '--', '.'],
+      index,
+    )
+    const tree = objectIdOf(await at(['write-tree', '--missing-ok'], index), 'write-tree')
     if (checkout !== null && tree === checkout.headTree) {
       discard()
       const { gitDir: own, headCommit } = checkout
       return { root, gitDir: own, store: 'repo_git', intakeHeadSha: headCommit, snapshotParent }
     }
     const ident = { NAME: 'kovo', EMAIL: 'kovo@localhost', DATE: '@0 +0000' }
-    const commit = at(['commit-tree', tree, '-m', 'kovo intake snapshot'], {
+    const commit = await at(['commit-tree', tree, '-m', 'kovo intake snapshot'], {
       GIT_AUTHOR_NAME: ident.NAME,
       GIT_AUTHOR_EMAIL: ident.EMAIL,
       GIT_AUTHOR_DATE: ident.DATE,
@@ -187,12 +280,17 @@ function pinTree(root: string, snapshotParent: string): PinnedRepo {
 
 /**
  * Pin `root`'s intake commit (SHA-1 or SHA-256 object format). `snapshotParent` must lie outside `root` and any
- * attorney-writable mount. Any failure is `unpinned` (fail closed: the Judged pass is skipped, never run against the
- * live tree).
+ * attorney-writable mount. Any failure, or `signal` aborting the seal, is `unpinned` (fail closed: the Judged pass is
+ * skipped, never run against the live tree; a partly sealed store is deleted).
  */
-export function pinRepoIntake(root: string, snapshotParent: string): RepoIntakePin {
+export async function pinRepoIntake(
+  root: string,
+  snapshotParent: string,
+  signal: AbortSignal,
+): Promise<RepoIntakePin> {
   try {
-    return { kind: 'pinned', repo: pinTree(realpathSync(resolve(root)), resolve(snapshotParent)) }
+    const repo = await pinTree(realpathSync(resolve(root)), resolve(snapshotParent), signal)
+    return { kind: 'pinned', repo }
   } catch (err) {
     return { kind: 'unpinned', detail: err instanceof Error ? err.message : String(err) }
   }

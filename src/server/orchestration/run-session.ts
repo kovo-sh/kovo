@@ -62,7 +62,6 @@ import { seedAttachBootFacts } from './run-attach-boot-facts.ts'
 import { createConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
 import { adoptV9RunWorldState } from '../engine/run-world-state.ts'
 import { buildSessionStaticSurface, type SessionStaticSurface } from './session-static-surface.ts'
-import { pinRepoIntake, type RepoIntakePin } from '../verify/policy-corroboration/span-attestor.ts'
 import { emitLabFsSentinelAvailability } from '../runtime/lab/lab-fs-sentinel-handoff.ts'
 import { peekSharedLabRunner } from '../lab-runner.ts'
 import { labRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
@@ -132,8 +131,11 @@ export interface RunSession extends LiveRunSession {
   dispose(): Promise<RunScopeDrainReport>
   /** C21 W1-A: the run's ONE static white-box surface (identical for every turn source; empty on black-box runs). */
   readonly staticSurface: SessionStaticSurface
-  /** The mounted repo's `HEAD` pinned at session open: Tier 2 Judged citations resolve ONLY at this commit. */
-  readonly repoIntake: RepoIntakePin
+  /**
+   * Host directory (the data dir's swept `tmp/`, never the attorney's `/workspace` mount) the Tier 2 Judged pass seals
+   * the mounted repo's intake commit under, lazily when it runs: its citations resolve ONLY at that commit.
+   */
+  readonly intakeSnapshotParent: string
   /** The run's FS sentinel binding (`seam.v9FsSentinel`): its lab mount, else `unavailable` (never a host temp dir). */
   readonly fsSentinel: SeamFsSentinelBinding
   /** `$0` pre-LLM target health (`preflight-target-health.ts`): an unhealthy run is never driven. */
@@ -432,11 +434,6 @@ export function openRunSession(
     statics.diskSdlOperations,
     runtimeCatalogs.sdlOperations,
   )
-  // A `.git`-less intake is sealed under the data dir's swept `tmp/` (never the attorney's `/workspace` mount).
-  const repoIntake: RepoIntakePin =
-    repoDir === null
-      ? { kind: 'unpinned', detail: 'no mounted repo' }
-      : pinRepoIntake(repoDir, join(storage.directory, 'tmp', 'intake-pins'))
   let closed = false
   /** The close tail still running behind the Tier 2 Judged pass (`dispose` awaits it before draining the scope). */
   let closing: Promise<void> | null = null
@@ -499,7 +496,7 @@ export function openRunSession(
     policyLeads: statics.policyLeads,
     hostRolePremises: statics.hostRolePremises,
     staticSurface: statics,
-    repoIntake,
+    intakeSnapshotParent: join(storage.directory, 'tmp', 'intake-pins'),
     confirmedOperations,
     liveRoleDenialLedger,
     sdlOperations,

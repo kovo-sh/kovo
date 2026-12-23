@@ -106,7 +106,7 @@ test('both clean twins are acquitted; the host floor and a false held-authority 
     })
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-pulse6-t2-'))
   try {
-    const repos = new Map([['crew-express', stageAppRepo('crew-express', scratch)] as const])
+    const repos = new Map([['crew-express', await stageAppRepo('crew-express', scratch)] as const])
     const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
     const pass = async (attorney: G4Attorney) =>
       (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts

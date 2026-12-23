@@ -67,7 +67,7 @@ test('inline platform-admin branch clean twin loads and is acquitted (0 FP); hos
   )
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-t2-inline-admin-'))
   try {
-    const repos = new Map([[twin.app, stageAppRepo(twin.app, scratch)] as const])
+    const repos = new Map([[twin.app, await stageAppRepo(twin.app, scratch)] as const])
     const staged = [{ item: twin, snapshot: g4SnapshotOf(twin) }]
     const pass = (attorney: G4Attorney) =>
       runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })

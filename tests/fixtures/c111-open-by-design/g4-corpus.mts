@@ -275,17 +275,17 @@ export const gitIn = (dir: string, ...args: string[]): void =>
   void execFileSync('git', ['-C', dir, ...GIT_ID, ...args], { stdio: 'ignore' })
 
 /** Copy `apps/<app>` into `scratch`, commit it, and pin `HEAD` as the intake commit. */
-export function stageAppRepo(
+export async function stageAppRepo(
   app: string,
   scratch: string,
   root: string = G4_FIXTURE_ROOT,
-): PinnedRepo {
+): Promise<PinnedRepo> {
   const dir = mkdtempSync(join(scratch, `${app}-`))
   cpSync(join(root, 'apps', app), dir, { recursive: true })
   gitIn(dir, 'init', '-q')
   gitIn(dir, 'add', '.')
   gitIn(dir, 'commit', '-qm', 'intake')
-  const pin = pinRepoIntake(dir, scratch)
+  const pin = await pinRepoIntake(dir, scratch, new AbortController().signal)
   if (pin.kind !== 'pinned') throw new G4FixtureError(`${app}: ${pin.detail}`)
   return pin.repo
 }

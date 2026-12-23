@@ -15,7 +15,6 @@ import type { RunCoverageSummary } from '../../domain.ts'
 import { FrontierStore } from '../storage/repos/frontier-store.ts'
 import { collectRunCoverageSummary } from './run-coverage-summary.ts'
 import type { RunSession } from './run-session.ts'
-import { releaseRepoIntake } from '../verify/policy-corroboration/span-attestor.ts'
 import {
   disposePostWorkerAdjudicator,
   type PostWorkerAdjudicator,
@@ -43,7 +42,7 @@ type CloseStep =
   | 'read_run_ownership'
   | 'start_tier2_judged'
   | 'dispose_post_worker_adjudicator'
-  | 'release_repo_intake'
+  | 'settle_tier2_judged'
   | 'session_closed_event'
   | 'close_unsettled_run'
 
@@ -176,7 +175,9 @@ function closeStepGuard(
  *               Tier 2 review leads) — nothing is torn down yet;
  *   2. Tier 2   the Judged pass over the open leads (`run-session-judged.ts`), only when THIS session still owns a run it
  *               is about to settle; it runs while clones / refreshers / the live claim are still live, bounded by
- *               the run's `maxDurationMs`, and never rejects (faults are `policy.tier2_judged.failed`);
+ *               the run's `maxDurationMs` (it seals the repo intake itself, off the event loop, and deletes the sealed store
+ *               when it settles); faults are `policy.tier2_judged.failed`, and one the store cannot record is the
+ *               failed `settle_tier2_judged` step;
  *   3. teardown the post-worker adjudicator (the read-only live broker, released in the pass's `finally`), world
  *               state, clones, refreshers, worker row, live claim, run status + report, `seam.session.closed`.
  * Returns `null` when the close finished synchronously, else the promise the session's `dispose` awaits before it
@@ -277,8 +278,6 @@ export function closeRunSession(
       )
       if (settled && coverageSummary) graph.trace.count('seam.coverage_summary.persisted')
     }
-    // The sealed intake snapshot outlives the Judged pass only: teardown runs strictly after it settled.
-    guard('release_repo_intake', () => releaseRepoIntake(session.repoIntake))
     graph.trace.count('seam.session.closed')
     guard('session_closed_event', () =>
       storage.event(
@@ -299,7 +298,12 @@ export function closeRunSession(
     teardown()
     return null
   }
-  return judged.finally(releaseAdjudicator).then(teardown)
+  const settled = judged.catch((err: unknown) => {
+    guard('settle_tier2_judged', () => {
+      throw err
+    })
+  })
+  return settled.finally(releaseAdjudicator).then(teardown)
 }
 
 /** Settle the session's worker row (a terminal row only gains its turn count). */

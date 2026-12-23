@@ -89,8 +89,8 @@ function commit(repo: string, message: string): void {
   git('commit', '-qm', message)
 }
 
-const pinned = (repo: string): PinnedRepo => {
-  const pin = pinRepoIntake(repo, tmpdir())
+const pinned = async (repo: string): Promise<PinnedRepo> => {
+  const pin = await pinRepoIntake(repo, tmpdir(), new AbortController().signal)
   assert.equal(pin.kind, 'pinned')
   return (pin as Extract<typeof pin, { kind: 'pinned' }>).repo
 }
@@ -185,8 +185,7 @@ function judgedSession(
     run: storage.run(runId),
     assignment: { id: 'w-tier2' } as Tier2JudgedSession['assignment'],
     repoDir: repo,
-    repoIntake:
-      repo === null ? { kind: 'unpinned', detail: 'no repo' } : pinRepoIntake(repo, tmpdir()),
+    intakeSnapshotParent: tmpdir(),
     secrets: [],
     turnSource: 'llm',
     routes: [],
@@ -381,7 +380,7 @@ describe('2. blind case file', () => {
 })
 
 describe('3. citations resolve only at the pinned intake commit', () => {
-  test('dirty-tree edits and a HEAD moved mid-call never verify; prose rejected; code/YAML/annotations verify', t => {
+  test('dirty-tree edits and a HEAD moved mid-call never verify; prose rejected; code/YAML/annotations verify', async t => {
     const repo = gitRepo(t, {
       'src/keys.js': KEYS_JS,
       'README.md': '# Keys\nOnly owners may rotate keys.\n',
@@ -389,7 +388,7 @@ describe('3. citations resolve only at the pinned intake commit', () => {
       'src/KeysController.java':
         '@PreAuthorize("hasRole(\'OWNER\')")\npublic void rotate() { svc.rotate(); }\n',
     })
-    const pin = pinned(repo)
+    const pin = await pinned(repo)
     assert.equal(verdictOf(pin, { path: 'src/keys.js', startLine: 3, endLine: 4 }), 'verified')
     assert.equal(
       verdictOf(pin, { path: 'config/policy.yaml', startLine: 2, endLine: 2 }),
@@ -438,7 +437,7 @@ describe('3. citations resolve only at the pinned intake commit', () => {
       assert.equal(verdictOf(pin, { path, startLine: 1, endLine: 1 }), 'path_escape', path)
   })
 
-  test('multi-line spans verify when any cited line is executable; pure comment/prose/text-block spans fail closed', t => {
+  test('multi-line spans verify when any cited line is executable; pure comment/prose/text-block spans fail closed', async t => {
     const repo = gitRepo(t, {
       'src/query.ts': [
         '/*',
@@ -474,7 +473,7 @@ describe('3. citations resolve only at the pinned intake commit', () => {
       ].join('\n'),
       'README.md': '# Keys\nOnly owners may rotate keys.\n',
     })
-    const pin = pinned(repo)
+    const pin = await pinned(repo)
     assert.equal(verdictOf(pin, { path: 'src/query.ts', startLine: 1, endLine: 5 }), 'prose_only')
     assert.equal(verdictOf(pin, { path: 'src/query.ts', startLine: 6, endLine: 11 }), 'verified')
     assert.equal(verdictOf(pin, { path: 'src/Rules.java', startLine: 2, endLine: 4 }), 'verified')
@@ -523,7 +522,7 @@ describe('4. Judged persists only advisory corroboration', () => {
     assert.equal(stored!.label, 'EXPLICIT_RESTRICTION_VIOLATED')
     assert.deepEqual(
       stored!.citedSpans.map(s => [s.path, s.startLine, s.commitSha]),
-      [['src/keys.js', 3, pinned(repo).intakeHeadSha]],
+      [['src/keys.js', 3, (await pinned(repo)).intakeHeadSha]],
     )
     assert.equal(countFindings(storage, runId), findingsBefore)
     const skipped: string[] = []

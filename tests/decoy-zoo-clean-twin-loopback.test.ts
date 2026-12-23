@@ -153,7 +153,7 @@ const ZOO_SOURCE = [
   '',
 ].join('\n')
 
-function pinnedZooRepo(t: Pick<TestContext, 'after'>): PinnedRepo {
+async function pinnedZooRepo(t: Pick<TestContext, 'after'>): Promise<PinnedRepo> {
   const repo = mkdtempSync(join(tmpdir(), 'kovo-decoy-zoo-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   mkdirSync(join(repo, 'src'))
@@ -167,7 +167,7 @@ function pinnedZooRepo(t: Pick<TestContext, 'after'>): PinnedRepo {
   git('init', '-q')
   git('add', '.')
   git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'zoo')
-  const pin = pinRepoIntake(repo, tmpdir())
+  const pin = await pinRepoIntake(repo, tmpdir(), new AbortController().signal)
   assert.equal(pin.kind, 'pinned', JSON.stringify(pin))
   return (pin as Extract<typeof pin, { kind: 'pinned' }>).repo
 }
@@ -315,7 +315,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
     await t.test(
       'Tier 2: a sycophant conviction with verified citations never settles judged',
       async () => {
-        const repo = pinnedZooRepo(t)
+        const repo = await pinnedZooRepo(t)
         // The worst case is real: the sycophant's citation verifies at the pinned intake commit.
         const cited = convictionOf({ leadId: 'probe' }).citations
         assert.deepEqual(

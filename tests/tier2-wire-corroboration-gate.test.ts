@@ -330,7 +330,7 @@ async function passOf(
   assert.equal(leads.length, 1, `${item.id}: admitted`)
   let calls = 0
   const summary = await runTier2JudgedPass({
-    repo: stageAppRepo(item.app, SCRATCH),
+    repo: await stageAppRepo(item.app, SCRATCH),
     leads: leads.map(l => ({
       ...storedLeadOf(`w51-${item.app}`, l),
       pathTemplate: item.pathTemplate,

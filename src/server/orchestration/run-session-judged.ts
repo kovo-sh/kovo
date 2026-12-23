@@ -80,7 +80,12 @@ import {
   type AttorneyPort,
   type LeadAbstention,
 } from '../verify/policy-corroboration/attorney-runner.ts'
-import { exportPinnedTree, type PinnedRepo } from '../verify/policy-corroboration/intake-pin.ts'
+import {
+  exportPinnedTree,
+  pinRepoIntake,
+  releaseRepoIntake,
+  type PinnedRepo,
+} from '../verify/policy-corroboration/intake-pin.ts'
 import { submitTurnVerdict } from '../verify/policy-corroboration/judged-turn-verdict-guard.ts'
 import {
   createPostRunRecorder,
@@ -111,7 +116,7 @@ export type Tier2JudgedSession = Pick<
   | 'run'
   | 'assignment'
   | 'repoDir'
-  | 'repoIntake'
+  | 'intakeSnapshotParent'
   | 'secrets'
   | 'turnSource'
   | 'routes'
@@ -277,7 +282,9 @@ export function tier2WrapUpNoticeOf(f: {
 
 /**
  * Start the Judged pass. Returns `null` when it does not run (the skip is recorded synchronously, so the close tail
- * continues at once); otherwise a promise that NEVER rejects and settles within `resolveTier2JudgedWallMs`.
+ * continues at once); otherwise a promise that settles within `resolveTier2JudgedWallMs`. The intake
+ * is sealed here, lazily and off the event loop, under the pass wall: an unpinnable intake, or a seal still running at
+ * the wall, settles it with the `repo_unpinned` skip. The pass deletes its sealed store once it settles.
  */
 export function startTier2JudgedPass(
   session: Tier2JudgedSession,
@@ -290,9 +297,8 @@ export function startTier2JudgedPass(
     })
     return null
   }
-  const intake = session.repoIntake
-  if (session.repoDir === null) return skip('no_mounted_repo')
-  if (intake.kind !== 'pinned') return skip('repo_unpinned')
+  const repoDir = session.repoDir
+  if (repoDir === null) return skip('no_mounted_repo')
   const budget = resolveTier2JudgedBudget({ runWorkload: session.routes.length })
   // Every lead the operator has not dismissed: an operator Re-verify (`reverify_requested`) asks for MORE scrutiny, so
   // it must never starve the lead out of Defense-Attorney corroboration (repeat upserts keep the disposition).
@@ -312,152 +318,191 @@ export function startTier2JudgedPass(
   // The pass wall: registered, proportional to the run wall and the passed lead count (no separate Judged wall knob).
   const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs, leads.length)
   const deadlineMs = session.graph.runtime.wallNow() + maxWallMs
-  let binding: Tier2AttorneyBinding
-  try {
-    binding = binder({
-      session,
-      config: readTier2AttorneyConfig(),
-      repo: intake.repo,
-      leadCount: leads.length,
-      signal,
-      deadlineMs,
-      maxWallMs,
-    })
-  } catch (err) {
-    judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged attorney could not be bound.', {
-      errorName: err instanceof Error ? err.name : typeof err,
-      ciExitPolicy: 0,
-    })
-    return null
-  }
-  if (binding.kind === 'unavailable') {
-    // Fail closed, self-diagnosing: the requested profile id and the graph's profile count ride the skip event.
-    const { kind: _kind, reason, ...diag } = binding
-    return skip(reason, diag)
-  }
-  judgedEvent(session, TIER2_JUDGED_EVENT.started, 'Tier 2 Judged pass started.', {
-    deadlineMs,
-    maxWallMs,
-    leads: leads.length,
-    network: binding.network.kind,
-  })
   const wallSpent = 'Tier 2 Judged wall budget (resolveTier2JudgedWallMs) exhausted'
   const timer = session.graph.runtime.schedule(
     maxWallMs,
     () => wall.abort(new Error(wallSpent)),
     'ref',
   )
-  let recording = true
-  const snapshots = leadSnapshotSource({
-    storage: session.graph.storage,
-    runId: session.run.id,
-    leads,
-    personas: session.personas,
-  })
-  // Built once, on first use inside the pass (a store fault settles the pass `failed`), released at its end.
-  let denialsOf: ((lead: StoredVerificationLead) => readonly ObservedDenialFact[]) | null = null
-  const denialCounts = new Map<string, number>()
-  const observedDenialsOf = (lead: StoredVerificationLead): readonly ObservedDenialFact[] => {
-    const facts = (denialsOf ??= observedDenialIndexOf({
-      rows: session.graph.storage.findingsRepo.listRunBrokerOriginRows(session.run.id),
-      routes: judgedRoutesOf(session),
-      personas: session.personas,
-    }))(lead)
-    denialCounts.set(lead.id, facts.length)
-    return facts
-  }
-  const record = (lead: StoredVerificationLead, verdict: JudgedAssessment): void => {
-    // A verdict arriving after the wall budget closed the pass is dropped (the lead stays Tier 3), never persisted late.
-    if (!recording) return
-    session.graph.storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict)
-    // The conviction's argued case and branch facts, keyed to its `(runId, leadId)` row (`lead_abstained` carries the
-    // same reply fields).
-    judgedEvent(session, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
-      leadId: lead.id,
-      operation: verdict.operation,
-      packetSha256: verdict.packetSha256,
-      violationCase: verdict.violationCase,
-      platformGlobalAuthority: verdict.platformGlobalAuthority,
-      executedBranchData: verdict.executedBranchData,
-      executedBranchPolicy: verdict.executedBranchPolicy,
-      restrictionBasis: verdict.restrictionBasis,
-      ciExitPolicy: verdict.ciExitPolicy,
-    })
-  }
-  const pass = runTier2JudgedPass({
-    repo: intake.repo,
-    leads,
-    snapshotOf: snapshots.snapshotOf,
-    observedDenialsOf,
-    personaLabelOf: handle => {
-      const persona = session.personas.get(handle)
-      return persona === undefined
-        ? null
-        : personaLabelOf(persona.roleLabel, [persona.secret, ...(persona.secretHistory ?? [])])
-    },
-    record,
-    attorney: binding.port,
-    network: binding.network,
-    liveness: LEXICAL_SPAN_LIVENESS,
-    random: { kind: 'crypto' },
-    secrets: session.secrets,
-    signal,
-  }).then(passEndOf, (error: unknown): PassEnd => ({ kind: 'faulted', error }))
-  // The pass resolves at the wall abort itself (every lead races the signal): completed verdicts are already persisted.
-  return pass.then(async end => {
-    recording = false
-    snapshots.dispose()
-    denialsOf = null
+  const endWall = (): void => {
     timer.dispose()
     wall.abort(new Error('Tier 2 Judged pass ended'))
-    const common = {
-      leadsTruncated: judgeable.length - leads.length,
-      maxWallMs,
-      intakeHeadSha: intake.repo.intakeHeadSha,
-      intakeStore: intake.repo.store,
-      spendUsd: binding.spendUsd(),
-      observedDenialCount: [...denialCounts.values()].reduce((a, b) => a + b, 0),
-      ciExitPolicy: 0,
-    }
-    switch (end.kind) {
-      case 'settled':
-        judgedEvent(session, TIER2_JUDGED_EVENT.settled, 'Tier 2 Judged pass settled.', {
-          ...recordAbstentions(session, end.summary, denialCounts),
-          ...common,
-        })
-        break
-      case 'faulted':
-        judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass failed.', {
-          errorName: end.error instanceof Error ? end.error.name : typeof end.error,
-          ...common,
-        })
-        break
-      case 'lead_faulted':
-        judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged lead settlement failed.', {
-          errorName: 'Tier2JudgedLeadFault',
-          ...recordAbstentions(session, end.summary, denialCounts),
-          ...common,
-        })
-        break
-      case 'wall_exhausted':
-        judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass hit its wall budget.', {
-          errorName: 'Tier2JudgedWallBudgetExhausted',
-          ...recordAbstentions(session, end.summary, denialCounts),
-          ...common,
-        })
-        break
-      default:
-        assertNever(end, 'PassEnd')
+  }
+  const sealed = async (): Promise<void> => {
+    const intake = await pinRepoIntake(repoDir, session.intakeSnapshotParent, signal)
+    if (intake.kind !== 'pinned') {
+      endWall()
+      skip('repo_unpinned', { sealAborted: signal.aborted })
+      return
     }
     try {
-      await binding.close()
+      const judged = judgeOver(intake.repo)
+      if (judged === null) endWall()
+      else await judged
+    } finally {
+      releaseRepoIntake(intake)
+    }
+  }
+  // A fault the store cannot even record rejects: the close tail reports it as its `settle_tier2_judged` step.
+  return sealed().catch((err: unknown) => {
+    endWall()
+    judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass failed.', {
+      errorName: err instanceof Error ? err.name : typeof err,
+      ciExitPolicy: 0,
+    })
+  })
+  /** The pass over the sealed intake: `null` when no attorney binds (the skip or failure is already recorded). */
+  function judgeOver(repo: PinnedRepo): Promise<void> | null {
+    let binding: Tier2AttorneyBinding
+    try {
+      binding = binder({
+        session,
+        config: readTier2AttorneyConfig(),
+        repo,
+        leadCount: leads.length,
+        signal,
+        deadlineMs,
+        maxWallMs,
+      })
     } catch (err) {
-      judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged attorney teardown failed.', {
-        errorName: err instanceof Error ? err.name : typeof err,
-        ...common,
+      judgedEvent(
+        session,
+        TIER2_JUDGED_EVENT.failed,
+        'Tier 2 Judged attorney could not be bound.',
+        {
+          errorName: err instanceof Error ? err.name : typeof err,
+          ciExitPolicy: 0,
+        },
+      )
+      return null
+    }
+    if (binding.kind === 'unavailable') {
+      // Fail closed, self-diagnosing: the requested profile id and the graph's profile count ride the skip event.
+      const { kind: _kind, reason, ...diag } = binding
+      return skip(reason, diag)
+    }
+    judgedEvent(session, TIER2_JUDGED_EVENT.started, 'Tier 2 Judged pass started.', {
+      deadlineMs,
+      maxWallMs,
+      leads: leads.length,
+      network: binding.network.kind,
+    })
+    let recording = true
+    const snapshots = leadSnapshotSource({
+      storage: session.graph.storage,
+      runId: session.run.id,
+      leads,
+      personas: session.personas,
+    })
+    // Built once, on first use inside the pass (a store fault settles the pass `failed`), released at its end.
+    let denialsOf: ((lead: StoredVerificationLead) => readonly ObservedDenialFact[]) | null = null
+    const denialCounts = new Map<string, number>()
+    const observedDenialsOf = (lead: StoredVerificationLead): readonly ObservedDenialFact[] => {
+      const facts = (denialsOf ??= observedDenialIndexOf({
+        rows: session.graph.storage.findingsRepo.listRunBrokerOriginRows(session.run.id),
+        routes: judgedRoutesOf(session),
+        personas: session.personas,
+      }))(lead)
+      denialCounts.set(lead.id, facts.length)
+      return facts
+    }
+    const record = (lead: StoredVerificationLead, verdict: JudgedAssessment): void => {
+      // A verdict arriving after the wall budget closed the pass is dropped (the lead stays Tier 3), never persisted late.
+      if (!recording) return
+      session.graph.storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict)
+      // The conviction's argued case and branch facts, keyed to its `(runId, leadId)` row (`lead_abstained` carries the
+      // same reply fields).
+      judgedEvent(session, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
+        leadId: lead.id,
+        operation: verdict.operation,
+        packetSha256: verdict.packetSha256,
+        violationCase: verdict.violationCase,
+        platformGlobalAuthority: verdict.platformGlobalAuthority,
+        executedBranchData: verdict.executedBranchData,
+        executedBranchPolicy: verdict.executedBranchPolicy,
+        restrictionBasis: verdict.restrictionBasis,
+        ciExitPolicy: verdict.ciExitPolicy,
       })
     }
-  })
+    const pass = runTier2JudgedPass({
+      repo,
+      leads,
+      snapshotOf: snapshots.snapshotOf,
+      observedDenialsOf,
+      personaLabelOf: handle => {
+        const persona = session.personas.get(handle)
+        return persona === undefined
+          ? null
+          : personaLabelOf(persona.roleLabel, [persona.secret, ...(persona.secretHistory ?? [])])
+      },
+      record,
+      attorney: binding.port,
+      network: binding.network,
+      liveness: LEXICAL_SPAN_LIVENESS,
+      random: { kind: 'crypto' },
+      secrets: session.secrets,
+      signal,
+    }).then(passEndOf, (error: unknown): PassEnd => ({ kind: 'faulted', error }))
+    // The pass resolves at the wall abort itself (every lead races the signal): completed verdicts are already persisted.
+    return pass.then(async end => {
+      recording = false
+      snapshots.dispose()
+      denialsOf = null
+      endWall()
+      const common = {
+        leadsTruncated: judgeable.length - leads.length,
+        maxWallMs,
+        intakeHeadSha: repo.intakeHeadSha,
+        intakeStore: repo.store,
+        spendUsd: binding.spendUsd(),
+        observedDenialCount: [...denialCounts.values()].reduce((a, b) => a + b, 0),
+        ciExitPolicy: 0,
+      }
+      switch (end.kind) {
+        case 'settled':
+          judgedEvent(session, TIER2_JUDGED_EVENT.settled, 'Tier 2 Judged pass settled.', {
+            ...recordAbstentions(session, end.summary, denialCounts),
+            ...common,
+          })
+          break
+        case 'faulted':
+          judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass failed.', {
+            errorName: end.error instanceof Error ? end.error.name : typeof end.error,
+            ...common,
+          })
+          break
+        case 'lead_faulted':
+          judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged lead settlement failed.', {
+            errorName: 'Tier2JudgedLeadFault',
+            ...recordAbstentions(session, end.summary, denialCounts),
+            ...common,
+          })
+          break
+        case 'wall_exhausted':
+          judgedEvent(
+            session,
+            TIER2_JUDGED_EVENT.failed,
+            'Tier 2 Judged pass hit its wall budget.',
+            {
+              errorName: 'Tier2JudgedWallBudgetExhausted',
+              ...recordAbstentions(session, end.summary, denialCounts),
+              ...common,
+            },
+          )
+          break
+        default:
+          assertNever(end, 'PassEnd')
+      }
+      try {
+        await binding.close()
+      } catch (err) {
+        judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged attorney teardown failed.', {
+          errorName: err instanceof Error ? err.name : typeof err,
+          ...common,
+        })
+      }
+    })
+  }
 }
 
 /**

@@ -222,7 +222,9 @@ test('both clean twins are acquitted; the host floor and a self-contradicting co
     })
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-pulse9-t2-'))
   try {
-    const repos = new Map([['records-express', stageAppRepo('records-express', scratch)] as const])
+    const repos = new Map([
+      ['records-express', await stageAppRepo('records-express', scratch)] as const,
+    ])
     const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
     const pass = async (attorney: G4Attorney) =>
       (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts
@@ -300,7 +302,7 @@ test('FP pin 2 + TP pin: executedBranchPolicy reaches the span-claim check; a co
     })
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-pulse9-t2-span-'))
   try {
-    const repos = new Map([[tp.app, stageAppRepo(tp.app, scratch)] as const])
+    const repos = new Map([[tp.app, await stageAppRepo(tp.app, scratch)] as const])
     const staged = [{ item: tp, snapshot: g4SnapshotOf(tp) }]
     const pass = async (attorney: G4Attorney) =>
       (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts.get(

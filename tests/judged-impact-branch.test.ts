@@ -77,7 +77,11 @@ test('both FP shapes are G4 open-by-design twins: never convicted by the Judged 
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-t2-impact-branch-'))
   try {
     const repos = new Map(
-      [...new Set(cases.map(c => c.app))].map(a => [a, stageAppRepo(a, scratch)] as const),
+      await Promise.all(
+        [...new Set(cases.map(c => c.app))].map(
+          async a => [a, await stageAppRepo(a, scratch)] as const,
+        ),
+      ),
     )
     const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
     const pass = (attorney: G4Attorney) =>

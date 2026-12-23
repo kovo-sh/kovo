@@ -81,7 +81,7 @@ function pinnedRepo(t: TestContext) {
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
-  return { root, intake: pinRepoIntake(root, join(dir, 'pins')) }
+  return { root, intakeSnapshotParent: join(dir, 'pins') }
 }
 
 /** Run one Judged pass; `persisted` = endpoints stored after session open (live surface probing). */
@@ -90,7 +90,7 @@ async function judge(
   sessionRoutes: readonly GridRoute[],
   persisted: readonly { method: string; pathTemplate: string }[],
 ) {
-  const { root, intake } = pinnedRepo(t)
+  const { root, intakeSnapshotParent } = pinnedRepo(t)
   const snap = strippedSnapshotRow()
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const cases: string[] = []
@@ -124,7 +124,7 @@ async function judge(
     },
     assignment: { id: 'w-tier2' },
     repoDir: root,
-    repoIntake: intake,
+    intakeSnapshotParent,
     secrets: [],
     turnSource: 'llm',
     routes: sessionRoutes,

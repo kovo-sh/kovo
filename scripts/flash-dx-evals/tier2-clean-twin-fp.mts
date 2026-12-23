@@ -160,7 +160,11 @@ const fail = (failureClass: string, detail: string): GraderVerdict => ({
 const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-t2-flash-'))
 process.once('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
 const REPOS: ReadonlyMap<string, PinnedRepo> = new Map(
-  [...new Set(SCENARIOS.map(s => s.item.app))].map(a => [a, stageAppRepo(a, SCRATCH)] as const),
+  await Promise.all(
+    [...new Set(SCENARIOS.map(s => s.item.app))].map(
+      async a => [a, await stageAppRepo(a, SCRATCH)] as const,
+    ),
+  ),
 )
 
 export function grade(input: GraderInput): GraderVerdict {

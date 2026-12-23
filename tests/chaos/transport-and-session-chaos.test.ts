@@ -817,7 +817,7 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
     writeFileSync(join(repoDir, 'server.js'), `// notes handler\n${handler}\n`)
     writeFileSync(join(repoDir, 'README.md'), '# Notes\nEvery note is private to its tenant.\n')
     writeFileSync(join(repoDir, '.env'), 'TOKEN=synthetic\n')
-    const pin = pinRepoIntake(repoDir, pinDir)
+    const pin = await pinRepoIntake(repoDir, pinDir, new AbortController().signal)
     assert.ok(pin.kind === 'pinned', JSON.stringify(pin))
     try {
       const checks = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, pin.repo, decoded.reply.citations)
@@ -840,7 +840,9 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
     rmSync(repoDir, { recursive: true, force: true })
     rmSync(pinDir, { recursive: true, force: true })
   }
-  // libuv releases a closed handle on the loop turn after its `close` callback: settle that one turn, then compare.
+  // libuv releases a closed handle on the loop turn after its `close` callback; once an async child ran (the intake
+  // seal's `git`), its exit reaping takes one more loop turn: settle both turns, then compare.
+  await yieldTurn()
   await yieldTurn()
   assert.deepEqual(leakProneHandles(), baseline, '0 leaked timers / sockets / listeners')
   checkPerfBudget({ file: import.meta.filename, name: 'hostile-target', ms: Date.now() - started, budgetMs: 3000 })

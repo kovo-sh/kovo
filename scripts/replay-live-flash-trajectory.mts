@@ -73,11 +73,11 @@ function readJudgeCitations(path: string): SpanCitation[] {
   })
 }
 
-function judgeConfigOf(values: {
+async function judgeConfigOf(values: {
   'judge-mode'?: string
   repo?: string
   'judge-citations'?: string
-}): JudgeConfig {
+}): Promise<JudgeConfig> {
   const mode = values['judge-mode'] ?? 'none'
   if (!isJudgeMode(mode)) throw new UsageError(`--judge-mode ${mode}: expected none|stub`)
   if (mode === 'none') {
@@ -86,7 +86,11 @@ function judgeConfigOf(values: {
     return { mode }
   }
   if (values.repo === undefined) throw new UsageError(`--judge-mode ${mode} needs --repo <dir>`)
-  const pin = pinRepoIntake(resolve(values.repo), resolveKovoTmpDir())
+  const pin = await pinRepoIntake(
+    resolve(values.repo),
+    resolveKovoTmpDir(),
+    new AbortController().signal,
+  )
   if (pin.kind === 'unpinned')
     throw new UsageError(`--repo ${values.repo}: no intake commit (${pin.detail})`)
   process.once('exit', () => releaseRepoIntake(pin))
@@ -338,7 +342,7 @@ async function main(): Promise<number> {
     throw new UsageError('need at least one --run-dir or --input')
   if (values['fail-on-regression'] && values.diff === undefined)
     throw new UsageError('--fail-on-regression needs --diff <baseline.json>')
-  const judge = judgeConfigOf(values)
+  const judge = await judgeConfigOf(values)
   const baseline =
     values.diff === undefined
       ? null
