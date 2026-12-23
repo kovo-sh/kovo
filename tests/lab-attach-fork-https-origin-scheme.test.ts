@@ -2,15 +2,15 @@
  * Attach fork (hermetic, < 5s, scripted engine edge) of a TLS-serving primary attached by an `https://` loopback
  * origin (`--local-lab --origin https://127.0.0.1:8443`). The fork's ingress relay forwards TCP bytes unchanged, so
  * the fork speaks TLS on its published port: its health probe must open with a TLS handshake and the fork origin it
- * hands out must keep the attached origin's `https:` scheme. The fork's published port is a real HTTPS server behind a
- * TCP front that records the first byte each probe sends (a TLS record starts with `0x16`, a plain HTTP request with an
- * ASCII method). Its throwaway certificate joins this process's trust store: certificate checks stay on.
+ * hands out must keep the attached origin's `https:` scheme. The fork's published port is a real HTTPS server that
+ * counts completed handshakes and failed ones (a plaintext request fails its handshake). Its throwaway certificate joins
+ * this process's trust store: certificate checks stay on.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer as createHttpsServer } from 'node:https'
-import { createServer, type AddressInfo, type Socket } from 'node:net'
+import { createServer } from 'node:https'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -25,7 +25,6 @@ const TLS_ORIGIN = 'https://127.0.0.1:8443'
 const RUN = 'run-tls'
 const PRIMARY_ID = 'a'.repeat(64)
 const DB_ID = 'b'.repeat(64)
-const TLS_HANDSHAKE_RECORD = 0x16
 
 test('an https attach origin forks over TLS: the probe opens a TLS handshake and the fork origin stays https', async t => {
   const stateDir = mkdtempSync(join(tmpdir(), 'kqa-tls-'))
@@ -43,28 +42,20 @@ test('an https attach origin forks over TLS: the probe opens a TLS handshake and
   const trusted = getCACertificates()
   setDefaultCACertificates([...trusted, readFileSync(cert, 'utf8')])
   t.after(() => setDefaultCACertificates(trusted))
-  const app = createHttpsServer({ key: readFileSync(key), cert: readFileSync(cert) }, (_q, res) =>
+  const app = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (_q, res) =>
     res.end('ok'),
   )
-  const firstBytes: number[] = []
-  const sockets = new Set<Socket>()
-  const peer = createServer(socket => {
-    sockets.add(socket)
-    socket.once('data', (chunk: Buffer) => {
-      firstBytes.push(chunk[0] ?? -1)
-      socket.pause()
-      socket.unshift(chunk)
-      app.emit('connection', socket)
-    })
-    socket.on('error', () => undefined)
-    socket.on('close', () => sockets.delete(socket))
-  })
-  await new Promise<void>(resolve => peer.listen(0, '127.0.0.1', resolve))
+  let handshakes = 0
+  const plaintext: string[] = []
+  app.on('secureConnection', () => void (handshakes += 1))
+  app.on('tlsClientError', err => void plaintext.push(err.message))
+  await new Promise<void>(resolve => app.listen(0, '127.0.0.1', resolve))
   t.after(async () => {
-    for (const s of sockets) s.destroy()
-    await new Promise<void>(resolve => peer.close(() => resolve()))
+    const closed = new Promise<void>(resolve => app.close(() => resolve()))
+    app.closeAllConnections()
+    await closed
   })
-  const forkPort = (peer.address() as AddressInfo).port
+  const forkPort = (app.address() as AddressInfo).port
 
   const pg = pgForkEngine({
     network: 'app-a_backend',
@@ -139,13 +130,12 @@ test('an https attach origin forks over TLS: the probe opens a TLS handshake and
     launchError = err instanceof Error ? err.message : String(err)
   }
 
-  assert.ok(firstBytes.length > 0, `the fork's published port was never probed (${launchError})`)
-  assert.ok(
-    firstBytes.every(b => b === TLS_HANDSHAKE_RECORD),
-    `the fork health probe of a TLS primary opened in plaintext (first bytes ${firstBytes
-      .map(b => `0x${b.toString(16)}`)
-      .join(',')}; ${launchError})`,
+  assert.deepEqual(
+    plaintext,
+    [],
+    `a fork health probe of a TLS primary failed TLS (${launchError})`,
   )
+  assert.ok(handshakes > 0, `the fork's published port was never probed over TLS (${launchError})`)
   assert.ok(forkOrigin !== null, `no fork was handed out: ${launchError}`)
   assert.equal(new URL(forkOrigin).protocol, 'https:', `fork origin ${forkOrigin}`)
 })
