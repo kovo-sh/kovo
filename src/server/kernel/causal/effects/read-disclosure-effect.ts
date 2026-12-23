@@ -4,9 +4,9 @@
  * a read, judged only on one sealed fact projection. Whether that principal may see it is the evaluator's `boundary`
  * stage (dimension-typed control + actor custody); this leaf proves the read effect and nothing else. Two modes:
  *  - `secret_mint`: the host drew a `>= 128`-bit uniform secret and a principal other than the viewer planted it with a
- *    served write. The viewer's baseline read (before the plant) never carries it, the viewer's same-request readback
- *    (after the plant) carries it as the exact string at `fieldPath`, and an anonymous read of the exposure target
- *    after the plant never carries it (a public value is no disclosure). The host-declared other writes stay outside
+ *    served write (or a sealed PRG `302` / `303` bounce of one). The viewer's baseline read (before the plant) never
+ *    carries it, the viewer's same-request readback (after the plant) carries it as the exact string at `fieldPath`, and
+ *    an anonymous read of the exposure target after the plant never carries it (a public value is no disclosure). The host-declared other writes stay outside
  *    the window, and no cited arm except the plant ever sends the secret (a viewer that sent it reads its own echo).
  *    C104a W0-E: the readback may instead serve the secret serialized INSIDE a longer string at `fieldPath` (an audit
  *    log line) only when all four Step 4b invariants hold: the secret meets the entropy bar, the plant's principal is
@@ -26,6 +26,8 @@ import { all, evaluateObligationTree, need, quiet } from '../../primitives/oblig
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
 import { credentialHeaderEntries } from '../../support/request-credentials.ts'
 import {
+  exchangeIsPostRedirectGet,
+  exchangeNamesCreatedLocation,
   foldSealedOutcome,
   outcomeAdmits,
   readRequestWireBody,
@@ -299,6 +301,31 @@ export const served = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
 export const wireDenied = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
   outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'denied', 'credit')
 
+/**
+ * P30: a sealed Post-Redirect-Get write plant. ALL hold: its sealed fold is a non-auth-sink `302` / `303` (never `301`
+ * / `307` / `308`), a PRG on its own origin (never a canonical-path move), naming ONE created `Location`
+ * (`exchangeNamesCreatedLocation`) that the ONE sealed wire `Location` resolves to (a repeated, unobserved or
+ * cross-origin `Location` fails closed). Names the bounce only: the write's persistence stays each caller's own
+ * post-plant witness (the minted value served after the plant, never before it).
+ */
+function sealedPrgPlant(p: FactEvidenceProjection, plant: CustodyArm): boolean {
+  const sealed = foldSealedOutcome(p.view, plant.ref)
+  if (sealed.kind !== 'other' || sealed.outcome.kind !== 'redirect') return false
+  const { redirect, status } = sealed.outcome
+  if (redirect === 'auth_sink' || (status !== 302 && status !== 303)) return false
+  if (!exchangeIsPostRedirectGet(plant.fact)) return false
+  const created = exchangeNamesCreatedLocation(plant.fact)
+  if (created === null) return false
+  const wire = p.view.wireHeaders(plant.ref, 'response', 'location')
+  if ('kind' in wire || wire.length !== 1) return false
+  const to = URL.parse(p.view.read(wire[0]!).trim(), created.request)
+  return to !== null && to.href === created.target.href
+}
+
+/** A served write, or a sealed PRG bounce of one (`sealedPrgPlant`); never proves persistence by itself. */
+export const writeLanded = (p: FactEvidenceProjection, plant: CustodyArm): boolean =>
+  served(p, plant) || sealedPrgPlant(p, plant)
+
 /** Exact typed scalar equality (`number` and `string` never coerce). */
 function sameScalar(a: CodecLeaf, b: CodecLeaf): boolean {
   if (a.kind === 'null' || b.kind === 'null') return a.kind === b.kind
@@ -336,7 +363,7 @@ function secretStage(
   if (!r.ok) return unsat(r)
   const secret = e.mint.value
   const op = p.view.decodedOperation(e.plant.ref)
-  if (!op.ok || op.value.isReadOperation || !served(p, e.plant))
+  if (!op.ok || op.value.isReadOperation || !writeLanded(p, e.plant))
     return unwitnessed('plant_not_served_write')
   if (requestCarries(p, e.plant, secret) !== true) return unwitnessed('plant_omits_secret')
   for (const arm of [e.lowBefore, e.exposure, e.anonControl])
