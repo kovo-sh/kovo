@@ -129,6 +129,7 @@ export interface LabPrimaryVolumePort {
   /**
    * Creates a fresh labelled data volume holding a copy of `fromVolume`, made by an unprivileged `--network none`
    * helper on `imageName`; returns the primary data that mounts it. Removes its own volume on failure.
+   * A file vanishing mid-copy fails it unless it is one of `tolerableVanishedPaths` (`copyIntoLabVolumeClone`).
    */
   clone(
     runId: string,
@@ -136,6 +137,7 @@ export interface LabPrimaryVolumePort {
     fromVolume: string,
     imageName: string,
     signal: AbortSignal | undefined,
+    tolerableVanishedPaths: readonly string[],
   ): Promise<LabPrimaryVolume>
 }
 
@@ -213,7 +215,7 @@ function volumeCloneSwap(
     },
     cloneVolume: async from => {
       clone = {
-        ...(await ctx.volumes.clone(runId, data, from, swap.prevImage, signal)),
+        ...(await ctx.volumes.clone(runId, data, from, swap.prevImage, signal, [])),
         baselineVolume,
       }
       activeRun().volumes.push(clone.volumeName)

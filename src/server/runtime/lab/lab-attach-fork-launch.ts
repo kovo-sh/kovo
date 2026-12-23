@@ -38,6 +38,7 @@ import {
   createLabVolumeClone,
   forkVolumeMountArgs,
   labVolumeCloneLabels,
+  rebasedSqliteSidecarPaths,
 } from './lab-fork-volume-clone.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
@@ -431,7 +432,10 @@ export async function createForkCloneVolume(
   return labels
 }
 
-/** {@link createForkCloneVolume}, then the live `fromVolume` copied into it read-only, as `into.user`. */
+/**
+ * {@link createForkCloneVolume}, then the live SQLite `fromVolume` copied into it read-only, as `into.user`. The live
+ * app may unlink `liveFile`'s own journals mid-copy: the fork's `S_0` replaces that file and drops them.
+ */
 export async function cloneAttachForkVolume(
   io: AttachForkVolumeIo,
   input: {
@@ -439,14 +443,17 @@ export async function cloneAttachForkVolume(
     readonly imageName: string
     readonly fromVolume: string
     readonly into: LabPrimaryVolume
+    readonly liveFile: string
   },
   clones: AttachForkVolumeClone[],
   signal: AbortSignal,
 ): Promise<void> {
-  const { imageName, fromVolume, into } = input
+  const { imageName, fromVolume, into, liveFile } = input
   const labels = await createForkCloneVolume(io, input, clones, signal)
   const context = 'lab attach fork volume clone'
-  await copyIntoLabVolumeClone(io.docker, { into, fromVolume, imageName, labels, context }, signal)
+  const tolerableVanishedPaths = rebasedSqliteSidecarPaths(into.dataDir, liveFile)
+  const copy = { into, fromVolume, imageName, labels, context, tolerableVanishedPaths }
+  await copyIntoLabVolumeClone(io.docker, copy, signal)
 }
 
 /** How often a booting fork's container liveness is read while its health check runs. */
