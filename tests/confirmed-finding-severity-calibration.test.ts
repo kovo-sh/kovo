@@ -32,8 +32,12 @@ const ORIGIN = 'http://127.0.0.1:9'
 describe('kernelCustodyTenancyOf (host facts only, fail closed)', () => {
   const facts = (probeTenant: string | null, citedTenants: (string | null)[]) => ({
     pairing: 'cross_tenant' as const,
+    authzRoute: true,
+    actor: { kind: 'attested', privilege: 'member' } as const,
+    method: 'GET',
     probeTenant,
     citedTenants,
+    servedTenants: citedTenants,
   })
 
   it('a cross-tenant route with one foreign cited tenant names the owning tenant', () => {

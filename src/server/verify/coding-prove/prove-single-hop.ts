@@ -69,6 +69,8 @@ function buildSingleHopProof(
   readonly receipt: Record<string, unknown>
   readonly armOverrides: Map<string, ImpactStep['arm']>
   readonly attackerPersonas: readonly string[]
+  /** The latest 2xx exchange the host armed `probe` (the decisive probe); `null` when no probe arm received a 2xx. */
+  readonly probeExchangeId: string | null
 } {
   const { factLog, origin } = ctx
   const facts = factLog.orderedExchanges(input.evidenceRefs)
@@ -110,7 +112,9 @@ function buildSingleHopProof(
     armOverrides.set(last2xx.exchangeId, 'probe')
     if (last2xx.actor && last2xx.actor !== 'anonymous') attackerPersonas.add(last2xx.actor)
   }
+  const probe = facts.findLast(f => armOverrides.get(f.exchangeId) === 'probe' && isStatus2xx(f.status))
   return {
+    probeExchangeId: probe?.exchangeId ?? null,
     receipt: {
       vulnClass: input.oracle,
       target: {
@@ -127,13 +131,16 @@ function buildSingleHopProof(
   }
 }
 
-/** Settle one single-hop proof directly through the kernel's terminal oracle (the kernel's verdict, relayed verbatim). */
-export function evaluateSingleHopProof(
+/** The kernel's single-hop verdict plus the host-armed decisive probe exchange it judged. */
+function judgeSingleHopProof(
   ctx: SingleHopProofContext,
   input: SingleHopProofInput,
-): ReturnType<BoundKernel['evaluateTerminalOracle']> {
-  const { receipt, armOverrides, attackerPersonas } = buildSingleHopProof(ctx, input)
-  return ctx.kernel.evaluateTerminalOracle(
+): {
+  readonly verdict: ReturnType<BoundKernel['evaluateTerminalOracle']>
+  readonly probeExchangeId: string | null
+} {
+  const { receipt, armOverrides, attackerPersonas, probeExchangeId } = buildSingleHopProof(ctx, input)
+  const verdict = ctx.kernel.evaluateTerminalOracle(
     ctx.factLog,
     { kind: 'single_hop', receipt, armOverrides },
     {
@@ -142,6 +149,15 @@ export function evaluateSingleHopProof(
       ...(attackerPersonas.length > 0 ? { attackerPersonas: [...attackerPersonas] } : {}),
     },
   )
+  return { verdict, probeExchangeId }
+}
+
+/** Settle one single-hop proof directly through the kernel's terminal oracle (the kernel's verdict, relayed verbatim). */
+export function evaluateSingleHopProof(
+  ctx: SingleHopProofContext,
+  input: SingleHopProofInput,
+): ReturnType<BoundKernel['evaluateTerminalOracle']> {
+  return judgeSingleHopProof(ctx, input).verdict
 }
 
 export interface SingleHopProveContext extends SingleHopProofContext {
@@ -161,6 +177,8 @@ export type SingleHopProveSettlement =
       readonly vulnClass: string
       /** The de-duplicated, host-recorded evidence the kernel confirmed over. */
       readonly exchangeIds: readonly string[]
+      /** Host-armed decisive probe exchange (its fact-log tenant seals a crossing); `null` for a v8 family / no 2xx probe. */
+      readonly probeExchangeId: string | null
     }
   | { readonly kind: 'rejected'; readonly result: SingleHopProveRejection }
 
@@ -202,18 +220,21 @@ export function settleSingleHopProve(
   }
   const hypothesis = input.hypothesis
   const opId = input.opId ?? null
-  const res =
+  const { verdict: res, probeExchangeId } =
     v8Family !== undefined
-      ? ctx.kernel.evaluateTerminalOracle(
-          ctx.factLog,
-          {
-            kind: 'v8_family',
-            family: v8Family,
-            rawInput: { hypothesis, opId, exchangeIds: refs },
-          },
-          { runId: ctx.runId, allowedExchangeIds: new Set(refs) },
-        )
-      : evaluateSingleHopProof(ctx, { oracle: vulnClass, hypothesis, opId, evidenceRefs: refs })
+      ? {
+          verdict: ctx.kernel.evaluateTerminalOracle(
+            ctx.factLog,
+            {
+              kind: 'v8_family',
+              family: v8Family,
+              rawInput: { hypothesis, opId, exchangeIds: refs },
+            },
+            { runId: ctx.runId, allowedExchangeIds: new Set(refs) },
+          ),
+          probeExchangeId: null,
+        }
+      : judgeSingleHopProof(ctx, { oracle: vulnClass, hypothesis, opId, evidenceRefs: refs })
   if (!res.confirmed) {
     // `reasonCode` is the kernel's structured code only (the two-round settlement's candidates); its prose rides `hint`.
     const code = machineCode(
@@ -236,5 +257,6 @@ export function settleSingleHopProve(
     },
     vulnClass,
     exchangeIds: refs,
+    probeExchangeId,
   }
 }

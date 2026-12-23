@@ -8,14 +8,15 @@
  * `secret_disclosed`), so a persisted replay spec never disagrees with its finding row and no producer hardcodes,
  * guesses, or trusts a worker band. Only a host-custody receipt attesting an anonymous actor scores `PR:N`; missing or
  * ambiguous actor provenance scores `PR:L` (fail-closed against over-claiming Critical). Only a host-custody receipt's
- * `resourceTenant` (a host-sealed cross-tenant confirmation, `kernelCustodyTenancyOf`) changes scope; a worker-asserted
- * tenant never raises a score. A kernel-confirmed composite chain grades through the pure host `gradeComposite`
+ * `resourceTenant` (the owner sealed by `kernelCustodyTenancyOf`) marks sensitive data, and it changes scope only for an
+ * authenticated (cross-tenant) actor; a worker-asserted tenant never raises a score. A kernel-confirmed composite chain grades through the pure host `gradeComposite`
  * (`composite-grade.ts`).
  */
 import type { Finding, HttpMethod } from '../../domain.ts'
 import type { RoleName } from '../oracle-invariants.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { ReplayProofReceiptRow } from '../storage/schema.ts'
+import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 import { assertNever } from '../run-status.ts'
 import { gradeComposite, type CompositeGradeInput } from './composite-grade.ts'
 import type { PersonaPairing } from './coding-prove/oracle-spec-persona-preamble.ts'
@@ -66,16 +67,14 @@ export type ConfirmedSeverityInput = SingleHopSeverityInput | CompositeSeverityI
 
 /**
  * CVSS actor tier of a confirmed receipt. Only a host-custody receipt attesting an anonymous actor (and binding no
- * role or tenant) is `unauthenticated`; a host-attested high tier is `high_privilege` (it can only lower a score);
- * every other or missing provenance is `low_privilege`.
+ * role; its `resourceTenant` may name the owner of the private object it read) is `unauthenticated`; a host-attested
+ * high tier is `high_privilege` (it can only lower a score); every other or missing provenance is `low_privilege`.
  */
 function receiptActorTier(provenance: ReceiptProvenance, hostCustody: boolean): CvssActorTier {
   const tier = provenance.actorTier
   switch (tier) {
     case 'unauthenticated':
-      return hostCustody && !provenance.requiredRole && !provenance.resourceTenant
-        ? 'unauthenticated'
-        : 'low_privilege'
+      return hostCustody && !provenance.requiredRole ? 'unauthenticated' : 'low_privilege'
     case 'high_privilege':
       return 'high_privilege'
     case 'low_privilege':
@@ -105,21 +104,24 @@ export function confirmedCvssOf(input: ConfirmedSeverityInput): VerifiedCvss31 |
 
 /**
  * Single-hop CVSS of a confirmed receipt. Scope and data class rise only on host-sealed facts of a confirmed host-custody
- * receipt: its `resourceTenant` (the owning tenant of a host-sealed cross-tenant confirmation) changes scope, and the
- * owning tenant's records reachable across that missing tenant boundary are its sensitive data (`C:H` read / `I:H`
- * write, the impacted component being the other tenant's authority); a `secret_disclosed` event marks sensitive data.
+ * receipt: its `resourceTenant` (the owning tenant of the confirmed object) marks the owner's records as sensitive data
+ * (`C:H` read / `I:H` write). An authenticated actor reaching them crossed a tenant boundary (`S:C`, the impacted
+ * component being the other tenant's authority); an anonymous actor reading them needed no account at all (`PR:N`,
+ * `S:U`). A `secret_disclosed` event marks sensitive data.
  */
 function singleHopCvssOf(input: SingleHopSeverityInput): VerifiedCvss31 | null {
   const provenance: ReceiptProvenance = input.receipt?.receipt ?? {}
   const verification = input.receipt?.verification
   const hostSealed = input.hostCustody && verification?.confirmed === true
-  const crossTenant = hostSealed && Boolean(provenance.resourceTenant)
+  const actorTier = receiptActorTier(provenance, input.hostCustody)
+  const ownerBound = hostSealed && Boolean(provenance.resourceTenant)
+  const crossTenant = ownerBound && actorTier !== 'unauthenticated'
   const sensitive =
-    hostSealed && (crossTenant || (provenance.oracleEvents ?? []).includes('secret_disclosed'))
+    ownerBound || (hostSealed && (provenance.oracleEvents ?? []).includes('secret_disclosed'))
   return deriveVerifiedCvss31({
     vulnClass: verification?.vulnClass || input.vulnClass,
     method: provenance.target?.method || input.method || 'GET',
-    actorTier: receiptActorTier(provenance, input.hostCustody),
+    actorTier,
     crossTenant,
     ...(sensitive ? { effectDataClass: 'sensitive' as const } : {}),
   })
@@ -148,27 +150,40 @@ export type KernelCustodyActor =
  *   - `cross_tenant`: the kernel confirmed a route whose persona premise is two tenants (`personas: 'cross_tenant'`),
  *     and the fact log binds the decisive probe's actor to one tenant and every other tenant-bound cited exchange to
  *     exactly one other tenant, the owning tenant (`principal_b`) of the confirmed resource;
+ *   - `anonymous_owner_read`: an AuthZ route confirmed a host-attested anonymous actor's read (replay-safe method) and
+ *     every cited exchange the target served (2xx) binds exactly one tenant, the owner of the private object read with
+ *     no account (a refused other-tenant control never names an owner);
  *   - `not_crossed`: same-tenant, unrouted, single-tenant, or ambiguous (several foreign tenants, no decisive probe
  *     tenant) — never scored as a tenant crossing.
  */
 export type KernelCustodyTenancy =
   | { readonly kind: 'cross_tenant'; readonly ownerTenant: string }
+  | { readonly kind: 'anonymous_owner_read'; readonly ownerTenant: string }
   | { readonly kind: 'not_crossed' }
 
 /** Host facts a kernel producer resolves its custody tenancy from (fact-log tenant bindings, never worker prose). */
 export interface KernelCustodyTenancyFacts {
   /** The confirming route's declared persona pairing; `null` for an oracle outside the route table. */
   readonly pairing: PersonaPairing | null
+  /** The confirming route settles an AuthZ class (its row declares `nonAuthz: false`); `false` outside the route table. */
+  readonly authzRoute: boolean
+  /** Host-resolved actor of the decisive probe (`custodyActorOf`), never a worker claim. */
+  readonly actor: KernelCustodyActor
+  /** Recorded wire method of the confirmed terminal operation. */
+  readonly method: string
   /** Fact-log tenant of the decisive probe exchange; `null` when unbound or no decisive probe was attributed. */
   readonly probeTenant: string | null
   /** Fact-log tenants of every cited exchange (`null` where the host bound none). */
   readonly citedTenants: readonly (string | null)[]
+  /** Fact-log tenants of every cited exchange the target answered 2xx (`null` where the host bound none). */
+  readonly servedTenants: readonly (string | null)[]
 }
 
 const NOT_CROSSED: KernelCustodyTenancy = Object.freeze({ kind: 'not_crossed' })
 
 /** Resolve a kernel custody verdict's tenancy from host facts; any ambiguity fails closed to `not_crossed`. */
 export function kernelCustodyTenancyOf(facts: KernelCustodyTenancyFacts): KernelCustodyTenancy {
+  if (facts.actor.kind === 'anonymous') return anonymousOwnerReadOf(facts)
   const { pairing, probeTenant } = facts
   if (pairing !== 'cross_tenant' || !probeTenant) return NOT_CROSSED
   const foreign = new Set(
@@ -176,6 +191,14 @@ export function kernelCustodyTenancyOf(facts: KernelCustodyTenancyFacts): Kernel
   )
   const [ownerTenant] = foreign
   return foreign.size === 1 && ownerTenant ? { kind: 'cross_tenant', ownerTenant } : NOT_CROSSED
+}
+
+/** The one owning tenant of an anonymous AuthZ read (no write, no unrouted class, no tenant ambiguity), else `not_crossed`. */
+function anonymousOwnerReadOf(facts: KernelCustodyTenancyFacts): KernelCustodyTenancy {
+  if (!facts.authzRoute || !isReplaySafeReadMethod(facts.method)) return NOT_CROSSED
+  const owners = new Set(facts.servedTenants.filter((t): t is string => Boolean(t)))
+  const [ownerTenant] = owners
+  return owners.size === 1 && ownerTenant ? { kind: 'anonymous_owner_read', ownerTenant } : NOT_CROSSED
 }
 
 /** Host custody verdict of one confirmed operation, as a kernel producer records it. */
@@ -236,7 +259,8 @@ function privilegeTierOf(role: RoleName): 'low_privilege' | 'high_privilege' {
 /**
  * Actor / tenant provenance of a custody verdict. A host-sealed cross-tenant confirmation scores `PR` against the
  * owning tenant: the actor holds no role there (its role in its own tenant is irrelevant), only an authenticated
- * account, so it persists `low_privilege` with the owning `resourceTenant` and no `requiredRole`.
+ * account, so it persists `low_privilege` with the owning `resourceTenant` and no `requiredRole`. An anonymous owner
+ * read persists `unauthenticated` with the owning `resourceTenant` (the private object's owner, never a crossing).
  */
 function custodyProvenance(
   actor: KernelCustodyActor,
@@ -245,6 +269,8 @@ function custodyProvenance(
   switch (tenancy.kind) {
     case 'cross_tenant':
       return { actorTier: 'low_privilege', resourceTenant: tenancy.ownerTenant }
+    case 'anonymous_owner_read':
+      return { actorTier: 'unauthenticated', resourceTenant: tenancy.ownerTenant }
     case 'not_crossed':
       return custodyActorProvenance(actor)
     default:

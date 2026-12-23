@@ -8,7 +8,7 @@
  * the composite merge (`composite-chain-dedup.ts`) and the store chokepoint (`findings-chain-upsert.ts`) both read.
  */
 import type { Finding } from '../../../domain.ts'
-import { findingStatusOrder } from '../../../report-summary.ts'
+import { findingSeverityOrder, findingStatusOrder } from '../../../report-summary.ts'
 import type { CvssV31Components } from '../../../shared/cvss-v31.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { chainFindingSubject } from './composite-chain-dedup-root-violation.ts'
@@ -50,7 +50,7 @@ export interface FindingAssessmentSnapshot {
 
 /**
  * Why the winning side won: `status_rank` (the sides differ in confirmation status, or are not both confirmed),
- * `composite_richness` (both confirmed, distinct roots, strictly richer composite), or `root_violation_impact`
+ * `composite_richness` (both confirmed, distinct roots, higher severity else strictly richer composite), or `root_violation_impact`
  * (both confirmed and flowing from one equivalent `RootViolationEdge`; the deeper-impact terminal wins).
  */
 export type PromotionBasis = 'status_rank' | 'composite_richness' | 'root_violation_impact'
@@ -136,9 +136,18 @@ function richnessOf(finding: EvidenceCarrier): number {
 }
 
 /**
+ * Between two confirmed findings on distinct roots the higher severity wins the whole assessment (a merge never keeps
+ * the lower first severity); only an equal-severity tie falls to the strictly richer incoming composite.
+ */
+function incomingOutranksOnDistinctRoots(existing: Finding, incoming: Finding): boolean {
+  const bySeverity = findingSeverityOrder[existing.severity] - findingSeverityOrder[incoming.severity]
+  return bySeverity !== 0 ? bySeverity > 0 : richnessOf(incoming) > richnessOf(existing)
+}
+
+/**
  * Decide which side of a chain merge wins its assessment. Mirrors `mergeChainFindings`' status ranking when the
  * sides are not both confirmed; between two confirmed composites, a shared `RootViolationEdge` promotes the deeper
- * terminal (`compareImpactDepth`) and otherwise only a strictly richer incoming composite wins.
+ * terminal (`compareImpactDepth`) and otherwise the higher severity, then a strictly richer incoming composite, wins.
  */
 export function resolveFindingChainPromotion(
   existing: Finding,
@@ -186,7 +195,7 @@ export function resolveFindingChainPromotion(
           snapshot: snapshotOf(existing, incoming),
         }
   }
-  return richnessOf(incoming) > richnessOf(existing)
+  return incomingOutranksOnDistinctRoots(existing, incoming)
     ? {
         kind: 'revised',
         findingId,

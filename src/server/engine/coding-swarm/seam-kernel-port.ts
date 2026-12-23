@@ -570,7 +570,8 @@ export function createSeamKernelPort(
       reasonCode: result.reasonCode,
       exchangeIds: settled.exchangeIds,
       oobEventIds: [], // a single-hop `kernel.prove` receipt cites no OOB event (buildSingleHopProof)
-      target: { kind: 'last_cited_exchange' },
+      // The host-armed decisive probe names the finding (its fact-log tenant seals a floor cross-tenant crossing).
+      target: hostReceiptTargetOf(null, settled.probeExchangeId),
       ...(input.hypothesis ? { hypothesis: input.hypothesis } : {}),
       settlement: 'single_hop',
     })

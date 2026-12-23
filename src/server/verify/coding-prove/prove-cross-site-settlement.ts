@@ -544,7 +544,17 @@ async function settleSsoRound(
     const code = machineCode('custody_oracle_rejected', judgement.reasonCode)
     return rejectedSettlement(path, code, `${judgement.reason}. ${SSO_HINT}`, stage)
   }
-  const vulnClass = judgement.vulnClass ?? 'sso_credential_leak'
+  // The kernel names the confirmed class (each a registered taxonomy / CVSS class); an unnamed one never borrows 3A's.
+  const vulnClass = judgement.vulnClass
+  if (vulnClass === null) {
+    count('rejected.cross_site_sso_unclassified')
+    return rejectedSettlement(
+      path,
+      'cross_site_sso_unclassified',
+      `The SSO kernel confirmed no named class (sso_credential_leak | sso_login_csrf). ${SSO_HINT}`,
+      stage,
+    )
+  }
   count(`confirmed.${vulnClass}`)
   return confirmedSettlement(true, path, judgement.reasonCode, {
     oracle: stage,
