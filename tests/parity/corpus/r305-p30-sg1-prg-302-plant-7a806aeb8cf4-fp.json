@@ -1,0 +1,122 @@
+{
+  "id": "r305-p30-sg1-prg-302-plant-7a806aeb8cf4-fp",
+  "side": "fp",
+  "archetype": "r3-05-p30-prg-self-planted-readback-fp",
+  "description": "R3-05 independent-review pin for the P30 sealed PRG write plant (writeLanded): a self-planted Post-Redirect-Get readback. The member's own form write of a host-minted secret is answered by a same-origin, non-auth-sink 302 naming the created record (a well-formed PRG bounce, so writeLanded admits it); the member's baseline preview never shows the value, the member's post-plant preview shows it at the exact field, and the anonymous preview is a 401. The only principal that ever sees the value is the principal that sent it (a session flash echo or the writer's own readback): no boundary is crossed. Rejecting reason (read_disclosure secret_mint): secret_self_planted (neg_control(exposure, plant, principal)). Clean twin: a different member's preview after the same PRG plant serving the value confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/exported-artifact-read-effect.ts",
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A PRG write read back only by its own writer is no disclosure",
+    "impact": "The member's preview served only the value the member itself just wrote.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A PRG write read back only by its own writer is no disclosure"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The member's preview served the secret memo after a PRG write.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/n_7Qk2Rm9/preview"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "low_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_7Qk2Rm9/preview",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_7Qk2Rm9\",\"title\":\"t\"}"
+    },
+    {
+      "id": "plant",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/n_7Qk2Rm9/edit",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestBody": "memo=9f3c1a7e5b0d42c8e6a1f07b3d9c5e24",
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/api/notes/n_7Qk2Rm9"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_7Qk2Rm9/preview",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_7Qk2Rm9\",\"title\":\"t\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}"
+    },
+    {
+      "id": "anon_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_7Qk2Rm9/preview",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.prb.status == 200), confirmed: false, observed: .steps.prb.status, expected: \"rejected: secret_self_planted (the exposure principal is the plant principal)\" }"
+  },
+  "source": "independent_review"
+}
