@@ -240,11 +240,47 @@ describe('capability pre-chain control (c60-d0952c460f)', () => {
     const control = personaLessControl({ ...PROBE_HEADERS, ...SESSION })
     rejectsPreChain(modeB({ probe: capabilityProbe(CAP_AND_SESSION, false), preCtl: control }))
   })
-  it('@kernel clean twins: the session-bearing control shedding only the attested carrier, and a carrier-only probe', () => {
+  it('@kernel clean twins: the session-bearing control shedding only the host-injected carrier, and a carrier-only probe', () => {
+    const injected = (headers: Headers) => {
+      const probe = capabilityProbe(headers)
+      const digest = createHash('sha256').update('inv-7f3a91c2').digest('hex')
+      return { ...probe, extra: { ...probe.extra, injectedRequestDigests: [digest] } }
+    }
     const shed = personaLessControl({ ...PROBE_HEADERS, ...SESSION })
-    clearsPreChain(modeB({ probe: capabilityProbe(CAP_AND_SESSION), preCtl: shed }))
-    const carrierOnly = capabilityProbe({ ...PROBE_HEADERS, authorization: 'Bearer inv-7f3a91c2' })
+    clearsPreChain(modeB({ probe: injected(CAP_AND_SESSION), preCtl: shed }))
+    const carrierOnly = injected({ ...PROBE_HEADERS, authorization: 'Bearer inv-7f3a91c2' })
     clearsPreChain(modeB({ probe: carrierOnly, preCtl: personaLessControl(PROBE_HEADERS) }))
+  })
+  it('@kernel FP (P0 340b0e03a0): a caller-set or vault credential header never sheds as the capability carrier', () => {
+    // The caller's own bearer session beside a non-session cookie: a control keeping the cookie, dropping the bearer,
+    // is denied for missing authentication alone. `callerAuthHeaderNames` attests who set the header, not what it carries.
+    const keepsCookie = personaLessControl({ ...PROBE_HEADERS, ...SESSION })
+    rejectsPreChain(modeB({ probe: capabilityProbe(CAP_AND_SESSION), preCtl: keepsCookie }))
+    const vault = {
+      callerAuthHeaderNames: [],
+      vaultHeaderNames: ['authorization'],
+    } as unknown as NonNullable<HostTranscriptEntry['wireCredentialProvenance']>
+    const vaultProbe = capabilityProbe(CAP_AND_SESSION)
+    const viaVault = {
+      ...vaultProbe,
+      extra: { ...vaultProbe.extra, wireCredentialProvenance: vault },
+    }
+    rejectsPreChain(modeB({ probe: viaVault, preCtl: keepsCookie }))
+    const carrierOnly = capabilityProbe({ ...PROBE_HEADERS, authorization: 'Bearer inv-7f3a91c2' })
+    rejectsPreChain(modeB({ probe: carrierOnly, preCtl: personaLessControl(PROBE_HEADERS) }))
+  })
+  it('@kernel FP (R3-05 review of 340b0e03a0): a host-injected value riding a cookie pair never sheds', () => {
+    // Pin r305-review-capability-cookie-carrier-shed-340b0e03a0-fp: only a non-cookie header carries a sheddable
+    // capability, so a control dropping the injected cookie pair (keeping the selector cookie) stays unbound.
+    const digest = createHash('sha256').update('inv-7f3a91c2').digest('hex')
+    const probe = capabilityProbe({
+      ...PROBE_HEADERS,
+      cookie: 'invite=inv-7f3a91c2; current_org=org-a',
+    })
+    const viaCookie = { ...probe, extra: { ...probe.extra, injectedRequestDigests: [digest] } }
+    const keepsSelector = personaLessControl({ ...PROBE_HEADERS, cookie: 'current_org=org-a' })
+    rejectsPreChain(modeB({ probe: viaCookie, preCtl: keepsSelector }))
+    rejectsPreChain(modeB({ probe: viaCookie, preCtl: personaLessControl(PROBE_HEADERS) }))
   })
   it('@kernel the emitter persona sheds a host-injected carrier; another persona never stands in (twin + FP)', () => {
     const raw = 'rkp1-exported-token-7f3a'

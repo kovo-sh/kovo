@@ -63,6 +63,13 @@ export interface CorpusExchange {
   cryptoAttestations?: HostTranscriptEntry['cryptoAttestations']
   replayAttempt?: HostTranscriptEntry['replayAttempt']
   wireCredentialProvenance?: ReceiptTranscriptEntry['wireCredentialProvenance']
+  /** Request values the host recorded injecting (sha256 hex; a consumed capability's minted value). */
+  injectedRequestDigests?: string[]
+  /**
+   * The host-stamped persona: `null` is a persona-less send whose principal the host tracks only through the capability
+   * it consumed (the live `actorPersona` of a capability-derived probe); absent = the persona or capability-ref fold.
+   */
+  actorPersona?: null
   hostSeq?: number
 }
 export interface CorpusComposite {
@@ -230,7 +237,7 @@ function compositeEntries(
       seq: i + 1,
       origin: ex.originOverride ?? REPLAY_ORIGIN,
       timestampMs: ts,
-      actorPersona: p?.handle ?? capActor,
+      actorPersona: ex.actorPersona === null ? null : (p?.handle ?? capActor),
       actorRoleLabel:
         ex.actorRoleLabel !== undefined ? ex.actorRoleLabel || null : (p?.roleLabel ?? null),
       cleanSession: true,
@@ -238,6 +245,12 @@ function compositeEntries(
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
       ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
       ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
+      ...(ex.wireCredentialProvenance
+        ? { wireCredentialProvenance: ex.wireCredentialProvenance }
+        : {}),
+      ...(ex.injectedRequestDigests?.length
+        ? { injectedRequestDigests: ex.injectedRequestDigests }
+        : {}),
       ...clock,
     }
     return { ...base, hostSignature: signHostRecord(base, SIGNING_KEY) }
