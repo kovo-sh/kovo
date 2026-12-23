@@ -31,7 +31,11 @@ type KisPersonas = ReadonlyMap<string, ResolvedPersona>
 /** Structured result of one best-effort KIS persist (secret-free: codes and sizes only). */
 export type V11KisPersistResult =
   | { readonly saved: true; readonly oracle: string; readonly snapshotId: string }
-  | { readonly saved: false; readonly oracle: string; readonly reason: 'snapshot_over_cap' | 'run_storage_ceiling_clipped' | 'persist_failed'; readonly bytes?: number; readonly errorName?: string }
+  | {
+    readonly saved: false; readonly oracle: string
+    readonly reason: 'snapshot_over_cap' | 'run_storage_ceiling_clipped' | 'persist_failed'
+    readonly bytes?: number; readonly errorName?: string
+  }
 
 /** A `kernel_input_snapshots` row id minted by the run store's insert (never a caller- or model-supplied string). */
 export type KisSnapshotId = string & { readonly __brand: 'KisSnapshotId' }

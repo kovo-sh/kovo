@@ -525,7 +525,12 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     if (sizing.port.kind !== 'bound') return
     const keptInput = tenancyInput('kept', false)
     const keptVerdict = evaluateTenancyCanary(keptInput)
-    sizing.port.onTenancyCanaryEvaluated(keptInput, keptVerdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
+    sizing.port.onTenancyCanaryEvaluated(
+      keptInput,
+      keptVerdict,
+      NO_BINDING_LEDGER,
+      NO_RUN_GRANT_CUSTODY,
+    )
     const [keptRow] = sizingRun.rows()
     assert.ok(keptRow)
     const keptBytes = Buffer.byteLength(keptRow.snapshotJson, 'utf8')

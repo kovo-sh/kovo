@@ -41,7 +41,9 @@ function tenancyInput(probeId: string, pad = ''): TenancyCanaryInput {
     actorTenant: tenant,
     responseHeaders: { 'content-type': 'application/json' },
     responseBody: JSON.stringify(
-      status === 200 ? { id: 'demo', tenant_id: 'tenant-a', marker: CANARY } : { denied: true, pad },
+      status === 200
+        ? { id: 'demo', tenant_id: 'tenant-a', marker: CANARY }
+        : { denied: true, pad },
     ),
   })
   const setup = fact('setup', 1, 'owner-a', 'tenant-a', 200)
@@ -68,11 +70,12 @@ function tenancyInput(probeId: string, pad = ''): TenancyCanaryInput {
 
 /** A seam whose run store records KIS rows, counters and events in memory. */
 function memorySeam() {
-  const rows: KernelInputSnapshotRow[] = []
+  // Each row keeps its insert's externalized bodies (the run's `kis_exchanges` writes).
+  const rows: (KernelInputSnapshotRow & Pick<KernelInputSnapshotInsert, 'exchanges'>)[] = []
   const counters = new Map<string, number>()
   const events: string[] = []
   const storage = {
-    insertKernelInputSnapshot: (insert: KernelInputSnapshotInsert): KernelInputSnapshotRow => {
+    insertKernelInputSnapshot: (insert: KernelInputSnapshotInsert) => {
       const row = {
         ...insert,
         id: `kis-${rows.length}`,
@@ -96,7 +99,12 @@ function memorySeam() {
 /** The full persisted bytes (post-CAS snapshot JSON + its distinct externalized bodies) one capsule writes. */
 function persistedBytesOf(input: TenancyCanaryInput): number {
   const scratch = memorySeam()
-  const kis = roleWitnessPort.seamKernelSnapshotPort(scratch.seam, 'run', scratch.bump, 1024 * 1024 * 1024)
+  const kis = roleWitnessPort.seamKernelSnapshotPort(
+    scratch.seam,
+    'run',
+    scratch.bump,
+    1024 * 1024 * 1024,
+  )
   assert.equal(kis.port.kind, 'bound')
   if (kis.port.kind !== 'bound') return 0
   kis.port.onTenancyCanaryEvaluated(
@@ -176,7 +184,7 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', () => {
   assert.equal(tight.events.filter(k => k === 'kis.run_storage_ceiling_clipped').length, 1)
 })
 
-test('the run ceiling admits a capsule\'s externalized bodies before writing: no capsule overshoots it', () => {
+test("the run ceiling admits a capsule's externalized bodies before writing: no capsule overshoots it", () => {
   // A large distinct externalized body: a compact post-CAS snapshot_json under the 4 MiB per-capsule JSON cap, whose
   // full persisted bytes still exceed the run's remaining budget.
   const big = tenancyInput('big', 'x'.repeat(8 * 1024 * 1024))
@@ -205,7 +213,10 @@ test('the run ceiling admits a capsule\'s externalized bodies before writing: no
     0,
   )
   assert.ok(persisted <= ceiling, `persisted ${persisted} B <= ceiling ${ceiling} B`)
-  assert.deepEqual(kis.linkage.linkOf('big'), { kind: 'uncaptured', reason: 'storage_ceiling_clipped' })
+  assert.deepEqual(kis.linkage.linkOf('big'), {
+    kind: 'uncaptured',
+    reason: 'storage_ceiling_clipped',
+  })
   assert.equal(kis.linkage.linkOf('small').kind, 'linked')
   assert.equal(run.counters.get('kis.run_storage_ceiling_clipped'), 1)
   assert.equal(run.events.filter(k => k === 'kis.run_storage_ceiling_clipped').length, 1)
