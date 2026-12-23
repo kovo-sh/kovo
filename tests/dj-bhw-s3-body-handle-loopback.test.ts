@@ -646,22 +646,20 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
     { ...persona('owner', 'member'), seedRows: [planted(OWNER_PK, 'mk-owner')] },
     { ...persona('viewer', 'member'), seedRows: [planted(ACTOR_PK, 'mk-viewer')] },
   ]
+  const refused = async () => ({
+    catalogDigest: '',
+    tables: [],
+    ownershipDigest: '',
+    capture: { kind: 'refused', reason: 'test' },
+    ownerParents: new Map(),
+    unresolvedParties: [],
+  })
   const { core } = hostCore({
     personaMap: new Map(personas.map(p => [p.id, p])),
     // No approved origin: the bracket's lease admission is the broker's own per-hop lease (nothing held).
     allowedOrigins: new Set(),
-    dbSnapshots: {
-      kind: 'bound',
-      capture: async () => ({
-        catalogDigest: '',
-        tables: [],
-        ownershipDigest: '',
-        capture: { kind: 'refused', reason: 'test' },
-        ownerParents: new Map(),
-        unresolvedParties: [],
-      }),
-      locate: async () => [],
-    },
+    // Every read is refused, the lab-wide scan too: a hop addressing no planted row brackets no pre-seeded one.
+    dbSnapshots: { kind: 'bound', capture: refused, captureScope: refused, locate: async () => [] },
   })
   const state = {
     ...newRoundExecLedgers(),
