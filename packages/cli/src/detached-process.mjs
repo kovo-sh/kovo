@@ -14,7 +14,7 @@ import { CliError } from './util.mjs'
 /** Win32_ProcessStartup.CreateFlags: Detached_Process (8) | Create_New_Process_Group (512), like Node's `detached`. */
 const WIN32_CREATE_FLAGS = 8 + 512
 /** A WMI call that never answers must not hang `kovo setup` forever. */
-const WIN32_LAUNCH_TIMEOUT_MS = 60_000
+export const WIN32_LAUNCH_TIMEOUT_MS = 60_000
 
 const WIN32_LAUNCH_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",

@@ -158,8 +158,9 @@ test('a running build step republishes its elapsed time, and an Emulate build sa
     }
   }
   const base = { label: 'building emulate', step: 3, total: 8 }
+  const subject = { image: null, dockerfile: null, services: ['emulate'] }
   const result = await progress.withBuildHeartbeat(
-    { report: p => reports.push(p), base, emulate: true, now: () => now, every },
+    { report: p => reports.push(p), base, emulate: true, now: () => now, subject, mask: line => line, every },
     async () => {
       now = 4 * 60_000
       tick()
@@ -175,7 +176,10 @@ test('a running build step republishes its elapsed time, and an Emulate build sa
     /^building emulate \(4 min so far; it installs emulate@0\.15\.0 from the npm registry/,
   )
   assert.equal(
-    progress.buildProgress({ label: 'building web', step: 2, total: 5 }, 10_000, false).label,
+    progress.buildProgress({ label: 'building web', step: 2, total: 5 }, 10_000, false, subject, {
+      step: null,
+      output: null,
+    }).label,
     'building web (under a minute so far)',
   )
 })

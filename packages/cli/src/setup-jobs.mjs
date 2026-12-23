@@ -10,6 +10,7 @@ import { connectedLabRpc, labBoot, labEngine, labProjectName, LAB_PROJECT_PREFIX
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { checkHealth, describeHealth, writeSession } from './rpc.mjs'
+import { identityOf } from './process-identity.mjs'
 import { runtimeFor } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import { completed, failed, localConnection, needsHuman, remediation } from './setup-recovery.mjs'
@@ -108,7 +109,7 @@ export const waitsOnHuman = progress => progress.label === windows.UAC_WAITING
  * @param {JobDeps} deps @param {number} startedAt
  */
 export async function runJobTask(ctx, home, name, task, deps, startedAt) {
-  const record = { schema: JOB_SCHEMA, pid: process.pid, task, startedAt }
+  const record = { schema: JOB_SCHEMA, pid: process.pid, identity: identityOf(process.pid), task, startedAt }
   const onProgress = progress => publishJob(home, name, { ...record, kind: 'running', progress })
   let result
   try {

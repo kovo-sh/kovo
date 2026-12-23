@@ -26,6 +26,7 @@ import { uptime } from 'node:os'
 import { join } from 'node:path'
 import { runDir } from './openrouter-signin.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
+import { procIdentity } from './process-identity.mjs'
 
 const lockPath = home => join(runDir(home), 'setup.lock')
 
@@ -79,30 +80,6 @@ function readLock(path) {
   }
 }
 
-/** `path`'s text, or null when the OS does not expose it (non-Linux `/proc`, or the process already exited). */
-function readProcText(path) {
-  try {
-    return readFileSync(path, 'utf8')
-  } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ESRCH') return null
-    throw error
-  }
-}
-
-/**
- * The Linux boot id plus the process start time (`/proc/<pid>/stat` field 22, clock ticks since boot): together they
- * name one process instance, so a pid recycled after a reboot or a restart never matches. Null without `/proc`.
- * @returns {OwnerIdentity | null}
- */
-function processIdentity(pid) {
-  const bootId = readProcText('/proc/sys/kernel/random/boot_id')?.trim()
-  const stat = readProcText(`/proc/${pid}/stat`)
-  if (!bootId || stat === null) return null
-  // `comm` (field 2) may hold spaces and parentheses: fields 3.. start after its last `)`.
-  const startTime = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
-  return startTime ? { bootId, startTime } : null
-}
-
 /** Whether the lock's owner is still the very process that took it. @param {LockRecord} owner */
 function ownerAlive(owner) {
   if (!Number.isSafeInteger(owner.pid) || owner.pid <= 0) return false
@@ -117,7 +94,7 @@ function ownerAlive(owner) {
   }
   const recorded = owner.identity
   if (!recorded) return true // a lock written without `/proc` (or by an older CLI): the pid alone is all we have
-  const current = processIdentity(owner.pid)
+  const current = procIdentity(owner.pid)
   return current !== null && current.bootId === recorded.bootId && current.startTime === recorded.startTime
 }
 
@@ -228,7 +205,7 @@ export function acquireLockFile(path, record, own) {
 
 /** A fresh lock record for `pid`, with its boot/start-time identity. @returns {LockRecord} */
 export function lockRecord(pid, nowMs) {
-  return { pid, step: null, startedAt: new Date(nowMs).toISOString(), identity: processIdentity(pid) }
+  return { pid, step: null, startedAt: new Date(nowMs).toISOString(), identity: procIdentity(pid) }
 }
 
 /**

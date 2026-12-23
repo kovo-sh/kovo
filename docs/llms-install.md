@@ -173,6 +173,7 @@ kovo lab boot --json
 
 - `ok` with `data.job.kind` = `running`: the boot is still going. Wait about 30 seconds and run it again. Do not edit
   the lab file while a boot is running.
+- A first image build can take over 30 minutes: keep polling `kovo lab boot --json` while it reports progress.
 - `lab_boot_failed`: read `data.stage`, `data.fixBy`, `data.message` and `data.logs`. If `data.fixBy` is `compose_file`,
   fix the lab file and boot again; for any other value (`build_hosts`, `network`, `sandbox_memory`, `kovo`), follow
   `data.message` and `remediation`. The lab-file page ("When the boot fails") explains each case.
