@@ -7,6 +7,7 @@
     "files": [
       "src/server/kernel/causal/adapters/browser-message-parity.ts",
       "src/server/kernel/causal/adapters/browser-exec-parity.ts",
+      "src/server/kernel/causal/adapters/browser-navigation-exec-adapter.ts",
       "src/server/kernel/causal/effects/browser-sink-effect.ts"
     ],
     "classes": [

@@ -562,7 +562,8 @@ export async function attachCrossSiteCdpWitness(
       if (detached.frameId !== null) frameGone(detached.frameId)
       childrenBySession.delete(sessionId)
       children.delete(detached.targetId)
-      for (const [id, owner] of inFlight) if (owner === oopifSessionKey(sessionId)) inFlight.delete(id)
+      for (const [id, owner] of inFlight)
+        if (owner === oopifSessionKey(sessionId)) inFlight.delete(id)
       wakeSettled()
     }
     for (const [key, waiter] of pending) {
