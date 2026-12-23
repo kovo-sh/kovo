@@ -25,15 +25,26 @@ const MAX_IDS_PER_PAYLOAD = 32
  * Privacy floor (a `sessionId` is never an entity id); retire only behind a structural secret-key attestation.
  */
 const EXCLUDED_NON_ENTITY_ID_KEYS: Readonly<Record<string, true>> = {
-  requestid: true, traceid: true, correlationid: true, spanid: true, sessionid: true, tokenid: true, nonceid: true,
-  csrfid: true, xsrfid: true, clientsecret: true, webhooksecret: true, signingsecret: true,
+  requestid: true,
+  traceid: true,
+  correlationid: true,
+  spanid: true,
+  sessionid: true,
+  tokenid: true,
+  nonceid: true,
+  csrfid: true,
+  xsrfid: true,
+  clientsecret: true,
+  webhooksecret: true,
+  signingsecret: true,
 }
 
 const SAFE_PATH_IDENT_RE = /^[A-Za-z0-9_-]{1,64}$/
 /** Route framing, never a collection: a `/vN` version mount or a canonical protocol mount token. */
 const VERSION_MOUNT_SEGMENT_RE = /^v\d+$/i
 const PROTOCOL_MOUNT_SEGMENT_RE = /^(?:api|rest|graphql|trpc|rpc|jsonrpc)$/i
-const isMountSegment = (seg: string): boolean => VERSION_MOUNT_SEGMENT_RE.test(seg) || PROTOCOL_MOUNT_SEGMENT_RE.test(seg)
+const isMountSegment = (seg: string): boolean =>
+  VERSION_MOUNT_SEGMENT_RE.test(seg) || PROTOCOL_MOUNT_SEGMENT_RE.test(seg)
 
 const normalizeKey = (raw: string): string => raw.toLowerCase().replace(/[_-]/g, '')
 
@@ -103,16 +114,21 @@ const isUnnamedOpBody = (body: string): boolean => /^(?:persisted|truncated)\b/i
  */
 function procedureEntityKind(proc: string): string | null {
   if (isUnnamedOpBody(proc)) return null
-  const parts = proc.trim().split(/[./:]/).filter(part => part !== '' && !isOpTypeWord(part))
+  const parts = proc
+    .trim()
+    .split(/[./:]/)
+    .filter(part => part !== '' && !isOpTypeWord(part))
   const namespace = parts.length >= 2 ? parts[parts.length - 2]! : null
   if (namespace) return entityKindFromKey(namespace)
   return parts[0] === undefined ? null : operationStemKind(parts[0])
 }
 
 const isIdSegment = (seg: string): boolean => seg.startsWith(':') || isOpaqueResourceId(seg)
-const segmentKind = (seg: string): string | null => seg.includes('.') ? procedureEntityKind(seg) : entityKindFromKey(seg)
+const segmentKind = (seg: string): string | null =>
+  seg.includes('.') ? procedureEntityKind(seg) : entityKindFromKey(seg)
 /** A collection-shaped segment: a dotted procedure, or a plural noun (its singular form differs). */
-const isCollectionSegment = (seg: string): boolean => seg.includes('.') || singularizeEntity(seg) !== seg.toLowerCase()
+const isCollectionSegment = (seg: string): boolean =>
+  seg.includes('.') || singularizeEntity(seg) !== seg.toLowerCase()
 
 /**
  * Collection named by a URL path (protocol mounts dropped): the segment directly before the last `:param` / opaque id
@@ -120,21 +136,33 @@ const isCollectionSegment = (seg: string): boolean => seg.includes('.') || singu
  * (`/notes/new` -> `note`, `/api/trpc/post.create` -> `post`); else the last non-id segment.
  */
 function entityKindFromPath(path?: string): string | null {
-  const segs = (path?.split('?')[0]?.split('#')[0] ?? '').split('/').filter(seg => seg !== '' && !isMountSegment(seg))
+  const segs = (path?.split('?')[0]?.split('#')[0] ?? '')
+    .split('/')
+    .filter(seg => seg !== '' && !isMountSegment(seg))
   const lastId = segs.findLastIndex(isIdSegment)
-  const beforeId = lastId > 0 && !isIdSegment(segs[lastId - 1]!) ? segmentKind(segs[lastId - 1]!) : null
+  const beforeId =
+    lastId > 0 && !isIdSegment(segs[lastId - 1]!) ? segmentKind(segs[lastId - 1]!) : null
   if (beforeId) return beforeId
   const reversed = segs.filter(seg => !isIdSegment(seg)).reverse()
-  return firstEntityKindWith(reversed, segmentKind, seg => !isCollectionSegment(seg))
-    ?? firstEntityKindWith(reversed, segmentKind, () => false)
+  return (
+    firstEntityKindWith(reversed, segmentKind, seg => !isCollectionSegment(seg)) ??
+    firstEntityKindWith(reversed, segmentKind, () => false)
+  )
 }
 
 function isSecretKey(rawKey: string): boolean {
   const norm = normalizeKey(rawKey)
-  return Object.hasOwn(EXCLUDED_NON_ENTITY_ID_KEYS, norm) || runGraph.CAPTURED_WIRE_SECRET_FIELD_KEY_RE.test(rawKey)
+  return (
+    Object.hasOwn(EXCLUDED_NON_ENTITY_ID_KEYS, norm) ||
+    runGraph.CAPTURED_WIRE_SECRET_FIELD_KEY_RE.test(rawKey)
+  )
 }
 
-function isSafeNonSecretEntityId(raw: unknown, keyed: boolean, secrets: readonly NamedSecret[] = []): string | null {
+function isSafeNonSecretEntityId(
+  raw: unknown,
+  keyed: boolean,
+  secrets: readonly NamedSecret[] = [],
+): string | null {
   if (typeof raw === 'number') {
     if (!Number.isSafeInteger(raw) || raw < 0 || raw > 9_007_199_254_740_991) return null
     return String(raw)
@@ -179,12 +207,18 @@ interface AncestorKey {
   readonly naming: AncestorNaming
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** A record carries scalar entity attributes: a non-secret id-grammar key (other than `except`) on a scalar leaf. */
 function hasScalarEntityAttribute(obj: Record<string, unknown>, except?: string): boolean {
   for (const [k, v] of Object.entries(obj)) {
-    if (k !== except && (typeof v === 'string' || typeof v === 'number') && classifyIdField(k) !== null) return true
+    if (
+      k !== except &&
+      (typeof v === 'string' || typeof v === 'number') &&
+      classifyIdField(k) !== null
+    )
+      return true
   }
   return false
 }
@@ -204,7 +238,11 @@ function isFramingArray(v: unknown): boolean {
  * entity (sibling scalar entity attributes); a `collection` when the value is a non-framing array or holds a framing
  * array (a connection: `invoices: { edges: [...] }`); otherwise an attribute-less `envelope` that is skipped.
  */
-function ancestorNaming(parent: Record<string, unknown>, key: string, value: unknown): AncestorNaming {
+function ancestorNaming(
+  parent: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): AncestorNaming {
   if (hasScalarEntityAttribute(parent, key)) return 'relation'
   if (Array.isArray(value)) return isFramingArray(value) ? 'envelope' : 'collection'
   return isRecord(value) && Object.values(value).some(isFramingArray) ? 'collection' : 'envelope'
@@ -214,7 +252,10 @@ function ancestorNaming(parent: Record<string, unknown>, key: string, value: unk
  * Entity kind of a primary id from its ancestor keys: the innermost relation key wins; else the request path's
  * collection; else the innermost collection key (`/graphql` connections); envelopes never name an entity.
  */
-function primaryEntityKind(ancestors: readonly AncestorKey[], pathHint: string | null): string | null {
+function primaryEntityKind(
+  ancestors: readonly AncestorKey[],
+  pathHint: string | null,
+): string | null {
   const innermost = (naming: AncestorNaming): string | null => {
     for (let i = ancestors.length - 1; i >= 0; i -= 1) {
       if (ancestors[i]!.naming === naming) return entityKindFromKey(ancestors[i]!.key)
@@ -230,7 +271,11 @@ function primaryEntityKind(ancestors: readonly AncestorKey[], pathHint: string |
  */
 export function extractDeepEntityIds(
   payload: unknown,
-  opts: { readonly path?: string; readonly secrets?: readonly NamedSecret[]; readonly maxIds?: number } = {},
+  opts: {
+    readonly path?: string
+    readonly secrets?: readonly NamedSecret[]
+    readonly maxIds?: number
+  } = {},
 ): DeepExtractedEntityId[] {
   if (!payload || typeof payload !== 'object') return []
   const maxIds = Math.max(1, Math.min(opts.maxIds ?? MAX_IDS_PER_PAYLOAD, 64))
@@ -240,7 +285,12 @@ export function extractDeepEntityIds(
   const seen = new Set<string>()
   let visited = 0
 
-  const walk = (node: unknown, depth: number, jsonPath: string, ancestors: readonly AncestorKey[]): void => {
+  const walk = (
+    node: unknown,
+    depth: number,
+    jsonPath: string,
+    ancestors: readonly AncestorKey[],
+  ): void => {
     if (depth > MAX_DEEP_DEPTH || visited >= MAX_VISITED_NODES || out.length >= maxIds) return
     if (node === null || node === undefined || typeof node !== 'object') return
     visited += 1
@@ -256,13 +306,17 @@ export function extractDeepEntityIds(
     for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
       if (out.length >= maxIds || visited >= MAX_VISITED_NODES) break
       if (isSecretKey(key)) continue
-      const childPath = SAFE_PATH_IDENT_RE.test(key) ? `${jsonPath}.${key}` : `${jsonPath}[${JSON.stringify(key)}]`
+      const childPath = SAFE_PATH_IDENT_RE.test(key)
+        ? `${jsonPath}.${key}`
+        : `${jsonPath}[${JSON.stringify(key)}]`
       const kindMeta = classifyIdField(key)
       if (kindMeta && (typeof val === 'string' || typeof val === 'number')) {
         const clean = isSafeNonSecretEntityId(val, true, secrets)
         if (clean) {
-          const entityKind = (kindMeta === 'fk' ? fkEntityKind(key) : primaryEntityKind(ancestors, pathHint))
-            ?? pathHint ?? 'resource'
+          const entityKind =
+            (kindMeta === 'fk' ? fkEntityKind(key) : primaryEntityKind(ancestors, pathHint)) ??
+            pathHint ??
+            'resource'
           const dedupKey = `${entityKind}|${key}|${clean}`
           if (!seen.has(dedupKey)) {
             seen.add(dedupKey)
@@ -278,7 +332,12 @@ export function extractDeepEntityIds(
       }
       if (val && typeof val === 'object') {
         const naming = ancestorNaming(node as Record<string, unknown>, key, val)
-        walk(val, depth + 1, childPath, naming === 'envelope' ? ancestors : [...ancestors, { key, naming }])
+        walk(
+          val,
+          depth + 1,
+          childPath,
+          naming === 'envelope' ? ancestors : [...ancestors, { key, naming }],
+        )
       }
     }
   }

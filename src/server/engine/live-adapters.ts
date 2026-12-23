@@ -230,13 +230,7 @@ export function buildV9LiveSeam(
     secrets,
     principals,
   } = session
-  const {
-    wireCatalog,
-    findingSink,
-    approvedOrigins,
-    routes,
-    repoDir: v9RepoDir,
-  } = session
+  const { wireCatalog, findingSink, approvedOrigins, routes, repoDir: v9RepoDir } = session
   const onEvent: SeamEventSink = (kind, message, detail) => {
     if (isSeamCounter(kind)) host.trace.count(kind)
     try {

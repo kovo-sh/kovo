@@ -286,9 +286,7 @@ export function personasFromGridPrincipals(
   return principals.map((p: GridPrincipal) => {
     const tenantRaw = normTenant(p.tenantId ?? '')
     const tenant =
-      tenantRaw && tenantRaw !== 'unresolved'
-        ? tenantRaw
-        : normTenant(labelTenantOf(p.id))
+      tenantRaw && tenantRaw !== 'unresolved' ? tenantRaw : normTenant(labelTenantOf(p.id))
     // Role comes ONLY from the typed declared privilege (`declaredPersonaRole`: vault-attested platform scope is the
     // canonical `superadmin`, then the typed `privilege` tier, then the exact canonical role), never from free text or
     // the persona handle's spelling; an opaque role falls back to the classifier tier.

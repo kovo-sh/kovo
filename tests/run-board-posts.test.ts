@@ -27,27 +27,33 @@ function fixture(t: TestContext) {
     seeds: [ORIGIN],
     environment: 'public',
   })
-  const { id } = store.createRun(newRun.parse({
-    requestId: randomUUID(),
-    projectId: project.id,
-    goal: 'Post host facts to the run board',
-    sourceMode: 'public',
-    capabilityTier: 2,
-    budgetUsd: 5,
-    budgetRequests: 100,
-    maxRpsPerOrigin: 5,
-  }))
-  store.command(runCommand.parse({ requestId: randomUUID(), runId: id, action: 'discover', consent: true }))
+  const { id } = store.createRun(
+    newRun.parse({
+      requestId: randomUUID(),
+      projectId: project.id,
+      goal: 'Post host facts to the run board',
+      sourceMode: 'public',
+      capabilityTier: 2,
+      budgetUsd: 5,
+      budgetRequests: 100,
+      maxRpsPerOrigin: 5,
+    }),
+  )
+  store.command(
+    runCommand.parse({ requestId: randomUUID(), runId: id, action: 'discover', consent: true }),
+  )
   const discovered = store.run(id)
-  store.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId: id,
-    action: 'scope',
-    assetIds: discovered.candidates.map(c => c.id),
-    expectedScopeRevision: discovered.scopeRevision,
-    consent: true,
-    capabilityTier: 2,
-  }))
+  store.command(
+    runCommand.parse({
+      requestId: randomUUID(),
+      runId: id,
+      action: 'scope',
+      assetIds: discovered.candidates.map(c => c.id),
+      expectedScopeRevision: discovered.scopeRevision,
+      consent: true,
+      capabilityTier: 2,
+    }),
+  )
   return { store, run: store.run(id), poster: new RunBoardPoster(store) }
 }
 
@@ -64,9 +70,18 @@ test('a circuit-open blocker names the paused host and its trigger, and mentions
 
 test('a verdict posts once per attempt and status until the run is cleaned up', t => {
   const { store, run, poster } = fixture(t)
-  const refuted = { replaySpecId: 'spec-1', title: 'Order read', status: 'needs_review' as const, attempt: 1 }
+  const refuted = {
+    replaySpecId: 'spec-1',
+    title: 'Order read',
+    status: 'needs_review' as const,
+    attempt: 1,
+  }
   assert.deepEqual(poster.postVerificationVerdict(run, refuted)?.mentions, ['coordinator'])
-  assert.equal(poster.postVerificationVerdict(run, refuted), null, 'same attempt and status is a duplicate')
+  assert.equal(
+    poster.postVerificationVerdict(run, refuted),
+    null,
+    'same attempt and status is a duplicate',
+  )
   assert.ok(poster.postVerificationVerdict(run, { ...refuted, attempt: 2 }))
   assert.deepEqual(
     poster.postVerificationVerdict(run, { ...refuted, status: 'confirmed', attempt: 3 })?.mentions,
@@ -81,7 +96,12 @@ test('a verdict posts once per attempt and status until the run is cleaned up', 
 test('an approval card redacts named secrets and its resolution reports the decision', t => {
   const { store, run, poster } = fixture(t)
   const secret = 'caller-named-secret-value-51be02'
-  const target = { approvalId: randomUUID(), origin: ORIGIN, method: 'post', pathAndQuery: '/api/orders' }
+  const target = {
+    approvalId: randomUUID(),
+    origin: ORIGIN,
+    method: 'post',
+    pathAndQuery: '/api/orders',
+  }
   poster.postApprovalCard(run, { ...target, rationale: `creates one order with ${secret}` }, [
     { value: secret, placeholder: '[caller:secret]' },
   ])

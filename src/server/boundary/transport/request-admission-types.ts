@@ -22,13 +22,7 @@ export type BrokerAuthMutation = AuthMutation | SyntheticAuthMutation
 export type AdmissionTier = 'offline' | 'passive' | 'supervised' | 'autonomous'
 export type AdmissionOutcome = 'allow' | 'deny' | 'require_approval'
 
-export type AdmissionRequestKind =
-  | 'http'
-  | 'browser'
-  | 'websocket'
-  | 'public_root'
-  | 'dns'
-  | 'tls'
+export type AdmissionRequestKind = 'http' | 'browser' | 'websocket' | 'public_root' | 'dns' | 'tls'
 
 export type AdmissionReasonCode =
   | 'allowed'

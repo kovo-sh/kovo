@@ -140,7 +140,10 @@ export class RunBoardPoster {
     )
   }
 
-  postApprovalResolution(run: Run, input: ApprovalPostTarget & { readonly decision: string }): void {
+  postApprovalResolution(
+    run: Run,
+    input: ApprovalPostTarget & { readonly decision: string },
+  ): void {
     this.post(run, {
       authorHandle: 'broker',
       authorRole: 'system',

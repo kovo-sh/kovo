@@ -976,9 +976,7 @@ describe('shared CSRF carrier binder', () => {
   type Send = (req: Omit<BrokerHttpRequest, 'origin'>) => Promise<BrokerExchangeResult>
 
   /** Drive the twin through the SAME broker entry the product uses. */
-  async function withTransport<T>(
-    fn: (send: Send, twin: Twin) => Promise<T>,
-  ): Promise<T> {
+  async function withTransport<T>(fn: (send: Send, twin: Twin) => Promise<T>): Promise<T> {
     const twin = h1Twin
     twin.submits.length = 0
     return withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
@@ -988,8 +986,7 @@ describe('shared CSRF carrier binder', () => {
       })
       const grant = grantFor(twin.origin)
       const signal = AbortSignal.timeout(5_000)
-      const send: Send = req =>
-        broker.executeHttp({ origin: twin.origin, ...req }, grant, signal)
+      const send: Send = req => broker.executeHttp({ origin: twin.origin, ...req }, grant, signal)
       try {
         return await fn(send, twin)
       } finally {

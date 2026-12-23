@@ -19,7 +19,10 @@ import {
 } from 'node:http2'
 import type { AddressInfo, Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
-import { createHttpTransport, resolveTransportConfig } from '../src/server/boundary/transport/transport.ts'
+import {
+  createHttpTransport,
+  resolveTransportConfig,
+} from '../src/server/boundary/transport/transport.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { defaultWsTransport } from '../src/server/boundary/transport/broker-ws.ts'
 import { wsScriptStop } from '../src/server/boundary/transport/broker-ws-frame-horizon.ts'
