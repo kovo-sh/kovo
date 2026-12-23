@@ -2,7 +2,7 @@
   "id": "r305-p35-pulse34-third-tenant-redeemed-capability-fp",
   "side": "fp",
   "archetype": "v10-tenancy-canary-ep-w1-m5-third-party-reach",
-  "description": "P35 rejecting pin 1 (clean twin of the `thirdPartyReachOf` skip-set alignment). A named third-tenant admin lists `GET /api/v1/roles` (served the long role code) and then reads `GET /api/v1/roles/48291375/permissions`, whose complete JSON response carries an opaque invite token. The prober presents that very token in a request header on its cross-tenant read. The victim-shared mount (`/api/v1`) and victim-record echo ids are skipped, never a handed-over capability: the full-run relatedness ties the third tenant to the prober through that token, so the run-wide grant veto holds (`thirdPartyReachVia: related_tenant`).",
+  "description": "P35 rejecting pin 1 (clean twin of the `thirdPartyReachOf` skip-set alignment). A named third-tenant admin lists `GET /api/v1/roles` (served the long role code) and then reads `GET /api/v1/roles/48291375/permissions`, whose complete JSON response carries an opaque invite token. The prober presents that very token in a request header on its cross-tenant read. The victim-shared mount (`/api/v1`) and victim-record echo ids are skipped, never a handed-over capability: `handsOverValue` sees the read display a value the prober then carries, so the run-wide grant veto holds (`thirdPartyReachVia: hands_over_value`).",
   "covers": {
     "files": [
       "src/server/kernel/support/tenancy-third-party-reach.ts",

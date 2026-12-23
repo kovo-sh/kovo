@@ -377,7 +377,7 @@ describe('P35 pin 1: a third-tenant read under the victim-shared mount clears un
     for (const c of [pin, presenting({ cookie: 'share=inv_Wq7Lm3Zp9XcV' })]) {
       const v = pinnedVerdict(c)
       vetoes('redeemed capability', v)
-      assert.equal(reachViaOf(v), 'related_tenant')
+      assert.equal(reachViaOf(v), 'hands_over_value')
     }
   })
 

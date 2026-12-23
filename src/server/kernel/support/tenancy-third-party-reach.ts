@@ -98,6 +98,7 @@ export type ThirdPartyReachVia =
   | 'unattested_capability'
   | 'status_or_headers'
   | 'incomplete_wire'
+  | 'hands_over_value'
   | 'identity_overlap'
   | 'related_tenant'
 
@@ -411,6 +412,9 @@ export function thirdPartyReachOf(
   if (!inertSuccess(f)) return reaches('status_or_headers')
   const json = completeUniqueJson(g, f, ctx.cv)
   if (json === null) return reaches('incomplete_wire')
+  // P35: a value the read displayed and the prober side then carried (any request plane) is a handover, identity-shaped
+  // or not (`QwErTyUiOpAsDfG`); the mount / echo skip below must never be what clears it.
+  if (handsOverValue(g, f, ctx)) return reaches('hands_over_value')
   // P35: the `nestedReadLinked` skip bedrock: the victim-shared mount (`/api/v1`) and victim-record echoes tie no one.
   const skip = new Set([...sharedVictimMount(g, ctx), ...victimRecordEcho(g, ctx)])
   if (identityOverlap(g, f, json, ctx, skip)) return reaches('identity_overlap')

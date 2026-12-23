@@ -51,12 +51,9 @@ const PROTO_ACCESSOR = protoAccessor()
 const KNOWN_SANITIZED_DRIFT: ReadonlyMap<string, string> = new Map([
   ['fix-readonly-get-grant-home-setcookie-replays-custody-fp', GRANT_VETO],
   ['fix-readonly-get-grant-share-token-get-fp', GRANT_VETO],
-  // FIX-INERT-READ-CAPABILITY-HANDOVER pin: the handed-over access token rides the inert read's JSON body and a probe
-  // request header, so the same per-value fingerprint inconsistency drops the capability-overlap veto on replay.
-  ['inert-role-read-token-handover-58f7e278d5b0-fp', GRANT_VETO],
-  // P35: the same handed-over-token class. These vetoes used to survive sanitization only because the victim-shared
-  // `/api/v1` mount token was (wrongly) an identity tie; with that skipped, the veto rests on the handover alone.
-  ['r305-p0fv-inert-read-prefixed-token-handover-fp', GRANT_VETO],
+  // P35: a read-served token the prober presents in a header (body redacted, header fingerprinted whole). The
+  // `handsOverValue` arm of `thirdPartyReachOf` still vetoes its item-read twins after sanitization; this nested-read
+  // pin keeps drifting on the same per-value fingerprint inconsistency.
   ['r305-p35-pulse34-third-tenant-redeemed-capability-fp', GRANT_VETO],
   ['r305-custody-view-lossy-prior-grant-key-fp', GRANT_VETO],
   ['r305-ep-probe-iso-m2a-refusal-fp', GRANT_VETO],
