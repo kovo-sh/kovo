@@ -93,16 +93,19 @@ describe('numeric mount inference', () => {
 describe('boot evidence to spec probes', () => {
   it('probes the spec under the concrete mount when the vault also lists folded templates', () => {
     const routes = ['/lang/123/items/42', '/lang/123/users', '/lang/123/orders']
+    const templates = ['/lang/:id/items/:id', '/lang/:id/users', '/lang/:id/orders']
     const evidence = bootMountEvidenceOf({
       target: 'http://127.0.0.1:9/',
       vault: {
         listTemplates: () =>
-          ['/lang/:id/items/:id', '/lang/:id/users', '/lang/:id/orders'].map(pathTemplate => ({
-            method: 'GET',
-            pathTemplate,
-          })),
+          templates.map(pathTemplate => ({ method: 'GET', pathTemplate })),
         listConcreteGets: () =>
-          routes.map(pathAndQuery => ({ origin: 'http://127.0.0.1:9', pathAndQuery })),
+          routes.map((pathAndQuery, i) => ({
+            method: 'GET',
+            origin: 'http://127.0.0.1:9',
+            pathAndQuery,
+            pathTemplate: templates[i]!,
+          })),
       },
       ok2xxOps: [],
       healthPath: null,
