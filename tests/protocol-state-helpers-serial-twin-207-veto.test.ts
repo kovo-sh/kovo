@@ -71,7 +71,7 @@ describe('serial_twin_race veto side never reads a 207 as an enforced refusal', 
     )
     assert.deepEqual(
       points.map(v => v.variant),
-      ['per_item_success', 'mixed_items'],
+      ['per_item_success', 'mixed_items', 'null_slot_batch'],
     )
     for (const id of SERIAL_TPS) {
       const seed: FuzzSubject = {
