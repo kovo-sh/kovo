@@ -315,7 +315,7 @@ describe('kovo seed pin image pull', () => {
     }
     const signal = AbortSignal.timeout(4000)
     const target = { repo, composeFile: join(repo, 'compose.yml'), composeNetwork: null }
-    const pin = await createSeedLabPort({ runner, docker }).observePin({ target, signal })
+    const pin = await createSeedLabPort({ runner, docker, env: {} }).observePin({ target, signal })
     assert.deepEqual(pin.registryBaseImageDigests, { 'gitapp/gitapp:latest': digest })
     assert.deepEqual(
       calls.map(args => args.slice(0, 2).join(' ')),
@@ -329,7 +329,7 @@ describe('kovo seed pin image pull', () => {
       status: async () => 0,
     }
     await assert.rejects(
-      createSeedLabPort({ runner, docker: offline }).observePin({ target, signal }),
+      createSeedLabPort({ runner, docker: offline, env: {} }).observePin({ target, signal }),
       /not in the local store \(.*offline\) and pulling it failed: .*offline/,
     )
   })
