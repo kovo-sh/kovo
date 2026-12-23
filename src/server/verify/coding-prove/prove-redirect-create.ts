@@ -357,7 +357,7 @@ export interface CreatedLocationDocument {
  * (`locationCount !== 1`) or a clipped (`headerTruncated`, or a value at the broker header ceiling) `Location` never
  * names a target. `null` = fail closed.
  */
-function custodiedCreatedLocation(ex: RecordedProveExchange): CreatedLocation | null {
+export function custodiedCreatedLocation(ex: RecordedProveExchange): CreatedLocation | null {
   if (ex.headerCustody === undefined || ex.headerCustody.locationCount !== 1) return null
   return locationCustodyBroken(ex) ? null : exchangeNamesCreatedLocation(ex)
 }

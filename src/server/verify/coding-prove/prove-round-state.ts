@@ -318,9 +318,12 @@ export interface DbBracketScope {
   readonly cursor: DbBracketQuiesceCursor
   /**
    * The hop that opened it: a claimed `probe` hop, or (P27-KU1) an untagged write the script may bind as its probe
-   * only after sending it (`kovo.bind({ probe: r })`), which a later claimed probe hop supersedes.
+   * only after sending it (`kovo.bind({ probe: r })`), which a later claimed probe hop supersedes, and so does a later
+   * untagged write once this one landed as a clean `4xx` (`supersededScopeOf`).
    */
   readonly opener: 'claimed_probe' | 'unclaimed_write'
+  /** How many brackets of the round this one superseded: its controls' demands are its own (`controlDemandKeyOf`). */
+  readonly generation: number
 }
 
 /**

@@ -159,6 +159,24 @@ function deleteAnonArm(
 }
 
 /**
+ * The demand key of a probe hop's same-operation controls (anonymous and third-tenant peer). Inside a DB write bracket
+ * that superseded an earlier one, the key carries the bracket's generation: the superseded bracket's controls sit
+ * outside the new pre-window, so the sandwich must send this bracket's own instead of adopting those. Without a bound
+ * lab DB port no bracket exists, and the round's DB ledger is never read.
+ */
+export function controlDemandKeyOf(
+  core: ProveHostCore,
+  state: RoundState,
+  operationKey: string,
+  href: string,
+): string {
+  const bound = core.dbSnapshots.kind === 'bound'
+  const generation = bound ? (state.dbRowSnapshots.scope?.generation ?? 0) : 0
+  const base = `${operationKey}\0${href}`
+  return generation === 0 ? base : `${base}\0bracket:${generation}`
+}
+
+/**
  * The destructive probe's same-object anonymous control request, ridden on the round's isolated `control` jar by the
  * host dispatch (which strips the prober's foreign anti-forgery carriers once that jar holds the anonymous pair). The
  * ONE owner of a delete round's anonymous control: the CONTROL_FIRST broker (`prove-control-first-arms.ts`) rides this
@@ -177,7 +195,7 @@ export function anonDeleteControlArm(
   const body = anonReplayBodyOf(hop.resolvedWireBody, hop.resolvedBody, blank, onCounter)
   onCounter('coding_prove.anon_control.pre_probe')
   const request = { method: hop.method, url: hop.resolvedHref, headers, ...body, role: 'anon' }
-  const demandKey = `${decoded.operationKey}\0${hop.resolvedHref}`
+  const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
   const arm = {
     code: 'delete_anon_control',
     placement: 'pre_probe',
