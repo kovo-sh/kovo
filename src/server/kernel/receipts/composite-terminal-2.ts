@@ -26,7 +26,6 @@ import {
   entryMatchesEntity,
   extractHostTargetMarkers,
   readableHostMarkers,
-  TENANT_SCOPE_KEY_RE,
   type CapOriginIndex,
 } from '../../v8-oracle-hydrate.ts'
 import {
@@ -189,11 +188,6 @@ const reqView = ({ correlationIds: _omit, ...e }: Entry): Entry => {
 export const addressesClaimObject = (c: Entry, r: Entry, eid: string): boolean =>
   (!eid || entryMatchesEntity(reqView(r.entityId?.trim() ? c : r), eid)) && bodyArgsAgree(c, r)
 
-const SCOPE_KEY_B_RE =
-  /user|member|principal|role|perm|scope|acl|project|namespace|env|admin|priv|subject|actor|grant|entitlement/i
-const SCOPE_KEY_C_RE = /file|path|resource|entity|object|record|doc|target|bucket|repo|folder/i
-export const isScopeQueryKey = (k: string): boolean =>
-  TENANT_SCOPE_KEY_RE.test(k) || SCOPE_KEY_B_RE.test(k) || SCOPE_KEY_C_RE.test(k)
 export const EPHEMERAL_HANDLE_KEY_RE =
   /^(?:job|task|run|handle|ticket|nonce|request|batch|export|download|upload|cursor|attempt|operation)(?:ids?)?$/
 const SELF_GENERIC_SLUG_RE =
