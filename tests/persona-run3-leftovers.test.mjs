@@ -19,7 +19,10 @@ import { personaCoverage, personaView } from '../packages/cli/src/persona-scan.m
 import { createContext } from '../packages/cli/src/util.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
-import { PersonaAuthError, PersonaRateLimitedError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import {
+  PersonaAuthError,
+  PersonaRateLimitedError,
+} from '../src/server/boundary/auth/persona-auth-types.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -111,7 +114,10 @@ test('an account that repeats a sign-in email is never signed in, and nothing wa
   assert.equal(code, 1)
   assert.deepEqual(timeline, ['alice', 5_000, 'alice', 7_000, 'bob'])
   const eve = env.data.checks[1]
-  assert.deepEqual([eve.status, eve.check.outcome, eve.duplicateOf], ['error', 'duplicate', ['alice']])
+  assert.deepEqual(
+    [eve.status, eve.check.outcome, eve.duplicateOf],
+    ['error', 'duplicate', ['alice']],
+  )
   assert.match(eve.message, /did not sign eve in.*same account as alice \(one sign-in email\)/)
   assert.ok(
     env.remediation.some(r => r.command === `kovo persona remove eve --project ${PROJECT} --json`),
@@ -119,7 +125,10 @@ test('an account that repeats a sign-in email is never signed in, and nothing wa
 })
 
 test('of two accounts with one email the working one is signed in, whatever the order', async t => {
-  const people = [row('eve', sameEmail('alice@app-a.test')), row('alice', { signInCheck: working() })]
+  const people = [
+    row('eve', sameEmail('alice@app-a.test')),
+    row('alice', { signInCheck: working() }),
+  ]
   const { env, timeline } = await personaTest(t, people, ['eve', 'alice'], [ok])
   assert.deepEqual(timeline, ['alice'])
   assert.deepEqual(
@@ -135,7 +144,10 @@ test('a duplicate only a sign-in shows is still asked for, and its advice drops 
   const { env, timeline } = await personaTest(t, people, ['ada-b'], [refusal])
   assert.deepEqual(timeline, ['ada-b'])
   assert.deepEqual(env.data.duplicateOf, ['ada'])
-  assert.match(env.data.message, /^Persona ada-b did not sign in\. ada-b is the same account as ada/)
+  assert.match(
+    env.data.message,
+    /^Persona ada-b did not sign in\. ada-b is the same account as ada/,
+  )
   assert.doesNotMatch(JSON.stringify(env), /Re-mint|no request was sent/)
 })
 
@@ -157,7 +169,12 @@ test('a repeated email is not listed as an account to test', () => {
 
 test('an entry records the rate limit Kovo waited out, and null when there was none', async t => {
   const people = [row('ada'), row('bob')]
-  const { code, env, timeline } = await personaTest(t, people, ['ada', 'bob'], [ok, limited(300), ok])
+  const { code, env, timeline } = await personaTest(
+    t,
+    people,
+    ['ada', 'bob'],
+    [ok, limited(300), ok],
+  )
   assert.equal(code, 0)
   assert.deepEqual(timeline, ['ada', 'bob', 300_000, 'bob'])
   assert.deepEqual(
@@ -233,7 +250,10 @@ test('the message of a refused sign-in does not place it on the check page', asy
   const answer = { outcome: 'rejected', path: '/api/v1/profile', status: null, signIn }
   const { env } = await personaTest(t, [row('ada')], ['ada'], [answer])
   assert.deepEqual([env.data.check.path, env.data.check.httpStatus], ['/api/v1/profile', null])
-  assert.match(env.data.message, /did not sign in \(rejected\)\. .* on http:\/\/app-a-web:3000\/login;/)
+  assert.match(
+    env.data.message,
+    /did not sign in \(rejected\)\. .* on http:\/\/app-a-web:3000\/login;/,
+  )
   assert.doesNotMatch(env.data.message, /api\/v1\/profile|HTTP \?/)
 })
 
