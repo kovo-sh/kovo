@@ -338,3 +338,15 @@ test('a verified old-head gate keeps only its own branch queued until its claima
   assert.deepEqual(claim(file), [a], 'a reused claimant PID never keeps the new head parked')
   assert.equal(superseded(), null)
 })
+
+test('a queuedOnly markFailed at the superseded sha never ends the live old-head claim', t => {
+  const { file, a, claimed, superseded } = supersededFixture(t, PASS)
+  // The queued-recheck refuses a@H1 after the claim: not the claimant, so the old gate stays held.
+  assert.equal(q.markFailed(a, shaOf(1), { file, mainSha: MAIN, queuedOnly: true }), false)
+  assert.notEqual(superseded(), null, 'a non-claimant settle never ends the claim')
+  assert.deepEqual(claim(file), ['agents/b'], 'the new head never gates beside the live old gate')
+  // The claimant's own settle still ends it.
+  q.applyBatchResults(claimed, [{ branch: a, status: 'MERGED' }], { file, mainSha: MAIN })
+  assert.equal(superseded(), null)
+  assert.deepEqual(claim(file), [a])
+})

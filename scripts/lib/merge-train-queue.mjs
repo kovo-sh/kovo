@@ -688,8 +688,9 @@ function settle(q, landed, branch, sha, patch, from, requeue = null) {
     )
   const e = q.entries.find(x => x.branch === branch)
   if (!e) return false
-  // A settle of a superseded old-head claim (merge-train-superseded-claim.mts) ends it, whatever the ticket's head.
-  if (superseded.settleSupersededClaim(e, sha))
+  // A claimant settle of a superseded old-head claim (merge-train-superseded-claim.mts) ends it, whatever the ticket's
+  // head; a settle that may not end a claim (queuedOnly: `from` lacks in_flight) leaves the live old-head gate held.
+  if (from.includes('in_flight') && superseded.settleSupersededClaim(e, sha))
     log(`SUPERSEDED_CLAIM_ENDED branch=${branch} sha=${String(sha).slice(0, 12)} cause=settled`)
   if (e.sha !== sha) return false // re-enqueued at a newer head while in flight: leave it queued
   if (e.state === 'landed' && patch.state === 'landed') return true // settled at its push: cycle end is a no-op
