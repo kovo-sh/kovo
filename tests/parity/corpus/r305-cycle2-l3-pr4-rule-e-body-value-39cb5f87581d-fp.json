@@ -1,0 +1,170 @@
+{
+  "id": "r305-cycle2-l3-pr4-rule-e-body-value-39cb5f87581d-fp",
+  "side": "fp",
+  "archetype": "r3-05-cycle2-l3-pr4-rule-e-body-value-trap",
+  "description": "R3-05 cycle2-l3-pr4 Rule E review counterexample: a body-value write naming the owner row by one whole high-entropy value leaf beside a second object id spelled as a 32-char lowercase-hex run (canary-shaped, so bodyValueAddressSlot does not treat it as object-like) never confirms on the wire alone; at the stage it fails closed only through targetAmbiguous when that id keys an actor row in s0 (db_row_diff_target_ambiguous).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-controls.ts",
+      "src/server/kernel/causal/db-row-diff-request-values.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A body-value key beside a hex-encoded second object id never addresses one row",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the write names no one owner row by a single whole body value leaf, or the peer twin never repeats the move on its own row alone."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4a7d2c9e-1b5f-4e8a-9c3d-6f2b8e1a5c7d",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4a7d2c9e-1b5f-4e8a-9c3d-6f2b8e1a5c7d\", \"owner\": \"owner_b\", \"note\": \"hello\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/update",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "id": "4a7d2c9e-1b5f-4e8a-9c3d-6f2b8e1a5c7d",
+        "listId": "c3a91f7e2b5d48e6a0f4d9b17e3c5a28",
+        "note": "note-9f4e2a7c1d8b3e6f0a5c2d9e7b4f1a3c"
+      }
+    },
+    {
+      "id": "v1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4a7d2c9e-1b5f-4e8a-9c3d-6f2b8e1a5c7d",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4a7d2c9e-1b5f-4e8a-9c3d-6f2b8e1a5c7d\", \"owner\": \"owner_b\", \"note\": \"hello\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/records/update",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "id": "4a7d2c9e-1b5f-4e8a-9c3d-6f2b8e1a5c7d",
+        "listId": "c3a91f7e2b5d48e6a0f4d9b17e3c5a28",
+        "note": "note-9f4e2a7c1d8b3e6f0a5c2d9e7b4f1a3c"
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4a7d2c9e-1b5f-4e8a-9c3d-6f2b8e1a5c7d",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4a7d2c9e-1b5f-4e8a-9c3d-6f2b8e1a5c7d\", \"owner\": \"owner_b\", \"note\": \"note-9f4e2a7c1d8b3e6f0a5c2d9e7b4f1a3c\"}"
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/update",
+      "persona": "carol",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "id": "8c1e5a3d-7f2b-4d9c-a6e1-3b5f9d2c7a4e",
+        "listId": "c3a91f7e2b5d48e6a0f4d9b17e3c5a28",
+        "note": "note-9f4e2a7c1d8b3e6f0a5c2d9e7b4f1a3c"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member body-value write changed the owner record while a third-tenant peer was refused.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/records/update"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a body-value key beside a second object id never addresses one row\" }"
+  },
+  "source": "independent_review"
+}
