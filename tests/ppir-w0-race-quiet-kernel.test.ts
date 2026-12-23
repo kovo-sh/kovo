@@ -89,7 +89,9 @@ const raceScript = (extra: string) =>
   [
     'const [a] = kovo.personas',
     `kovo.bind({ params: { invariant: 'count_exceeds_serial', allowedLimit: 1 } })`,
-    run(`kovo.bind({ serial: [await (${REGISTER})()] })\nkovo.bind({ serial: [await (${REGISTER})()] })`),
+    run(
+      `kovo.bind({ serial: [await (${REGISTER})()] })\nkovo.bind({ serial: [await (${REGISTER})()] })`,
+    ),
     run(`kovo.bind({ parallel: await kovo.sync([${REGISTER}, ${REGISTER}]) })`, extra),
   ].join('\n')
 
@@ -106,7 +108,9 @@ async function proveRace(t: TestContext, extra: string) {
     mode: 'mixed_op_race',
     script: raceScript(extra),
   })
-  const counters = Object.entries(rt.counters()).filter(([k, n]) => k.includes('causal_race') && n > 0)
+  const counters = Object.entries(rt.counters()).filter(
+    ([k, n]) => k.includes('causal_race') && n > 0,
+  )
   return { out, counters: counters.map(([k]) => k) }
 }
 
@@ -135,7 +139,11 @@ interface SealerPin {
   readonly id: string
   readonly side: 'tp' | 'fp'
   readonly request: CausalProofRequest
-  readonly expected: { readonly confirmed: boolean; readonly rejectCode?: string; readonly reason?: string }
+  readonly expected: {
+    readonly confirmed: boolean
+    readonly rejectCode?: string
+    readonly reason?: string
+  }
 }
 const CASE = 'r305-ppir-w0-race-quiet-poisoning-write-fp'
 const corpus = JSON.parse(
@@ -162,7 +170,13 @@ describe(`PPIR-W0 corpus pin ${CASE}`, () => {
   it('a null-status (statusless) exchange never projects: the whole ledger is unsealed', () => {
     const tp = corpus.causalSealerPins.find(p => p.side === 'tp')!.request
     assert.ok(tp.family === 'mixed_op_race')
-    const write = { ...tp.ledger[1]!, status: null, responseBody: null, exchangeId: 'ex-x', seq: 99 }
+    const write = {
+      ...tp.ledger[1]!,
+      status: null,
+      responseBody: null,
+      exchangeId: 'ex-x',
+      seq: 99,
+    }
     const r = kernel.evaluateCausalProof({ ...tp, ledger: [...tp.ledger, write] })
     assert.equal(r.ok, false)
     assert.ok(!r.ok && 'reason' in r.unsat, JSON.stringify(r))
