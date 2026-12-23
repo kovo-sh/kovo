@@ -1,14 +1,10 @@
 /**
- * Host-Isolation Core Wave 0: `scripts/falsify-host-isolation-kis.mts` real-process contract, plus the deterministic
- * KV-prefix pin for a per-worker `Your lane: X/Y` spawn-brief line.
+ * Host-Isolation Core Wave 0: `scripts/falsify-host-isolation-kis.mts` real-process contract.
  *
  * Falsifier (Rung 1, <5s, `$0`, untouched kernel): a run-wide `victimIssuedHandle` veto whose issuer is a sibling-lane
  * victim hop (`priorRunGrants`) flips once that lane is relabelled into a disjoint tenant; the SAME issuer inside the
  * probe's own transcript still vetoes (own lane never relabelled); a clean confirmation never regresses; a Proof-GT
  * clean twin that would confirm under isolation fails the gate; an empty corpus fails closed.
- *
- * KV prefix: the lane line rides the opening brief (the last opening-turn section), so the session's system prompt
- * (`SESSION_STATIC_HEAD` + `Run facts`) and every opening-turn byte before the brief stay identical across lanes.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,12 +13,6 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { renderRootWorkerBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import {
-  buildWorkerSystemPrompt,
-  type WorkerPromptRuntime,
-} from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { renderOpeningTurn } from '../src/server/engine/coding-swarm/worker-checkpoint.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
@@ -278,51 +268,5 @@ describe('falsify-host-isolation-kis (real process)', () => {
     const none = await falsify(t, [])
     assert.equal(none.code, 2)
     assert.match(none.stderr, /no corpus/)
-  })
-})
-
-describe('"Your lane: X/Y" spawn-brief line keeps the KV prefix', () => {
-  const rt: WorkerPromptRuntime = {
-    allowedOrigins: ['http://127.0.0.1:9'],
-    personas: [
-      { id: 'owner_b', authenticated: true, tenant: 'tenant-b', role: 'owner' },
-      { id: 'member_a', authenticated: true, tenant: 'tenant-a', role: 'member' },
-    ],
-    repo: null,
-    kernel: { listOracles: () => ['cross_tenant_read'] },
-    telemetry: { recordCounter: () => {} },
-  }
-  const brief = (lane: string | null) =>
-    renderRootWorkerBrief('w1', {
-      mode: 'verify',
-      area: 'src/docs',
-      brief: `${lane === null ? '' : `Your lane: ${lane}\n`}Probe the doc read routes.`,
-    })
-  const opening = (b: string) =>
-    renderOpeningTurn(
-      {
-        area: 'src/docs',
-        workerId: 'w1',
-        checkpointHeader: '',
-        sharedPlaneFacts: 'Shared plane: /kovo-shared',
-        surface: 'Observed surface: none recorded yet.',
-        kind: 'child_verify',
-        brief: b,
-      },
-      [{ title: 'Board (#1..#0, sibling events):', text: null }],
-    )
-
-  it('the system prompt (static head + Run facts) and every opening byte before the brief are lane-invariant', () => {
-    const system = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'child_verify')
-    assert.ok(system.includes('\nRun facts:\n'))
-    assert.ok(!system.includes('Your lane'))
-    const turns = [null, '1/3', '2/3', '3/3'].map(l => opening(brief(l)))
-    const prefix = turns[0]!.slice(0, turns[0]!.indexOf('[root brief for w1'))
-    assert.ok(prefix.length > 0)
-    for (const [i, turn] of turns.entries()) {
-      assert.ok(turn.startsWith(prefix), `lane variant ${i} keeps the opening prefix`)
-      assert.equal(buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'child_verify'), system)
-    }
-    assert.equal(new Set(turns).size, turns.length, 'each lane opens on its own brief')
   })
 })

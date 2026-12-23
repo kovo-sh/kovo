@@ -434,11 +434,9 @@ async function poolHarness(t: TestContext, openWorkspace: MinimalSwarmRuntime['o
     failRun: err => void failed.push(err),
   })
   const launch = async () => {
-    assert.equal(board.claimArea('w1', 'area'), true)
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'area' })
+    board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'area' })
     pool.launch({
       workerId: 'w1',
-      mode: 'verify',
       area: 'area',
       brief: 'verify',
       lead: UNANCHORED_LEAD,

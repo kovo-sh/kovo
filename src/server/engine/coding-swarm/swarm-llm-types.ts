@@ -37,17 +37,8 @@ export interface SwarmLlmToolDef {
   }
 }
 
-/**
- * The immutable serving role of one worker conversation (`modelRoleOf` in `swarm-prompt-doctrine.ts`): `reasoning`
- * rides the run's distinct reasoning pool when the operator bound one, `default` the tactical pool. Bound once per
- * worker, never flipped mid-conversation, so one provider pool serves (and KV-caches) the whole append-only prefix.
- */
-export type SwarmModelRole = 'reasoning' | 'default'
-
 export interface SwarmLlmRequest {
   readonly messages: readonly SwarmLlmMessage[]
-  /** The conversation's immutable model role; one-shot callers without a worker conversation omit it (`default`). */
-  readonly modelRole?: SwarmModelRole
   readonly tools?: readonly SwarmLlmToolDef[]
   readonly toolChoice?: 'auto' | 'none' | 'required'
   /**

@@ -91,7 +91,7 @@ export function renderOpeningTurn(
   sections: readonly OpeningSection[],
 ): string {
   return [
-    `Your area lease: ${l.area}`,
+    `Your area: ${l.area}`,
     `Worker id: ${l.workerId}`,
     l.checkpointHeader,
     l.sharedPlaneFacts,

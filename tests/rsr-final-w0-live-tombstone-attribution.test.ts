@@ -185,7 +185,7 @@ function liveProveCore() {
   const st = { runId, seam, counters, refusals: new Map(), visited: new Set<string>(), bump }
   const { proveSend } = createSeamSend(
     st as never,
-    new Map([['alice', null]]),
+    new Set(['alice']),
     () => {},
     seam.v9Transport!,
   )

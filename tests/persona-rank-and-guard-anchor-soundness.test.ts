@@ -202,7 +202,7 @@ describe('intra_tenant_rbac named guard anchors never bind (retired verifier, lo
         visited: new Set(),
         bump: () => {},
       },
-      new Map(rt.personas.map(p => [p.id, p.tenant ?? null] as const)),
+      new Set(rt.personas.map(p => p.id)),
       () => {},
       rt.cell.seam.v9Transport!,
     )

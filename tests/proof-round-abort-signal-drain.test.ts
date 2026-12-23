@@ -72,7 +72,6 @@ async function harness(t: TestContext, run: AbortController) {
       { broker: {}, kernel } as unknown as MinimalSwarmRuntime,
       workerId,
       signal,
-      { kind: 'shared_fallback', reason: 'no_tenant_pair' },
       { refusedWrite: () => {} },
     )
     const prove = (path: string) =>
@@ -174,7 +173,6 @@ test('roundCancelOf: run-session rounds ride the run signal; a worker composes i
     kind: 'swarm_worker',
     workerId: 'w',
     signal: child.signal,
-    lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
     refusedWrites: { refusedWrite: () => {} },
   }
   assert.equal(roundCancelOf(run.signal, undefined), run.signal)

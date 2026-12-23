@@ -29,7 +29,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 
-const KINDS: readonly SwarmSessionKind[] = ['root', 'child_audit', 'child_verify']
+const KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
 const MARKER = '\nRun facts:\n'
 
 const runtime = (origin: string, persona: string, oracles: number): WorkerPromptRuntime => ({

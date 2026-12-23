@@ -7,7 +7,7 @@
  *     and WB alike); no live-wire-scout prose (the host's depth-0 seed runs beside Turn 0);
  *   - every live session opens with the byte-identical `buildWorkerSystemPrompt()` prefix of its role, and nothing in
  *     `src/` imports the deleted advisory-surface-map / legacy board / surface-jsonl writer;
- *   - the ONE `SwarmBoard` owns area leases (a spawn overlapping a running child's lease is refused in the live run);
+ *   - areas never exclude: a spawn overlapping a running child's area launches in the live run;
  *   - Law 1: every conversation (Root + each child) is append-only — each request's messages extend the previous
  *     request's messages byte-for-byte;
  *   - `wait_for_workers` forwards `waitSec` to `pool.wait`; the production provider transport sends
@@ -70,16 +70,16 @@ const ROOT_ID = 'coordinator'
 const isRoot = (id: string): boolean => id === ROOT_ID || id.startsWith(`${ROOT_ID}.`)
 const text = (req: SwarmLlmRequest, i: number): string => req.messages[i]?.content ?? ''
 
-/** Root: spawn a child, spawn onto its held lease (refused), wait, then finish (reflection + accept). */
+/** Root: spawn a child, spawn a second one on an overlapping area, wait, then finish (reflection + accept). */
 function scriptedLlm() {
   const seen: Seen[] = []
-  // The child holds its final turn until the Root's 4th request (after its wait heartbeat), so the child still holds
-  // its lease when the Root spawns onto an overlapping area (deterministic interleaving).
+  // The child holds its final turn until the Root's 4th request (after its wait heartbeat), so the child still
+  // runs when the Root spawns onto an overlapping area (deterministic interleaving).
   let releaseWorkers = (): void => {}
   const rootSpawned = new Promise<void>(r => (releaseWorkers = r))
   const rootTurns = [
-    reply('', [['spawn_worker', { mode: 'verify', area: 'src/api', brief: 'verify item reads' }]]),
-    reply('', [['spawn_worker', { mode: 'verify', area: 'src/api/items', brief: 'duplicate' }]]),
+    reply('', [['spawn_worker', { area: 'src/api', brief: 'verify item reads' }]]),
+    reply('', [['spawn_worker', { area: 'src/api/items', brief: 'verify item writes' }]]),
     // The heartbeat argument reaches `pool.wait`: the held child cannot exit, so a 1 ms heartbeat wakes the Root.
     reply('', [['wait_for_workers', { waitSec: 0.001 }]]),
     reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]]),
@@ -238,25 +238,19 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
     const rootPrompt = buildWorkerSystemPrompt(rt, TARGET, 'root')
     for (const r of seen.filter(s => isRoot(s.id))) assert.equal(text(r.req, 0), rootPrompt)
     const children = seen.filter(s => !isRoot(s.id))
-    assert.deepEqual([...new Set(children.map(s => s.id))], ['w1'], 'one child served')
+    assert.deepEqual([...new Set(children.map(s => s.id))], ['w1', 'w2'], 'both served')
     const childPrompt = buildWorkerSystemPrompt(rt, TARGET, 'child_verify')
     for (const w of children) {
       assert.equal(w.req.messages[0]?.role, 'system')
       assert.equal(text(w.req, 0), childPrompt, `${w.id}: child system prefix`)
     }
 
-    // The single SwarmBoard owns the lease: the Root's spawn onto the running child's area is refused.
+    // An overlapping area never refuses a spawn.
     const toolOut = seen
       .filter(s => isRoot(s.id))
       .flatMap(s => s.req.messages.filter(m => m.role === 'tool').map(m => m.content ?? ''))
-    assert.ok(
-      toolOut.some(c =>
-        c.includes(
-          "spawn_worker refused: area 'src/api/items' overlaps lease 'src/api' held by w1",
-        ),
-      ),
-    )
-    assert.equal(counters.get('coding_swarm.root.spawn.refused_lease'), 1)
+    assert.ok(toolOut.some(c => c.includes("spawned w2 area='src/api/items'")))
+    assert.ok(!toolOut.some(c => c.includes('spawn_worker refused')))
     // `waitSec` is forwarded to `pool.wait` (not dropped by the Root dispatch): a 1 ms heartbeat woke the Root.
     assert.ok(
       toolOut.some(c => /"wokeOn": \[\n\s+"heartbeat"/.test(c)),

@@ -91,10 +91,9 @@ export function exportedArtifactLiveHost<Who extends string>(
     visited: new Set<string>(),
     bump,
   }
-  const tenants = new Map((Object.keys(TENANT) as Who[]).map(who => [who, TENANT[who]] as const))
   const { proveSend } = createSeamSend(
     st as never,
-    tenants,
+    new Set(Object.keys(TENANT)),
     () => {},
     createV9BrokerTransport(egress),
   )

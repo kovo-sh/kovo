@@ -67,7 +67,7 @@ export async function runFocusReportAuthPreflight(i: FocusReportPreflightInput):
         cause: err,
       })
     }
-    tallyLedgerSend(i.ledger, p.id, status)
+    tallyLedgerSend(i.ledger, p.id, status, null) // an auth preflight, never a surface op
     i.counter('focus_report.preflight_sends')
     answers.push(`${p.id}=${status}`)
   }

@@ -203,7 +203,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       if (turn === 0)
         return reply('', [bash('kovo-run', "await kovo.http('alice', '/api/items/2')")])
       if (turn === 1)
-        return reply('', [['spawn_worker', { mode: 'verify', area: 'src/api', brief: 'b' }]])
+        return reply('', [['spawn_worker', { area: 'src/api', brief: 'b' }]])
       if (turn < 6) return reply('', [bash('ls /kovo-scratch')])
       if (turn === 6) return reply('I have reviewed the main surface and will summarize next.')
       return reply('', [['finish_scan', { disposition: 'verified', summary: 'covered' }]])
@@ -248,20 +248,20 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assertRootKvPrefix(seen)
   })
 
-  it('audit children run the full Script API; verify children probe; Root messages arrive via the scoped board', async () => {
+  it('children run the full Script API; Root messages arrive via the scoped board', async () => {
     let releaseW2 = (): void => {}
     const w2Gate = new Promise<void>(r => (releaseW2 = r))
     let w2Opened = (): void => {}
     const w2Served = new Promise<void>(r => (w2Opened = r))
     const { port, seen } = scriptedLlm(async (id, turn, req) => {
       if (id === 'w1') {
-        if (turn === 0) return reply('', [bash('kovo-run', 'audit-probe')])
-        return reply('audit summary: probed once')
+        if (turn === 0) return reply('', [bash('kovo-run', 'w1-probe')])
+        return reply('w1 summary: probed once')
       }
       if (id === 'w2') {
         if (turn === 0) {
           w2Opened() // its opening board snapshot is taken: the Root message must arrive scoped
-          return reply('', [bash('kovo-run', 'verify-probe')])
+          return reply('', [bash('kovo-run', 'w2-probe')])
         }
         if (turn === 1) {
           await w2Gate
@@ -277,11 +277,11 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       switch (turn) {
         case 0:
           return reply('', [
-            ['spawn_worker', { mode: 'audit', area: 'src/api', brief: 'read handlers' }],
+            ['spawn_worker', { area: 'src/api', brief: 'read handlers' }],
           ])
         case 1:
           return reply('', [
-            ['spawn_worker', { mode: 'verify', area: 'src/web', brief: 'probe items' }],
+            ['spawn_worker', { area: 'src/web', brief: 'probe items' }],
           ])
         case 2:
           await w2Served
@@ -307,39 +307,30 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const { rt, counters, exploreScripts } = runtime(port)
     await run(rt, { concurrencyTopology: { explicitOverride: 3 } })
     assert.equal(
-      exploreScripts.filter(s => s.includes('audit-probe')).length,
+      exploreScripts.filter(s => s.includes('w1-probe')).length,
       1,
-      'audit child: kovo-run is never egress-blocked',
+      'w1 probes live',
     )
     assert.equal(
-      exploreScripts.filter(s => s.includes('verify-probe')).length,
+      exploreScripts.filter(s => s.includes('w2-probe')).length,
       1,
-      'verify child probes live',
+      'w2 probes live',
     )
-    assert.equal(counters.get('coding_swarm.worker.audit_kovo_run_egress'), 1)
-    assert.equal(counters.get('coding_swarm.worker.audit_kovo_run_refused'), undefined)
-    assert.equal(counters.get('coding_swarm.worker.mode_audit'), 1)
-    assert.equal(counters.get('coding_swarm.worker.mode_verify'), 1)
+    assert.equal(counters.get('coding_swarm.root.spawn'), 2)
     assert.ok((counters.get('coding_swarm.board.scoped_delivery') ?? 0) > 0)
     assert.equal(counters.get('coding_swarm.peak_concurrency'), 3)
     const w1 = seen.filter(s => s.id === 'w1')
-    assert.doesNotMatch(appended(w1, 1), /audit-mode worker has no target egress/)
     assert.deepEqual(toolNames(w1[0]!.req), ['bash'], 'a child is offered exactly [bash]')
-    const [w1System, w1Opening] = w1[0]!.req.messages.map(m => m.content ?? '')
-    assert.ok(
-      w1System!.startsWith('You are a source audit worker'),
-      'audit child: child_audit head',
-    )
-    assert.doesNotMatch(
-      w1Opening!,
-      /probe live with kovo-run|kovo-run --prove|resolve the live surface with kovo-run/,
-      'audit opening never instructs kovo-run',
+    assert.equal(
+      w1[0]!.req.messages[0]!.content,
+      seen.find(s => s.id === 'w2')!.req.messages[0]!.content,
+      'children share one prompt head',
     )
     const w2Opening = seen.find(s => s.id === 'w2')!.req.messages[1]!.content ?? ''
     assert.match(
       w2Opening,
       /probe your area live with kovo-run/,
-      'verify child keeps the live opening tail',
+      'a child keeps the live opening tail',
     )
     assert.ok(
       seen.some(s => s.id === 'w2' && s.turn === 2),

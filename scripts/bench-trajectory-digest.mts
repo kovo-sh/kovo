@@ -6,7 +6,7 @@
  *   node scripts/bench-trajectory-digest.mts --db <kovo.sqlite> [--out-dir <dir>] [--json]
  *
  * Opens every retained `kovo.sqlite` and its sibling `agent-sessions/*.sqlite` durable transcripts READ-ONLY and
- * projects a compact, secret-free per-run trajectory: Root vs worker turns, `spawn_worker` modes (verify / audit),
+ * projects a compact, secret-free per-run trajectory: Root vs worker turns, `spawn_worker` launches,
  * `kovo-run` / `kovo-run --prove` calls with the kernel verdict code, `kovo-board` subcommands and their non-zero exits,
  * `finish_scan` dispositions, the host stop summary, host kernel settlements per `source` (`floor` differential vs
  * `agent_prove` proof script, reconciled against `--prove` commands in `settlementCensus`) and confirmed findings.
@@ -40,10 +40,6 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import {
-  ROOT_WORKER_MODES,
-  type RootWorkerMode,
-} from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { SWARM_COORDINATOR_CONVERSATION_ID } from '../src/server/engine/coding-swarm/types.ts'
 import { parseSessionId } from '../src/server/core/ids/custody-ids.ts'
 import {
@@ -124,7 +120,7 @@ const DATA_DIR_NAMES: ReadonlySet<string> = new Set(['data', 'kovo-data'])
 const RUN_STAMP_RE = /^\d{8}T\d{6}Z$/
 const RUN_STAMP_SUFFIX_RE = /-\d{8}T\d{6}Z$/
 /** Host `spawn_worker` acknowledgement (`root-orchestration.ts`). */
-const SPAWNED_RE = /^spawned (\S+) mode=(\S+)/
+const SPAWNED_RE = /^spawned (\S+) (?:mode=\S+ )?area=/
 
 export const USAGE = `Usage:
   node scripts/bench-trajectory-digest.mts --runs-dir <dir> [--out-dir <dir>] [--json]
@@ -343,8 +339,6 @@ function readTranscripts(dataDir: string): TranscriptRead {
 
 // Trajectory fold
 
-const isWorkerMode = (v: unknown): v is RootWorkerMode => ROOT_WORKER_MODES.some(m => m === v)
-
 function foldTrajectory(
   rows: readonly TurnRow[],
   code: FunnelReader['sanitizeCode'],
@@ -359,7 +353,7 @@ function foldTrajectory(
   const friction = createSdkFrictionCollector(code)
   friction.observeProveRuns(proveRuns)
   const calls = dispatch.createDispatchCollector()
-  const workers = { total: 0, verify: 0, audit: 0 }
+  const workers = { total: 0 }
   const board = new Map<string, { count: number; errors: number }>()
   const c = {
     rootTurns: 0,
@@ -389,16 +383,14 @@ function foldTrajectory(
       const failed = call.result === null || call.result.isError || exit !== 0
       if (call.name === 'spawn_worker') {
         const m = call.result ? SPAWNED_RE.exec(call.result.body) : null
-        if (m && isWorkerMode(m[2])) {
+        if (m) {
           workers.total += 1
-          workers[m[2]] += 1
           milestones.push({
             ...base,
             kind: 'spawn',
             code: null,
             exit,
             worker: code(m[1]) ?? 'unknown',
-            mode: m[2],
           })
         } else {
           c.spawnRefused += 1

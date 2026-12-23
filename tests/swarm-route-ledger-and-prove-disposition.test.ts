@@ -224,7 +224,6 @@ describe('(b) foldExploreRound host notes', () => {
           kind: 'swarm_worker',
           workerId: 'w3',
           signal: new AbortController().signal,
-          lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
           refusedWrites: { refusedWrite: () => {} },
         },
       },

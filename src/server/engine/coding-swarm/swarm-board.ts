@@ -5,7 +5,7 @@
  *   - `note`      — free text a worker or the host posts with an explicit `SwarmNoteAudience` (bounded at the
  *                   registered `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES` ceiling; every cut is reported to the truncation
  *                   sink and marked inline);
- *   - `lifecycle` — a worker was `spawned` in a `RootWorkerMode` on an area or `stopped` with its raw stop reason;
+ *   - `lifecycle` — a worker was `spawned` on an area or `stopped` with its raw stop reason;
  *   - `confirmed` — a kernel-settled confirmation, deduplicated STRICTLY by its host-minted receipt id and, when the
  *                   caller has one, by `oracle` + kernel `operationKey`. No route families, path regexes or text
  *                   parsing: two confirmations are the same only when the kernel says so. Each NEW confirmation
@@ -23,13 +23,12 @@
  * `[0, head]` is a caller bug and throws (never a silent full replay). `dispose()` drops all run-scoped state.
  *
  * C47-MWPI W0-S5: `readScopedDeltaFor(workerId, cursor)` is the O(N) per-worker view (confirmations, notes addressed
- * to that worker via `postMessage`, and lifecycle events of workers whose lease overlaps its own), and
- * `claimLease` applies the canonical whole-segment path-prefix lease rule the Root's `spawn_worker` enforces, keyed on
- * the composite `(area, lens, lane)` (`LeaseLane`): distinct lenses and the k slots of one pass@k attempt group lease
- * the same area concurrently; a confirmation by one attempt posts an `attempt_group` host fact to its running siblings.
+ * to that worker via `postMessage`, and lifecycle events of workers whose area overlaps its own).
+ * Areas scope delivery only: any number of workers share one. `claimAttempt` hands out the k slots of a pass@k attempt
+ * group; a confirmation by one attempt posts an `attempt_group` host fact to its running siblings.
  *
  * C44 cutover: this is the ONE swarm board of the production engine. Workers, the Coordinator, the deterministic
- * floor and the worker pool all post to it; it owns the exclusive area leases (one folded `Map`), and `listen()`
+ * floor and the worker pool all post to it; it owns the attempt-group slots, and `listen()`
  * binds the single append listener (the worker pool's wake signal). `renderSwarmBoardEvent` is the one line format
  * every consumer (worker deltas, Coordinator footers, handoff seeds) renders.
  */
@@ -41,7 +40,6 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import { BoardReadCursors } from './board-read-cursors.ts'
-import type { LeaseLens, RootWorkerMode } from './coordinator-tool-surface.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
   confirmationSeverityOf,
@@ -73,7 +71,7 @@ export function boundBoardEntryText(
  *   - `fact`        — a vault-scrubbed shared fact (`kovo-board fact`): delivered to every sibling worker (no area);
  *   - `worker`      — addressed to one worker (`postMessage`): delivered to `toWorkerId` only;
  *   - `lead`        — a `kovo-board lead` hand-off for the canonical `targetArea` (optionally anchored to one exact
- *                     `route` / `oracle`, {@link LeadAnchor}): delivered ONLY to other non-`audit` workers whose own
+ *                     `route` / `oracle`, {@link LeadAnchor}): delivered ONLY to other workers whose own
  *                     area overlaps it (the Root reads the full board), deduplicated by area + route + text hash;
  *   - `all_workers` — a host system alert (e.g. `[auth_degraded]`): delivered to every worker;
  *   - `attempt_group` — the host fact that one pass@k attempt confirmed: delivered to the group's running siblings
@@ -154,7 +152,6 @@ export type SwarmBoardEvent =
       readonly kind: 'lifecycle'
       readonly workerId: string
       readonly phase: 'spawned'
-      readonly mode: RootWorkerMode
       readonly area: string
     }
   | {
@@ -176,7 +173,7 @@ export type SwarmBoardEvent =
     }
 
 export type SwarmWorkerLifecycle =
-  | { readonly phase: 'spawned'; readonly mode: RootWorkerMode; readonly area: string }
+  | { readonly phase: 'spawned'; readonly area: string }
   | { readonly phase: 'stopped'; readonly reason: string }
 
 export interface SwarmBoardDelta {
@@ -232,8 +229,8 @@ type FactPlaneState =
   | { readonly kind: 'bound'; readonly plane: SwarmBoardFactPlane }
 
 /**
- * Canonical lease area: trimmed, `\` folded to `/`, empty and `.` segments dropped (`./src//api/` -> `src/api`).
- * `null` for an empty area or one that climbs out of the repo (`..`): such an area can never be leased.
+ * Canonical worker area: trimmed, `\` folded to `/`, empty and `.` segments dropped (`./src//api/` -> `src/api`).
+ * `null` for an empty area or one that climbs out of the repo (`..`): such an area is never spawned on.
  */
 export function canonicalLeaseArea(raw: string): string | null {
   const segments = raw
@@ -256,7 +253,7 @@ export const isWholeTargetArea = (area: string): boolean =>
   (canonicalLeaseArea(area) ?? area.trim()) === WHOLE_TARGET_LEASE_AREA
 
 /**
- * Two lease areas conflict when one is a whole-segment prefix of the other (`src/api` vs `src/api/users`, never
+ * Two worker areas overlap when one is a whole-segment prefix of the other (`src/api` vs `src/api/users`, never
  * `src/api` vs `src/apiv2`), or when either is the `WHOLE_TARGET_LEASE_AREA` wildcard. A non-canonical (legacy label)
  * area compares by its trimmed text.
  */
@@ -297,7 +294,7 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
       }
     case 'lifecycle':
       return e.phase === 'spawned'
-        ? `#${e.seq} ${e.workerId} spawned (${e.mode}) on ${e.area}`
+        ? `#${e.seq} ${e.workerId} spawned on ${e.area}`
         : `#${e.seq} ${e.workerId} stopped: ${e.reason}`
     case 'confirmed': {
       const op = e.operationKey === undefined ? '' : ` on ${e.operationKey}`
@@ -311,7 +308,7 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
 
 /**
  * Whether a note reaches `workerId`'s scoped view (exhaustive over {@link SwarmNoteAudience}); `leadReaches` decides
- * a lead (overlapping non-`audit` recipients only).
+ * a lead (overlapping recipients only).
  */
 function noteReaches(
   e: SwarmNoteAudience & { readonly workerId: string },
@@ -336,51 +333,27 @@ function noteReaches(
   }
 }
 
-/**
- * The lane a `verify` lease occupies on its area besides its lens: `primary` (one worker per overlapping area + lens)
- * or one of the `k` slots of a pass@k attempt `group` (the board assigns the lowest free slot).
- */
-export type LeaseLane =
-  | { readonly kind: 'primary'; readonly lens: LeaseLens }
-  | {
-      readonly kind: 'attempt'
-      readonly lens: LeaseLens
-      readonly group: string
-      readonly k: number
-    }
+/** A pass@k attempt group: up to `k` workers run independently on one area. */
+export interface AttemptGroup {
+  readonly group: string
+  readonly k: number
+}
 
-/** The lane of a spawn naming no lens and no attempt (the exclusive pre-lens lease). */
-export const GENERAL_LANE: LeaseLane = { kind: 'primary', lens: 'general' }
-
-/** One held lease: its canonical area, lens and lane slot (`slot` is `0` on the primary lane, else `1..k`). */
-export interface HeldLease {
+/** One held attempt slot (`1..k`) of a group. */
+export interface AttemptLease extends AttemptGroup {
   readonly owner: string
   readonly area: string
-  readonly lane: LeaseLane
   readonly slot: number
 }
 
-/** `claimLease` result: claimed (with the assigned slot), or the raw fact that refused it. */
-export type LeaseClaim =
-  | { readonly kind: 'claimed'; readonly lease: HeldLease }
-  | { readonly kind: 'conflict'; readonly held: HeldLease }
-  | { readonly kind: 'attempt_k_mismatch'; readonly group: string; readonly k: number }
+/** `claimAttempt` result: claimed (with the assigned slot), or the raw fact that refused it. */
+export type AttemptClaim =
+  | { readonly kind: 'claimed'; readonly lease: AttemptLease }
+  | { readonly kind: 'slots_held' }
+  | { readonly kind: 'attempt_k_mismatch'; readonly k: number }
 
-/** `primary` or `<group>#<slot>/<k>`: the lane part of a lease key and of host fact lines. */
-export function leaseLaneLabel(lane: LeaseLane, slot: number): string {
-  switch (lane.kind) {
-    case 'primary':
-      return 'primary'
-    case 'attempt':
-      return `${lane.group}#${slot}/${lane.k}`
-    default:
-      return assertNever(lane, 'LeaseLane')
-  }
-}
-
-/** Two leases collide on overlapping areas only in the same lens and the same lane slot. */
-const sameLaneSlot = (a: HeldLease, lane: LeaseLane, slot: number): boolean =>
-  a.lane.lens === lane.lens && leaseLaneLabel(a.lane, a.slot) === leaseLaneLabel(lane, slot)
+/** `<group>#<slot>/<k>`: one attempt slot on host fact lines. */
+export const attemptSlotLabel = (l: AttemptLease): string => `${l.group}#${l.slot}/${l.k}`
 
 /** Board poster id of host-authored attempt-group facts (never the Root's own id: it wakes `wait_for_workers`). */
 const ATTEMPT_GROUP_HOST_ID = 'host'
@@ -396,8 +369,8 @@ export class SwarmBoard {
   /** Per-session read cursors: the seq each session's latest served turn had in context. */
   readonly reads = new BoardReadCursors()
   private readonly log: SwarmBoardEvent[] = []
-  /** Held `verify` leases keyed on `area \0 lens \0 lane slot` (the composite lease key). */
-  private readonly leases = new Map<string, HeldLease>()
+  /** Held attempt slot of each running pass@k worker (a worker holds at most one). */
+  private readonly attempts = new Map<string, AttemptLease>()
   /** `k` each pass@k attempt group declared on its first claim (a later claim with another `k` is refused). */
   private readonly attemptGroupK = new Map<string, number>()
   private readonly receipts = new Set<string>()
@@ -411,10 +384,8 @@ export class SwarmBoard {
     informational: 0,
     uncalibrated: 0,
   }
-  /** Area each worker was spawned on (scoped deltas resolve a `stopped` event's lease through it). */
+  /** Area each worker was spawned on (scoped deltas resolve its own and a `stopped` event's area through it). */
   private readonly spawnAreas = new Map<string, string>()
-  /** Mode each worker was spawned in: an `audit` worker never receives a lead (it cannot verify one). */
-  private readonly spawnModes = new Map<string, RootWorkerMode>()
   /** Lead dedup keys (`area route textHash`) -> the first such lead: a repeat post appends nothing. */
   private readonly leadKeys = new Map<string, SwarmBoardEvent>()
   /** Exact (scrubbed, bounded) text of every fact on the board: a repeat post is a no-op. */
@@ -445,11 +416,9 @@ export class SwarmBoard {
     return { ...this.bySeverity }
   }
 
-  /** The pass@k attempt group of `workerId`'s held lease (`null`: no attempt-lane lease). */
+  /** The pass@k attempt group `workerId` holds a slot of (`null`: no attempt). */
   attemptGroupOf(workerId: string): string | null {
-    for (const l of this.leases.values())
-      if (l.owner === workerId && l.lane.kind === 'attempt') return l.lane.group
-    return null
+    return this.attempts.get(workerId)?.group ?? null
   }
 
   /** Bind the single append listener (replaces any earlier one); it sees every event after it is appended. */
@@ -486,75 +455,42 @@ export class SwarmBoard {
       : null
   }
 
-  /** The general-lane lease on `area` ({@link claimLease}); only the holder may reclaim or release it. */
-  claimArea(workerId: string, area: string): boolean {
-    return this.claimLease(workerId, area, GENERAL_LANE).kind === 'claimed'
-  }
-
   /**
-   * Claim a `verify` lease on the composite key `(area, lens, lane slot)`: refused (`conflict`) when another worker
-   * holds an overlapping area (canonical whole-segment path prefix, `src/api` vs `src/api/users`) in the same lens and
-   * slot. An attempt lane takes the lowest slot `1..k` free on that area + lens (every slot held: the last conflict),
-   * and a group's `k` is fixed by its first claim (`attempt_k_mismatch`). The holder's re-claim is a no-op.
+   * Claim the lowest slot `1..k` of an attempt group free on `area` (a slot held on a disjoint area is free here).
+   * Refused when every slot is held (`slots_held`) or the group's first claim fixed another `k`
+   * (`attempt_k_mismatch`). The holder's re-claim is a no-op.
    */
-  claimLease(workerId: string, area: string, lane: LeaseLane): LeaseClaim {
+  claimAttempt(workerId: string, area: string, { group, k }: AttemptGroup): AttemptClaim {
     this.assertLive()
-    for (const held of this.leases.values())
-      if (held.owner === workerId && held.area === area && held.lane.lens === lane.lens)
-        return { kind: 'claimed', lease: held }
-    const slots = lane.kind === 'primary' ? [0] : [...Array(lane.k).keys()].map(i => i + 1)
-    if (lane.kind === 'attempt') {
-      const declared = this.attemptGroupK.get(lane.group)
-      if (declared !== undefined && declared !== lane.k)
-        return { kind: 'attempt_k_mismatch', group: lane.group, k: declared }
-    }
-    let conflict: HeldLease | null = null
-    for (const slot of slots) {
-      conflict = this.slotConflict(workerId, area, lane, slot)
-      if (conflict !== null) continue
-      const lease: HeldLease = { owner: workerId, area, lane, slot }
-      this.leases.set(`${area}\u0000${lane.lens}\u0000${leaseLaneLabel(lane, slot)}`, lease)
-      if (lane.kind === 'attempt') this.attemptGroupK.set(lane.group, lane.k)
+    const own = this.attempts.get(workerId)
+    if (own !== undefined) return { kind: 'claimed', lease: own }
+    const declared = this.attemptGroupK.get(group)
+    if (declared !== undefined && declared !== k) return { kind: 'attempt_k_mismatch', k: declared }
+    const held = new Set(
+      [...this.attempts.values()]
+        .filter(l => l.group === group && leaseAreasOverlap(l.area, area))
+        .map(l => l.slot),
+    )
+    for (let slot = 1; slot <= k; slot += 1) {
+      if (held.has(slot)) continue
+      const lease: AttemptLease = { owner: workerId, area, group, k, slot }
+      this.attempts.set(workerId, lease)
+      this.attemptGroupK.set(group, k)
       return { kind: 'claimed', lease }
     }
-    if (conflict === null) throw new Error('SwarmBoard.claimLease: an attempt lane needs k >= 1')
-    return { kind: 'conflict', held: conflict }
+    return { kind: 'slots_held' }
   }
 
-  /** Another worker's lease overlapping `area` on the same lens and lane slot, or `null`. */
-  private slotConflict(
-    workerId: string,
-    area: string,
-    lane: LeaseLane,
-    slot: number,
-  ): HeldLease | null {
-    for (const held of this.leases.values())
-      if (
-        held.owner !== workerId &&
-        sameLaneSlot(held, lane, slot) &&
-        leaseAreasOverlap(held.area, area)
-      )
-        return held
-    return null
-  }
-
-  /** Release every lease `workerId` holds on `area` (a worker holds one; a non-holder's release is a no-op). */
-  releaseArea(workerId: string, area: string): void {
+  /** Free the attempt slot `workerId` holds (a no-op for a worker outside every group). */
+  releaseAttempt(workerId: string): void {
     this.assertLive()
-    for (const [key, held] of this.leases)
-      if (held.owner === workerId && held.area === area) this.leases.delete(key)
-  }
-
-  /** Holder of the general-lane lease on exactly `area`. */
-  areaOwner(area: string): string | undefined {
-    this.assertLive()
-    return this.leases.get(`${area}\u0000${GENERAL_LANE.lens}\u0000primary`)?.owner
+    this.attempts.delete(workerId)
   }
 
   /**
-   * A `lead` hand-off for `targetArea`, delivered to every other non-`audit` worker whose area overlaps it. The area is
+   * A `lead` hand-off for `targetArea`, delivered to every other worker whose area overlaps it. The area is
    * canonicalized to a whole-segment path prefix ({@link canonicalLeaseArea}, no whitespace inside a segment); any
-   * other (label-style) area falls back to the poster's spawn area, so a lead never starves on a label no lease can
+   * other (label-style) area falls back to the poster's spawn area, so a lead never starves on a label no area can
    * overlap (`board.lead_area_fallback`). An identical lead (same canonical area, route and whitespace-folded text
    * hash) is not re-appended (`board.lead_duplicate`). A non-null `anchor.route` must be the `METHOD /path` shape.
    */
@@ -652,11 +588,8 @@ export class SwarmBoard {
   }
 
   recordWorkerLifecycle(workerId: string, event: SwarmWorkerLifecycle): SwarmBoardEvent {
-    if (event.phase === 'spawned') {
-      this.assertLive()
-      this.spawnAreas.set(workerId, event.area)
-      this.spawnModes.set(workerId, event.mode)
-    }
+    this.assertLive()
+    if (event.phase === 'spawned') this.spawnAreas.set(workerId, event.area)
     return this.append({ kind: 'lifecycle', workerId, ...event })
   }
 
@@ -687,19 +620,16 @@ export class SwarmBoard {
 
   /**
    * One pass@k attempt confirmed: post the raw host fact (group, slot, oracle, operation, receipt, running siblings) to
-   * the group's other running attempts and the Root, so siblings pivot or stop. No-op outside an attempt lane.
+   * the group's other running attempts and the Root, so siblings pivot or stop. No-op outside an attempt group.
    */
   private postAttemptGroupConfirmed(e: SwarmBoardEvent): void {
     if (e.kind !== 'confirmed') return
-    const own = [...this.leases.values()].find(
-      l => l.owner === e.workerId && l.lane.kind === 'attempt',
-    )
-    if (own === undefined || own.lane.kind !== 'attempt') return
-    const { group } = own.lane
-    const siblings = [...this.leases.values()]
-      .filter(l => l.owner !== e.workerId && l.lane.kind === 'attempt' && l.lane.group === group)
+    const own = this.attempts.get(e.workerId)
+    if (own === undefined) return
+    const { group } = own
+    const toWorkerIds = [...this.attempts.values()]
+      .filter(l => l.owner !== e.workerId && l.group === group)
       .map(l => l.owner)
-    const toWorkerIds = [...new Set(siblings)]
     const op = e.operationKey === undefined ? '' : ` on ${e.operationKey}`
     this.count('board.attempt_group_confirmed')
     this.append({
@@ -709,8 +639,8 @@ export class SwarmBoard {
       group,
       toWorkerIds,
       text:
-        `[attempt_group ${group}] ${e.workerId} (slot ${leaseLaneLabel(own.lane, own.slot)}, area ${own.area}, lens ` +
-        `${own.lane.lens}) confirmed ${e.oracle}${op} (receipt ${e.receiptId}); running siblings: ` +
+        `[attempt_group ${group}] ${e.workerId} (slot ${attemptSlotLabel(own)}, area ${own.area}) ` +
+        `confirmed ${e.oracle}${op} (receipt ${e.receiptId}); running siblings: ` +
         `${toWorkerIds.join(' ') || 'none'}`,
     })
   }
@@ -728,22 +658,19 @@ export class SwarmBoard {
 
   /**
    * O(N) worker view of the events with `seq > cursor`: every confirmation by another worker, notes addressed to
-   * `workerId`, every host system alert, every other worker's lead whose target area overlaps the worker's own (never
-   * to an `audit` worker: it cannot verify one), and lifecycle events of other workers whose
-   * (canonical) lease overlaps the worker's own, and every sibling's shared `fact`. Untargeted Root-only `board` notes
+   * `workerId`, every host system alert, every other worker's lead whose target area overlaps the worker's own,
+   * and lifecycle events of other workers whose (canonical) area overlaps the worker's own,
+   * and every sibling's shared `fact`. Untargeted Root-only `board` notes
    * and the worker's own events are skipped (a checkpoint resume re-reads its own posts from `readDeltaSince(0)`); the
    * returned cursor is the board head (deltas compose). Delivered facts count `board.fact_delivered`.
    */
   readScopedDeltaFor(workerId: string, cursor: number): SwarmBoardDelta {
     const { cursor: head, events } = this.readDeltaSince(cursor)
-    const own = [...this.leases.values()].filter(l => l.owner === workerId).map(l => l.area)
-    const spawned = this.spawnAreas.get(workerId)
-    if (spawned !== undefined) own.push(spawned)
+    const own = this.spawnAreas.get(workerId)
     const overlapsOwn = (area: string | undefined): boolean =>
-      area !== undefined && own.some(a => leaseAreasOverlap(a, area))
-    const verifies = this.spawnModes.get(workerId) !== 'audit'
+      area !== undefined && own !== undefined && leaseAreasOverlap(own, area)
     const leadReaches = (targetArea: string): boolean =>
-      verifies && targetArea !== ROOT_ONLY_LEAD_AREA && overlapsOwn(targetArea)
+      targetArea !== ROOT_ONLY_LEAD_AREA && overlapsOwn(targetArea)
     const relevant = (e: SwarmBoardEvent): boolean => {
       if (e.kind === 'note') return noteReaches(e, workerId, leadReaches)
       if (e.workerId === workerId) return false
@@ -762,12 +689,11 @@ export class SwarmBoard {
     this.disposed = true
     this.log.length = 0
     this.reads.clear()
-    this.leases.clear()
+    this.attempts.clear()
     this.attemptGroupK.clear()
     this.receipts.clear()
     this.operations.clear()
     this.spawnAreas.clear()
-    this.spawnModes.clear()
     this.leadKeys.clear()
     this.factTexts.clear()
     this.factPlane = { kind: 'unbound' }

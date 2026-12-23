@@ -2,15 +2,15 @@
  * Sub-workers of the Universal Root Agent (C43 W1 pool; C47-MWPI W1-S4 fused cutover, `coding-swarm-coordinator`): a
  * host-owned pool of the shared production coding sessions (`runMinimalCodingWorker`, role `child`) the Root launches
  * through `RootOrchestrator` (`spawn_worker`). The orchestrator owns admission: the run's resolved `max_children`
- * ceiling and (for `verify` only: `audit` holds none) the canonical path-prefix lease are checked (and the lease
+ * ceiling and a pass@k attempt's group slot are checked (and the slot
  * claimed + `spawned` recorded on the board) BEFORE `launch()`, so the pool never queues, ramps or re-admits.
  *
  *   - `launch()` hands the FULL, untruncated Root brief straight into the child session (`renderRootWorkerBrief`,
- *     appended after its opening facts; never cut at the board entry ceiling) and binds its `mode`: both modes run the
- *     full Script API (`kovo-run` probes and proves); `audit` is the lease-free source-first lane.
+ *     appended after its opening facts; never cut at the board entry ceiling); every child runs the
+ *     full Script API (`kovo-run` probes and proves).
  *   - Each child runs on its OWN signal, `AbortSignal.any([runSignal, child.controller.signal])`: the Root's
  *     `stop_worker` (`stop()`) aborts that one child (status `stopped_by_root`, its reason in the report summary),
- *     never a sibling nor the run; it settles through the same path as any other exit (lease released, report queued).
+ *     never a sibling nor the run; it settles through the same path as any other exit (attempt slot freed, report queued).
  *   - Root messages are targeted board notes (`SwarmBoard.postMessage`); a child reads them through its O(N) scoped
  *     board view before its next turn, in the same session (its KV-cached prefix stays byte-identical). One no turn of
  *     the child read before it settled is listed in its report (`undelivered_messages=#N`), never silently dropped.
@@ -43,7 +43,6 @@ import {
   SWARM_WAIT_HEARTBEAT_MAX_MS,
 } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
-import type { WorkerTenantLane } from '../../core/ports/kovo-scan-runtime.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
 import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
@@ -69,12 +68,7 @@ import {
 } from './types.ts'
 import { AttemptGroupForks } from './worker-prefix-fork.ts'
 import { runMinimalCodingWorker } from './worker-loop.ts'
-import {
-  createTenantLanePool,
-  type TenantLanePool,
-  withWorkerIdentity,
-  workerLaneBriefLine,
-} from './seam-worker-identity.ts'
+import { withWorkerIdentity } from './seam-worker-identity.ts'
 import type {
   MinimalSwarmRuntime,
   MinimalWorkerStopReason,
@@ -179,16 +173,6 @@ function childFailureDisposition(err: unknown): ChildFailureDisposition {
 }
 
 /** The report summary of a Root-stopped child: the Root's reason, then whatever the child left. */
-/** The child's full Root brief, then its tenant lane line (re-read by every checkpoint reset's opening turn). */
-function workerBriefOf(
-  workerId: string,
-  w: { readonly spec: RootWorkerSpec; readonly lane: WorkerTenantLane },
-): string {
-  const lane = workerLaneBriefLine(w.lane)
-  const brief = renderRootWorkerBrief(workerId, w.spec)
-  return lane === null ? brief : `${brief}\n${lane}`
-}
-
 function stoppedByRootSummary(reason: string, summary: string): string {
   const head = `stopped_by_root (reason: ${reason})`
   return summary === '' ? head : `${head}\n${summary}`
@@ -283,7 +267,7 @@ export interface SwarmWaitResult {
 export interface SwarmWorkerPoolOptions {
   readonly rt: MinimalSwarmRuntime
   readonly llm: SwarmLlmPort
-  /** The run's one board (area leases, notes, lifecycle, confirmations). */
+  /** The run's one board (attempt slots, notes, lifecycle, confirmations). */
   readonly board: SwarmBoard
   /** The run's refused shared-explore write frontier (each worker's refusal sink registers into it). */
   readonly refusedWrites: RefusedWriteFrontier
@@ -320,8 +304,6 @@ interface PoolWorker {
   stopReason: string | null
   /** Defers a Root stop landing mid prove round until the round settles (bounded by the run deadline). */
   readonly grace: WorkerSettlementGrace
-  /** Host-isolation M3: the tenant lane this child holds until it settles (stamped on its every send / round). */
-  readonly lane: WorkerTenantLane
   wireHops: number
   proves: number
   /** Live count of this child's board `confirmed` events (the pool's `listen()` binding is its only writer). */
@@ -346,15 +328,12 @@ export class SwarmWorkerPool {
   private disposed = false
   /** Board head at the previous `wait()`: `openLeads` reports only leads opened or changed after it. */
   private lastOpenLeadsBoardSeq = 0
-  /** Host-isolation M3: the roster's disjoint tenant pairs; a running child holds one (overflow: `shared_fallback`). */
-  private readonly lanes: TenantLanePool
   /** KOVO-NEXT-P3: pass@k siblings forked over one verified KV prefix; settling a sibling's own lead cancels it. */
   private readonly forks: AttemptGroupForks
 
   constructor(o: SwarmWorkerPoolOptions) {
     this.o = o
     this.runtime = o.rt.hostRuntime
-    this.lanes = createTenantLanePool(o.rt.personas ?? [])
     this.forks = new AttemptGroupForks(o.counter)
     this.notePeak(1)
     o.board.listen(e => {
@@ -384,8 +363,8 @@ export class SwarmWorkerPool {
   }
 
   /**
-   * Start one admitted sub-worker NOW (`RootOrchestrator` already checked `max_children`, claimed the lease and
-   * recorded `spawned`); its lease is released and `stopped` recorded when it settles.
+   * Start one admitted sub-worker NOW (`RootOrchestrator` already checked `max_children`, claimed any attempt slot
+   * and recorded `spawned`); its slot is freed and `stopped` recorded when it settles.
    */
   launch(spec: RootWorkerSpec): void {
     const { counter } = this.o
@@ -408,7 +387,6 @@ export class SwarmWorkerPool {
       signal: AbortSignal.any([this.o.signal, controller.signal]),
       stopReason: null,
       grace: new WorkerSettlementGrace(counter, this.runtime),
-      lane: this.lanes.acquire(),
       wireHops: 0,
       proves: 0,
       confirmed: 0,
@@ -419,14 +397,12 @@ export class SwarmWorkerPool {
     this.running.add(w)
     this.notePeak(1 + this.running.size)
     counter('worker.started')
-    counter(`worker.mode_${spec.mode}`)
-    counter(`worker.lane.${w.lane.kind === 'tenant_pair' ? 'tenant_pair' : w.lane.reason}`)
     w.done = this.runWorker(w)
   }
 
   /**
    * `stop_worker`: abort ONE running child's own signal (siblings and the run signal untouched). The child settles
-   * through `runWorker` as usual (lease released, `stopped` recorded, report queued, the Root woken). A stop landing
+   * through `runWorker` as usual (attempt slot freed, `stopped` recorded, report queued, the Root woken). A stop landing
    * mid prove round aborts once that round settles, never past the run deadline (`WorkerSettlementGrace`).
    */
   stop(workerId: string, reason: string): RootStopWorkerOutcome {
@@ -579,7 +555,7 @@ export class SwarmWorkerPool {
 
   private async runWorker(w: PoolWorker): Promise<void> {
     const o = this.o
-    const { workerId, area, mode } = w.spec
+    const { workerId, area } = w.spec
     let workspace: SwarmWorkspace | undefined
     // A clean deadline / budget stop raced this launch: never open a workspace or start a child after the abort.
     const abortedAtLaunch = (): boolean => {
@@ -603,7 +579,6 @@ export class SwarmWorkerPool {
               o.rt,
               workerId,
               w.signal,
-              w.lane,
               refusedWriteLeadSink(o.board, o.refusedWrites, workerId, o.counter),
             ),
           ),
@@ -614,7 +589,7 @@ export class SwarmWorkerPool {
         workerId,
         area,
         target: o.target,
-        role: { kind: 'child', mode, brief: workerBriefOf(workerId, w) },
+        role: { kind: 'child', brief: renderRootWorkerBrief(workerId, w.spec) },
         sessionId: `${o.sessionPrefix}:${workerId}`,
         scratchDir,
         ...(workspace ? { workspace } : {}),
@@ -668,7 +643,7 @@ export class SwarmWorkerPool {
       try {
         await workspace?.release()
       } catch (err) {
-        // A failed release never strands the child's lease / report: counted, then the child settles as usual.
+        // A failed release never strands the child's attempt slot / report: counted, then the child settles as usual.
         o.counter('worker.workspace_release_failed')
         w.summary ||= errorSummary(err)
       }
@@ -683,16 +658,15 @@ export class SwarmWorkerPool {
     return w.stopReason !== null && !this.o.signal.aborted ? 'stopped_by_root' : 'aborted'
   }
 
-  /** Record a settled child: lease released, `stopped` on the board, its report queued, the Root woken. */
+  /** Record a settled child: attempt slot freed, `stopped` on the board, its report queued, the Root woken. */
   private settle(w: PoolWorker): void {
     const o = this.o
-    const { workerId, area } = w.spec
-    o.board.releaseArea(workerId, area)
+    const { workerId } = w.spec
+    o.board.releaseAttempt(workerId)
     this.forks.leave(workerId)
     w.endedMs = this.runtime.wallNow()
     o.board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: w.status })
     this.running.delete(w)
-    this.lanes.release(w.lane)
     o.counter(`worker.stop.${w.status}`)
     this.noteUndeliveredMessages(w)
     this.unreported.push(this.report(w))

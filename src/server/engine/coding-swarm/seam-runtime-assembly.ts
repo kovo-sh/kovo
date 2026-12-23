@@ -32,7 +32,7 @@ import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-excha
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
 import { rosterPersonasOf } from '../../verify/coding-prove/support/host-persona-directory.ts'
 import { personaCustodyOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
-import { laneHopOf, roundCancelOf } from './seam-worker-identity.ts'
+import { roundCancelOf } from './seam-worker-identity.ts'
 import {
   disposableLifecycleOf,
   grantProvePersonaAttestationsOf,
@@ -270,15 +270,15 @@ type SeamSend = (persona: string, req: RuntimeHttpRequest) => Promise<RuntimeHtt
  * invented id is never sent uncredentialed while recorded as an authenticated actor.
  */
 function resolveSendPersona(
-  personaTenants: ReadonlyMap<string, string | null>,
+  personaIds: ReadonlySet<string>,
   requested: string,
   origin: string,
   refuse: (refusal: SeamBrokerRefusal) => never,
 ): string {
-  if (personaTenants.has(requested)) return requested
+  if (personaIds.has(requested)) return requested
   const canonical = canonicalPersonaId(requested)
   if (canonical === ANONYMOUS_PERSONA) return canonical
-  const valid = [...personaTenants.keys(), ANONYMOUS_PERSONA].sort().join(', ')
+  const valid = [...personaIds, ANONYMOUS_PERSONA].sort().join(', ')
   return refuse(
     new SeamBrokerRefusal(
       'UNKNOWN_PERSONA',
@@ -293,13 +293,12 @@ function resolveSendPersona(
 /**
  * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
  * `seam.v9Transport`, or the post-worker adjudicator's own egress (`seam.v9AdjudicatorTransportOf`).
- * `personaTenants`: each configured persona id -> its host-attested tenant (`null`: none); every hop counts its
- * persona tenant against its caller's tenant lane (`lane.hop.<laneHopOf>`). `observe` taps every answered hop with its
+ * `personaIds`: every configured persona id (any other but anonymous is refused). `observe` taps every answered hop with its
  * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see).
  */
 export function createSeamSend(
   st: SeamBridgeState,
-  personaTenants: ReadonlyMap<string, string | null>,
+  personaIds: ReadonlySet<string>,
   observe: (exchange: ResponseExchange, hop: RouteHop | null) => void,
   transport: V9BrokerHttpTransport,
 ): { send: SeamSend; proveSend: SeamProveSend } {
@@ -331,9 +330,8 @@ export function createSeamSend(
       )
     }
     if (follow) st.bump('broker.explore_follow_redirects')
-    const persona = resolveSendPersona(personaTenants, requested, url.origin, refuse)
+    const persona = resolveSendPersona(personaIds, requested, url.origin, refuse)
     const anonymous = persona === ANONYMOUS_PERSONA
-    st.bump(`lane.hop.${laneHopOf(req.caller, personaTenants.get(persona) ?? null)}`)
     // A timed-out prove round never starts a new wire write; an in-flight one settles and is drained by the host.
     signal?.throwIfAborted()
     st.bump('broker.exchanges')

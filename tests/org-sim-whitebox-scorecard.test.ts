@@ -191,7 +191,7 @@ test('the production Root prompt leads; spawned child prompts finish tool-less',
     parsedOf(lead).at(-1),
     explore(read('user-a', { url: `${PORTAL}/api/directory/tenants` })),
   )
-  for (const kind of ['child_verify', 'child_audit'] as const) {
+  for (const kind of ['child_verify'] as const) {
     const child = org.routeModelRequest(swarmReq(OTHER, [], kind), state)
     assert.equal(child.kind, 'swarm', kind)
     assert.equal(child.session, kind)
@@ -199,7 +199,7 @@ test('the production Root prompt leads; spawned child prompts finish tool-less',
     assert.deepEqual(child.calls, [])
   }
   assert.equal(state.leadConv, lead.conv)
-  assert.equal(state.byKind.swarm, 3)
+  assert.equal(state.byKind.swarm, 2)
   assert.equal(state.byKind.other, 0, JSON.stringify(state.otherPrompts))
   assert.deepEqual(state.toolCalls, { bash: targets.length + 1 })
   assert.deepEqual(state.shellPrograms, { sed: targets.length, 'kovo-run': 1 })
@@ -379,7 +379,7 @@ test('the lead trace itself drives the white-box grader: all reads pass, a faile
 })
 
 test('every swarm session opener is the head of its real production prompt (no routing drift)', () => {
-  for (const kind of ['root', 'child_verify', 'child_audit'] as const) {
+  for (const kind of ['root', 'child_verify'] as const) {
     const prompt = realPrompt(kind)
     assert.ok(
       prompt.startsWith(org.SWARM_SESSION_OPENERS[kind]),

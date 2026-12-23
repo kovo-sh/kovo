@@ -173,7 +173,6 @@ describe('(d) shared-recon destructive refusal -> open board obligation', () => 
     kind: 'swarm_worker',
     workerId: 'w2',
     signal: new AbortController().signal,
-    lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
     refusedWrites: refusedWriteLeadSink(
       board,
       new RefusedWriteFrontier(),

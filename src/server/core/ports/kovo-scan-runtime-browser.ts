@@ -249,9 +249,9 @@ export interface RuntimeBrowserVisitResult {
  */
 export interface RuntimeSourceLead {
   readonly workerId: string
-  /** The emitting session's role mode (`audit` / `verify` child, or `root`). */
+  /** The emitting session's role (`root` / `child`), or `host`. */
   readonly mode: string
-  /** The emitting worker's leased area. */
+  /** The emitting worker's area. */
   readonly area: string
   /** The `kovo-board lead` hand-off area; `null` for a final reply. */
   readonly targetArea: string | null

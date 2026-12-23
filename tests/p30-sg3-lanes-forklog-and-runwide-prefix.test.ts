@@ -1,16 +1,11 @@
 /**
- * P30 smoking gun PR 2 (`<3s`, `$0`), over the real prove host and lane pool:
- *  1. A roster with fewer than two disjoint tenant pairs never partitions into a one-lane cage; `>= 4` tenants do.
- *  2. An explore round whose fork checkout fails logs the redacted root cause once.
- *  3. The advisory `literal id` lint reads shared numeric mount prefixes off the run's fact log, not one round alone.
+ * P30 smoking gun PR 2 (`<3s`, `$0`), over the real prove host:
+ *  1. An explore round whose fork checkout fails logs the redacted root cause once.
+ *  2. The advisory `literal id` lint reads shared numeric mount prefixes off the run's fact log, not one round alone.
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 
-import {
-  createTenantLanePool,
-  workerLaneBriefLine,
-} from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
 import type {
   ProveEvidenceBinding,
   ProveForkUniversePort,
@@ -25,30 +20,6 @@ import {
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const OTHER_ORIGIN = 'http://127.0.0.1:4200'
-
-const rosterOf = (tenants: number) =>
-  Array.from({ length: tenants }, (_, i) => ({ authenticated: true, tenant: `tenant-${i}` }))
-
-describe('createTenantLanePool: no one-lane cage', () => {
-  for (const tenants of [0, 1, 2, 3])
-    it(`${tenants} tenants: every worker shares the roster, none is lanes_exhausted`, () => {
-      const pool = createTenantLanePool(rosterOf(tenants))
-      const lanes = [pool.acquire(), pool.acquire(), pool.acquire()]
-      for (const lane of lanes) {
-        assert.deepEqual(lane, { kind: 'shared_fallback', reason: 'no_tenant_pair' })
-        assert.equal(workerLaneBriefLine(lane), null)
-      }
-    })
-
-  it('4 tenants: two disjoint lanes, then lanes_exhausted', () => {
-    const pool = createTenantLanePool(rosterOf(4))
-    const lanes = [pool.acquire(), pool.acquire(), pool.acquire()]
-    assert.deepEqual(
-      lanes.map(l => (l.kind === 'tenant_pair' ? l.tenants : l.reason)),
-      [['tenant-0', 'tenant-1'], ['tenant-2', 'tenant-3'], 'lanes_exhausted'],
-    )
-  })
-})
 
 const PERSONAS = attestedPersonas([
   testProvePersona('alice', 'tenant-a'),

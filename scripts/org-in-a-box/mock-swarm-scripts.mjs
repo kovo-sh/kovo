@@ -89,10 +89,9 @@ export function outputsForTurn(req, turn) {
 export const SWARM_SESSION_OPENERS = Object.freeze({
   root: 'You are the Root agent of a defensive QA swarm',
   child_verify: 'You are a verification worker in a defensive QA swarm',
-  child_audit: 'You are a source audit worker',
 })
 
-/** Swarm session kind of a system prompt (`root` | `child_verify` | `child_audit`), else `null` (not a swarm session). */
+/** Swarm session kind of a system prompt (`root` | `child_verify`), else `null` (not a swarm session). */
 export function swarmSessionKindOf(system) {
   return (
     Object.keys(SWARM_SESSION_OPENERS).find(k => system.includes(SWARM_SESSION_OPENERS[k])) ?? null

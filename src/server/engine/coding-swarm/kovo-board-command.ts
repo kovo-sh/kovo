@@ -21,7 +21,7 @@ const boardUsageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 2,
 /**
  * `kovo-board note <text>` (one untargeted Root-only note, rendered `#N note`) / `kovo-board fact <text>` (a shared fact
  * delivered to every sibling worker and mirrored to the durable plane, rendered `#N fact`) / `kovo-board lead
- * <targetArea> [--route "METHOD /path"] [--oracle X] <text>` (a hand-off to the overlapping verify workers and the
+ * <targetArea> [--route "METHOD /path"] [--oracle X] <text>` (a hand-off to the overlapping workers and the
  * Root, rendered `#N lead`; only a confirmation of the exact route settles it) on the run's one `SwarmBoard`. For
  * `note` and `fact` every word (an area included) is the text.
  */

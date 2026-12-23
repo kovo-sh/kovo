@@ -1,7 +1,7 @@
 /**
  * Flash W1 (`flash-w1-leads-and-wire-loop`): the D1–D7 lead pipeline and the closed wire-anomaly -> board-lead loop.
- *   1. D1–D7: an audit child's final reply enters the live board on its spawn area (persisted once), a label area falls
- *      back to the poster's spawn area, leads reach only overlapping non-audit workers, identical leads dedupe, a
+ *   1. D1–D7: a child's final reply persists once and never enters the live board, a label area falls
+ *      back to the poster's spawn area, leads reach only overlapping workers, identical leads dedupe, a
  *      `--route` / `--oracle` lead renders its canonical anchor, and `openLeads` rows carry the lead text;
  *   2. `SwarmRouteLedger` folds `status_split` (with attested auth tags), `multi_persona_write`, `foreign_canary`,
  *      `redirect_canary`, browser `unexplored_template` and auto-matrix `wire_leak_unconfirmed` anomalies;
@@ -73,43 +73,30 @@ const leadsOf = (events: readonly SwarmBoardEvent[]) =>
   events.filter(e => e.kind === 'note' && e.audience === 'lead')
 
 describe('D1–D7 lead pipeline', () => {
-  it('D1: an audit final reply enters the live board on its spawn area and persists exactly once', () => {
+  it("D1: a child's final reply persists exactly once and never becomes a live board lead", () => {
     const { board } = newBoard()
     const durable: RuntimeSourceLead[] = []
     const rt = { kernel: { postSourceLead: (l: RuntimeSourceLead) => void durable.push(l) } }
-    board.recordWorkerLifecycle('a1', { phase: 'spawned', mode: 'audit', area: 'src/api' })
+    board.recordWorkerLifecycle('w2', { phase: 'spawned', area: 'src/web' })
     const emitter = new SourceLeadEmitter({
-      rt: rt as unknown as MinimalSwarmRuntime,
-      board,
-      workerId: 'a1',
-      area: 'src/api',
-      role: { kind: 'child', mode: 'audit', brief: 'read handlers' },
-    })
-    emitter.finalReply('orders handler skips the owner check')
-    const [lead] = leadsOf(board.readDeltaSince(0).events)
-    assert.ok(lead?.kind === 'note' && lead.audience === 'lead')
-    assert.equal(lead.targetArea, 'src/api')
-    assert.equal(emitter.runBoardCommand(['note', 'later'], undefined).exitCode, 0)
-    assert.deepEqual(
-      durable.map(l => l.source),
-      ['final_reply'],
-      'the live final-reply lead is never re-persisted as a board_lead',
-    )
-    // A verify child's final reply is its report (wait_for_workers), never a live lead.
-    const verify = new SourceLeadEmitter({
       rt: rt as unknown as MinimalSwarmRuntime,
       board,
       workerId: 'w2',
       area: 'src/web',
-      role: { kind: 'child', mode: 'verify', brief: 'verify' },
+      role: { kind: 'child', brief: 'verify' },
     })
-    verify.finalReply('done')
-    assert.equal(leadsOf(board.readDeltaSince(0).events).length, 1)
+    emitter.finalReply('orders handler skips the owner check')
+    assert.equal(emitter.runBoardCommand(['note', 'later'], undefined).exitCode, 0)
+    assert.deepEqual(
+      durable.map(l => [l.source, l.mode]),
+      [['final_reply', 'child']],
+    )
+    assert.equal(leadsOf(board.readDeltaSince(0).events).length, 0)
   })
 
   it('D3 + D5: a label area falls back to the spawn area; an identical lead dedupes', () => {
     const { board, counters } = newBoard()
-    board.recordWorkerLifecycle('a1', { phase: 'spawned', mode: 'audit', area: 'src/billing' })
+    board.recordWorkerLifecycle('a1', { phase: 'spawned', area: 'src/billing' })
     const first = board.postLead('a1', 'billing refunds flow', 'refund lacks tenant scope')
     assert.equal(first.kind, 'posted')
     assert.ok(first.event.kind === 'note' && first.event.audience === 'lead')
@@ -131,16 +118,16 @@ describe('D1–D7 lead pipeline', () => {
     assert.equal(routed.event.route, 'POST /refunds/:id')
   })
 
-  it('D4: a lead reaches only overlapping non-audit workers (the Root reads the full board)', () => {
+  it('D4: a lead reaches only overlapping workers (the Root reads the full board)', () => {
     const { board } = newBoard()
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src/api' })
-    board.recordWorkerLifecycle('w2', { phase: 'spawned', mode: 'verify', area: 'web' })
-    board.recordWorkerLifecycle('a1', { phase: 'spawned', mode: 'audit', area: 'src' })
+    board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/api' })
+    board.recordWorkerLifecycle('w2', { phase: 'spawned', area: 'web' })
+    board.recordWorkerLifecycle('a1', { phase: 'spawned', area: 'src' })
     board.postLead('w9', 'src/api/orders', 'owner check')
     const got = (id: string) => leadsOf(board.readScopedDeltaFor(id, 0).events).length
     assert.equal(got('w1'), 1)
     assert.equal(got('w2'), 0, 'unrelated area')
-    assert.equal(got('a1'), 0, 'an audit worker cannot verify a lead')
+    assert.equal(got('a1'), 1, 'a parent area overlaps')
     assert.equal(got('w9'), 0, 'never echoed to its poster')
     assert.equal(leadsOf(board.readDeltaSince(0).events).length, 1)
   })
@@ -171,7 +158,7 @@ describe('D1–D7 lead pipeline', () => {
   it('D7: lead rows stay verbatim through spawns, stops and confirmations and carry the text', () => {
     const { board } = newBoard()
     board.postLead('w9', 'src/billing', 'tenant id flows unchecked')
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src/billing' })
+    board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/billing' })
     board.markConfirmed(confirm('w1', 'r1', 'GET /billing'))
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
     assert.deepEqual(boardLeadRows(board.readDeltaSince(0).events), [

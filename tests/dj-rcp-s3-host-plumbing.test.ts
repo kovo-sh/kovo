@@ -312,7 +312,7 @@ describe('FIX2 main scan path: toRuntimeResponse keeps the lineage and the Set-C
       visited: new Set(),
       bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     }
-    const { send } = createSeamSend(st, new Map(), () => {}, transport)
+    const { send } = createSeamSend(st, new Set(), () => {}, transport)
     return send('anonymous', { method: 'GET', url: `${ORIGIN}/api/me` })
   }
 

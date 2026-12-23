@@ -183,7 +183,7 @@ function harness(runId: string, opts: { readonly vault: boolean; readonly mintDe
   const st = { runId, seam, counters, refusals: new Map(), visited: new Set<string>(), bump }
   const { proveSend } = createSeamSend(
     st as never,
-    new Map([['alice', null]]),
+    new Set(['alice']),
     () => {},
     v9Transport,
   )

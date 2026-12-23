@@ -208,7 +208,7 @@ describe('the plane states whether the graph is pending, failed or absent', () =
     assert.match(codeGraphOpeningLine(planeOf(shared), 'root'), /^Code graph: still building/)
     await build
     assert.equal(ask(shared).exitCode, 0)
-    assert.match(codeGraphOpeningLine(planeOf(shared), 'child_audit'), /coverage {4}PARTIAL/)
+    assert.match(codeGraphOpeningLine(planeOf(shared), 'child_verify'), /coverage {4}PARTIAL/)
     assert.equal(counters['surface.code_graph.skipped.oversize'], 1)
   })
 

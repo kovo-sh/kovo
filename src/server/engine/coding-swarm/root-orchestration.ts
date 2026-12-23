@@ -4,17 +4,15 @@
  * Host-owned facts only; the Root (an LLM) owns every decision about what to spawn, message, or finish.
  *
  *   - `spawn_worker({ area, brief, lead?, attempt? })` (optional: the Root spawns only on its own judgment): a full
- *     Script API worker on a canonical path-prefix lease keyed on `(area, lens, attempt slot)` (`root-spawn-focus.ts`).
- *     The schema offers no lens and no mode (no forced lens / lane split); a caller's legacy `lens` / `mode: 'audit'`
- *     still parse (`audit` acquires NO lease, `board.audit_lease_skipped`: it never blocks a `verify` worker).
+ *     Script API worker on a canonical path-prefix area (`root-spawn-focus.ts`); running workers' areas may overlap.
  *     When no sub-worker slot is free (`max_children === 0` included: the tool stays in the run-constant schema) or a
- *     `verify` area overlaps a held lease, the call is refused with ONE raw `[host facts]` line, never an error.
+ *     pass@k attempt group has no free slot, the call is refused with ONE raw `[host facts]` line, never an error.
  *   - Board leads are raw `kovo-board lead` notes (`boardLeadRows`): `board_leads` on the footer and `openLeads`
  *     (each lead's board-bounded text, route and oracle) on every `wait_for_workers` result. The host never folds a
  *     coverage / settlement claim over them: the Root judges that from worker reports and confirmations.
  *     `max_children` is live (Harness Law #2): the opening topology, re-sized at every turn and spawn by the run's
  *     realized USD per agent-second once the burn meter is warm (`resolveBurnBoundMaxSubWorkers`), so an expensive
- *     model funds fewer, deeper lanes and a cheap one widens up to the host-memory agent ceiling.
+ *     model funds fewer, deeper workers and a cheap one widens up to the host-memory agent ceiling.
  *   - `wait_for_workers` / `message_worker`: the Coordinator's wire names; a message is a targeted board note the
  *     recipient reads through `SwarmBoard.readScopedDeltaFor` (O(N) delivery, never a full-board fan-out).
  *   - `stop_worker({ workerId, reason })`: aborts that ONE child's own signal (`SwarmWorkerPool.stop`); siblings and
@@ -75,23 +73,19 @@ import { type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import { rootIdleSurfaceOf, type RootIdleSurfaceFacts } from './root-idle-surface.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
-  DEFAULT_ROOT_WORKER_MODE,
   FINISH_SCAN_PI_TOOL,
   MESSAGE_WORKER_PI_TOOL,
   ROOT_TERMINAL_DISPOSITIONS,
-  ROOT_WORKER_MODES,
   SPAWN_WORKER_PI_TOOL,
   STOP_WORKER_PI_TOOL,
   WAIT_FOR_WORKERS_PI_TOOL,
-  type RootWorkerMode,
 } from './coordinator-tool-surface.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
   canonicalLeaseArea,
-  leaseLaneLabel,
   UNANCHORED_LEAD,
-  type HeldLease,
+  type AttemptLease,
   type LeadAnchor,
   type SwarmBoard,
   type SwarmBoardEvent,
@@ -100,7 +94,6 @@ import {
   focusedWorkerBrief,
   parseSpawnFocus,
   spawnFocusFacts,
-  spawnFocusLane,
   type SpawnFocus,
 } from './root-spawn-focus.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
@@ -111,11 +104,10 @@ import { forkBranchFactor } from './worker-prefix-fork.ts'
 
 // ---- Root orchestration port ----
 
-/** One sub-worker the Root launched (`mode` binds its prompt head, model role and lease; egress is the same). */
+/** One sub-worker the Root launched (every one runs the full Script API). */
 export interface RootWorkerSpec {
   readonly workerId: string
-  readonly mode: RootWorkerMode
-  /** Canonical lease area (held on the board until the worker stops). */
+  /** Canonical area (scopes the board leads and lifecycle it reads). */
   readonly area: string
   readonly brief: string
   /** The exact operation of the board lead it follows (`UNANCHORED_LEAD`: none named). */
@@ -124,7 +116,7 @@ export interface RootWorkerSpec {
 
 /** Host capabilities behind the Root's control tools (bound by `coordinator-engine.ts` over the worker pool). */
 export interface RootOrchestrationHost {
-  /** Start one sub-worker session; a throw releases its lease and propagates (never swallowed). */
+  /** Start one sub-worker session; a throw releases its attempt slot and propagates (never swallowed). */
   launch(spec: RootWorkerSpec): void
   isRunning(workerId: string): boolean
   /** Abort one running sub-worker's own signal (`stop_requested`), or report why it cannot be stopped. */
@@ -229,7 +221,7 @@ export interface SourceModulesProgress {
 export interface RootOrchestratorOptions {
   /** The engine config: its `deadlineMs` is re-read on every fact (a live, stall-credited read on the live seam). */
   readonly cfg: Pick<KovoEngineConfig, 'budgetUsd' | 'deadlineMs' | 'concurrencyTopology'>
-  /** The run's one board (leases, lifecycle, targeted messages). */
+  /** The run's one board (attempt slots, lifecycle, targeted messages). */
   readonly board: SwarmBoard
   readonly host: RootOrchestrationHost
   /** Board id the Root posts under. */
@@ -273,8 +265,6 @@ function rootToolArgs(call: SwarmLlmToolCall): ToolArgs | string {
 
 const nonEmpty = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() !== '' ? v.trim() : null
-
-const isWorkerMode = (v: unknown): v is RootWorkerMode => ROOT_WORKER_MODES.some(m => m === v)
 
 /** The Root Agent's control-tool state machine (one per run; holds counters only, no per-worker buffers). */
 export class RootOrchestrator {
@@ -442,40 +432,35 @@ export class RootOrchestrator {
     const { board, host } = this.o
     const brief = nonEmpty(args.brief)
     const rawArea = nonEmpty(args.area)
-    const mode = args.mode ?? DEFAULT_ROOT_WORKER_MODE
-    if (!isWorkerMode(mode) || rawArea === null || brief === null)
-      return (
-        `spawn_worker: mode (${ROOT_WORKER_MODES.join(' | ')}) is optional (default ${DEFAULT_ROOT_WORKER_MODE}); ` +
-        'area and brief are required non-empty strings'
-      )
+    if (rawArea === null || brief === null)
+      return 'spawn_worker: area and brief are required non-empty strings'
     const area = canonicalLeaseArea(rawArea)
     if (area === null)
       return `spawn_worker: area '${rawArea}' is not a repo-relative path prefix or label (empty or '..')`
-    const focus = parseSpawnFocus(args, mode === 'verify', area, board)
+    const focus = parseSpawnFocus(args, board)
     if (typeof focus === 'string') return focus
     const active = host.activeChildren()
     const live = this.liveMaxChildren()
     if (active >= live.maxChildren) return this.refuseSpawn(active, live)
     const workerId = `w${this.spawned + 1}`
-    const lease = this.claimLease(workerId, mode, area, focus)
+    const lease = this.claimAttempt(workerId, area, focus)
     if (typeof lease === 'string') return lease
     this.spawned += 1
-    board.recordWorkerLifecycle(workerId, { phase: 'spawned', mode, area })
+    board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
     try {
       const lead: LeadAnchor =
         focus.lead === null
           ? UNANCHORED_LEAD
           : { route: focus.lead.route, oracle: focus.lead.oracle }
-      host.launch({ workerId, mode, area, brief: focusedWorkerBrief(focus, lease, brief), lead })
+      host.launch({ workerId, area, brief: focusedWorkerBrief(focus, lease, brief), lead })
     } catch (err) {
-      board.releaseArea(workerId, area)
+      board.releaseAttempt(workerId)
       board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: 'launch_failed' })
       throw err
     }
-    host.counter(`root.spawn.${mode}`)
+    host.counter('root.spawn')
     // A spawn past the opening wave is a realized-burn widening (Harness Law #2): counted so live width is attributable.
     if (active >= this.topologyResolved.maxChildren) host.counter('root.spawn.burn_widened')
-    if (focus.lens !== null) host.counter(`root.spawn.lens_${focus.lens}`)
     const forkRoom =
       focus.attempt === null
         ? ''
@@ -483,41 +468,31 @@ export class RootOrchestrator {
     if (focus.attempt !== null) host.counter('root.spawn.attempt')
     if (focus.lead !== null) host.counter('root.spawn.lead_followup')
     return (
-      `spawned ${workerId} mode=${mode} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
+      `spawned ${workerId} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
       `active_children=${active + 1} max_children=${live.maxChildren}${forkRoom}`
     )
   }
 
-  /**
-   * `verify` takes the composite `(area, lens, attempt slot)` path-prefix lease (the held lease, else the refusal
-   * text). A lease-free `audit` worker acquires NO lease (`null`): it never blocks a `verify` worker, nor is blocked.
-   */
-  private claimLease(
+  /** The pass@k slot the spawn takes (`null`: no attempt group), else the refusal text. */
+  private claimAttempt(
     workerId: string,
-    mode: RootWorkerMode,
     area: string,
-    focus: SpawnFocus,
-  ): HeldLease | null | string {
+    { attempt }: SpawnFocus,
+  ): AttemptLease | null | string {
+    if (attempt === null) return null
     const { board, host } = this.o
-    switch (mode) {
-      case 'audit':
-        host.counter('board.audit_lease_skipped')
-        return null
-      case 'verify': {
-        const claim = board.claimLease(workerId, area, spawnFocusLane(focus))
-        if (claim.kind === 'claimed') return claim.lease
-        host.counter('root.spawn.refused_lease')
-        if (claim.kind === 'attempt_k_mismatch')
-          return `[host facts] spawn_worker refused: attempt group '${claim.group}' was declared with k=${claim.k}`
-        const { held } = claim
-        const lane =
-          held.lane.kind === 'primary' && held.lane.lens === 'general'
-            ? ''
-            : ` (lens ${held.lane.lens}, lane ${leaseLaneLabel(held.lane, held.slot)})`
-        return `[host facts] spawn_worker refused: area '${area}' overlaps lease '${held.area}' held by ${held.owner}${lane}`
-      }
+    const { group, k } = attempt
+    const claim = board.claimAttempt(workerId, area, attempt)
+    if (claim.kind === 'claimed') return claim.lease
+    host.counter('root.spawn.refused_attempt')
+    const refused = `[host facts] spawn_worker refused: attempt group '${group}'`
+    switch (claim.kind) {
+      case 'attempt_k_mismatch':
+        return `${refused} was declared with k=${claim.k}`
+      case 'slots_held':
+        return `${refused} has all k=${k} slots running on area '${area}'`
       default:
-        return assertNever(mode, 'RootWorkerMode')
+        return assertNever(claim, 'AttemptClaim')
     }
   }
 

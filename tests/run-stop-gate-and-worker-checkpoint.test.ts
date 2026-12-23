@@ -229,7 +229,7 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
         sessionId: 'run:w1',
         scratchDir,
         contextWindow,
-        role: { kind: 'child', mode: 'audit', brief: 'BRIEF' },
+        role: { kind: 'child', brief: 'BRIEF' },
       },
       scratch,
       systemPrompt: 'SYSTEM',
@@ -284,7 +284,7 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
       checkpointHeader: '',
       sharedPlaneFacts: renderSharedPlaneFacts(small.scratch.shared),
       surface: observedSurfaceNote(null),
-      kind: 'child_audit' as const,
+      kind: 'child_verify' as const,
       brief: 'BRIEF',
     }
     const events = small.board.readDeltaSince(0).events.map(renderSwarmBoardEvent)
@@ -301,7 +301,7 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
     await tiny.s.open()
     const opening = tiny.s.snapshot()[1]!.content ?? ''
     const fixedOpening = opening.slice(0, opening.indexOf('Board (#1..'))
-    const tail = opening.slice(opening.indexOf(SESSION_OPENING_TAIL.child_audit))
+    const tail = opening.slice(opening.indexOf(SESSION_OPENING_TAIL.child_verify))
     const budget = resolveSwarmSessionBriefMaxBytes(3_000)
     assert.ok(
       Buffer.byteLength(opening) - Buffer.byteLength(tail) <= budget,

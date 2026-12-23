@@ -779,7 +779,7 @@ test('a dead run store costs a source lead its row and its event, never the work
   t.after(h.close)
   h.kernel.postSourceLead({
     workerId: 'w1',
-    mode: 'audit',
+    mode: 'child',
     area: 'svc',
     targetArea: null,
     source: 'final_reply',

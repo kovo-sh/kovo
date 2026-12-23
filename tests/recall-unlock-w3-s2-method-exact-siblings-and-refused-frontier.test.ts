@@ -80,7 +80,6 @@ describe('(b) refused writes are Tier-0 open obligations', () => {
       kind: 'swarm_worker',
       workerId: 'w2',
       signal: new AbortController().signal,
-      lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
       refusedWrites: refusedWriteLeadSink(board, frontier, 'w2', n => void counters.push(n)),
     } as const
     const refusal = new SeamBrokerRefusal(

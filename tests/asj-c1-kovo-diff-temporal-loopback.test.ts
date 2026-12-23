@@ -166,7 +166,7 @@ function seamProveSend(runId: string, broker: RequestBroker, grant: Grant, factL
   }
   const { proveSend } = createSeamSend(
     st as never,
-    new Map([[PERSONA, null]]),
+    new Set([PERSONA]),
     () => {},
     v9Transport,
   )

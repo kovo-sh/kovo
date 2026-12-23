@@ -1,6 +1,6 @@
 /**
- * Root topology contract (Wave 4 + expensive-model forensics): `spawn_worker` defaults to `verify` (audit is an explicit
- * opt-in), unclaimed `kovo-board lead` hand-offs ride the per-turn footer (never a `finish_scan` hold), and live
+ * Root topology contract (Wave 4 + expensive-model forensics): `spawn_worker` launches one worker kind,
+ * unclaimed `kovo-board lead` hand-offs ride the per-turn footer (never a `finish_scan` hold), and live
  * sub-worker sizing follows the realized USD per agent-second (Harness Law #2) instead of a price-blind per-lane
  * constant — no model names anywhere.
  */
@@ -111,32 +111,19 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
 const text = (o: { kind: string; text?: string }): string =>
   o.kind === 'output' ? (o.text ?? '') : ''
 
-describe('spawn_worker defaults to verify', () => {
-  it('omitted mode launches a verify worker; explicit audit stays supported', async () => {
+describe('spawn_worker launches one worker kind', () => {
+  it('requires only area and brief; a stale mode argument selects nothing', async () => {
     assert.deepEqual((SPAWN_WORKER_PI_TOOL.parameters as { required: string[] }).required, [
       'area',
       'brief',
     ])
     const { root, launched } = harness(6, 1200)
-    assert.match(
-      text(await root.dispatch(call('spawn_worker', { area: 'src/a', brief: 'b' }))),
-      /mode=verify/,
-    )
-    const audit = await root.dispatch(
-      call('spawn_worker', { mode: 'audit', area: 'src/b', brief: 'b' }),
-    )
-    assert.match(text(audit), /mode=audit/)
-    assert.deepEqual(
-      launched.map(s => [s.workerId, s.mode]),
-      [
-        ['w1', 'verify'],
-        ['w2', 'audit'],
-      ],
-    )
-    const bad = await root.dispatch(
-      call('spawn_worker', { mode: 'other', area: 'src/c', brief: 'b' }),
-    )
-    assert.match(text(bad), /mode \(audit \| verify\) is optional \(default verify\)/)
+    for (const [i, extra] of [{}, { mode: 'audit' }].entries())
+      assert.match(
+        text(await root.dispatch(call('spawn_worker', { ...extra, area: 'src/a', brief: 'b' }))),
+        new RegExp(`^spawned w${i + 1} area='src/a'; `),
+      )
+    assert.deepEqual(Object.keys(launched[1]!).sort(), ['area', 'brief', 'lead', 'workerId'])
   })
 })
 
@@ -145,7 +132,7 @@ describe('board leads ride the footer, never a finish hold', () => {
     const { root, board, clock, counters } = harness(6, 1200)
     clock.spend = 1
     board.postLead('w9', 'src/claimed', 'already picked up')
-    board.recordWorkerLifecycle('w8', { phase: 'spawned', mode: 'verify', area: 'src/claimed/sub' })
+    board.recordWorkerLifecycle('w8', { phase: 'spawned', area: 'src/claimed/sub' })
     board.postLead('w9', 'src/open', 'unprobed write path on items')
     assert.match(root.hostFacts(), / board_leads=2 tier0_open=1 /)
     // `verified` at confirmed=0 with posted leads and an unattempted tier-0 row: an advisory label, accepted.
@@ -160,7 +147,7 @@ describe('board leads ride the footer, never a finish hold', () => {
 
   it('omits the segment while the board holds no lead note', () => {
     const { root, board } = harness(6, 1200)
-    board.recordWorkerLifecycle('w8', { phase: 'spawned', mode: 'verify', area: 'src/claimed' })
+    board.recordWorkerLifecycle('w8', { phase: 'spawned', area: 'src/claimed' })
     assert.doesNotMatch(root.hostFacts(), /board_leads=/)
   })
 })

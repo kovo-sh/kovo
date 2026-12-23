@@ -121,20 +121,17 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
     assert.deepEqual(unbacked(rootBrief, offered), [])
-    for (const mode of ['audit', 'verify'] as const) {
-      const brief = renderRootWorkerBrief('w1', { mode, area: 'src/auth', brief: 'verify tenancy' })
-      const tools = sessionTools({ kind: 'child', mode, brief: '' })
-      assert.deepEqual(unbacked(brief, names(tools)), [], mode)
-      assert.ok(brief.includes('verify tenancy'), mode)
-      assert.equal(mentions(brief, 'kovo-run'), false, mode)
-    }
+    const brief = renderRootWorkerBrief('w1', { area: 'src/auth', brief: 'verify tenancy' })
+    assert.deepEqual(unbacked(brief, names(sessionTools({ kind: 'child', brief: '' }))), [])
+    assert.ok(brief.includes('verify tenancy'))
+    assert.equal(mentions(brief, 'kovo-run'), false)
   })
 
   for (const caps of CAPABILITY_MATRIX) {
     test(`verification worker (${label(caps)}): bash exposes the shell builtins`, () => {
       const rt = fakeRuntime(caps)
       const prompt = buildWorkerSystemPrompt(rt as never, TARGET, 'child_verify')
-      const tools = sessionTools({ kind: 'child', mode: 'verify', brief: '' })
+      const tools = sessionTools({ kind: 'child', brief: '' })
       const offered = names(tools)
       assert.deepEqual(offered, ['bash'])
       assert.deepEqual(unbacked(prompt, offered), [])

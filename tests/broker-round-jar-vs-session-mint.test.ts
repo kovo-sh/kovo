@@ -160,7 +160,7 @@ function seamProveSend(
   }
   const { proveSend } = createSeamSend(
     st as never,
-    new Map(handles.map(h => [h, null])),
+    new Set(handles),
     () => {},
     v9Transport,
   )

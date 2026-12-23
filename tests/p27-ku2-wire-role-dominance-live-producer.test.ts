@@ -236,10 +236,9 @@ function liveHost(origin: string, secretOf: Record<Who, string>) {
     visited: new Set<string>(),
     bump,
   }
-  const tenants = new Map(personas.map(p => [p.handle, TENANT] as const))
   const { proveSend } = createSeamSend(
     st as never,
-    tenants,
+    new Set(personas.map(p => p.handle)),
     () => {},
     createV9BrokerTransport(egress),
   )

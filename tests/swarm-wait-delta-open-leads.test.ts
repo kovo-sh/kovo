@@ -82,7 +82,7 @@ describe('wait_for_workers: delta-only open leads', () => {
       assert.deepEqual(wake2.openLeads, [], 'an unchanged lead is never re-emitted')
 
       // A proving verify stop over the billing lead re-emits nothing (no host claim fold); one new lead opens.
-      board.recordWorkerLifecycle('w5', { phase: 'spawned', mode: 'verify', area: 'billing' })
+      board.recordWorkerLifecycle('w5', { phase: 'spawned', area: 'billing' })
       board.recordWorkerLifecycle('w5', { phase: 'stopped', reason: 'finished' })
       board.postLead('w9', 'docs', 'docs lead')
       const wake3 = await pool.wait(signal)

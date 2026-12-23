@@ -286,7 +286,7 @@ describe('(e) browser coverage leads', () => {
       ['w1', 'src/api'],
       ['w2', WHOLE_TARGET_LEASE_AREA],
     ] as const)
-      board.recordWorkerLifecycle(id, { phase: 'spawned', mode: 'verify', area })
+      board.recordWorkerLifecycle(id, { phase: 'spawned', area })
     const { rt } = chaosRuntime({
       runId: 'link3-leads',
       target: TARGET,
@@ -310,7 +310,7 @@ describe('(e) browser coverage leads', () => {
     const leadsSeenBy = (id: string) =>
       board.readScopedDeltaFor(id, 0).events.filter(e => e.kind === 'note').length
     assert.deepEqual([leadsSeenBy('w1'), leadsSeenBy('w2')], [0, 0])
-    const focus = parseSpawnFocus({ lead: leads()[0]!.seq }, true, 'src/exports', board)
+    const focus = parseSpawnFocus({ lead: leads()[0]!.seq }, board)
     assert.ok(typeof focus !== 'string' && focus.lead?.route === 'GET /api/exports/:id')
 
     round('r2', [ex('alice', 'GET', '/api/x/1', 200), ex('bob', 'GET', '/api/x/1', 500)])
@@ -319,9 +319,6 @@ describe('(e) browser coverage leads', () => {
       [1, 1],
       'a wire differential still fans out',
     )
-
-    const free = board.postLead('w1', 'src/api', 'free-text hunch').event.seq
-    assert.match(String(parseSpawnFocus({ lead: free }, true, 'web', board)), /does not overlap/)
   })
 })
 
@@ -377,9 +374,8 @@ describe('(f) a child re-reads the board before it exits', () => {
       failRun: err => assert.fail(String(err)),
     })
     const [workerId, area] = ['w1', 'src/api']
-    assert.equal(board.claimArea(workerId, area), true)
-    board.recordWorkerLifecycle(workerId, { phase: 'spawned', mode: 'verify', area })
-    pool.launch({ workerId, mode: 'verify', area, brief: 'prove it', lead: UNANCHORED_LEAD })
+    board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
+    pool.launch({ workerId, area, brief: 'prove it', lead: UNANCHORED_LEAD })
     await pool.drain()
     const { reports } = await pool.wait(run.signal)
     pool.dispose()
@@ -398,7 +394,7 @@ describe('(f) a child re-reads the board before it exits', () => {
 
   test('a sibling lifecycle event or a Root-only note never holds the exit', async () => {
     const { transcripts } = await runChild(board => {
-      board.recordWorkerLifecycle('w9', { phase: 'spawned', mode: 'verify', area: 'src/api' })
+      board.recordWorkerLifecycle('w9', { phase: 'spawned', area: 'src/api' })
       board.postNote('w9', 'plain note')
     })
     assert.equal(transcripts.length, 1)

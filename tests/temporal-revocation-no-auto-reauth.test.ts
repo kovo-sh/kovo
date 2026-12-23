@@ -158,7 +158,7 @@ function seamProveSend(
   }
   const { proveSend } = createSeamSend(
     st as never,
-    new Map([[PERSONA, null]]),
+    new Set([PERSONA]),
     () => {},
     v9Transport,
   )

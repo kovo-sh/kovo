@@ -1,7 +1,7 @@
 /**
  * Host-builtin ergonomics: inert shell forms (`2>&1`, leading `cd <dir> &&`, markdown backticks in double-quoted
  * `kovo-board` text) keep one builtin call direct while pipes, real chaining and substitution are `relay` calls the
- * sandbox bash runs; an audit worker runs every `kovo-run` (egress split counted, never refused); and every
+ * sandbox bash runs; and every
  * `--prove` CLI usage error is one JSON document.
  */
 import assert from 'node:assert/strict'
@@ -90,28 +90,7 @@ describe('unsafe forms are relay calls the sandbox bash runs (never host-side)',
   })
 })
 
-describe('audit-mode kovo-run: full Script API, egress split counted', () => {
-  const audit = { kind: 'child', mode: 'audit', brief: '' } as const
-  const run = (argv: readonly string[]) => {
-    const counters: string[] = []
-    countKovoRun(audit, n => void counters.push(n), argv)
-    return counters
-  }
-
-  it('counts --help and --prove <oracle> --dry-run as zero-egress', () => {
-    for (const argv of [
-      ['--help'],
-      ['--oracle', 'bola', '--help'],
-      ['--prove', 'bola', '--dry-run'],
-    ])
-      assert.deepEqual(run(argv), ['worker.audit_kovo_run_zero_egress'], argv.join(' '))
-  })
-
-  it('admits explore and non-dry-run prove (never refused), counted as egress', () => {
-    for (const argv of [[], ['--prove', 'bola'], ['--dry-run'], ['--prove', 'bola', '--dry-run=1']])
-      assert.deepEqual(run(argv), ['worker.audit_kovo_run_egress'], argv.join(' '))
-  })
-
+describe('zero-egress kovo-run argv', () => {
   it('isZeroEgressKovoRun is exactly help or a well-formed prove dry-run', () => {
     assert.equal(isZeroEgressKovoRun(['--prove=bola', '--dry-run', '--mode', 'read']), true)
     assert.equal(isZeroEgressKovoRun(['--prove', 'bola', '--op', 'getUser']), false)

@@ -102,7 +102,7 @@ async function runWorker(
   dirs.push(root)
   const board = new SwarmBoard(() => {})
   const result = await runMinimalCodingWorker({
-    role: { kind: 'child', mode: 'verify', brief: '' } as const,
+    role: { kind: 'child', brief: '' } as const,
     rt,
     llm,
     board,

@@ -320,7 +320,7 @@ describe('RunStopGate deadline timer + bounded SwarmWorkerPool.drain()', () => {
       }
       if (turn === 0)
         return reply('fan out', [
-          ['spawn_worker', { mode: 'verify', area: 'src/api', brief: 'probe' }],
+          ['spawn_worker', { area: 'src/api', brief: 'probe' }],
         ])
       return reply('wait', [['wait_for_workers', {}]])
     })

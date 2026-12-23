@@ -26,7 +26,6 @@ import { renderRootProgressLegend } from './host-facts.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from './swarm-proof-api-preamble.ts'
-import type { SwarmModelRole } from './swarm-llm-types.ts'
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
   'Goal: find and prove the Critical and High impact defects of the authorized target first, settled by the ' +
@@ -207,19 +206,6 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     renderRootProgressLegend(),
     CODING_SWARM_PROOF_API_PREAMBLE,
   ].join('\n'),
-  child_audit: [
-    'You are a source audit worker for an authorized target. Review your leased area for Critical and High ' +
-      'impact defects first; still post a concrete Medium-impact lead rather than dropping it.',
-    PROVE_ONLY_OBJECTIVE,
-    OBSERVED_SURFACE_SEED_NOTE,
-    NON_DESTRUCTIVE_SAFETY_RULES,
-    WORKER_TOOL_DOCS,
-    CODING_SWARM_PROOF_API_PREAMBLE,
-    'Work source-first: post each concrete lead with `kovo-board lead <targetArea> <text>`, check or prove it with ' +
-      'kovo-run when a cheap differential settles it, and report your findings in a text-only reply. "Ruled out" ' +
-      'means an observed live wire differential refused the variant; a source-only inference stays an open lead.',
-    BOARD_VISIBILITY_LINE,
-  ].join('\n'),
   child_verify: [
     'You are a verification worker in a defensive QA swarm. Work within your assigned area of the authorized target.',
     SWARM_IMPACT_GOAL,
@@ -236,55 +222,29 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
 }
 
 /**
- * The opening user turn's closing line per session kind: a one-sentence turn-0 kicker after the per-worker lease and
+ * The opening user turn's closing line per session kind: a one-sentence turn-0 kicker after the per-worker area and
  * id. Every reusable doctrine line lives in the run-invariant static head (one KV prefix shared by every worker).
  */
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
   root:
     'If your orientation card lists multiple disjoint areas and idle_worker_slots > 0, make THIS turn several ' +
     'spawn_worker calls (one disjoint area each) with no bash read first; on a single-area target, read and probe solo.',
-  child_audit: 'Read the source for your area now; post each concrete lead the moment you find it.',
   child_verify:
     'Act on your brief now: probe your area live with kovo-run, or prove a differential a round shows with kovo.prove.',
 }
 
 /** Session kinds with their own run-constant prompt head: the run's Root and a Root-spawned sub-worker. */
-export type SwarmSessionKind = 'root' | 'child_audit' | 'child_verify'
+export type SwarmSessionKind = 'root' | 'child_verify'
 
-/** The one role → prompt-head mapping: a sub-worker's head follows its spawn `mode` (audit vs verify). */
+/** The one role → prompt-head mapping. */
 export function sessionKindOf(role: SwarmSessionRole): SwarmSessionKind {
   switch (role.kind) {
     case 'root':
       return 'root'
     case 'child':
-      switch (role.mode) {
-        case 'audit':
-          return 'child_audit'
-        case 'verify':
-          return 'child_verify'
-        default:
-          return assertNever(role.mode, 'RootWorkerMode')
-      }
+      return 'child_verify'
     default:
       return assertNever(role, 'SwarmSessionRole')
-  }
-}
-
-/**
- * Dual-role routing: the immutable model role of a session kind, derived once per worker from its run-constant role
- * (never per turn: one serving pool per conversation keeps the provider KV prefix invariant). A source audit session
- * (source-first: deep reasoning over source) rides the run's reasoning pool; the Root and live verification
- * sessions ride the default pool. With no distinct reasoning pool bound, both roles are served identically.
- */
-export function modelRoleOf(kind: SwarmSessionKind): SwarmModelRole {
-  switch (kind) {
-    case 'child_audit':
-      return 'reasoning'
-    case 'root':
-    case 'child_verify':
-      return 'default'
-    default:
-      return assertNever(kind, 'SwarmSessionKind')
   }
 }
 

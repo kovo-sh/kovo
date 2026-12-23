@@ -119,7 +119,6 @@ const worker = (workerId: string): RuntimeRoundCaller => ({
   kind: 'swarm_worker',
   workerId,
   signal: new AbortController().signal,
-  lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
   refusedWrites: { refusedWrite: () => {} },
 })
 

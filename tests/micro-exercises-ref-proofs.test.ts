@@ -481,7 +481,7 @@ function hostSend(
       visited: new Set(),
       bump: () => {},
     },
-    new Map(ctx.runtime.personas.map(p => [p.id, p.tenant ?? null] as const)),
+    new Set(ctx.runtime.personas.map(p => p.id)),
     () => {},
     ctx.cell.seam.v9Transport!,
   )
