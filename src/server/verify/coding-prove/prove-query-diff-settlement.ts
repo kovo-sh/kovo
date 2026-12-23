@@ -2,8 +2,10 @@
  * Query-differential settlement (`layer: verify`; the `query_differential` arm, `oracles/query-differential.settle.ts`): the
  * round's boolean pairs (host-replayed base / second pair / untried styles when missing) sealed as one six-arm
  * `observational_quotient` window (`sixArmWindow`) and judged by the untouched kernel adapter
- * (`settleQueryDifferentialRound`) through the non-authz custody dispatcher. The script's own return value is never
- * consulted.
+ * (`settleQueryDifferentialRound`) through the non-authz custody dispatcher. A first-order round the kernel rejects
+ * whose recorded true / false stores were each followed by one identical handle-free read (`recordedTrigger`) is
+ * re-judged as a two-step `store -> trigger` round: the host replays the fresh window with that trigger read sent
+ * right after every store (`storedSixArmWindow`). The script's own return value is never consulted.
  */
 import type { OrderEpochId } from '../../core/ports/kernel-host-ports.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -13,6 +15,7 @@ import type {
   QueryDiffExchange,
   QueryDiffRound,
   QueryDiffVulnClass,
+  StoredQueryDiffRound,
 } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import type {
   QuotientArmName,
@@ -134,9 +137,9 @@ export async function settleQueryDifferential(
   const settleArms = async (abba: readonly RecordedRoundExchange[]): Promise<Settled> => {
     const window = await sixArmWindow(replayCtx, baselineEx, abba)
     if (window.kind === 'refused') return window
-    const round = sealQueryDiffRound(core, state, vulnClass, window.window)
+    const round = sealQueryDiffRound(core, state, vulnClass, window.window, null)
     const out = dispatchNonAuthzCustody({ family: 'query_differential', input: round })
-    return { kind: 'settled', window: window.window, out }
+    return { kind: 'settled', window: window.window, triggers: null, out }
   }
   const path = normalizePathTemplate(trueEx.path)
   let settled = await settleArms([trueEx, falseEx, pair2.trueEx, pair2.falseEx])
@@ -152,14 +155,29 @@ export async function settleQueryDifferential(
       break
     }
   }
-  const { window, out } = settled
+  const trigger = settled.out.confirmed ? null : recordedTrigger(state, trueEx, falseEx)
+  if (trigger !== null) {
+    const abba = [trueEx, falseEx, pair2.trueEx, pair2.falseEx]
+    const stored = await storedSixArmWindow(replayCtx, baselineEx, abba, trigger)
+    if (stored.kind === 'refused') replays.push(`store_then_trigger -> ${stored.reason}`)
+    else {
+      const round = sealQueryDiffRound(core, state, vulnClass, stored.window, stored.triggers)
+      const out = dispatchNonAuthzCustody({ family: 'query_differential', input: round })
+      replays.push(`store_then_trigger -> ${out.reasonCode}`)
+      if (out.confirmed)
+        settled = { kind: 'settled', window: stored.window, triggers: stored.triggers, out }
+    }
+  }
+  const { window, triggers, out } = settled
   core.onCounter?.(`coding_prove.query_differential.observational_quotient.${out.reasonCode}`)
   const replayNote =
     replays.length > 0 ? `; host replayed untried boolean styles: ${replays.join(', ')}` : ''
   const receipt = {
     vulnClass,
     witnessId: out.witnessId,
-    exchangeIds: ARM_NAMES.map(n => window[n].exchangeId),
+    exchangeIds: ARM_NAMES.flatMap(n =>
+      triggers === null ? [window[n].exchangeId] : [window[n].exchangeId, triggers[n].exchangeId],
+    ),
   }
   return relayCustodyOutcome(out, path, receipt, `${out.reason}${replayNote}`)
 }
@@ -178,6 +196,8 @@ type Settled =
   | {
       readonly kind: 'settled'
       readonly window: HostSixArmWindow
+      /** A two-step stored round's trigger read per store arm; `null`: a first-order round. */
+      readonly triggers: TriggerWindow | null
       readonly out: NonAuthzCustodyOutcome
     }
   | Extract<HostSixArmReplay, { readonly kind: 'refused' }>
@@ -206,6 +226,66 @@ async function sixArmWindow(
   return replayHostSixArmWindow(ctx, baselineEx, abba[0]!, abba[1]!)
 }
 
+/** The trigger read the host sent right after each store arm of a two-step window. */
+type TriggerWindow = Readonly<Record<QuotientArmName, RecordedRoundExchange>>
+
+/**
+ * The model's recorded trigger read of a two-step stored round, or `null`: the exchanges recorded right after the
+ * settled true and false stores are one identical request (method, target, body) carrying no host-minted handle and
+ * differing from the store request. The host replays that read verbatim; the kernel judges every rule itself.
+ */
+function recordedTrigger(
+  state: RoundState,
+  trueEx: RecordedRoundExchange,
+  falseEx: RecordedRoundExchange,
+): RecordedRoundExchange | null {
+  const next = (e: RecordedRoundExchange) =>
+    state.exchanges.filter(x => x.seq > e.seq).sort((a, b) => a.seq - b.seq)[0]
+  const key = (e: RecordedRoundExchange) =>
+    JSON.stringify([e.method.toUpperCase(), e.pathAndQuery, e.requestBody ?? null])
+  const [afterTrue, afterFalse] = [next(trueEx), next(falseEx)]
+  if (afterTrue === undefined || afterFalse === undefined) return null
+  const handleFree = afterTrue.usedHandles.length === 0 && afterFalse.usedHandles.length === 0
+  return handleFree && key(afterTrue) === key(afterFalse) && key(afterTrue) !== key(trueEx)
+    ? afterFalse
+    : null
+}
+
+/**
+ * A2 / A5#4: the host-replayed two-step window. The one host window replay (`replayHostSixArmWindow`: fresh mints,
+ * `base_1 < base_2 < t1 < f1 < f2 < t2`) with the recorded trigger read re-sent verbatim right after each store, so
+ * every trigger observes exactly its own store's state (`store_n < trigger_n < store_{n+1}` on the round counter).
+ */
+async function storedSixArmWindow(
+  ctx: QueryDiffReplayContext,
+  baselineEx: RecordedRoundExchange,
+  abba: readonly RecordedRoundExchange[],
+  trigger: RecordedRoundExchange,
+): Promise<
+  | {
+      readonly kind: 'replayed'
+      readonly window: HostSixArmWindow
+      readonly triggers: TriggerWindow
+    }
+  | Extract<HostSixArmReplay, { readonly kind: 'refused' }>
+> {
+  const after = new Map<string, RecordedRoundExchange>()
+  const paired: QueryDiffReplayContext = {
+    ...ctx,
+    replay: async (src, swaps) => {
+      const store = await ctx.replay(src, swaps)
+      after.set(store.exchangeId, await ctx.replay(trigger, []))
+      return store
+    },
+  }
+  const r = await replayHostSixArmWindow(paired, baselineEx, abba[0]!, abba[1]!)
+  if (r.kind === 'refused') return r
+  const triggers = Object.fromEntries(
+    ARM_NAMES.map(n => [n, after.get(r.window[n].exchangeId)!]),
+  ) as Record<QuotientArmName, RecordedRoundExchange>
+  return { kind: 'replayed', window: r.window, triggers }
+}
+
 /**
  * Seals one window for the kernel: each arm's raw wire planes, its host order stamp on the round counter
  * (`prove-host-order.ts`, one round epoch; never dispatched by this round = `unstamped`) and the arms' host-minted
@@ -216,6 +296,7 @@ function sealQueryDiffRound(
   state: RoundState,
   vulnClass: QueryDiffVulnClass,
   w: HostSixArmWindow,
+  triggers: TriggerWindow | null,
 ): QueryDiffRound {
   const epoch = `round-host-order:${core.runId}:${state.round}` as OrderEpochId
   const seal = (ex: RecordedRoundExchange): QueryDiffExchange => {
@@ -232,11 +313,20 @@ function sealQueryDiffRound(
             },
     }
   }
-  return {
+  const round = {
     vulnClass,
     arms: Object.fromEntries(ARM_NAMES.map(n => [n, seal(w[n])])) as QueryDiffRound['arms'],
     roundCanaries: roundCanariesOf(state, [w.true_1, w.false_1, w.true_2, w.false_2]),
   }
+  if (triggers === null) return round
+  const stored: StoredQueryDiffRound = {
+    ...round,
+    order: 'store_then_trigger',
+    triggers: Object.fromEntries(
+      ARM_NAMES.map(n => [n, seal(triggers[n])]),
+    ) as StoredQueryDiffRound['triggers'],
+  }
+  return stored
 }
 
 /** The recorded six-arm window (`sixArmWindow`), or `null` when no baseline repeat precedes every ABBA arm. */

@@ -11,7 +11,8 @@
  *
  * What becomes a record (existing host-observer variants; `peer` is always `host_observer`):
  * - `execve` whose filename or argv carries a journal-watched secret (any result: a `-ENOENT` exec of a nonexistent
- *   canary binary is the witness) -> `host_exec_observer`, `canaryDigest` = the watched digest in the filename.
+ *   canary binary is the witness) -> `host_exec_observer`, `canaryDigest` = the one watched digest in the filename
+ *   (`null` when it names none or several: a unique canary match, read by the kernel's `blind_exec` exec channel).
  * - successful `openat` whose path carries a watched secret -> `vfs_access` (`open_read` / `write` by access mode)
  *   with `path` = `sha256:<hex>` of the canonical path bytes (the raw path never enters the journal).
  * - `connect4` to the link-local metadata address -> `net_sinkhole`.
@@ -360,7 +361,10 @@ export class LabEbpfSensorCollector {
     const bytes = Buffer.concat(parts)
     if (this.#journal.watchedSecretDigestsIn(bytes).length === 0)
       return this.#unwatched(frame.truncated)
-    const canaryDigest = this.#journal.watchedSecretDigestsIn(filename)[0] ?? null
+    // Unique canary match: the filename names exactly one watched secret, else no canary (the kernel's
+    // `host_exec_observer` channel credits only `canaryDigest`, never the argv-wide digests).
+    const inFilename = this.#journal.watchedSecretDigestsIn(filename)
+    const canaryDigest = inFilename.length === 1 ? inFilename[0]! : null
     this.#appended(
       this.#journal.record(
         {

@@ -5,7 +5,7 @@
  * round's one counter, the host's single-pass `QuotientRequest` decode `decoded | contradicted | truncated`, the
  * whole-or-truncated response) plus one citation per arm name (`base_1 < base_2 < t1 < f1 < f2 < t2`, or the mirror;
  * an arm the host never recorded is `missing`) and the round's observation plane (`http_abba | db_wire_ast_diff |
- * db_snapshot_diff`).
+ * db_snapshot_diff | stored_trigger_abba`; a stored plane cites each arm's trigger read from the same ledger).
  *
  * The adapter only resolves citations and checks custody; every ordering, request, response and plane rule is the
  * effect's. It adds:
@@ -66,6 +66,17 @@ export interface SealedQuotientArm {
 export type CitedQuotientArm =
   | { readonly kind: 'observed'; readonly arm: ArmId }
   | { readonly kind: 'missing' }
+/**
+ * The round's observation plane: the effect's plane, except a two-step stored plane cites each arm's trigger read
+ * from the round ledger (the adapter resolves and custody-checks it like a store arm, never a caller-built arm).
+ */
+export type QuotientRoundPlane =
+  | Exclude<ObservationPlane, { readonly kind: 'stored_trigger_abba' }>
+  | {
+      readonly kind: 'stored_trigger_abba'
+      readonly triggers: Readonly<Record<QuotientArmName, CitedQuotientArm>>
+      readonly operandCanaries: RoundCanaries
+    }
 /** One host-sealed six-arm differential round. */
 export interface ObservationalQuotientRound {
   /** Every sealed arm the round cites, each exchange id once. */
@@ -75,7 +86,7 @@ export interface ObservationalQuotientRound {
   /** The decoded leaf path every arm fills. */
   readonly slot: string
   readonly arms: Readonly<Record<QuotientArmName, CitedQuotientArm>>
-  readonly plane: ObservationPlane
+  readonly plane: QuotientRoundPlane
 }
 
 const ARM_NAMES: readonly QuotientArmName[] = [
@@ -108,10 +119,11 @@ const fail = (rejectCode: Code, reason: string): Fail =>
   })
 
 /** Every operand canary the plane credits (the wire plane's per-arm canaries, else the two round canaries). */
-function planeCanaries(p: ObservationPlane): readonly QuotientCanary[] {
+function planeCanaries(p: QuotientRoundPlane): readonly QuotientCanary[] {
   switch (p.kind) {
     case 'http_abba':
     case 'db_snapshot_diff':
+    case 'stored_trigger_abba':
       return [p.operandCanaries.round_1, p.operandCanaries.round_2]
     case 'db_wire_ast_diff':
       return [p.canaries.true_1, p.canaries.false_1, p.canaries.true_2, p.canaries.false_2]
@@ -132,28 +144,39 @@ export function settleObservationalQuotientRound(
       return fail('causal_spec_malformed', `ledger_duplicate:${arm.exchangeId}`)
     ledger.set(arm.exchangeId, arm)
   }
-  const arms = new Map<QuotientArmName, QuotientArm>()
-  for (const name of ARM_NAMES) {
-    const cited = round.arms[name]
-    if (cited.kind === 'missing') return fail('causal_spec_malformed', `arm_missing:${name}`)
-    const sealed = ledger.get(cited.arm)
-    if (sealed === undefined) return fail('causal_spec_malformed', `arm_uncited:${name}`)
-    if (sealed.stamp.kind === 'unstamped')
-      return fail('causal_boundary_uncontrolled', `arm_unstamped:${name}`)
-    arms.set(name, {
-      exchangeId: sealed.exchangeId,
-      span: sealed.stamp.span,
-      request: sealed.request,
-      response: sealed.response,
-    })
+  const resolve = (
+    cited: Readonly<Record<QuotientArmName, CitedQuotientArm>>,
+    role: '' | 'trigger:',
+  ): Fail | Record<QuotientArmName, QuotientArm> => {
+    const arms = new Map<QuotientArmName, QuotientArm>()
+    for (const name of ARM_NAMES) {
+      const c = cited[name]
+      if (c.kind === 'missing') return fail('causal_spec_malformed', `arm_missing:${role}${name}`)
+      const sealed = ledger.get(c.arm)
+      if (sealed === undefined) return fail('causal_spec_malformed', `arm_uncited:${role}${name}`)
+      if (sealed.stamp.kind === 'unstamped')
+        return fail('causal_boundary_uncontrolled', `arm_unstamped:${role}${name}`)
+      arms.set(name, {
+        exchangeId: sealed.exchangeId,
+        span: sealed.stamp.span,
+        request: sealed.request,
+        response: sealed.response,
+      })
+    }
+    return Object.fromEntries(arms) as Record<QuotientArmName, QuotientArm>
   }
-  if (planeCanaries(round.plane).some(c => c.kind !== 'host_minted'))
+  const arms = resolve(round.arms, '')
+  if ('ok' in arms) return arms
+  const rp = round.plane
+  let plane: ObservationPlane
+  if (rp.kind === 'stored_trigger_abba') {
+    const triggers = resolve(rp.triggers, 'trigger:')
+    if ('ok' in triggers) return triggers
+    plane = { kind: 'stored_trigger_abba', triggers, operandCanaries: rp.operandCanaries }
+  } else plane = rp
+  if (planeCanaries(rp).some(c => c.kind !== 'host_minted'))
     return fail('causal_boundary_uncontrolled', 'operand_not_host_fresh')
-  const input: ObservationalQuotientInput = {
-    slot: round.slot,
-    arms: Object.fromEntries(arms) as Record<QuotientArmName, QuotientArm>,
-    plane: round.plane,
-  }
+  const input: ObservationalQuotientInput = { slot: round.slot, arms, plane }
   return evaluateObservationalQuotientEffect(round.probe, input)
 }
 
@@ -165,13 +188,24 @@ export interface QueryDiffExchange extends OutcomeExchange {
   readonly pathAndQuery: string
   readonly stamp: QuotientArmStamp
 }
-/** One host-recorded six-arm `query_differential` round (`false_2` is the claim's probe). */
-export interface QueryDiffRound {
+/** One host-recorded six-arm first-order `query_differential` round (`false_2` is the claim's probe). */
+export interface FirstOrderQueryDiffRound {
   readonly vulnClass: QueryDiffVulnClass
   readonly arms: Readonly<Record<QuotientArmName, QueryDiffExchange>>
   /** QA-C60-D6BF58B14D: the host-minted operand words of each ABBA round (`round_1` = `true_1 / false_1`). */
   readonly roundCanaries: RoundCanaries
 }
+/**
+ * A two-step stored round: `arms` are the six STORE requests (the slot rides them, `false_2`'s store is the probe),
+ * `triggers` the one identical read the host sent right after each store (`stored_trigger_abba`).
+ */
+export interface StoredQueryDiffRound extends FirstOrderQueryDiffRound {
+  readonly order: 'store_then_trigger'
+  readonly triggers: Readonly<Record<QuotientArmName, QueryDiffExchange>>
+}
+export type QueryDiffRound = FirstOrderQueryDiffRound | StoredQueryDiffRound
+const isStored = (r: QueryDiffRound): r is StoredQueryDiffRound =>
+  'order' in r && r.order === 'store_then_trigger'
 export interface QueryDiffVerdict {
   readonly confirmed: boolean
   readonly oracleId: 'query_differential'
@@ -388,7 +422,9 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
     })
   const reject = (r: Fail, witness = probe): QueryDiffVerdict =>
     verdict(r.unsat.reason.split(':', 1)[0]!, `${r.rejectCode}: ${r.unsat.reason}`, witness)
-  const exchanges = ARM_NAMES.map(n => arms[n])
+  const stored = isStored(input) ? input : null
+  const triggerExchanges = stored === null ? [] : ARM_NAMES.map(n => stored.triggers[n])
+  const exchanges = [...ARM_NAMES.map(n => arms[n]), ...triggerExchanges]
   if (new Set(exchanges.map(e => e.exchangeId)).size !== exchanges.length)
     return reject(fail('causal_spec_malformed', 'duplicate_exchange'))
   let view: EvidenceView
@@ -405,18 +441,22 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
     throw err
   }
   const unslotted = unslottedHeaders(arms)
+  // A trigger's per-request nonces are judged over the six triggers themselves (the same polarity-blind rule).
+  const triggerUnslotted = stored === null ? unslotted : unslottedHeaders(stored.triggers)
   const ledger: SealedQuotientArm[] = []
   for (const [k, e] of exchanges.entries()) {
+    const name =
+      k < ARM_NAMES.length ? ARM_NAMES[k]! : `trigger:${ARM_NAMES[k - ARM_NAMES.length]!}`
     const response = sealedQuotientResponse(view, e)
     if (response === 'contradicted')
       return reject(
-        fail('causal_effect_unwitnessed', `response_duplicate_key:${ARM_NAMES[k]}`),
+        fail('causal_effect_unwitnessed', `response_duplicate_key:${name}`),
         e.exchangeId,
       )
     ledger.push({
       exchangeId: e.exchangeId,
       stamp: e.stamp,
-      request: sealedQuotientRequest(view, e, unslotted),
+      request: sealedQuotientRequest(view, e, k < ARM_NAMES.length ? unslotted : triggerUnslotted),
       response,
     })
   }
@@ -434,13 +474,25 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
   const cite = Object.fromEntries(
     ARM_NAMES.map(n => [n, { kind: 'observed', arm: arms[n].exchangeId }] as const),
   ) as Record<QuotientArmName, CitedQuotientArm>
+  const plane: QuotientRoundPlane =
+    stored === null
+      ? { kind: 'http_abba', operandCanaries: input.roundCanaries }
+      : {
+          kind: 'stored_trigger_abba',
+          operandCanaries: input.roundCanaries,
+          triggers: Object.fromEntries(
+            ARM_NAMES.map(
+              n => [n, { kind: 'observed', arm: stored.triggers[n].exchangeId }] as const,
+            ),
+          ) as Record<QuotientArmName, CitedQuotientArm>,
+        }
   const settle = (sealed: readonly SealedQuotientArm[]) =>
     settleObservationalQuotientRound({
       ledger: sealed,
       probe,
       slot: split[0] ?? '',
       arms: cite,
-      plane: { kind: 'http_abba', operandCanaries: input.roundCanaries },
+      plane,
     })
   // Custody, order and the request plane judge before any response (the effect's own precedence): the round settled
   // with every response unread stops at its first earlier miss, else at `response_truncated`. A response-plane error
@@ -449,15 +501,21 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
   if (!unread.ok && unread.unsat.reason !== 'response_truncated') return reject(unread)
   // Then the folded outcome, in the effect's group order (baseline, true, false): an envelope-level error (`200`
   // carrying a GraphQL / JSON-RPC error) is no observable predicate result. A cut response is the effect's to judge.
+  // A stored round folds its stores' outcomes, then its triggers' (the trigger read is the observation).
   if (ledger.every(arm => arm.response.kind === 'whole')) {
-    for (const [code, names] of OUTCOME_GROUPS) {
-      const errored = names.find(n => !outcomeIsOk(foldOutcome(arms[n])))
-      if (errored !== undefined)
-        return reject(
-          fail('causal_effect_unwitnessed', `${code}:${errored}`),
-          arms[errored].exchangeId,
-        )
-    }
+    const planes =
+      stored === null
+        ? [['', arms] as const]
+        : [['', arms] as const, ['trigger:', stored.triggers] as const]
+    for (const [role, read] of planes)
+      for (const [code, names] of OUTCOME_GROUPS) {
+        const errored = names.find(n => !outcomeIsOk(foldOutcome(read[n])))
+        if (errored !== undefined)
+          return reject(
+            fail('causal_effect_unwitnessed', `${code}:${role}${errored}`),
+            read[errored].exchangeId,
+          )
+      }
   }
   const result = settle(ledger)
   if (!result.ok) return reject(result)
@@ -465,6 +523,8 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
     return verdict('error_only_evidence', 'sqli_error is never confirmed by a boolean quotient')
   return verdict(
     'confirmed',
-    'base ≈ true ≠ false outside repeat-drift noise across two host-fresh ABBA pairs',
+    stored === null
+      ? 'base ≈ true ≠ false outside repeat-drift noise across two host-fresh ABBA pairs'
+      : 'stored base ≈ true ≠ false on the trigger reads outside repeat-drift noise across two host-fresh ABBA pairs',
   )
 }

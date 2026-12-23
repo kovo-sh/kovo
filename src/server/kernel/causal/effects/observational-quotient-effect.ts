@@ -17,7 +17,13 @@
  *    arm's order window carries its `requestCorrelationId`, and the injected skeleton differs from the baseline's;
  *    a truncated envelope, an unread record or an `orderEpochId` mismatch fails closed;
  *  - `db_snapshot_diff`: the per-arm host-signed `(pre, post)` read pair bracketing that arm alone under broker origin
- *    quiescence; confirms the row delta homomorphism `Delta(base) = Delta(true) ≠ Delta(false)` strictly.
+ *    quiescence; confirms the row delta homomorphism `Delta(base) = Delta(true) ≠ Delta(false)` strictly;
+ *  - `stored_trigger_abba` (two-step `store -> trigger`): the six arms are the STORE requests (the slot rides them),
+ *    each followed by one host-sent trigger read bracketed between its own store and the next arm (`store_n <
+ *    trigger_n < store_{n+1}` on the one counter). All six triggers are the one identical decoded request (no slot,
+ *    no operand: only the stored state splits them) and the `http_abba` quotient runs on the trigger responses under
+ *    the same `http_boolean_pair` operand control, so a parameterized / escaped clean twin that stores the operand
+ *    as data reads `true ≠ base` (or `true ≈ false`) and never confirms.
  * Ported `query-differential.ts` guards: causal ordering, `route_mismatch`, `operation_unbound`,
  * `request_contradicted`, `same_request_arms`, `true_arm_replays_baseline`, `false_arm_error` (plus fresh repeats and
  * all six arms `2xx`). The two observational planes (`http_abba`, `db_snapshot_diff`) credit `base ≈ true ≠ false`
@@ -106,6 +112,12 @@ export type ObservationPlane =
       readonly kind: 'db_snapshot_diff'
       readonly originQuiesce: DbRowDiffOriginQuiesce
       readonly snapshots: Readonly<Record<QuotientArmName, SnapshotPair>>
+      readonly operandCanaries: RoundCanaries
+    }
+  | {
+      readonly kind: 'stored_trigger_abba'
+      /** Each store arm's trigger read: the one identical request the host sent right after that store completed. */
+      readonly triggers: Readonly<Record<QuotientArmName, QuotientArm>>
       readonly operandCanaries: RoundCanaries
     }
 export interface ObservationalQuotientInput {
@@ -254,6 +266,8 @@ export function evaluateObservationalQuotientEffect(
       return wireAstQuotient(p, a, v)
     case 'db_snapshot_diff':
       return controlled(v, p.operandCanaries, 'exact_canary_words', snapshotQuotient(p, a))
+    case 'stored_trigger_abba':
+      return controlled(v, p.operandCanaries, 'http_boolean_pair', storedTriggerQuotient(p, a))
     default: {
       const unknown: never = p
       return spec(`plane_unsupported:${canon(unknown)}`)
@@ -382,6 +396,62 @@ function httpQuotient(
     return unwitnessed(baseDrift ? 'ambiguous_baseline_volatile' : 'ambiguous_repeat_volatile')
   }
   return Object.freeze({ ok: true, entropyBits: 0 })
+}
+
+/**
+ * The two-step `store -> trigger` plane (module doc): every trigger is a distinct stamped exchange on the stores'
+ * epoch, bracketed after its own store and before any other arm's store or trigger, the six triggers one identical
+ * decoded request, each whole and `2xx`; then the `http_abba` quotient over the trigger reads.
+ */
+function storedTriggerQuotient(
+  p: Extract<ObservationPlane, { kind: 'stored_trigger_abba' }>,
+  a: Readonly<Record<QuotientArmName, QuotientArm>>,
+): ObservationalQuotientResult {
+  const t = p.triggers
+  const triggers = ARM_NAMES.map(n => t[n])
+  const ids = [...ARM_NAMES.map(n => a[n].exchangeId), ...triggers.map(x => x.exchangeId)]
+  if (new Set(ids).size !== ids.length) return spec('duplicate_exchange')
+  const epoch = a.base_1.span.orderEpochId
+  if (
+    !triggers.every(
+      x =>
+        x.span.orderEpochId === epoch &&
+        isOrder(x.span.startOrder) &&
+        isOrder(x.span.endOrder) &&
+        x.span.startOrder <= x.span.endOrder,
+    )
+  )
+    return spec('arm_stamp_malformed')
+  // The bracket: store_n done < trigger_n sent, and no other arm's store or trigger touches [store_n, trigger_n].
+  const overlaps = (s: OrderSpan, lo: number, hi: number): boolean =>
+    s.endOrder >= lo && s.startOrder <= hi
+  for (const n of ARM_NAMES) {
+    const [lo, hi] = [a[n].span.startOrder, t[n].span.endOrder]
+    if (!before(a[n].span, t[n].span)) return uncontrolled('trigger_not_after_store')
+    if (
+      ARM_NAMES.some(m => m !== n && (overlaps(a[m].span, lo, hi) || overlaps(t[m].span, lo, hi)))
+    )
+      return uncontrolled('trigger_bracket_unbound')
+  }
+  if (triggers.some(x => x.request.kind === 'contradicted')) return spec('request_contradicted')
+  if (triggers.some(x => x.request.kind === 'truncated')) return unwitnessed('request_truncated')
+  // One identical trigger request: every decoded leaf equal, so no operand or slot rides a trigger.
+  const triggerKey = (r: QuotientRequest): string =>
+    r.kind === 'decoded'
+      ? canon([
+          r.method,
+          r.route,
+          r.operation,
+          r.leaves.map(l => [l.path, l.value]).sort((x, y) => (canon(x) < canon(y) ? -1 : 1)),
+        ])
+      : r.kind
+  const key0 = triggerKey(t.base_1.request)
+  if (triggers.some(x => triggerKey(x.request) !== key0)) return spec('trigger_variance')
+  if (triggers.some(x => x.response.kind === 'truncated')) return unwitnessed('response_truncated')
+  if (![t.base_1, t.base_2].every(x => is2xx(x.response))) return uncontrolled('baseline_error')
+  if (![t.true_1, t.true_2].every(x => is2xx(x.response))) return unwitnessed('true_arm_error')
+  if (![t.false_1, t.false_2].every(x => is2xx(x.response))) return uncontrolled('false_arm_error')
+  return httpQuotient(t)
 }
 
 /** `base ≈ true ≠ false` on both pairs; every same-request repeat stable (`equal`), every inequality `differs`. */

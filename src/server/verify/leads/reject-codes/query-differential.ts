@@ -34,6 +34,12 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
     // Every true / false difference lies inside repeat-drift Noise: ambiguous, never evidence either way.
     ambiguous_baseline_volatile: 'inconclusive',
     ambiguous_repeat_volatile: 'inconclusive',
+    // A2 / A5#4 two-step `store -> trigger` round: the six trigger reads must be one identical request (no slot or
+    // operand rides a trigger): re-send one fixed read after every store.
+    trigger_variance: 'flash_suppliable',
+    // The host sends each trigger right after its own store (`store_n < trigger_n < store_{n+1}`).
+    trigger_not_after_store: 'integrity',
+    trigger_bracket_unbound: 'integrity',
     baseline_not_repeated: 'integrity',
     arm_unsealable: 'integrity',
     arm_missing: 'integrity',
