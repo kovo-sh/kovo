@@ -15,6 +15,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
+import { runtimeConfigEnv } from '../core/config/index.ts'
 import { redact } from '../redact.ts'
 import { resolveBoundedBudgetCap, resolveStartupConcurrency, runBoundedParallel, settledValuesOrThrow } from '../run-safety-budgets.ts'
 import { hasGithubPat } from '../github-auth.ts'
@@ -131,6 +132,11 @@ function listLinkedGithubRepos(dataDir: string, projectId: string): LinkedRepo[]
   return linked
 }
 
+/** The server env minus every inherited `GIT_*`: a hook / worktree / `rebase --exec` `GIT_DIR` must never redirect the HEAD pin. */
+function gitReadEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(runtimeConfigEnv()).filter(([key]) => !key.startsWith('GIT_')))
+}
+
 function readCachedHead(repoDir: string): Promise<{ commitSha: string | null; branch: string | null }> {
   const git = (args: string[]) => new Promise<string | null>(resolve => {
     execFile('git', [
@@ -141,7 +147,7 @@ function readCachedHead(repoDir: string): Promise<{ commitSha: string | null; br
       '-c', 'protocol.file.allow=never',
       '-c', 'protocol.ext.allow=never',
       ...args,
-    ], { encoding: 'utf8', timeout: GIT_READ_TIMEOUT_MS }, (err, stdout) => resolve(err ? null : stdout.trim() || null))
+    ], { encoding: 'utf8', timeout: GIT_READ_TIMEOUT_MS, env: gitReadEnv() }, (err, stdout) => resolve(err ? null : stdout.trim() || null))
   })
   if (!existsSync(join(repoDir, '.git'))) return Promise.resolve({ commitSha: null, branch: null })
   return Promise.all([git(['rev-parse', '--short', 'HEAD']), git(['rev-parse', '--abbrev-ref', 'HEAD'])])
