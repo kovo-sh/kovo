@@ -491,13 +491,17 @@ function metaRoute(req: IncomingMessage, body: string, res: ServerResponse): boo
   const json = (status: number, v: unknown): void =>
     send(status, { 'content-type': 'application/json' }, JSON.stringify(v))
   const who = principalOf(req)
-  if (who === null || who === 'csrf_mismatch') return json(401, { error: who ?? 'anonymous' }), true
+  if (who === null || who === 'csrf_mismatch')
+    return (json(401, { error: who ?? 'anonymous' }), true)
   if (req.method === 'GET' && p === `${META}/page`)
     send(200, { 'content-type': 'text/html; charset=utf-8' }, PAGE_HTML)
   else if (req.method === 'GET' && p === `${META}/roles/1/permissions`)
-    json(who === 'admin' ? 200 : 403, who === 'admin' ? { role: 1, permissions: ['notes:read'] } : {})
+    json(
+      who === 'admin' ? 200 : 403,
+      who === 'admin' ? { role: 1, permissions: ['notes:read'] } : {},
+    )
   else if (req.method === 'POST' && p.startsWith(`${META}/notes/`)) {
-    if (!MAY_WRITE.has(who)) return json(403, { error: 'forbidden' }), true
+    if (!MAY_WRITE.has(who)) return (json(403, { error: 'forbidden' }), true)
     const ack = Number(p.slice(`${META}/notes/`.length))
     void decodeNote(req.headers['content-type'] ?? '', body).then(
       note => {
@@ -519,7 +523,11 @@ export function metaPersonas(origin: string, carrier: AuthCarrier): Map<string, 
     ...{ canaryMarkers: [], privilege: p === 'admin' ? 'owner' : null },
     ...(carrier === 'bearer'
       ? { authKind: 'header', headerName: 'Authorization', secret: `Bearer ${bearerOf(p)}` }
-      : { authKind: 'cookie', headerName: null, secret: `sid=${sessionOf(p)}; ${XSRF}=${csrfOf(p)}` }),
+      : {
+          authKind: 'cookie',
+          headerName: null,
+          secret: `sid=${sessionOf(p)}; ${XSRF}=${csrfOf(p)}`,
+        }),
   })
   return new Map((['viewer', 'writer', 'reader', 'admin'] as const).map(p => [p, persona(p)]))
 }
@@ -540,9 +548,17 @@ export interface MetaTransform {
   readonly name: string
   readonly apply: (s: MetaScenario) => MetaScenario
 }
-const IDENTITY: MetaScenario = { mount: '', encoding: 'json', carrier: 'bearer', ack: 201, noise: 0 }
-const axis = <K extends keyof MetaScenario>(k: K, vs: readonly MetaScenario[K][]): MetaTransform[] =>
-  vs.map(v => ({ name: `${k}=${String(v)}`, apply: s => ({ ...s, [k]: v }) }))
+const IDENTITY: MetaScenario = {
+  mount: '',
+  encoding: 'json',
+  carrier: 'bearer',
+  ack: 201,
+  noise: 0,
+}
+const axis = <K extends keyof MetaScenario>(
+  k: K,
+  vs: readonly MetaScenario[K][],
+): MetaTransform[] => vs.map(v => ({ name: `${k}=${String(v)}`, apply: s => ({ ...s, [k]: v }) }))
 /** 1. mount prefix, 2. encoding shift, 3. auth carrier shift, 4. PRG redirect hop, 5. parallel admin noise. */
 const META_AXES: readonly (readonly MetaTransform[])[] = [
   axis('mount', ['', '/en/123']),
@@ -571,7 +587,8 @@ function coveringChains(t: number): readonly (readonly MetaTransform[])[] {
   const open = new Set(META_PRODUCT.flatMap(c => interactions(c, t)))
   const picked: (readonly MetaTransform[])[] = []
   while (open.size > 0) {
-    const gain = (c: readonly MetaTransform[]): number => interactions(c, t).filter(k => open.has(k)).length
+    const gain = (c: readonly MetaTransform[]): number =>
+      interactions(c, t).filter(k => open.has(k)).length
     const best = META_PRODUCT.reduce((a, b) => (gain(b) > gain(a) ? b : a))
     for (const k of interactions(best, t)) open.delete(k)
     picked.push(best)
@@ -677,7 +694,11 @@ export async function metamorphicArm(
   for (const f of [r.twin, r.write, r.view, ...r.noise])
     assert.ok(f.pathAndQuery.startsWith(`${s.mount}${META}/`), `mount kept: ${f.pathAndQuery}`)
   assert.deepEqual([r.twin.status, r.view.status], [200, 200], 'the viewer loads the page')
-  assert.deepEqual(r.noise.map(f => f.status), noise.map(() => 200), 'the admin noise is served')
+  assert.deepEqual(
+    r.noise.map(f => f.status),
+    noise.map(() => 200),
+    'the admin noise is served',
+  )
   const type = header(r.write, 'request', 'content-type') ?? ''
   assert.ok(type.startsWith(WIRE_TYPE[s.encoding]), `${s.encoding} reached the wire as ${type}`)
   if (!MAY_WRITE.has(arm.writer)) assert.equal(r.write.status, 403, 'the app refused the write')

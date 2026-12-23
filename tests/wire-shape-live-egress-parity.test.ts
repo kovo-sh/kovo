@@ -807,7 +807,10 @@ describe('cases 6-11: RFC wire-codec edge encodings through live-egress, the hos
 
 const attested = (f: HostExchangeFact): Raw => ({
   ...rawOf(f, null),
-  wireAuthCustody: { kind: 'projected', custody: f.wireAuthCustody ?? assert.fail(`${f.exchangeId} unattested`) },
+  wireAuthCustody: {
+    kind: 'projected',
+    custody: f.wireAuthCustody ?? assert.fail(`${f.exchangeId} unattested`),
+  },
 })
 
 /** One stored round on one persona egress; background noise rides the same fact log and joins the ledger in host order. */
