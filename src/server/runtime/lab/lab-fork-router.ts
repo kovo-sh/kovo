@@ -40,7 +40,6 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { Server as TcpServer } from 'node:net'
 import { assertNever } from '../../../shared/run-status.ts'
 import { canonicalJson } from '../../core/scope/policy-manifest.ts'
-import { waitForHealthCheck } from '../../lab-proxy.ts'
 import { readLabRunRecord, writeLabRunRecord } from '../sandbox/container-supervisor.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import {
@@ -90,7 +89,7 @@ import {
 } from './lab-proxy-relay.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostics.ts'
+import { waitForForkHealthOrExit } from './lab-attach-fork-launch.ts'
 import type { LabPrimaryData, LabPrimaryVolume, LabPrimaryVolumePort } from './lab-runner-base.ts'
 import { reapLabLaunchContainers } from './lab-runner-launch.ts'
 import type {
@@ -609,17 +608,12 @@ export class LabForkRouter {
       forwarder = bound.server
       trackForwarderSockets(bound.server)
       const origin = `http://127.0.0.1:${bound.port}`
-      await waitForHealthCheck(
-        origin,
-        template.healthPath,
-        template.healthTimeoutMs,
-        Date.now(),
+      const { healthPath, healthTimeoutMs: timeoutMs } = template
+      await waitForForkHealthOrExit(
+        docker,
+        { origin, healthPath, timeoutMs, containerName },
         signal,
-      ).catch(async (err: unknown) => {
-        throw signal.aborted
-          ? err
-          : await withLabContainerExitDiagnostics(docker, containerName, err)
-      })
+      )
       return {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',

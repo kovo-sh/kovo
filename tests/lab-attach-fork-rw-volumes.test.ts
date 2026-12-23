@@ -1,0 +1,280 @@
+/**
+ * Attach fork (hermetic, < 5s, scripted engine edge + real `ContainerSupervisor`): a primary's private writable state
+ * and its tmpfs survive into the fork, and a fork whose container exits while booting fails at once.
+ *
+ * - Every writable named volume of the primary (`/app/var`: cache / sessions) is cloned write-ahead into a per-fork
+ *   labelled volume (copied read-only from the live volume, as the fork user) and mounted WRITABLE; the live volume is
+ *   never mounted. A bind mount (`/app/config`, even a writable one) and a read-only volume stay `readonly`.
+ * - Every primary tmpfs (`HostConfig.Tmpfs` and a `Mounts` `Type: tmpfs` entry) is the fork's own `--tmpfs`, its
+ *   `suid` / `dev` options stripped and `nosuid,nodev` set.
+ * - `waitForForkHealthOrExit`: a fork container reporting `Running: false` fails the launch in well under its 30s
+ *   health window with its status, exit code and sanitized log tail; every cloned volume is reaped on a normal
+ *   `dispose()`, on that early exit and on a failed `docker run` (0 leaked volumes, write-ahead record cleared).
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
+import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
+import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
+import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+
+const ORIGIN = 'http://127.0.0.1:18080'
+const PRIMARY_ID = 'a'.repeat(64)
+const DB_ID = 'b'.repeat(64)
+const IMAGE = `sha256:${'c'.repeat(64)}`
+const LIVE_PG: DbConnection = {
+  engine: 'postgres',
+  container: DB_ID,
+  user: 'app',
+  database: 'appdb',
+  auth: { kind: 'container_local' },
+}
+const LOG_TAIL = 'boot: cannot write /app/var/cache/compiled.php'
+
+interface EngineOptions {
+  /** The fork container's `State` once it is running (default: running). */
+  readonly exited?: boolean
+  readonly failRun?: boolean
+}
+
+/** The scripted engine: attach resolver, primary inspect, the cloned-server fork plane, fork state and logs. */
+function fakeEngine(forkHostPort: number, opts: EngineOptions = {}) {
+  const calls: string[][] = []
+  const pg = pgForkEngine({
+    network: 'app-a_backend',
+    servers: [{ container: DB_ID, aliases: ['db'] }],
+    peers: [],
+  })
+  const docker: DockerRunner = async args => {
+    calls.push([...args])
+    const forkRun = args[0] === 'run' && (nameOf(args) ?? '').startsWith('kovo-lab-fork-')
+    if (forkRun && opts.failRun) throw new Error('engine: run failed')
+    const answered = pg.answer(args)
+    if (answered !== undefined) return answered
+    const [verb] = args
+    const target = args.at(-1) ?? ''
+    if (verb === 'ps') return `${PRIMARY_ID}\n${DB_ID}\n`
+    if (verb === 'inspect' && args[2]?.startsWith('[{{json .Id}}')) {
+      const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
+      const labels = { 'com.docker.compose.project': 'app-a' }
+      return [
+        JSON.stringify([PRIMARY_ID, ports, labels]),
+        JSON.stringify([DB_ID, { '5432/tcp': null }, labels]),
+      ].join('\n')
+    }
+    if (verb === 'inspect' && args[2] === '{{json .}}')
+      return JSON.stringify({
+        Id: PRIMARY_ID,
+        Name: '/app-a-web-1',
+        Image: IMAGE,
+        Config: {
+          Env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'],
+          Cmd: ['php-fpm'],
+          Entrypoint: [],
+          User: '1000:1000',
+          WorkingDir: '/app',
+        },
+        HostConfig: { Tmpfs: { '/tmp': 'rw,suid,dev,exec,size=64m' } },
+        Mounts: [
+          { Type: 'volume', Name: 'app-a_var', Destination: '/app/var', RW: true },
+          { Type: 'volume', Name: 'app-a_assets', Destination: '/app/public/assets', RW: false },
+          { Type: 'bind', Source: '/srv/app-a/config', Destination: '/app/config', RW: true },
+          { Type: 'tmpfs', Source: '', Destination: '/run/app', RW: true },
+        ],
+        NetworkSettings: {
+          Ports: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] },
+          Networks: { 'app-a_backend': {} },
+        },
+      })
+    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Ports}}')
+      return JSON.stringify({
+        '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(forkHostPort) }],
+      })
+    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Networks}}')
+      return JSON.stringify({ 'app-a_backend': {} })
+    if (
+      verb === 'inspect' &&
+      args.includes('{{json .State}}') &&
+      target.startsWith('kovo-lab-fork-')
+    )
+      return JSON.stringify(
+        opts.exited
+          ? { Running: false, Status: 'exited', ExitCode: 1, OOMKilled: false }
+          : { Running: true, Status: 'running', ExitCode: 0, OOMKilled: false },
+      )
+    if (verb === 'inspect' && args.includes('{{json .Config.Env}}'))
+      return JSON.stringify(['DATABASE_URL=postgres://app:pw@db:5432/appdb'])
+    if (verb === 'logs' && target.startsWith('kovo-lab-fork-')) return `${LOG_TAIL}\n`
+    return ''
+  }
+  return { calls, docker, pg }
+}
+
+function harness(t: TestContext, engine: ReturnType<typeof fakeEngine>, healthTimeoutMs: number) {
+  const stateDir = mkdtempSync(join(tmpdir(), 'krw-'))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  const universe = createLabUniversePort({ standby: 1 })
+  t.after(() => universe.disposeAll())
+  const supervisor = new ContainerSupervisor({
+    docker: engine.docker,
+    stateDir,
+    ownerPid: process.pid,
+  })
+  const router = new LabAttachForkRouter({
+    exec: { run: (argv, signal) => engine.docker([...argv], signal) },
+    discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
+    supervisor,
+    universe,
+    healthTimeoutMs,
+    relayImage: { kind: 'lab_proxy_default' },
+    env: {},
+  })
+  return { router, stateDir }
+}
+
+const nameOf = (argv: readonly string[]): string | undefined =>
+  argv.includes('--name') ? argv[argv.indexOf('--name') + 1] : undefined
+const forkRunOf = (calls: readonly string[][]): string[] | undefined =>
+  calls.find(a => a[0] === 'run' && (nameOf(a) ?? '').startsWith('kovo-lab-fork-'))
+/** The `cp -a` helper that seeded the clone mounted at `target`, and that clone's name. */
+function appCloneOf(calls: readonly string[][], target: string) {
+  const helper = calls.find(
+    a =>
+      a[0] === 'run' &&
+      a[a.indexOf('--entrypoint') + 1] === 'cp' &&
+      flagValues(a, '--mount').some(m => m.endsWith(`,target=${target}`)),
+  )
+  assert.ok(helper, `a clone helper seeded ${target}`)
+  const into = flagValues(helper, '--mount').find(m => m.endsWith(`,target=${target}`)) ?? ''
+  const name = into.split(',')[1]?.slice('source='.length) ?? ''
+  return { helper, name }
+}
+
+async function health(t: TestContext, status: number): Promise<number> {
+  return (
+    await listenDisposable(t, (_req, res) => {
+      res.statusCode = status
+      res.end()
+    })
+  ).port
+}
+
+test('attach fork clones every writable app volume RW, keeps binds readonly and preserves every tmpfs', async t => {
+  const engine = fakeEngine(await health(t, 200))
+  const h = harness(t, engine, 3_000)
+  const outcome = await h.router.portFor('run-rw', ORIGIN).fork(AbortSignal.timeout(4_000))
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  if (outcome.kind !== 'forked') return
+  const run = forkRunOf(engine.calls)
+  assert.ok(run)
+  assertSandboxRuleArgv(run, 'lab')
+  const { helper, name: clone } = appCloneOf(engine.calls, '/app/var')
+  assertSandboxRuleArgv(helper, 'lab')
+  // The clone is seeded read-only from the live volume, as the fork's own user, on the primary's image, offline.
+  assert.ok(
+    flagValues(helper, '--mount').includes(
+      'type=volume,source=app-a_var,target=/kovo-baseline,readonly',
+    ),
+  )
+  assert.deepEqual(flagValues(helper, '--user'), ['1000:1000'])
+  assert.deepEqual(flagValues(helper, '--network'), ['none'])
+  assert.ok(helper.includes(IMAGE))
+  const create = engine.calls.find(
+    a => a[0] === 'volume' && a[1] === 'create' && a.at(-1) === clone,
+  )
+  assert.ok(create?.includes('dev.kovo.role=fork'), 'the clone volume is labelled role=fork')
+  assert.deepEqual(flagValues(run, '--mount'), [
+    `type=volume,source=${clone},target=/app/var`,
+    'type=volume,source=app-a_assets,target=/app/public/assets,readonly',
+    'type=bind,source=/srv/app-a/config,target=/app/config,readonly',
+  ])
+  assert.ok(
+    !run.some(a => a.includes('source=app-a_var,')),
+    'the live writable volume is never mounted',
+  )
+  assert.deepEqual(flagValues(run, '--tmpfs'), [
+    '/tmp:rw,exec,size=64m,nosuid,nodev',
+    '/run/app:nosuid,nodev',
+  ])
+  const record = readLabRunRecord(h.stateDir, 'run-rw')
+  assert.ok(record?.volumes.includes(clone), 'the clone is named write-ahead')
+
+  await outcome.fork.dispose()
+  assert.ok(engine.pg.removedVolumes.includes(clone), 'dispose removes the app clone')
+  assert.ok(!readLabRunRecord(h.stateDir, 'run-rw')?.volumes.includes(clone))
+  await h.router.disposeRun('run-rw')
+  assert.deepEqual(
+    [...engine.pg.removedVolumes].sort(),
+    [...engine.pg.volumes].sort(),
+    '0 leaked volumes',
+  )
+  assert.equal(readLabRunRecord(h.stateDir, 'run-rw'), null)
+})
+
+test('a fork container that exits while booting fails fast (30s window) with its exit code and log tail', async t => {
+  const engine = fakeEngine(await health(t, 503), { exited: true })
+  const h = harness(t, engine, 30_000)
+  const startedAt = Date.now()
+  await assert.rejects(
+    h.router.portFor('run-exit', ORIGIN).fork(AbortSignal.timeout(10_000)),
+    err => {
+      assert.ok(err instanceof Error)
+      assert.match(err.message, /stopped before its health check passed/)
+      assert.match(err.message, /status=exited exitCode=1 oomKilled=false/)
+      assert.ok(err.message.includes(LOG_TAIL), err.message)
+      assert.doesNotMatch(err.message, /timed out/)
+      return true
+    },
+  )
+  // Structural: the caller's 10s signal is far inside the 30s health window, so only the liveness poll ends it.
+  checkPerfBudget({
+    file: import.meta.filename,
+    name: 'fork-exit-fast-fail',
+    ms: Date.now() - startedAt,
+    budgetMs: 2_000,
+  })
+  const run = forkRunOf(engine.calls)
+  assert.ok(run)
+  const container = nameOf(run) ?? ''
+  assert.ok(
+    engine.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(container)),
+    'the exited fork is reaped through ContainerSupervisor',
+  )
+  const { name: clone } = appCloneOf(engine.calls, '/app/var')
+  assert.ok(engine.pg.removedVolumes.includes(clone), 'the failed launch removes the app clone')
+  assert.ok(!readLabRunRecord(h.stateDir, 'run-exit')?.volumes.includes(clone))
+  await h.router.disposeRun('run-exit')
+  assert.deepEqual(
+    [...engine.pg.removedVolumes].sort(),
+    [...engine.pg.volumes].sort(),
+    '0 leaked volumes',
+  )
+  assert.equal(readLabRunRecord(h.stateDir, 'run-exit'), null)
+})
+
+test('a failed fork `docker run` reaps every cloned app volume', async t => {
+  const engine = fakeEngine(await health(t, 200), { failRun: true })
+  const h = harness(t, engine, 3_000)
+  await assert.rejects(
+    h.router.portFor('run-fail', ORIGIN).fork(AbortSignal.timeout(4_000)),
+    /run failed/,
+  )
+  const { name: clone } = appCloneOf(engine.calls, '/app/var')
+  assert.ok(engine.pg.removedVolumes.includes(clone))
+  await h.router.disposeRun('run-fail')
+  assert.deepEqual(
+    [...engine.pg.removedVolumes].sort(),
+    [...engine.pg.volumes].sort(),
+    '0 leaked volumes',
+  )
+  assert.equal(readLabRunRecord(h.stateDir, 'run-fail'), null)
+})
