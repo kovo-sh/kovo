@@ -12,7 +12,13 @@ import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
 import type { ProbeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
 import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
-import type { DbRowTarget, DbSnapshotOwnershipContext } from '../../runtime/lab/db-row-snapshot.ts'
+import type {
+  DbPlantChoice,
+  DbRowTarget,
+  DbSnapshotOwnershipContext,
+  DbSnapshotReadOutcome,
+} from '../../runtime/lab/db-row-snapshot.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import { boundSnapshotPort, norm } from './prove-db-bracket-scope.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -22,6 +28,24 @@ import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.t
 export interface BracketAddress {
   readonly target: DbRowTarget
   readonly slot: ProbeAddressSlot['kind']
+}
+
+/** One keyed read on the bracket's own database (`plant`). */
+export function captureOn(
+  port: NonNullable<ReturnType<typeof boundSnapshotPort>>,
+  plant: DbPlantChoice,
+  targets: readonly DbRowTarget[],
+  ownership: DbSnapshotOwnershipContext,
+  signal: AbortSignal,
+): Promise<DbSnapshotReadOutcome> {
+  switch (plant.kind) {
+    case 'by_tables':
+      return port.capture(targets, ownership, signal)
+    case 'pinned':
+      return port.capturePlant(plant.plantIndex, targets, ownership, signal)
+    default:
+      return assertNever(plant, 'DbPlantChoice')
+  }
 }
 
 const custodyOf = (core: ProveHostCore, id: string) =>
@@ -131,9 +155,9 @@ export const bracketPeerOf = (
 /**
  * A pre-existing row of the judged table some third-tenant peer live-owns, for a bracket whose claimed rows
  * (`scope.targets`) give no peer one (`null`: a claimed row already does, no persona can be the peer, or none is
- * found). Reads before the bracket opens: the lab DB's rows (`captureScope`, custody-free), then per admissible peer,
- * in peer preference order, the table's candidates claimed for it (`capture`: the live plane proves or refuses the
- * claim). It only widens what the bracket reads: the peer is still picked from the signed `s0`.
+ * found). Reads before the bracket opens, per admissible peer in peer preference order: the table's rows its live
+ * anchors reach through declared FKs (`locateOwnedRows`, whatever the table's size), then those candidates claimed for
+ * it on the bracket's own database (`captureOn`: the live plane proves or refuses the claim). It only widens what the bracket reads: the peer is still picked from the signed `s0`.
  */
 export async function discoverPeerRow(
   core: ProveHostCore,
@@ -141,6 +165,7 @@ export async function discoverPeerRow(
   scope: {
     readonly targets: readonly DbRowTarget[]
     readonly ownership: DbSnapshotOwnershipContext
+    readonly plant: DbPlantChoice
   },
   actor: string,
   signal: AbortSignal,
@@ -152,21 +177,25 @@ export async function discoverPeerRow(
   if (nextPeer() === null) return null
   const count = (outcome: string): void =>
     core.onCounter?.(`coding_prove.db_row_bracket.peer_row_discovery.${outcome}`)
-  const scan = (await port.captureScope(signal)).capture
-  if (scan.kind !== 'complete') {
-    count(`scan_${scan.kind}`)
-    return null
-  }
   // A key the live scope already claims for a persona keeps that claim (never re-claimed for a peer).
   const claimed = new Set(scope.targets.filter(t => t.table === at.target.table).map(t => t.pk))
-  const rows = scan.rows.filter(r => swapsInto(at, r) && !claimed.has(r.pk))
-  for (let id = nextPeer(); rows.length > 0 && id !== null; id = nextPeer()) {
+  const { table } = at.target
+  for (let id = nextPeer(); id !== null; id = nextPeer()) {
     refused.add(id)
     const peer = custodyOf(core, id)
     if (peer === undefined || peer.tenant === null) continue
     const owner = { principal: norm(peer.id), tenant: norm(peer.tenant) }
-    const claims = rows.map(({ table, pk }): DbRowTarget => ({ table, pk, owner }))
-    const { capture } = await port.capture(claims, scope.ownership, signal)
+    const reach = { table, owner: owner.principal, plant: scope.plant }
+    const located = await port.locateOwnedRows(reach, scope.ownership, signal)
+    if (located.kind !== 'complete') {
+      count(`locate_${located.kind}`)
+      continue
+    }
+    const claims = located.pks
+      .map((pk): DbRowTarget => ({ table, pk, owner }))
+      .filter(r => swapsInto(at, r) && !claimed.has(r.pk))
+    if (claims.length === 0) continue
+    const { capture } = await captureOn(port, scope.plant, claims, scope.ownership, signal)
     if (capture.kind !== 'complete') count(`custody_${capture.kind}`)
     const row = peerRowOf(core, at, liveOwnedRowsOf([capture]), id)
     if (row === null) continue
