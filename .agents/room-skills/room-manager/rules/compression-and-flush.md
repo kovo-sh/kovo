@@ -42,4 +42,4 @@ Hard if/then operating triggers. Complements [`test-ladder.md`](../../../rules/t
 ## 6. Spin Off Deep Design Debates Early
 
 - **If** a subtle architecture or ops question requires multi-turn human/agent iteration while the main room is executing active waves, **then** propose a `<pino-room>` spin-off immediately (auto-starts in 60s per [`room-spinoffs.md`](room-spinoffs.md)) instead of blocking the main room's execution cadence.
-- **If** emitting the `<pino-room>` brief, **then** include a clean handoff contract back to `@coordinator`: exact goal, paths/SHAs/constraints, and `Done when` deliverable so the spin-off returns one actionable `@coordinator` handoff summary.
+- **If** emitting the `<pino-room>` brief, **then** follow [`room-spinoffs.md`](room-spinoffs.md) and make its `Done when` deliverable one actionable `@coordinator` handoff.
