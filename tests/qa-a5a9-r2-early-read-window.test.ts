@@ -301,7 +301,9 @@ describe('a5a9 r2 rehome_seizure: the prober side opens at proberBefore (@kernel
   test('FP: a denied owner readback still owes the seizure value layer (no prober after read served)', () => {
     const base = seizure([])
     const ledger = base.ledger.map(x =>
-      x.exchangeId === 'proberAfter' ? { ...x, ...item('prober', 403), exchangeId: x.exchangeId } : x,
+      x.exchangeId === 'proberAfter'
+        ? { ...x, ...item('prober', 403), exchangeId: x.exchangeId }
+        : x,
     )
     const r = settle({ ...base, ledger })
     assert.equal(verdictOf(r), 'causal_effect_unwitnessed:seizure_prober_not_served')
