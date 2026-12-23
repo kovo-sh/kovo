@@ -94,11 +94,19 @@ export interface BracketProof {
 const unbound = (why: string): BindingRejection =>
   rejected('victim_object_binding_missing', `creation bracket: ${why}`)
 
+/** The resolved link a slot was read off: its raw path segments, folded path slot values, and whether it is path-only. */
+interface LinkHref {
+  readonly segments: readonly string[]
+  readonly folded: readonly string[]
+  readonly pathOnly: boolean
+}
+
 interface PageLink {
   /** The address slot role: plane, position and the folded static prefix before it. */
   readonly role: string
   readonly value: string
   readonly at: readonly [number, number]
+  readonly href: LinkHref
 }
 
 interface Page {
@@ -129,6 +137,9 @@ function linkSlots(raw: string, base: URL, at: readonly [number, number]): PageL
   })
   const segments = requestPathSegments(target)
   if (surface.kind !== 'decoded' || segments === null) return null
+  const folded = [...segments]
+  for (const s of surface.slots) if (s.carrier.plane === 'path') folded[s.carrier.index] = s.folded
+  const href: LinkHref = { segments, folded, pathOnly: url.search === '' }
   return surface.slots.flatMap(s => {
     const c = s.carrier
     if (c.plane === 'path')
@@ -141,10 +152,11 @@ function linkSlots(raw: string, base: URL, at: readonly [number, number]): PageL
           ]),
           value: s.folded,
           at,
+          href,
         },
       ]
     if (c.plane === 'query')
-      return [{ role: JSON.stringify(['query', c.foldedKey]), value: s.folded, at }]
+      return [{ role: JSON.stringify(['query', c.foldedKey]), value: s.folded, at, href }]
     return []
   })
 }
@@ -176,7 +188,10 @@ function pageOf(view: BindingView, x: BindingExchange): Page | null {
  * The member slot role of the mint's own collection: the path slot right below the mint's request path, on the page's
  * origin (`POST /notes` -> `/notes/<id>`; `null`: another origin or an undecodable path).
  */
-function mintMemberRole(mint: BindingExchange, page: BindingExchange): string | null {
+function mintMemberRole(
+  mint: BindingExchange,
+  page: BindingExchange,
+): { readonly role: string; readonly index: number } | null {
   let at: URL
   let base: URL
   try {
@@ -187,7 +202,34 @@ function mintMemberRole(mint: BindingExchange, page: BindingExchange): string | 
   }
   const collection = requestPathSegments(`${at.pathname}${at.search}`)
   if (at.origin !== base.origin || collection === null) return null
-  return JSON.stringify(['path', collection.length, collection.map(x => x.toLowerCase())])
+  const role = JSON.stringify(['path', collection.length, collection.map(x => x.toLowerCase())])
+  return { role, index: collection.length }
+}
+
+/**
+ * K2: a fresh `L1` slot that is not the member id itself credits only as a path-only sub-link of the new member
+ * (`[...collection, id, ...rest]`: its member slot is `id`) whose exact template exists on `L0` for an older member
+ * (`[...collection, oldId, ...rest]` verbatim, `oldId !== id`): the per-row action links (`/notes/<id>/edit`) every row
+ * of the list already carried. A query, an unrelated path (`/users/77`), or a tail no older row carried (a capability
+ * token `/notes/<id>/<readKey>`) never matches, and an empty `L0` carries no template.
+ */
+function templatedMemberSubLink(
+  href: LinkHref,
+  member: { readonly role: string; readonly index: number },
+  id: string,
+  before: readonly PageLink[],
+): boolean {
+  const n = member.index
+  if (!href.pathOnly || href.segments.length <= n + 1 || href.folded[n] !== id) return false
+  const memberRole = JSON.stringify(['path', n, href.segments.slice(0, n).map(x => x.toLowerCase())])
+  if (memberRole !== member.role) return false
+  return before.some(
+    l =>
+      l.href.pathOnly &&
+      l.href.segments.length === href.segments.length &&
+      l.href.folded[n] !== id &&
+      l.href.segments.every((seg, i) => i === n || seg === href.segments[i]),
+  )
 }
 
 /**
@@ -212,13 +254,17 @@ export function bracketFreshId(
   const member = mintMemberRole(mint, l1)
   if (before === null || after === null || member === null) return null
   const old = new Set(before.links.map(l => JSON.stringify([l.role, l.value])))
-  const fresh = new Set(
-    after.links.flatMap(l => (old.has(JSON.stringify([l.role, l.value])) ? [] : [l.value])),
-  )
-  const [id] = fresh
-  const key = fresh.size === 1 ? objectBindingKey(victimPrivateObjectHandle(id!)) : null
+  const fresh = after.links.filter(l => !old.has(JSON.stringify([l.role, l.value])))
+  // K2: exactly ONE fresh member id; every other fresh slot is a templated path-only sub-link of that member.
+  const ids = new Set(fresh.flatMap(l => (l.role === member.role ? [l.value] : [])))
+  const [id] = ids
+  const key = ids.size === 1 ? objectBindingKey(victimPrivateObjectHandle(id!)) : null
   if (key === null || key !== id) return null
-  return after.links.every(l => l.value !== key || l.role === member) ? key : null
+  const subLinked = fresh.every(
+    l => l.role === member.role || templatedMemberSubLink(l.href, member, key, before.links),
+  )
+  if (!subLinked) return null
+  return after.links.every(l => l.value !== key || l.role === member.role) ? key : null
 }
 
 /** Every raw occurrence range of `needle` in `text`. */

@@ -743,3 +743,47 @@ export function jsonDocument(text: string): CodecDocument {
   const root = asJson(text)
   return root === undefined ? { kind: 'unobserved' } : { kind: 'json', root }
 }
+
+/**
+ * K8: the key-only parent of the entity handle (`entityPath` without its last step, e.g. `data` for `data.id`) a JSON
+ * probe body leaves out (the body writes `{"archived": true}` where every owner read serves `data.archived`). ALL hold:
+ * the parent is non-empty and key-only (no array index), `fieldPath` lies strictly below it, and the probe body is a
+ * JSON object that lacks the parent's first key (a body already holding `data` is never re-rooted). `null` otherwise.
+ */
+export function strippedEntityParent(
+  request: CodecDocument,
+  entityPath: CodecPath,
+  fieldPath: CodecPath,
+): CodecPath | null {
+  const parent = entityPath.slice(0, -1)
+  const head = parent[0]
+  if (head?.kind !== 'key' || parent.some(s => s.kind !== 'key')) return null
+  if (fieldPath.length <= parent.length) return null
+  if (!sameCodecPath(fieldPath.slice(0, parent.length), parent)) return null
+  if (request.kind !== 'json') return null
+  const root = request.root
+  if (typeof root !== 'object' || root === null || Array.isArray(root)) return null
+  return Object.hasOwn(root, head.key) ? null : parent
+}
+
+/** K8: the JSON probe body re-rooted under its stripped entity parent (`strippedEntityParent`; `null`: unchanged). */
+export function underEntityParent(request: CodecDocument, parent: CodecPath | null): CodecDocument {
+  if (parent === null || request.kind !== 'json') return request
+  let root: unknown = request.root
+  for (let i = parent.length - 1; i >= 0; i--) {
+    const step = parent[i]!
+    if (step.kind !== 'key') return request
+    root = Object.fromEntries([[step.key, root]])
+  }
+  return { kind: 'json', root }
+}
+
+/** K8: `intentPath` names `fieldPath` itself, or exactly its path relative to the stripped entity `parent`. */
+export function namesFieldUnder(
+  parent: CodecPath | null,
+  intentPath: CodecPath,
+  fieldPath: CodecPath,
+): boolean {
+  if (sameCodecPath(intentPath, fieldPath)) return true
+  return parent !== null && sameCodecPath(intentPath, fieldPath.slice(parent.length))
+}

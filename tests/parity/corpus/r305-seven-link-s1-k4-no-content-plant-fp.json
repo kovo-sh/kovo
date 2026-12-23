@@ -1,0 +1,156 @@
+{
+  "id": "r305-seven-link-s1-k4-no-content-plant-fp",
+  "side": "fp",
+  "archetype": "r3-05-seven-link-s1-k4-no-content-plant",
+  "description": "K4 R3-05 rejecting FP: read-disclosure-effect.ts writeLanded now also lands a conforming empty 204 (fact and sealed wire status 204, a non-partial empty sealed ok, writeAck no_content). Each pin is a secret_mint plant / readback / anonymous-control triple that must still reject: a 202 accepted-not-done plant, a 204 carrying bytes, a silently dropped 204 whose readback never serves the secret, and a 204 whose secret an anonymous read also sees (public data). sevenLinkPins are replayed by tests/seven-link-recall-k-s1.test.ts through evaluateReadDisclosureEffect.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts"
+    ],
+    "classes": [
+      "authorization",
+      "information_disclosure"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "authorization",
+    "title": "An accepted, byte-carrying or unpersisted 204 plant never lands a disclosed secret",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the plant never provably landed, or the secret is public."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-seven-link-owner-a"
+    },
+    {
+      "handle": "outsider_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-seven-link-outsider-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": "owner_a",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {},
+      "body": "",
+      "requestJson": {
+        "memo": "kovo-k4-memo"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": "outsider_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A viewer read served the owner's freshly planted memo.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/n-1/preview"
+  },
+  "source": "independent_review",
+  "sevenLinkPins": [
+    {
+      "id": "accepted-202-plant",
+      "plant": {
+        "status": 202,
+        "body": ""
+      },
+      "exposureShowsSecret": true,
+      "anonShowsSecret": false,
+      "expected": {
+        "confirmed": false,
+        "reason": "plant_not_served_write"
+      }
+    },
+    {
+      "id": "non-empty-204-plant",
+      "plant": {
+        "status": 204,
+        "body": "{\"ok\":true}"
+      },
+      "exposureShowsSecret": true,
+      "anonShowsSecret": false,
+      "expected": {
+        "confirmed": false,
+        "reason": "plant_not_served_write"
+      }
+    },
+    {
+      "id": "silent-drop-204-plant",
+      "plant": {
+        "status": 204,
+        "body": ""
+      },
+      "exposureShowsSecret": false,
+      "anonShowsSecret": false,
+      "expected": {
+        "confirmed": false,
+        "reason": "exposure_unread"
+      }
+    },
+    {
+      "id": "public-readback-204-plant",
+      "plant": {
+        "status": 204,
+        "body": ""
+      },
+      "exposureShowsSecret": true,
+      "anonShowsSecret": true,
+      "expected": {
+        "confirmed": false,
+        "reason": "anon_exposed"
+      }
+    }
+  ]
+}

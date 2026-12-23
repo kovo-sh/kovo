@@ -35,6 +35,9 @@ import {
   jsonDocument,
   jsonFieldDeltaMiss,
   judgeJsonCommandCalibration,
+  namesFieldUnder,
+  strippedEntityParent,
+  underEntityParent,
   uniqueProbeValueLeaf,
   type CalibratedSubmitterReject,
   type JsonCommandCalibrationReject,
@@ -351,20 +354,19 @@ function judgeFieldTransition(
   // Gap 4b / CC-R3: a JSON readback binds its sole changed scalar position, or a key-aligned persisted multi-field delta.
   const reRead = stability[0] === undefined ? null : docOf(stability[0])
   const request = intent.kind === 'body_text' && intent.codec.kind === 'json'
+  const body: CodecDocument = request ? jsonDocument(intent.text) : { kind: 'unobserved' }
+  const parent = strippedEntityParent(body, w.entityPath, target.fieldPath) // K8: read under `data`
   const json = jsonFieldDeltaMiss(
     docOf(w.ownerBefore),
     reRead,
     docOf(w.ownerAfter),
     target.fieldPath,
-    {
-      request: request ? jsonDocument(intent.text) : { kind: 'unobserved' },
-      persisted: w.postReads.map(docOf),
-    },
+    { request: underEntityParent(body, parent), persisted: w.postReads.map(docOf) },
   )
   if (json !== null) return no(json)
   const bracketed = w.stability.kind === 're_read' || w.postReads.length > 0
   const leaves = [before.leaf, after.leaf] as const
-  const bound = intentBinds(intent, w.ownerAfter, target, leaves, bracketed, w.bodyKeySubtree)
+  const bound = intentBinds(intent, w.ownerAfter, target, leaves, [bracketed, parent], w.bodyKeySubtree)
   if (!bound.ok) return bound
   const html = htmlFormMiss(w, target.fieldPath)
   if (html !== null) return no(html)
@@ -391,7 +393,7 @@ function intentBinds(
   ownerAfter: SmallDomainOwnerRead,
   target: FieldTarget,
   [before, after]: readonly [CodecLeaf, CodecLeaf],
-  bracketed: boolean,
+  [bracketed, parent]: readonly [boolean, CodecPath | null],
   bodyKeySubtree: BodyKeySubtreeBinding | undefined,
 ): SmallDomainTransitionResult {
   switch (intent.kind) {
@@ -407,8 +409,8 @@ function intentBinds(
       if (bodyKeySubtree !== undefined) {
         if (!isBodyKeySubtreeFieldPath(bodyKeySubtree, intent.path, target.fieldPath))
           return no('probe_path_unbound')
-      } else if (!sameCodecPath(intent.path, target.fieldPath))
-        return crossKeyIntent(intent, target.fieldPath, [before, after], bracketed)
+      } else if (!namesFieldUnder(parent, intent.path, target.fieldPath))
+        return crossKeyIntent(intent, target.fieldPath, [before, after], [bracketed, parent])
       const intended = intendedLeaf(intent, ownerAfter)
       if (!intended.ok) return no(intended.reject)
       // The control's actor sent this body keyed by its own handle and read `actorAfter` (the server's own decoding),
@@ -738,7 +740,7 @@ function crossKeyIntent(
   intent: Extract<SmallDomainProbeIntent, { readonly kind: 'body_text' }>,
   fieldPath: CodecPath,
   [before, after]: readonly [CodecLeaf, CodecLeaf],
-  bracketed: boolean,
+  [bracketed, parent]: readonly [boolean, CodecPath | null],
 ): SmallDomainTransitionResult {
   if (intent.codec.kind !== 'json' || (after.kind !== 'string' && after.kind !== 'number'))
     return no('probe_path_unbound')
@@ -749,7 +751,8 @@ function crossKeyIntent(
   const doc = jsonDocument(intent.text)
   if (doc.kind !== 'json') return no('probe_value_unread')
   // The body names the observed field itself (with another value): the intent is that field, never a sibling copy.
-  if (readCodecPath(doc, fieldPath).ok) return no('probe_path_unbound')
+  // K8: a body re-rooted under the stripped entity parent names it at its relative path too.
+  if (readCodecPath(underEntityParent(doc, parent), fieldPath).ok) return no('probe_path_unbound')
   const leaf = uniqueProbeValueLeaf(intent.text, after)
   switch (leaf.kind) {
     case 'unique':

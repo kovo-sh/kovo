@@ -52,7 +52,8 @@ import {
   type PrivateReadWire,
   type ProjectionDisclosureTarget,
 } from './private-read-custody.ts'
-import { decodeComponentOrNull } from '../../wire-leaves.ts'
+import { decodeComponentOrNull, sealedBodyText } from '../../wire-leaves.ts'
+import { writeAck } from '../../support/write-ack.ts'
 
 // Kernel-local mirror of the registered soundness bar (`run-safety-budgets.ts` `TYPED_STATE_DELTA_ENTROPY_BAR_BITS`):
 // a minted secret matches by chance with probability `2^-bits`, the same bar a typed state delta meets.
@@ -325,9 +326,26 @@ function sealedPrgPlant(p: FactEvidenceProjection, plant: CustodyArm): boolean {
   return to !== null && to.href === created.target.href
 }
 
-/** A served write, or a sealed PRG bounce of one (`sealedPrgPlant`); never proves persistence by itself. */
+/**
+ * K4: a conforming empty `204` write acknowledgment. ALL hold: the fact and the sealed wire status are `204` (never
+ * `202`: accepted is not done), the sealed fold is a non-partial empty `ok`, and the sealed response body is the RFC
+ * 9110 no-content frame (`writeAck` `no_content`: zero bytes, no broker cut; a `204` carrying bytes is unobserved).
+ * Acknowledges nothing by itself: a silently dropped `204` write fails each caller's own post-plant persistence witness.
+ */
+function conformingNoContentPlant(p: FactEvidenceProjection, plant: CustodyArm): boolean {
+  if (plant.fact.status !== 204) return false
+  const sealed = foldSealedOutcome(p.view, plant.ref)
+  if (sealed.kind !== 'ok' || sealed.payload !== 'empty') return false
+  if (outcomeHttpStatus(sealed.outcome) !== 204) return false
+  return writeAck(plant.fact, sealedBodyText(p.view, plant.ref, 'response')).kind === 'no_content'
+}
+
+/**
+ * A served write, a sealed PRG bounce of one (`sealedPrgPlant`), or a conforming empty `204`
+ * (`conformingNoContentPlant`); never proves persistence by itself.
+ */
 export const writeLanded = (p: FactEvidenceProjection, plant: CustodyArm): boolean =>
-  served(p, plant) || sealedPrgPlant(p, plant)
+  served(p, plant) || sealedPrgPlant(p, plant) || conformingNoContentPlant(p, plant)
 
 /** Exact typed scalar equality (`number` and `string` never coerce). */
 function sameScalar(a: CodecLeaf, b: CodecLeaf): boolean {
