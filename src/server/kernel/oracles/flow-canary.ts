@@ -491,13 +491,19 @@ export function evaluateFlowCanary(input: FlowCanaryInput): FlowCanaryVerdict {
     // C60: completion order cannot show a later-completing grant was sent after the probe: it may straddle, so it vetoes.
     const g = f.shareGrant
     if (victimSide && g !== undefined) {
-      const t = norm(g?.target),
-        reaches = t === probeTenant || t === probePrincipal || PUBLIC_TARGETS.has(t)
+      // c60-d7a0fb0f0c (R3-05): a grant naming any host-attested prober id (email, handle) reaches the prober too.
+      const attested = Array.isArray(input.probeIdentifiers)
+          ? input.probeIdentifiers.map(norm).filter(x => x.length > 0)
+          : null,
+        t = norm(g?.target),
+        reaches =
+          t === probeTenant ||
+          t === probePrincipal ||
+          PUBLIC_TARGETS.has(t) ||
+          (t.length > 0 && attested !== null && attested.includes(t))
       // C20-M1 (R3-05): an unresolved seed grant (e.g. invite route) is exempt only under host-attested prober ids, none named
       // (an email grantee needs an attested email); else it may be the share that legitimately reaches the prober.
-      const ids = Array.isArray(input.probeIdentifiers)
-        ? [probePrincipal, probeTenant, ...input.probeIdentifiers.map(norm)]
-        : null
+      const ids = attested ? [probePrincipal, probeTenant, ...attested] : null
       const sv = r === seedR ? canaryByteView(r.req) : '',
         seedNamesProber =
           !ids ||
