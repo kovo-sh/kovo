@@ -44,7 +44,7 @@ import {
   emitBinaryCustodyEvents,
   headersExceedCeiling,
   projectResponseBodyCustody,
-  responseBodyCaptureTruncated,
+  responseBodyCaptureProjection,
 } from './broker-response-custody.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { projectWireAuthCustody, vaultCredentialValuesOf } from './wire-auth-atoms.ts'
@@ -683,7 +683,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       body: safeBody,
       bodySha256: custody.bodySha256,
       bodyBytes,
-      bodyTruncated: responseBodyCaptureTruncated(custody, response.bodyTruncated === true),
+      ...responseBodyCaptureProjection(custody, response.bodyTruncated === true),
       ...(custody.outcome === 'preserved'
         ? { rawResponseBodyBase64: custody.rawResponseBodyBase64 }
         : {}),

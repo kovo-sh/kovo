@@ -32,6 +32,7 @@ import { decodeOperationIntent, operationLedgerForRun } from '../ledger/operatio
 import { BrokerCircuitOpen, BrokerDenied } from '../transport/broker.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import type { AdmissionBudgetReasonCode } from '../transport/request-admission.ts'
+import { responseBodyCeilingCut } from '../transport/broker-response-custody.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type {
   AssetOriginScope, BrowserSeedCookie, classifyBrowserHttpRequest, resolvePersonaForBrowserRequest,
@@ -649,7 +650,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     }
     // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror.
     if (!assetHydration && rotatesJar(exchange)) await mirrorJarCookies(context, site, persona, url.origin, exchange, lease)
-    if (exchange.bodyTruncated) failTruncatedResponse(req, exchange)
+    if (responseBodyCeilingCut(exchange)) failTruncatedResponse(req, exchange)
     tap?.('sent', persona)
     const page = pageResponseOf(exchange, capture.raw)
     admitVisitSecrets(site.secrets, page.secrets)
