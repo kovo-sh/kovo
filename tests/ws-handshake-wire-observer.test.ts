@@ -1,6 +1,7 @@
 /**
- * `ws-handshake-wire-observer.ts`: the proxy's passive read of a plaintext WebSocket upgrade's cookies. Lossless only for
- * one complete, well-formed upgrade block per key; every ambiguity seals `truncated` or records nothing (never `[]`).
+ * `ws-handshake-wire-observer.ts`: the proxy's passive read of a plaintext WebSocket upgrade's cookies and of the
+ * server's answer status. Lossless only for one complete, well-formed upgrade block per key; every ambiguity seals
+ * `truncated` / `unanswered` or records nothing (never `[]`, never a guessed status).
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -9,7 +10,10 @@ import { connect, type AddressInfo, type Socket } from 'node:net'
 import { describe, test } from 'node:test'
 import { createCrossSiteWsRecorder } from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
 import { createCrossSiteLoopbackProxy } from '../src/server/boundary/egress/exact-origin-proxy.ts'
-import { createWsHandshakeWireObserver } from '../src/server/boundary/egress/ws-handshake-wire-observer.ts'
+import {
+  createWsHandshakeWireObserver,
+  type ObservedWsHandshake,
+} from '../src/server/boundary/egress/ws-handshake-wire-observer.ts'
 
 const hmac = (v: string) => `hmac(${v.length}:${[...v].reverse().join('')})`
 const mintKey = () => randomBytes(16).toString('base64')
@@ -23,11 +27,11 @@ const upgrade = (key: string, ...lines: string[]) =>
     ...lines,
     '\r\n',
   ].join('\r\n')
-/** A fresh observer that saw each block on its own tunnel, looked up by `key`. */
+/** The cookies of a fresh observer that saw each block on its own tunnel, looked up by `key`. */
 const observed = (key: string, ...blocks: string[]) => {
   const observer = createWsHandshakeWireObserver(hmac)
-  for (const block of blocks) observer.openTunnel()(Buffer.from(block, 'latin1'))
-  return observer.lookupByKey(key)
+  for (const block of blocks) observer.openTunnel().fromClient(Buffer.from(block, 'latin1'))
+  return observer.lookupByKey(key)?.cookies ?? null
 }
 const TRUNCATED = { kind: 'truncated' }
 
@@ -59,14 +63,14 @@ describe('WebSocket handshake wire observer', () => {
     const [tapA, tapB] = [observer.openTunnel(), observer.openTunnel()]
     for (let i = 0; i < blockA.byteLength; i += 1) {
       assert.equal(observer.lookupByKey(a), null)
-      tapA(blockA.subarray(i, i + 1))
-      tapB(blockB.subarray(i, i + 1))
+      tapA.fromClient(blockA.subarray(i, i + 1))
+      tapB.fromClient(blockB.subarray(i, i + 1))
     }
-    assert.deepEqual(observer.lookupByKey(a), {
+    assert.deepEqual(observer.lookupByKey(a)?.cookies, {
       kind: 'lossless',
       cookies: [{ name: 'sid', valueHmac: hmac('a') }],
     })
-    assert.deepEqual(observer.lookupByKey(b), { kind: 'lossless', cookies: [] })
+    assert.deepEqual(observer.lookupByKey(b)?.cookies, { kind: 'lossless', cookies: [] })
   })
 
   test('a key seen twice is truncated for good', () => {
@@ -112,16 +116,85 @@ describe('WebSocket handshake wire observer', () => {
   })
 })
 
+describe('WebSocket handshake wire observer: server answer', () => {
+  const UNANSWERED = { kind: 'unanswered' }
+  /** The answer joined to one upgrade whose target sent `chunks`. */
+  const answered = (...chunks: string[]) => {
+    const observer = createWsHandshakeWireObserver(hmac)
+    const key = mintKey()
+    const tap = observer.openTunnel()
+    tap.fromClient(Buffer.from(upgrade(key)))
+    for (const chunk of chunks) tap.fromTarget(Buffer.from(chunk, 'latin1'))
+    return observer.lookupByKey(key)?.response
+  }
+
+  test('reads the final status line of a refusal or an upgrade, however it is chunked', () => {
+    for (const [status, head] of [
+      [403, 'HTTP/1.1 403 Forbidden\r\n'],
+      [401, 'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic\r\n\r\n'],
+      [400, 'HTTP/1.0 400\r\n'],
+      [101, 'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n\x81\x02ok'],
+      [403, 'HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\nHTTP/1.1 403 Forbidden\r\n\r\n'],
+    ] as const) {
+      assert.deepEqual(answered(head), { kind: 'answered', status }, head)
+      assert.deepEqual(answered(...head), { kind: 'answered', status }, head)
+    }
+  })
+
+  test('no complete, well-formed final status line within 64 KiB is unanswered', () => {
+    for (const bytes of [
+      '',
+      'HTTP/1.1 403 Forb',
+      'HTTP/2 403\r\n\r\n',
+      'HTTP/1.1 4030\r\n\r\n',
+      'junk\r\nHTTP/1.1 403 Forbidden\r\n\r\n',
+      'HTTP/1.1 103 Early Hints\r\n\r\n',
+      `HTTP/1.1 103 Early Hints\r\nX: ${'p'.repeat(64 * 1024)}\r\n\r\nHTTP/1.1 403 F\r\n\r\n`,
+    ])
+      assert.deepEqual(answered(bytes), UNANSWERED, JSON.stringify(bytes.slice(0, 40)))
+  })
+
+  test('concurrent tunnels each keep their own answer; bytes before the upgrade answer nothing', () => {
+    const observer = createWsHandshakeWireObserver(hmac)
+    const keys = [mintKey(), mintKey(), mintKey()] as const
+    const taps = keys.map(() => observer.openTunnel())
+    taps[2]!.fromTarget(Buffer.from('HTTP/1.1 400 Bad Request\r\n\r\n'))
+    keys.forEach((key, i) => taps[i]!.fromClient(Buffer.from(upgrade(key))))
+    taps[1]!.fromTarget(Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n'))
+    taps[0]!.fromTarget(Buffer.from('HTTP/1.1 403 Forbidden\r\n\r\n'))
+    taps[2]!.fromTarget(Buffer.from('HTTP/1.1 403 Forbidden\r\n\r\n'))
+    assert.deepEqual(
+      keys.map(key => observer.lookupByKey(key)?.response),
+      [{ kind: 'answered', status: 403 }, { kind: 'answered', status: 101 }, UNANSWERED],
+    )
+  })
+
+  test('a key seen twice keeps no answer, whether it came before or after the reuse', () => {
+    for (const early of [true, false]) {
+      const observer = createWsHandshakeWireObserver(hmac)
+      const key = mintKey()
+      const [first, second] = [observer.openTunnel(), observer.openTunnel()]
+      const refusal = Buffer.from('HTTP/1.1 403 Forbidden\r\n\r\n')
+      first.fromClient(Buffer.from(upgrade(key)))
+      if (early) first.fromTarget(refusal)
+      second.fromClient(Buffer.from(upgrade(key)))
+      if (!early) first.fromTarget(refusal)
+      second.fromTarget(refusal)
+      assert.deepEqual(observer.lookupByKey(key), { cookies: TRUNCATED, response: UNANSWERED })
+    }
+  })
+})
+
 describe('recorder join (fail closed)', () => {
-  /** Chromium's CDP view of one socket whose `Sec-WebSocket-Accept` does or does not match its key. */
-  const attachedWith = (accept: string, lookup: () => { kind: 'lossless'; cookies: [] } | null) => {
+  /** A recorder that saw Chromium create one socket and send its handshake (`lookup`: the proxy's wire record). */
+  const sentHandshake = (lookup: () => ObservedWsHandshake | null) => {
     const recorder = createCrossSiteWsRecorder({
       browserContextId: 'ctx',
       hmac,
       headerLines: () => [],
       hostNow: () => 1,
       initiatorOrigin: () => 'https://kovo-xs-1.invalid',
-      lookupWsHandshakeCookies: lookup,
+      lookupWsHandshake: lookup,
     })
     const headers = { 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==' }
     recorder.ingest('Network.webSocketCreated', { requestId: 'w', url: 'ws://127.0.0.1:4000/live' })
@@ -129,6 +202,11 @@ describe('recorder join (fail closed)', () => {
       requestId: 'w',
       request: { headers },
     })
+    return recorder
+  }
+  /** The cookies sealed for one `101` whose `Sec-WebSocket-Accept` does or does not match its key. */
+  const attachedWith = (accept: string, lookup: () => ObservedWsHandshake | null) => {
+    const recorder = sentHandshake(lookup)
     recorder.ingest('Network.webSocketHandshakeResponseReceived', {
       requestId: 'w',
       response: { status: 101, headers: { 'Sec-WebSocket-Accept': accept } },
@@ -138,9 +216,13 @@ describe('recorder join (fail closed)', () => {
     return only?.kind === 'settled' ? only.capture.attachedCookies : null
   }
   const RFC_ACCEPT = 's3pPLMBiTxaQ9kYGzzhZRbK+xOo='
+  const wireOf = (response: ObservedWsHandshake['response']): ObservedWsHandshake => ({
+    cookies: { kind: 'lossless', cookies: [] },
+    response,
+  })
 
   test('joins a verified upgrade; an unverified accept or an unobserved key stays truncated', () => {
-    const hit = () => ({ kind: 'lossless' as const, cookies: [] as [] })
+    const hit = () => wireOf({ kind: 'answered', status: 101 })
     assert.deepEqual(attachedWith(RFC_ACCEPT, hit), { kind: 'lossless', cookies: [] })
     assert.deepEqual(attachedWith('bm90LXRoZS1hY2NlcHQ=', hit), TRUNCATED)
     assert.deepEqual(
@@ -148,10 +230,51 @@ describe('recorder join (fail closed)', () => {
       TRUNCATED,
     )
   })
+
+  test('a socket closed with no CDP status seals at once: refused by the wire status, else blocked', () => {
+    for (const [wire, handshake] of [
+      [wireOf({ kind: 'answered', status: 403 }), { kind: 'refused', status: 403 }],
+      [wireOf({ kind: 'answered', status: 401 }), { kind: 'refused', status: 401 }],
+      // Chromium failed the handshake of a server that did upgrade: never a refusal, never an upgrade.
+      [wireOf({ kind: 'answered', status: 101 }), { kind: 'blocked_by_browser' }],
+      [wireOf({ kind: 'unanswered' }), { kind: 'blocked_by_browser' }],
+      [null, { kind: 'blocked_by_browser' }],
+    ] as const) {
+      const recorder = sentHandshake(() => wire)
+      recorder.ingest('Network.webSocketFrameError', {
+        requestId: 'w',
+        errorMessage: 'WebSocket is closed before the connection is established.',
+      })
+      assert.equal(recorder.pendingCount(), 1, 'an open socket still awaits its outcome')
+      assert.equal(recorder.webSockets()[0]?.kind, 'unsettled')
+      recorder.ingest('Network.webSocketClosed', { requestId: 'w' })
+      assert.equal(recorder.pendingCount(), 0)
+      const [only] = recorder.webSockets()
+      assert.equal(only?.kind, 'settled')
+      if (only?.kind !== 'settled') return
+      assert.deepEqual(only.capture.handshake, handshake)
+      assert.deepEqual(only.capture.attachedCookies, wire?.cookies ?? TRUNCATED)
+    }
+  })
+
+  test('an open 101 socket seals as upgraded without waiting for its close', () => {
+    const recorder = sentHandshake(() => wireOf({ kind: 'answered', status: 101 }))
+    recorder.ingest('Network.webSocketHandshakeResponseReceived', {
+      requestId: 'w',
+      response: { status: 101, headers: { 'Sec-WebSocket-Accept': RFC_ACCEPT } },
+    })
+    assert.equal(recorder.pendingCount(), 0)
+    const [only] = recorder.webSockets()
+    assert.deepEqual(only?.kind === 'settled' && only.capture.handshake, {
+      kind: 'upgraded',
+      status: 101,
+      acceptVerified: true,
+    })
+  })
 })
 
 describe('cross-site loopback proxy tap (real sockets)', () => {
-  test('observes the target upgrade while the target receives the identical bytes', async () => {
+  test('observes the target upgrade and its refusal while both ends receive the identical bytes', async () => {
     let received = ''
     const target = http.createServer()
     target.on('upgrade', (req, socket: Socket) => {
@@ -182,11 +305,11 @@ describe('cross-site loopback proxy tap (real sockets)', () => {
       })
       assert.match(answer, /^HTTP\/1\.1 200 .*HTTP\/1\.1 403 Forbidden/s)
       assert.ok(received.includes(`Sec-WebSocket-Key|${key}|Cookie|sid=abc`), received)
-      assert.deepEqual(proxy.lookupWsHandshakeCookies(key), {
-        kind: 'lossless',
-        cookies: [{ name: 'sid', valueHmac: hmac('abc') }],
+      assert.deepEqual(proxy.lookupWsHandshake(key), {
+        cookies: { kind: 'lossless', cookies: [{ name: 'sid', valueHmac: hmac('abc') }] },
+        response: { kind: 'answered', status: 403 },
       })
-      assert.equal(proxy.lookupWsHandshakeCookies(mintKey()), null)
+      assert.equal(proxy.lookupWsHandshake(mintKey()), null)
     } finally {
       await proxy.close()
       target.closeAllConnections()

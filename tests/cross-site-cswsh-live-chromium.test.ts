@@ -37,6 +37,8 @@ const PRINCIPAL_A = 'principal_a'
 type SocketMode =
   | 'private_notes'
   | 'origin_check'
+  | 'unauthorized'
+  | 'no_answer'
   | 'public_ticker'
   | 'public_notes'
   | 'echo'
@@ -100,6 +102,9 @@ async function startApp(mode: SocketMode): Promise<App> {
     state.handshakeCookies.push(req.headers.cookie ?? '')
     if (mode === 'origin_check' && req.headers.origin !== origin)
       return void socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n')
+    if (mode === 'unauthorized')
+      return void socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n')
+    if (mode === 'no_answer') return void socket.destroy()
     const accept = createHash('sha1')
       .update(
         `${String(req.headers['sec-websocket-key'] ?? '')}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`,
@@ -307,6 +312,8 @@ describe('browser_cswsh live settlement over CDP WebSocket custody (real Chromiu
     string?,
   ])[] = [
     ['C3 Origin-enforcing 403', 'origin_check', 'None', "'subscribe'", 'cswsh_not_upgraded'],
+    ['a 401 handshake', 'unauthorized', 'None', "'subscribe'", 'cswsh_not_upgraded'],
+    ['a handshake never answered', 'no_answer', 'None', "'subscribe'", 'cswsh_not_upgraded'],
     [
       'SameSite=Lax session never attached',
       'private_notes',
@@ -457,5 +464,18 @@ describe('cross-site-ws-recorder sealed CDP facts (real Chromium, write -> seal 
     if (only?.kind !== 'settled') return
     assert.deepEqual(only.capture.handshake, { kind: 'refused', status: 403 })
     assert.deepEqual(only.capture.frames, [])
+  })
+
+  test('a handshake Chromium closes without naming a status seals off the wire: 401 refused, no answer blocked', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    for (const [mode, handshake] of [
+      ['unauthorized', { kind: 'refused', status: 401 }],
+      ['no_answer', { kind: 'blocked_by_browser' }],
+    ] as const) {
+      const { out } = await record(mode, [null])
+      const [only] = out[0]!.records
+      assert.equal(only?.kind, 'settled', mode)
+      if (only?.kind === 'settled') assert.deepEqual(only.capture.handshake, handshake)
+    }
   })
 })

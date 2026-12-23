@@ -553,7 +553,7 @@ export async function openCrossSiteOriginPage(deps: {
       p,
       browserContextId,
       deps.sessionKey,
-      deps.server.proxy.lookupWsHandshakeCookies,
+      deps.server.proxy.lookupWsHandshake,
     ).then(r => {
       recorders.push(r)
     })

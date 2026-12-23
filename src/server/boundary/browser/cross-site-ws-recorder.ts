@@ -7,8 +7,9 @@
  *   .headers`; WebSockets emit no `requestWillBeSentExtraInfo`), the cookies Chromium attached read off its own
  *   `Cookie` line(s) or, when CDP reports none, off the session proxy's wire record of the upgrade with this exact
  *   `Sec-WebSocket-Key` (no record = `truncated`, never "none attached"), and the outcome: an RFC 6455 `101`
- *   (with `Sec-WebSocket-Accept` checked against `SHA-1(key + GUID)` on the host), a refused handshake (`webSocketFrameError` `Unexpected response code: N`, or a
- *   non-`101` response), or a socket the browser closed before any handshake left it.
+ *   (with `Sec-WebSocket-Accept` checked against `SHA-1(key + GUID)` on the host), a refused handshake (`webSocketFrameError` `Unexpected response code: N`, a
+ *   non-`101` response, or a socket closed with neither whose non-`101` answer the session proxy read off the wire),
+ *   or a socket that closed with no refusal status on CDP or the wire (`blocked_by_browser`).
  * - Frames: every data frame (`webSocketFrameSent` / `...Received`, opcode 1 text or 2 base64 binary) in CDP order,
  *   its decoded payload bytes SHA-256'd at receipt; control frames (close / ping / pong) carry no data.
  * - Host span: host clock (`crossSiteHostNow()`) at handshake send / response receipt and at each frame receipt.
@@ -19,6 +20,7 @@
  * and a socket whose handshake never settled is never sealed.
  */
 import { createHash } from 'node:crypto'
+import type { ObservedWsHandshake } from '../egress/ws-handshake-wire-observer.ts'
 import { CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
 import type {
   CrossSiteAttachedCookies,
@@ -27,7 +29,7 @@ import type {
   CrossSiteRecordedHeaders,
 } from './cross-site-wire-recorder.ts'
 
-/** Chromium's own handshake outcome: an RFC 6455 upgrade, a refused handshake, or a socket the browser blocked. */
+/** The handshake outcome: an RFC 6455 upgrade, a refused handshake, or a socket that closed with no status. */
 export type CrossSiteWsHandshake =
   | { readonly kind: 'upgraded'; readonly status: 101; readonly acceptVerified: boolean }
   | { readonly kind: 'refused'; readonly status: number }
@@ -164,21 +166,26 @@ function refusedStatusOf(errorMessage: string): number | null {
   return Number.isSafeInteger(status) && status >= 100 && status <= 599 ? status : null
 }
 
+/** The session proxy's record of the one upgrade CDP and the proxy both saw (same random `Sec-WebSocket-Key`). */
+function wireHandshakeOf(
+  s: MutableSocket,
+  lookup: (secWebSocketKey: string) => ObservedWsHandshake | null,
+): ObservedWsHandshake | null {
+  const [key, ...extra] = headerOf(s.wireHeaders ?? s.sendHeaders ?? {}, 'sec-websocket-key')
+  return key === undefined || extra.length > 0 ? null : lookup(key.trim())
+}
+
 /**
- * The cookies the session proxy read off the wire for the one upgrade CDP and the proxy both saw (same random
- * `Sec-WebSocket-Key`). An upgrade joins only once the host verified its `Sec-WebSocket-Accept` for that key; a refused
- * handshake has none to verify and joins on the key alone (it can never confirm: the kernel requires a verified `101`).
+ * The cookies the session proxy read off the wire. An upgrade joins only once the host verified its
+ * `Sec-WebSocket-Accept` for that key; a handshake that never upgraded has none to verify and joins on the key alone
+ * (it can never confirm: the kernel requires a verified `101`).
  */
 function wireAttachedOf(
-  headers: Json,
   handshake: CrossSiteWsHandshake,
-  lookup: (secWebSocketKey: string) => CrossSiteAttachedCookies | null,
+  wire: ObservedWsHandshake | null,
 ): CrossSiteAttachedCookies {
-  const [key, ...extra] = headerOf(headers, 'sec-websocket-key')
-  const joinable =
-    handshake.kind === 'refused' || (handshake.kind === 'upgraded' && handshake.acceptVerified)
-  if (key === undefined || extra.length > 0 || !joinable) return { kind: 'truncated' }
-  return lookup(key.trim()) ?? { kind: 'truncated' }
+  const joinable = handshake.kind !== 'upgraded' || handshake.acceptVerified
+  return joinable && wire !== null ? wire.cookies : { kind: 'truncated' }
 }
 
 /**
@@ -202,7 +209,10 @@ function attachedOf(headers: Json, hmac: (v: string) => string): CrossSiteAttach
   return { kind: 'lossless', cookies }
 }
 
-function outcomeOf(s: MutableSocket): CrossSiteWsHandshake | null {
+function outcomeOf(
+  s: MutableSocket,
+  wire: ObservedWsHandshake | null,
+): CrossSiteWsHandshake | null {
   if (s.status === 101 && s.responseHeaders !== null)
     return {
       kind: 'upgraded',
@@ -211,9 +221,13 @@ function outcomeOf(s: MutableSocket): CrossSiteWsHandshake | null {
     }
   if (s.status !== null) return { kind: 'refused', status: s.status }
   if (s.errorStatus !== null) return { kind: 'refused', status: s.errorStatus }
-  // Closed before any handshake request left the browser: Chromium refused the socket itself.
-  if (s.closed && s.sendHeaders === null) return { kind: 'blocked_by_browser' }
-  return null
+  if (!s.closed) return null
+  // Chromium may close a refused socket without naming the status: the proxy read the server's own answer before
+  // forwarding it. A wire `101` CDP never reported is Chromium failing the handshake itself, not a server refusal.
+  if (wire?.response.kind === 'answered' && wire.response.status !== 101)
+    return { kind: 'refused', status: wire.response.status }
+  // Closed with no refusal on CDP or the wire (no request left the browser, or none was answered).
+  return { kind: 'blocked_by_browser' }
 }
 
 /**
@@ -227,8 +241,8 @@ export function createCrossSiteWsRecorder(deps: {
   readonly headerLines: (raw: unknown) => CrossSiteHeaderLine[]
   readonly hostNow: () => number
   readonly initiatorOrigin: () => string
-  /** The session proxy's wire record of the upgrade carrying this `Sec-WebSocket-Key` (values HMAC'd by `hmac`). */
-  readonly lookupWsHandshakeCookies: (secWebSocketKey: string) => CrossSiteAttachedCookies | null
+  /** The session proxy's wire record of the upgrade carrying this `Sec-WebSocket-Key` (cookies HMAC'd by `hmac`). */
+  readonly lookupWsHandshake: (secWebSocketKey: string) => ObservedWsHandshake | null
 }): CrossSiteWsRecorder {
   const sockets = new Map<string, MutableSocket>()
   let omittedSockets = 0
@@ -305,7 +319,8 @@ export function createCrossSiteWsRecorder(deps: {
     }
   }
   const recordOf = (s: MutableSocket): CrossSiteWsRecord => {
-    const handshake = outcomeOf(s)
+    const wire = wireHandshakeOf(s, deps.lookupWsHandshake)
+    const handshake = outcomeOf(s, wire)
     if (handshake === null || s.done === null)
       return { kind: 'unsettled', requestId: s.requestId, wsUrl: s.wsUrl }
     const raw = s.wireHeaders ?? s.sendHeaders
@@ -321,8 +336,7 @@ export function createCrossSiteWsRecorder(deps: {
         attachedCookies:
           raw === null
             ? { kind: 'truncated' }
-            : (attachedOf(raw, deps.hmac) ??
-              wireAttachedOf(raw, handshake, deps.lookupWsHandshakeCookies)),
+            : (attachedOf(raw, deps.hmac) ?? wireAttachedOf(handshake, wire)),
         handshake,
         handshakeSpan: { sent: s.sent ?? s.done, done: s.done },
         frames: [...s.frames],
@@ -333,7 +347,10 @@ export function createCrossSiteWsRecorder(deps: {
   return {
     ingest,
     isWebSocket: requestId => sockets.has(requestId),
-    pendingCount: () => [...sockets.values()].filter(s => outcomeOf(s) === null).length,
+    pendingCount: () =>
+      [...sockets.values()].filter(
+        s => outcomeOf(s, wireHandshakeOf(s, deps.lookupWsHandshake)) === null,
+      ).length,
     webSockets: () => [
       ...[...sockets.values()].map(recordOf),
       ...(omittedSockets > 0 ? [{ kind: 'overflow' as const, omitted: omittedSockets }] : []),

@@ -49,7 +49,7 @@ export async function createCrossSiteLoopbackProxy(
   const policy = { ...exactOriginPolicy(target), virtualUpstreams }
   if (wsCookies.kind === 'unobserved') {
     const proxy = await defaultEgressBoundary.createLoopbackProxy(policy)
-    return { ...proxy, lookupWsHandshakeCookies: () => null }
+    return { ...proxy, lookupWsHandshake: () => null }
   }
   const observer = createWsHandshakeWireObserver(wsCookies.hmac)
   const targetAuthority = `${target.hostname}:${dialPort(target)}`
@@ -58,5 +58,5 @@ export async function createCrossSiteLoopbackProxy(
     // Only the target's own tunnels (the gateway never offers a virtual upstream's).
     tapConnectTunnel: authority => (authority === targetAuthority ? observer.openTunnel() : null),
   })
-  return { ...proxy, lookupWsHandshakeCookies: observer.lookupByKey }
+  return { ...proxy, lookupWsHandshake: observer.lookupByKey }
 }

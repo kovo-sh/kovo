@@ -25,6 +25,7 @@
  */
 import { createHmac } from 'node:crypto'
 import type { PlaywrightBrowserContext, PlaywrightLivePage } from './launch.ts'
+import type { ObservedWsHandshake } from '../egress/ws-handshake-wire-observer.ts'
 import { CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
 import { createCrossSiteWsRecorder, type CrossSiteWsRecord } from './cross-site-ws-recorder.ts'
 
@@ -268,8 +269,8 @@ export async function attachCrossSiteWireRecorder(
   page: PlaywrightLivePage,
   browserContextId: string,
   sessionKey: Buffer,
-  /** The session proxy's wire-attested WebSocket handshake cookies (HMAC'd under the same `sessionKey`). */
-  lookupWsHandshakeCookies: (secWebSocketKey: string) => CrossSiteAttachedCookies | null,
+  /** The session proxy's wire-attested WebSocket handshakes (cookies HMAC'd under the same `sessionKey`). */
+  lookupWsHandshake: (secWebSocketKey: string) => ObservedWsHandshake | null,
 ): Promise<CrossSiteWireRecorder> {
   const hmac = (v: string) => crossSiteCookieHmac(sessionKey, v)
   const records = new Map<string, MutableRecord>()
@@ -299,7 +300,7 @@ export async function attachCrossSiteWireRecorder(
     browserContextId,
     hmac,
     headerLines: raw => headerLines(raw, hmac),
-    lookupWsHandshakeCookies,
+    lookupWsHandshake,
     hostNow: crossSiteHostNow,
     initiatorOrigin: () => (mainFrameId === null ? '' : (committed.get(mainFrameId) ?? '')),
   })

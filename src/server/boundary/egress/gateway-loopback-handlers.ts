@@ -29,6 +29,7 @@ import {
 import type { VirtualUpstream, VirtualUpstreamDecision } from './gateway-virtual-upstream.ts'
 import type { EgressGatewayHost, PinnedAddress } from './gateway-types.ts'
 import type { EgressPolicy, LoopbackProxyPolicy } from './gateway.ts'
+import type { ConnectTunnelTap } from './ws-handshake-wire-observer.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 
 export function parseConnectAuthority(
@@ -712,7 +713,7 @@ function openLoopbackConnectTunnel(
   flow: ConnectTunnelContext,
   validated: ValidatedDial,
   port: number,
-  tap: ((chunk: Buffer) => void) | null,
+  tap: ConnectTunnelTap | null,
 ): void {
   const { runtime, state, ks, tenantId, policy, clientSocket, head } = flow
   const pinned = validated.addresses[0]!
@@ -754,8 +755,9 @@ function openLoopbackConnectTunnel(
     }
     clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
     if (tap !== null) {
-      tap(head)
-      clientSocket.on('data', tap)
+      tap.fromClient(head)
+      clientSocket.on('data', tap.fromClient)
+      upstream.on('data', tap.fromTarget)
     }
     if (head && head.length > 0) upstream.write(head)
     upstream.pipe(clientSocket)
