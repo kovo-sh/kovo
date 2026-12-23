@@ -12,9 +12,15 @@
  * - Round trip: the `fork_prewarm.*` events are read back from the run's SQLite store with their fields.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -29,6 +35,7 @@ import { runRunSession } from '../src/server/orchestration/run-session.ts'
 import type { RunSession, TurnSource } from '../src/server/orchestration/run-session.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -39,7 +46,10 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
  * file) blocks, while `gate-run` exists a fork `run` blocks, and either logs `{exit}` when it leaves (SIGTERM
  * included). Engine reads this fixture does not model exit 1.
  */
-function writeDockerShim(dir: string, cfg: { port: number; forkPort: number; dbFile: string }): void {
+function writeDockerShim(
+  dir: string,
+  cfg: { port: number; forkPort: number; dbFile: string },
+): void {
   const shim = `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path')
 const DIR = path.dirname(process.argv[1]), a = process.argv.slice(2)
@@ -108,8 +118,12 @@ const callsOf = (dir: string): Call[] =>
 
 const isArgv = (c: Call): c is readonly string[] => Array.isArray(c)
 const isFreeze = (c: Call): boolean =>
-  isArgv(c) && c[2] === 'sqlite3' && c.at(-2) === '/data/app.db' && String(c.at(-1)).startsWith('VACUUM INTO ')
-const isForkRun = (c: Call): boolean => isArgv(c) && c[0] === 'run' && c.includes('dev.kovo.role=fork')
+  isArgv(c) &&
+  c[2] === 'sqlite3' &&
+  c.at(-2) === '/data/app.db' &&
+  String(c.at(-1)).startsWith('VACUUM INTO ')
+const isForkRun = (c: Call): boolean =>
+  isArgv(c) && c[0] === 'run' && c.includes('dev.kovo.role=fork')
 const nameOf = (c: readonly string[]): string => c[c.indexOf('--name') + 1] ?? ''
 /** The container path a `VACUUM INTO CAST(X'<hex>' AS TEXT)` writes. */
 const vacuumTarget = (c: readonly string[]): string =>
@@ -124,8 +138,14 @@ function assertNothingLeft(calls: readonly Call[]): void {
       `S_0 ${s0} is removed: ${JSON.stringify(argvs)}`,
     )
   for (const name of argvs.filter(isForkRun).map(nameOf)) {
-    assert.ok(argvs.some(c => c.join(' ') === `container stop --time 0 ${name}`), `${name} is stopped`)
-    assert.ok(argvs.some(c => c.join(' ') === `container rm --force --volumes ${name}`), `${name} is removed`)
+    assert.ok(
+      argvs.some(c => c.join(' ') === `container stop --time 0 ${name}`),
+      `${name} is stopped`,
+    )
+    assert.ok(
+      argvs.some(c => c.join(' ') === `container rm --force --volumes ${name}`),
+      `${name} is removed`,
+    )
   }
 }
 
@@ -135,16 +155,6 @@ async function until(cond: () => boolean, what: string): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 10))
   }
   assert.fail(`never observed: ${what}`)
-}
-
-async function loopbackServer(t: TestContext): Promise<number> {
-  const server = createServer((_req, res) => {
-    res.writeHead(200, { 'content-type': 'text/plain' })
-    res.end('ok')
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
-  return (server.address() as AddressInfo).port
 }
 
 interface Harness {
@@ -160,11 +170,14 @@ async function harness(t: TestContext, target: 'attach' | 'remote'): Promise<Har
   const dir = mkdtempSync(join(tmpdir(), 'kovo-fork-prewarm-'))
   const shimDir = join(dir, 'bin')
   mkdirSync(shimDir)
-  const port = await loopbackServer(t)
-  const forkPort = await loopbackServer(t)
+  // The attached primary and every fork's published port answer on real loopback servers.
+  const { port } = await listenDisposable(t, (_req, res) => res.end('ok'))
+  const { port: forkPort } = await listenDisposable(t, (_req, res) => res.end('ok'))
   const dbFile = join(dir, 'app.db')
   const db = new DatabaseSync(dbFile)
-  db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, owner TEXT); INSERT INTO notes (owner) VALUES ('a');")
+  db.exec(
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY, owner TEXT); INSERT INTO notes (owner) VALUES ('a');",
+  )
   db.close()
   writeDockerShim(shimDir, { port, forkPort, dbFile })
   const env = withEnv({
@@ -179,8 +192,18 @@ async function harness(t: TestContext, target: 'attach' | 'remote'): Promise<Har
   const { runId } = await setupApprovedRun(
     storage,
     target === 'attach'
-      ? { environment: 'local-lab', seeds: [`http://127.0.0.1:${port}`], tier: 2, budgetRequests: 10 }
-      : { environment: 'public', seeds: ['https://app-a.example.test'], tier: 2, budgetRequests: 10 },
+      ? {
+          environment: 'local-lab',
+          seeds: [`http://127.0.0.1:${port}`],
+          tier: 2,
+          budgetRequests: 10,
+        }
+      : {
+          environment: 'public',
+          seeds: ['https://app-a.example.test'],
+          tier: 2,
+          budgetRequests: 10,
+        },
   )
   storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
   t.after(async () => {
@@ -222,7 +245,10 @@ async function harness(t: TestContext, target: 'attach' | 'remote'): Promise<Har
 const kindsOf = (h: Harness, prefix: string): string[] =>
   h.events().flatMap(e => (e.kind.startsWith(prefix) ? [e.kind] : []))
 
-const sourceOf = <R>(kind: 'llm' | 'null', drive: (s: RunSession) => Promise<R>): TurnSource<R> => ({
+const sourceOf = <R>(
+  kind: 'llm' | 'null',
+  drive: (s: RunSession) => Promise<R>,
+): TurnSource<R> => ({
   kind,
   worker: { title: 'fork prewarm probe', objective: 'settle cleanly' },
   prepare: (_g, run) => run,
@@ -231,7 +257,10 @@ const sourceOf = <R>(kind: 'llm' | 'null', drive: (s: RunSession) => Promise<R>)
 
 /** Turn 1: wait for the ready standby, then check one fork out (the engine calls made meanwhile are returned). */
 async function turnOneFork(h: Harness, session: RunSession) {
-  await until(() => kindsOf(h, 'fork_prewarm.').includes('fork_prewarm.ready'), 'fork_prewarm.ready')
+  await until(
+    () => kindsOf(h, 'fork_prewarm.').includes('fork_prewarm.ready'),
+    'fork_prewarm.ready',
+  )
   assert.equal(session.forkUniverse.kind, 'bound')
   if (session.forkUniverse.kind !== 'bound') throw new Error('unbound fork universe')
   const before = h.calls().length
@@ -251,7 +280,11 @@ test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks 
   const bootFacts = argvs.findIndex(c => c.includes('{{json .Config.Healthcheck}}'))
   const freezes = argvs.flatMap((c, i) => (isFreeze(c) ? [i] : []))
   assert.ok(bootFacts >= 0, 'the attach boot facts were read')
-  assert.equal(freezes.length, 1, 'ONE S_0 freeze (prewarm and Turn 1 share the single-flight start)')
+  assert.equal(
+    freezes.length,
+    1,
+    'ONE S_0 freeze (prewarm and Turn 1 share the single-flight start)',
+  )
   assert.ok(freezes[0]! > bootFacts, 'the S_0 freeze starts strictly after the boot facts settle')
   const kinds = h.events().map(e => e.kind)
   assert.ok(kinds.indexOf('lab.attach.boot_facts') < kinds.indexOf('fork_prewarm.started'))
@@ -259,8 +292,16 @@ test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks 
   // Hot checkout: Turn 1 gets the standby the prewarm booted, with no engine call of its own.
   const runs = argvs.filter(isForkRun)
   assert.equal(turn.kind, 'forked')
-  assert.equal(turn.kind === 'forked' && turn.containerName, nameOf(runs[0]!), 'Turn 1 took the hot standby')
-  assert.deepEqual(turn.during.filter(c => isForkRun(c) || isFreeze(c)), [], 'no cold launch on checkout')
+  assert.equal(
+    turn.kind === 'forked' && turn.containerName,
+    nameOf(runs[0]!),
+    'Turn 1 took the hot standby',
+  )
+  assert.deepEqual(
+    turn.during.filter(c => isForkRun(c) || isFreeze(c)),
+    [],
+    'no cold launch on checkout',
+  )
 
   // Teardown on session close: the checked-out fork and the S_0 are gone.
   assertNothingLeft(calls)
@@ -288,11 +329,21 @@ test('a session closing mid-freeze removes S_0 only after the blocked VACUUM INT
   )
   const calls = h.calls()
   const exit = calls.findIndex(c => !isArgv(c) && c.exit === 'freeze')
-  assert.ok(exit >= 0, `the blocked freeze exited before the session settled: ${JSON.stringify(calls)}`)
+  assert.ok(
+    exit >= 0,
+    `the blocked freeze exited before the session settled: ${JSON.stringify(calls)}`,
+  )
   const s0 = vacuumTarget(calls.find(isFreeze) as readonly string[])
-  const s0Removals = calls.flatMap((c, i) => (isArgv(c) && c[2] === 'rm' && c.includes(s0) ? [i] : []))
-  for (const i of s0Removals) assert.ok(i > exit, 'S_0 is removed only after its VACUUM INTO exited')
-  assert.deepEqual(calls.filter(isForkRun), [], 'no standby launched for a session that closed mid-freeze')
+  const s0Removals = calls.flatMap((c, i) =>
+    isArgv(c) && c[2] === 'rm' && c.includes(s0) ? [i] : [],
+  )
+  for (const i of s0Removals)
+    assert.ok(i > exit, 'S_0 is removed only after its VACUUM INTO exited')
+  assert.deepEqual(
+    calls.filter(isForkRun),
+    [],
+    'no standby launched for a session that closed mid-freeze',
+  )
   assertNothingLeft(calls)
   assert.deepEqual(kindsOf(h, 'fork_prewarm.'), ['fork_prewarm.started', 'fork_prewarm.aborted'])
 })
@@ -309,7 +360,10 @@ test('a session closing mid-standby-boot stops and removes the standby container
   const calls = h.calls()
   const runs = calls.filter(isForkRun) as (readonly string[])[]
   assert.equal(runs.length, 1, 'ONE standby boot')
-  assert.ok(calls.some(c => !isArgv(c) && c.exit === 'fork_run'), 'the blocked standby boot exited')
+  assert.ok(
+    calls.some(c => !isArgv(c) && c.exit === 'fork_run'),
+    'the blocked standby boot exited',
+  )
   assertNothingLeft(calls)
   assert.deepEqual(kindsOf(h, 'fork_prewarm.'), ['fork_prewarm.started', 'fork_prewarm.aborted'])
 })
@@ -322,7 +376,11 @@ test('pause / resume: a second session on the same run id prewarms and forks aga
   const second = await h.session(
     sourceOf('llm', async session => {
       await until(
-        () => h.events().slice(firstEvents).some(e => e.kind === 'fork_prewarm.ready'),
+        () =>
+          h
+            .events()
+            .slice(firstEvents)
+            .some(e => e.kind === 'fork_prewarm.ready'),
         'the second session ready standby',
       )
       return turnOneFork(h, session)
@@ -345,8 +403,15 @@ test('no wasted prewarm: a --no-llm session and a remote target never freeze nor
   const attached = await harness(t, 'attach')
   await attached.session(sourceOf('null', async () => 'settled'))
   const calls = attached.calls()
-  assert.ok(calls.some(c => isArgv(c) && c.includes('{{json .Config.Healthcheck}}')), 'attach mode ran')
-  assert.deepEqual(calls.filter(c => isFreeze(c) || isForkRun(c)), [], '--no-llm: no freeze, no fork boot')
+  assert.ok(
+    calls.some(c => isArgv(c) && c.includes('{{json .Config.Healthcheck}}')),
+    'attach mode ran',
+  )
+  assert.deepEqual(
+    calls.filter(c => isFreeze(c) || isForkRun(c)),
+    [],
+    '--no-llm: no freeze, no fork boot',
+  )
   assert.deepEqual(kindsOf(attached, 'fork_prewarm.'), [], '--no-llm: no prewarm at all')
 
   const remote = await harness(t, 'remote')
