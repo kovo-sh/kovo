@@ -94,21 +94,28 @@ test('probe-identifier grant: a grant naming any attested prober id vetoes at ev
       assert.equal(v.reasonCode, 'intervening_share_grant', `${target} @${seq}`)
     }
   }
-  assert.equal(evaluateFlowCanary(toInput(twin, { factLog: grantTo('carol@c.test') })).confirmed, true)
+  assert.equal(
+    evaluateFlowCanary(toInput(twin, { factLog: grantTo('carol@c.test') })).confirmed,
+    true,
+  )
 })
 
 test('probe-identifier grant: the veto tracks the attested set, never a guess', () => {
   const grant = grantTo('mallory@b.test')
   // Without the attestation the email is an unrelated grantee (no wordlist/shape heuristic).
-  const unattested = evaluateFlowCanary({ ...toInput(twin, { factLog: grant }), probeIdentifiers: [] })
+  const unattested = evaluateFlowCanary({
+    ...toInput(twin, { factLog: grant }),
+    probeIdentifiers: [],
+  })
   assert.equal(unattested.confirmed, true)
   // Blank and non-string attested ids never match an unresolved-looking or blank target.
   const blanks = ['', '   ', 7 as unknown as string]
   const v = evaluateFlowCanary(toInput(twin, { factLog: grantTo(' '), probeIdentifiers: blanks }))
   assert.equal(v.reasonCode, 'intervening_share_grant', 'a blank target is unresolved and vetoes')
   assert.equal(
-    evaluateFlowCanary(toInput(twin, { factLog: grantTo('carol@c.test'), probeIdentifiers: blanks }))
-      .confirmed,
+    evaluateFlowCanary(
+      toInput(twin, { factLog: grantTo('carol@c.test'), probeIdentifiers: blanks }),
+    ).confirmed,
     true,
   )
 })
