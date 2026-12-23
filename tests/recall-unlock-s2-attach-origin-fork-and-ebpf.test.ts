@@ -596,7 +596,9 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
   const bindCopy = engine.calls.find(a =>
     mountsOf(a).includes(`type=bind,source=${checkout},target=/kovo-baseline,readonly`),
   )
-  const bindClone = mountsOf(bindCopy ?? [])[1]?.split(',')[1]?.slice('source='.length)
+  const bindClone = mountsOf(bindCopy ?? [])[1]
+    ?.split(',')[1]
+    ?.slice('source='.length)
   assert.ok(bindClone)
   const run = forkRunOf(engine.calls)
   assert.ok(run)

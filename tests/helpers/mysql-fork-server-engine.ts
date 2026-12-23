@@ -16,7 +16,11 @@
  * `answer(argv)` returns stdout for those argvs and `undefined` for anything else (a test's executor throws on it).
  */
 import { pgForkEngine } from './pg-fork-server-engine.ts'
-import type { PgForkEngine, PgForkEngineHost, PgForkEnginePrimary } from './pg-fork-server-engine.ts'
+import type {
+  PgForkEngine,
+  PgForkEngineHost,
+  PgForkEnginePrimary,
+} from './pg-fork-server-engine.ts'
 
 export type MysqlForkFlavor = 'mariadb' | 'mysql'
 

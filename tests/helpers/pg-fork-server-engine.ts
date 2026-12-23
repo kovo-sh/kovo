@@ -44,7 +44,9 @@ const primaryDoc = ({ id, name, mountArgs }: PgForkEnginePrimary): Record<string
   Id: id,
   Name: `/${name}`,
   Mounts: primaryMountsOfArgs(mountArgs).map(m => ({
-    ...(m.kind === 'volume' ? { Type: 'volume', Name: m.name } : { Type: 'bind', Source: m.source }),
+    ...(m.kind === 'volume'
+      ? { Type: 'volume', Name: m.name }
+      : { Type: 'bind', Source: m.source }),
     ...{ Destination: m.target, RW: !m.readOnly },
   })),
 })

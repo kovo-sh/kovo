@@ -106,8 +106,7 @@ test('read-only binds and volumes are cloned into per-fork volumes, mounted read
   assert.deepEqual(
     own.map(o => o.value),
     names.map(
-      (n, at) =>
-        `type=volume,source=${n},target=${targets[at]},volume-subpath=kovo-clone,readonly`,
+      (n, at) => `type=volume,source=${n},target=${targets[at]},volume-subpath=kovo-clone,readonly`,
     ),
   )
   const helpers = h.calls.filter(a => a[0] === 'run')
@@ -141,8 +140,16 @@ test('re-admission re-inspects the primary: a recreate swapping :ro to rw, or a 
       { ...PRIMARY, mountArgs: ['--mount', rw] },
       /no longer holds its read-only mount at \/srv\/conf/,
     ],
-    ['recreated under a new id', { ...PRIMARY, id: recreated, mountArgs: ['--mount', rw] }, /unattested/],
-    ['renamed mid-recreate', { ...PRIMARY, name: 'old_app-a-web-1', mountArgs: ['--mount', ro] }, /replaced/],
+    [
+      'recreated under a new id',
+      { ...PRIMARY, id: recreated, mountArgs: ['--mount', rw] },
+      /unattested/,
+    ],
+    [
+      'renamed mid-recreate',
+      { ...PRIMARY, name: 'old_app-a-web-1', mountArgs: ['--mount', ro] },
+      /replaced/,
+    ],
     ['mount dropped', { ...PRIMARY, mountArgs: [] }, /no longer holds/],
     ['gone', null, /No such object/],
   ]
