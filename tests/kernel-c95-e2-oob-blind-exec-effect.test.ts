@@ -49,6 +49,7 @@ const direct = (over: Partial<OobCallbackEffectInput> = {}): OobCallbackEffectIn
     arms: { kind: 'direct_trigger', trigger: span('cx-trigger', 100, 110) },
   },
   addressClass: 'unattested',
+  externalBase: 'attested_private',
   listener: { hits: [hit(PROBE_TOKEN, 205)], watchUntilMs: 400 },
   boundary: {
     kind: 'broker_custody',
@@ -77,6 +78,7 @@ const stored = (over: Partial<OobCallbackEffectInput> = {}): OobCallbackEffectIn
     },
   },
   addressClass: 'disjoint_public_external_private_internal',
+  externalBase: 'attested_private',
   listener: { hits: [hit(PROBE_TOKEN, 350)], watchUntilMs: 600 },
   // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
   boundary: imdsTierCustody(),

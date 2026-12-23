@@ -30,6 +30,7 @@ import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/ty
 import type { OobCustodyCausalRequest } from '../../src/server/kernel/index.ts'
 import { verifySignedOobCustodyToken } from '../../src/server/kernel/oracles/flow-canary.ts'
 import { attestOobAddressClass } from '../../src/server/kernel/support/oob-custody-trigger.ts'
+import { attestOobExternalBase } from '../../src/server/kernel/causal/adapters/oob-boundary-tier.ts'
 
 /** HMAC-SHA256 signature bits of a `kovo-oob1.<issuedAtMs>.<sig>` custody token (the mint's entropy). */
 const SIGNED_TOKEN_ENTROPY_BITS = 256
@@ -478,6 +479,7 @@ export function oobBoundaryPinCausalRequest(input: OobBoundaryPinInput): OobCust
       arms: probeShape,
       control,
       addressClass: attestOobAddressClass(b?.addressClass),
+      externalBase: attestOobExternalBase(b?.addressClass),
       listener: { hits, watchUntilMs },
       boundary: boundaryOf(input, spent),
     },

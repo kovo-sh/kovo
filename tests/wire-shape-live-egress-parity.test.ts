@@ -625,6 +625,7 @@ function oobRound(
     callbacks,
     watchUntilMs: Math.max(...arms.map(a => a.fact.endedAt ?? 0)) + 5_000,
     addressClass: 'disjoint_public_external_private_internal',
+    externalBase: 'attested_private',
     targetScope: OOB_DIRECT_TARGET,
     boundary,
     hostOrder: id => {
@@ -651,6 +652,7 @@ const doneAt = (f: HostExchangeFact): number =>
 const httpCallback = (receivedAtMs: number): ProveOobCallback => ({
   token: PROBE_TOKEN,
   protocol: 'http',
+  echoScan: 'whole',
   receivedAtMs,
 })
 

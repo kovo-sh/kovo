@@ -132,6 +132,7 @@ function factsOf(exs: readonly Ex[]) {
 const attested = (token: string, receivedAtMs: number, runId = RUN): ProveOobCallback => ({
   token,
   protocol: 'http',
+  echoScan: 'whole',
   receivedAtMs,
   peerAttestation: { kind: 'attested', runId, containerId: 'c-app' },
 })
@@ -177,6 +178,7 @@ function directRound(over: Partial<OobCausalHostRound> = {}): OobCausalHostRound
     callbacks: [attested(PROBE, 2100)],
     watchUntilMs: 2500,
     addressClass: 'disjoint_public_external_private_internal',
+    externalBase: 'attested_private',
     targetScope: OOB_DIRECT_TARGET,
     boundary: custody(),
     ...over,
@@ -235,6 +237,7 @@ function storedRound(
     callbacks: [attested(PROBE, 450)],
     watchUntilMs: 900,
     addressClass: 'disjoint_public_external_private_internal',
+    externalBase: 'attested_private',
     targetScope: OOB_DIRECT_TARGET,
     boundary: o.boundary ?? { kind: 'external_blind' },
   }
@@ -326,11 +329,15 @@ describe('PGT-E3 oob_custody causal host producer -> kernel.evaluateCausalProof'
     const missing: ProveOobCallback = {
       token: PROBE,
       protocol: 'http',
+      echoScan: 'whole',
       receivedAtMs: 2100,
       peerAttestation: { kind: 'unattested', reason: 'missing' },
     }
     assert.equal(tierOf(settle(directRound({ callbacks: [missing] }))), 'internal_service_boundary')
-    const noVerdict: ProveOobCallback = { token: PROBE, protocol: 'http', receivedAtMs: 2100 }
+    const noVerdict: ProveOobCallback = {
+      ...{ token: PROBE, protocol: 'http', receivedAtMs: 2100 },
+      echoScan: 'whole',
+    }
     assert.equal(settle(directRound({ callbacks: [noVerdict] })).ok, true)
     // A forged preamble on a direct target is a host_self peer and vetoes.
     const forged: ProveOobCallback = {
@@ -351,7 +358,10 @@ describe('PGT-E3 oob_custody causal host producer -> kernel.evaluateCausalProof'
     assert.equal(rejectReason(directRound({ targetScope: lab(['c-other']) })), 'oob_self_hit')
     assert.equal(rejectReason(directRound({ targetScope: lab([]) })), 'oob_self_hit')
     assert.equal(settle(directRound({ targetScope: lab(['c-app']) })).ok, true)
-    const unattested: ProveOobCallback = { token: PROBE, protocol: 'http', receivedAtMs: 2100 }
+    const unattested: ProveOobCallback = {
+      ...{ token: PROBE, protocol: 'http', receivedAtMs: 2100 },
+      echoScan: 'whole',
+    }
     const round = directRound({ callbacks: [unattested], targetScope: lab(['c-app']) })
     assert.equal(rejectReason(round), 'oob_self_hit')
   })
@@ -448,6 +458,7 @@ function tierRound(
     facts: factsOf(exs),
     boundary,
     addressClass: o.addressClass ?? 'disjoint_public_external_private_internal',
+    externalBase: 'attested_private',
   })
 }
 const echo = `{"preview":"${RB_SECRET}"}`

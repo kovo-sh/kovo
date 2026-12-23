@@ -95,6 +95,7 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
         ...{ token: e.token!, receivedAtMs: e.receivedAtMs },
         ...{ tokenRunId: e.echoDigests!.tokenRunId, hmacVerified: e.echoDigests!.hmacVerified },
         echoes: e.echoDigests!.echoes,
+        echoScan: e.echoDigests!.echoScan,
       })),
     })
     assert.ok(forged.confirmed, 'the forged digest alone would confirm')
@@ -145,7 +146,16 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
 
   it('signs the echo plane only when present (legacy OOB signatures stay byte-stable)', () => {
     const [event] = signEchoReceiptEvents(
-      [{ token: 'tok', tokenRunId: 'run', hmacVerified: true, receivedAtMs: 5, echoes: [] }],
+      [
+        {
+          token: 'tok',
+          tokenRunId: 'run',
+          hmacVerified: true,
+          receivedAtMs: 5,
+          echoes: [],
+          echoScan: 'whole',
+        },
+      ],
       'k',
     )
     const { echoDigests: _plane, callbackSignature: sig, ...legacy } = event!
@@ -184,7 +194,12 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
         token: 'egx9a4c1b7e0d2f58a1',
         delivered: true,
         receivedAtMs: badMs,
-        echoDigests: { tokenRunId: reviewReceipt.custody.runId, hmacVerified: true, echoes: [] },
+        echoDigests: {
+          tokenRunId: reviewReceipt.custody.runId,
+          hmacVerified: true,
+          echoes: [],
+          echoScan: 'whole',
+        },
       }
       const signedBad: ReceiptOobEvent = {
         ...base,

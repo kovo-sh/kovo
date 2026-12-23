@@ -226,6 +226,7 @@ function factsOf(exs: readonly Ex[]) {
 const attested = (token: string, receivedAtMs: number): ProveOobCallback => ({
   token,
   protocol: 'http',
+  echoScan: 'whole',
   receivedAtMs,
   peerAttestation: { kind: 'attested', runId: RUN, containerId: 'c-app' },
 })
@@ -304,6 +305,7 @@ function storedRound(s: StoredShape): OobCausalHostRound {
     callbacks: [attested(PROBE, HTTP_CALLBACK_AT)],
     watchUntilMs: 900,
     addressClass: s.addressClass,
+    externalBase: 'attested_private',
     targetScope: OOB_DIRECT_TARGET,
     boundary: s.boundary,
     wireAuthCustody: () => ({ kind: 'unprojected', reason: 'broker_unprojected' }),
@@ -424,6 +426,7 @@ function directRound(
     callbacks: [attested(PROBE, HTTP_CALLBACK_AT)],
     watchUntilMs: 900,
     addressClass,
+    externalBase: 'attested_private',
     targetScope: OOB_DIRECT_TARGET,
     boundary,
     wireAuthCustody: () => ({ kind: 'unprojected', reason: 'broker_unprojected' }),

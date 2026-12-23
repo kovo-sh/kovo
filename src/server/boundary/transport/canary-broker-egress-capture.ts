@@ -527,6 +527,13 @@ export function callbackCaptureNotices(
   return out
 }
 
+/**
+ * Audit 11 #1: the pre-redaction echo scan did not read the callback's whole request: wire bytes past the retained
+ * window, or a body decode the capture refused (encoded bytes may hide an echo). Absent capture: nothing was cut.
+ */
+export const callbackEchoScanCut = (capture: CanaryCallbackCapture | undefined): boolean =>
+  capture !== undefined && (capture.wireTruncated || isRejectedDecode(capture.decode))
+
 function isRejectedDecode(decode: CanaryCallbackDecode): boolean {
   switch (decode.kind) {
     case 'identity':

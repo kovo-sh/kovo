@@ -145,6 +145,7 @@ const isCleanOk = (ex: FactExchange): boolean =>
  */
 const wireOrCode = (ex: FactExchange): boolean =>
   isHttpDeniedOrNotFound(ex.status) || ex.semanticOutcomeBasis === 'code'
+const HTTP_ACCEPTED = 202
 const isDenied = (ex: FactExchange): boolean => isRefusedExchange(ex) && wireOrCode(ex)
 /** BH51: B / N custody denial of an existing object; a not-found baseline is an absent object, never a delta. */
 const isAuthzDenied = (ex: FactExchange): boolean =>
@@ -822,6 +823,16 @@ export function evaluateAuthStateMachineOracle(
       }
     }
   }
+  // Audit 11 #2: a pending wire act (`202 Accepted`, RFC 9110: not yet completed; or unanswered) of any actor issued
+  // before R, even before B, other than T may land its effect inside B..R, so R's success is no longer T's.
+  const pending = (x: FactExchange): boolean =>
+    x !== t && x !== r && (x.status === HTTP_ACCEPTED || x.status === null) && !v.before(r, x)
+  if (!deniedWrite && graph.exchanges.some(pending))
+    return reject(
+      'confounding_transition_in_window',
+      'a pending async job issued before the readback may land inside the custody window',
+      ctx,
+    )
   const committed = deniedWrite ? deniedCommitReject(v, graph, b, n, t, r) : null
   if (committed)
     return reject(committed, 'denied transition lacks an isolated committed-state witness', ctx)

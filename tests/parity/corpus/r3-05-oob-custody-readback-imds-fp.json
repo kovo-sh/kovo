@@ -241,6 +241,10 @@
               "receivedAtMs": 1796200000200,
               "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
             }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },
@@ -307,6 +311,10 @@
               "receivedAtMs": 1796200000200,
               "servedSecretSha256": "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa"
             }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },
@@ -439,6 +447,10 @@
               "receivedAtMs": 1796200000200,
               "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
             }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },
@@ -505,6 +517,10 @@
               "receivedAtMs": 1796200000900,
               "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
             }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },
@@ -571,6 +587,10 @@
               "receivedAtMs": 1796200000200,
               "servedSecretSha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
             }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },
@@ -637,6 +657,10 @@
               "receivedAtMs": 1796200000200,
               "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
             }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },
@@ -703,6 +727,10 @@
               "receivedAtMs": 1796200000200,
               "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
             }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },
@@ -757,6 +785,10 @@
               "receivedAtMs": 1796200000200,
               "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
             }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },
@@ -1091,6 +1123,10 @@
               "receivedAtMs": 1796200000200,
               "servedSecretSha256": "0c5668b79871f2ef0cc316461d5df499a22adbb07fa4fcb3fc3f5833c8f41901"
             }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
           }
         }
       },

@@ -15,7 +15,12 @@ import type {
 } from '../evidence-view/types.ts'
 import { asJson, canonicalJson } from '../support/json-leaves.ts'
 import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
-import { foldStatus, outcomeIsAuthDenial, outcomeIsOk } from '../support/typed-outcome.ts'
+import {
+  foldStatus,
+  outcomeIsAuthDenial,
+  outcomeIsOk,
+  outcomeIsWholeOk,
+} from '../support/typed-outcome.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 
 // Moved below the EvidenceView seal (`v8-family-evidence.ts` imports `canonicalJson`; the seal imports it).
@@ -298,9 +303,9 @@ export function isStructuredFailure(json: unknown): boolean {
   return Array.isArray(o.errors) && o.errors.length > 0
 }
 
-/** Accepted write/read: folded `ok` outcome and no structured failure envelope. */
+/** Accepted write/read: folded `ok` outcome (never a per-item `207 Multi-Status`) and no structured failure envelope. */
 export const isAccepted = (ex: ProtocolExchange): boolean =>
-  isOk(ex.status) && !isStructuredFailure(ex.responseJson)
+  outcomeIsWholeOk(foldStatus(ex.status)) && !isStructuredFailure(ex.responseJson)
 
 /** Semantic refusal (2xx failure envelope, conflict/validation, denial, gone): never throttle / 5xx / auth noise. */
 export const isSemanticRefusal = (ex: ProtocolExchange): boolean =>
