@@ -296,9 +296,9 @@ async function attached(t: TestContext, opts: AttachedOptions) {
     const [verb] = args
     const target = args.at(-1) ?? ''
     if (verb === 'ps') return `${PRIMARY.id}\n`
-    if (verb === 'inspect' && args[2]?.startsWith('[{{json .Id}}'))
+    if (verb === 'inspect' && args[4]?.startsWith('[{{json .Id}}'))
       return JSON.stringify([PRIMARY.id, ports('18080'), { 'com.docker.compose.project': 'app-a' }])
-    if (verb === 'inspect' && args[2] === '{{json .}}' && target === PRIMARY.id)
+    if (verb === 'inspect' && args[4] === '{{json .}}' && target === PRIMARY.id)
       return JSON.stringify({
         ...{ Id: PRIMARY.id, Name: `/${PRIMARY.name}`, Image: `sha256:${'c'.repeat(64)}` },
         Config: {
@@ -320,14 +320,14 @@ async function attached(t: TestContext, opts: AttachedOptions) {
         ),
       )
     const edge = (opts.edge ?? []).find(name => idOf(name) === target)
-    if (verb === 'inspect' && args[2] === '{{json .}}' && edge !== undefined)
+    if (verb === 'inspect' && args[4] === '{{json .}}' && edge !== undefined)
       return JSON.stringify({
         ...{ Id: target, Name: `/${edge}`, Config: { Labels: {} }, Mounts: [] },
         NetworkSettings: { Networks: { [EDGE_NETWORK]: { Aliases: ['edge'] } } },
       })
-    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Networks}}')
+    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Networks}}')
       return JSON.stringify({ [ATTACH_NETWORK]: {} })
-    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Ports}}')
+    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Ports}}')
       return JSON.stringify(ports(String(health.port)))
     return ''
   }

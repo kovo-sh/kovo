@@ -476,7 +476,10 @@ export async function labContainerEnvValues(
   signal: AbortSignal,
 ): Promise<string[]> {
   const out = (
-    await docker(['inspect', '--format', '{{json .Config.Env}}', container], signal)
+    await docker(
+      ['inspect', '--type', 'container', '--format', '{{json .Config.Env}}', container],
+      signal,
+    )
   ).trim()
   const raw = out.length === 0 ? null : (JSON.parse(out) as unknown)
   if (!Array.isArray(raw)) return []

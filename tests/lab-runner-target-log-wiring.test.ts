@@ -61,10 +61,10 @@ describe('LabRunner.targetLogReaderFor', () => {
         '#!/bin/sh',
         'case "$*" in',
         '  "ps -q --no-trunc") echo cid-web ;;',
-        `  "inspect --format {{json .Config.Env}} cid-web")`,
+        `  "inspect --type container --format {{json .Config.Env}} cid-web")`,
         `    if [ -f "${dir}/env-fail" ]; then echo "inspect refused" >&2; exit 1; fi`,
         `    echo '["PATH=/usr/bin","APP_SECRET=${ENV_SECRET}"]' ;;`,
-        '  "inspect --format {{.HostConfig.LogConfig.Type}} cid-web") echo json-file ;;',
+        '  "inspect --type container --format {{.HostConfig.LogConfig.Type}} cid-web") echo json-file ;;',
         '  inspect*) echo \'["cid-web",{"8080/tcp":[{"HostIp":"0.0.0.0","HostPort":"18080"}]},{}]\' ;;',
         `  logs*) echo "${stamp(0)} boot failed: value ${ENV_SECRET} user=${RUN_PASSWORD}" ;;`,
         '  *) echo "unexpected argv: $*" >&2; exit 2 ;;',
@@ -116,9 +116,10 @@ describe('discoverTargetLogFacts + reader: a lab target registers its DB secrets
     const exec = {
       run: async (argv: readonly string[]) => {
         calls.push([...argv])
-        if (argv.join(' ') === 'inspect --format {{json .Config.Env}} db')
+        if (argv.join(' ') === 'inspect --type container --format {{json .Config.Env}} db')
           return JSON.stringify([`POSTGRES_PASSWORD=${PG_PASSWORD}`, `APP_SECRET=${ENV_SECRET}`])
-        if (argv.join(' ') === 'inspect --format {{json .Config.Env}} web') return 'null'
+        if (argv.join(' ') === 'inspect --type container --format {{json .Config.Env}} web')
+          return 'null'
         throw new Error(`unexpected argv ${argv.join(' ')}`)
       },
     }

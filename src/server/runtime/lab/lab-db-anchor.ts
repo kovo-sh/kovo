@@ -90,7 +90,7 @@ export async function inspectContainerMeta(
     '[{{json .Name}},{{json .Config.Env}},{{json .Config.WorkingDir}},{{json .Mounts}},' +
     '{{json .NetworkSettings.Networks}}]'
   const raw = JSON.parse(
-    (await run(exec, ['inspect', '--format', format, id], signal)).trim(),
+    (await run(exec, ['inspect', '--type', 'container', '--format', format, id], signal)).trim(),
   ) as unknown
   if (!Array.isArray(raw)) return null
   const [name, envList, workdir, mounts, networks] = raw as unknown[]
@@ -183,7 +183,11 @@ export async function dsnAliasAnchors(
   const format = '[{{json .Id}},{{json .NetworkSettings.Networks}}]'
   let neighbours: { readonly id: string; readonly endpoints: readonly NetworkEndpoint[] }[]
   try {
-    const out = await run(exec, ['inspect', '--format', format, ...ids], signal)
+    const out = await run(
+      exec,
+      ['inspect', '--type', 'container', '--format', format, ...ids],
+      signal,
+    )
     neighbours = out
       .split('\n')
       .filter(line => line.trim().length > 0)

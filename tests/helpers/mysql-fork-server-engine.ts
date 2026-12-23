@@ -207,7 +207,7 @@ export function mysqlForkEngine(input: {
   function answer(argv: readonly string[]): string | undefined {
     const [verb] = argv
     const target = argv.at(-1) ?? ''
-    if (verb === 'inspect' && (argv[2] ?? '').startsWith('[{{json .Name}},{{json .Config.Env}}')) {
+    if (verb === 'inspect' && (argv[4] ?? '').startsWith('[{{json .Name}},{{json .Config.Env}}')) {
       if (!isServer(target)) return pg.answer(argv)
       const env = [`${prefix}_DATABASE=app`, `${prefix}_USER=app`, `${prefix}_PASSWORD=app_pw`]
       if (rootPassword !== null) env.push(`${prefix}_ROOT_PASSWORD=${rootPassword}`)

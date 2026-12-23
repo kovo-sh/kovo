@@ -241,7 +241,11 @@ async function inspectDoc(
   container: string,
   signal: AbortSignal,
 ): Promise<Record<string, unknown>> {
-  const raw = await runAdmitted(exec, ['inspect', '--format', '{{json .}}', container], signal)
+  const raw = await runAdmitted(
+    exec,
+    ['inspect', '--type', 'container', '--format', '{{json .}}', container],
+    signal,
+  )
   return asRecord(JSON.parse(raw.trim()) as unknown)
 }
 
@@ -470,8 +474,8 @@ export async function dropServerS0(io: ForkIo, runId: string, s0: ClonedServerS0
 }
 
 /**
- * One resource a fork's isolation created, in creation order: an engine object, a live peer's endpoint on the fork
- * bridge (`attachment`, named before it connects), or the fork sinkhole's private sensor dir and host stream.
+ * One resource a fork's isolation created, in creation order: an engine object, a live peer's or the relay's endpoint
+ * on the fork bridge (`attachment`, named before it connects), or the fork sinkhole's private sensor dir and host stream.
  */
 type ForkResource =
   | { readonly kind: 'network'; readonly name: string }
@@ -691,7 +695,14 @@ export async function startForkIngressRelay(
 ): Promise<{ readonly container: string }> {
   const { runId, signal, port } = input
   const raw = await io.docker(
-    ['inspect', '--format', '{{json .NetworkSettings.Networks}}', input.target],
+    [
+      'inspect',
+      '--type',
+      'container',
+      '--format',
+      '{{json .NetworkSettings.Networks}}',
+      input.target,
+    ],
     signal,
   )
   const ep = endpointOn(JSON.parse(raw.trim()) as unknown, input.forkNetwork, input.target)
@@ -718,13 +729,16 @@ export async function startForkIngressRelay(
     `const s=require('net').connect(${port},'127.0.0.1',()=>{s.end();process.exit(0)});` +
     "s.on('error',()=>process.exit(1))"
   await waitUntilReady(io, ['exec', name, 'node', '-e', probeJs], input.readyTimeoutMs, signal)
+  // Ledgered before it connects, after the container: the reaper detaches the relay, then removes it, then the bridge.
+  ledger.created.push({ kind: 'attachment', network: input.forkNetwork, container: name })
   await io.docker(['network', 'connect', input.forkNetwork, name], signal)
   return { container: name }
 }
 
 /**
- * Reap every resource `ledger` holds, newest first (bridged peers detached, the sinkhole's host stream closed, containers
- * through the supervisor, then volumes and the sensor dir, then the bridge, which every endpoint has left by then),
+ * Reap every resource `ledger` holds, newest first (bridged peers and the relay detached, the sinkhole's host stream
+ * closed, containers through the supervisor, then volumes and the sensor dir, then the bridge, which
+ * every endpoint has left by then),
  * dropping each from the ledger and the run record once gone; rejects with every failure (idempotent). A bridge with
  * a peer that failed to detach is never removed: it stays ledgered (and in the run record) for a retry or recovery.
  */

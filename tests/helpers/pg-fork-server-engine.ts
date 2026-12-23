@@ -188,7 +188,7 @@ export function pgForkEngine(input: {
           ].map(h => [idOf(h.container), { Name: h.container }]),
         ),
       )
-    if (verb === 'inspect' && argv[2] === '{{json .}}') {
+    if (verb === 'inspect' && argv[4] === '{{json .}}') {
       if (input.primary?.id === target) return JSON.stringify(primaryDoc(input.primary))
       const host = hosts.find(h => h.container === target || idOf(h.container) === target)
       if (host === undefined) return undefined
@@ -202,7 +202,7 @@ export function pgForkEngine(input: {
       return [...hosts, ...(argv.includes('--all') ? (input.stopped ?? []) : [])]
         .map(h => `${idOf(h.container)}\n`)
         .join('')
-    if (verb === 'inspect' && sub === '--type' && argv[2] === 'container') {
+    if (verb === 'inspect' && sub === '--type' && !argv.includes('--format')) {
       const known = [...hosts, ...(input.stopped ?? [])]
       const docs = argv.slice(3).map(id => known.find(h => idOf(h.container) === id))
       return docs.every(h => h !== undefined) ? JSON.stringify(docs.map(docOf)) : undefined
@@ -280,7 +280,7 @@ export function pgForkEngine(input: {
     }
     if (verb === 'exec' && (argv[1] ?? '').startsWith('kovo-lab-forkpg-')) return ''
     if (verb === 'exec' && (argv[1] ?? '').startsWith('kovo-lab-forkrelay-')) return ''
-    if (verb === 'inspect' && argv[2] === '{{json .NetworkSettings.Networks}}') {
+    if (verb === 'inspect' && argv[4] === '{{json .NetworkSettings.Networks}}') {
       const app = appIps.get(target)
       if (app === undefined) return undefined
       return JSON.stringify({

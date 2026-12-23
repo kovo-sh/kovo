@@ -135,7 +135,7 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
     // Every other network of the primary (`servers.network` is answered above) holds only the primary itself.
     if (verb === 'network' && args[1] === 'inspect')
       return JSON.stringify({ [PRIMARY_ID]: { Name: 'app-a-web-1' } })
-    if (verb === 'inspect' && args[2]?.startsWith('[{{json .Id}}')) {
+    if (verb === 'inspect' && args[4]?.startsWith('[{{json .Id}}')) {
       const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
       const labels = { 'com.docker.compose.project': 'app-a' }
       return [
@@ -143,7 +143,7 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
         JSON.stringify([DB_ID, { '5432/tcp': null }, labels]),
       ].join('\n')
     }
-    if (verb === 'inspect' && args[2] === '{{json .}}') {
+    if (verb === 'inspect' && args[4] === '{{json .}}') {
       return JSON.stringify({
         Id: PRIMARY_ID,
         Name: '/app-a-web-1',
@@ -162,11 +162,11 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
         },
       })
     }
-    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Ports}}')
+    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Ports}}')
       return JSON.stringify({
         '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(forkHostPort) }],
       })
-    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Networks}}')
+    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Networks}}')
       return JSON.stringify({ 'app-a_backend': {} })
     if (verb === 'exec' && args.at(-1) === '-u') return '0\n'
     if (verb === 'exec' && args.at(-1) === '-g') return '0\n'
@@ -811,7 +811,7 @@ test('LabRunner: attach scope rides the attach fork router and binds eBPF sensor
     /lab db discovery/,
   )
   assert.ok(
-    engine.calls.some(a => a[0] === 'inspect' && a[2] === '{{json .}}' && a[3] === PRIMARY_ID),
+    engine.calls.some(a => a[0] === 'inspect' && a[4] === '{{json .}}' && a[5] === PRIMARY_ID),
   )
   await runner.disposeAttachForks('run-a')
 

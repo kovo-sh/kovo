@@ -205,7 +205,7 @@ export function createLabNetworkPeerAttestor(
     const cached = labels.get(containerId)
     if (cached !== undefined) return cached
     const read = docker(
-      ['inspect', '--format', '{{json .Config.Labels}}', containerId],
+      ['inspect', '--type', 'container', '--format', '{{json .Config.Labels}}', containerId],
       AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
     ).then(raw => JSON.parse(raw.trim() || 'null') as unknown)
     labels.set(containerId, read)
@@ -318,7 +318,14 @@ async function labProxyNetworks(
 ): Promise<{ kind: 'resolved'; networks: string[] } | { kind: 'failed'; detail: string }> {
   try {
     const raw = await docker(
-      ['inspect', '--format', '{{json .NetworkSettings.Networks}}', proxyContainer],
+      [
+        'inspect',
+        '--type',
+        'container',
+        '--format',
+        '{{json .NetworkSettings.Networks}}',
+        proxyContainer,
+      ],
       AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
     )
     const networks: unknown = JSON.parse(raw.trim() || 'null')

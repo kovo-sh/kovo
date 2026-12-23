@@ -645,7 +645,10 @@ test('startForkIngressRelay listens on the live network first, then joins the br
   const joined = at(a => a[0] === 'network' && a[1] === 'connect')
   assert.ok(started < probed && probed < joined, 'listening is proven before the bridge is joined')
   assert.deepEqual(h.engine.connects, [['network', 'connect', iso.network, relay.container]])
-  assert.deepEqual(ledger.created.at(-1), { kind: 'container', name: relay.container })
+  assert.deepEqual(ledger.created.slice(-2), [
+    { kind: 'container', name: relay.container },
+    { kind: 'attachment', network: iso.network, container: relay.container },
+  ])
   await stopForkPgIsolation(h.io, ledger)
   assert.ok(h.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(relay.container)))
 })
@@ -653,7 +656,7 @@ test('startForkIngressRelay listens on the live network first, then joins the br
 test('startForkIngressRelay refuses a fork target without a private address on the bridge', async t => {
   const h = harness(t, {
     answer: argv =>
-      argv[2] === '{{json .NetworkSettings.Networks}}'
+      argv[4] === '{{json .NetworkSettings.Networks}}'
         ? JSON.stringify({ 'kovo-lab-forknet-aa': { IPAddress: '8.8.8.8' } })
         : undefined,
   })
@@ -956,7 +959,7 @@ test("admitIsolatedFork fails closed when the engine cannot attest every running
     readOnly: false,
   } as const
   const fail = (verb: string) => (argv: readonly string[]) => {
-    if (argv[0] === verb && (verb !== 'inspect' || argv[1] === '--type'))
+    if (argv[0] === verb && (verb !== 'inspect' || !argv.includes('--format')))
       throw new Error(`engine: ${verb} failed`)
     return undefined
   }
@@ -970,7 +973,7 @@ test("admitIsolatedFork fails closed when the engine cannot attest every running
   const sidecar = idOf('app-a-sockrelay-1')
   /** Every listed container answered as `doc` of its id: only the sidecar's differs. */
   const inspected = (doc: (id: string) => Record<string, unknown>) => (argv: readonly string[]) =>
-    argv[1] === '--type'
+    argv[0] === 'inspect' && !argv.includes('--format')
       ? JSON.stringify(argv.slice(3).map(id => (id === sidecar ? doc(id) : { Id: id, Mounts: [] })))
       : undefined
   const answers: readonly (readonly [RegExp, (argv: readonly string[]) => string | undefined])[] = [
@@ -981,7 +984,7 @@ test("admitIsolatedFork fails closed when the engine cannot attest every running
       argv =>
         argv[0] === 'ps'
           ? `${sidecar.slice(0, 12)}\n`
-          : argv[1] === '--type'
+          : argv[0] === 'inspect' && !argv.includes('--format')
             ? JSON.stringify([{ Id: sidecar, Mounts: [] }])
             : undefined,
     ],
@@ -993,7 +996,10 @@ test("admitIsolatedFork fails closed when the engine cannot attest every running
       /no attested source/,
       inspected(Id => ({ Id, Mounts: [{ Type: 'bind', Destination: '/x' }] })),
     ],
-    [/answered \d+ containers otherwise/, argv => (argv[1] === '--type' ? '[]' : undefined)],
+    [
+      /answered \d+ containers otherwise/,
+      argv => (argv[0] === 'inspect' && !argv.includes('--format') ? '[]' : undefined),
+    ],
   ]
   for (const [detail, answer] of answers) {
     const warned: string[] = []

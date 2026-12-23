@@ -45,7 +45,7 @@ async function inspectInitPid(
   container: string,
   signal: AbortSignal,
 ): Promise<number> {
-  const argv = ['inspect', '--format', '{{.State.Pid}}', container]
+  const argv = ['inspect', '--type', 'container', '--format', '{{.State.Pid}}', container]
   assertSandboxRuleArgv(argv, 'lab')
   const pid = Number((await docker(argv, signal, 'lab')).trim())
   return Number.isSafeInteger(pid) && pid > 0 ? pid : 0

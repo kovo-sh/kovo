@@ -27,11 +27,17 @@
  *     run neither stamped nor attested ({@link unreachableOtherNetworkPeers}), or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
  *     covered by clones (it fronts a live server no clone replaces; never bridged nor exempt), or one answering a
  *     name no `network connect --alias` can carry.
+ *
+ * A member can vanish between the listing and its own inspect (another fork's relay being reaped). It is skipped only
+ * when the engine answers that no such container exists AND one fresh listing of the network holds neither its id nor
+ * its name; one still listed, any other inspect failure, or a vanished live server stays uninspectable.
  */
 import type { DbPlantExecutor } from './db-plant.ts'
 import { shortId } from './lab-db-anchor.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
+import { containerGone } from './lab-fork-pg-mounts.ts'
 import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
+import type { NetworkInspectMember } from './lab-network-inspect.ts'
 import { LAB_LABELS, LAB_RELAY_ROLES } from './lab-proxy-spec.ts'
 import { isPlainHostAlias } from './sandbox-rule-add-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
@@ -68,6 +74,20 @@ async function inspectJson(
   return JSON.parse((await exec.run(argv, signal)).trim() || 'null') as unknown
 }
 
+/** Every container the engine lists on `networkName`; an answer the codec cannot read throws. */
+async function networkMembers(
+  exec: DbPlantExecutor,
+  networkName: string,
+  signal: AbortSignal,
+): Promise<readonly NetworkInspectMember[]> {
+  const argv = ['network', 'inspect', '--format', '{{json .Containers}}', networkName]
+  assertSandboxRuleArgv(argv, 'lab')
+  const listed = parseNetworkInspectContainers(await exec.run(argv, signal))
+  if (listed.kind === 'malformed')
+    throw new Error(`network inspect ${networkName}: ${listed.detail}`)
+  return listed.members
+}
+
 /** One member's inspect document, or why the engine could not attest it (an abort still rejects). */
 async function inspectMember(
   exec: DbPlantExecutor,
@@ -75,16 +95,24 @@ async function inspectMember(
   signal: AbortSignal,
 ): Promise<
   | { readonly kind: 'inspected'; readonly doc: Record<string, unknown> }
+  | { readonly kind: 'gone'; readonly detail: string }
   | { readonly kind: 'uninspectable'; readonly detail: string }
 > {
   try {
-    const doc = asRecord(await inspectJson(exec, ['inspect', '--format', '{{json .}}', id], signal))
+    const doc = asRecord(
+      await inspectJson(
+        exec,
+        ['inspect', '--type', 'container', '--format', '{{json .}}', id],
+        signal,
+      ),
+    )
     return asString(doc.Id) === id
       ? { kind: 'inspected', doc }
       : { kind: 'uninspectable', detail: `inspect answered id ${JSON.stringify(doc.Id)}` }
   } catch (err) {
     signal.throwIfAborted()
-    return { kind: 'uninspectable', detail: err instanceof Error ? err.message : String(err) }
+    const detail = err instanceof Error ? err.message : String(err)
+    return { kind: containerGone(err) ? 'gone' : 'uninspectable', detail }
   }
 }
 
@@ -131,23 +159,25 @@ export async function attestPgForkPeers(
   },
 ): Promise<PgForkPeerAttestation> {
   const { networkName, primary, signal } = input
-  const argv = ['network', 'inspect', '--format', '{{json .Containers}}', networkName]
-  assertSandboxRuleArgv(argv, 'lab')
-  const listed = parseNetworkInspectContainers(await exec.run(argv, signal))
-  if (listed.kind === 'malformed')
-    throw new Error(`network inspect ${networkName}: ${listed.detail}`)
+  const members = await networkMembers(exec, networkName, signal)
   const cloned = new Set(input.servers.flatMap(s0 => s0.spec.aliases))
   const servers = new Set(input.servers.map(s0 => s0.spec.live.container))
+  const liveIds = new Set(input.servers.map(s0 => s0.spec.liveId))
   // The primary itself or a frozen server (each replaced by its clone on the fork bridge).
   const replaced = (known: readonly string[]): boolean =>
     known.includes(primary.id) || known.includes(primary.name) || known.some(n => servers.has(n))
   const bridgeable: PgForkBridgePeer[] = []
   const unreachable: string[] = []
-  for (const member of listed.members) {
+  for (const member of members) {
     const { id } = member
     if (replaced([id, member.name, shortId(id)])) continue
     const inspected = await inspectMember(exec, id, signal)
-    if (inspected.kind === 'uninspectable') {
+    if (inspected.kind !== 'inspected') {
+      if (inspected.kind === 'gone' && !liveIds.has(id)) {
+        // A same-named replacement counts as still listed: it was never classified.
+        const relisted = await networkMembers(exec, networkName, signal)
+        if (!relisted.some(m => m.id === id || (m.name !== '' && m.name === member.name))) continue
+      }
       const label = member.name === '' ? shortId(id) : member.name
       unreachable.push(`${label} (uninspectable: ${inspected.detail})`)
       continue

@@ -57,7 +57,7 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
     calls.push([...args])
     const answered = pg.answer(args)
     if (answered !== undefined) return answered
-    const [verb, , format] = args
+    const [verb, , , , format] = args
     const published = (hostPort: string) => ({
       '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: hostPort }],
     })

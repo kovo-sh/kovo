@@ -321,9 +321,9 @@ export async function resolveAttachContainersByOrigin(
   if (ids.length === 0) return { kind: 'unresolved', detail: 'no running container' }
   const format = '[{{json .Id}},{{json .NetworkSettings.Ports}},{{json .Config.Labels}}]'
   const holders: { readonly id: string; readonly labels: Record<string, unknown> }[] = []
-  for (const line of (await run(exec, ['inspect', '--format', format, ...ids], signal)).split(
-    '\n',
-  )) {
+  for (const line of (
+    await run(exec, ['inspect', '--type', 'container', '--format', format, ...ids], signal)
+  ).split('\n')) {
     if (line.trim().length === 0) continue
     const [id, ports, labels] = JSON.parse(line) as [unknown, unknown, unknown]
     if (typeof id !== 'string')
@@ -528,7 +528,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
     signal: AbortSignal,
   ): Promise<{ readonly lines: TimedLine[]; readonly truncated: boolean }> => {
     const driver = await exec.run(
-      ['inspect', '--format', '{{.HostConfig.LogConfig.Type}}', container],
+      ['inspect', '--type', 'container', '--format', '{{.HostConfig.LogConfig.Type}}', container],
       signal,
     )
     if (driver.trim() === 'none') throw new TargetLogUnavailable('log_driver_none')

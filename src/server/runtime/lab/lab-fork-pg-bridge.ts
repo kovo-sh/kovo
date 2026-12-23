@@ -20,6 +20,7 @@ import { chownSync, mkdtempSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
 import { writeAheadAttachFork } from './lab-attach-fork-launch.ts'
+import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import type { ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
 import type { LabContainerResolver } from './lab-proxy-container-args.ts'
@@ -37,11 +38,6 @@ export interface LabForkSinkholeSpec {
 export type ForkPgResolverPlan =
   | { readonly kind: 'engine_internal' }
   | { readonly kind: 'fork_sinkhole'; readonly spec: LabForkSinkholeSpec }
-
-const asRecord = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {}
 
 /** Dual-home every bridgeable peer onto `network` under its live names (each named in `ledger` before it connects). */
 export async function connectForkBridgePeers(
@@ -63,8 +59,8 @@ export async function connectForkBridgePeers(
 }
 
 /**
- * Detach `container` from the fork bridge; a failed disconnect counts as done only when the engine no longer lists it
- * on that bridge (a connect that never landed), else it rejects.
+ * Detach `container` (engine id or name) from the fork bridge; a failed disconnect counts as done only when the engine
+ * no longer lists it on that bridge (a connect that never landed), else it rejects.
  */
 export async function disconnectForkBridgePeer(
   io: ForkIo,
@@ -79,8 +75,10 @@ export async function disconnectForkBridgePeer(
   } catch (err) {
     const inspect = ['network', 'inspect', '--format', '{{json .Containers}}', network]
     assertSandboxRuleArgv(inspect, 'lab')
-    const members = asRecord(JSON.parse((await io.docker(inspect, signal)).trim() || 'null'))
-    if (Object.hasOwn(members, container)) throw err
+    const listed = parseNetworkInspectContainers(await io.docker(inspect, signal))
+    if (listed.kind === 'malformed')
+      throw new Error(`network inspect ${network}: ${listed.detail}`, { cause: err })
+    if (listed.members.some(m => m.id === container || m.name === container)) throw err
   }
 }
 

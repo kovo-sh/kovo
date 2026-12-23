@@ -79,7 +79,7 @@ export async function attachedStack(
     if (isStateCopy(args)) assertCopyRuns(args)
     const answered = pg.answer(args)
     if (answered !== undefined) return answered
-    const [verb, , format = ''] = args
+    const [verb, , , , format = ''] = args
     if (verb === 'ps') return `${PRIMARY_ID}\n${DB_ID}\n`
     if (verb !== 'inspect') return ''
     const labels = { 'com.docker.compose.project': 'app-a' }

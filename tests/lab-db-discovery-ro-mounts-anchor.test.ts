@@ -73,7 +73,7 @@ function engine(ctrs: Readonly<Record<string, FakeCtr>>, log: string[][]): DbPla
         return ids.map(([id]) => id).join('\n')
       }
       if (argv[0] === 'inspect') {
-        const [, , format, ...ids] = argv
+        const [, , , , format, ...ids] = argv
         if (format!.startsWith('[{{json .Id}}'))
           return ids.map(id => JSON.stringify([id, endpoints(ctrs[id]!)])).join('\n')
         const c = ctrs[ids[0]!]!
@@ -191,7 +191,7 @@ describe('shared-network DSN-alias discovery', () => {
       const cats = log.filter(a => a[0] === 'exec' && a.includes('cat'))
       assert.deepEqual(cats, [['exec', 'pg-ext', 'cat', '--', '/run/secrets/db_password']])
       // The unnamed neighbour's env is never read (only its endpoints, by the batched inspect).
-      const fullInspects = log.filter(a => a[0] === 'inspect' && !a[2]!.startsWith('[{{json .Id}}'))
+      const fullInspects = log.filter(a => a[0] === 'inspect' && !a[4]!.startsWith('[{{json .Id}}'))
       assert.deepEqual(
         fullInspects.map(a => a.at(-1)),
         ['app-1', 'pg-ext'],
@@ -239,7 +239,7 @@ describe('shared-network DSN-alias discovery', () => {
       )
       assert.notEqual(outcome.kind, 'planted', JSON.stringify(outcome))
       assert.ok(
-        !log.some(a => a.includes('pg-unrelated') && !a[2]!.startsWith('[{{json .Id}}')),
+        !log.some(a => a.includes('pg-unrelated') && !a[4]!.startsWith('[{{json .Id}}')),
         'pg-unrelated is never fully inspected or exec-ed',
       )
     })

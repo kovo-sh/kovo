@@ -574,15 +574,15 @@ function attachEngine(
     if (verb === 'network' && args[1] === 'inspect')
       return JSON.stringify({ [PRIMARY.id]: { Name: PRIMARY.name } })
     if (verb === 'network' && args[1] === 'create') return `${args.at(-1)}-id\n`
-    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Networks}}') {
+    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Networks}}') {
       const network = forkNetworks.get(args.at(-1) ?? '') ?? ''
       return JSON.stringify({ [network]: { IPAddress: '10.89.0.10' } })
     }
-    if (verb === 'inspect' && args[2]?.startsWith('[{{json .Id}}')) {
+    if (verb === 'inspect' && args[4]?.startsWith('[{{json .Id}}')) {
       const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
       return JSON.stringify([PRIMARY.id, ports, { 'com.docker.compose.project': 'app-a' }])
     }
-    if (verb === 'inspect' && args[2] === '{{json .}}')
+    if (verb === 'inspect' && args[4] === '{{json .}}')
       return JSON.stringify({
         Id: PRIMARY.id,
         Name: '/app-a-web-1',
@@ -598,7 +598,7 @@ function attachEngine(
           Networks: { 'app-a_default': {} },
         },
       })
-    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Ports}}')
+    if (verb === 'inspect' && args[4] === '{{json .NetworkSettings.Ports}}')
       return JSON.stringify({
         '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(forkHostPort) }],
       })
@@ -642,7 +642,7 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
   const port = router.portFor('run-attach', ORIGIN)
   /** Origin resolutions: one per run start (each admission inspects the resolved primary again). */
   const inspects = (): number =>
-    engine.calls.filter(a => a[0] === 'inspect' && a[2]?.startsWith('[{{json .Id}}')).length
+    engine.calls.filter(a => a[0] === 'inspect' && a[4]?.startsWith('[{{json .Id}}')).length
   const launched = (): string[] =>
     engine.calls.filter(a => a[0] === 'run' && a[1] === '--detach').map(nameOf)
 

@@ -70,7 +70,14 @@ export async function resolveAttachForkNetwork(
     if (isPrimary(container)) return null
     const raw = await run(
       exec,
-      ['inspect', '--format', '{{json .NetworkSettings.Networks}}', container],
+      [
+        'inspect',
+        '--type',
+        'container',
+        '--format',
+        '{{json .NetworkSettings.Networks}}',
+        container,
+      ],
       signal,
     )
     const parsed = JSON.parse(raw.trim()) as unknown
