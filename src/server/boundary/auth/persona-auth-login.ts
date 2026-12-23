@@ -233,7 +233,11 @@ export async function browserLoginStrategy(
       policy,
       pinnedHosts,
       observer,
-      vendor: { routes: labSignIn.vendorRoutes, session: new LabVendorSession(), secrets: vendorSecrets },
+      vendor: {
+        routes: labSignIn.vendorRoutes,
+        session: new LabVendorSession(),
+        secrets: vendorSecrets,
+      },
     })
 
     page = await context.newPage()

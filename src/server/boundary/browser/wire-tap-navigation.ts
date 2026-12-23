@@ -109,7 +109,8 @@ export function documentRedirectTarget(
     (target.protocol !== 'http:' && target.protocol !== 'https:') ||
     // A faked vendor page of the lab (`lab-vendor-route.ts`) is followed, and answered through the lab gate.
     (!site.grant.canRead(target.origin) &&
-      matchLabVendorHost(site.grant.labVendorRoutes ?? NO_LAB_VENDOR_ROUTES, target).kind !== 'vendor')
+      matchLabVendorHost(site.grant.labVendorRoutes ?? NO_LAB_VENDOR_ROUTES, target).kind !==
+        'vendor')
   ) {
     const href = target?.href ?? raw
     site.onDenied(deniedRequestOf(href, req.navigation, { kind: 'redirect_refused' }))

@@ -25,6 +25,7 @@ import type { LiveRunGraph } from './live-adapters.ts'
 import { isLocalLabAllowed } from '../core/config/index.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { Phase } from '../../domain/run.ts'
+import type { LabVendorRoutes } from '../../domain/lab-vendor-routes.ts'
 import type { ChainStepStatus } from '../../step-status.ts'
 import { phase0TransportDeadReason, type Phase0TransportDeadReason } from '../discovery/providers/phase0/edge-wall.ts'
 
@@ -163,8 +164,11 @@ export function buildV9Grant(
     tier: run.capabilityTier, tenantId: project.tenantId, ...(allowedPorts.length > 0 ? { allowedPorts } : {}),
     get maxRpsPerOrigin() { return readMaxRps() }, getMaxRpsPerOrigin: readMaxRps,
     allowLocalLab, personas, secrets,
-    // The lab's faked vendor pages (`lab-vendor-route.ts`): browser-navigable through the lab gate, never a target.
-    labVendorRoutes: allowLocalLab ? host.storage.boundaryRows.projectLabVendorRoutes(project.id) : { kind: 'none' },
+    // The lab's faked vendor pages (`lab-vendor-route.ts`): browser-navigable through the lab gate, never a target. Read
+    // live, so routes a mid-run `kovo lab boot` re-registers (a new gate address or CA) apply to the next visit.
+    get labVendorRoutes(): LabVendorRoutes {
+      return allowLocalLab ? host.storage.boundaryRows.projectLabVendorRoutes(project.id) : { kind: 'none' }
+    },
     ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),
     storage: host.storage, canaryBroker: host.canaryBroker, scopeRevision: run.scopeRevision,
     scopePolicy: host.storage.scopePolicy(run), approvalPolicy: run.approvalPolicy,

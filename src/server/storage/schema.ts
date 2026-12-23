@@ -4,7 +4,8 @@ import type {
   ApprovalLeaseScope, ApprovalPolicy, ApprovedEndpointPattern, AssessmentCheckId, BenchmarkFunnel, BoardAuthorRole, BoardMemberRole, BoardMemberState,
   BoardMessageKind, CallerCompatibility, Candidate, CapabilityTier, CheckCoverage,
   CodeLocation, DnsSource, DynamicRetestVerdict, EndpointSource, EvidenceSummary, FailureTaxonomyBucket, Finding, InlineVerifyFeedback, LabConfig,
-  LabSignInProvider, LabVendorRoutes, OwaspCategory, ParamLocation, PatchProposalStatus, PersonaAuthKind, PersonaLoginConfig, PersonaPrivilege, Phase,
+  LabSignInProvider, OwaspCategory, ParamLocation, PatchProposalStatus, PersonaAuthKind, PersonaLoginConfig, PersonaPrivilege, Phase,
+  LabVendorRoutes,
   PreparedObservation, ProviderProtocol, ReportBody, ReviewPlan, RoleAffinity, RunStatus, SecondOrderCanaryStatus, SpecialistProfile, ThinkingLevel, ThreatModelSummary,
   VerificationTier, WorkerPhase, WorkerStatus,
 } from '../../domain.ts'

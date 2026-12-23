@@ -248,11 +248,11 @@ const boot = (f, engine) =>
       rpc: async name =>
         name === 'createProject'
           ? { id: PROJECT_ID }
-        : name === 'registerLabVendorRoutes'
-          ? { hosts: [] }
-          : name === 'workspaceData'
-            ? { projects: [] }
-            : assert.fail(name),
+          : name === 'registerLabVendorRoutes'
+            ? { hosts: [] }
+            : name === 'workspaceData'
+              ? { projects: [] }
+              : assert.fail(name),
       home: f.home,
       enableLocalLab: async () => assert.fail('consent already given'),
       onProgress: () => {},

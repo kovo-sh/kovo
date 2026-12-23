@@ -57,18 +57,18 @@ const ipv4Literal = z
   .refine(
     v => {
       const parts = v.split('.')
-      return parts.length === 4 && parts.every(p => p !== '' && String(Number(p)) === p && Number(p) <= 255)
+      return (
+        parts.length === 4 &&
+        parts.every(p => p !== '' && String(Number(p)) === p && Number(p) <= 255)
+      )
     },
     { message: 'The lab gate proxy host is not an IPv4 literal.' },
   )
 
 const vendorHost = z.object({
-  host: z
-    .string()
-    .trim()
-    .min(1)
-    .max(253)
-    .refine(isBareDnsHost, { message: 'A faked vendor host is not a bare lowercase DNS host name.' }),
+  host: z.string().trim().min(1).max(253).refine(isBareDnsHost, {
+    message: 'A faked vendor host is not a bare lowercase DNS host name.',
+  }),
   vendor: z.string().trim().min(1).max(64),
   label: z.string().trim().min(1).max(64),
 })
@@ -84,11 +84,9 @@ export const registerLabVendorRoutesSchema = z.object({
     z.object({
       kind: z.literal('gate'),
       proxy: z.object({ host: ipv4Literal, port: z.number().int().min(1).max(65535) }),
-      caPem: z
-        .string()
-        .refine(v => v.trim().startsWith(PEM_CERT) && !v.includes('PRIVATE KEY'), {
-          message: 'The lab CA is not one PEM certificate.',
-        }),
+      caPem: z.string().refine(v => v.trim().startsWith(PEM_CERT) && !v.includes('PRIVATE KEY'), {
+        message: 'The lab CA is not one PEM certificate.',
+      }),
       hosts: z.array(vendorHost).min(1),
     }),
   ]),

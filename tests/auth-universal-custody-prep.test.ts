@@ -790,7 +790,12 @@ test('browser login on a single-page identifier+password form sends exactly one 
     'correct-horse-canary',
     origin,
     'https_only',
-    { idpOrigins: [], assetOrigins: [], emailCode: { kind: 'none' }, vendorRoutes: { kind: 'none' } },
+    {
+      idpOrigins: [],
+      assetOrigins: [],
+      emailCode: { kind: 'none' },
+      vendorRoutes: { kind: 'none' },
+    },
     undefined,
     null,
     false,

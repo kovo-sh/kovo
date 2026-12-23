@@ -317,7 +317,9 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
     const routes = row?.routes
     if (routes === undefined || routes.kind !== 'gate') return false
     const url = URL.parse(origin)
-    return url !== null && url.protocol === 'https:' && routes.hosts.some(h => h.host === url.hostname)
+    return (
+      url !== null && url.protocol === 'https:' && routes.hosts.some(h => h.host === url.hostname)
+    )
   }
 
   /**
@@ -363,7 +365,10 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
           return { admitted: false, reason: 'invalid_origin', scopeRevision: run.scopeRevision }
         }
         // A faked vendor page of the project's lab is navigable through the lab gate, never a scan target.
-        if (project.environment === 'local-lab' && this.isLabVendorOrigin(project.id, normalizedOrigin)) {
+        if (
+          project.environment === 'local-lab' &&
+          this.isLabVendorOrigin(project.id, normalizedOrigin)
+        ) {
           return { admitted: false, reason: 'lab_vendor_host', scopeRevision: run.scopeRevision }
         }
 

@@ -143,7 +143,7 @@ export interface FormLoginRouteGuard {
  * whose DNS still matches the pins.
  */
 export async function installFormLoginRouteGuard(
-  deps: PersonaAuthStrategyDeps,
+  deps: Pick<PersonaAuthStrategyDeps, 'timeoutMs' | 'browserHostSafety'>,
   context: PlaywrightFormContext,
   guard: FormLoginRouteGuard,
 ): Promise<void> {

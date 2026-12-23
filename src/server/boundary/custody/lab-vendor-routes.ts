@@ -32,22 +32,32 @@ export function registerLabVendorRoutes(
   return storage.operate(input, () => {
     const project = storage.project(input.projectId)
     if (project.environment !== 'local-lab') {
-      throw new Error('Only a local-lab project (the project kovo lab boot registers) has faked vendor routes.')
+      throw new Error(
+        'Only a local-lab project (the project kovo lab boot registers) has faked vendor routes.',
+      )
     }
     const routes: LabVendorRoutes = input.routes
     if (routes.kind === 'gate') assertLabCa(routes.caPem)
     storage.boundaryRows.setProjectLabVendorRoutes(project.id, routes)
     const hosts = routes.kind === 'gate' ? routes.hosts.map(h => h.host) : []
-    storage.event(null, 'project.lab_vendor_routes_registered', 'Lab faked vendor routes registered.', {
-      projectId: project.id,
-      hosts,
-    })
+    storage.event(
+      null,
+      'project.lab_vendor_routes_registered',
+      'Lab faked vendor routes registered.',
+      {
+        projectId: project.id,
+        hosts,
+      },
+    )
     return { id: project.id, hosts }
   })
 }
 
 /** The project's routes: its registered ones for a local-lab project, `none` for any other project. */
-export function projectLabVendorRoutes(storage: Pick<Store, 'project' | 'boundaryRows'>, projectId: string): LabVendorRoutes {
+export function projectLabVendorRoutes(
+  storage: Pick<Store, 'project' | 'boundaryRows'>,
+  projectId: string,
+): LabVendorRoutes {
   if (storage.project(projectId).environment !== 'local-lab') return NO_ROUTES
   return storage.boundaryRows.projectLabVendorRoutes(projectId)
 }

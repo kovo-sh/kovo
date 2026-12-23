@@ -34,7 +34,12 @@ test('without a configured login URL the browser login opens the app root', asyn
     },
   } as unknown as PersonaAuthStrategyDeps
   const persona = { id: 'p1', originAllowlist: [ORIGIN] } as unknown as ResolvedPersona
-  const NO_SIGN_IN = { idpOrigins: [], assetOrigins: [], emailCode: { kind: 'none' }, vendorRoutes: { kind: 'none' } } as const
+  const NO_SIGN_IN = {
+    idpOrigins: [],
+    assetOrigins: [],
+    emailCode: { kind: 'none' },
+    vendorRoutes: { kind: 'none' },
+  } as const
   for (const [config, want] of [
     [{ adapter: 'browser_session', email: 'ada@app-a.test' }, `${ORIGIN}/`],
     [

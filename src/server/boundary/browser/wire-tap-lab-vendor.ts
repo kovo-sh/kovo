@@ -7,7 +7,12 @@
  * credential (credentialless headers, and a hop holding any of the visit's secrets is refused before it is sent). The
  * visit's pre-send request guard still applies. Every other request keeps the ordinary WireTap pipeline.
  */
-import { answerLabVendorHop, LabVendorSession, matchLabVendorHost, NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
+import {
+  answerLabVendorHop,
+  LabVendorSession,
+  matchLabVendorHost,
+  NO_LAB_VENDOR_ROUTES,
+} from '../egress/lab-vendor-route.ts'
 import type { TappedNavigation } from './wire-tap-document-load.ts'
 import { deniedRequestOf } from './wire-tap-nav-ledger.ts'
 import { wireGuardRefuses } from './wire-tap-request-guard.ts'
@@ -60,8 +65,15 @@ export async function answerLabVendorRequest(
 ): Promise<boolean> {
   const match = matchLabVendorHost(site.grant.labVendorRoutes ?? NO_LAB_VENDOR_ROUTES, req.url)
   if (match.kind !== 'vendor') return false
-  if (wireGuardRefuses(site.requestGuard, { method: req.method, url: req.url.href, setCookie: false })) {
-    site.onDenied(deniedRequestOf(req.url.href, req.navigation, { kind: 'request_guard', code: 'request_guard_refused' }))
+  if (
+    wireGuardRefuses(site.requestGuard, { method: req.method, url: req.url.href, setCookie: false })
+  ) {
+    site.onDenied(
+      deniedRequestOf(req.url.href, req.navigation, {
+        kind: 'request_guard',
+        code: 'request_guard_refused',
+      }),
+    )
     await route.abort('blockedbyclient').catch(() => undefined)
     return true
   }
@@ -74,6 +86,12 @@ export async function answerLabVendorRequest(
     AbortSignal.any([site.signal, AbortSignal.timeout(site.timeoutMs)]),
   )
   if (outcome.kind === 'refused')
-    site.onDenied(deniedRequestOf(req.url.href, req.navigation, { kind: 'policy', code: outcome.code, offGrant: true }))
+    site.onDenied(
+      deniedRequestOf(req.url.href, req.navigation, {
+        kind: 'policy',
+        code: outcome.code,
+        offGrant: true,
+      }),
+    )
   return true
 }

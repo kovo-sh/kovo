@@ -51,7 +51,13 @@ export function matchLabVendorHost(routes: LabVendorRoutes, url: URL): LabVendor
     case 'none':
       return NOT_VENDOR
     case 'gate': {
-      if (url.protocol !== 'https:' || url.port !== '' || url.username !== '' || url.password !== '') return NOT_VENDOR
+      if (
+        url.protocol !== 'https:' ||
+        url.port !== '' ||
+        url.username !== '' ||
+        url.password !== ''
+      )
+        return NOT_VENDOR
       const host = bareHost(url.hostname)
       return routes.hosts.some(h => h.host === host) ? { kind: 'vendor', host, routes } : NOT_VENDOR
     }
@@ -139,25 +145,31 @@ export class LabVendorSession {
     secrets: readonly string[],
     signal: AbortSignal,
   ): Promise<LabVendorOutcome> {
-    const headers: Record<string, string> = {}
+    const forwarded = new Map<string, string>()
     for (const [name, value] of Object.entries(req.headers)) {
       const lower = name.toLowerCase()
-      if (DROPPED_REQUEST_HEADERS.has(lower) || lower.startsWith(':') || value.includes(PLACEHOLDER_MARKER)) continue
-      headers[lower] = value
+      if (
+        DROPPED_REQUEST_HEADERS.has(lower) ||
+        lower.startsWith(':') ||
+        value.includes(PLACEHOLDER_MARKER)
+      )
+        continue
+      forwarded.set(lower, value)
     }
-    if (carriesSecret(req, headers, secrets)) {
+    if (carriesSecret(req, [...forwarded.values()], secrets)) {
       return {
         kind: 'refused',
         code: 'persona_secret_in_request',
         reason: `Kovo refused to send a persona credential to the faked vendor host ${match.host}.`,
       }
     }
-    headers['accept-encoding'] = 'identity'
+    forwarded.set('accept-encoding', 'identity')
     const cookies = this.#jar.get(match.host)
     if (cookies !== undefined && cookies.size > 0)
-      headers.cookie = [...cookies].map(([name, value]) => `${name}=${value}`).join('; ')
-    if (req.body !== null) headers['content-length'] = String(req.body.length)
-    headers.host = match.host
+      forwarded.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '))
+    if (req.body !== null) forwarded.set('content-length', String(req.body.length))
+    forwarded.set('host', match.host)
+    const headers = Object.fromEntries(forwarded)
     const outcome = await exchangeThroughGate(match, req, headers, signal)
     if (outcome.kind === 'answered') this.#remember(match.host, outcome.setCookies)
     return outcome.kind === 'answered' ? { kind: 'answered', response: outcome.response } : outcome
@@ -181,9 +193,19 @@ export class LabVendorSession {
 }
 
 /** Whether a persona secret appears in the request's URL (raw or percent-decoded), forwarded headers or body. */
-function carriesSecret(req: LabVendorRequest, headers: Record<string, string>, secrets: readonly string[]): boolean {
+function carriesSecret(
+  req: LabVendorRequest,
+  headerValues: readonly string[],
+  secrets: readonly string[],
+): boolean {
   const body = req.body === null ? '' : req.body.toString('utf8')
-  const texts = [req.url.href, decodeURIComponentSafe(req.url.href), body, decodeURIComponentSafe(body), ...Object.values(headers)]
+  const texts = [
+    req.url.href,
+    decodeURIComponentSafe(req.url.href),
+    body,
+    decodeURIComponentSafe(body),
+    ...headerValues,
+  ]
   return secrets.some(secret => secret.length > 0 && texts.some(text => text.includes(secret)))
 }
 
@@ -196,10 +218,17 @@ function decodeURIComponentSafe(text: string): string {
 }
 
 type GateExchange =
-  | { readonly kind: 'answered'; readonly response: LabVendorResponse; readonly setCookies: readonly string[] }
+  | {
+      readonly kind: 'answered'
+      readonly response: LabVendorResponse
+      readonly setCookies: readonly string[]
+    }
   | Extract<LabVendorOutcome, { kind: 'refused' }>
 
-const refused = (code: LabVendorRefusal, reason: string): Extract<LabVendorOutcome, { kind: 'refused' }> => ({
+const refused = (
+  code: LabVendorRefusal,
+  reason: string,
+): Extract<LabVendorOutcome, { kind: 'refused' }> => ({
   kind: 'refused',
   code,
   reason,
@@ -210,11 +239,17 @@ function connectThroughGate(
   routes: LabGateRoutes,
   host: string,
   signal: AbortSignal,
-): Promise<{ kind: 'tunnel'; socket: net.Socket } | Extract<LabVendorOutcome, { kind: 'refused' }>> {
+): Promise<
+  { kind: 'tunnel'; socket: net.Socket } | Extract<LabVendorOutcome, { kind: 'refused' }>
+> {
   return new Promise(resolve => {
     const socket = net.connect({ host: routes.proxy.host, port: routes.proxy.port })
     let head = Buffer.alloc(0)
-    const done = (value: { kind: 'tunnel'; socket: net.Socket } | Extract<LabVendorOutcome, { kind: 'refused' }>) => {
+    const done = (
+      value:
+        | { kind: 'tunnel'; socket: net.Socket }
+        | Extract<LabVendorOutcome, { kind: 'refused' }>,
+    ) => {
       socket.off('data', onData)
       signal.removeEventListener('abort', onAbort)
       if (value.kind !== 'tunnel') socket.destroy()
@@ -235,7 +270,12 @@ function connectThroughGate(
     signal.addEventListener('abort', onAbort, { once: true })
     socket.on('data', onData)
     socket.once('error', error =>
-      done(refused('gate_unreachable', `The lab egress gate is unreachable (${errorCode(error)}); is the lab running?`)),
+      done(
+        refused(
+          'gate_unreachable',
+          `The lab egress gate is unreachable (${errorCode(error)}); is the lab running?`,
+        ),
+      ),
     )
     socket.once('connect', () =>
       socket.write(`CONNECT ${host}:${HTTPS_PORT} HTTP/1.1\r\nhost: ${host}:${HTTPS_PORT}\r\n\r\n`),
@@ -280,8 +320,14 @@ async function exchangeThroughGate(
       const code = errorCode(error)
       finish(
         handshaken
-          ? refused('vendor_unreachable', `The faked vendor host ${match.host} did not answer (${code}).`)
-          : refused('tls_untrusted', `${match.host} did not present a lab-CA certificate for its name (${code}).`),
+          ? refused(
+              'vendor_unreachable',
+              `The faked vendor host ${match.host} did not answer (${code}).`,
+            )
+          : refused(
+              'tls_untrusted',
+              `${match.host} did not present a lab-CA certificate for its name (${code}).`,
+            ),
       )
     })
     secure.once('secureConnect', () => {
@@ -293,7 +339,12 @@ async function exchangeThroughGate(
         headers,
       })
       request.once('error', error =>
-        finish(refused('vendor_unreachable', `The faked vendor host ${match.host} did not answer (${errorCode(error)}).`)),
+        finish(
+          refused(
+            'vendor_unreachable',
+            `The faked vendor host ${match.host} did not answer (${errorCode(error)}).`,
+          ),
+        ),
       )
       request.once('response', res => {
         const chunks: Buffer[] = []
@@ -313,18 +364,27 @@ async function exchangeThroughGate(
           chunks.push(chunk)
         })
         res.once('error', error =>
-          finish(refused('vendor_unreachable', `The faked vendor host ${match.host} broke off (${errorCode(error)}).`)),
+          finish(
+            refused(
+              'vendor_unreachable',
+              `The faked vendor host ${match.host} broke off (${errorCode(error)}).`,
+            ),
+          ),
         )
         res.once('end', () => {
-          const out: Record<string, string> = {}
+          const out = new Map<string, string>()
           for (const [name, value] of Object.entries(res.headers)) {
             if (value === undefined || DROPPED_RESPONSE_HEADERS.has(name)) continue
-            out[name] = Array.isArray(value) ? value.join(', ') : value
+            out.set(name, Array.isArray(value) ? value.join(', ') : value)
           }
           const raw = res.headers['set-cookie']
           finish({
             kind: 'answered',
-            response: { status: res.statusCode ?? 502, headers: out, body: Buffer.concat(chunks) },
+            response: {
+              status: res.statusCode ?? 502,
+              headers: Object.fromEntries(out),
+              body: Buffer.concat(chunks),
+            },
             setCookies: raw === undefined ? [] : raw,
           })
           secure.end()
