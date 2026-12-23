@@ -674,12 +674,14 @@ export async function runDepthZeroBrowserBootstrap(
     visits += 1
     counter('browser_bootstrap_visits')
     archive.share(round.exchanges)
+    // The round's host-settled receipts board before its stop reason ends the bootstrap (a stopped round's
+    // auto-matrix / refused-then-done receipts are already kernel-confirmed; only NEW sends need the origin).
+    const bootstrapCounter = (n: string) => counter(`browser_bootstrap.${n}`)
+    confirmations.push(...floorAutoMatrixConfirmationsOf(round, bootstrapCounter))
     const ended = exploreStopReasonOf(round.error?.reasonCode)
     if (ended !== null && stop(ended)) break
     if (!round.ok)
       counter(`browser_bootstrap.visit_failed.${round.error?.reasonCode ?? 'script_error'}`)
-    const bootstrapCounter = (n: string) => counter(`browser_bootstrap.${n}`)
-    confirmations.push(...floorAutoMatrixConfirmationsOf(round, bootstrapCounter))
     for (const lead of grantSeedLeadsOf(round.exchanges)) if (await settle(lead)) break visit
   }
   return { visits, confirmations, completion }

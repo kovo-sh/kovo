@@ -263,6 +263,52 @@ describe('Turn-0 floor bootstrap: auto-matrix receipts reach confirmations under
     assert.ok(admission.kind === 'gated' && !admission.admit(), 'a tripped gate refuses the proof')
   })
 
+  it('a round that reports a stop reason still boards its settled receipts before the bootstrap stops', async () => {
+    const twoPersonas = swarmFloorPersonasOf([
+      { id: 'a', authenticated: true, tenant: 't1', role: 'member' },
+      { id: 'b', authenticated: true, tenant: 't2', role: 'member' },
+    ])
+    const cases = [
+      ['BROKER_CIRCUIT_OPEN', 'circuit_open'],
+      ['budget_exhausted', 'budget_exhausted'],
+      ['origin_quarantined', 'origin_quarantined'],
+    ] as const
+    for (const [reasonCode, reason] of cases) {
+      const explores: KernelExploreInput[] = []
+      const counters = new Map<string, number>()
+      const stopped: ExploreScriptOutcome = {
+        ...SETTLED,
+        ok: false,
+        error: { name: 'Error', message: 'origin no longer sendable', errorClass: 'http_error', reasonCode },
+      }
+      const rt = {
+        kernel: {
+          runExploreScript: async (i: KernelExploreInput) => (explores.push(i), stopped),
+          runProofScript: async (): Promise<ProofScriptOutcome> => assert.fail('no new send'),
+        },
+        telemetry: {
+          recordCounter: (n: string, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
+        },
+      } as unknown as KovoScanRuntime
+      const r = await runDepthZeroBrowserBootstrap({
+        rt,
+        personas: twoPersonas,
+        target: `${TARGET}/`,
+        gate: { open: () => true },
+        archive: seedArchive(),
+        counterPrefix: 't',
+      })
+      assert.equal(explores.length, 1, `${reasonCode}: the stop ends the bootstrap after one visit`)
+      assert.deepEqual(r.completion, { kind: 'stopped', reason })
+      assert.deepEqual(
+        r.confirmations.map(c => c.receiptId),
+        ['run:e1:e2'],
+        `${reasonCode}: the stopped round's receipt is boarded`,
+      )
+      assert.equal(counters.get('t.floor.browser_bootstrap.auto_matrix.confirmed'), 1)
+    }
+  })
+
   it('a closed gate explores nothing, so no auto-matrix proof ever fires', async () => {
     const explores: KernelExploreInput[] = []
     const r = await runDepthZeroBrowserBootstrap({
