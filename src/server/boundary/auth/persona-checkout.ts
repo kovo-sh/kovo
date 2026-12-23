@@ -185,21 +185,14 @@ export async function payPersonaCheckout(
   const scrub = (message: string): string => redact(message, personaSecrets(resolved))
   let outcome: LabCheckoutOutcome | null = null
   try {
-    await personaAuth.authenticatePersona(
-      storage,
-      project.id,
-      persona.id,
-      undefined,
-      undefined,
-      {
-        afterSignIn: {
-          kind: 'use_page',
-          run: async page => {
-            outcome = await payLabCheckout(page, { startUrl: startUrl.href, routes, email })
-          },
+    await personaAuth.authenticatePersona(storage, project.id, persona.id, undefined, undefined, {
+      afterSignIn: {
+        kind: 'use_page',
+        run: async page => {
+          outcome = await payLabCheckout(page, { startUrl: startUrl.href, routes, email })
         },
       },
-    )
+    })
   } catch (error) {
     if (error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError)

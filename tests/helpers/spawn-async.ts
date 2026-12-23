@@ -55,6 +55,8 @@ function spawnGroupForTest(
 interface SpawnAsyncBase {
   readonly cwd: string
   readonly env?: NodeJS.ProcessEnv
+  /** Written to the child's stdin, like `spawnSync`'s `input`; without it stdin is `/dev/null`. */
+  readonly input?: string | Uint8Array
 }
 
 /**
@@ -89,8 +91,9 @@ export function spawnAsync(
       cwd: options.cwd,
       env: options.env ?? process.env,
       ...('signal' in options ? { signal: options.signal } : { timeout: options.timeout }),
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     })
+    child.stdin?.end(options.input)
     let stdout = ''
     let stderr = ''
     child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))

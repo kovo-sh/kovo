@@ -9,13 +9,13 @@
  * loopback fake speaking the CLI's wire format. No Docker, real Stripe, network or real home directory.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { spawnAsync } from './helpers/spawn-async.ts'
 import { KEY, SECRET, lab as stripeLab } from './helpers/stripe-lab.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -77,7 +77,8 @@ async function fakeKovo(t, pay) {
     for await (const c of req) chunks.push(c)
     const url = new URL(req.url, 'http://x')
     const name = byId.get(url.pathname.split('/').at(-1))
-    const raw = req.method === 'GET' ? url.searchParams.get('payload') : String(Buffer.concat(chunks))
+    const raw =
+      req.method === 'GET' ? url.searchParams.get('payload') : String(Buffer.concat(chunks))
     const { data } = wire.decodePayload(JSON.parse(raw))
     calls.push(name)
     const result = await handlers[name](data)
@@ -121,17 +122,15 @@ async function setup(t, { vendor = { use: 'fake', decidedBy: 'kovo' }, answer, p
     const at = argv.indexOf('exec')
     if (argv.includes('ps')) return { code: 0, stdout: `${CONTAINER}\n`, stderr: '' }
     if (argv.includes('inspect'))
-      return { code: 0, stdout: JSON.stringify(['start', '--service', 'github,stripe']), stderr: '' }
+      return {
+        code: 0,
+        stdout: JSON.stringify(['start', '--service', 'github,stripe']),
+        stderr: '',
+      }
     assert.deepEqual(argv.slice(at, at + 5), ['exec', '-i', CONTAINER, 'node', '-e'])
-    return await new Promise(done => {
-      const child = spawn(process.execPath, argv.slice(at + 4))
-      let stdout = ''
-      let stderr = ''
-      child.stdout.on('data', d => (stdout += d))
-      child.stderr.on('data', d => (stderr += d))
-      child.on('close', code => done({ code, stdout, stderr }))
-      child.stdin.end(options.input)
-    })
+    const script = { cwd: root, input: options.input, signal: t.signal }
+    const { status, stdout, stderr } = await spawnAsync(t, process.execPath, argv.slice(at + 4), script)
+    return { code: status, stdout, stderr }
   }
   const run = async argv => {
     let stdout = ''
@@ -166,8 +165,15 @@ const subscriptions = async stripe =>
 test('api mode links the customer and subscription with the given fields, pays by test card and reports the app answers', async t => {
   const { stripe, kovo, docker, subscribe, run } = await setup(t)
   const r = await subscribe(
-    'ada', '--price', PRICE, '--customer-metadata', 'userId=user=1', '--customer-metadata', 'org=o 1',
-    '--subscription-metadata', 'plan=pro',
+    'ada',
+    '--price',
+    PRICE,
+    '--customer-metadata',
+    'userId=user=1',
+    '--customer-metadata',
+    'org=o 1',
+    '--subscription-metadata',
+    'plan=pro',
   )
   assert.equal(r.code, 0, JSON.stringify(r))
   assert.equal(r.status, 'ok')
@@ -191,14 +197,20 @@ test('api mode links the customer and subscription with the given fields, pays b
   for (const type of ['customer.created', 'customer.subscription.created', 'invoice.paid'])
     assert.ok(types.includes(type), `${type} in ${types}`)
   assert.ok(webhooks.deliveries.every(d => d.answer.status === 200 && d.answer.body === '{}'))
-  assert.ok(stripe.events.some(e => e.type === 'customer.subscription.created'), 'the app got it')
+  assert.ok(
+    stripe.events.some(e => e.type === 'customer.subscription.created'),
+    'the app got it',
+  )
   assert.ok(!JSON.stringify(docker).includes(KEY), 'the key is never an argument')
   assert.ok(!r.data.message.includes(EMAIL))
 
   assert.equal(kovo.personas[0].entitlement.price, PRICE)
   const list = await run(['persona', 'list'])
   assert.equal(list.data.personas[0].entitlement.status, 'active')
-  assert.match(list.data.message, /ada \(login, tenant app, subscribed to price_pro_monthly \(active\)\)/)
+  assert.match(
+    list.data.message,
+    /ada \(login, tenant app, subscribed to price_pro_monthly \(active\)\)/,
+  )
 })
 
 test('--trial-days starts the plan as a trial', async t => {
@@ -266,7 +278,10 @@ test('webhooks the app refuses are reported with its answer, do not count as pai
   assert.equal(r.data.persona.entitlement.webhooks, 'failed')
   const views = personaViews({ personas: kovo.personas })
   assert.ok(!personaCoverage(views).pairs.includes('entitlement'))
-  assert.match(r.remediation[0].command, /^kovo persona subscribe ada .*--price price_pro_monthly --json$/)
+  assert.match(
+    r.remediation[0].command,
+    /^kovo persona subscribe ada .*--price price_pro_monthly --json$/,
+  )
 
   broken = false
   const fixed = await subscribe('ada', '--price', PRICE)
@@ -274,30 +289,39 @@ test('webhooks the app refuses are reported with its answer, do not count as pai
   assert.equal(fixed.data.created, false)
   assert.equal(kovo.personas[0].entitlement.webhooks, 'delivered')
   assert.equal((await subscriptions(stripe)).length, 1)
-  assert.ok(personaCoverage(personaViews({ personas: kovo.personas })).pairs.includes('entitlement'))
+  assert.ok(
+    personaCoverage(personaViews({ personas: kovo.personas })).pairs.includes('entitlement'),
+  )
 })
 
 /** The app and Kovo's sign-in browser: the app creates its Checkout session, the browser pays on the fake page. */
-const appCheckout = (price, session = {}) => async (data, stripe) => {
-  assert.equal(data.path, '/api/checkout?plan=pro')
-  const created = await stripe.ok('POST', '/v1/checkout/sessions', {
-    mode: 'subscription',
-    line_items: [{ price, quantity: 1 }],
-    client_reference_id: 'user-1',
-    customer_email: EMAIL,
-    success_url: `${LAB_ORIGIN}/welcome`,
-    ...session,
-  })
-  const res = await stripe.page(`/checkout/${created.id}/complete`, {
-    method: 'POST',
-    body: new URLSearchParams({ card: '4242 4242 4242 4242' }),
-  })
-  assert.equal(res.status, 303)
-  return { kind: 'submitted', checkoutSession: created.id, landedOn: `${LAB_ORIGIN}/welcome`, httpStatus: 200 }
-}
+const appCheckout =
+  (price, session = {}) =>
+  async (data, stripe) => {
+    assert.equal(data.path, '/api/checkout?plan=pro')
+    const created = await stripe.ok('POST', '/v1/checkout/sessions', {
+      mode: 'subscription',
+      line_items: [{ price, quantity: 1 }],
+      client_reference_id: 'user-1',
+      customer_email: EMAIL,
+      success_url: `${LAB_ORIGIN}/welcome`,
+      ...session,
+    })
+    const res = await stripe.page(`/checkout/${created.id}/complete`, {
+      method: 'POST',
+      body: new URLSearchParams({ card: '4242 4242 4242 4242' }),
+    })
+    assert.equal(res.status, 303)
+    return {
+      kind: 'submitted',
+      checkoutSession: created.id,
+      landedOn: `${LAB_ORIGIN}/welcome`,
+      httpStatus: 200,
+    }
+  }
 const CHECKOUT = ['--price', PRICE, '--checkout-path', '/api/checkout?plan=pro']
 
-test('checkout mode pays in the app\'s own checkout once and reports the session, ids and webhook answers', async t => {
+test("checkout mode pays in the app's own checkout once and reports the session, ids and webhook answers", async t => {
   const { stripe, kovo, subscribe } = await setup(t, { pay: appCheckout(PRICE) })
   const r = await subscribe('ada', ...CHECKOUT)
   assert.equal(r.status, 'ok', JSON.stringify(r))
@@ -319,7 +343,12 @@ test('checkout mode pays in the app\'s own checkout once and reports the session
 test('checkout mode says what went wrong: no Checkout, no sign-in, an app error after paying, another price', async t => {
   const outcomes = [
     [
-      async () => ({ kind: 'no_checkout', landedOn: `${LAB_ORIGIN}/pricing`, httpStatus: 405, reason: 'Timeout.' }),
+      async () => ({
+        kind: 'no_checkout',
+        landedOn: `${LAB_ORIGIN}/pricing`,
+        httpStatus: 405,
+        reason: 'Timeout.',
+      }),
       /did not lead to the lab's fake Stripe Checkout: the browser ended on http:\/\/app-a-web:3000\/pricing \(HTTP 405\)/,
     ],
     [async () => ({ kind: 'sign_in_failed', reason: 'rejected' }), /ada did not sign in/],
@@ -340,7 +369,7 @@ test('checkout mode says what went wrong: no Checkout, no sign-in, an app error 
   }
 })
 
-test('a lab on the user\'s real Stripe test account is refused, with the reason, before anything is called', async t => {
+test("a lab on the user's real Stripe test account is refused, with the reason, before anything is called", async t => {
   const { kovo, docker, subscribe } = await setup(t, { vendor: { use: 'test', decidedBy: 'user' } })
   for (const args of [['--price', PRICE], CHECKOUT]) {
     const r = await subscribe('ada', ...args)
@@ -358,7 +387,10 @@ test('usage errors name the fix: unknown price, mixed modes, a malformed field, 
     [['ada', '--price', 'price_nope'], /has no price price_nope. Its prices: .*price_pro_monthly/],
     [['ada'], /--price must be/],
     [['ada', ...CHECKOUT, '--customer-metadata', 'a=1'], /does not apply with --checkout-path/],
-    [['ada', '--price', PRICE, '--customer-metadata', 'userId'], /takes one field as <name>=<value>/],
+    [
+      ['ada', '--price', PRICE, '--customer-metadata', 'userId'],
+      /takes one field as <name>=<value>/,
+    ],
     [['ada', '--price', PRICE, '--checkout-path', 'https://x.test/'], /must be a path/],
     [['cookie', '--price', PRICE], /has no sign-in email: pass --email/],
     [['nobody', '--price', PRICE], /No persona "nobody"/],
@@ -372,21 +404,38 @@ test('usage errors name the fix: unknown price, mixed modes, a malformed field, 
 })
 
 test('coverage: a paid and a free account in one tenant cover the plan pair; all paid asks for a free one', () => {
-  const paid = { price: PRICE, status: 'active', customer: 'cus_1', subscription: 'sub_1', webhooks: 'delivered' }
+  const paid = {
+    price: PRICE,
+    status: 'active',
+    customer: 'cus_1',
+    subscription: 'sub_1',
+    webhooks: 'delivered',
+  }
   const view = (handle, tenantRef, entitlement) => ({
-    ...personaViews({ personas: [persona(handle, 1, { adapter: 'json', email: `${handle}@a.test` })] })[0],
+    ...personaViews({
+      personas: [persona(handle, 1, { adapter: 'json', email: `${handle}@a.test` })],
+    })[0],
     id: handle,
     tenantRef,
     entitlement,
   })
   const one = personaCoverage([view('ada', 'app', paid), view('bob', 'app', null)])
-  assert.deepEqual([one.kind, one.pairs, one.notApplicable], ['covered', ['entitlement'], ['cross_tenant']])
+  assert.deepEqual(
+    [one.kind, one.pairs, one.notApplicable],
+    ['covered', ['entitlement'], ['cross_tenant']],
+  )
   // Plans that belong to a whole tenant: the free account can only be in another one.
   const two = personaCoverage([view('ada', 'org-a', paid), view('bob', 'org-b', null)])
   assert.deepEqual([two.kind, two.pairs], ['covered', ['cross_tenant', 'entitlement']])
-  const all = personaCoverage([view('ada', 'org-a', paid), view('bob', 'org-b', { ...paid, status: 'trialing' })])
+  const all = personaCoverage([
+    view('ada', 'org-a', paid),
+    view('bob', 'org-b', { ...paid, status: 'trialing' }),
+  ])
   assert.deepEqual([all.kind, all.missing], ['thin', ['entitlement']])
   assert.match(all.hint, /add one you do not subscribe/)
-  const ended = personaCoverage([view('ada', 'app', { ...paid, status: 'past_due' }), view('bob', 'app', null)])
+  const ended = personaCoverage([
+    view('ada', 'app', { ...paid, status: 'past_due' }),
+    view('bob', 'app', null),
+  ])
   assert.ok(!ended.pairs.includes('entitlement'))
 })

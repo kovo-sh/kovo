@@ -21,15 +21,20 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { registerLabVendorRoutesSchema } from '../../src/domain.ts'
-import { launchDefaultChromium, PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
+import {
+  launchDefaultChromium,
+  PersonaAuthManager,
+} from '../../src/server/boundary/auth/persona-auth.ts'
 import { payPersonaCheckout } from '../../src/server/boundary/auth/persona-checkout.ts'
 import { registerLabVendorRoutes } from '../../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
 import { Store } from '../../src/server/store.ts'
 import { withEnv } from '../helpers/with-env.ts'
-import { lab as stripeLab } from '../helpers/stripe-lab.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
+const { lab: stripeLab } = await import(
+  pathToFileURL(join(ROOT, 'tests', 'helpers', 'stripe-lab.mjs')).href
+)
 const labCa = await import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', 'lab-ca.mjs')).href)
 const CHECKOUT = 'checkout.stripe.com'
 const EMAIL = 'ada@app-a.test'
@@ -43,12 +48,8 @@ const chromiumGap = await launchDefaultChromium().then(
   (error: unknown) => `no Playwright Chromium on this node: ${String(error)}`,
 )
 
-const listen = async (t: TestContext, server: http.Server | https.Server) => {
+const listen = async (server: http.Server | https.Server) => {
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-  t.after(async () => {
-    server.closeAllConnections()
-    await new Promise(r => server.close(r))
-  })
   return (server.address() as AddressInfo).port
 }
 
@@ -67,7 +68,7 @@ async function vendorEdge(t: TestContext, stripeOrigin: string) {
     )
     req.pipe(upstream)
   })
-  const frontPort = await listen(t, front)
+  const frontPort = await listen(front)
   const sockets = new Set<net.Socket>()
   const gate = http.createServer((_req, res) => res.writeHead(400).end())
   gate.on('connect', (req, socket: net.Socket) => {
@@ -81,9 +82,14 @@ async function vendorEdge(t: TestContext, stripeOrigin: string) {
       s.on('error', () => s.destroy())
     }
   })
-  // Registered first: the gate's own close waits for its tunnels.
-  t.after(() => sockets.forEach(s => s.destroy()))
-  const port = await listen(t, gate)
+  const port = await listen(gate)
+  t.after(async () => {
+    // The gate's close waits for its tunnels, so they go first.
+    sockets.forEach(s => s.destroy())
+    gate.closeAllConnections()
+    front.closeAllConnections()
+    await Promise.all([new Promise(r => gate.close(r)), new Promise(r => front.close(r))])
+  })
   return { proxy: { host: '127.0.0.1', port }, caPem: ca.cert as string }
 }
 
@@ -117,7 +123,11 @@ async function startApp(t: TestContext, createSession: (origin: string) => Promi
         '<input name="password" type="password"><button type="submit">Sign in</button></form>',
     )
   })
-  const port = await listen(t, server)
+  const port = await listen(server)
+  t.after(async () => {
+    server.closeAllConnections()
+    await new Promise(r => server.close(r))
+  })
   const server_origin = () => `http://127.0.0.1:${port}`
   return { origin: server_origin(), seen }
 }
