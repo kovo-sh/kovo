@@ -37,7 +37,9 @@ type PinCase = {
   readonly c21Pins: readonly Pin[]
 }
 const loadCase = (id: string): PinCase =>
-  JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as PinCase
+  JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+  ) as PinCase
 const corpus = loadCase('r305-c60-7ae2b573b2-stepup-207-grace-opener-fp')
 const mixedCorpus = loadCase('r305-c60-ebbb1d7765-mixed-batch-fp')
 
@@ -159,7 +161,11 @@ describe('step_up_bypass: a 207 partial-success batch before the probe (@kernel)
   for (const body of [PARTIAL, OK_FALSE_PARTIAL, ...ARRAY_PARTIALS])
     it(`c60-ebbb1d7765 FP pin: the 200 twin ${body} vetoes as grace_window_open`, () => {
       const v = evaluateStepUpFactorBypass(stepUpInput([batch(200, body)]))
-      assert.equal(v.confirmed, false, 'a 200 mixed step-up batch before the probe must not confirm')
+      assert.equal(
+        v.confirmed,
+        false,
+        'a 200 mixed step-up batch before the probe must not confirm',
+      )
       assert.equal(v.rejectedBy, 'step_up_bypass_grace_window_open', v.reason)
     })
 

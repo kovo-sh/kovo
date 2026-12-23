@@ -26,7 +26,7 @@ interface ServedPin {
   readonly input: ForcedSessionInvalidationInput
   readonly expected: { readonly confirmed: false; readonly rejectedBy: string }
 }
-const load = <T,>(id: string): T =>
+const load = <T>(id: string): T =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as T
 
 const corpus = load<{
@@ -63,7 +63,10 @@ const NOT_SERVED: readonly (readonly [number, string])[] = [
   [200, '{"ok":false,"results":[{"status":200,"name":"carol"}]}'],
   [200, '{"errors":[{"index":1}],"results":[{"index":0,"name":"carol"}]}'],
   [200, '[{"result":{"data":{"name":"carol"}}},{"error":{"message":"UNAUTHORIZED"}}]'],
-  [200, '[{"jsonrpc":"2.0","id":1,"result":{"name":"carol"}},{"jsonrpc":"2.0","id":2,"error":{"code":-32001}}]'],
+  [
+    200,
+    '[{"jsonrpc":"2.0","id":1,"result":{"name":"carol"}},{"jsonrpc":"2.0","id":2,"error":{"code":-32001}}]',
+  ],
 ]
 const SERVED: readonly string[] = [
   '{"name":"carol"}',
@@ -98,7 +101,10 @@ describe('forced_session_invalidation: servedOnWire never credits a 207 / mixed 
     assert.equal(corpus.expected.confirmed, false)
     assert.equal(corpus.servedOnWirePins.length, ARMS.length * NOT_SERVED.length)
     assert.ok(corpus.servedOnWirePins.every(p => p.side === 'fp'))
-    assert.deepEqual(new Set(corpus.servedOnWirePins.map(p => p.arm)), new Set(ARMS.map(([a]) => a)))
+    assert.deepEqual(
+      new Set(corpus.servedOnWirePins.map(p => p.arm)),
+      new Set(ARMS.map(([a]) => a)),
+    )
   })
 
   for (const p of corpus.servedOnWirePins)

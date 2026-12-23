@@ -17,7 +17,6 @@ import type {
 } from '../evidence-view/types.ts'
 import type { ObservedOrAbsentBaseline } from './typed-baseline.ts'
 import { foldStatus, outcomeIsOk, outcomeIsWholeOk } from './typed-outcome.ts'
-import { multiplexedEnvelopeHasPartialData } from './typed-outcome-control.ts'
 
 /** The oracle-owned readings a sealed arms view needs (each single-sourced in the oracle family). */
 export interface ArmsPolicy<X extends ProtocolStateSealExchange> {
@@ -75,45 +74,28 @@ export function isStructuredFailure(json: unknown): boolean {
   if (e !== undefined && e !== null && e !== false && e !== '') return true
   return Array.isArray(json.errors) && json.errors.length > 0
 }
-/** The envelope members `isStructuredFailure` reads (everything else beside them may be served data). */
-const FAILURE_MEMBERS: ReadonlySet<string> = new Set(['ok', 'success', 'error', 'errors'])
-/** Every transport a 2xx failure envelope may be read under (multiplexed partial data under any one counts). */
-const TRANSPORTS = ['rest', 'graphql', 'trpc', 'next-action', 'jsonrpc', 'ws', 'socketio'] as const
-
-/** A non-null scalar leaf sits anywhere in `v` (explicit stack: a parsed document is finite). */
-function carriesLeaf(v: unknown): boolean {
-  const stack: unknown[] = [v]
-  while (stack.length > 0) {
-    const n = stack.pop()
-    if (n === null || n === undefined) continue
-    if (typeof n !== 'object') return true
-    stack.push(...Object.values(n))
-  }
-  return false
-}
+/** `k: v` alone reads as a structured failure: the member carries the failure, so it is no data beside it. */
+const isFailureMember = (k: string, v: unknown): boolean => isStructuredFailure({ [k]: v })
+/** A structured (object / array) value holding a non-null child: it served something (`{}`, `[]`, all-null do not). */
+const servesStructure = (v: unknown): boolean =>
+  typeof v === 'object' &&
+  v !== null &&
+  Object.values(v).some(c => c !== null && c !== undefined)
 /**
- * One body slot served data: a non-failure slot carrying any leaf (a succeeded batch item), or a failure envelope with
- * a structured (object / array) member beside its failure members carrying a leaf (`results`, `data`, ...). Scalar
- * members beside a failure (`id`, `jsonrpc`, `message`, `code`) are envelope metadata, not served data.
- */
-function slotServesData(it: unknown): boolean {
-  if (Array.isArray(it)) return it.some(slotServesData)
-  if (!isRecord(it)) return it !== null && it !== undefined
-  if (!isStructuredFailure(it)) return carriesLeaf(it)
-  return Object.entries(it).some(
-    ([k, v]) => !FAILURE_MEMBERS.has(k) && typeof v === 'object' && carriesLeaf(v),
-  )
-}
-/**
- * c60-ebbb1d7765: a whole-`2xx` structured failure that still served data beside it: a mixed / partial batch (some
- * items succeeded alongside errors: `{"ok":false,"results":[{"status":201}]}`, `{"errors":[...],"results":[...]}`, a
- * tRPC / JSON-RPC batch array with a success item) or a multiplexed partial (`multiplexedEnvelopeHasPartialData` under
- * any transport). Never a whole refusal, a denial or a failed grace-opener; credit readers already refuse it
- * (`isStructuredFailure`). `false` for a body that carries no structured failure at all.
+ * c60-ebbb1d7765: a whole-`2xx` structured failure that still served data beside it, a mixed / partial batch: a batch
+ * array holding a non-failure item (a succeeded tRPC / JSON-RPC / REST item) or an item serving data beside its own
+ * failure, or an envelope with a non-failure structured member serving something (`{"ok":false,"results":[{...}]}`,
+ * `{"errors":[...],"results":[...]}`, GraphQL `data` holding a non-null root). Scalar members beside a failure (`id`,
+ * `jsonrpc`, `message`, `code`) are envelope metadata. Never a whole refusal, a denial or a failed grace-opener; credit
+ * readers already refuse it (`isStructuredFailure`). `false` for a body that carries no structured failure at all.
  */
 export function failureServesPartialData(json: unknown): boolean {
   if (!isStructuredFailure(json)) return false
-  return slotServesData(json) || TRANSPORTS.some(t => multiplexedEnvelopeHasPartialData(t, json))
+  if (Array.isArray(json))
+    return json.some(
+      it => it !== null && it !== undefined && (!isStructuredFailure(it) || failureServesPartialData(it)),
+    )
+  return Object.entries(json as Obj).some(([k, v]) => !isFailureMember(k, v) && servesStructure(v))
 }
 
 /** A sealed response: complete raw text (`''` = a recorded empty body), its JSON (`undefined` = not JSON), and `text/html`. */

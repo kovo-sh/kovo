@@ -30,6 +30,7 @@ import {
   timed,
 } from './protocol-state-fresh-state.ts'
 import { foldStatus } from './typed-outcome.ts'
+import { multiplexedEnvelopeHasPartialData } from './typed-outcome-control.ts'
 
 type Path = readonly string[]
 type Scalar = string | number | boolean
@@ -172,6 +173,9 @@ const BOUNDARIES: ReadonlySet<unknown> = new Set([
   'cost_bypass',
   'restricted_transition_premise',
 ])
+
+/** Every transport a 2xx failure envelope may be read under (partial data under any one is not a refusal). */
+const TRANSPORTS = ['rest', 'graphql', 'trpc', 'next-action', 'jsonrpc', 'ws', 'socketio'] as const
 
 /**
  * Request identity read off a folded request key. `route` = origin and the normalized target (query and trailing
@@ -359,7 +363,7 @@ export function evaluatePrerequisiteOmission<
   }
   /**
    * `null` = semantically refused (403 / 4xx refusal, or a wire whole-2xx failure envelope serving no partial data:
-   * `failureServesPartialData`).
+   * `failureServesPartialData` nor multiplexed under any transport).
    * c60-7ae2b573b2: a per-item `207` is never a refusal, whatever top-level envelope sits beside its items.
    */
   const refusal = (x: X): 'refusal_effective' | 'refusal_not_semantic' | null => {
@@ -367,9 +371,11 @@ export function evaluatePrerequisiteOmission<
     if (k === 'refused' || k === 'forbidden') return null
     const res = av.response(x)
     if (okReading(x.status) !== 'whole_ok' || res.kind === 'absent') return 'refusal_not_semantic'
-    // c60-ebbb1d7765: a mixed / partial 200 batch (data beside the failure envelope) is never a whole refusal.
     const j = res.value.json
-    return av.policy.isStructuredFailure(j) && !failureServesPartialData(j) ? null : 'refusal_effective'
+    // c60-ebbb1d7765: nor is a mixed / partial 200 batch (data beside the failure envelope).
+    const partial =
+      failureServesPartialData(j) || TRANSPORTS.some(t => multiplexedEnvelopeHasPartialData(t, j))
+    return av.policy.isStructuredFailure(j) && !partial ? null : 'refusal_effective'
   }
   if (![c.prerequisite, c.terminal].every(x => sealedWriteAccepted(x, av)))
     return fail('control_flow_rejected', ev)

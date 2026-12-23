@@ -150,7 +150,7 @@ function bindingsOf(sf: ts.SourceFile): Bindings {
   visit(sf)
   const readers = new Set(BANNED_READERS)
   // Transitive aliases: each pass adds >= 1 local or stops, so it ends within `edges.length` passes.
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false
     for (const [local, src] of edges)
       if (readers.has(src) && !readers.has(local)) {
