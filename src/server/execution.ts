@@ -54,6 +54,8 @@ import type { ResolvedModelProfile } from './runtime/llm/model-settings.ts'
 
 import type { PersonaAuthManager, PersonaSessionClone } from './boundary/auth/persona-auth.ts'
 import { personaSecrets, resolveRunPersonas } from './boundary/custody/vault.ts'
+import { projectLabVendorRoutes } from './boundary/custody/lab-vendor-routes.ts'
+import type { LabVendorRoutes } from '../domain/lab-vendor-routes.ts'
 import { redact, type NamedSecret } from './redact.ts'
 import {
   PhaseRequestBudgetTracker,
@@ -605,7 +607,7 @@ export class Execution {
     )
     const secrets = mergeRunSecretsWithCustody([], personaSecrets(personas), custody)
     const currentSecrets = () => mergeRunSecretsWithCustody(secrets, personaSecrets(personas), custody)
-    const allowLocalLab = project.environment === 'local-lab'
+    const allowLocalLab = project.environment === 'local-lab', storage = this.storage
     const readLiveMaxRpsPerOrigin = (): number => {
       try {
         return this.storage.run(run.id)?.maxRpsPerOrigin ?? run.maxRpsPerOrigin
@@ -624,6 +626,11 @@ export class Execution {
       allowLocalLab,
       personas,
       secrets,
+      // Same live read as the agentic grant (`buildV9Grant`): recon, inline verify, replay and retest browsers follow
+      // a lab app's redirect to its faked vendor host exactly as the session does (`lab-vendor-route.ts`).
+      get labVendorRoutes(): LabVendorRoutes {
+        return projectLabVendorRoutes(storage, project.id)
+      },
       ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),
       // Second-order canary scanning needs both the store and the minting broker; without these
       // the broker/browser silently skip `scanSecondOrderMarkers`.
