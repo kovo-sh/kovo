@@ -966,23 +966,31 @@ describe('case 13: fork === live universe under seeded mutations', () => {
     }
   })
 
-  // Shrink-only recall gap: the host sends its own same-object boundary witness after the script, when the round's fork is
-  // already disposed, so a forked cross-tenant read never confirms (it fails closed; the live round confirms).
-  test('recall gap: a forked cross-tenant read lacks the host boundary witness and fails closed', async t => {
-    const liveRun = await universeProve(t, protocolOf('REST JSON'), LIVE_VULNERABLE, READ, IDOR)
-    assert.equal((await liveRun.run()).confirmed, true)
-    const forkRun = await universeProve(t, protocolOf('REST JSON'), FORK_VULNERABLE, READ, IDOR)
-    const out = await forkRun.run()
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_same_object_anon_control', JSON.stringify(out))
-  })
+  // The round's fork outlives its script until the host settled: the same-object controls reach the universe the probe ran
+  // in, so a forked read confirms exactly as the live one does, a body-addressed (POST) read included.
+  for (const name of ['REST JSON', 'GraphQL'])
+    test(`vulnerable: a forked ${name} cross-tenant read confirms on its own fork, as it does live`, async t => {
+      const liveRun = await universeProve(t, protocolOf(name), LIVE_VULNERABLE, READ, IDOR)
+      const liveOut = await liveRun.run()
+      const forkRun = await universeProve(t, protocolOf(name), FORK_VULNERABLE, READ, IDOR)
+      const out = await forkRun.run()
+      assert.equal(liveOut.confirmed, true, JSON.stringify(liveOut))
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, liveOut.reasonCode)
+      assert.equal(
+        forkRun.hops(),
+        liveRun.hops(),
+        'the same script and host hops in either universe',
+      )
+      assert.deepEqual(forkRun.forks, { checkedOut: 2, disposed: 2 }, 'one fork per round')
+    })
 
-  // Shrink-only: for a body-addressed (POST) read the same late host arm throws out of the prove host instead of settling
-  // as a typed rejection. No verdict and no live hop leaks, but the agent sees a host error.
-  test('recall gap: a forked GraphQL read ends in the fork refusal, never a live hop or a verdict', async t => {
-    const p = await universeProve(t, protocolOf('GraphQL'), FORK_VULNERABLE, READ, IDOR)
-    await assert.rejects(p.run(), /fork_scope_unsupported/)
-    assert.equal(p.hops(), 4, 'only the script hops were sent')
+  test('clean twin (0 FP): a tenant-scoped GraphQL read rejects in kovo.fork, and its fork is disposed', async t => {
+    const run: UniverseRun = { universe: 'fork', twin: 'clean' }
+    const p = await universeProve(t, protocolOf('GraphQL'), run, READ, IDOR)
+    const out = await p.run()
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(out))
     assert.deepEqual(p.forks, { checkedOut: 1, disposed: 1 })
   })
 
