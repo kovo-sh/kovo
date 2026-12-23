@@ -5,7 +5,7 @@
  * - Handshake: the URL (`webSocketCreated`), every raw request header line Chromium put on the wire
  *   (`webSocketHandshakeResponseReceived.response.requestHeaders`, else `webSocketWillSendHandshakeRequest.request
  *   .headers`; WebSockets emit no `requestWillBeSentExtraInfo`), the cookies Chromium attached read off its own
- *   `Cookie` line(s), and the outcome: an RFC 6455 `101` (with `Sec-WebSocket-Accept` checked against
+ *   `Cookie` line(s) (no line reported = `truncated`, never "none attached"), and the outcome: an RFC 6455 `101` (with `Sec-WebSocket-Accept` checked against
  *   `SHA-1(key + GUID)` on the host), a refused handshake (`webSocketFrameError` `Unexpected response code: N`, or a
  *   non-`101` response), or a socket the browser closed before any handshake left it.
  * - Frames: every data frame (`webSocketFrameSent` / `...Received`, opcode 1 text or 2 base64 binary) in CDP order,
@@ -130,10 +130,16 @@ function refusedStatusOf(errorMessage: string): number | null {
   return Number.isSafeInteger(status) && status >= 100 && status <= 599 ? status : null
 }
 
-/** Every cookie of Chromium's own `Cookie` line(s), values HMAC'd (an unparsable pair fails the whole list). */
+/**
+ * Every cookie of Chromium's own `Cookie` line(s), values HMAC'd (an unparsable pair fails the whole list). NO `Cookie`
+ * line is `truncated`, never an empty list: Chromium 159 (headless shell) attaches cookies to the handshake yet reports
+ * no `Cookie` line in either `Network.webSocket*` header set, so an absent line proves neither absence nor presence.
+ */
 function attachedOf(headers: Json, hmac: (v: string) => string): CrossSiteAttachedCookies {
+  const lines = headerOf(headers, 'cookie')
+  if (lines.length === 0) return { kind: 'truncated' }
   const cookies: { name: string; valueHmac: string }[] = []
-  for (const line of headerOf(headers, 'cookie')) {
+  for (const line of lines) {
     for (const piece of line.split(';')) {
       const raw = piece.trim()
       if (raw === '') continue
