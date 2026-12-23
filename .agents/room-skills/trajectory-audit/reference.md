@@ -58,7 +58,7 @@ Write `<artifactDir>/trajectory-audit-<slug>.md` with:
 
 - **Convergence, splits & `HEAD`/history check:** summarize where seats converged across model families vs. where they split, flag any proposal already present on `HEAD` or previously rejected in `git log`, and state each viable bet's cheapest falsifier and `0.0%` clean-twin FP guardrail.
 
-Record the audit as open before emitting the card (unfenced in real message; `supersedes` any open `TRAJECTORY-AUDIT-*`; **NO `recommended` option**):
+Record the audit as open before emitting the card (unfenced in real message; `supersedes` any open `TRAJECTORY-AUDIT-*`; **no pivot option is `recommended`**):
 
 ```bash
 node scripts/next-council-gate.mjs --record-proposal \
@@ -77,7 +77,7 @@ Build the `<pino-action tag="TRAJECTORY-AUDIT-<N>">` card **directly from what t
 </pino-action>
 ```
 
-_(Adjust option count `a`..`d` to the actual convergence/splits; never mark any option `recommended`.)_
+_(Adjust option count `a`..`d` to the actual convergence/splits; never mark a pivot option `recommended`; mark `Stay the course` `recommended` only when it is the `lean=take` option.)_
 
 **On answer:**
 
