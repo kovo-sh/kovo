@@ -56,6 +56,8 @@ import {
   canaryReadbackDelta,
   OPERATION_REJECTS,
   readGroup,
+  readViews,
+  sameReadTarget,
   sameRoute,
   writeAccepted,
   type ProtocolReadArm,
@@ -353,11 +355,12 @@ export function evaluateAuthorityTwinMassAssign(
   if (!H.isMutating(arms.probeWrite) || !H.sameTarget(arms.benignControlWrite, arms.probeWrite)) {
     return fail('target_mismatch')
   }
-  const views = readGroup(
+  const views = readViews(
     [before, twin, after],
     [arms.beforeReadback, arms.cleanTwinReadback, arms.afterReadback],
     arms.probeWrite.origin,
   )
+  // Keyed views bind origin, path and canonical query; the after read binds every request plane below.
   if (!views) return fail('readback_mismatch')
   const [beforeData, twinData, afterData] = views.map(v => v.payload)
   const writer = H.principal(probe)
@@ -388,7 +391,7 @@ export function evaluateAuthorityTwinMassAssign(
   if (!readEquals(twinData, brp, input.benignValue)) return fail('benign_not_persisted', ev)
   if (holdsValue(input, twinData, rp)) return fail('server_defaulted', ev)
   if (!readEquals(afterData, rp, value)) return fail('restricted_not_persisted', ev)
-  if (!sameRoute(after, before) || H.readbackEchoes(after, before, value))
+  if (!sameReadTarget(before, after) || H.readbackEchoes(after, before, value))
     return fail('after_readback_echo', ev)
   const gate = ma
     ? assessMassPremise(input, { wp, rp, value, arms: [before, benign, twin, probe, after] })

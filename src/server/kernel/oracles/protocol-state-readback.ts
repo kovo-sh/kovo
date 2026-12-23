@@ -13,7 +13,12 @@ import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { decodeProtocolResponse, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
-import type { EvidenceBindingRequirement } from '../support/evidence-binding.ts'
+import {
+  foldUnreservedEscapes,
+  sameTargetExceptValue,
+  type EvidenceBindingRequirement,
+  type SealedRequestPlanes,
+} from '../support/evidence-binding.ts'
 import { isObservedOperation, requestOperation } from '../support/observed-operation.ts'
 import { exchangeIsPostRedirectGet } from '../support/typed-outcome.ts'
 import * as H from './protocol-state-helpers.ts'
@@ -38,21 +43,6 @@ export interface ReadView {
   readonly payload: unknown
 }
 
-/** R3-05: decodes only `%XX` escapes of RFC 3986 unreserved chars (equal in every decoder); `+` stays raw (never `%20`). */
-function foldUnreserved(s: string): string {
-  let out = ''
-  for (let i = 0; i < s.length; i++) {
-    const hex = s[i] === '%' ? s.slice(i + 1, i + 3) : ''
-    const ch = hex.length === 2 ? String.fromCharCode(Number(`0x${hex}`)) : ''
-    const alnum = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
-    if (ch && (alnum || '-._~'.includes(ch))) {
-      out += ch
-      i += 2
-    } else out += s[i]
-  }
-  return out
-}
-
 /** Canonical raw query of a request target: pairs stably sorted by key (duplicates and their order kept), `''` if none. */
 function canonicalQuery(pathAndQuery: string): string {
   const q = pathAndQuery.indexOf('?')
@@ -60,7 +50,7 @@ function canonicalQuery(pathAndQuery: string): string {
   const pairs = pathAndQuery
     .slice(q + 1)
     .split('&')
-    .map(foldUnreserved)
+    .map(foldUnreservedEscapes)
   const key = (p: string) => p.split('=', 1)[0]!
   return pairs.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)).join('&')
 }
@@ -171,8 +161,39 @@ function readView(ex: ProtocolReadArm, t: H.Target): ReadView | null {
   return { key, payload: decoded?.outcome === 'ok' ? decoded.dataPayload : undefined }
 }
 
-/** Same-operation, same-origin readback group views (`null` otherwise). */
-export function readGroup(
+/**
+ * Every sealed request plane of one arm: its sealed raw request body (`''` = none on the wire, `null` = cut / lossy /
+ * unsealable) and its header plane (an arm recording no header record carries none, the family's `sameRequest` rule).
+ */
+function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
+  const s = sealArm(ex)
+  const raw = s ? s.view.rawBodyText(s.ref, 'request') : null
+  const body =
+    !s || !raw
+      ? null
+      : 'kind' in raw
+        ? raw.suffix === 'envelope_absent'
+          ? ''
+          : null
+        : s.view.read(raw)
+  return {
+    origin: ex.origin,
+    method: ex.method,
+    pathAndQuery: ex.pathAndQuery,
+    headers: { requestHeaders: ex.requestHeaders ?? {}, attestedAuthHeaders: [] },
+    body,
+  }
+}
+
+/** c60-4198fac91a: `b` repeats `a`'s read on every sealed request plane (a selector header or body never differs). */
+export const sameReadTarget = (a: ProtocolReadArm, b: ProtocolReadArm): boolean =>
+  sameTargetExceptValue(armPlanes(a), armPlanes(b), { kind: 'none' })
+
+/**
+ * Same-operation, same-origin readback views keyed on the decoded read (`null` otherwise). The key is no request
+ * binding on its own: callers bind each arm's planes through {@link sameReadTarget} ({@link readGroup} binds all).
+ */
+export function readViews(
   arms: readonly ProtocolReadArm[],
   targets: readonly H.Target[],
   origin: string,
@@ -182,6 +203,16 @@ export function readGroup(
   )
   if (views.some(v => !v || v.key !== views[0]!.key)) return null
   return views as ReadView[]
+}
+
+/** {@link readViews} whose every arm repeats the first arm's read on every sealed request plane. */
+export function readGroup(
+  arms: readonly ProtocolReadArm[],
+  targets: readonly H.Target[],
+  origin: string,
+): ReadView[] | null {
+  const views = readViews(arms, targets, origin)
+  return views && arms.every(a => sameReadTarget(arms[0]!, a)) ? views : null
 }
 
 /**
