@@ -305,3 +305,69 @@ describe('P28-K1 corpus pin', () => {
     assert.equal(hv.rejectedBy, 'intervening_share_or_grant', `${hv.reason}`)
   })
 })
+
+/** `v` with every object's keys in reverse insertion order (arrays keep their order): the same parsed JSON value. */
+const reversedKeys = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(reversedKeys)
+    : v !== null && typeof v === 'object'
+      ? Object.fromEntries(
+          Object.keys(v)
+            .reverse()
+            .map(k => [k, reversedKeys((v as Record<string, unknown>)[k])]),
+        )
+      : v
+/** `input` with only its `k`-th `responseJson` reading key-reversed (wire text and every other field untouched), so two
+ * readings of one same-shaped body differ in key order; `k` past the last reading reverses none. */
+const reverseReading = <T>(input: T, k: number): { readonly input: T; readonly readings: number } => {
+  let n = 0
+  const walk = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(walk)
+      : v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype
+        ? Object.fromEntries(
+            Object.entries(v).map(([key, x]) => [
+              key,
+              key !== 'responseJson' ? walk(x) : n++ === k ? reversedKeys(x) : x,
+            ]),
+          )
+        : v
+  return { input: walk(input) as T, readings: n }
+}
+/** Every single-reading key reversal of `input` (at least two readings must exist). */
+const eachReversal = <T>(input: T): T[] => {
+  const { readings } = reverseReading(input, -1)
+  assert.ok(readings > 1, 'the capsule carries parsed response readings')
+  return Array.from({ length: readings }, (_, k) => reverseReading(input, k).input)
+}
+
+describe('JSON key order of a parsed response reading never flips a tenancy verdict', () => {
+  const corpus = loadInlineTenancyCorpus()
+  const pin = (id: string) => corpus.find(x => x.id === id)!
+
+  it('a victim-record echo (`victimRecordEcho`) still confirms under reversed reading keys', () => {
+    const input = corpusTenancyInput(pin('p28-k1-nested-read-short-decimal-fp'))
+    const twin = {
+      ...input,
+      priorRunGrants: input.priorRunGrants?.filter(x => x.exchangeId !== 'a_me'),
+    }
+    for (const [k, x] of eachReversal(twin).entries()) {
+      const v = evaluateTenancyCanary(x)
+      assert.equal(v.confirmed, true, `reading ${k} reversed, twin: ${v.rejectedBy}: ${v.reason}`)
+    }
+    for (const [k, x] of eachReversal(input).entries()) {
+      const fp = evaluateTenancyCanary(x)
+      assert.equal(fp.confirmed, false, `reading ${k} reversed, rejecting pin`)
+      assert.equal(fp.rejectedBy, 'intervening_share_or_grant', `${fp.reason}`)
+    }
+  })
+
+  it('two same-op sibling mints (`slotCustody`) keep one slot shape under reversed reading keys', () => {
+    const input = corpusTenancyInput(pin('tenancy-sibling-write-slot-round1-same-op-tp'))
+    assert.equal(evaluateTenancyCanary(input).confirmed, true, 'recorded order')
+    for (const [k, x] of eachReversal(input).entries()) {
+      const v = evaluateTenancyCanary(x)
+      assert.equal(v.confirmed, true, `reading ${k} reversed: ${v.rejectedBy}: ${v.reason}`)
+    }
+  })
+})

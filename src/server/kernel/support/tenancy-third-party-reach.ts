@@ -54,6 +54,7 @@ import {
   safeReadGrantVerb,
 } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
+import { stableCanonicalJson } from './json-leaves.ts'
 import { freshSeat, proberIdSighting } from './tenancy-grant-seat-bounce.ts'
 import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
 
@@ -655,8 +656,13 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
     const fy = ctx.cv.fact(y),
       m = fy.method.toUpperCase()
     if ((m !== 'GET' && m !== 'HEAD') || isMethodOverridden(fy)) return null
-    const text = completeUniqueJson(y, fy, ctx.cv)
-    return text === null ? null : JSON.stringify([m, fy.pathAndQuery, text, y.responseJson ?? null])
+    // The parsed reading is key-sorted (`stableCanonicalJson`): a capsule's object key order never flips the match; a
+    // reading past the depth ceiling has no key (fail closed: not owner-served).
+    const text = completeUniqueJson(y, fy, ctx.cv),
+      reading = stableCanonicalJson(y.responseJson)
+    return text === null || reading === null
+      ? null
+      : JSON.stringify([m, fy.pathAndQuery, text, reading])
   }
   const ownerServed = new Set(all.filter(victimHop).flatMap(o => recordOf(o) ?? []))
   for (const y of all) {
