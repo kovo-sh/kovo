@@ -7,7 +7,8 @@
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
       "src/server/kernel/oracles/protocol-state-helpers.ts",
-      "src/server/kernel/support/protocol-state-arms-view.ts"
+      "src/server/kernel/support/protocol-state-arms-view.ts",
+      "src/server/core/js/proto-keys.ts"
     ],
     "classes": [
       "authority_twin_mass_assign",
