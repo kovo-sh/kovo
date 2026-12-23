@@ -266,8 +266,28 @@ test('the pass seals a .git-less intake lazily, deletes the store when it settle
   const stopped = { ...session, graph: { ...session.graph, signal: aborted.signal } }
   await startTier2JudgedPass(stopped, () => assert.fail('an aborted seal never binds'))
   const skipped = events.filter(e => e.kind === 'policy.tier2_judged.skipped').map(e => e.detail)
-  assert.deepEqual(skipped, [{ reason: 'repo_unpinned', sealAborted: true }])
+  assert.deepEqual(skipped, [{ reason: 'repo_unpinned', sealAborted: true, detail: 'run stopped' }])
   assert.deepEqual(readdirSync(session.intakeSnapshotParent), [])
+})
+
+test('a repo_unpinned skip tells a seal cut by the pass wall from a plain git failure', async t => {
+  const { session, events } = await fixture(t)
+  const neverBinds = () => assert.fail('an unpinned intake never binds')
+  // A 1 ms run wall expires while the seal's git children are still running.
+  await startTier2JudgedPass({ ...session, maxDurationMs: 1 }, neverBinds)
+  // A corrupt index fails the seal's own `git add` with the wall far away and the run live.
+  writeFileSync(join(session.repoDir!, '.git/index'), 'not a git index')
+  await startTier2JudgedPass(session, neverBinds)
+  const [walled, failed, ...rest] = events
+    .filter(e => e.kind === 'policy.tier2_judged.skipped')
+    .map(e => e.detail)
+  assert.deepEqual(rest, [])
+  assert.equal(walled!.reason, 'repo_unpinned')
+  assert.equal(walled!.sealAborted, true)
+  assert.match(String(walled!.detail), /^Tier 2 Judged wall budget .* exhausted$/)
+  assert.equal(failed!.reason, 'repo_unpinned')
+  assert.equal(failed!.sealAborted, false)
+  assert.match(String(failed!.detail), /^git failed \(exit \d+\): .*index/)
 })
 
 test('an abstained lead emits policy.tier2_judged.lead_abstained with its full detail and writes 0 findings', async t => {
@@ -563,10 +583,14 @@ test('a missing repo skips synchronously, an unpinnable one after its lazy seal;
     reasonOf(withBackend, { kind: 'profile', profileId: 'absent' }),
     'attorney_profile_unavailable',
   )
-  assert.deepEqual(
-    events.filter(e => e.kind === 'policy.tier2_judged.skipped').map(e => e.detail.reason),
-    ['no_mounted_repo', 'repo_unpinned'],
-  )
+  const [unmounted, unpinned, ...rest] = events
+    .filter(e => e.kind === 'policy.tier2_judged.skipped')
+    .map(e => e.detail)
+  assert.deepEqual(rest, [])
+  assert.deepEqual(unmounted, { reason: 'no_mounted_repo' })
+  assert.equal(unpinned!.reason, 'repo_unpinned')
+  assert.equal(unpinned!.sealAborted, false, 'a filesystem pin failure is not an abort')
+  assert.match(String(unpinned!.detail), /ENOENT/)
 })
 
 test('a stale pinned attorney profile skips fail-closed with self-diagnosing detail', async t => {
