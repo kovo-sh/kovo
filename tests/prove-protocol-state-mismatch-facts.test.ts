@@ -105,10 +105,7 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
     )
     assert.match(hint, /Sibling protocol_state oracles: .*csrf_bypass needs control, /, brief(out))
     assert.ok(hint.includes('probe POST /api/b'), brief(out))
-    assert.ok(
-      hint.includes('credential_redemption: arms actorBaselineDenied'),
-      brief(out),
-    )
+    assert.ok(hint.includes('credential_redemption: arms actorBaselineDenied'), brief(out))
     assertSecretFree(hint)
   })
 })

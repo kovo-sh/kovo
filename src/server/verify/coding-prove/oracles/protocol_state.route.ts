@@ -114,5 +114,4 @@ const protocolTwins = (f: SealedRoundFacts): boolean =>
  * witness, or an unwitnessed round whose `kovo.prove({ twins })` the host ran.
  */
 export const canSettle: RouteCanSettle = f =>
-  witnessedOnly(f, 'protocol_state') ||
-  (unwitnessed(f) && protocolTwins(f))
+  witnessedOnly(f, 'protocol_state') || (unwitnessed(f) && protocolTwins(f))

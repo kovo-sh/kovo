@@ -120,7 +120,10 @@ describe('guard-anchor rejections settle under lattice-registered premise_gap co
   })
 
   it('two differing advisory anchors fall through to the kernel too (no conflict abort)', async () => {
-    const { out, kernelCalls } = await settle(anchor, { ...anchor, anchor: 'src/routes/teams.ts:5' })
+    const { out, kernelCalls } = await settle(anchor, {
+      ...anchor,
+      anchor: 'src/routes/teams.ts:5',
+    })
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
     assert.equal(out.failedStage, 'guard_anchor_unavailable')

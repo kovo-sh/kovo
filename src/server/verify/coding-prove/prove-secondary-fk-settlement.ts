@@ -385,7 +385,8 @@ export function planSecondaryFkSettlement(args: {
   if (!anchor || !isOwnerExchange(anchor, probe)) {
     return {
       reasonCode: 'missing_victim_setup_exchange',
-      hint: "Mark the other tenant's authenticated 2xx create that returned the id as the setup; its body must carry " +
+      hint:
+        "Mark the other tenant's authenticated 2xx create that returned the id as the setup; its body must carry " +
         "kovo.mint('victimCanary'): await kovo.prove({ setup: created, probe: () => user.fetch(url, init) }).",
     }
   }
