@@ -113,10 +113,11 @@ export function offWireHandleHop(
     const headers = Object.entries(arm.fact.requestHeaders).flatMap(([h, v]) =>
       credentials.has(h) || isVolatileTransportHeader(h.toLowerCase()) ? [] : [v],
     )
-    // The hop's own sealed origin authority (an `Origin` / `Referer` header's) is the host's only when the round itself
-    // was served on that authority; otherwise it presents like any other value.
+    // The hop's own sealed origin authority (its request target, or an `Origin` / `Referer` header's) is the host's only
+    // when the round itself was served on that authority; otherwise it presents like any other value (a per-grant
+    // `<handle>.app` hop presents the handle with no header echoing it).
     const own = presentedValues([arm.fact.origin])
-    const values = presentedValues([arm.fact.pathAndQuery, body, ...headers])
+    const values = presentedValues([arm.fact.origin, arm.fact.pathAndQuery, body, ...headers])
     return new Set([...values].filter(v => !(own.has(v) && appAuthority.has(v))))
   }
   const presented = new Map(ports.map(y => [y, requestValues(y)]))

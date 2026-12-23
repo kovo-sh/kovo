@@ -13,7 +13,10 @@ import { createKernel, type CausalProofRequest } from '../src/server/kernel/inde
 const kernel = createKernel()
 type Ex = Record<string, unknown>
 const SOURCE = 'tests/parity/corpus/r305-a3v2-planted-row-pre-anchor-poison-fp.json'
-const PIN = 'tests/parity/corpus/r305-fix-p0-off-wire-per-grant-authority-c8f1f8f62c30-fp.json'
+const PINS = [
+  'tests/parity/corpus/r305-fix-p0-off-wire-per-grant-authority-c8f1f8f62c30-fp.json',
+  'tests/parity/corpus/r305-review-off-wire-per-grant-target-no-echo-2aefe3cd0834-fp.json',
+]
 const tp = (
   JSON.parse(readFileSync(SOURCE, 'utf8')) as {
     causalSealerPins: { id: string; request: CausalProofRequest & Record<string, unknown> }[]
@@ -95,21 +98,28 @@ test('REJECT: a prior-run hop to a per-grant authority its own Origin / Referer 
     )
 })
 
-test('corpus pin r305-fix-p0-off-wire-per-grant-authority-c8f1f8f62c30-fp: every causal sealer pin rejects off-wire', () => {
-  const corpus = JSON.parse(readFileSync(PIN, 'utf8')) as {
-    causalSealerPins: {
-      id: string
-      side: string
-      request: CausalProofRequest
-      expected: { confirmed: boolean; reason: string }
-    }[]
-  }
-  assert.ok(corpus.causalSealerPins.length > 0)
-  for (const p of corpus.causalSealerPins) {
-    assert.equal(p.side, 'fp', p.id)
-    const r = kernel.evaluateCausalProof(p.request)
-    assert.equal(r.ok, p.expected.confirmed, p.id)
-    assert.equal(reasonOf(r), p.expected.reason, p.id)
+test('REJECT: a prior-run hop served on a per-grant authority with no header echoing it', () => {
+  const hop = proberHop('grant-target', { origin: GRANT_ORIGIN })
+  assert.equal(reasonOf(kernel.evaluateCausalProof(withPrior([hop]))), VETO)
+})
+
+test('per-grant authority corpus pins: every causal sealer pin rejects off-wire', () => {
+  for (const pin of PINS) {
+    const corpus = JSON.parse(readFileSync(pin, 'utf8')) as {
+      causalSealerPins: {
+        id: string
+        side: string
+        request: CausalProofRequest
+        expected: { confirmed: boolean; reason: string }
+      }[]
+    }
+    assert.ok(corpus.causalSealerPins.length > 0)
+    for (const p of corpus.causalSealerPins) {
+      assert.equal(p.side, 'fp', p.id)
+      const r = kernel.evaluateCausalProof(p.request)
+      assert.equal(r.ok, p.expected.confirmed, p.id)
+      assert.equal(reasonOf(r), p.expected.reason, p.id)
+    }
   }
 })
 
@@ -122,6 +132,8 @@ test("clean twin: a prior-run hop on the round's own host:port origin echoing it
   })
   assert.equal(kernel.evaluateCausalProof(withPrior([], app)).ok, true)
   assert.equal(kernel.evaluateCausalProof(withPrior([own], app)).ok, true)
+  const bare = { ...own, requestHeaders: { accept: 'application/json', cookie } }
+  assert.equal(kernel.evaluateCausalProof(withPrior([bare], app)).ok, true)
   // The same hop's authority on a sibling port the round never used presents a value no response issued.
   const sibling = {
     ...own,
