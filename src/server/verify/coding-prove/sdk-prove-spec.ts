@@ -16,6 +16,7 @@ export const PROVE_MEMBER: SdkMemberSpec = {
     'physical transducer or a clean-twin family (`handle_squat`, `field_scope`). Races / workflow steps: pass',
     "`twins: 'race' | 'race_mutual' | 'prerequisite'` with thunks only; the host re-runs them on one fresh target copy",
     'per twin (the `kovo.sync` burst twin first, then its serial twins) and stamps every settlement role itself.',
+    'The script runs twice (fresh mints, live target, no reset in between): create the records it probes in the script.',
   ],
   optional: false,
 }
