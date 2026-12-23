@@ -108,7 +108,9 @@ export function pathSegs(raw: string): string[] {
 /** An empty listing: `[]`, or an object whose own value is one (`{ items: [] }`, `{ data: [], total: 0 }`). */
 export const isEmptyListing = (json: unknown): boolean => {
   const empty = (v: unknown): boolean => Array.isArray(v) && v.length === 0
-  return empty(json) || (json !== null && typeof json === 'object' && Object.values(json).some(empty))
+  return (
+    empty(json) || (json !== null && typeof json === 'object' && Object.values(json).some(empty))
+  )
 }
 
 export function samePathAndQueryStr(a: string, b: string): boolean {

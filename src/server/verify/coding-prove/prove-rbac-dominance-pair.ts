@@ -26,7 +26,7 @@
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { collectCollectionItemPrimaryIds } from '../../kernel/support/rbac-wire-premise-kit.ts'
 import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
-import { norm, pathSegs } from '../inline/live-dynamic-role-premises-helpers.ts'
+import { isEmptyListing, norm, pathSegs } from '../inline/live-dynamic-role-premises-helpers.ts'
 import { carrierOf } from '../inline/live-dynamic-soft-denial-proof.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import type { RbacMemberAlivePort } from './prove-rbac-cutover-wiring.ts'
@@ -85,11 +85,14 @@ export function isParentCollection(collection: string, probe: string): boolean {
   return isStrictAncestorPrefix(c, pathSegs(probe)) && pathSegs(probe).length === c.length + 1
 }
 
-/** The primary ids a recorded listing carries (empty: no listing, or an empty one). */
+/** The primary ids a recorded listing carries (empty: an empty listing), else `null`: the answer is no listing. */
 export const listedIdsOf = (
   ex: Pick<RecordedRequestExchange, 'responseJson' | 'responseBody'>,
-): ReadonlySet<string> =>
-  collectCollectionItemPrimaryIds(carrierOf(ex.responseJson, ex.responseBody).json)
+): ReadonlySet<string> | null => {
+  const { json } = carrierOf(ex.responseJson, ex.responseBody)
+  const ids = collectCollectionItemPrimaryIds(json)
+  return ids.size > 0 || isEmptyListing(json) ? ids : null
+}
 
 /** Why an owner read is replayed: for its outcome alone, or as the parent listing that must carry the probed item. */
 export type ReplayPurpose =
@@ -106,8 +109,8 @@ export const replayPurposeOf = (pathAndQuery: string, probePath: string): Replay
 interface ReplayRecord {
   /** Items a send was already spent on (a listing that still omits one is never refreshed for it again). */
   readonly spentOn: Set<string>
-  /** The ids of the latest served answer, else `null` (unanswered or refused: never refreshed). */
-  served: ReadonlySet<string> | null
+  /** The ids of the latest served listing, else `null` (unanswered, refused or no listing: never refreshed). */
+  listed: ReadonlySet<string> | null
 }
 
 /** Exact owner wire requests already sent, keyed on the run-scoped object (disposes with the run). */
@@ -116,8 +119,8 @@ const REPLAYED = new WeakMap<object, Map<string, ReplayRecord>>()
 /** A served listing that predates the item, with no send spent on that item yet. */
 const mayRefresh = (prior: ReplayRecord, purpose: ReplayPurpose): boolean =>
   purpose.kind === 'lists_item' &&
-  prior.served !== null &&
-  !prior.served.has(purpose.itemId) &&
+  prior.listed !== null &&
+  !prior.listed.has(purpose.itemId) &&
   !prior.spentOn.has(purpose.itemId)
 
 /** One owner replay through the shared seam: sent, already sent this run, or out of the seam's budget. */
@@ -169,12 +172,12 @@ export async function replayReadAsOwner(input: {
   const key = sentRequestKey(req)
   const prior = done.get(key)
   if (prior !== undefined && !mayRefresh(prior, purpose)) return { kind: 'already_replayed' }
-  const record: ReplayRecord = prior ?? { spentOn: new Set(), served: null }
+  const record: ReplayRecord = prior ?? { spentOn: new Set(), listed: null }
   done.set(key, record)
   if (purpose.kind === 'lists_item') record.spentOn.add(purpose.itemId)
   const out = await sendWithinBudget(port.send, req)
   if (out.kind === 'sent')
-    record.served = readOutcomeOf(out.exchange) === 'served' ? listedIdsOf(out.exchange) : null
+    record.listed = readOutcomeOf(out.exchange) === 'served' ? listedIdsOf(out.exchange) : null
   return out
 }
 

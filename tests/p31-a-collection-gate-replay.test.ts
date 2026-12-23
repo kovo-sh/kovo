@@ -146,7 +146,11 @@ const STALE = [`member GET ${LIST} 403`, `manager GET ${LIST} 200`]
 test('vulnerable: the stale owner listing is refreshed after the mint and the re-prove binds the target', async () => {
   const { first, second, counters } = await scenario({})
   const detail = JSON.stringify([first, second, counters], null, 1)
-  assert.equal(first.result.confirmed, false, 'a pair sealed after the probe never binds its own proof')
+  assert.equal(
+    first.result.confirmed,
+    false,
+    'a pair sealed after the probe never binds its own proof',
+  )
   assert.deepEqual(
     first.listReads,
     [...STALE, `manager GET ${LIST} 200`, `member GET ${LIST} 403`],

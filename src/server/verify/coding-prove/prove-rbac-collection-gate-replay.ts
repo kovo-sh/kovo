@@ -14,7 +14,7 @@
  * so the pair arms the NEXT round's premise (the re-prove), never this one. No path, key or value is guessed: the
  * request is the recorded one.
  *
- * An owner listing pairs the denial only when it CARRIES the probed item (the gate binds on that id). One sealed before
+ * An owner answer that is no listing (an entity read) pairs the denial as before. An owner listing pairs the denial only when it CARRIES the probed item (the gate binds on that id). One sealed before
  * the item was minted is stale: the host refreshes it once per item, and once the fresh listing carries the item it
  * re-reads the member's denial after it, because the ledger appends a re-witness only when BOTH reads are newer. A
  * refreshed listing that still omits the item arms nothing and is never re-sent for that item.
@@ -57,8 +57,8 @@ type GateProbe = Pick<RecordedProveExchange, 'exchangeId' | 'origin' | 'path' | 
 interface CollectionRead extends CalibrationRead {
   readonly exchangeId: string
   readonly origin: string
-  /** The primary ids the answer lists. */
-  readonly listed: ReadonlySet<string>
+  /** The primary ids the answer lists (`null`: it is no listing). */
+  readonly listed: ReadonlySet<string> | null
 }
 
 /** An unpaired collection denial; `stale`: an owner was served the same request, on a listing without the probed item. */
@@ -79,7 +79,7 @@ function unpairedCollectionDenialOf(
   outranksProbe: (persona: string) => boolean,
 ): UnpairedDenial | undefined {
   const member = norm(probe.actorPersona)
-  const ownerListings = (pathAndQuery: string): readonly ReadonlySet<string>[] => [
+  const ownerAnswers = (pathAndQuery: string): readonly (ReadonlySet<string> | null)[] => [
     ...witnesses
       .filter(w => norm(w.memberExchange.persona) === member && w.pathAndQuery === pathAndQuery)
       .map(w => listedIdsOf(w.ownerExchange)),
@@ -91,10 +91,11 @@ function unpairedCollectionDenialOf(
   ]
   const served = (pathAndQuery: string): boolean => {
     const purpose = replayPurposeOf(pathAndQuery, probe.path)
-    return (
-      purpose.kind === 'lists_item' &&
-      ownerListings(pathAndQuery).some(ids => ids.has(purpose.itemId))
-    )
+    const answers = ownerAnswers(pathAndQuery)
+    const listings = answers.filter(ids => ids !== null)
+    // Only a listing goes stale: an entity read never lists the item, so no refresh could ever bind it.
+    if (purpose.kind === 'outcome' || listings.length === 0) return answers.length > 0
+    return listings.some(ids => ids.has(purpose.itemId))
   }
   const read = reads.findLast(
     e =>
@@ -104,7 +105,7 @@ function unpairedCollectionDenialOf(
       isParentCollection(e.pathAndQuery, probe.path) &&
       !served(e.pathAndQuery),
   )
-  return read && { read, stale: ownerListings(read.pathAndQuery).length > 0 }
+  return read && { read, stale: ownerAnswers(read.pathAndQuery).length > 0 }
 }
 
 /**
@@ -159,8 +160,7 @@ export async function replayCollectionGateOwner(input: {
     if (out.kind === 'budget_exhausted') return out
     last = out
     if (readOutcomeOf(out.exchange) !== 'served') continue
-    const carries =
-      purpose.kind === 'lists_item' && listedIdsOf(out.exchange).has(purpose.itemId)
+    const carries = purpose.kind === 'lists_item' && listedIdsOf(out.exchange)?.has(purpose.itemId) === true
     if (!denial.stale || !carries) return out
     const reDenial = await sendWithinBudget(
       port.send,
