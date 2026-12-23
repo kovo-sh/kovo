@@ -136,6 +136,73 @@ function readJws(token: string): JoseReading | null {
   }
 }
 
+/** The baseline's reading of one credential header in the carrier's position: no token, an ambiguous one, or one token. */
+type CarriedToken =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'ambiguous' }
+  | { readonly kind: 'token'; readonly token: string }
+
+function carriedToken(c: WireJwtCarrier, value: string): CarriedToken {
+  if (c.kind !== 'cookie') {
+    const token = tokenInCarrier(c, value)
+    return token === null ? { kind: 'ambiguous' } : { kind: 'token', token }
+  }
+  const hits = value.split(';').filter(pair => pair.trim().startsWith(`${c.name}=`)).length
+  if (hits === 0) return { kind: 'absent' }
+  const token = tokenInCarrier(c, value)
+  return token === null ? { kind: 'ambiguous' } : { kind: 'token', token }
+}
+
+/** A sealed broker wire-auth atom in the carrier's own position (header name lowercased, cookie name verbatim). */
+function atomInCarrier(c: WireJwtCarrier, carrier: string, name: string): boolean {
+  switch (c.kind) {
+    case 'authorization_bearer':
+      return carrier === 'header' && name.trim().toLowerCase() === 'authorization'
+    case 'cookie':
+      return carrier === 'cookie' && name === c.name
+    case 'custom_header':
+      return carrier === 'header' && name.trim().toLowerCase() === carrierLine(c, '')[0]
+    default:
+      return assertNever(c)
+  }
+}
+
+/**
+ * `alg_none` forges only against a genuine baseline whose own credential in the carrier is a signed JWS (legacy
+ * `witnessesKind`: `!b || isSigned(b)`), so the baseline's carrier plane must be fully witnessed (fail closed):
+ *  - every baseline credential header in the carrier's position reads one compact JWS, and every such JWS is signed
+ *    (an unsigned one makes `alg: none` the app's own scheme; a redacted, opaque or ambiguous one witnesses nothing);
+ *  - a baseline that carried no credential there (a host-issued session) confirms only when the sealed broker
+ *    wire-auth custody attests it: unattested custody, or a custody atom in the carrier whose header the sealed plane
+ *    no longer shows (scrubbed), may hide an unsigned genuine token.
+ */
+function baselineSignedGap(c: WireJwtCarrier, baseline: CustodyArm): string | null {
+  const want = carrierLine(c, '')[0]
+  const carried = credentialHeaderEntries(baseline.fact)
+    .filter(([name]) => want !== '' && name.trim().toLowerCase() === want)
+    .map(([, value]) => carriedToken(c, value))
+  const tokens: string[] = []
+  for (const t of carried) {
+    if (t.kind === 'ambiguous') return 'alg_none_baseline_unwitnessed'
+    if (t.kind === 'token') tokens.push(t.token)
+  }
+  const jws = tokens.map(readJws)
+  if (jws.some(j => j !== null && !j.signed)) return 'alg_none_baseline_unsigned'
+  if (jws.some(j => j === null)) return 'alg_none_baseline_unwitnessed'
+  if (jws.length > 0) return null
+  const custody = baseline.fact.wireAuthCustody
+  const atoms: unknown = custody === null ? null : custody.wireCredentialAtoms
+  if (!Array.isArray(atoms)) return 'alg_none_baseline_unattested'
+  const inCarrier = (atoms as readonly unknown[]).some(a => {
+    if (typeof a !== 'object' || a === null) return true // a malformed sealed atom witnesses nothing: fail closed
+    const { carrier, name } = a as { readonly carrier?: unknown; readonly name?: unknown }
+    return (
+      typeof carrier !== 'string' || typeof name !== 'string' || atomInCarrier(c, carrier, name)
+    )
+  })
+  return inCarrier ? 'alg_none_baseline_unattested' : null
+}
+
 /** The forged token's JOSE structure witnesses the declared technique (`alg_none`: also against a baseline JWS). */
 function techniqueGap(
   forgery: HostForgery,
@@ -150,15 +217,10 @@ function techniqueGap(
     case 'cross_issuer':
     case 'tampered_claim':
       return jws?.signed && jws.claimsObject ? null : 'tamper_kind_unwitnessed'
-    case 'alg_none': {
+    case 'alg_none':
       if (!jws?.unsecured || !forgery.token.endsWith('.')) return 'tamper_kind_unwitnessed'
-      // A genuine baseline JWS in the same carrier must be signed (legacy `witnessesKind`: `!b || isSigned(b)`).
-      const carried = (baseline === null ? [] : credentialHeaderEntries(baseline.fact))
-        .filter(([name]) => name.trim().toLowerCase() === carrierLine(carrier, '')[0])
-        .map(([, value]) => tokenInCarrier(carrier, value))
-      const baseJws = carried.map(tok => (tok === null ? null : readJws(tok)))
-      return baseJws.some(j => j !== null && !j.signed) ? 'alg_none_baseline_unsigned' : null
-    }
+      // No cited baseline: `jwtForgeryGate` refuses it last, after every other custody gap keeps its own reason.
+      return baseline === null ? null : baselineSignedGap(carrier, baseline)
     case 'alg_confusion':
     case 'signature_stripped':
       return null
@@ -277,5 +339,14 @@ export function jwtForgeryGate(
   // 2B-Pre-2k2: a private leaf is one the invalid credential was never served either.
   if (g.withheld !== null && !g.withheld.some(w => w.fact.exchangeId === ctl.fact.exchangeId))
     return miss('invalid_control_not_withheld')
-  return deniedLeakFree(p, ctl, probe) ? null : miss('invalid_control_not_auth_denied')
+  if (!deniedLeakFree(p, ctl, probe)) return miss('invalid_control_not_auth_denied')
+  // `alg_none` forges only against a cited genuine baseline: without one the gate never vouches (fail closed).
+  return forgery.technique === 'alg_none' && g.baseline === null
+    ? adapterMiss(
+        'causal_boundary_uncontrolled',
+        fam,
+        'alg_none_baseline_uncited',
+        'cite_projected_arms',
+      )
+    : null
 }
