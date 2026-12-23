@@ -670,7 +670,11 @@ function refSegments(x: BindingExchange, ref: string): readonly string[] | null 
   return url === null ? null : requestPathSegments(url.pathname)
 }
 
-/** The URL-valued HTML attributes that address an object (a link, a form target, an embedded resource). */
+/**
+ * The URL-valued HTML attributes that address an object (a link, a form target, an embedded resource): the
+ * `html_attr` slot roles. The one kernel copy (`object-binding-bracket.ts`, `-id-plane.ts`, `-prg-legs.ts` import it).
+ */
+// @syntactic-regex: wire-grammar WHATWG HTML §4.6.1 `href`, §4.10.18.6 `action` / `formaction`, §4.8.3 `src`
 export const URL_ATTRS: ReadonlySet<string> = new Set(['href', 'action', 'formaction', 'src'])
 
 /** Every URI reference `x` was served: each `Location` value and each URL attribute of an HTML body (`null`: undecidable). */

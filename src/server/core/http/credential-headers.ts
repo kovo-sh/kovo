@@ -12,11 +12,18 @@
  */
 import { PROTOCOL_FRAMING_HEADERS } from '../../protocol/operation-ir.ts'
 
-/** RFC 7235 / RFC 6265 credential carriers (request + response side). */
-const RFC_CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
+/** RFC 7235 / RFC 6265 request-side credential carriers (`Authorization`, `Proxy-Authorization`, `Cookie`). */
+// @syntactic-regex: wire-grammar RFC 9110 §11.6.2 / §11.7.2, RFC 6265 §5.4
+export const RFC_REQUEST_CREDENTIAL_HEADERS: readonly string[] = Object.freeze([
   'authorization',
   'proxy-authorization',
   'cookie',
+])
+
+/** RFC 7235 / RFC 6265 credential carriers (request + response side). */
+// @syntactic-regex: wire-grammar RFC 9110 §11.6.2 / §11.7.2, RFC 6265 §4.1 / §5.4
+export const RFC_CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
+  ...RFC_REQUEST_CREDENTIAL_HEADERS,
   'set-cookie',
 ])
 
