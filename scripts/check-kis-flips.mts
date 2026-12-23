@@ -8,8 +8,7 @@
  * Inputs: `--sqlite <db...>` and/or `--runs-dir <dir>` (every `kovo.sqlite` below it); with neither, the most recently
  * modified `~/runs/org-bench/*-canary*` directory. Exit 0 ok, 1 regression under `--fail-on-regression`, 2 error.
  */
-import { lstatSync, readdirSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { lstatSync, readdirSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
@@ -18,10 +17,10 @@ import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactua
 import { readKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { sqliteKisExchangeResolvers } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { runDirOf, SQLITE_NAME } from './bench-trajectory-digest.mts'
+import { latestCanaryRunsDir } from './lib/kis-canary-runs-dir.mts'
 
 const USAGE =
   'Usage: node scripts/check-kis-flips.mts [--sqlite <db...>] [--runs-dir <dir>] [--json] [--fail-on-regression]'
-const CANARY_DIR_RE = /-canary/
 
 interface KisFlipChange {
   readonly kind: 'flip' | 'regression' | 'veto_shift'
@@ -150,17 +149,6 @@ function* sqliteFiles(root: string): Generator<string> {
       else if (entry.isFile() && entry.name === SQLITE_NAME) yield join(dir, entry.name)
     }
   }
-}
-
-/** Most recently modified `~/runs/org-bench/*-canary*` directory, or `null` when none exists. */
-function latestCanaryRunsDir(benchRoot = join(homedir(), 'runs', 'org-bench')): string | null {
-  if (!lstatSync(benchRoot, { throwIfNoEntry: false })?.isDirectory()) return null
-  const dirs = readdirSync(benchRoot, { withFileTypes: true })
-    .filter(e => e.isDirectory() && CANARY_DIR_RE.test(e.name))
-    .map(e => join(benchRoot, e.name))
-    .map(p => ({ p, m: statSync(p).mtimeMs }))
-    .sort((a, b) => b.m - a.m || a.p.localeCompare(b.p))
-  return dirs[0]?.p ?? null
 }
 
 const topVeto = (v: Record<string, number>): string | null =>
