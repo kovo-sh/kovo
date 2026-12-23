@@ -127,7 +127,6 @@ function toResponseView(res: ProtocolResponseInput): ProtocolResponseView {
     headers: lowerHeaders(res.headers),
     ...(typeof res.body === 'string' ? { bodyText: res.body } : {}),
     ...(json !== undefined ? { json } : {}),
-    ...(res.authSinks ? { authSinks: res.authSinks } : {}),
   }
 }
 

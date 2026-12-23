@@ -8,7 +8,6 @@
  * (or `invalid` / `not_found` / `error`), never `ok`. Message text classifies only when the whole
  * message is a table code: prose is never searched for denial words. Pure, synchronous, zero I/O.
  */
-import type { AuthSinkCustody } from '../../core/http/auth-sink-custody.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import {
   AUTH_DENIAL_CODE_KINDS,
@@ -498,14 +497,13 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
  * applies): a non-auth 3xx folds `ok` / `redirect: other` here (PRG, redeem success), so a `Location` to a login page
  * must never escape as non-auth in any RFC 9110 reference form (R3-05).
  */
-export function isAuthRedirect(location: string, authSinks?: AuthSinkCustody): boolean {
+export function isAuthRedirect(location: string): boolean {
   const loc = location.trim()
   const abs = loc.startsWith('//') ? `http:${loc}` : loc
   const own = URL.parse(abs, `${RELATIVE_REF_ORIGIN}/`)
   return isAuthRedirectTarget(
     abs,
     own && (own.protocol === 'http:' || own.protocol === 'https:') ? own.origin : null,
-    authSinks,
   )
 }
 
@@ -555,7 +553,6 @@ function decodeFlightOverRest(res: ProtocolResponseView): CodecResponseDecode {
     status: res.status,
     headers: res.headers,
     body: res.bodyText ?? null,
-    authSinks: res.authSinks ?? null,
   })
   if (cls === 'auth_redirect' || cls === 'rsc_auth_denial')
     return { outcome: 'denied', denialReason: cls, hasSubstantiveData: false }
@@ -666,7 +663,7 @@ export function decodeRestResponse(
   const status = res.status
   if (status >= 300 && status < 400) {
     const loc = headerCI(res.headers, 'location')
-    return loc && isAuthRedirect(loc, res.authSinks)
+    return loc && isAuthRedirect(loc)
       ? { outcome: 'denied', denialReason: 'auth_redirect', hasSubstantiveData: false }
       : { outcome: 'ok', hasSubstantiveData: false }
   }
