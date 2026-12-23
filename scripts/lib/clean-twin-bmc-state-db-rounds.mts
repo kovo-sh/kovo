@@ -294,10 +294,8 @@ function stateRequest(t: BoundedTrace<StateRaceWireFacts>): CausalProofRequest {
   const id = (role: string): string => t.arms[role] ?? UNCITED
   const { boundary, entityPath, target } = t.wireFacts
   // The request type already refuses a single read; a decoded request may still carry one, so the sealer must too.
-  const stability =
-    t.arms.check === undefined
-      ? ({ kind: 'single_read' } as unknown as { kind: 're_read'; arm: string })
-      : { kind: 're_read' as const, arm: id('check') }
+  const reads = t.arms.check === undefined ? 'single_read' : 're_read'
+  const stability = { kind: reads as string as 're_read', arm: id('check') }
   const base = {
     family: 'small_domain_transition' as const,
     ledger: t.exchanges,

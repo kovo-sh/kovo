@@ -852,6 +852,15 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     )
     assert.doesNotMatch(pass ?? '', /property_worlds=/)
     assert.doesNotMatch(stderr, /CLEAN_TWIN_FP/)
-    assert.equal((stderr.match(/^KNOWN_LIVE_P0 /gm) ?? []).length, 0, stderr)
+    // The corpus lanes carry no live P0: each such line is one BMC family's shrink-only pin, as many as the summary counts.
+    const live = stderr
+      .split('\n')
+      .filter(l => l.startsWith('KNOWN_LIVE_P0 '))
+      .map(l => JSON.parse(l.slice('KNOWN_LIVE_P0 '.length)) as { readonly bmc?: unknown })
+    assert.ok(
+      live.every(l => l.bmc !== undefined),
+      stderr,
+    )
+    assert.equal(live.length, Number(/ bmc_known_live=(\d+)/.exec(pass ?? '')?.[1]), stderr)
   })
 })
