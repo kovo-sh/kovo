@@ -49,10 +49,7 @@ describe('arm param map: prototype-named keys', () => {
         v => `--b0\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`,
       ),
     )
-    assert.deepEqual(
-      send('multipart/form-data; boundary=b0', `${parts.join('')}--b0--\r\n`),
-      want,
-    )
+    assert.deepEqual(send('multipart/form-data; boundary=b0', `${parts.join('')}--b0--\r\n`), want)
     const json = `{${PROTO_NAMES.map(k => `"${k}":"last"`).join(',')}}`
     assert.deepEqual(send('application/json', json), want)
   })

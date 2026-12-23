@@ -12,24 +12,13 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOT = 'src/server/verify'
 const WIRE_MEMBERS: ReadonlySet<string> = new Set(['searchParams', 'argSlots', 'parts'])
 const PREFILTER = ['URLSearchParams', ...WIRE_MEMBERS, '[string, string]'] as const
 
 type Binding = ts.VariableDeclaration | ts.ParameterDeclaration
-
-function unwrap(e: ts.Expression): ts.Expression {
-  let cur = e
-  while (
-    ts.isAsExpression(cur) ||
-    ts.isSatisfiesExpression(cur) ||
-    ts.isParenthesizedExpression(cur) ||
-    ts.isNonNullExpression(cur)
-  )
-    cur = cur.expression
-  return cur
-}
 
 function some(n: ts.Node, hit: (n: ts.Node) => boolean): boolean {
   return hit(n) || ts.forEachChild(n, c => some(c, hit) || undefined) === true
@@ -65,7 +54,9 @@ const isPairType = (n: ts.Node): boolean =>
   (ts.isTupleTypeNode(n) &&
     n.elements.length === 2 &&
     n.elements.every(e => e.kind === ts.SyntaxKind.StringKeyword)) ||
-  (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName) && n.typeName.text === 'URLSearchParams')
+  (ts.isTypeReferenceNode(n) &&
+    ts.isIdentifier(n.typeName) &&
+    n.typeName.text === 'URLSearchParams')
 
 /** Whether iterating `e` yields sender-chosen wire keys. */
 function isWireSource(e: ts.Node, seen: ReadonlySet<Binding> = new Set()): boolean {
@@ -87,7 +78,7 @@ function isWireSource(e: ts.Node, seen: ReadonlySet<Binding> = new Set()): boole
 }
 
 const isObjectPrototypeLiteral = (e: ts.Expression | undefined): boolean => {
-  const lit = e && unwrap(e)
+  const lit = e && unwrapExpression(e)
   return (
     lit !== undefined &&
     ts.isObjectLiteralExpression(lit) &&
@@ -102,9 +93,11 @@ const isObjectPrototypeLiteral = (e: ts.Expression | undefined): boolean => {
 }
 
 /** The iterated source when `fn` is a `source.forEach(fn)` / `source.reduce(fn, init)` callback. */
-function callbackOf(
-  fn: ts.Node,
-): { readonly source: ts.Expression; readonly init?: ts.Expression; readonly element: number } | null {
+function callbackOf(fn: ts.Node): {
+  readonly source: ts.Expression
+  readonly init?: ts.Expression
+  readonly element: number
+} | null {
   const call = fn.parent
   if (!call || !ts.isCallExpression(call) || call.arguments[0] !== fn) return null
   if (!ts.isPropertyAccessExpression(call.expression)) return null
@@ -124,12 +117,13 @@ function isWireElement(b: Binding, seen: ReadonlySet<Binding> = new Set()): bool
     return cb !== null && b.parent.parameters.indexOf(b) >= cb.element && isWireSource(cb.source)
   }
   const loop = b.parent.parent
-  if (ts.isForOfStatement(loop) && loop.initializer === b.parent) return isWireSource(loop.expression)
+  if (ts.isForOfStatement(loop) && loop.initializer === b.parent)
+    return isWireSource(loop.expression)
   return b.initializer !== undefined && isWireKey(b.initializer, new Set([...seen, b]))
 }
 
 function isWireKey(key: ts.Expression, seen: ReadonlySet<Binding> = new Set()): boolean {
-  const e = unwrap(key)
+  const e = unwrapExpression(key)
   if (ts.isTemplateExpression(e) && e.head.text.length > 0) return false
   return some(e, n => {
     if (!ts.isIdentifier(n) || (ts.isPropertyAccessExpression(n.parent) && n.parent.name === n))
@@ -143,7 +137,9 @@ function isPlainTarget(target: ts.Identifier): boolean {
   const b = bindingOf(target)
   if (b === null) return false
   if (ts.isVariableDeclaration(b)) return isObjectPrototypeLiteral(b.initializer)
-  return b.parent.parameters.indexOf(b) === 0 && isObjectPrototypeLiteral(callbackOf(b.parent)?.init)
+  return (
+    b.parent.parameters.indexOf(b) === 0 && isObjectPrototypeLiteral(callbackOf(b.parent)?.init)
+  )
 }
 
 function foldLines(sf: ts.SourceFile): number[] {
@@ -155,7 +151,7 @@ function foldLines(sf: ts.SourceFile): number[] {
       n.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
       ts.isElementAccessExpression(n.left)
     ) {
-      const target = unwrap(n.left.expression)
+      const target = unwrapExpression(n.left.expression)
       if (ts.isIdentifier(target) && isPlainTarget(target) && isWireKey(n.left.argumentExpression))
         out.push(sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1)
     }
