@@ -4,7 +4,8 @@
  * (`ownedKeys`, `db-row-diff-controls.ts`): any row the bracket's signed reads show present and LIVE-owned by the peer
  * (principal and tenant), addressable through the probe's own slot. Who inserted the row never matters: a host-planted,
  * an in-round created and a pre-existing seeded row all qualify. When no claimed row of the live scope gives any peer a
- * row, `discoverPeerRow` finds a seeded one before `s0`, so every bracket read covers it.
+ * row, `discoverPeerRow` finds a seeded one before `s0`, so every bracket read covers it (a target created in-round never
+ * asks: the peer's replay could overwrite the canary its create span re-reads).
  * Never branches on a route, table or column name; every refused or truncated read yields no peer row (fail closed).
  */
 import type { DbRowObservation } from '../../host-db-snapshot-log.ts'

@@ -382,8 +382,13 @@ export async function bracketDbRowPreWindow(
       )
     : null
   const address = planted === null ? null : bracketTargetOf(planted.targets, hop)
+  // A row created in-round holds the owner's canary its create span re-reads right before the probe, and a peer replay
+  // is a real write that may overwrite it: only a standing target looks for a seeded peer row.
+  const createdInRound = located.some(
+    ({ target: t }) => t.table === address?.target.table && t.pk === address.target.pk,
+  )
   const peerRow =
-    planted === null || address === null
+    planted === null || address === null || createdInRound
       ? null
       : await discoverPeerRow(core, address, planted, hop.persona, signal)
   // Re-read after both awaits (locate, peer row discovery): a concurrent hop may have opened or replaced the bracket.
