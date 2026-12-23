@@ -288,9 +288,10 @@ export const BROKER_SECRET_BODY_KV_SCAN_MAX_CHARS = 262_144 // kovo-cap: physica
 export const BROKER_SECRET_HEADER_VALUE_SCAN_MAX_CHARS = 8_192 // kovo-cap: physical: header-value secret-scan window
 
 /**
- * Physical per-run disk / DoS ceiling on persisted KIS (`kernel_input_snapshots`) capsule JSON (512 MiB; each capsule
- * is itself <= 4 MiB). Past it the seam's kernel-snapshot tap persists nothing more, counts every clip in
- * `kis.run_storage_ceiling_clipped` + events the first one, and links unlinked verdicts as `storage_ceiling_clipped`.
+ * Physical per-run disk / DoS ceiling on persisted KIS bytes (512 MiB): each capsule's post-CAS `snapshot_json` plus
+ * its `kis_exchanges` bodies new to the run, admitted BEFORE the write so the run never overshoots it. A capsule that
+ * would cross it is refused whole; the seam's kernel-snapshot tap counts every clip in `kis.run_storage_ceiling_clipped`
+ * + events the first one, and links unlinked verdicts as `storage_ceiling_clipped`.
  */
 export const KIS_RUN_STORAGE_CEILING_BYTES = 512 * 1024 * 1024 // kovo-cap: physical: per-run KIS capsule disk ceiling
 

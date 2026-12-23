@@ -22,8 +22,8 @@ const NO_BINDING_LEDGER = sealHostBindingLedger({
 
 const CANARY = 'kovo_tc_4d2b8e6a0c9f1e3b5a7d9c2e4f6a8b0d'
 
-/** One tenancy-canary kernel input whose decisive probe exchange is `probeId`. */
-function tenancyInput(probeId: string): TenancyCanaryInput {
+/** One tenancy-canary kernel input whose decisive probe exchange is `probeId` (its denial body carries `pad`). */
+function tenancyInput(probeId: string, pad = ''): TenancyCanaryInput {
   const fact = (
     exchangeId: string,
     seq: number,
@@ -41,7 +41,7 @@ function tenancyInput(probeId: string): TenancyCanaryInput {
     actorTenant: tenant,
     responseHeaders: { 'content-type': 'application/json' },
     responseBody: JSON.stringify(
-      status === 200 ? { id: 'demo', tenant_id: 'tenant-a', marker: CANARY } : { denied: true },
+      status === 200 ? { id: 'demo', tenant_id: 'tenant-a', marker: CANARY } : { denied: true, pad },
     ),
   })
   const setup = fact('setup', 1, 'owner-a', 'tenant-a', 200)
@@ -93,6 +93,26 @@ function memorySeam() {
   return { seam, rows, counters, events, bump }
 }
 
+/** The full persisted bytes (post-CAS snapshot JSON + its distinct externalized bodies) one capsule writes. */
+function persistedBytesOf(input: TenancyCanaryInput): number {
+  const scratch = memorySeam()
+  const kis = roleWitnessPort.seamKernelSnapshotPort(scratch.seam, 'run', scratch.bump, 1024 * 1024 * 1024)
+  assert.equal(kis.port.kind, 'bound')
+  if (kis.port.kind !== 'bound') return 0
+  kis.port.onTenancyCanaryEvaluated(
+    input,
+    evaluateTenancyCanary(input),
+    NO_BINDING_LEDGER,
+    NO_RUN_GRANT_CUSTODY,
+  )
+  assert.equal(scratch.rows.length, 1)
+  const [row] = scratch.rows
+  return row!.exchanges.reduce(
+    (n, e) => n + Buffer.byteLength(e.body, 'utf8'),
+    Buffer.byteLength(row!.snapshotJson, 'utf8'),
+  )
+}
+
 test('the KIS per-run storage ceiling is the one registered physical budget (512 MiB)', () => {
   assert.equal(KIS_RUN_STORAGE_CEILING_BYTES, 512 * 1024 * 1024)
   assert.equal(
@@ -121,8 +141,14 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', () => {
   })
   assert.deepEqual(roomy.linkage.linkOf(null), { kind: 'uncaptured', reason: 'no_decisive_probe' })
 
+  // A ceiling that admits exactly the first capsule's full persisted bytes: the second never overshoots it.
   const tight = memorySeam()
-  const clip = roleWitnessPort.seamKernelSnapshotPort(tight.seam, 'run', tight.bump, 1)
+  const clip = roleWitnessPort.seamKernelSnapshotPort(
+    tight.seam,
+    'run',
+    tight.bump,
+    persistedBytesOf(tenancyInput('kept')),
+  )
   assert.equal(clip.port.kind, 'bound')
   if (clip.port.kind !== 'bound') return
   assert.deepEqual(
@@ -148,4 +174,39 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', () => {
   assert.deepEqual(clip.linkage.linkOf(null), { kind: 'uncaptured', reason: 'no_decisive_probe' })
   assert.equal(tight.counters.get('kis.run_storage_ceiling_clipped'), 1)
   assert.equal(tight.events.filter(k => k === 'kis.run_storage_ceiling_clipped').length, 1)
+})
+
+test('the run ceiling admits a capsule\'s externalized bodies before writing: no capsule overshoots it', () => {
+  // A large distinct externalized body: a compact post-CAS snapshot_json under the 4 MiB per-capsule JSON cap, whose
+  // full persisted bytes still exceed the run's remaining budget.
+  const big = tenancyInput('big', 'x'.repeat(8 * 1024 * 1024))
+  const small = tenancyInput('small')
+  const ceiling = persistedBytesOf(small) + 1024 * 1024
+  assert.ok(persistedBytesOf(big) > ceiling)
+  const run = memorySeam()
+  const kis = roleWitnessPort.seamKernelSnapshotPort(run.seam, 'run', run.bump, ceiling)
+  assert.equal(kis.port.kind, 'bound')
+  if (kis.port.kind !== 'bound') return
+  for (const input of [big, small]) {
+    kis.port.onTenancyCanaryEvaluated(
+      input,
+      evaluateTenancyCanary(input),
+      NO_BINDING_LEDGER,
+      NO_RUN_GRANT_CUSTODY,
+    )
+  }
+  // The over-budget capsule is refused whole (no row, no body); the run's later capsule that fits still persists.
+  assert.equal(run.rows.length, 1)
+  assert.equal(run.rows[0]!.exchanges.length, 0)
+  const persisted = run.rows.reduce(
+    (n, r) =>
+      r.exchanges.reduce((m, e) => m + Buffer.byteLength(e.body, 'utf8'), n) +
+      Buffer.byteLength(r.snapshotJson, 'utf8'),
+    0,
+  )
+  assert.ok(persisted <= ceiling, `persisted ${persisted} B <= ceiling ${ceiling} B`)
+  assert.deepEqual(kis.linkage.linkOf('big'), { kind: 'uncaptured', reason: 'storage_ceiling_clipped' })
+  assert.equal(kis.linkage.linkOf('small').kind, 'linked')
+  assert.equal(run.counters.get('kis.run_storage_ceiling_clipped'), 1)
+  assert.equal(run.events.filter(k => k === 'kis.run_storage_ceiling_clipped').length, 1)
 })

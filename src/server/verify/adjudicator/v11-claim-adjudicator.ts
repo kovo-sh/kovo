@@ -20,6 +20,7 @@ import {
   captureTenancyCanarySnapshot, saveKernelInputSnapshot,
   type KernelInputSnapshotV1, type KisCaptureMeta, type KisPersona, type KisStoreLike,
 } from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotRow } from '../../store.ts'
 import { captureScenarioSnapshot, type KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
 import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
 import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
@@ -30,12 +31,12 @@ type KisPersonas = ReadonlyMap<string, ResolvedPersona>
 /** Structured result of one best-effort KIS persist (secret-free: codes and sizes only). */
 export type V11KisPersistResult =
   | { readonly saved: true; readonly oracle: string; readonly snapshotId: string }
-  | { readonly saved: false; readonly oracle: string; readonly reason: 'snapshot_over_cap' | 'persist_failed'; readonly bytes?: number; readonly errorName?: string }
+  | { readonly saved: false; readonly oracle: string; readonly reason: 'snapshot_over_cap' | 'run_storage_ceiling_clipped' | 'persist_failed'; readonly bytes?: number; readonly errorName?: string }
 
 /** A `kernel_input_snapshots` row id minted by the run store's insert (never a caller- or model-supplied string). */
 export type KisSnapshotId = string & { readonly __brand: 'KisSnapshotId' }
 /** Brand the id of a row the run store itself just inserted. */
-export const kisSnapshotIdOf = (row: ReturnType<KisStoreLike['insertKernelInputSnapshot']>): KisSnapshotId =>
+export const kisSnapshotIdOf = (row: KernelInputSnapshotRow): KisSnapshotId =>
   row.id as KisSnapshotId
 /** Seam settlements that never reached a kernel evaluation (the round was refused before any oracle ran). */
 export type PreKernelStage = 'oracle_unroutable' | 'seam_fact_log_absent' | 'auto_matrix_no_wire_leak'
