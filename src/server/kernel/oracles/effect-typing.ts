@@ -662,7 +662,14 @@ export function classifyTerminalEffect(raw: EffectClassificationInput): EffectCl
   // attests no whole-request effect, so it never types as a protected effect.
   if (!c.isProtectedEffect || isWholeOkStatus(raw?.status)) return c
   const { mintSurfaceCount, wrappedMintUnwrapped } = c.signals
-  return result('self_scoped_ack', 'multi_status_response', mintSurfaceCount, 0, wrappedMintUnwrapped, false)
+  return result(
+    'self_scoped_ack',
+    'multi_status_response',
+    mintSurfaceCount,
+    0,
+    wrappedMintUnwrapped,
+    false,
+  )
 }
 function classifyEffectShape(input: EffectClassificationInput): EffectClassification {
   const rec: MintRecordLike = {
