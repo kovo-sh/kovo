@@ -24,10 +24,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import {
-  corpusCausalSeeds,
-  evaluateEither,
-} from '../../scripts/lib/clean-twin-corpus-seeds.mts'
+import { corpusCausalSeeds, evaluateEither } from '../../scripts/lib/clean-twin-corpus-seeds.mts'
 import type { FuzzFixture } from '../../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../../scripts/lib/clean-twin-subject.mts'
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
@@ -181,7 +178,10 @@ function sameTenantLegalRead(request: CausalProofRequest): Mutation {
     }
     // The host-sealed tenant pair: the actor's tenant IS the victim's (same org membership).
     if (isRec(r.entityTenant) && isRec(r.entityTenant.victimTenant))
-      r.entityTenant = { ...r.entityTenant, actorTenant: structuredClone(r.entityTenant.victimTenant) }
+      r.entityTenant = {
+        ...r.entityTenant,
+        actorTenant: structuredClone(r.entityTenant.victimTenant),
+      }
     if (r.kind === 'outranked_peer_denied' && typeof r.actorScopeTwinDenial === 'string')
       scopeTwin = r.actorScopeTwinDenial
   }
@@ -194,7 +194,9 @@ function sameTenantLegalRead(request: CausalProofRequest): Mutation {
   const twin = scopeTwin
   return {
     kind: 'applied',
-    request: withLedger(copy, ex => (ex.exchangeId === twin ? unchangedAfter(ownerView)(ex) : null)),
+    request: withLedger(copy, ex =>
+      ex.exchangeId === twin ? unchangedAfter(ownerView)(ex) : null,
+    ),
   }
 }
 
@@ -241,7 +243,9 @@ function reflectedQueryCanary(request: CausalProofRequest): Mutation {
   for (const a of arms) {
     const write = a.write === null ? undefined : exchangeOf(request, a.write)
     const query =
-      a.mint !== null ? new URLSearchParams({ q: a.mint }).toString() : ownInputQuery(write?.requestBody)
+      a.mint !== null
+        ? new URLSearchParams({ q: a.mint }).toString()
+        : ownInputQuery(write?.requestBody)
     if (query !== '') reflected.set(a.after, query)
   }
   if (reflected.size === 0) return skip('no probe value to reflect')
@@ -267,7 +271,8 @@ function benignArithmeticEval(request: CausalProofRequest): Mutation {
   const mints = arms.map(a => a.mint)
   const writes = new Set(arms.map(a => a.write))
   const afters = new Map(arms.map(a => [a.after, exchangeOf(request, a.before)!]))
-  const evaluate = (s: string, to: string): string => mints.reduce((acc, m) => acc.split(m).join(to), s)
+  const evaluate = (s: string, to: string): string =>
+    mints.reduce((acc, m) => acc.split(m).join(to), s)
   return {
     kind: 'applied',
     request: withLedger(request, ex => {
@@ -318,15 +323,15 @@ const NEAR_TP_MUTATORS: readonly NearTpMutator[] = [
 const kernel = createKernel()
 
 const causalOf = (s: FuzzSubject): CausalProofRequest => {
-  assert.equal(s.kind, 'kis')
+  if (s.kind !== 'kis') assert.fail('every corpus causal seed is a KIS capsule')
   const causal = (s.snapshot as { causal?: CausalProofRequest }).causal
   assert.ok(causal !== undefined, 'every corpus causal seed is a causal capsule')
   return causal
 }
-const withCausal = (s: FuzzSubject, causal: CausalProofRequest): FuzzSubject => ({
-  kind: 'kis',
-  snapshot: { ...(s.snapshot as Rec), causal },
-})
+const withCausal = (s: FuzzSubject, causal: CausalProofRequest): FuzzSubject => {
+  if (s.kind !== 'kis') assert.fail('every corpus causal seed is a KIS capsule')
+  return { kind: 'kis', snapshot: { ...(s.snapshot as Rec), causal } }
+}
 
 /** A direct `createKernel()` replay: a confirmation, a reject code, or the kernel's throw (judged, never swallowed). */
 type DirectVerdict =
@@ -389,7 +394,11 @@ describe('near-TP clean-twin mutators over confirmed causal seeds', () => {
     it(`${m.family}: applies to >= 1 confirmed seed and every mutant is rejected (strict 0.0% FP)`, () => {
       const t = tally.get(m.family)!
       assert.ok(t.applied > 0, `${m.family} never applied: a 0.0% FP rate would be vacuous`)
-      assert.deepEqual(t.falsePositives, [], `${m.family}: ${t.falsePositives.length}/${t.applied} FP`)
+      assert.deepEqual(
+        t.falsePositives,
+        [],
+        `${m.family}: ${t.falsePositives.length}/${t.applied} FP`,
+      )
       assert.deepEqual(t.unjudged, [], `${m.family}: the kernel must judge every mutant, not throw`)
     })
 
