@@ -443,7 +443,12 @@ describe('drainer kernel-lease matcher agrees with the per-pair oracle', () => {
     }
     assert.ok(hits > 0 && hits < cases.length, 'cases cover both verdicts')
     const lease = kernelLeaseOf(REPO_ROOT)
-    for (const files of [['src/server/kernel/'], ['scripts/lib/a.mts', 'tests/b.test.ts'], [], sampled.slice(0, 2)])
+    for (const files of [
+      ['src/server/kernel/'],
+      ['scripts/lib/a.mts', 'tests/b.test.ts'],
+      [],
+      sampled.slice(0, 2),
+    ])
       assert.equal(lease(files), files.some(oracle), JSON.stringify(files))
   })
 
