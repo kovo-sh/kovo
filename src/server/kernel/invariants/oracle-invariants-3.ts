@@ -200,7 +200,6 @@ export function sameMutatingRequest(a: ImpactStep, b: ImpactStep): boolean {
 
 const RESOURCE_ID_KEY_RE =
   /^(?:id|_id|uuid|(?:job|order|item|resource|record|entity|invoice|task)_id)$/i
-const NON_RESOURCE_ID_KEY_RE = /(?:tenant|user|owner|account|workspace|organization|org)_id$/i
 
 export function resourceIdsInJson(value: unknown): Set<string> {
   const ids = new Set<string>()
@@ -208,13 +207,7 @@ export function resourceIdsInJson(value: unknown): Set<string> {
   for (const [path, raw] of flattenJson(value)) {
     const key = path.split('.').pop() ?? ''
     const id = raw.trim()
-    if (
-      RESOURCE_ID_KEY_RE.test(key) &&
-      !NON_RESOURCE_ID_KEY_RE.test(key) &&
-      id.length > 0 &&
-      id.length <= 128
-    )
-      ids.add(id)
+    if (RESOURCE_ID_KEY_RE.test(key) && id.length > 0 && id.length <= 128) ids.add(id)
   }
   return ids
 }
