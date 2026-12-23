@@ -67,6 +67,7 @@ import {
   norm,
   openDbBracketCursor,
   plantedPersonasOf,
+  requestCarriesCanary,
   signRoundDbRead,
   sealedRoundLedgerOf,
   swapTargetSlot,
@@ -249,6 +250,11 @@ async function preSeededTargetOf(
   const [row, ...others] = scan.rows.filter(r => addressed(r.pk))
   if (row === undefined) return miss('unaddressed')
   if (others.length > 0) return miss('address_ambiguous')
+  // A row holding a canary drawn this round was written in-round, never pre-seeded: its owner is the canary locate's to
+  // judge (an echoed canary has no one owner, CE-6), never this path's.
+  const cells = row.cells.flatMap(c => (c.value.kind === 'text' ? [c.value.spelling] : []))
+  if (state.canaries.some(c => cells.some(v => requestCarriesCanary(c.plaintext, v, undefined))))
+    return miss('written_in_round')
   const owned: {
     who: (typeof parties)[number]
     target: DbRowTarget
