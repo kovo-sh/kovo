@@ -225,8 +225,7 @@ export class SwarmRouteLedger {
     if (oracles.has(oracle)) return
     this.settledOps.set(op, oracles.add(oracle))
     for (const a of this.anomalies.values()) {
-      if (a.retired || !sameOperation(op, a.route) || !retiredBy(a.retirement, oracle))
-        continue
+      if (a.retired || !sameOperation(op, a.route) || !retiredBy(a.retirement, oracle)) continue
       a.retired = true
       this.counter(`wire_lead.retired.${a.kind}`)
     }
