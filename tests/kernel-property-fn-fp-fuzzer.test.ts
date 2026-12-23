@@ -941,7 +941,10 @@ describe('kernel property fuzzer v2: ratchets, corpus, and budget', () => {
     assert.doesNotThrow(() => enforceSuiteCpuBudget(atSpeed(SUITE_CPU_BUDGET_MS - 1, 1)))
     // A 3x slower core grants 3x the CPU for the same work; work that really grew past that still overruns.
     assert.doesNotThrow(() => enforceSuiteCpuBudget(atSpeed(3 * SUITE_CPU_BUDGET_MS - 1, 3)))
-    assert.throws(() => enforceSuiteCpuBudget(atSpeed(3 * SUITE_CPU_BUDGET_MS + 1, 3)), TestBudgetOverrunError)
+    assert.throws(
+      () => enforceSuiteCpuBudget(atSpeed(3 * SUITE_CPU_BUDGET_MS + 1, 3)),
+      TestBudgetOverrunError,
+    )
     // A fast host (calibration below the reference) never tightens the budget.
     assert.doesNotThrow(() => enforceSuiteCpuBudget(atSpeed(SUITE_CPU_BUDGET_MS - 1, 0.5)))
     let thrown: unknown = null
