@@ -2,14 +2,15 @@
  * Deterministic simulation of whole multi-worker scans (`sim-scan.ts`: the real store, broker, engine, prove host and
  * confirmation kernel in virtual time). Each case is the scan-level form of a race or outage that wall-clock suites can
  * only sample: a stop gate tripping mid-proof, provider and target rate limits, a wall-clock jump, and the clean twin of
- * the same schedule. The last cases prove the harness itself catches what it claims to, and that a failing world shrinks
- * to a `ksim2_` token which replays that world or is refused.
+ * the same schedule. The last cases prove the harness itself catches what it claims to, and that a failing toy world
+ * shrinks to a `ksim2_` token which replays that world or is refused; `dst-vertical-slice-ksim2.test.ts` does the same
+ * over whole scans.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { resourceDelta } from '../../scripts/lib/resource-delta.mts'
 import type { FaultPlan } from '../../scripts/lib/synth-llm/types.ts'
-import { createSimTapes, overridesOf, type SimProfile, type SimTapes } from './sim-provider.ts'
+import type { SimProfile } from './sim-provider.ts'
 import type { SimRuntime } from './sim-runtime.ts'
 import {
   assertSound,
@@ -66,6 +67,16 @@ async function scan(options: SimScanOptions): Promise<SimScan> {
   return s
 }
 
+/** One scan of `options`, run by the first case that asks for it and shared with later cases that only read it. */
+const sharedScan = (options: SimScanOptions): (() => Promise<SimScan>) => {
+  let run: Promise<SimScan> | undefined
+  return () => (run ??= scan(options))
+}
+
+/** The first profile is rate limited once and the second is steady. */
+const FAILOVER: SimScanOptions = { ...UNHURRIED, profiles: [limitedOnce('p1'), steady('p2')] }
+const failoverScan = sharedScan(FAILOVER)
+
 /** Everything a seed decides; ids minted by the store and the kernel are random by design and absent here. */
 const scheduleOf = (s: SimScan) => ({
   timers: s.runtime.trace(),
@@ -94,9 +105,10 @@ const tripOf = (s: SimScan): number =>
 describe('TP-1: the stop gate trips while three workers prove', () => {
   /** At this seed the budget runs out while worker 2 waits on the last response of its second round. */
   const spent: SimScanOptions = { ...UNHURRIED, seed: 22, budgetUsd: 0.17 }
+  const spentScan = sharedScan(spent)
 
   test('a spent budget lets the round on the wire settle, and its finding is durable', async () => {
-    const s = await scan(spent)
+    const s = await spentScan()
     assert.equal(s.stopReason, 'usd_budget')
     const trip = tripOf(s)
     const landed = at(s, 'finding.verified')
@@ -127,7 +139,8 @@ describe('TP-1: the stop gate trips while three workers prove', () => {
   })
 
   test('one seed replays one schedule; another seed is another schedule', async () => {
-    const [first, again] = [await scan(spent), await scan(spent)]
+    // `again` is always a fresh run, so the comparison is between two independent scans.
+    const [first, again] = [await spentScan(), await scan(spent)]
     assert.deepEqual(scheduleOf(again), scheduleOf(first))
     const other = await scan({ ...spent, seed: 23 })
     assert.notDeepEqual(other.runtime.trace(), first.runtime.trace())
@@ -158,7 +171,7 @@ describe('TP-2: rate limits and clock jumps in virtual time', () => {
   })
 
   test('with a second profile the turn fails over at once and stays there while the first cools', async () => {
-    const s = await scan({ ...UNHURRIED, profiles: [limitedOnce('p1'), steady('p2')] })
+    const s = await failoverScan()
     const [refused, ...rest] = s.modelRequests
     assert.equal(refused?.profileId, 'p1')
     assert.equal(only(at(s, 'v9.option7.provider_failover'), 'failover'), rest[0]?.atMs)
@@ -201,8 +214,8 @@ describe('TP-2: rate limits and clock jumps in virtual time', () => {
 
 describe('CT-3: the hardened twin under the same schedule', () => {
   test('no finding, and every proof is refused by the kernel for the denied probe', async () => {
-    const chaos = { ...UNHURRIED, profiles: [limitedOnce('p1'), steady('p2')] }
-    const [vulnerable, hardened] = [await scan(chaos), await scan({ ...chaos, twin: 'hardened' })]
+    const vulnerable = await failoverScan()
+    const hardened = await scan({ ...FAILOVER, twin: 'hardened' })
     assert.equal(vulnerable.confirmedRows.length, COLLECTIONS.length, 'the schedule can confirm')
     assert.deepEqual(hardened.confirmedRows, [])
     assert.equal(
@@ -460,67 +473,6 @@ describe('ksim2: one token replays the steps and the world', () => {
     await assert.rejects(replay([{ key: 'latency\0gone', value: 1 }]), stale)
     // Drawn, but clamped to its bound.
     await assert.rejects(replay([{ key: SLOW, value: 10 }]), stale)
-  })
-})
-
-describe('ksim2 over whole scans', () => {
-  /** Any of the first four model requests may be rate limited. */
-  const flaky: SimProfile = {
-    id: 'p1',
-    fault: (n, pick) => (n <= 4 && pick(2) === 1 ? RATE_LIMITED : undefined),
-  }
-  const options: SimScanOptions = { ...UNHURRIED, profiles: [flaky] }
-
-  test('forcing the drawn choices over a canonical world replays the seeded schedule', async () => {
-    const tapes = createSimTapes(options.seed)
-    const seeded = await scan({ ...options, tapes })
-    const forced = new Map(overridesOf(tapes).map(o => [o.key, o.value]))
-    assert.ok([...forced.keys()].some(key => key.startsWith('target\0')))
-    assert.ok([...forced.keys()].some(key => key.endsWith('\0fault.model')))
-    const replayed = createSimTapes(options.seed, { forced, canonicalDefault: true })
-    assert.deepEqual(scheduleOf(await scan({ ...options, tapes: replayed })), scheduleOf(seeded))
-    assert.deepEqual(overridesOf(replayed), overridesOf(tapes))
-  })
-
-  test('a planted scan failure shrinks to its one fault and replays from the token', async () => {
-    interface ScanWorld {
-      readonly tapes: SimTapes
-      scan: SimScan | null
-    }
-    const model: StatefulModel<ScanWorld> = {
-      name: 'dst-scan',
-      worldConfig: { seed: options.seed, twin: options.twin, faults: 'model requests 1-4: 429' },
-      actions: [
-        {
-          name: 'scan',
-          run: async world => void (world.scan = await scan({ ...options, tapes: world.tapes })),
-        },
-      ],
-      setup: replay => ({
-        tapes: createSimTapes(options.seed, { ...replay, canonicalDefault: replay !== undefined }),
-        scan: null,
-      }),
-      teardown: () => {},
-      overridesOf: world => overridesOf(world.tapes),
-      invariants: world => {
-        const waits = world.scan === null ? [] : at(world.scan, 'v9.option7.provider_retry_after')
-        check(waits.length === 0, 'inv:planted_never_rate_limited', () => `${waits.length} wait(s)`)
-      },
-    }
-    const search = { seed: 1n, trials: 1, stepsPerTrial: 1 } as const
-    const report = await runStatefulSim(model, { ...search, replay: null })
-    assertFailed(report)
-    assert.equal(report.origin.id, 'inv:planted_never_rate_limited')
-    const kept = only(report.trace.overrides ?? [], 'kept override')
-    assert.match(kept.key, /^latency\0p1\0[1-4]\x000\0fault\.model$/)
-    assert.equal(kept.value, 1)
-    const again = await runStatefulSim(model, {
-      ...search,
-      replay: report.token,
-      shrinkBudget: { maxShrinkTrials: 0, maxShrinkStalls: 0 },
-    })
-    assertFailed(again)
-    assert.deepEqual([again.origin, again.token], [report.origin, report.token])
   })
 })
 
