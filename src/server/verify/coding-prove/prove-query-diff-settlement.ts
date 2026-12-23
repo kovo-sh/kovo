@@ -262,7 +262,11 @@ async function storedSixArmWindow(
   abba: readonly RecordedRoundExchange[],
   trigger: RecordedRoundExchange,
 ): Promise<
-  | { readonly kind: 'replayed'; readonly window: HostSixArmWindow; readonly triggers: TriggerWindow }
+  | {
+      readonly kind: 'replayed'
+      readonly window: HostSixArmWindow
+      readonly triggers: TriggerWindow
+    }
   | Extract<HostSixArmReplay, { readonly kind: 'refused' }>
 > {
   const after = new Map<string, RecordedRoundExchange>()

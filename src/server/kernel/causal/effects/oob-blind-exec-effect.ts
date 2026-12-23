@@ -43,6 +43,7 @@ import {
   hostInstantOf,
   hostSpanOf,
   strictlyBeforeByHostOrder,
+  withinExclusiveHostWindow,
   type HostOrderArm,
 } from '../../support/host-order.ts'
 import type { OobAddressClassAttestation } from '../../support/oob-custody-trigger.ts'
@@ -530,56 +531,66 @@ function execObserverWitness(
 ): EffectReject | { readonly observedAtMs: number } {
   const m = (code: EffectCode, reason: string) => miss('blind_exec', code, reason)
   const env = s.envelope
-  const [from, until] = [nsOf(s.watch.fromNs), nsOf(s.watch.untilNs)]
-  const span = (x: SensorClockSpan) => {
-    const [sent, done] = [nsOf(x.sentNs), nsOf(x.doneNs)]
-    return sent !== null && done !== null && sent <= done ? { sent, done } : null
-  }
+  const raw = [s.watch.fromNs, s.watch.untilNs, s.probe.sentNs, s.probe.doneNs, s.control.sentNs, s.control.doneNs]
+  const readings = [...raw, ...env.records.map(r => r.monotonicNs)].map(nsOf)
+  if (readings.some(x => x === null)) return m('causal_spec_malformed', 'blind_exec_arms_malformed')
+  // Every clock reading as its dense rank (exact bigint order, no float rounding), ordered through `host-order.ts`.
+  const sorted = [...new Set(readings as bigint[])].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0))
+  const rank = new Map(sorted.map((ns, k) => [ns, k] as const))
+  const instant = (ns: string): HostOrderArm => ({ span: hostInstantOf(rank.get(nsOf(ns)!)!) })
+  const span = (x: SensorClockSpan): HostOrderArm => ({
+    span: hostSpanOf(rank.get(nsOf(x.sentNs)!)!, rank.get(nsOf(x.doneNs)!)!),
+  })
+  const sentOf = (x: SensorClockSpan) => instant(x.sentNs)
+  const doneOf = (x: SensorClockSpan) => instant(x.doneNs)
+  const lt = (a: HostOrderArm, b: HostOrderArm): boolean =>
+    strictlyBeforeByHostOrder(a, b, STAMPED_ONLY)
+  const [from, until] = [instant(s.watch.fromNs), instant(s.watch.untilNs)]
   const [p, c] = [span(s.probe), span(s.control)]
-  if (from === null || until === null || from > until || p === null || c === null)
+  if (lt(until, from) || typeof p.span !== 'object' || typeof c.span !== 'object')
     return m('causal_spec_malformed', 'blind_exec_arms_malformed')
   if (s.probe.exchangeId !== probe.exchangeId || s.control.exchangeId !== control.exchangeId)
     return m('causal_spec_malformed', 'blind_exec_sensor_span_unbound')
   const epoch = env.orderEpochId
-  if (
-    [s.watch, s.probe, s.control, ...env.records].some(x => x.orderEpochId !== epoch)
-  )
+  if ([s.watch, s.probe, s.control, ...env.records].some(x => x.orderEpochId !== epoch))
     return m('causal_effect_unwitnessed', 'blind_exec_sensor_epoch_mismatch')
-  if (env.status !== 'complete') return m('causal_effect_unwitnessed', 'blind_exec_observation_truncated')
-  const stamped: { readonly ns: bigint; readonly r: (typeof env.records)[number] }[] = []
+  if (env.status !== 'complete')
+    return m('causal_effect_unwitnessed', 'blind_exec_observation_truncated')
+  const stamped: { readonly at: HostOrderArm; readonly r: (typeof env.records)[number] }[] = []
   for (const r of env.records) {
-    const ns = nsOf(r.monotonicNs)
+    const at = instant(r.monotonicNs)
     const prev = stamped.at(-1)
-    if (ns === null || (prev !== undefined && (ns <= prev.ns || !(r.hostOrder > prev.r.hostOrder))))
+    if (prev !== undefined && (!lt(prev.at, at) || !(r.hostOrder > prev.r.hostOrder)))
       return m('causal_effect_unwitnessed', 'blind_exec_sensor_order_not_monotonic')
     if (r.content.kind === 'unread')
       return m('causal_effect_unwitnessed', 'blind_exec_observation_truncated')
-    stamped.push({ ns, r })
+    stamped.push({ at, r })
   }
   const [dEval, dLit] = [sha256Hex(evaluated), sha256Hex(literal)]
   if (!s.watchedDigests.includes(dEval) || !s.watchedDigests.includes(dLit))
     return m('causal_spec_malformed', 'blind_exec_channel_unattested')
   const carries = (r: (typeof env.records)[number], d: string): boolean =>
     r.watchedSecretDigests.includes(d) || (r.kind === 'host_exec_observer' && r.canaryDigest === d)
-  if (stamped.some(x => carries(x.r, dEval) && x.ns <= p.sent))
+  if (stamped.some(x => carries(x.r, dEval) && !lt(sentOf(s.probe), x.at)))
     return m('causal_effect_unwitnessed', 'blind_exec_pre_probe_observation')
   const hits = stamped.filter(
     x =>
       x.r.kind === 'host_exec_observer' &&
       x.r.peer.kind === 'host_observer' &&
       x.r.canaryDigest === dEval &&
-      p.sent < x.ns &&
-      x.ns < p.done,
+      withinExclusiveHostWindow(sentOf(s.probe), x.at, doneOf(s.probe), STAMPED_ONLY),
   )
   if (hits.length === 0) return m('causal_effect_unwitnessed', 'blind_exec_not_observed')
-  if (!(c.done < p.sent))
-    return m('causal_boundary_uncontrolled', 'blind_exec_literal_control_unordered')
+  if (!lt(c, p)) return m('causal_boundary_uncontrolled', 'blind_exec_literal_control_unordered')
   // Control-arm absence on the credited shape: the literal never ran as an exec'd name (argv data is no exec of it).
   if (stamped.some(x => x.r.kind === 'host_exec_observer' && x.r.canaryDigest === dLit))
     return m('causal_boundary_uncontrolled', 'blind_exec_literal_control_fired')
   // The watch spans the whole control arm through the probe's completion, and holds every record.
-  if (!(from < c.sent && p.done < until) || stamped.some(x => x.ns < from || x.ns > until))
-    return m('causal_boundary_uncontrolled', 'blind_exec_control_window_too_short')
+  const covered =
+    lt(from, sentOf(s.control)) &&
+    lt(doneOf(s.probe), until) &&
+    stamped.every(x => !lt(x.at, from) && !lt(until, x.at))
+  if (!covered) return m('causal_boundary_uncontrolled', 'blind_exec_control_window_too_short')
   return { observedAtMs: Math.min(...hits.map(x => x.r.timestampMs)) }
 }
 

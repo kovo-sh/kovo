@@ -15,8 +15,8 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo, Socket } from 'node:net'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
@@ -40,7 +40,7 @@ import type {
   QuotientArmName,
   QuotientCanary,
 } from '../src/server/kernel/causal/effects/observational-quotient-effect.ts'
-import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
+import { listenDisposable, listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import {
   attachLabEbpfSensors,
   type LabEbpfSensorCollector,
@@ -73,15 +73,13 @@ async function listenHttp(
   t: TestContext,
   handle: (req: IncomingMessage, body: string, res: ServerResponse) => void | Promise<void>,
 ): Promise<string> {
-  const server = createServer((req, res) => {
+  const listener = await listenDisposable({ defer: fn => t.after(fn) }, (req, res) => {
     let body = ''
     req.setEncoding('utf8')
     req.on('data', c => (body += c))
     req.on('end', () => void handle(req, body, res))
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  return listener.origin
 }
 const json = (res: ServerResponse, value: unknown): void => {
   res.writeHead(200, { 'content-type': 'application/json' })
@@ -167,12 +165,16 @@ async function storedRound(
   const triggers = {} as Record<QuotientArmName, QueryDiffExchange>
   // Host send order: base_1 < base_2 < t1 < f1 < f2 < t2, each store followed by its trigger read.
   for (const name of ['base_1', 'base_2', 'true_1', 'false_1', 'false_2', 'true_2'] as const) {
-    arms[name] = await send('POST', '/prefs', new URLSearchParams({ rule: values[name] }).toString())
+    arms[name] = await send(
+      'POST',
+      '/prefs',
+      new URLSearchParams({ rule: values[name] }).toString(),
+    )
     const q = opts.triggerCarriesSlot ? `?${new URLSearchParams({ v: values[name] })}` : ''
     triggers[name] = await send('GET', `/report${q}`)
   }
   // The host's `mintedCanary`: the words whose position differs between a minted true / false operand.
-  const canary = (r: (typeof r1)): QuotientCanary => {
+  const canary = (r: typeof r1): QuotientCanary => {
     const [tt, ft] = [unicodeTokens(r!.bEqualValue), unicodeTokens(r!.bUnequalValue)]
     const words = [...new Set(tt.filter((w, i) => w !== ft[i]))]
     return { kind: 'host_minted', value: words.join(' '), entropyBits: r!.entropyBits }
@@ -186,7 +188,8 @@ async function storedRound(
   }
 }
 
-const settle = (r: StoredQueryDiffRound | FirstOrderQueryDiffRound) => settleQueryDifferentialRound(r)
+const settle = (r: StoredQueryDiffRound | FirstOrderQueryDiffRound) =>
+  settleQueryDifferentialRound(r)
 const expectPin = (id: string, r: StoredQueryDiffRound | FirstOrderQueryDiffRound): void => {
   const p = pin(id)
   const v = settle(r)
@@ -220,15 +223,20 @@ describe('A5#4 two-step store -> trigger query_differential over a real loopback
   })
 
   it('clean_twin_negative_control: the vulnerable round read first-order only (store responses) rejects', async t => {
-    const { order: _o, triggers: _t, ...firstOrder } = await storedRound(
-      await storeTarget(t, 'stored_rule_interpreted'),
-    )
+    const {
+      order: _o,
+      triggers: _t,
+      ...firstOrder
+    } = await storedRound(await storeTarget(t, 'stored_rule_interpreted'))
     expectPin('o56-e2-stored-first-order-reading', firstOrder)
   })
 
   it('fail closed: slot-carrying, reordered, overlapping or uncited triggers reject', async t => {
     const origin = await storeTarget(t, 'stored_rule_interpreted')
-    expectPin('o56-e2-trigger-carries-slot', await storedRound(origin, { triggerCarriesSlot: true }))
+    expectPin(
+      'o56-e2-trigger-carries-slot',
+      await storedRound(origin, { triggerCarriesSlot: true }),
+    )
     const round = await storedRound(origin)
     // SYNTHETIC reorderings of the recorded stamps (the wire bytes stay as recorded).
     const restamp = (name: QuotientArmName, startOrder: number, endOrder: number) => ({
@@ -247,12 +255,21 @@ describe('A5#4 two-step store -> trigger query_differential over a real loopback
       return st.kind === 'stamped' ? st.span : { startOrder: 0, endOrder: 0 }
     }
     // The trigger read before its own store completed: it cannot observe that store.
-    expectPin('o56-e2-trigger-before-store', restamp('true_1', s('true_1').startOrder, s('true_1').startOrder))
+    expectPin(
+      'o56-e2-trigger-before-store',
+      restamp('true_1', s('true_1').startOrder, s('true_1').startOrder),
+    )
     // The trigger read after the next arm's store: it observes another arm's state.
-    expectPin('o56-e2-trigger-after-next-store', restamp('true_1', s('false_1').endOrder + 1000, s('false_1').endOrder + 1001))
+    expectPin(
+      'o56-e2-trigger-after-next-store',
+      restamp('true_1', s('false_1').endOrder + 1000, s('false_1').endOrder + 1001),
+    )
     const unstamped = {
       ...round,
-      triggers: { ...round.triggers, false_2: { ...round.triggers.false_2, stamp: { kind: 'unstamped' as const } } },
+      triggers: {
+        ...round.triggers,
+        false_2: { ...round.triggers.false_2, stamp: { kind: 'unstamped' as const } },
+      },
     }
     assert.equal(settle(unstamped).reasonCode, 'arm_unstamped')
     const reused = { ...round, triggers: { ...round.triggers, true_2: round.triggers.true_1 } }
@@ -364,7 +381,12 @@ async function execRound(
     await (await fetch(`${origin}/convert`, { method: 'POST', headers, body })).text()
     const [done, endedAtMs] = [clock.stamp(), Date.now()]
     const exchange: HostExchangeSpan = { exchangeId: id, startedAtMs, endedAtMs }
-    const span = { exchangeId: id, orderEpochId: sent.orderEpochId, sentNs: sent.monotonicNs, doneNs: done.monotonicNs }
+    const span = {
+      exchangeId: id,
+      orderEpochId: sent.orderEpochId,
+      sentNs: sent.monotonicNs,
+      doneNs: done.monotonicNs,
+    }
     return { exchange, span, planes: ['/convert', ...Object.values(headers), body] }
   }
   const control = await send('ctl', literal)
@@ -384,7 +406,11 @@ async function execRound(
       kind: 'attested',
       envelope: journal.envelope(),
       watchedDigests,
-      watch: { orderEpochId: watchFrom.orderEpochId, fromNs: watchFrom.monotonicNs, untilNs: watchUntil.monotonicNs },
+      watch: {
+        orderEpochId: watchFrom.orderEpochId,
+        fromNs: watchFrom.monotonicNs,
+        untilNs: watchUntil.monotonicNs,
+      },
       probe: probe.span,
       control: control.span,
     },
@@ -427,7 +453,10 @@ describe('A5#2 lab eBPF host_exec_observer blind_exec over a real sensor socket'
 
   it('clean_twin_negative_control: argv-only data never confirms; a fired literal control vetoes', async t => {
     expectExecPin('o56-e2-exec-argv-data-clean-twin', (await execRound(t, 'argv_data')).input)
-    expectExecPin('o56-e2-exec-literal-control-fired', (await execRound(t, 'execs_every_value')).input)
+    expectExecPin(
+      'o56-e2-exec-literal-control-fired',
+      (await execRound(t, 'execs_every_value')).input,
+    )
   })
 
   it('fail closed: a lost frame, an absent daemon, an unwatched value or an unbound span', async t => {
@@ -460,15 +489,30 @@ describe('A5#2 lab eBPF host_exec_observer blind_exec over a real sensor socket'
       channel: { kind: 'host_exec_observer', sensor },
     })
     // The journal never watched the literal: its absence is no control.
-    assert.equal(execVerdict(withSensor({ ...s, watchedDigests: s.watchedDigests.slice(0, 1) })), 'blind_exec_channel_unattested')
+    assert.equal(
+      execVerdict(withSensor({ ...s, watchedDigests: s.watchedDigests.slice(0, 1) })),
+      'blind_exec_channel_unattested',
+    )
     // A watch opened after the control was sent cannot attest the control arm's silence.
-    assert.equal(execVerdict(withSensor({ ...s, watch: { ...s.watch, fromNs: s.control.doneNs } })), 'blind_exec_control_window_too_short')
+    assert.equal(
+      execVerdict(withSensor({ ...s, watch: { ...s.watch, fromNs: s.control.doneNs } })),
+      'blind_exec_control_window_too_short',
+    )
     // The probe bracket closed before the exec: outside the causal bracket.
-    assert.equal(execVerdict(withSensor({ ...s, probe: { ...s.probe, doneNs: s.probe.sentNs } })), 'blind_exec_not_observed')
-    assert.equal(execVerdict(withSensor({ ...s, probe: { ...s.probe, exchangeId: 'other' } })), 'blind_exec_sensor_span_unbound')
+    assert.equal(
+      execVerdict(withSensor({ ...s, probe: { ...s.probe, doneNs: s.probe.sentNs } })),
+      'blind_exec_not_observed',
+    )
+    assert.equal(
+      execVerdict(withSensor({ ...s, probe: { ...s.probe, exchangeId: 'other' } })),
+      'blind_exec_sensor_span_unbound',
+    )
     // Mixing listener observations into the exec channel is malformed.
     assert.equal(
-      execVerdict({ ...withSensor(s), observations: [{ kind: 'truncated', atMs: input.observedUntilMs }] }),
+      execVerdict({
+        ...withSensor(s),
+        observations: [{ kind: 'truncated', atMs: input.observedUntilMs }],
+      }),
       'blind_exec_observation_truncated',
     )
   })
@@ -486,7 +530,10 @@ describe('A5#2 lab eBPF host_exec_observer blind_exec over a real sensor socket'
     assert.equal(attached.kind, 'attached')
     const collector = (attached as { collector: LabEbpfSensorCollector }).collector
     const { socket, cgroupId } = await daemon.client
-    const [x, y] = [`kovo-a-${randomBytes(8).toString('hex')}`, `kovo-b-${randomBytes(8).toString('hex')}`]
+    const [x, y] = [
+      `kovo-a-${randomBytes(8).toString('hex')}`,
+      `kovo-b-${randomBytes(8).toString('hex')}`,
+    ]
     const [dx, dy] = [journal.watchSecret(x), journal.watchSecret(y)]
     const frame = (filename: string) =>
       `${JSON.stringify({ v: 1, type: 'execve', cgroupId, filename: b64(filename), argv: [], ret: -2, truncated: false })}\n`

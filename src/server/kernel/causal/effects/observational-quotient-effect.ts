@@ -428,7 +428,9 @@ function storedTriggerQuotient(
   for (const n of ARM_NAMES) {
     const [lo, hi] = [a[n].span.startOrder, t[n].span.endOrder]
     if (!before(a[n].span, t[n].span)) return uncontrolled('trigger_not_after_store')
-    if (ARM_NAMES.some(m => m !== n && (overlaps(a[m].span, lo, hi) || overlaps(t[m].span, lo, hi))))
+    if (
+      ARM_NAMES.some(m => m !== n && (overlaps(a[m].span, lo, hi) || overlaps(t[m].span, lo, hi)))
+    )
       return uncontrolled('trigger_bracket_unbound')
   }
   if (triggers.some(x => x.request.kind === 'contradicted')) return spec('request_contradicted')

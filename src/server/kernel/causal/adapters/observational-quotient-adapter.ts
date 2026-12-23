@@ -153,8 +153,7 @@ export function settleObservationalQuotientRound(
       const c = cited[name]
       if (c.kind === 'missing') return fail('causal_spec_malformed', `arm_missing:${role}${name}`)
       const sealed = ledger.get(c.arm)
-      if (sealed === undefined)
-        return fail('causal_spec_malformed', `arm_uncited:${role}${name}`)
+      if (sealed === undefined) return fail('causal_spec_malformed', `arm_uncited:${role}${name}`)
       if (sealed.stamp.kind === 'unstamped')
         return fail('causal_boundary_uncontrolled', `arm_unstamped:${role}${name}`)
       arms.set(name, {
@@ -446,10 +445,14 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
   const triggerUnslotted = stored === null ? unslotted : unslottedHeaders(stored.triggers)
   const ledger: SealedQuotientArm[] = []
   for (const [k, e] of exchanges.entries()) {
-    const name = k < ARM_NAMES.length ? ARM_NAMES[k]! : `trigger:${ARM_NAMES[k - ARM_NAMES.length]!}`
+    const name =
+      k < ARM_NAMES.length ? ARM_NAMES[k]! : `trigger:${ARM_NAMES[k - ARM_NAMES.length]!}`
     const response = sealedQuotientResponse(view, e)
     if (response === 'contradicted')
-      return reject(fail('causal_effect_unwitnessed', `response_duplicate_key:${name}`), e.exchangeId)
+      return reject(
+        fail('causal_effect_unwitnessed', `response_duplicate_key:${name}`),
+        e.exchangeId,
+      )
     ledger.push({
       exchangeId: e.exchangeId,
       stamp: e.stamp,
@@ -478,7 +481,9 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
           kind: 'stored_trigger_abba',
           operandCanaries: input.roundCanaries,
           triggers: Object.fromEntries(
-            ARM_NAMES.map(n => [n, { kind: 'observed', arm: stored.triggers[n].exchangeId }] as const),
+            ARM_NAMES.map(
+              n => [n, { kind: 'observed', arm: stored.triggers[n].exchangeId }] as const,
+            ),
           ) as Record<QuotientArmName, CitedQuotientArm>,
         }
   const settle = (sealed: readonly SealedQuotientArm[]) =>
@@ -498,7 +503,10 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
   // carrying a GraphQL / JSON-RPC error) is no observable predicate result. A cut response is the effect's to judge.
   // A stored round folds its stores' outcomes, then its triggers' (the trigger read is the observation).
   if (ledger.every(arm => arm.response.kind === 'whole')) {
-    const planes = stored === null ? [['', arms] as const] : [['', arms] as const, ['trigger:', stored.triggers] as const]
+    const planes =
+      stored === null
+        ? [['', arms] as const]
+        : [['', arms] as const, ['trigger:', stored.triggers] as const]
     for (const [role, read] of planes)
       for (const [code, names] of OUTCOME_GROUPS) {
         const errored = names.find(n => !outcomeIsOk(foldOutcome(read[n])))
