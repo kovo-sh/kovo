@@ -196,8 +196,7 @@ export function smallDomainStage(
         : {}),
     })
   if (!r.ok) return miss(r.reject)
-  if (afterServedBeforeProbe(p, probe, e, after, judged))
-    return miss('effect_precedes_probe')
+  if (afterServedBeforeProbe(p, probe, e, after, judged)) return miss('effect_precedes_probe')
   const acceptance = mintPrgAcceptance(p, probe, r)
   const anon = dischargeNegControl(
     p,
