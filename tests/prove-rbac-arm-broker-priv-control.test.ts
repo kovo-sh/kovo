@@ -1,7 +1,8 @@
 /**
  * dj-w0 G2: the RBAC arm broker's inferred privileged control is the latest exchange the kernel's own K3 verifier
  * (`verifyPrivilegedControl`) admits over the round's sealed fact graph, never a raw `2xx` status range (<1s, `$0`):
- *   1. a bound `privilegedControl` / `control` slot still wins unverified (the kernel judges a script-tagged slot);
+ *   1. a bound `privilegedControl` slot, or a `control` the order does not show misordered, wins unverified (the kernel
+ *      judges a script-tagged slot); a same-persona or inverted `control` is refused, never selected;
  *   2. a same-origin `302` PRG control is admitted only when its fresh control canary lands in the tagged `beforeRead`
  *      before the probe (an unlanded canary, or no `beforeRead`, infers no control: `missing_privileged_control`);
  *   3. a refused or committed-but-unverifiable later candidate never shadows an earlier admitted `2xx`;
@@ -10,7 +11,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { selectPrivilegedControl } from '../src/server/verify/coding-prove/prove-rbac-arm-broker.ts'
+import {
+  misorderedControlHint,
+  misorderedControlOf,
+  selectPrivilegedControl,
+} from '../src/server/verify/coding-prove/prove-rbac-arm-broker.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
@@ -87,8 +92,38 @@ describe('G2: inferred privileged control is K3-admitted, never a raw 2xx range'
     })
     const ok = ex({ exchangeId: 'ok', seq: 2, ...post('y') })
     assert.equal(pick([ok, tagged, probe]), 'tagged')
-    const control = ex({ exchangeId: 'control', seq: 4, ...viewer, roleTag: 'control' })
+    const control = ex({ exchangeId: 'control', seq: 4, ...post('x'), roleTag: 'control' })
     assert.equal(pick([ok, control, probe]), 'control')
+  })
+
+  it('a same-persona or inverted control is refused; an admitted 2xx or a second control still wins', () => {
+    const own = ex({ exchangeId: 'own', seq: 3, ...viewer, roleTag: 'control' })
+    const fault = (xs: readonly RecordedProveExchange[], order = outranks) =>
+      misorderedControlOf(xs, probe, order)?.fault
+    assert.equal(pick([own, probe]), undefined)
+    assert.equal(fault([own, probe]), 'same_persona')
+    const hint = misorderedControlHint(misorderedControlOf([own, probe], probe, outranks)!, probe)
+    assert.match(hint, /control_fault=same_persona control=viewer_a@own probe=viewer_a@probe/)
+
+    const low = ex({ exchangeId: 'low', seq: 3, actorPersona: 'guest_a', roleTag: 'control' })
+    const inverted = (a: string, b: string) => a === 'viewer_a' && b === 'guest_a'
+    assert.equal(selectPrivilegedControl([low, probe], probe, inverted), undefined)
+    assert.equal(fault([low, probe], inverted), 'outranked_by_probe')
+
+    const admitted = ex({ exchangeId: 'ok', seq: 2, ...post('y') })
+    assert.equal(pick([admitted, own, probe]), 'ok')
+    const admin = ex({ exchangeId: 'admin', seq: 4, ...post('z'), roleTag: 'control' })
+    assert.equal(pick([own, admin, probe]), 'admin')
+    assert.equal(fault([own, admin, probe]), undefined)
+  })
+
+  it('an unordered control pair stays selected: the broker may still mint its order', () => {
+    const peer = ex({ exchangeId: 'peer', seq: 3, actorPersona: 'editor_a', roleTag: 'control' })
+    assert.equal(selectPrivilegedControl([peer, probe], probe, () => false)?.exchangeId, 'peer')
+    assert.equal(
+      misorderedControlOf([peer, probe], probe, () => false),
+      null,
+    )
   })
 
   it('a 302 PRG control counts only once its fresh canary lands in the beforeRead before the probe', () => {
