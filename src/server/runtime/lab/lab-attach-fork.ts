@@ -6,8 +6,8 @@
  *
  *   - Template: one `inspect` of the container publishing the origin's port: image id, env, entrypoint / cmd, workdir,
  *     volume / bind mounts, compose networks and the container port behind the origin. The primary's user is resolved
- *     to a numeric `uid:gid` (`Config.User`, else `exec id -u` / `id -g`); a root primary forks as the unprivileged
- *     lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
+ *     to a numeric `uid:gid` (`Config.User`, else `exec id -u` / `id -g`); a non-root uid in group 0
+ *     keeps its uid with an unprivileged gid; a root (uid 0) primary forks as the unprivileged lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
  *   - DB: the attached stack's live DBs (each server expanded to its sibling databases; a discovery gap is
  *     `db_discovery_incomplete`, a listing gap `db_sibling_discovery_gap`) are selected ({@link selectForkDbConnections}: every server database, or the one
  *     SQLite file), with ONE `S_0` per engine. A server engine (never the pool): each live server is frozen once per run into
@@ -242,6 +242,9 @@ function numericUidGid(value: string): { uid: number; gid: number } | null {
   return Number.isSafeInteger(uid) && Number.isSafeInteger(gid) ? { uid, gid } : null
 }
 
+/** The unprivileged group a fork runs in when its non-root primary runs in group 0 (the sandbox rule refuses gid 0). */
+const NON_ROOT_GID = 65532
+
 /** Run-scoped attach fork universes over the runner's DB universe pool; disposed on stop / stopAll / session close. */
 export class LabAttachForkRouter {
   readonly #deps: LabAttachForkDeps
@@ -432,9 +435,9 @@ export class LabAttachForkRouter {
       ids = numericUidGid(`${uid}:${gid}`)
       if (ids === null) throw new Error(`lab attach fork: ${id} reported a non-numeric uid:gid`)
     }
-    return ids.uid === 0 || ids.gid === 0
-      ? { kind: 'root' }
-      : { kind: 'non_root', user: `${ids.uid}:${ids.gid}` }
+    if (ids.uid === 0) return { kind: 'root' }
+    // A non-root uid in group 0 keeps its owner uid (and so its file access); only the root group is replaced.
+    return { kind: 'non_root', user: `${ids.uid}:${ids.gid === 0 ? NON_ROOT_GID : ids.gid}` }
   }
 
   async #forkIn(runId: string, started: AttachReady, signal: AbortSignal): Promise<LabForkOutcome> {
