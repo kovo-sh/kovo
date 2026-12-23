@@ -578,7 +578,10 @@ function assertSpanConfirmed(r: Proved): void {
     const hydrated = hydrateTenancyCanaryInput(read.snapshot)
     assert.equal(spanVerdictOf(hydrated), 'attested', dump(r))
     assert.equal(createKernel().evaluateTenancyCanary(hydrated).confirmed, true, dump(r))
-    assert.ok(JSON.stringify(dbSpansOf(x.input)).includes(NOTE_API_TOKEN), 'a credential-shaped cell')
+    assert.ok(
+      JSON.stringify(dbSpansOf(x.input)).includes(NOTE_API_TOKEN),
+      'a credential-shaped cell',
+    )
     assertPersistedReplay(x, 'attested', true)
   }
 }
@@ -603,7 +606,12 @@ function assertPersistedReplay(x: Tapped, span: string, confirmed: boolean): voi
   const store: KisStoreLike = {
     insertKernelInputSnapshot: row => {
       inserts.push(row)
-      return { ...row, id: `kis-${inserts.length}`, attemptIndex: 0, createdAt: '1970-01-01T00:00:00.000Z' }
+      return {
+        ...row,
+        id: `kis-${inserts.length}`,
+        attemptIndex: 0,
+        createdAt: '1970-01-01T00:00:00.000Z',
+      }
     },
   }
   const capsule = captureTenancyCanarySnapshot(x.input, x.verdict, x.capsuleMeta)

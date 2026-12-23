@@ -246,7 +246,13 @@ test('DB-BINDING: db_create_span host-signed reads ride verbatim; every other le
           pk: '43',
           presence: 'present',
           owner: { kind: 'owned', principal: 'alice', tenant: 't-a' },
-          cells: [{ column: 'api_token', valueClass: 'text', value: { kind: 'text', spelling: `Bearer ${JWT}` } }],
+          cells: [
+            {
+              column: 'api_token',
+              valueClass: 'text',
+              value: { kind: 'text', spelling: `Bearer ${JWT}` },
+            },
+          ],
         },
       ],
       rowCount: 1,
@@ -268,12 +274,23 @@ test('DB-BINDING: db_create_span host-signed reads ride verbatim; every other le
   const anchor = { exchangeId: 'x2', sentOrder: 5, doneOrder: 6 }
   const bindingLedger = {
     entries: [
-      { observation: { kind: 'db_create_span', owner: 'alice', create: 'x1', probe: 'x2', span }, anchor },
+      {
+        observation: { kind: 'db_create_span', owner: 'alice', create: 'x1', probe: 'x2', span },
+        anchor,
+      },
       { observation: { kind: 'owner_create', owner: 'alice', create: `x1 ${BEARER_B}` }, anchor },
     ],
     refusals: [
-      { claim: { kind: 'db_create_span', span }, code: 'not_host_ordered', detail: `saw ${BEARER_A}` },
-      { claim: { kind: 'owner_create', create: `x1 ${BEARER_B}` }, code: 'exchange_unknown', detail: 'x' },
+      {
+        claim: { kind: 'db_create_span', span },
+        code: 'not_host_ordered',
+        detail: `saw ${BEARER_A}`,
+      },
+      {
+        claim: { kind: 'owner_create', create: `x1 ${BEARER_B}` },
+        code: 'exchange_unknown',
+        detail: 'x',
+      },
     ],
     principals: [],
   } as unknown as NonNullable<KernelInputSnapshotV1['bindingLedger']>
@@ -284,7 +301,10 @@ test('DB-BINDING: db_create_span host-signed reads ride verbatim; every other le
   assert.deepStrictEqual(e0.span, span, 'the host-signed span is byte-exact')
   assert.deepStrictEqual(l.refusals[0]!.claim, { kind: 'db_create_span', span })
   assert.ok(!l.refusals[0]!.detail.includes('opaque-alpha'), 'a refusal detail still scrubs')
-  assert.ok(!JSON.stringify(l.entries[1]).includes('opaque-beta'), 'other ledger entries still scrub')
+  assert.ok(
+    !JSON.stringify(l.entries[1]).includes('opaque-beta'),
+    'other ledger entries still scrub',
+  )
   assert.ok(!JSON.stringify(l.refusals[1]).includes('opaque-beta'), 'other refusals still scrub')
   assert.deepStrictEqual(sanitizeKernelInputSnapshot(out), out, 'idempotent')
 })

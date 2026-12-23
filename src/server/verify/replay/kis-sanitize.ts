@@ -440,7 +440,10 @@ function forgedCredentialLine(c: KisCausalProofInput): string | null {
  * it rides verbatim like `causal.dbRowDiff`: redacting a cell only breaks the host digest on replay
  * (`db_row_diff_snapshot_digest_mismatch`). Every other ledger string scrubs as before.
  */
-function sanitizeLedgerEntry(e: BindingLedgerEntry, canaries: readonly string[]): BindingLedgerEntry {
+function sanitizeLedgerEntry(
+  e: BindingLedgerEntry,
+  canaries: readonly string[],
+): BindingLedgerEntry {
   const o = e.observation
   if (o.kind !== 'db_create_span') return sanitizeValue(e, canaries) as BindingLedgerEntry
   const { span, ...rest } = o
