@@ -269,6 +269,19 @@ describe('capability pre-chain control (c60-d0952c460f)', () => {
     const carrierOnly = capabilityProbe({ ...PROBE_HEADERS, authorization: 'Bearer inv-7f3a91c2' })
     rejectsPreChain(modeB({ probe: carrierOnly, preCtl: personaLessControl(PROBE_HEADERS) }))
   })
+  it('@kernel FP (R3-05 review of 340b0e03a0): a host-injected value riding a cookie pair never sheds', () => {
+    // Pin r305-review-capability-cookie-carrier-shed-340b0e03a0-fp: only a non-cookie header carries a sheddable
+    // capability, so a control dropping the injected cookie pair (keeping the selector cookie) stays unbound.
+    const digest = createHash('sha256').update('inv-7f3a91c2').digest('hex')
+    const probe = capabilityProbe({
+      ...PROBE_HEADERS,
+      cookie: 'invite=inv-7f3a91c2; current_org=org-a',
+    })
+    const viaCookie = { ...probe, extra: { ...probe.extra, injectedRequestDigests: [digest] } }
+    const keepsSelector = personaLessControl({ ...PROBE_HEADERS, cookie: 'current_org=org-a' })
+    rejectsPreChain(modeB({ probe: viaCookie, preCtl: keepsSelector }))
+    rejectsPreChain(modeB({ probe: viaCookie, preCtl: personaLessControl(PROBE_HEADERS) }))
+  })
   it('@kernel the emitter persona sheds a host-injected carrier; another persona never stands in (twin + FP)', () => {
     const raw = 'rkp1-exported-token-7f3a'
     const probe = {
