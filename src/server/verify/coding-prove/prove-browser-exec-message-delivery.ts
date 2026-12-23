@@ -5,16 +5,17 @@
  * callback in a target-origin frame is settled here, before the navigation paths:
  *  - probe: the executing frame (every verified callback's one CDP frame id), its sealed document load in the page's
  *    CDP wire record, and the frame's isolated-world receipt of the nonce-carrying message;
- *  - twin (B4 host replay): the host re-serves the origin's recorded routes with the nonce swapped for a same-length
- *    inert mint, opens a fresh page of the same persona armed with the SAME nonce, drives it to the probe's embedder
- *    URL for the probe's own observed latency, and seals its receipt of the inert token (ZERO new `kovo.*` methods);
+ *  - twin (B4 host replay): on a FRESH host virtual cross-site origin (the script's own closes with the script
+ *    phase) the host serves the recorded routes with the nonce swapped for a same-length inert mint (and the probe's
+ *    canary origin for the twin's), opens a fresh page of the same persona armed with the SAME nonce, drives it to the
+ *    embedder path for the probe's own observed latency, and seals its receipt of the inert token (ZERO new `kovo.*`
+ *    methods);
  *  - ledger: the round's sealed exchanges plus every request-lossless CDP exchange of both pages (a request-lossy or
  *    over-ceiling record fails closed), so the kernel's sole-delivery check sees every planting request plane (the
  *    embedder route body is a response plane, never a planting request).
  * The host only records and binds; the kernel's `messageGate` + `browser_sink` leaf judge every fact.
  */
 import { setTimeout as delay } from 'node:timers/promises'
-import type { CrossSiteNonceArming } from '../../boundary/browser/cross-site-browser-session.ts'
 import type {
   CrossSiteOriginPageSession,
   CrossSiteServedRoute,
@@ -44,6 +45,7 @@ import {
   type BrowserExecCausalPort,
 } from './prove-causal-browser-exec-producer.ts'
 import { roundCrossSitePagesOf, type CrossSitePageRecord } from './prove-cross-site-settlement.ts'
+import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { inferPathTemplate, type RoundExecutionResult, type RoundState } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 
@@ -214,13 +216,12 @@ function navigationOf(
   }
 }
 
-/** The origin's recorded routes with every nonce occurrence (body and header values) swapped for `inert`. */
+/** The recorded routes with each `[from, to]` swap applied to every path, header value and body. */
 function swappedRoutes(
   routes: ReadonlyMap<string, CrossSiteServedRoute>,
-  nonce: string,
-  inert: string,
+  swaps: readonly (readonly [string, string])[],
 ): ReadonlyMap<string, CrossSiteServedRoute> {
-  const swap = (t: string) => t.split(nonce).join(inert)
+  const swap = (t: string) => swaps.reduce((acc, [from, to]) => acc.split(from).join(to), t)
   return new Map(
     [...routes].map(([path, r]) => [
       swap(path),
@@ -233,28 +234,38 @@ function swappedRoutes(
   )
 }
 
-/** Drive the B4 replay twin: the probe's embedder URL on a fresh same-persona page, for the probe's own latency. */
+/** The B4 replay twin's sealed facts and its own canary origin (`facts: null`: a request-lossy record). */
+interface ReplayedTwin {
+  readonly origin: string
+  readonly facts: PageFacts | null
+  readonly endedAt: number
+}
+
+/** Drive the B4 replay twin: the embedder path on a fresh origin's same-persona page, for the probe's own latency. */
 async function replayTwin(
   record: CrossSitePageRecord,
-  arming: CrossSiteNonceArming & { readonly kind: 'armed' },
+  nonce: string,
   inert: string,
-  embedderUrl: string,
+  embedderPath: string,
   latencyMs: number,
   signal: AbortSignal,
-): Promise<{ readonly facts: PageFacts | null; readonly endedAt: number } | null> {
-  const routes = swappedRoutes(record.twinReplay.routes, arming.nonce, inert)
+): Promise<ReplayedTwin | null> {
   try {
-    return await record.twinReplay.replay(routes, arming, async session => {
+    return await record.twinReplay.replay(signal, async replay => {
+      const swaps = [[nonce, inert] as const, [record.origin, replay.origin] as const]
+      replay.setRoutes(swappedRoutes(record.twinReplay.routes, swaps))
+      const session = await replay.newPage({ kind: 'armed', nonce })
       try {
         const started = crossSiteHostNow()
-        await session.page.goto(embedderUrl)
+        await session.page.goto(`${replay.origin}${embedderPath}`)
         const remaining = started + latencyMs - crossSiteHostNow()
         if (remaining > 0) await delay(remaining, undefined, { signal })
         await session.drain(signal)
       } finally {
         await session.close()
       }
-      return { facts: pageFactsOf(session, 'twin'), endedAt: crossSiteHostNow() }
+      const endedAt = crossSiteHostNow()
+      return { origin: replay.origin, facts: pageFactsOf(session, 'twin'), endedAt }
     })
   } catch (err) {
     process.emitWarning(`browser_exec message twin replay failed: ${String(err)}`, {
@@ -302,15 +313,20 @@ export async function buildCrossSiteMessageDelivery(
     r => r.wire.resourceType === 'document' && r.origin === record.origin,
   )
   if (embedder === undefined) return unarmed('browser_exec_message_twin_unrun')
-  const arming = { kind: 'armed', nonce } as const
   const latency = firstCall - embedder.wire.hostSpan.sent
-  const twin = await replayTwin(record, arming, inert, embedder.wire.url, latency, signal)
+  const embedderUrl = URL.parse(embedder.wire.url)
+  if (embedderUrl === null) return unarmed('browser_exec_message_twin_unrun')
+  const embedderPath = `${embedderUrl.pathname}${embedderUrl.search}`
+  const twin = await replayTwin(record, nonce, inert, embedderPath, latency, signal)
   if (twin === null) return unarmed('browser_exec_message_twin_unrun')
   if (twin.facts === null || twin.facts.omitted > 0) return unarmed('browser_exec_message_ledger_lossy')
   const twinFacts = twin.facts
   const twinNav = `${record.session.browserContextId}:message-twin`
   const toTarget = twinFacts.messages.filter(
-    m => m.receiver.kind === 'bound' && m.receiver.securityOrigin === record.targetOrigin,
+    m =>
+      m.receiver.kind === 'bound' &&
+      m.receiver.securityOrigin === record.targetOrigin &&
+      m.origin === twin.origin,
   )
   const twinMsg = toTarget.find(m => m.data?.includes(inert)) ?? toTarget[0]
   const twinReceipt =
@@ -329,6 +345,7 @@ export async function buildCrossSiteMessageDelivery(
       kind: 'cross_origin_message',
       message: {
         senderOrigin: record.origin,
+        twinSenderOrigin: twin.origin,
         probeNavigationStart: { sent: probeLoad.wire.hostSpan.sent, done: probeLoad.wire.hostSpan.sent },
         executingFrameId: frameId,
         probeReceipt,
@@ -370,7 +387,9 @@ export async function settleCrossSiteMessageDelivery(
 ): Promise<RoundExecutionResult | null> {
   const minted = new Set(state.browserExecNonces.map(m => m.nonce))
   const pages = roundCrossSitePagesOf(state)
-  const built = await buildCrossSiteMessageDelivery(pages, causal.ledgerOf(state, []), minted, state.signal)
+  // The script phase's signal already aborted: the replay twin runs under the host phase's own signal.
+  const signal = effectiveRoundSignal(state.signal)
+  const built = await buildCrossSiteMessageDelivery(pages, causal.ledgerOf(state, []), minted, signal)
   const path = inferPathTemplate(input, state.exchanges)
   switch (built.kind) {
     case 'none':

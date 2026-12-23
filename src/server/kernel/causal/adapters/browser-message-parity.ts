@@ -11,8 +11,9 @@
  *  - sole delivery: the message data carried the nonce, while neither the probe navigation, nor the receiver's URL
  *    (fragment included) / `window.name` at receipt, nor any executing context's frame URL did;
  *  - causal host order: probe navigation start, then the receipt, then the first nonce witness (strict, `host-order`);
- *  - control: a non-vacuous twin receipt (same custody, the twin navigation's, carrying the inert twin token) on the
- *    silent clean twin, so the channel provably delivered without executing.
+ *  - control: a non-vacuous twin receipt (same custody from the twin's own host canary origin, also cross-site, on the
+ *    twin navigation, carrying the inert twin token) on a clean twin that never presented the nonce, so the channel
+ *    provably delivered without the nonce executing.
  */
 import { strictHostChain, type HostSpanRecord } from '../../support/browser-stack-custody.ts'
 import { normalizeHttpOrigin } from '../../support/host-exchange-witness.ts'
@@ -47,8 +48,10 @@ export interface MessageReceipt {
 
 /** The host's sealed cross-origin message delivery of one probe navigation and its clean twin. */
 export interface SealedMessageDelivery {
-  /** The host's own canary (Mode-2 virtual cross-site) origin that posted both messages. */
+  /** The host's own canary (Mode-2 virtual cross-site) origin that posted the probe's message. */
   readonly senderOrigin: string
+  /** The host canary origin of the replay twin (a fresh virtual cross-site origin serving the inert-swapped routes). */
+  readonly twinSenderOrigin: string
   readonly probeNavigationStart: HostSpanRecord
   /** The CDP frame id every verified probe callback executed in (host-bound `executionContextId -> frameId`). */
   readonly executingFrameId: string
@@ -105,6 +108,12 @@ function receiptShapeOk(r: unknown): r is MessageReceipt {
   )
 }
 
+/** A canonical http(s) serialized origin, verbatim (`null`: opaque, malformed or non-canonical). */
+const canaryOrigin = (raw: string): string | null => {
+  const origin = normalizeHttpOrigin(raw)
+  return origin !== null && origin === raw ? origin : null
+}
+
 /** A plane carries (or, undecodable, may carry) the nonce verbatim or percent-encoded. */
 const planeCarries = (raw: string, nonce: string): boolean => {
   if (raw.includes(nonce)) return true
@@ -147,12 +156,12 @@ export function messageGate(
     !receiptShapeOk(m.twinReceipt) ||
     !spanOk(m.probeNavigationStart) ||
     !nonEmpty(m.executingFrameId) ||
-    typeof m.senderOrigin !== 'string'
+    typeof m.senderOrigin !== 'string' ||
+    typeof m.twinSenderOrigin !== 'string'
   )
     return unwitnessed('message_delivery_malformed')
-  const sender = normalizeHttpOrigin(m.senderOrigin)
-  if (sender === null || sender !== m.senderOrigin)
-    return unwitnessed('message_sender_not_canary')
+  const sender = canaryOrigin(m.senderOrigin)
+  if (sender === null) return unwitnessed('message_sender_not_canary')
   if (compareSchemefulSite(sender, targetOrigin).kind !== 'cross-site')
     return unwitnessed('message_sender_not_cross_site')
   const r = m.probeReceipt
@@ -183,7 +192,10 @@ export function messageGate(
   if (!inWindow || !order.ok) return unwitnessed('message_host_order_broken')
   // The control: the same channel delivered the inert twin token to the silent twin's frame (never vacuous).
   const t = m.twinReceipt
-  const twinCustody = receiptCustodyMiss(t, sender, targetOrigin, twin.navigationId)
+  const twinSender = canaryOrigin(m.twinSenderOrigin)
+  if (twinSender === null || compareSchemefulSite(twinSender, targetOrigin).kind !== 'cross-site')
+    return uncontrolled('message_twin_vacuous')
+  const twinCustody = receiptCustodyMiss(t, twinSender, targetOrigin, twin.navigationId)
   if (twinCustody !== null || t.data.kind !== 'twin_token') return uncontrolled('message_twin_vacuous')
   const twinInWindow = t.hostSpan.sent >= twin.startedAtMs && t.hostSpan.done <= twin.endedAtMs
   return twinInWindow ? null : uncontrolled('message_twin_vacuous')

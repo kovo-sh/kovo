@@ -272,6 +272,12 @@ function storedViewGate(
     : miss('causal_boundary_uncontrolled', 'writer_viewer_persona_unattested')
 }
 
+/** The sealed load's wire status is a `2xx` (an integer status only: a malformed one never credits). */
+const wire2xx = (arm: CustodyArm): boolean => {
+  const status = arm.fact.status
+  return status !== null && Number.isSafeInteger(status) && status >= 200 && status < 300
+}
+
 /** A replayed custody's execution tag (`null`: no readable tag; `browserSinkGate` rejects the shape). */
 export const executionKindOf = (c: unknown): unknown => {
   if (typeof c !== 'object' || c === null) return null
@@ -287,9 +293,6 @@ function evaluateBrowserSinkEffect(
   const twin = sealedArm(p, input.twinLoad)
   if (twin === null || twin.fact.exchangeId === probe.fact.exchangeId)
     return miss('causal_spec_malformed', 'clean_twin_unsealed')
-  if (!served(p, twin)) return miss('causal_boundary_uncontrolled', 'clean_twin_unserved')
-  if (!samePageRoute(probe, twin))
-    return miss('causal_boundary_uncontrolled', 'clean_twin_not_same_page')
   const delivered = deliveredWrite(p, probe, twin, input.delivery)
   if (delivered.kind === 'unsealed') return miss('causal_spec_malformed', 'stored_write_unsealed')
   const write = delivered.kind === 'write' ? delivered.arm : null
@@ -298,6 +301,13 @@ function evaluateBrowserSinkEffect(
   const messageDelivery = input.delivery.kind === 'cross_origin_message'
   if (messageDelivery !== (executionKindOf(c) === 'cross_origin_message'))
     return miss('causal_spec_malformed', 'execution_delivery_mismatch')
+  // DJ-CBR-1a: a message twin's receiving frame is an out-of-process iframe whose document body only its own CDP
+  // session reads; its frame-bound twin receipt (`messageGate`) witnesses the live document, so its sealed load need
+  // only be a wire `2xx`. Every other twin is a served page.
+  if (!(messageDelivery ? wire2xx(twin) : served(p, twin)))
+    return miss('causal_boundary_uncontrolled', 'clean_twin_unserved')
+  if (!samePageRoute(probe, twin))
+    return miss('causal_boundary_uncontrolled', 'clean_twin_not_same_page')
   const sealedWrite =
     write === null
       ? null

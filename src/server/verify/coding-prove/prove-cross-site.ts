@@ -297,7 +297,8 @@ export function kovoCrossSiteApi(
     return deps.gate(async () => {
       if (deps.port.kind === 'unavailable')
         throw new Error(`cross_site_unavailable: ${deps.port.reason}`)
-      const opened = await deps.port.open({
+      const port = deps.port
+      const opened = await port.open({
         targetOrigin: deps.targetOrigin,
         signal: deps.signal,
       })
@@ -388,13 +389,18 @@ export function kovoCrossSiteApi(
             actions: () => custody.actions(),
             twinReplay: {
               routes: recorded,
-              replay: async (routes, arming, run) => {
-                const current = servedRoutes
-                opened.setRoutes(routes)
+              replay: async (signal, run) => {
+                const fresh = await port.open({ targetOrigin: deps.targetOrigin, signal })
+                if (fresh.kind === 'unavailable')
+                  throw new Error(`cross_site_unavailable: ${fresh.reason}`)
                 try {
-                  return await run(await opened.newPage(persona, deps.signal, arming))
+                  return await run({
+                    origin: fresh.origin,
+                    setRoutes: routes => fresh.setRoutes(routes),
+                    newPage: arming => fresh.newPage(persona, signal, arming),
+                  })
                 } finally {
-                  opened.setRoutes(current)
+                  await fresh.close()
                 }
               },
             },
