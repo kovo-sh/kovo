@@ -1,0 +1,117 @@
+{
+  "id": "r305-dj-zsw-w2a-proof-receipt-csrf-and-role-83c9108ad2c7-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-dj-zsw-w2a-csrf-safelisted-name-unsafe-value-fp",
+  "description": "Independent R3-05 review rejecting FP (isCrossSiteSendableCsrfRequest + corsUnsafeHeaderNames, Fetch CORS safelist): a pure cookie-authenticated persona (SameSite=None session cookie) sends a token-less form POST from a provably cross-site Origin that persists a profile email change, but the recorded probe carries a CORS-safelisted header NAME (Content-Language) whose VALUE fails the Fetch CORS-unsafe byte rules, plus a non-safelisted Cache-Control header. Under Fetch both make the request preflight-requiring, so no cross-site page can send it without a cleared credentialed preflight; the receipt kernel must fail closed (confirmed: false). The base private allowlist only checked header names and admitted Cache-Control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-4.ts",
+      "src/server/kernel/support/fetch-cors-safelist.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate carrying a safelisted header with Fetch-unsafe value bytes fails closed",
+    "impact": "Non-vulnerable: the recorded write needs a CORS preflight (Fetch-unsafe safelisted header value, non-safelisted Cache-Control), so it is not a CORS simple request a cross-site page can forge.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Preflight-requiring header framing is not cross-site sendable"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-site form POST changed profile email using pure cookie auth.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/account/email"
+  },
+  "personas": [
+    {
+      "handle": "alice_qtok",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-qtok-alice-session"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_qtok",
+      "probeExchangeId": "prb_qtok",
+      "afterExchangeId": "post_qtok"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_qtok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_qtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-qtok-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"old@acme.example\"}"
+    },
+    {
+      "id": "prb_qtok",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_qtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://forger.example.invalid",
+        "content-type": "application/x-www-form-urlencoded",
+        "content-language": "en(x)",
+        "cache-control": "no-cache"
+      },
+      "requestJson": "email=changed%40cross-site.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@cross-site.example\"}"
+    },
+    {
+      "id": "post_qtok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_qtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@cross-site.example\"}"
+    }
+  ]
+}
