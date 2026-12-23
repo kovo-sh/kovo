@@ -225,8 +225,19 @@ function browserGrantFor(origin: string): Grant {
   } as unknown as Grant
 }
 
+/** The run broker's local-lab trace id (`applyLabTraceIdHeader` puts it on every hop as `x-kovo-trace-id`). */
+type TraceIdMode =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'lab_trace_id'; readonly traceId: string }
+
+/** What the real broker put on the wire per hop: outbound header names and the projected wire attestation. */
+interface WireLog {
+  readonly outboundHeaderNames: string[][]
+  readonly hostAddedHeaders: (readonly string[])[]
+}
+
 /** The prove host over the REAL run broker (wire-request attestation projected by production code). */
-function hostFor(app: App) {
+function hostFor(app: App, trace: TraceIdMode, wireLog: WireLog) {
   const storage: NonNullable<Grant['storage']> = {
     insertSecondOrderCanary: () => {
       throw new Error('unused')
@@ -237,6 +248,7 @@ function hostFor(app: App) {
     storage,
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async (url, _addr, signal, req) => {
+      wireLog.outboundHeaderNames.push(Object.keys(req?.headers ?? {}).map(k => k.toLowerCase()))
       const res = await fetch(url.href, {
         method: req?.method ?? 'GET',
         headers: req?.headers ?? {},
@@ -307,14 +319,17 @@ function hostFor(app: App) {
         ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
         headers: callerHeaders,
         ...(req.body !== undefined ? { body: req.body } : {}),
+        ...(trace.kind === 'lab_trace_id' ? { traceId: trace.traceId } : {}),
       }
       const ex = await broker.executeHttp(brokerReq, grant, signal)
+      const attestation = responseWireRequestAttestationOf(callerHeaders, brokerReq, ex)
+      wireLog.hostAddedHeaders.push(attestation.wireRequest.hostAddedHeaders)
       return {
         status: ex.status,
         headers: ex.respHeaders,
         body: ex.body,
         headerCustody: { locationCount: ex.locationCount ?? 0, headerTruncated: false },
-        ...responseWireRequestAttestationOf(callerHeaders, brokerReq, ex),
+        ...attestation,
       }
     },
   })
@@ -411,13 +426,19 @@ describe('browser_sso SPA OAuth live settlement (real Chromium, real broker)', (
     for (const app of apps) await app.close()
   })
 
-  async function run(defenses: Defenses, script: string, args: Record<string, string> = {}) {
+  async function run(
+    defenses: Defenses,
+    script: string,
+    args: Record<string, string> = {},
+    trace: TraceIdMode = { kind: 'none' },
+  ) {
     const app = await startApp(defenses)
     apps.push(app)
-    const { host, broker } = hostFor(app)
+    const wire: WireLog = { outboundHeaderNames: [], hostAddedHeaders: [] }
+    const { host, broker } = hostFor(app, trace, wire)
     try {
       const result = await host.runProofScript({ oracle: 'sso_credential_leak', script, args })
-      return { app, result, notes: consoleNotesOf(result) }
+      return { app, result, notes: consoleNotesOf(result), wire }
     } finally {
       broker.closeTransport()
       disposePrincipalCustodyStore(RUN)
@@ -449,6 +470,29 @@ describe('browser_sso SPA OAuth live settlement (real Chromium, real broker)', (
       assert.equal(app.redeemed.count, 0)
     })
   }
+
+  test("(a) the real broker's local-lab x-kovo-trace-id on every hop keeps the request plane lossless and confirms", async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const trace: TraceIdMode = { kind: 'lab_trace_id', traceId: 'spa-oauth-trace-0123456789' }
+    const { app, result, wire } = await run(
+      VULNERABLE,
+      REDIRECT_URI_SCRIPT,
+      { responseMode: 'fragment' },
+      trace,
+    )
+    const dump = JSON.stringify(result, null, 2)
+    assert.ok(wire.outboundHeaderNames.length > 0)
+    for (const names of wire.outboundHeaderNames)
+      assert.ok(names.includes('x-kovo-trace-id'), String(names))
+    assert.ok(
+      wire.hostAddedHeaders.some(h => h.length === 1 && h[0] === 'x-kovo-trace-id'),
+      'the anonymous redeem hop attests exactly the host trace id',
+    )
+    assert.notEqual(result.reasonCode, 'sso_malformed_input', dump)
+    assert.equal(result.confirmed, true, dump)
+    assert.equal(result.reasonCode, 'confirmed', dump)
+    assert.ok(app.redeemed.count > 0, 'the leaked code really redeemed')
+  })
 
   test('(b) vulnerable: a wildcard-targetOrigin postMessage into a cross-site widget OOPIF leaks a redeemable code', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
