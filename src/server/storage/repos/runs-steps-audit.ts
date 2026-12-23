@@ -26,8 +26,28 @@ import {
   type TenantAuditLogEntry,
   type TenantAuditOutcome,
 } from '../store-session.ts'
+import { decodeRows, isRow, sqlNullable, sqlNumber, sqlText, type RowCodec } from './decode-row.ts'
 import { RunsEventsRepository } from './runs-events.ts'
 import { SQLITE_CONSTRAINT_UNIQUE } from '../store-facade-migrations.ts'
+
+const tenantAuditCodec: RowCodec<RawTenantAuditRow> = {
+  source: 'tenant_audit_log',
+  columns: {
+    seq: sqlNumber,
+    id: sqlText,
+    tenant_id: sqlText,
+    run_id: sqlNullable(sqlText),
+    actor: sqlText,
+    action: sqlText,
+    resource_kind: sqlText,
+    resource_id: sqlNullable(sqlText),
+    outcome: sqlText,
+    detail: sqlText,
+    prev_hash: sqlText,
+    entry_hash: sqlText,
+    created_at: sqlNumber,
+  },
+}
 
 type TerminalParentDisposition = 'satisfies' | 'kills' | 'blocks'
 
@@ -253,7 +273,7 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
         // `canceled` is terminal: a sibling trial's worker can finish after early-stop and must not
         // resurrect its step as complete/running.
         if (existing.status === 'canceled' && patch.status && patch.status !== 'canceled') {
-          return existing as unknown as ChainStep
+          return existing
         }
         if (patch.status && patch.status !== existing.status) {
           validateLifecycleTransition('chainStep', existing.status, patch.status, {
@@ -491,18 +511,18 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
       throw new TenantIsolationError(this.session.tenantId, normalized, 'tenant_audit_log')
     }
     const limit = Math.max(1, Math.min(1000, Math.trunc(options.limit ?? 200)))
-    const rows = options.runId
-      ? (this.session.client
+    const raws = options.runId
+      ? this.session.client
           .prepare(
             'SELECT seq, id, tenant_id, run_id, actor, action, resource_kind, resource_id, outcome, detail, prev_hash, entry_hash, created_at FROM tenant_audit_log WHERE tenant_id = ? AND run_id = ? ORDER BY seq ASC LIMIT ?',
           )
-          .all(normalized, options.runId, limit) as unknown as RawTenantAuditRow[])
-      : (this.session.client
+          .all(normalized, options.runId, limit)
+      : this.session.client
           .prepare(
             'SELECT seq, id, tenant_id, run_id, actor, action, resource_kind, resource_id, outcome, detail, prev_hash, entry_hash, created_at FROM tenant_audit_log WHERE tenant_id = ? ORDER BY seq ASC LIMIT ?',
           )
-          .all(normalized, limit) as unknown as RawTenantAuditRow[])
-    return rows.map(row => ({
+          .all(normalized, limit)
+    return decodeRows(tenantAuditCodec, raws).map(row => ({
       seq: row.seq,
       id: row.id,
       tenantId: row.tenant_id,
@@ -533,11 +553,12 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
       .prepare(
         'SELECT seq, id, tenant_id, run_id, actor, action, resource_kind, resource_id, outcome, detail, prev_hash, entry_hash, created_at FROM tenant_audit_log WHERE tenant_id = ? ORDER BY seq ASC',
       )
-      .all(normalized) as unknown as RawTenantAuditRow[]
+      .all(normalized)
     let expectedPrev = 'GENESIS'
     for (const row of rows) {
-      if (row.prev_hash !== expectedPrev) {
-        return { valid: false, count: rows.length, brokenAtSeq: row.seq }
+      // A tampered column storage class is a broken link, reported like any other mismatch.
+      if (!isRow(tenantAuditCodec, row) || row.prev_hash !== expectedPrev) {
+        return { valid: false, count: rows.length, brokenAtSeq: Number(row.seq) }
       }
       const recomputed = computeTenantAuditHash({
         id: row.id,
@@ -553,7 +574,7 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
         createdAt: row.created_at,
       })
       if (recomputed !== row.entry_hash) {
-        return { valid: false, count: rows.length, brokenAtSeq: row.seq }
+        return { valid: false, count: rows.length, brokenAtSeq: Number(row.seq) }
       }
       expectedPrev = row.entry_hash
     }
