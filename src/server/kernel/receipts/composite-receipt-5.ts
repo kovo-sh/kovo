@@ -84,9 +84,9 @@ import type { ReceiptCtx } from './composite-receipt-3.ts'
  * probe's control is that persona's own credential plane (`denied`: an anonymous 401 proves only that the route needs
  * some credential); a persona-less capability-derived probe (its principal is the host-tracked capability the chain
  * minted, as in `isBoundModeAReplay`) is denied without it. Route-keyed P1: only the probe's host-attested capability
- * carrier sheds (`capability` / `carrier_shed`: the broker's caller-auth and vault header names on the probe's sealed
- * wire provenance), so a session cookie or credential riding beside the capability stays bound and an anonymous 401
- * never stands in for a session-bearing capability probe.
+ * carrier sheds (`capability` / `carrier_shed`: a header carrying a value the host recorded injecting), so a session
+ * cookie or credential riding beside the capability stays bound and an anonymous 401 never stands in for a
+ * session-bearing capability probe.
  */
 const DENIED_PRE_CHAIN = Object.freeze({
   kind: 'any_operation',
@@ -118,18 +118,13 @@ const injectedCarrierNames = (p: Ex): string[] => {
   })
 }
 /**
- * A capability probe's planes attest its capability carrier: the custody header names the broker sealed on its wire,
- * and every header carrying a value the host recorded injecting.
+ * A capability probe's planes attest its capability carrier: only a header carrying a value the host recorded injecting.
+ * P0 340b0e03a0: the broker's caller-auth / vault header names attest who set a credential header (the caller's own
+ * bearer session, a vault persona credential), never that it carries the consumed capability, so they never shed.
  */
 const preChainProbePlanes = (p: Ex, planes: SealedRequestPlanes): SealedRequestPlanes => {
   if (!isCapabilityProbe(p) || planes.headers === null) return planes
-  const wire = p.wireCredentialProvenance
-  const carriers = [
-    ...(wire?.callerAuthHeaderNames ?? []),
-    ...(wire?.vaultHeaderNames ?? []),
-    ...injectedCarrierNames(p),
-  ]
-  return { ...planes, headers: { ...planes.headers, attestedAuthHeaders: carriers } }
+  return { ...planes, headers: { ...planes.headers, attestedAuthHeaders: injectedCarrierNames(p) } }
 }
 /**
  * Route-keyed P1: the host-attested principal of a pre-chain pairing (`actorOf`, a `cap:` actor ref or anonymous alias
