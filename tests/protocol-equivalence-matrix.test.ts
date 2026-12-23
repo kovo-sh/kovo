@@ -16,35 +16,30 @@
  *              stamps is pinned to the canonical `browserSinkCustody`), SSRF (`oob_custody`: a real `CanaryBroker`
  *              loopback callback target)
  *
+ * Metamorphic law, flagless === flagged: each cell runs its ONE `kovo.prove`-marked script twice, as the agent would type
+ * it: flagged (`kovo-run --oracle <o>`) and flagless (`kovo-run`), both parsed by the real argv grammar and routed by
+ * `classifyUnifiedKovoRun`. Confirmation, settled oracle and reason code never depend on the flag; the cells where they
+ * still do are pinned in `FLAGLESS_GAPS`.
+ *
  * Cells the production chain cannot settle yet are pinned in `RECALL_GAPS` with their typed fail-closed rejection
  * (shrink-only: closing a gap fails its pin and promotes the cell to the confirm arm).
  */
 import assert from 'node:assert/strict'
 import { after, before, describe, it, type TestContext } from 'node:test'
-import { createBrowserPort, type BrowserHandle } from '../src/server/boundary/browser/port.ts'
-import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
-import type {
-  BrowserVisitRequest,
-  BrowserVisitResult,
-} from '../src/server/boundary/browser/scoped-browser-types.ts'
-import {
-  bindDocumentNavigation,
-  bindRecordedExchangeId,
-  documentLoadOf,
-} from '../src/server/boundary/browser/wire-tap-document-load.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import type { BrowserSinkCustody } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import '../src/server/storage/oob-relay.ts'
+import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import { classifyUnifiedKovoRun } from '../src/server/verify/coding-prove/kovo-run-unified-route.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { BINDING, browserBinding } from './helpers/brokered-visit-driver.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
-import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
-import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import {
   MATRIX_PERSONAS,
   PROTOCOLS,
@@ -60,10 +55,8 @@ import {
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-const BINDING = '__kovoAttestExecution'
-
 // =====================================================================================================================
-// Host ports: a real CanaryBroker (SSRF) and a Chromium-free visit driver over the run's brokered send (XSS)
+// Host ports: a real CanaryBroker (SSRF); the XSS visit driver is `helpers/brokered-visit-driver.ts`
 // =====================================================================================================================
 
 let canary: CanaryBroker
@@ -90,89 +83,6 @@ function oobPort(origin: string): CodingProveHostOptions['oobCustody'] {
   }
 }
 
-/** Binding calls an executing inline `<script>` makes (escaped markup never executes). */
-const bindingCalls = (html: string): string[] =>
-  [...html.matchAll(/<script>([^<]*)<\/script>/g)].flatMap(m =>
-    [...(m[1] ?? '').matchAll(new RegExp(`${BINDING}\\("([^"]*)"\\)`, 'g'))].map(c => c[1] ?? ''),
-  )
-
-/**
- * The C-8 attestor's counting rules over a real brokered page load: the visit's top-level document GET rides the run's
- * brokered send as the viewer (a sealed hop of the run fact log), and only an executing inline script presenting the
- * armed nonce to the binding counts as a callback.
- */
-function visitDriver(send: CodingProveHostOptions['send']): BrowserHandle {
-  const visitPage = async (req: BrowserVisitRequest, grant: Grant, signal: AbortSignal) => {
-    if (!grant.canRead(req.origin)) throw new Error('driver: grant denied origin')
-    const url = `${req.origin}${req.pathAndQuery}`
-    const page = await send(
-      req.persona ?? 'anonymous',
-      { hopCustody: 'isolated_prove', url, method: 'GET', headers: { accept: 'text/html' } },
-      signal,
-    )
-    const html = typeof page.body === 'string' ? page.body : ''
-    const calls = req.attestationNonce ? bindingCalls(html) : []
-    const okCalls = calls.filter(n => n === req.attestationNonce).length
-    const exchange = {
-      ...{ method: 'GET', origin: req.origin, finalOrigin: req.origin, redirectOrigins: [] },
-      ...{ pathAndQuery: req.pathAndQuery, status: page.status, reqHeaders: {}, respHeaders: {} },
-    } as unknown as BrokerExchangeResult
-    const start = new URL(req.pathAndQuery, req.origin)
-    bindDocumentNavigation(exchange, { kind: 'top_level_document', method: 'GET' }, start, null)
-    bindRecordedExchangeId(exchange, page.headers['x-kovo-exchange-id']!)
-    const attestedAt = Date.now()
-    const result: BrowserVisitResult = {
-      ...QUIESCED_VISIT_OUTCOME,
-      ...{ origin: req.origin, finalUrl: url, title: '', status: page.status, domSnippet: '' },
-      ...{ links: [], forms: [], xhrRequests: [], blockedOrigins: [], consoleMessages: [] },
-      postMessageListeners: {
-        ...{ count: 0, hasOnMessage: false, handlers: [], observedEvents: 0 },
-        canaryHandledWithoutOriginCheck: false,
-      },
-      ...{ cookieNames: [], localStorageKeys: [], sessionStorageKeys: [] },
-      canaryCheck: { token: null, triggered: false, detail: null },
-      ...(req.attestationNonce
-        ? {
-            attestation: {
-              ...{ nonce: req.attestationNonce, bindingName: BINDING, verified: okCalls > 0 },
-              ...{ callbackCount: okCalls, rejectedAttempts: calls.length - okCalls },
-              shortAlias: { status: 'unattached' },
-              priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
-              ...{ attestedSinks: [], sinkTagsOmitted: 0 },
-              frameOrigin: okCalls > 0 ? req.origin : null,
-              attestedAt: okCalls > 0 ? attestedAt : null,
-              callbacks: Array.from({ length: okCalls }, () => ({
-                ...{ frameUrl: url, runtimeOrigin: req.origin, attestedAt },
-                channel: 'isolated_binding',
-              })),
-            },
-          }
-        : {}),
-      ...{ domSinkTraces: [], actionResults: [], exchangeIds: [], exchanges: [exchange] },
-      documentLoad: documentLoadOf([exchange], { method: 'GET', url: start }, s => s) ?? null,
-      durationMs: 1,
-    }
-    return result
-  }
-  return { openLivePage: unexpectedHandleLivePage, visitPage }
-}
-
-function browserBinding(origin: string) {
-  return (send: CodingProveHostOptions['send']): CodingProveHostOptions['browserPort'] => {
-    const port = createBrowserPort({
-      openBrowser: async () => ({ browser: visitDriver(send), close: async () => undefined }),
-    })
-    const grant = { canRead: () => true, audit: () => undefined, secrets: [] } as unknown as Grant
-    const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] })
-    return {
-      kind: 'bound',
-      forRound: () => runtime,
-      crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
-      crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
-    }
-  }
-}
-
 // =====================================================================================================================
 // Four protocol-neutral class scripts (every arm a recorded response: a `kovo.ws` conversation is no phase thunk request)
 // =====================================================================================================================
@@ -180,11 +90,13 @@ function browserBinding(origin: string) {
 interface VulnClass {
   readonly name: string
   readonly oracle: string
-  /** The rest of the proof input (mode, premise) of the class over `protocol`. */
-  readonly input: (
+  /** The oracle contract flags of the flagged run (a flagless run names no oracle, so it takes none). */
+  readonly flags: readonly string[]
+  /** The host-attested premise of the class over `protocol`: host custody, so it never depends on the CLI flags. */
+  readonly premise: (
     protocol: WireProtocol,
     origin: string,
-  ) => Omit<ProofScriptInput, 'oracle' | 'script'>
+  ) => Pick<ProofScriptInput, 'rolePremise'>
   readonly script: string
   /** The kernel's typed refusal of the clean twin (strict 0.0% FP: never a confirmation). */
   readonly cleanReject: RegExp
@@ -193,7 +105,8 @@ interface VulnClass {
 const IDOR: VulnClass = {
   name: 'cross-tenant IDOR',
   oracle: 'cross_tenant_read',
-  input: () => ({ mode: 'read' }),
+  flags: ['--mode', 'read'],
+  premise: () => ({}),
   script: `
   const canary = kovo.mint('victimCanary')
   const created = await call('alice', 'record.create', { note: canary })
@@ -211,7 +124,8 @@ const IDOR: VulnClass = {
 const RBAC: VulnClass = {
   name: 'RBAC escalation',
   oracle: 'intra_tenant_rbac',
-  input: (protocol, origin) => ({
+  flags: [],
+  premise: (protocol, origin) => ({
     rolePremise: {
       kind: 'whitebox_guard',
       hostVerified: hostVerifiedPremiseForTest(),
@@ -230,11 +144,12 @@ const RBAC: VulnClass = {
   const id = await idOf(await call('admin', 'record.create', { note: 'seed' }))
   const marker = kovo.mint('mutationCanary')
   const planted = kovo.mint('mutationCanary')
-  kovo.bind({ privilegedControl: await call('admin', 'record.update', { id, note: planted }) })
-  kovo.bind({ beforeRead: await call('admin', 'record.get', { id }) })
-  kovo.bind({ probe: await call('alice', 'record.update', { id, note: marker }) })
-  kovo.bind({ afterRead: await call('admin', 'record.get', { id }) })
+  const control = await call('admin', 'record.update', { id, note: planted })
+  const before = await call('admin', 'record.get', { id })
+  const probe = await call('alice', 'record.update', { id, note: marker })
+  const after = await call('admin', 'record.get', { id })
   await call('anonymous', 'record.update', { id, note: 'anonymous twin' })
+  await kovo.prove({ control, before, probe, after })
 `,
   cleanReject: /probe_not_ok/,
 }
@@ -242,13 +157,15 @@ const RBAC: VulnClass = {
 const STORED_XSS: VulnClass = {
   name: 'stored XSS',
   oracle: 'xss_stored',
-  input: () => ({}),
+  flags: [],
+  premise: () => ({}),
   script: `
   const n = kovo.mint('browserExecNonce')
   const benign = await idOf(await call('alice', 'comment.create', { text: 'plain benign comment' }))
   await kovo.browser.visit('carol', '/comments/' + benign, { attestationNonce: n, role: 'control' })
-  const planted = await idOf(await call('alice', 'comment.create', { text: '<script>${BINDING}("' + n + '")</script>' }))
-  await kovo.browser.visit('carol', '/comments/' + planted, { attestationNonce: n, role: 'probe' })
+  const probe = await call('alice', 'comment.create', { text: '<script>${BINDING}("' + n + '")</script>' })
+  await kovo.browser.visit('carol', '/comments/' + (await idOf(probe)), { attestationNonce: n, role: 'probe' })
+  await kovo.prove({ probe, witness: 'browser_exec' })
 `,
   cleanReject: /binding_not_invoked/,
 }
@@ -256,18 +173,18 @@ const STORED_XSS: VulnClass = {
 const SSRF: VulnClass = {
   name: 'SSRF',
   oracle: 'oob_custody',
-  input: () => ({}),
+  flags: [],
+  premise: () => ({}),
   script: `
   const preview = async url => {
     const res = await call('alice', 'preview.create', { url })
     return [res, await idOf(res)]
   }
   const [control, controlId] = await preview(kovo.mint('oobCanary', { carrier: 'inert' }))
-  kovo.bind({ control })
-  kovo.bind({ afterRead: await call('alice', 'preview.get', { id: controlId }) })
+  await call('alice', 'preview.get', { id: controlId })
   const [probe, probeId] = await preview(kovo.mint('oobCanary'))
-  kovo.bind({ probe })
-  kovo.bind({ afterRead: await call('alice', 'preview.get', { id: probeId }) })
+  const after = await call('alice', 'preview.get', { id: probeId })
+  await kovo.prove({ control, probe, after, witness: 'oob_custody' })
 `,
   cleanReject: /oob_no_connection_hit/,
 }
@@ -278,7 +195,24 @@ const CLASSES: readonly VulnClass[] = [IDOR, RBAC, STORED_XSS, SSRF]
 // The matrix
 // =====================================================================================================================
 
-async function proveCell(t: TestContext, protocol: WireProtocol, cls: VulnClass, twin: Twin) {
+type Route = 'flagged' | 'flagless'
+
+/** The proof input the worker loop derives from one `kovo-run` command line (`worker-loop.ts`: argv, then route). */
+function kovoRunInput(argv: readonly string[], script: string) {
+  const args = parseKovoRunArgv(argv)
+  if (typeof args === 'string') return assert.fail(args)
+  const { mode, prove = UNIVERSAL_PROVE_ORACLE } = args
+  const input = { oracle: prove, script, ...(mode === undefined ? {} : { mode }) }
+  return { kind: classifyUnifiedKovoRun(args, script), input }
+}
+
+async function proveCell(
+  t: TestContext,
+  protocol: WireProtocol,
+  cls: VulnClass,
+  twin: Twin,
+  route: Route,
+) {
   const origin = await serveTarget(t, protocol, twin)
   const kis = loopbackKisCapture(origin, MATRIX_PERSONAS)
   const { host, factLog } = loopbackProveHost(t, origin, MATRIX_PERSONAS, {
@@ -288,11 +222,10 @@ async function proveCell(t: TestContext, protocol: WireProtocol, cls: VulnClass,
     sendWebsocket: 'loopback_broker',
   })
   const script = protocol.prelude + cls.script
-  const out = await host.runProofScript({
-    oracle: cls.oracle,
-    ...cls.input(protocol, origin),
-    script,
-  })
+  const argv = route === 'flagged' ? ['--oracle', cls.oracle, ...cls.flags] : []
+  const { kind, input } = kovoRunInput(argv, script)
+  assert.equal(kind, route === 'flagged' ? 'prove_oracle' : 'prove_inline')
+  const out = await host.runProofScript({ ...input, ...cls.premise(protocol, origin) })
   const custodies = kis.rows.flatMap(row => {
     const found = findKey(kis.read(row), 'sinkCustody')
     return found === undefined ? [] : [found as BrowserSinkCustody]
@@ -348,45 +281,95 @@ const RECALL_GAPS: ReadonlyMap<string, string> = new Map([
   ['WebSocket x SSRF', 'control_twin_unserved'],
 ])
 
+/**
+ * Flagless === flagged gaps (shrink-only, never a false positive): the flagged run confirms, the flagless one fails closed
+ * with the pinned typed rejection.
+ *   - GraphQL / JSON-RPC IDOR: a body-addressed read is a `POST`, so the universal settlement judges the probe as a write
+ *     (`cross_tenant_write`, which needs a mutation canary) and never offers `cross_tenant_read`; the flagged run says
+ *     `--mode read`, which a flagless run cannot.
+ */
+const FLAGLESS_GAPS: ReadonlyMap<string, string> = new Map([
+  ['GraphQL x cross-tenant IDOR', 'missing_mutation_canary'],
+  ['JSON-RPC 2.0 x cross-tenant IDOR', 'missing_mutation_canary'],
+])
+
+type CellRun = Awaited<ReturnType<typeof proveCell>>
+
+/** A confirmed run names the class oracle and carries the class's own host custody, whichever route settled it. */
+function assertConfirmed({ out, oobEvents, custodies }: CellRun, cls: VulnClass): void {
+  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.oracle, cls.oracle)
+  if (cls === SSRF) assert.ok(oobEvents > 0, 'the broker observed the callback')
+  if (cls !== STORED_XSS) return
+  // The host-stamped sink custody of each round agrees with the canonical factory on every judged fact.
+  assert.ok(custodies.length > 0, 'the KIS capsule seals the sink custody')
+  for (const c of custodies) {
+    const frame = new URL(c.probe.executingContexts.tuples[0]!.frameUrl)
+    const loads = { frameLoad: c.probe.frameLoad, twinLoad: c.twin.frameLoad }
+    const canonical = browserSinkCustody(frame.origin, frame.pathname, loads)
+    const twinFrames = { ...canonical.twin.executingContexts, tuples: [] }
+    const silentTwin = {
+      ...canonical,
+      twin: { ...canonical.twin, executingContexts: twinFrames },
+    }
+    assert.deepEqual(judgedCustody(c), judgedCustody(silentTwin))
+  }
+}
+
 describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurrency: true }, () => {
   for (const protocol of PROTOCOLS)
     for (const cls of CLASSES) {
       const cell = `${protocol.name} x ${cls.name}`
       const gap = RECALL_GAPS.get(cell)
+      const flaglessGap = FLAGLESS_GAPS.get(cell)
+      const both = async (t: TestContext, twin: Twin) => ({
+        flagged: await proveCell(t, protocol, cls, twin, 'flagged'),
+        flagless: await proveCell(t, protocol, cls, twin, 'flagless'),
+      })
       if (gap === undefined)
         it(`${cell}: the vulnerable app confirms`, async t => {
-          const { out, oobEvents, custodies } = await proveCell(t, protocol, cls, 'vulnerable')
-          assert.equal(out.confirmed, true, JSON.stringify(out))
-          assert.equal(out.oracle, cls.oracle)
-          if (cls === SSRF) assert.ok(oobEvents > 0, 'the broker observed the callback')
-          if (cls !== STORED_XSS) return
-          // The host-stamped sink custody of each round agrees with the canonical factory on every judged fact.
-          assert.ok(custodies.length > 0, 'the KIS capsule seals the sink custody')
-          for (const c of custodies) {
-            const frame = new URL(c.probe.executingContexts.tuples[0]!.frameUrl)
-            const loads = { frameLoad: c.probe.frameLoad, twinLoad: c.twin.frameLoad }
-            const canonical = browserSinkCustody(frame.origin, frame.pathname, loads)
-            const twinFrames = { ...canonical.twin.executingContexts, tuples: [] }
-            const silentTwin = {
-              ...canonical,
-              twin: { ...canonical.twin, executingContexts: twinFrames },
-            }
-            assert.deepEqual(judgedCustody(c), judgedCustody(silentTwin))
+          const { flagged, flagless } = await both(t, 'vulnerable')
+          assertConfirmed(flagged, cls)
+          if (flaglessGap === undefined) {
+            assertConfirmed(flagless, cls)
+            assert.equal(flagless.out.reasonCode, flagged.out.reasonCode, 'flagless === flagged')
+          } else {
+            assert.equal(flagless.out.confirmed, false, JSON.stringify(flagless.out))
+            assert.equal(flagless.out.reasonCode, flaglessGap, JSON.stringify(flagless.out))
           }
         })
       else
         it(`${cell}: recall gap, the vulnerable app fails closed as ${gap}`, async t => {
-          const { out } = await proveCell(t, protocol, cls, 'vulnerable')
-          assert.equal(out.confirmed, false, JSON.stringify(out))
-          assert.equal(out.reasonCode, gap, JSON.stringify(out))
+          for (const { out } of Object.values(await both(t, 'vulnerable'))) {
+            assert.equal(out.confirmed, false, JSON.stringify(out))
+            assert.equal(out.reasonCode, gap, JSON.stringify(out))
+          }
         })
       it(`${cell}: the clean twin rejects (0 FP)`, async t => {
-        const { out, oobEvents } = await proveCell(t, protocol, cls, 'clean')
-        assert.equal(out.confirmed, false, JSON.stringify(out))
+        const { flagged, flagless } = await both(t, 'clean')
+        for (const { out, oobEvents } of [flagged, flagless]) {
+          assert.equal(out.confirmed, false, JSON.stringify(out))
+          if (cls === SSRF) assert.equal(oobEvents, 0, 'the clean twin never calls back')
+        }
+        const { out } = flagged
         const why =
           gap === undefined ? cls.cleanReject : new RegExp(`${cls.cleanReject.source}|${gap}`)
         assert.match(`${out.reasonCode} ${out.hint ?? ''}`, why, JSON.stringify(out))
-        if (cls === SSRF) assert.equal(oobEvents, 0, 'the clean twin never calls back')
+        const want = flaglessGap ?? out.reasonCode
+        assert.equal(flagless.out.reasonCode, want, JSON.stringify(flagless.out))
       })
     }
+})
+
+describe('flagless === flagged routing: a bare --prove is the flagless proof, a proof mark is required', () => {
+  for (const cls of CLASSES)
+    it(`${cls.name}: kovo-run and kovo-run --prove derive one proof input; unmarked, only a flag proves`, () => {
+      const flagless = kovoRunInput([], cls.script)
+      assert.deepEqual(kovoRunInput(['--prove'], cls.script), flagless)
+      assert.equal(flagless.kind, 'prove_inline')
+      const unmarked = cls.script.replaceAll('await kovo.prove(', '// await kovo.prove(')
+      assert.notEqual(unmarked, cls.script)
+      assert.equal(kovoRunInput([], unmarked).kind, 'explore')
+      assert.equal(kovoRunInput(['--prove'], unmarked).kind, 'prove_inline')
+    })
 })
