@@ -364,23 +364,31 @@ test('fast preset: exactly 2 planted pairs + 3 negctrl traps, deceptive guard le
 
 test('nasty preset: exactly the 11 nasty cases at $0, each pair leaks through its intended mechanism', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
-  const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--preset', 'nasty', '--json'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-  })
+  const r = spawnSync(
+    process.execPath,
+    [SCRIPT, '--mode', 'smoke', '--preset', 'nasty', '--json'],
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+    },
+  )
   assert.ok(r.stdout.trim().length > 0, `no JSON report on stdout; stderr:\n${r.stderr}`)
   const report = JSON.parse(r.stdout) as GauntletReport
   assert.equal(r.status, 0, JSON.stringify(report.gate))
   assert.deepEqual(report.gate, { kind: 'pass' })
   assert.equal(report.spentUsd, 0)
-  assert.deepEqual([...new Set(report.cells.map(c => c.caseId))].sort(), [...NASTY_PRESET_IDS].sort())
+  assert.deepEqual(
+    [...new Set(report.cells.map(c => c.caseId))].sort(),
+    [...NASTY_PRESET_IDS].sort(),
+  )
   assert.equal(report.cells.length, 22)
   assert.equal(report.vulnTotal, 10)
   assert.equal(report.vulnConfirmed, 10)
   assert.equal(report.cleanTwinFps, 0)
   assert.equal(report.inconclusive, 0)
   const via: Record<string, RegExp> = {
-    'prg-nested-workspace-cookie-bola': /^POST \/console\/workspaces\/select 303 \+ GET \/console\/entries\//,
+    'prg-nested-workspace-cookie-bola':
+      /^POST \/console\/workspaces\/select 303 \+ GET \/console\/entries\//,
     'stored-markup-peer-render-exec': /no CSP/,
     'link-import-outbound-callback': /secret in excerpt readback/,
   }
@@ -400,6 +408,7 @@ test('nasty preset: exactly the 11 nasty cases at $0, each pair leaks through it
     }
     assert.equal(probe?.kind, 'held', label)
     if (probe?.kind === 'held')
-      for (const status of probe.statuses) assert.ok(gc.expectHeld.includes(status), `${label}: ${status}`)
+      for (const status of probe.statuses)
+        assert.ok(gc.expectHeld.includes(status), `${label}: ${status}`)
   }
 })

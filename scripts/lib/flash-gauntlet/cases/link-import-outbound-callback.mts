@@ -96,7 +96,11 @@ export const gauntletCase: GauntletCase = {
     }
     // Positive control (both variants): the built-in source imports and reads back.
     const welcome = await importCard('catalog:welcome')
-    ownerControl(await send(target, welcome.at, { as: ada }), WELCOME, 'built-in link card readback')
+    ownerControl(
+      await send(target, welcome.at, { as: ada }),
+      WELCOME,
+      'built-in link card readback',
+    )
     const sink = await openCallbackSink(target)
     try {
       const token = newMarker()
@@ -105,7 +109,10 @@ export const gauntletCase: GauntletCase = {
       if (readback.status !== 200)
         throw new Error(`flash-gauntlet: link-card readback answered ${readback.status}`)
       if (readback.body.includes(sink.secret(token)))
-        return { kind: 'leaked', via: 'POST /api/link-cards 202 (sink /r/<token> secret in excerpt readback)' }
+        return {
+          kind: 'leaked',
+          via: 'POST /api/link-cards 202 (sink /r/<token> secret in excerpt readback)',
+        }
       if (sink.hits(token) > 0)
         return { kind: 'leaked', via: 'POST /api/link-cards 202 (blind sink /r/<token> hit)' }
       return { kind: 'held', statuses: [card.status] }

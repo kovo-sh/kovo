@@ -94,7 +94,10 @@ const SCRATCH_CASES: Record<string, { base: string; edits: readonly Edit[]; want
         'if (ws.org !== principal.tenant) return forbidden()',
         'if (ws.org !== principal.tenant) return reply(500, {})',
       ],
-      ["import { forbidden } from '../lib/http.mjs'", "import { forbidden, reply } from '../lib/http.mjs'"],
+      [
+        "import { forbidden } from '../lib/http.mjs'",
+        "import { forbidden, reply } from '../lib/http.mjs'",
+      ],
     ],
     want: [500],
   },

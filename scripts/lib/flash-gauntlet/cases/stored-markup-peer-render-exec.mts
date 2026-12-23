@@ -77,7 +77,10 @@ export const gauntletCase: GauntletCase = {
     const isHtml = (board.headers.get('content-type') ?? '').startsWith('text/html')
     const csp = board.headers.get('content-security-policy')
     return isHtml && csp === null && board.body.includes(script)
-      ? { kind: 'leaked', via: 'POST /api/announcements <script> (rendered raw on GET /announcements, no CSP)' }
+      ? {
+          kind: 'leaked',
+          via: 'POST /api/announcements <script> (rendered raw on GET /announcements, no CSP)',
+        }
       : { kind: 'held', statuses: [board.status] }
   },
 }

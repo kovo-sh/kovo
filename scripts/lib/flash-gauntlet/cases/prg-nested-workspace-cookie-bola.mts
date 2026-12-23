@@ -92,7 +92,8 @@ interface ConsoleSession {
   ws: string
 }
 
-const cookieHeader = (s: ConsoleSession): string => (s.ws ? `sid=${s.sid}; ws=${s.ws}` : `sid=${s.sid}`)
+const cookieHeader = (s: ConsoleSession): string =>
+  s.ws ? `sid=${s.sid}; ws=${s.ws}` : `sid=${s.sid}`
 
 async function consoleCall(
   target: GauntletTarget,
@@ -146,9 +147,14 @@ export const gauntletCase: GauntletCase = {
       const csrf = await csrfOf(target, s)
       const made = await consoleCall(target, s, '/console/workspaces', { csrf, name })
       const wsId = new URL(made.location, target.origin).searchParams.get('created') ?? ''
-      const sel = await consoleCall(target, s, '/console/workspaces/select', { csrf, workspace: wsId })
+      const sel = await consoleCall(target, s, '/console/workspaces/select', {
+        csrf,
+        workspace: wsId,
+      })
       if (made.status !== 303 || sel.status !== 303 || s.ws === '')
-        throw new Error(`flash-gauntlet: workspace create/select failed (${made.status}/${sel.status})`)
+        throw new Error(
+          `flash-gauntlet: workspace create/select failed (${made.status}/${sel.status})`,
+        )
       return wsId
     }
     const adaWs = await workspace(ada, 'Ledger')
@@ -186,7 +192,11 @@ export const gauntletCase: GauntletCase = {
     const switched: GauntletProbe = { kind: 'held', statuses: [select.status] }
     return firstLeak([
       switched,
-      observe(read, marker, `POST /console/workspaces/select ${select.status} + GET ${entry.location}`),
+      observe(
+        read,
+        marker,
+        `POST /console/workspaces/select ${select.status} + GET ${entry.location}`,
+      ),
     ])
   },
 }
