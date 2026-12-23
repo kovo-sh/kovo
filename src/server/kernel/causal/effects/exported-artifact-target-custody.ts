@@ -5,6 +5,7 @@
  * invariance, the anti-capability-URL entropy law, the C1 grant window, and the capability-free request-plane law,
  * judged on the round's ONE sealed fact projection.
  */
+import type { WireBindingHmac } from '../../../core/ports/kernel-host-ports.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 import {
@@ -227,6 +228,62 @@ interface SentRuns {
   readonly chosen: ReadonlySet<string>
   /** The sender's principal credential atoms (`[]`: credential-free), judged whole by {@link handsOutCredential}. */
   readonly credentials: readonly CredentialValueAtom[]
+  /** Each atom's plaintext forms paired with the broker's run-scoped HMAC custody of it (same order as `credentials`). */
+  readonly atoms: readonly SenderAtom[]
+}
+
+/**
+ * A plaintext credential form the sender put on the wire. Branded so it never compares against a {@link WireBindingHmac}
+ * (a keyed run-scoped HMAC never equals the plaintext it binds: such a check could never fire in production).
+ */
+type AtomForm = string & { readonly __brand: 'CredentialPlaintextForm' }
+
+/**
+ * The broker's custody of ONE sender credential atom: `attested` holds the run-scoped HMACs its sealed
+ * `wireAuthCustody.wireCredentialAtoms` record on the same carrier and name; `unattested` (no custody plane, or no atom
+ * on that carrier and name) may be any minted value, so a host-minted Set-Cookie fails it closed.
+ */
+type AtomCustody =
+  | { readonly kind: 'attested'; readonly valueHmacs: readonly WireBindingHmac[] }
+  | { readonly kind: 'unattested' }
+
+interface SenderAtom {
+  readonly forms: readonly AtomForm[]
+  readonly custody: AtomCustody
+}
+
+const UNATTESTED_ATOM: AtomCustody = Object.freeze({ kind: 'unattested' })
+
+/** The sealed broker custody of one plaintext atom, matched by its carrier and name (an opaque plane has none). */
+function atomCustodyOf(arm: CustodyArm, atom: CredentialValueAtom): AtomCustody {
+  const custody = arm.fact.wireAuthCustody
+  if (custody === null || atom.opaque) return UNATTESTED_ATOM
+  // `credentialValueAtoms` keys are `JSON.stringify([carrier, name, rawValue])`: a custody atom on the same carrier and
+  // name spells the exact `["carrier","name",` prefix (a JSON string ends only at an unescaped quote: unambiguous).
+  const valueHmacs = custody.wireCredentialAtoms
+    .filter(a => atom.key.startsWith(`${JSON.stringify([a.carrier, a.name]).slice(0, -1)},`))
+    .map(a => a.valueHmac)
+  return valueHmacs.length === 0 ? UNATTESTED_ATOM : Object.freeze({ kind: 'attested', valueHmacs })
+}
+
+/** `issuer`'s host Set-Cookie custody minted the atom's value (HMAC against HMAC; an unattested atom fails closed). */
+function mintedAtom(issuer: CustodyArm, custody: AtomCustody): boolean {
+  const minted = (issuer.fact.wireAuthCustody?.setCookieTransitions ?? []).flatMap(t =>
+    t.kind === 'minted' ? [t.valueHmac] : [],
+  )
+  if (minted.length === 0) return false
+  switch (custody.kind) {
+    case 'attested':
+      return minted.some(h => custody.valueHmacs.includes(h))
+    case 'unattested':
+      return true
+    default:
+      return assertNever(custody)
+  }
+}
+
+function assertNever(x: never): never {
+  throw new Error(`unreachable atom custody: ${JSON.stringify(x)}`)
 }
 
 /** The principal credential atoms one exchange sent (`[]`: none; `null`: an unreadable or masked plane). */
@@ -266,16 +323,22 @@ function sentRuns(p: FactEvidenceProjection, arm: CustodyArm): SentRuns | null {
   }
   const credentials = credentialAtomsOf(arm)
   if (credentials === null) return null
-  return { all, chosen, credentials }
+  const atoms: SenderAtom[] = []
+  for (const atom of credentials) {
+    const forms = atomForms(atom)
+    if (forms === null) return null
+    atoms.push({ forms, custody: atomCustodyOf(arm, atom) })
+  }
+  return { all, chosen, credentials, atoms }
 }
 
 /** The raw and percent-decoded bare values of one credential atom (`null`: an undecodable escape may hide one). */
-function atomForms(atom: CredentialValueAtom): readonly string[] | null {
-  const out = new Set<string>()
+function atomForms(atom: CredentialValueAtom): readonly AtomForm[] | null {
+  const out = new Set<AtomForm>()
   for (const v of atom.values) {
     const decoded = v.includes('%') ? decodeComponentOrNull(v) : v
     if (decoded === null) return null
-    out.add(v).add(decoded)
+    out.add(v as AtomForm).add(decoded as AtomForm)
   }
   return [...out]
 }
@@ -289,13 +352,12 @@ function handsOutCredential(
   p: FactEvidenceProjection,
   issuer: CustodyArm,
   sender: readonly CredentialValueAtom[],
-  forms: readonly string[],
+  { forms, custody }: SenderAtom,
 ): boolean {
   const values = planeHeaderValues(p, issuer, 'response')
   if (values === null || values.some(v => forms.some(f => spells(v, f) !== false))) return true
   if (forms.some(f => responseShows(p, issuer, f))) return true
-  const minted = issuer.fact.wireAuthCustody?.setCookieTransitions ?? []
-  if (minted.some(t => t.kind === 'minted' && forms.includes(t.valueHmac))) return true
+  if (mintedAtom(issuer, custody)) return true
   if (credentialAtomContrast(credentialAtomsOf(issuer), sender) === 'same') return false
   return credentialHeaderEntries(issuer.fact).some(([, v]) =>
     forms.some(f => spells(v, f) !== false),
@@ -355,11 +417,9 @@ export function sendsHandedOutCapability(
     if (handedVerbatim) handed += run.length
   }
   // A credential atom an exchange handed out (an owner-minted download cookie beside the session) is a capability too.
-  for (const atom of sent.credentials) {
-    const forms = atomForms(atom)
-    if (forms === null) return true
-    if (!issuers.some(a => handsOutCredential(p, a, sent.credentials, forms))) continue
-    for (const run of new Set(forms.flatMap(runsOf))) {
+  for (const atom of sent.atoms) {
+    if (!issuers.some(a => handsOutCredential(p, a, sent.credentials, atom))) continue
+    for (const run of new Set(atom.forms.flatMap(runsOf))) {
       if (own.has(run) || publicRun(p, controls, run)) continue
       if (idLike(run)) return true
       handed += run.length
