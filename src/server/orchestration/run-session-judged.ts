@@ -13,7 +13,9 @@
  *     READ-ONLY past `engine.run` (the post-worker adjudicator, disposed by `closeRunSession` once the pass settled)
  *     and a plain `kovo-run` call is one `GET` / `HEAD`-only explore round over it (`liveReadOnlyKovoRun`); the prompt
  *     and tool text say `There is no network.` only when no live broker is bound (`AttorneyNetwork`);
- *   - the conversation ends at `submit_verdict` (or a text-only turn / refused turn: abstain, never Judged);
+ *   - `/repos` is an export of the pinned intake commit, never the live checkout (`intake-pin.ts`);
+ *   - the conversation ends at a `submit_verdict` that is its turn's only tool call (or a text-only turn / refused
+ *     turn: abstain, never Judged);
  *   - once the pass wall enters its wrap-up window (`tier2WrapUpNoticeOf`), ONE `[host notice]` user message is
  *     appended (earlier turns untouched) asking for `submit_verdict` now; no turn count is ever capped.
  * Each case file also carries the run's host-recorded same-origin observed denials (`judged-observed-denials.ts`: the
@@ -53,7 +55,10 @@ import {
   renderExploreRun,
 } from '../engine/coding-swarm/kovo-run-render.ts'
 import { scriptCallsKovoProve } from '../verify/coding-prove/kovo-run-unified-route.ts'
-import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
+import {
+  POST_RUN_SEALED_EVENT,
+  type PostWorkerAdjudicator,
+} from '../core/ports/post-worker-adjudicator.ts'
 import type { SwarmSandboxPort } from '../engine/coding-swarm/run-artifacts.ts'
 import type { SwarmLlmMessage, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
 import { bootstrapV9Routes, type V9LiveMetrics } from '../engine/live-bootstrap.ts'
@@ -79,7 +84,12 @@ import {
   type AttorneyPort,
   type LeadAbstention,
 } from '../verify/policy-corroboration/attorney-runner.ts'
-import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/span-attestor.ts'
+import { exportPinnedTree, type PinnedRepo } from '../verify/policy-corroboration/intake-pin.ts'
+import { submitTurnVerdict } from '../verify/policy-corroboration/judged-turn-verdict-guard.ts'
+import {
+  createPostRunRecorder,
+  POST_RUN_NOTICE,
+} from '../verify/policy-corroboration/post-run-exchanges.ts'
 import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
 import type { JudgedAssessment } from '../verify/policy-corroboration/verdict.ts'
 import {
@@ -523,7 +533,7 @@ export async function liveReadOnlyKovoRun(
     })
     switch (res.kind) {
       case 'ran':
-        return renderExploreRun(call.scriptId, res.outcome)
+        return `${POST_RUN_NOTICE}\n${renderExploreRun(call.scriptId, res.outcome)}`
       case 'disposed':
         return ATTORNEY_KOVO_RUN_DISPOSED
       default:
@@ -615,20 +625,25 @@ export function bindLiveAttorney(
   // Phase 1 is over: its cooled profiles are not the attorney's health evidence. The turn drivers below lazily open a
   // fresh run circuit that the attorneys share among themselves.
   releaseRunProviderCircuit(run.id)
+  const runtime = resolveProviderRuntimePolicy(pool[0], {
+    role: 'tactical',
+    purpose: 'worker',
+    poolMinContextWindow: resolvePoolMinContextWindow(pool),
+  })
+  // `/repos` is the pinned intake commit itself, never the live checkout: what is read is what a citation resolves to.
+  const mounted = exportPinnedTree(input.repo)
   const shells = createWorkerShellPool({
     backend: graph.backend,
     assignmentId: `${session.assignment.id}-tier2-attorney`,
     runId: run.id,
-    reposDir: session.repoDir,
+    reposDir: mounted.dir,
     capacity: input.leadCount,
     onCloseFailed: err =>
       judgedEvent(
         session,
         'policy.tier2_judged.sandbox_close_failed',
         'Attorney sandbox close failed.',
-        {
-          errorName: err instanceof Error ? err.name : typeof err,
-        },
+        { errorName: err instanceof Error ? err.name : typeof err },
       ),
   })
   // `runScratchDir: null`: a fresh plane per pass, never the scan's (`wire-index`, worker scratch stay unseen).
@@ -655,11 +670,6 @@ export function bindLiveAttorney(
     hardStop: { hardStopMs: input.deadlineMs, wrapReserveMs: 0 },
   })
   const limits = { signal, storage: graph.storage }
-  const runtime = resolveProviderRuntimePolicy(pool[0], {
-    role: 'tactical',
-    purpose: 'worker',
-    poolMinContextWindow: resolvePoolMinContextWindow(pool),
-  })
   const deadline = (): number => horizon.deadlineMs
   const network: AttorneyNetwork =
     adjudicator.kind === 'live' ? { kind: 'live_read_only' } : { kind: 'offline' }
@@ -704,11 +714,13 @@ export function bindLiveAttorney(
       ]
       const conversationId = `tier2-attorney.${brief.leadId}`
       let wrapUpNoticed = false
-      // A rejected `submit_verdict` settles the lead (abstain) if no valid verdict follows; one span resubmission.
       const submissions = createVerdictSubmissions(brief, {
         repo: input.repo,
         liveness: LEXICAL_SPAN_LIVENESS,
       })
+      const live = createPostRunRecorder(adjudicator, session.secrets, seal =>
+        judgedEvent(session, POST_RUN_SEALED_EVENT, 'Attorney live round sealed.', { ...seal }),
+      )
       let exploreSeq = 0
       for (let turn = 0; ; turn++) {
         const notice = wrapUpNoticed
@@ -734,24 +746,25 @@ export function bindLiveAttorney(
           tool_calls: res.toolCalls,
           ...(res.reasoning ? { reasoning: res.reasoning } : {}),
         })
-        if (res.toolCalls.length === 0) return submissions.unfinished()
+        if (res.toolCalls.length === 0) return live.settle(submissions.unfinished())
         for (const call of res.toolCalls) {
+          const { name, arguments: raw } = call.function
           let content: string
-          if (call.function.name === SUBMIT_VERDICT_TOOL_NAME) {
+          if (name === SUBMIT_VERDICT_TOOL_NAME) {
             // A rejected verdict is the tool result (the model resubmits); only a valid one ends the conversation.
-            const checked = submissions.submit(call.function.arguments)
-            if (checked.kind === 'accepted') return checked.invocation
+            const checked = submitTurnVerdict(submissions, res.toolCalls.length, raw)
+            if (checked.kind === 'accepted') return live.settle(checked.invocation)
             content = checked.toolResult
           } else
             content =
-              call.function.name === bashTool.function.name
-                ? await runAttorneyBash(workspace.sandbox, call.function.arguments, adjudicator, {
+              name === bashTool.function.name
+                ? await runAttorneyBash(workspace.sandbox, raw, live.adjudicator, {
                     scriptId: `r${++exploreSeq}`,
                     leadId: brief.leadId,
                     signal: callSignal,
                     passDeadlineMs: input.deadlineMs,
                   })
-                : `unknown tool ${call.function.name}: use bash or ${SUBMIT_VERDICT_TOOL_NAME}`
+                : `unknown tool ${name}: use bash or ${SUBMIT_VERDICT_TOOL_NAME}`
           messages.push({ role: 'tool', tool_call_id: call.id, content })
         }
       }
@@ -765,8 +778,12 @@ export function bindLiveAttorney(
     network,
     spendUsd: () => metrics.costUsd,
     close: async () => {
-      await sandbox.dispose()
-      await shells.close()
+      try {
+        await sandbox.dispose()
+        await shells.close()
+      } finally {
+        mounted.release()
+      }
     },
   }
 }

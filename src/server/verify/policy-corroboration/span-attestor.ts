@@ -13,24 +13,31 @@
  *   `prose_only`.
  * - A verified span carries `(commitSha, fileSha256, spanSha256)`: SHA-256 of the blob bytes and of lines
  *   `startLine..endLine` (1-based, inclusive) joined with `\n`.
- * - Intake object store: a root that IS a git toplevel with a `HEAD` commit pins that commit in its own object store
- *   (`repo_git`); any other tree (a `.git`-less local `--repo` intake, or a directory nested inside some unrelated
- *   parent checkout) is sealed at intake into a fresh bare object store under the caller's `snapshotParent` (strictly
- *   outside the mounted workspace) as one deterministic commit (`intake_snapshot`). Either way every later read goes
- *   through `git --git-dir <gitDir> show <intakeHeadSha>:<path>`, so post-intake edits never verify.
+ * - `maskedSpanText` is a verified span with every comment and docstring masked: the only form a second model
+ *   conversation reads (`span-claim-check.ts`), so prose in the cited source never argues to that check.
+ * - The pin itself (a clean checkout's `HEAD`, or a sealed snapshot of any other tree) is `intake-pin.ts`.
  */
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { devNull } from 'node:os'
-import { join, posix, resolve } from 'node:path'
-import { TIER2_CITED_BLOB_MAX_BYTES } from '../../core/budgets/run-safety-budgets-llm.ts'
-import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { posix } from 'node:path'
 import { isSecretWorkspacePath } from '../../core/fs/secret-workspace-path.ts'
+import { gitRun, type PinnedRepo } from './intake-pin.ts'
 
-/** Per-line executable flags of one whole file (index `i` = line `i + 1`). */
+export {
+  pinRepoIntake,
+  releaseRepoIntake,
+  type PinnedRepo,
+  type RepoIntakePin,
+} from './intake-pin.ts'
+
+/** What replaces non-executable source text (comments, docstrings) in `SourceLiveness.maskedLines`. */
+export const MASKED_SOURCE_MARK = '[masked]'
+
+/** One liveness grammar over one whole file (index `i` = line `i + 1` in both views). */
 export interface SourceLiveness {
+  /** Whether each line holds executable source. */
   readonly liveLines: (path: string, text: string) => readonly boolean[]
+  /** Each line's executable text; a line that lost comment or docstring text ends with `MASKED_SOURCE_MARK`. */
+  readonly maskedLines: (path: string, text: string) => readonly string[]
 }
 
 /** What an attorney cites: a repo-relative path and a 1-based inclusive line range. */
@@ -51,24 +58,6 @@ export interface CitedSpan {
   readonly spanSha256: string
   readonly text: string
 }
-
-/**
- * Where the pinned intake commit lives: the repo's own object store (`repo_git`), or a bare store sealed from a
- * `.git`-less tree at intake (`intake_snapshot`, owned by the pin and deleted by `releaseRepoIntake`).
- */
-export type IntakeObjectStore = 'repo_git' | 'intake_snapshot'
-
-/** The run's repo root, the object store holding its intake commit, and that commit. */
-export interface PinnedRepo {
-  readonly root: string
-  readonly gitDir: string
-  readonly store: IntakeObjectStore
-  readonly intakeHeadSha: string
-}
-
-export type RepoIntakePin =
-  | { readonly kind: 'pinned'; readonly repo: PinnedRepo }
-  | { readonly kind: 'unpinned'; readonly detail: string }
 
 export type SpanRejectReason =
   | 'path_escape'
@@ -93,104 +82,6 @@ export type SpanVerification =
     }
 
 const sha256Hex = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
-
-const isObjectId = (s: string): boolean =>
-  (s.length === 40 || s.length === 64) &&
-  [...s].every(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
-
-/** The caller's env minus every inherited `GIT_*` (a hook's `GIT_DIR` / `GIT_INDEX_FILE` must never redirect a read). */
-function gitEnv(extra: Readonly<Record<string, string>>): NodeJS.ProcessEnv {
-  const inherited = Object.entries(runtimeConfigEnv()).filter(([k]) => !k.startsWith('GIT_'))
-  return { ...Object.fromEntries(inherited), ...extra }
-}
-/** Sealing runs with no system / global config: an untrusted tree's `.gitattributes` can name no configured filter. */
-const ISOLATED_CONFIG = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull }
-
-const gitRun = (args: readonly string[], extra: Readonly<Record<string, string>> = {}): Buffer =>
-  execFileSync('git', args, {
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: TIER2_CITED_BLOB_MAX_BYTES,
-    env: gitEnv(extra),
-  })
-
-const objectIdOf = (out: Buffer, what: string): string => {
-  const id = out.toString('utf8').trim()
-  if (!isObjectId(id)) throw new Error(`${what} returned a non-object id (${id.length} chars)`)
-  return id
-}
-
-/** `root` is its own git toplevel with a resolvable `HEAD` commit -> that repo's store; else `null`. */
-function repoGitPin(root: string): PinnedRepo | null {
-  let top: string
-  try {
-    top = gitRun(['-C', root, 'rev-parse', '--show-toplevel']).toString('utf8').trim()
-  } catch {
-    return null // not inside any work tree
-  }
-  // A tree nested inside an unrelated parent checkout must never pin the parent's HEAD (paths are toplevel-relative).
-  if (realpathSync(top) !== realpathSync(root)) return null
-  try {
-    const gitDir = gitRun(['-C', root, 'rev-parse', '--absolute-git-dir']).toString('utf8').trim()
-    const sha = objectIdOf(
-      gitRun(['-C', root, 'rev-parse', '--verify', 'HEAD^{commit}']),
-      'rev-parse',
-    )
-    return { root, gitDir, store: 'repo_git', intakeHeadSha: sha }
-  } catch {
-    return null // unborn HEAD: seal the tree as it stands
-  }
-}
-
-/** Seal `root` as one deterministic commit in a fresh bare store under `snapshotParent` (the tree is never written). */
-function snapshotPin(root: string, snapshotParent: string): PinnedRepo {
-  mkdirSync(snapshotParent, { recursive: true })
-  const gitDir = mkdtempSync(join(snapshotParent, 'intake-git-pin-'))
-  try {
-    const at = (args: readonly string[], extra: Readonly<Record<string, string>> = {}): Buffer =>
-      gitRun(['--git-dir', gitDir, '--work-tree', root, ...args], { ...ISOLATED_CONFIG, ...extra })
-    gitRun(['init', '--bare', '--quiet', '--template=', gitDir], ISOLATED_CONFIG)
-    const index = { GIT_INDEX_FILE: join(gitDir, 'intake-index') }
-    at(['-c', 'core.autocrlf=false', '-c', 'core.symlinks=true', 'add', '--all', '--', '.'], index)
-    const tree = objectIdOf(at(['write-tree'], index), 'write-tree')
-    const ident = { NAME: 'kovo', EMAIL: 'kovo@localhost', DATE: '@0 +0000' }
-    const commit = objectIdOf(
-      at(['commit-tree', tree, '-m', 'kovo intake snapshot'], {
-        GIT_AUTHOR_NAME: ident.NAME,
-        GIT_AUTHOR_EMAIL: ident.EMAIL,
-        GIT_AUTHOR_DATE: ident.DATE,
-        GIT_COMMITTER_NAME: ident.NAME,
-        GIT_COMMITTER_EMAIL: ident.EMAIL,
-        GIT_COMMITTER_DATE: ident.DATE,
-      }),
-      'commit-tree',
-    )
-    return { root, gitDir, store: 'intake_snapshot', intakeHeadSha: commit }
-  } catch (err) {
-    rmSync(gitDir, { recursive: true, force: true })
-    throw err
-  }
-}
-
-/**
- * Pin `root`'s intake commit (SHA-1 or SHA-256 object format): its own `HEAD` when `root` is a git toplevel, else a
- * sealed snapshot of the tree under `snapshotParent` (must lie outside any attorney-writable mount). Any failure is
- * `unpinned` (fail closed: the Judged pass is skipped, never run against the live tree).
- */
-export function pinRepoIntake(root: string, snapshotParent: string): RepoIntakePin {
-  try {
-    const abs = realpathSync(resolve(root))
-    const repo = repoGitPin(abs) ?? snapshotPin(abs, resolve(snapshotParent))
-    return { kind: 'pinned', repo }
-  } catch (err) {
-    return { kind: 'unpinned', detail: err instanceof Error ? err.message : String(err) }
-  }
-}
-
-/** Delete a pin's sealed `intake_snapshot` store (a `repo_git` pin owns nothing); call only after the Judged pass. */
-export function releaseRepoIntake(pin: RepoIntakePin): void {
-  if (pin.kind === 'pinned' && pin.repo.store === 'intake_snapshot')
-    rmSync(pin.repo.gitDir, { recursive: true, force: true })
-}
 
 const git = (repo: PinnedRepo, args: readonly string[]): Buffer =>
   gitRun(['--git-dir', repo.gitDir, ...args])
@@ -291,4 +182,16 @@ export function verifyCitedSpans(
   citations: readonly SpanCitation[],
 ): readonly SpanVerification[] {
   return citations.map((cite, i) => verifyOne(liveness, repo, cite, i))
+}
+
+/** A verified span's lines with every non-executable part masked (read again at the pinned commit; throws if gone). */
+export function maskedSpanText(
+  liveness: SourceLiveness,
+  repo: PinnedRepo,
+  span: Pick<CitedSpan, 'path' | 'startLine' | 'endLine'>,
+): string {
+  const blob = readCommittedBlob(repo, span.path)
+  if (blob.kind === 'rejected') throw new Error(`cited span unreadable: ${blob.reason}`)
+  const lines = liveness.maskedLines(span.path, blob.bytes.toString('utf8'))
+  return lines.slice(span.startLine - 1, span.endLine).join('\n')
 }
