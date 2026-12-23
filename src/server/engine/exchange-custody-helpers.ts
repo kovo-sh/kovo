@@ -129,7 +129,8 @@ export function captureV9ExchangeCustody(input: {
     )
     const observed = Object.fromEntries(
       Object.entries(brokerReqHeaders).filter(
-        ([k, v]) => k in sent || isPersonaOwnedHeader(k, vaultHeaderNames) || !REDACTION_SENTINEL_RE.test(v),
+        ([k, v]) =>
+          k in sent || isPersonaOwnedHeader(k, vaultHeaderNames) || !REDACTION_SENTINEL_RE.test(v),
       ),
     )
     traceReqHeaders = { ...observed, ...sent }

@@ -88,9 +88,10 @@ async function switchesIdentity(input: {
     if (peer.account === account || value === undefined) continue
     const swapped = await replay(entries.map(entry => (entry[0] === name ? [name, value] : entry)))
     if (swapped.refused) continue
-    const now = signedInAs(own, account, peer.account) === 'own'
-      ? signedInAs(swapped, account, peer.account)
-      : 'unread'
+    const now =
+      signedInAs(own, account, peer.account) === 'own'
+        ? signedInAs(swapped, account, peer.account)
+        : 'unread'
     if (now === 'own') return 'context'
     if (now === 'peer') return 'credential'
     unread = true

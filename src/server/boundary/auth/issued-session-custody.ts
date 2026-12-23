@@ -45,10 +45,7 @@ export async function proveIssuedSessionHeaders(
     const context = new Map<string, ReadonlySet<string>>()
     for (const [origin, candidates, proof] of proofs) {
       const own = { account: accountOf(input.identifier), headers: candidates.headers }
-      const names = new Set([
-        ...proof.context,
-        ...sharedHeaderNames(own, peers.issuedOn(origin)),
-      ])
+      const names = new Set([...proof.context, ...sharedHeaderNames(own, peers.issuedOn(origin))])
       context.set(origin, names)
       const kept = new Map(
         proof.kind === 'proven' ? [...proof.headers].filter(([name]) => !names.has(name)) : [],

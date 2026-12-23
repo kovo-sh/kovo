@@ -400,7 +400,8 @@ test('a short custom session token is captured, and a witness that needs a cooki
 test('headers that do not sign the persona in without the redundant ones beside them are not captured', async t => {
   // Either session header will do, so neither is necessary; the device id alone signs nobody in.
   const app = await selectorApp(t, {
-    answer: h => (h['x-device'] === PROJECT && (h['x-sid-a'] ?? h['x-sid-b']) === SESSION ? 200 : 401),
+    answer: h =>
+      h['x-device'] === PROJECT && (h['x-sid-a'] ?? h['x-sid-b']) === SESSION ? 200 : 401,
     page: {
       signedIn: get({ 'x-sid-a': SESSION, 'x-sid-b': SESSION, 'x-device': PROJECT }),
       cookies: [{ name: 'locale', value: 'en' }],
@@ -533,7 +534,13 @@ test('a proven vault header is persona-owned: a caller copy never reaches the br
   const sent = { 'X-App-Sid': 'caller-copy', 'x-project-id': PROJECT }
   const { brokerReq } = toBrokerRequest(
     { run: { id: 'r' }, grant: { personas: new Map([['ada', persona]]) }, secrets: [] } as never,
-    { origin: app.origin, method: 'GET', path: '/api/me', principalId: 'ada', headers: sent } as never,
+    {
+      origin: app.origin,
+      method: 'GET',
+      path: '/api/me',
+      principalId: 'ada',
+      headers: sent,
+    } as never,
     () => {},
   )
   assert.deepEqual(brokerReq.headers, { 'x-project-id': PROJECT })

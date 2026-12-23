@@ -81,9 +81,7 @@ function sessionHeadersOf(
     if (!isCandidate(name, value) || signedOut.has(headerKey(name, value))) continue
     // `Token abc` / `ApiKey abc`: the server issued the part after the scheme.
     const credential =
-      name === 'authorization' && !issued.has(value)
-        ? (credentialRemainder(value) ?? value)
-        : value
+      name === 'authorization' && !issued.has(value) ? (credentialRemainder(value) ?? value) : value
     if (!issued.has(credential)) continue
     out.push([name === 'authorization' ? 'Authorization' : name, value])
   }

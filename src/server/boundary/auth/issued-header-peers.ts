@@ -56,16 +56,18 @@ function withoutContextHeaders(
   declared: ReadonlySet<string>,
 ): MintedPersonaSession | null {
   let changed = false
-  const attachments = (session.bundle?.attachments ?? []).map((attachment): PersonaOriginAttachment => {
-    const names = context.get(attachment.origin)
-    const kept = Object.entries(attachment.headers ?? {}).filter(
-      ([name]) => !names?.has(name) || declared.has(name.toLowerCase()),
-    )
-    if (kept.length === Object.keys(attachment.headers ?? {}).length) return attachment
-    changed = true
-    const { headers: _dropped, ...rest } = attachment
-    return kept.length > 0 ? { ...rest, headers: Object.fromEntries(kept) } : rest
-  })
+  const attachments = (session.bundle?.attachments ?? []).map(
+    (attachment): PersonaOriginAttachment => {
+      const names = context.get(attachment.origin)
+      const kept = Object.entries(attachment.headers ?? {}).filter(
+        ([name]) => !names?.has(name) || declared.has(name.toLowerCase()),
+      )
+      if (kept.length === Object.keys(attachment.headers ?? {}).length) return attachment
+      changed = true
+      const { headers: _dropped, ...rest } = attachment
+      return kept.length > 0 ? { ...rest, headers: Object.fromEntries(kept) } : rest
+    },
+  )
   if (!changed) return null
   const next = { ...session, bundle: { ...session.bundle, attachments } }
   if (session.headerType !== 'header') return next
