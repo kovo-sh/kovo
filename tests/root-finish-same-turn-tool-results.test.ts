@@ -111,7 +111,10 @@ describe('finish_scan paired with unread same-turn tool results', () => {
     await dispatch('wait_for_workers', {})
     const held = await dispatch('finish_scan', FINISH)
     assert.ok(held.kind === 'output')
-    assert.match(held.text, /delivered reports=1 open_leads=0 and tool calls returned tool_results=2 /)
+    assert.match(
+      held.text,
+      /delivered reports=1 open_leads=0 and tool calls returned tool_results=2 /,
+    )
   })
 
   it('a spent budget accepts at once with 5 unread results (never a hard gate)', async () => {
@@ -201,7 +204,10 @@ describe('Root session: same-turn reads and the live deadline', () => {
       { target: `${ORIGIN}/`, budgetUsd: 1, deadlineMs: NOW + 108_000 },
       n =>
         n === 0
-          ? reply([...files.map(command => ['bash', { command }] as const), ['finish_scan', FINISH]])
+          ? reply([
+              ...files.map(command => ['bash', { command }] as const),
+              ['finish_scan', FINISH],
+            ])
           : reply([['finish_scan', FINISH]]),
     )
     assert.equal(seen.length, 2)

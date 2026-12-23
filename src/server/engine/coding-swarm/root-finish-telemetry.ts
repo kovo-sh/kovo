@@ -31,11 +31,7 @@ import {
   writeSiblingShapesOf,
   templateOf,
 } from './route-write-siblings.ts'
-import type {
-  RouteLedgerCoverage,
-  RouteLedgerTally,
-  RouteStrataGap,
-} from './swarm-route-ledger.ts'
+import type { RouteLedgerCoverage, RouteLedgerTally, RouteStrataGap } from './swarm-route-ledger.ts'
 import type { SwarmBoardEvent } from './swarm-board.ts'
 import type { ThrashRoute } from './root-route-probe-coverage.ts'
 
