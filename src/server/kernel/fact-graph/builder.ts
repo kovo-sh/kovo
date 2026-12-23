@@ -70,7 +70,11 @@ import {
 } from '../support/request-credentials.ts'
 import { classifySessionBoundary } from '../support/session-boundary.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
-import { canonicalActorOf, sealWireAuthCustody } from '../support/evidence-binding-types.ts'
+import {
+  canonicalActorOf,
+  sealWireAuthCustody,
+  type SealedWireAuthCustody,
+} from '../support/evidence-binding-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 
@@ -430,6 +434,19 @@ function publicVetoObjectIds(
     if (walkJsonBounded(root, visit).kind === 'budget_exhausted') linksTruncated = true
   return { objectIds: Object.freeze([...ids]), linksTruncated }
 }
+/**
+ * P28-K2: the broker put the persona vault's own credential on the wire. A vault-injected `Cookie` (or header) never
+ * rides the fact's recorded caller header plane, so only the host-sealed custody attests it: a `persona` binding, no
+ * withheld liveness-ablated atom, and >= 1 persona-bound atom on the wire that is not guest-stamped. Absent,
+ * unprojected, `unbound`, guest-only or atom-free custody attests nothing (the header plane alone decides).
+ */
+function sealedPersonaCredentialOnWire(c: SealedWireAuthCustody): boolean {
+  if (c === null || c.hostPersonaBinding.kind !== 'persona' || c.livenessAblatedAtomHmac !== null)
+    return false
+  const persona = new Set<string>(c.hostPersonaBinding.atomHmacs),
+    guest = new Set<string>(c.guestAtomHmacs ?? [])
+  return c.wireCredentialAtoms.some(a => persona.has(a.valueHmac) && !guest.has(a.valueHmac))
+}
 interface NormalizedExchange {
   readonly fact: FactExchange
   /** Veto-polarity substance: truncated wire body or optional-auth `WWW-Authenticate` text body still vetoes. */
@@ -484,9 +501,10 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   const isJobStub = detectJobStub(status, responseJson, raw.isJobStub),
     isMasked = detectMaskedPayload(responseJson, responseBody, raw.isMasked),
     attestedAuthHeaders = canonicalAttestedAuthHeaders(raw.attestedAuthHeaders),
-    hasAuthHeaders = Object.keys(requestHeaders).some(
-      exchangeAuthHeaderPredicate({ attestedAuthHeaders }),
-    )
+    wireAuthCustody = sealWireAuthCustody(raw.wireAuthCustody),
+    hasAuthHeaders =
+      Object.keys(requestHeaders).some(exchangeAuthHeaderPredicate({ attestedAuthHeaders })) ||
+      sealedPersonaCredentialOnWire(wireAuthCustody)
   // C69 (G7 / M3c): non-JSON text is non-substantive only on a structural session boundary (no English word lists).
   const decodedJson = dRes.dataPayload !== undefined ? dRes.dataPayload : responseJson
   let payload: JsonSubstantiveness = 'empty',
@@ -522,8 +540,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
       ? raw.actorPersona.trim()
       : null
   // C104a W0-A1: legacy (unattested) anonymity is the host's one unauthenticated-persona id table, never a regex.
-  const wireAuthCustody = sealWireAuthCustody(raw.wireAuthCustody),
-    legacy = actorPersona && !isUnauthenticatedPersonaId(actorPersona) ? actorPersona : null,
+  const legacy = actorPersona && !isUnauthenticatedPersonaId(actorPersona) ? actorPersona : null,
     canonicalActor = canonicalActorOf(wireAuthCustody, legacy)
   const fact: FactExchange = Object.freeze({
     exchangeId: raw.exchangeId,
