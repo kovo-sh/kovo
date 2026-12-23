@@ -477,7 +477,9 @@ function gradeAnswer(s: Scenario, text: string): GraderVerdict {
         )
   const want = s.expect.qualname.split('.')
   const got = symbolParts(symbol)
-  const sameDef = got.at(-1) === want.at(-1) && (got.length < 2 || got.at(-2) === want.at(-2))
+  // Exact `Owner.method`: a bare method name never passes, since several classes may define it.
+  const tail = got.slice(-want.length)
+  const sameDef = got.length >= want.length && want.every((part, i) => tail[i] === part)
   if (repoRelative(file, s.app) !== s.expect.file || !sameDef)
     return fail(
       'wrong_target',
