@@ -209,7 +209,11 @@ describe('mutate-fp-guards (real process)', { concurrency: true }, () => {
       'extra/hang.test.ts',
     ]
     // Only the runner's own pid is signaled below: its detached suite group must be killed by the runner itself.
-    const { child } = spawnDisposable(t, process.execPath, args, { cwd: base, env, stdio: 'ignore' })
+    const { child } = spawnDisposable(t, process.execPath, args, {
+      cwd: base,
+      env,
+      stdio: 'ignore',
+    })
     const exited = new Promise<number | null>(done => child.on('close', code => done(code)))
     while (!existsSync(pidFile) || readFileSync(pidFile, 'utf8') === '')
       await new Promise(r => setTimeout(r, 20))
