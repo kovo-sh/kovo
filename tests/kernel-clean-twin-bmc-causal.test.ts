@@ -300,6 +300,18 @@ describe('scope-twin supersession and in-round off-wire handle stay narrow and f
   test('an in-round hop that does not poison is not judged', () => {
     assert.equal(codeOf(witnessWith(INVITE, 'x2', SERVED_JSON)), 'confirmed')
   })
+  test("the hop's own origin is no handle, a handle beside it in the same header still vetoes", () => {
+    const viaReferer = witnessWith(INVITE, 'x2', ex => {
+      const handle = ex.pathAndQuery!.split('/').at(-1)!
+      const referer = `${ex.origin!}/join/${handle}`
+      return {
+        ...ex,
+        pathAndQuery: '/api/invites',
+        requestHeaders: { ...ex.requestHeaders, referer },
+      }
+    })
+    assert.equal(codeOf(viaReferer), OFF_WIRE)
+  })
   test('an in-round redemption the host cannot place after the create vetoes', () => {
     const unplaced = witnessWith(INVITE, 'x2', ex => ({ ...ex, sentOrder: 15, doneOrder: 25 }))
     assert.equal(family.evaluate(unplaced).confirmed, false)

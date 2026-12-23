@@ -106,7 +106,10 @@ export function offWireHandleHop(
     const headers = Object.entries(arm.fact.requestHeaders).flatMap(([h, v]) =>
       credentials.has(h) || isVolatileTransportHeader(h.toLowerCase()) ? [] : [v],
     )
-    return presentedValues([arm.fact.pathAndQuery, body, ...headers])
+    // The exchange's own sealed origin (an `Origin` / `Referer` header's authority) is the host's, never a handle.
+    const own = presentedValues([arm.fact.origin])
+    const values = presentedValues([arm.fact.pathAndQuery, body, ...headers])
+    return new Set([...values].filter(v => !own.has(v)))
   }
   const presented = new Map(ports.map(y => [y, requestValues(y)]))
   const presents = (x: ProvenanceExchange, v: string): boolean => {
