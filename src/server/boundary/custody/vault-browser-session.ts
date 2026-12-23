@@ -479,9 +479,7 @@ export function writePersonaSessionFile(
   sessionPath: string,
   session: MintedPersonaSession,
 ): MintedPersonaSession {
-  const dir = dirname(sessionPath)
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  chmodSync(dir, 0o700)
+  ensureSessionDir(sessionPath)
 
   // Preserve every historical minted session value, extra scrub token (e.g. __client, prior JWTs), and prior bundle
   // so personaSecrets() scrubs every prior & current token after rotation. No count cap: each generation's needles are
@@ -525,6 +523,35 @@ export function writePersonaSessionFile(
     updatedAt: Date.now(),
   }
 
+  writeSessionPayload(sessionPath, payload)
+  return payload
+}
+
+/**
+ * Record what a browser sign-in that proved no credential was issued, for other accounts to compare with. A session the
+ * persona already holds is kept; without one the file names no credential, so it reads as no session.
+ */
+export function recordIssuedHeaders(
+  sessionPath: string,
+  issuedHeaders: NonNullable<MintedPersonaSession['issuedHeaders']>,
+): void {
+  const existing = readVerifiedSessionFile(sessionPath)
+  if (existing) {
+    writePersonaSessionFile(sessionPath, { ...existing.session, issuedHeaders })
+    return
+  }
+  ensureSessionDir(sessionPath)
+  writeSessionPayload(sessionPath, { issuedHeaders, updatedAt: Date.now() })
+}
+
+function ensureSessionDir(sessionPath: string): void {
+  const dir = dirname(sessionPath)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  chmodSync(dir, 0o700)
+}
+
+/** Replace the owner-only session file atomically. */
+function writeSessionPayload(sessionPath: string, payload: Partial<MintedPersonaSession>): void {
   const tmpPath = `${sessionPath}.${randomUUID()}.tmp`
   try {
     writeFileSync(tmpPath, JSON.stringify(payload), { mode: 0o600, flag: 'wx' })
@@ -538,5 +565,4 @@ export function writePersonaSessionFile(
     }
     throw err
   }
-  return payload
 }

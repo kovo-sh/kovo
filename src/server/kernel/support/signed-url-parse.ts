@@ -92,6 +92,22 @@ export function isHighEntropySignature(raw: string | null | undefined): boolean 
   return shannonEntropy(decoded) >= 2.5
 }
 
+/**
+ * The first query name that repeats under the fold every signed-URL reader applies (trimmed, case-folded:
+ * {@link queryParamCI}, {@link classifySignedWriteIntent}), else `null`. Readers keep one copy (`queryParamCI`: the
+ * first non-empty one) while a storage service matches its exact-case names, or rejects the repeat: a cloud URL with
+ * a repeated query name is not one reading, so it is never evidence.
+ */
+export function repeatedQueryKey(params: URLSearchParams): string | null {
+  const seen = new Set<string>()
+  for (const [k] of params.entries()) {
+    const nk = k.trim().toLowerCase()
+    if (seen.has(nk)) return nk
+    seen.add(nk)
+  }
+  return null
+}
+
 export function queryParamCI(params: URLSearchParams, name: string): string | null {
   const lower = name.toLowerCase()
   for (const [k, v] of params.entries()) {
@@ -249,34 +265,52 @@ function rawStoragePathHasDotSegment(trimmed: string): boolean {
 }
 
 /**
- * One URL candidate's reading. `ambiguous_dot_segment_key`: the URL reads as a signed cloud URL only through the WHATWG
- * dot collapse of a raw `.` / `..` key segment, so the object it names is ambiguous. It is never evidence, and never
- * silently dropped either: an arm carrying one fails closed (a negative control that loses it loses its veto).
+ * One URL candidate's reading. Neither ambiguous kind is ever evidence, and neither is silently dropped: an arm
+ * carrying one fails closed (a negative control that loses it loses its veto).
+ * - `ambiguous_dot_segment_key`: the URL reads as a signed cloud URL only through the WHATWG dot collapse of a raw
+ *   `.` / `..` key segment, so the object it names is ambiguous.
+ * - `ambiguous_repeated_query_key`: a cloud-storage URL repeats a query name ({@link repeatedQueryKey}), so which copy
+ *   of a signing param (signature, SignedHeaders, SAS `sp`, a hoisted write header) the service honours is ambiguous;
+ *   no single fold of the repeat decides whether, or how, it is signed.
  */
 export type SignedCloudUrlReading =
   | { readonly kind: 'signed'; readonly url: ParsedSignedCloudUrl }
   | { readonly kind: 'ambiguous_dot_segment_key'; readonly rawUrl: string }
+  | { readonly kind: 'ambiguous_repeated_query_key'; readonly rawUrl: string; readonly key: string }
   | { readonly kind: 'not_signed' }
 
 export function readSignedCloudUrl(rawUrl: string): SignedCloudUrlReading {
   const url = parseSignedCloudUrl(rawUrl)
   if (url) return { kind: 'signed', url }
   const trimmed = trimUrlCandidate(rawUrl)
-  return rawStoragePathHasDotSegment(trimmed) && parseCollapsedSignedCloudUrl(trimmed)
+  const cloud = readCloudStorageUrl(trimmed)
+  if (!cloud) return { kind: 'not_signed' }
+  // Ambiguous whether or not one fold of the repeat reads as signed (a short first `sig` copy would read unsigned).
+  const key = repeatedQueryKey(cloud.parsed.searchParams)
+  if (key !== null) return { kind: 'ambiguous_repeated_query_key', rawUrl: trimmed, key }
+  return rawStoragePathHasDotSegment(trimmed) && parseCollapsedSignedCloudUrl(trimmed, cloud)
     ? { kind: 'ambiguous_dot_segment_key', rawUrl: trimmed }
     : { kind: 'not_signed' }
 }
 
-/** The unambiguous signed cloud URL a candidate names, else `null` (not signed, or an ambiguous dot-segment key). */
+/** The unambiguous signed cloud URL a candidate names, else `null` (not signed, or an ambiguous reading). */
 export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null {
   const trimmed = trimUrlCandidate(rawUrl)
-  return rawStoragePathHasDotSegment(trimmed) ? null : parseCollapsedSignedCloudUrl(trimmed)
+  const cloud = readCloudStorageUrl(trimmed)
+  if (!cloud || repeatedQueryKey(cloud.parsed.searchParams) !== null) return null
+  return rawStoragePathHasDotSegment(trimmed) ? null : parseCollapsedSignedCloudUrl(trimmed, cloud)
 }
 
 const trimUrlCandidate = (rawUrl: string): string => rawUrl.trim().replace(/[),.;]+$/, '')
 
-/** The WHATWG (dot-collapsed) reading of a trimmed candidate: never evidence without the raw dot-segment check. */
-function parseCollapsedSignedCloudUrl(trimmed: string): ParsedSignedCloudUrl | null {
+interface CloudStorageUrl {
+  readonly parsed: URL
+  readonly host: string
+  readonly provider: SignedCloudStorageProvider
+}
+
+/** A clean `https://` cloud-storage URL (no userinfo, no port), signed or not, else `null`. */
+function readCloudStorageUrl(trimmed: string): CloudStorageUrl | null {
   if (!trimmed.toLowerCase().startsWith('https://')) return null
   let parsed: URL
   try {
@@ -288,8 +322,17 @@ function parseCollapsedSignedCloudUrl(trimmed: string): ParsedSignedCloudUrl | n
   if (parsed.username || parsed.password || parsed.port) return null
   const host = parsed.hostname.toLowerCase()
   const provider = classifyCloudStorageHost(host)
-  if (!provider) return null
+  return provider ? { parsed, host, provider } : null
+}
 
+/**
+ * The WHATWG (dot-collapsed) reading of a cloud URL whose query names never repeat: never evidence without the raw
+ * dot-segment check ({@link readSignedCloudUrl}).
+ */
+function parseCollapsedSignedCloudUrl(
+  trimmed: string,
+  { parsed, host, provider }: CloudStorageUrl,
+): ParsedSignedCloudUrl | null {
   const sp = parsed.searchParams
   let signatureParam = ''
   let signature = ''

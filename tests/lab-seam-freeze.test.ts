@@ -311,7 +311,7 @@ const FROZEN: Record<string, FrozenSurface> = {
       'stepId',
       'whoamiSchema',
     ],
-    localClosureSha256: '20564e0e1b148047ea971e0793656a169c4e4c4552b3717f3da24f76fb7cb2c7',
+    localClosureSha256: 'b3814db2ec7360c25b8f46cc3d067c92897ffc877ede0be44938dcf213b53939',
   },
 }
 

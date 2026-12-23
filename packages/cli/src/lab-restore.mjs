@@ -31,6 +31,7 @@ import { checkLabNetworksSealed, groupBlockedHosts, runtimeEgressReport } from '
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
+import { readLabSignIn, signInReports } from './lab-idp.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 
 /**
@@ -118,7 +119,8 @@ export async function labRestore(ctx, input) {
   // `compose up` re-reads the lab file: the Clerk keys the boot used again (never a new app).
   const clerk = storedLabClerk({ home: input.home, project: labProjectName(input.repo), repo: input.repo, vendors: vendors.vendors })
   if (clerk.kind === 'failed') return refused(clerk.reason)
-  const clerked = labClerkWiring(clerk, vendors.vendors, manifest.externalServices)
+  const reports = [...vendors.vendors, ...signInReports(readLabSignIn(input.repo))]
+  const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
   const result = await restoreLab(ctx, input, clerked)
   return scrubLabSecrets(scrubLabSecrets(result, readLabSecrets(input.repo), LAB_ENV_FILE), clerked.secrets, clerked.from)
 }

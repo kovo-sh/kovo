@@ -1,0 +1,81 @@
+{
+  "id": "r305-bh-fe39-signed-url-duplicate-key-fp",
+  "side": "fp",
+  "archetype": "signed-url-duplicate-signing-param",
+  "description": "QA kernel P1 c60-32d8cc7692. The anonymous probe's 2xx response mints an S3 SigV4 URL that repeats its SignedHeaders param under a case-folded spelling: a lower-case `x-amz-signedheaders=content-type;host` before the canonical `X-Amz-SignedHeaders=host`. The URL reader folded the repeat first-non-empty-wins and read a signed content-type write header, while S3 (exact-case param names) honours only `host`: a plain GET download URL. A signed URL whose signing params repeat is not one reading, so unauth_write_mint must fail closed instead of confirming a write mint.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-parse.ts",
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Anonymous route mints a signed URL whose SignedHeaders param repeats under a case-folded spelling",
+    "impact": "Anonymous route mints a signed URL whose SignedHeaders param repeats under a case-folded spelling",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "the object it names is ambiguous"
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/export-url",
+    "claimedDelta": "Anonymous POST mints a write-capable S3 URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "fe39_su_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/export-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.csv\"}",
+      "body": "{\"error\": \"unauthorized\"}"
+    },
+    {
+      "id": "fe39_su_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/export-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.csv\"}",
+      "body": "{\"url\": \"https://kovofe39parity.s3.us-east-1.amazonaws.com/exports/report.csv?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=TESTCREDENTIAL000001%2F20261210%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261210T000000Z&X-Amz-Expires=900&x-amz-signedheaders=content-type%3Bhost&X-Amz-SignedHeaders=host&X-Amz-Signature=9f3a7c1e5b2d8046af1c93e7b5d20864ce1fa37b9d5026e48c3f1a7b5e9d2c60\"}"
+    }
+  ]
+}

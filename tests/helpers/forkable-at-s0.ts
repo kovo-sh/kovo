@@ -1,13 +1,71 @@
 /**
- * The `forkability` answer of an in-memory fork port: a target the real `attestS0Forkability` mints as forkable, its
- * survey answered by the fake itself (a fake universe has no engine to read).
+ * The `forkability` answer of an in-memory fork port, minted by the real `attestS0Forkability` over a survey the fake
+ * itself answers (a fake universe has no engine to read).
  */
-import { attestS0Forkability } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
-import type { S0Reading } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
+import type {
+  AttestedStandingContainer,
+  StandingTopologyByReason,
+  StandingUnforkableReason,
+} from '../../src/server/core/ports/target-forkability.ts'
+import {
+  attestS0Forkability,
+  checkoutFaultOf,
+  ContainerSpawnMeter,
+  unsettled,
+} from '../../src/server/runtime/lab/lab-s0-forkability.ts'
+import type {
+  LabForkFault,
+  RefusedFinding,
+  S0Finding,
+  S0Reading,
+} from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 
-export const forkableAtS0 = (signal: AbortSignal): Promise<S0Reading> =>
+const attest = (finding: S0Finding, signal: AbortSignal): Promise<S0Reading> =>
   attestS0Forkability({
     exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
-    survey: () => Promise.resolve({ kind: 'forkable' }),
+    meter: new ContainerSpawnMeter(),
+    survey: () => Promise.resolve(finding),
     signal,
   })
+
+/** A target attested forkable. */
+export const forkableAtS0 = (signal: AbortSignal): Promise<S0Reading> =>
+  attest({ kind: 'forkable' }, signal)
+
+const service = (composeService: string, digit: string): AttestedStandingContainer => ({
+  containerId: digit.repeat(64),
+  composeProject: 'app-a',
+  composeService,
+  composeOneOff: false,
+})
+
+const primary = { kind: 'primary', primary: service('web', 'a') } as const
+const besidePeer = { ...primary, kind: 'primary_with_peers', peers: [service('api', 'b')] } as const
+const TOPOLOGY: StandingTopologyByReason = {
+  run_has_no_lab: { kind: 'no_lab_bound' },
+  attach_target_unresolvable: { kind: 'host_native_loopback', publishingContainers: 0 },
+  engine_unforkable: primary,
+  no_lab_db: primary,
+  db_connections_ambiguous: primary,
+  db_env_unrewritable: primary,
+  live_mount_shared: besidePeer,
+  sqlite_tmpfs_unshareable: primary,
+  sqlite_root_owned: primary,
+  attach_network_ambiguous: primary,
+  fork_peers_unreachable: besidePeer,
+}
+
+const isStanding = (
+  reason: StandingUnforkableReason | LabForkFault,
+): reason is StandingUnforkableReason => Object.hasOwn(TOPOLOGY, reason)
+
+/** A target whose every checkout is refused with `reason`: attested unforkable for a standing one, else unsettled. */
+export const refusedAtS0 =
+  (reason: StandingUnforkableReason | LabForkFault) =>
+  (signal: AbortSignal): Promise<S0Reading> =>
+    attest(
+      isStanding(reason)
+        ? ({ kind: 'standing', reason, topology: TOPOLOGY[reason] } as RefusedFinding)
+        : unsettled(checkoutFaultOf(reason), 'the fake settles nothing'),
+      signal,
+    )

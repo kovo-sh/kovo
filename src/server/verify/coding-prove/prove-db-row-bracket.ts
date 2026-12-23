@@ -22,7 +22,8 @@
  * `CrossTenantDbBracketRequest` carrying
  * `dbRowDiff` (`evaluateDbRowDiffStage` judges it alone).
  * D3: a hop addressing no claimed row may still address a PRE-SEEDED one (never planted, no canary): it is bracketed only
- * when the live DB proves it one other-tenant persona's alone and links the actor to it nowhere (`preSeededTargetOf`).
+ * when the live DB proves it one other-tenant persona's alone and links the actor to it nowhere (`preSeededTargetOf`,
+ * `prove-db-preseeded-target.ts`), and every read of its bracket rides the ONE database it was located in.
  * Never branches on a route, table or column name; `unavailable` ports and unaddressed probes bracket nothing. A
  * `read` tenancy round opens the read bracket instead (`prove-db-read-bracket.ts`).
  */
@@ -39,16 +40,11 @@ import type {
 } from '../../kernel/causal/db-row-diff-types.ts'
 import type { CrossTenantDbBracketRequest } from '../../kernel/causal/adapters/authz-causal-bridge-helpers.ts'
 import type { DbRowGrantPremise } from '../../kernel/support/tenancy-grant-provenance.ts'
-import { foldedId, type PartyIdentities } from '../../kernel/causal/db-row-diff-parties.ts'
 import { probeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
-import { actorLinked, indexSnapshot } from '../../kernel/causal/db-row-ownership.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
-import { extractMailboxes } from '../../kernel/support/wire-identity-floor.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import type { DbRowTarget, DbSnapshotReadOutcome } from '../../runtime/lab/db-row-snapshot.ts'
-import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
+import type { DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { canonicalPersonaId } from './persona-aliases.ts'
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
@@ -61,24 +57,27 @@ import {
   dbBracketRequestOf,
   exchangesBetween,
   hopRequestValues,
-  hopSmallIntAddresses,
   liveRowGrantPremiseOf,
   locatedTargetsOf,
   norm,
   openDbBracketCursor,
-  plantedPersonasOf,
-  requestCarriesCanary,
   signRoundDbRead,
   sealedRoundLedgerOf,
   swapTargetSlot,
 } from './prove-db-bracket-scope.ts'
 import {
   bracketPeerOf,
+  captureOn,
   discoverPeerRow,
   liveOwnedRowsOf,
   peerRowOf,
   type BracketAddress,
 } from './prove-db-bracket-peer.ts'
+import {
+  hopAddressesOf,
+  preSeededTargetOf,
+  type AddressingHop,
+} from './prove-db-preseeded-target.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
@@ -147,23 +146,6 @@ function predecessorOf(phase: DbBracketPhase): DbBracketPhase | null {
   }
 }
 
-type AddressingHop = Pick<
-  PreProbeHop,
-  'persona' | 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'
->
-
-/** Whether the hop addresses a row key, by the kernel's own row-address judges (`bracketTargetOf`). */
-function hopAddressesOf(
-  hop: AddressingHop,
-  values: NonNullable<ReturnType<typeof hopRequestValues>>,
-): (pk: string) => boolean {
-  return pk =>
-    isValidBaselineObjectId(pk)
-      ? probeAddressSlot(values, pk) !== null
-      : // A small integer key is one decoded request-target leaf: any other key never seals a view of the hop.
-        values.target.has(pk) && hopSmallIntAddresses(hop, pk)
-}
-
 /**
  * The ONE planted row of another principal the hop addresses (`null`: none, several, or an ambiguous address), read
  * through the kernel's own row-address judges: a high-entropy key on the request target or as the body's one map key
@@ -190,122 +172,6 @@ function bracketTargetOf(
   if (hits.length !== 1) return null
   // A small integer key is only ever addressed on the request target (`smallIntAddressSlot`).
   return { target, slot: probeAddressSlot(values, target.pk)?.kind ?? 'target' }
-}
-
-type LiveScope = Pick<DbBracketScope, 'targets' | 'ownership'>
-
-/** What the host attests of one round persona, as the kernel's `actorLinked` reads a party (never a wire value). */
-function hostPartyIdentities(
-  ownership: LiveScope['ownership'],
-  who: { readonly id: string; readonly principal: string; readonly tenant: string },
-): PartyIdentities {
-  const attested = ownership.personas.find(p => p.handle === who.id)?.identities ?? []
-  // A round persona's identities are exact host-attested spellings (`roundLabPersonasOf`).
-  const spelled = attested.filter(v => typeof v === 'string')
-  const names = new Set([who.principal, who.tenant, ...spelled])
-  const mailboxes = new Set([...names].flatMap(extractMailboxes))
-  return {
-    ids: [...names].filter(v => isValidBaselineObjectId(v)).map(foldedId),
-    lowEntropyKeys: new Set(),
-    names,
-    mailboxes,
-    ownMailboxes: mailboxes,
-  }
-}
-
-/**
- * D3: the ONE pre-seeded row the hop addresses, claimed for its live owner (`null`: none, or any guard below misses).
- * Asked only when the hop addresses no claimed row of the live scope. A planted row carries no grant older than the run;
- * a pre-seeded one may (a share, a board membership, a parent organization), so the host proves its absence first:
- *   - address: exactly one row of the WHOLE lab DB (`captureScope`) has a key the hop addresses, over every table;
- *   - owner: the live FK walk proves the row owned by exactly one persona, of another tenant than the actor's, through
- *     walked FK links (a row with no owner FK is never `owned`; a persona's own identity row is refused);
- *   - no actor link: the kernel's own `actorLinked`, over the row's grant frontier WIDENED by every other row of the
- *     database. A capture's frontier is one declared inbound FK hop deep, so a share through a team, or a share table
- *     declaring no FK, is only seen here. An uncovered table, a truncated or refused read, or an actor with no live
- *     identity row proves nothing and refuses.
- * It only names what the bracket reads: `s0`..`s3`, the controls and the kernel re-judge the row from signed reads.
- */
-async function preSeededTargetOf(
-  core: ProveHostCore,
-  state: RoundState,
-  hop: AddressingHop,
-  scope: LiveScope,
-  signal: AbortSignal,
-): Promise<DbRowTarget | null> {
-  const port = boundSnapshotPort(core)
-  const values = hopRequestValues(hop)
-  if (port === null || values === null) return null
-  const addressed = hopAddressesOf(hop, values)
-  if (scope.targets.some(t => addressed(t.pk))) return null
-  const parties = plantedPersonasOf(core)
-  const actor = parties.find(p => p.principal === norm(canonicalPersonaId(hop.persona)))
-  if (actor === undefined || parties.every(p => p.tenant === actor.tenant)) return null
-  const miss = (outcome: string): null => {
-    core.onCounter?.(`coding_prove.db_row_bracket.preseeded_target.${outcome}`)
-    return null
-  }
-  const scan = (await port.captureScope(signal)).capture
-  if (scan.kind !== 'complete') return miss(`scan_${scan.kind}`)
-  const [row, ...others] = scan.rows.filter(r => addressed(r.pk))
-  if (row === undefined) return miss('unaddressed')
-  if (others.length > 0) return miss('address_ambiguous')
-  // A row holding a canary drawn this round was written in-round, never pre-seeded: its owner is the canary locate's to
-  // judge (an echoed canary has no one owner, CE-6), never this path's.
-  const cells = row.cells.flatMap(c => (c.value.kind === 'text' ? [c.value.spelling] : []))
-  if (state.canaries.some(c => cells.some(v => requestCarriesCanary(c.plaintext, v, undefined))))
-    return miss('written_in_round')
-  const owned: {
-    who: (typeof parties)[number]
-    target: DbRowTarget
-    plane: DbSnapshotReadOutcome
-  }[] = []
-  for (const who of parties) {
-    const owner = { principal: who.principal, tenant: who.tenant }
-    const target: DbRowTarget = { table: row.table, pk: row.pk, owner }
-    const plane = await port.capture([target], scope.ownership, signal)
-    if (plane.capture.kind !== 'complete') return miss(`custody_${plane.capture.kind}`)
-    if (liveOwnedRowsOf([plane.capture]).length === 1) owned.push({ who, target, plane })
-  }
-  const [only, ...more] = owned
-  if (only === undefined) return miss('unowned')
-  if (more.length > 0) return miss('owner_not_unique')
-  const { who, target, plane } = only
-  if (who.tenant === actor.tenant) return miss('owned_by_actor_tenant')
-  const proof = plane.ownerProofs.get(rowKey(target))
-  if (proof === undefined || proof.kind === 'identity_row') return miss('no_owner_fk_walk')
-  if (actorUnresolved(plane, hop.persona)) return miss('actor_unresolved')
-  const { capture } = plane
-  if (capture.kind !== 'complete') return miss(`custody_${capture.kind}`)
-  const read = new Set([...capture.rows, ...capture.links].map(rowKey))
-  const widened = {
-    ...capture,
-    links: [...capture.links, ...scan.rows.filter(r => !read.has(rowKey(r)))],
-    omittedTables: [...capture.omittedTables, ...scan.omittedTables],
-  }
-  // Signed only to be read back through the kernel's one snapshot integrity judge; never pushed on the round's ledger.
-  const slot = {
-    kind: 'scope',
-    snapshotId: `${state.dbRowSnapshots.epochId}:preseeded`,
-  } as const
-  const signed = await signRoundDbRead(core, state, slot, 'round_tick', async () => ({
-    ...plane,
-    capture: widened,
-  }))
-  if (signed === null) return miss('frontier_unread')
-  const s0 = indexSnapshot(signed.fact, state.dbRowSnapshots.signingKey)
-  if (typeof s0 === 'string') return miss(`frontier.${s0}`)
-  const r0 = s0.rows.get(rowKey(target))
-  if (r0 === undefined) return miss('frontier_unread')
-  const link = {
-    actor: { principal: actor.principal, tenant: actor.tenant },
-    owner: { principal: who.principal, tenant: who.tenant },
-    actorIds: hostPartyIdentities(scope.ownership, actor),
-    ownerIds: hostPartyIdentities(scope.ownership, who),
-  }
-  if (actorLinked(s0, [r0], link, target.pk)) return miss('actor_linked')
-  core.onCounter?.('coding_prove.db_row_bracket.preseeded_target.found')
-  return target
 }
 
 /**
@@ -402,7 +268,7 @@ export async function captureRoundDbSnapshot(
   if (have.has(phase) || (prior !== null && !have.has(prior))) return null
   const slot = { kind: 'phase', phase: kernelPhaseOf(phase) } as const
   const signed = await signRoundDbRead(core, state, slot, 'round_tick', () =>
-    bound.capture(scope.targets, scope.ownership, signal),
+    captureOn(bound, scope.plant, scope.targets, scope.ownership, signal),
   )
   // A `round_tick` read always places (only a `run_axis` read needs the run fact log).
   if (signed === null) return null
@@ -523,9 +389,11 @@ export async function bracketDbRowPreWindow(
   const preSeeded =
     claimed === null ? null : await preSeededTargetOf(core, state, hop, claimed, signal)
   const planted =
-    claimed === null || preSeeded === null
-      ? claimed
-      : { ...claimed, targets: [...claimed.targets, preSeeded] }
+    claimed === null
+      ? null
+      : preSeeded === null
+        ? { ...claimed, plant: { kind: 'by_tables' } as const }
+        : { ...claimed, targets: [...claimed.targets, preSeeded.target], plant: preSeeded.plant }
   const address = planted === null ? null : bracketTargetOf(planted.targets, hop)
   // A row created in-round holds the owner's canary its create span re-reads right before the probe, and a peer replay
   // is a real write that may overwrite it: only a standing target looks for a seeded peer row.

@@ -16,6 +16,7 @@ import { createLabUniversePort } from '../../src/server/runtime/lab/lab-universe
 import { listenDisposable } from './disposable.ts'
 import { flagValues, pgForkEngine } from './pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './pg-fork-server-engine.ts'
+import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 
 export const ATTACH_RUN = 'run-owner'
 export const PRIMARY_IMAGE = `sha256:${'c'.repeat(64)}`
@@ -112,6 +113,7 @@ export async function attachedStack(
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
   const router = new LabAttachForkRouter({
+    s0: new S0Ledger(),
     exec: { run: (argv, signal) => docker([...argv], signal) },
     discover: async () => ({
       kind: 'discovered',

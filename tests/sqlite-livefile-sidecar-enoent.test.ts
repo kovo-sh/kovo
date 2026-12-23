@@ -48,6 +48,7 @@ import { cloneLabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-laun
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const RUN = 'run-p34'
 const NETWORK = 'app-a_default'
@@ -173,6 +174,7 @@ async function attached(t: TestContext, gone: readonly string[]) {
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
   const router = new LabAttachForkRouter({
+    s0: new S0Ledger(),
     exec: { run: (argv, s) => docker([...argv], s) },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
     supervisor: new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid }),
@@ -240,6 +242,7 @@ async function booted(t: TestContext, gone: readonly string[]) {
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
   const router = new LabForkRouter({
+    s0: new S0Ledger(),
     docker,
     exec: { run: (argv, s) => docker([...argv], s) },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),

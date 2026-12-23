@@ -16,7 +16,7 @@ import {
   LabForkRunState,
   type LabForkStarted,
 } from '../src/server/runtime/lab/lab-fork-run-state.ts'
-import { checkoutFaultOf } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { checkoutFaultOf, S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-port-seams.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -26,6 +26,7 @@ import {
   proveHostTestPorts,
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
+import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const SIGNAL = (): AbortSignal => AbortSignal.timeout(4_000)
@@ -50,6 +51,7 @@ function exploreLab(forkable: boolean) {
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
     port: {
+      forkability: forkable ? forkableAtS0 : refusedAtS0('no_lab_db'),
       fork: async () => {
         await Promise.resolve()
         await admitPageHop('checkout')
@@ -220,6 +222,7 @@ describe('lab fork run state: a claimed standby launch that fails is retried col
     const gate = Promise.withResolvers<void>()
     const count = { launches: 0 }
     const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
+      s0: new S0Ledger(),
       label: 'lab fork',
       now: () => performance.now(),
       start: async (runId, signal) => {
@@ -298,6 +301,7 @@ describe('fork checkout failure: the whole cause chain is persisted, redacted', 
     const bound: ProveForkUniversePort = {
       kind: 'bound',
       port: {
+        forkability: forkableAtS0,
         fork: async () => {
           throw new Error('standby refill failed', { cause: looped })
         },

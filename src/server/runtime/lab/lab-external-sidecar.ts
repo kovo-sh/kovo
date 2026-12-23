@@ -14,7 +14,7 @@
  * (`owned: false`) is only ever detached from, never removed.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute } from 'node:path'
 import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import {
   LAB_LABELS,
@@ -25,7 +25,7 @@ import {
 } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { safeRemoveLabTempDir, validateLabRunId } from './lab-proxy-relay.ts'
-import { createLabSocketDir, probeAndCleanupStaleUnixSocket } from './lab-socket-dir.ts'
+import { createLabSocketDir } from './lab-socket-dir.ts'
 
 /** Compose/lab network aliases the sidecar answers on (all resolve to the sidecar's one address). */
 export const LAB_EXTERNAL_SIDECAR_ALIASES = [
@@ -41,10 +41,10 @@ export const LAB_EXTERNAL_SIDECAR_ALIASES = [
  * host binders (`LabExternalServicesHost` service sockets, the canary broker's OOB relay socket).
  */
 const LAB_EXTERNAL_PIPES = {
-  oidc: { socket: 'oidc.sock', host: 'mock-idp', port: 8080 },
-  http: { socket: 'http.sock', host: 'kovo-ext', port: 8081 },
-  oob: { socket: 'oob.sock', host: 'oob-relay.internal', port: 8082 },
-  smtp: { socket: 'smtp.sock', host: 'mock-smtp', port: 2525 },
+  oidc: { socket: 'oidc.sock', port: 8080 },
+  http: { socket: 'http.sock', port: 8081 },
+  oob: { socket: 'oob.sock', port: 8082 },
+  smtp: { socket: 'smtp.sock', port: 2525 },
 } as const
 
 const SIDECAR_SOCKET_MOUNT = '/kovo-ext'
@@ -237,20 +237,4 @@ export function parseLabExternalSidecarRecord(raw: unknown): LabExternalSidecarR
     networkName: r.networkName,
     networkOwned: r.networkOwned,
   }
-}
-
-/**
- * Bind the sidecar's OOB relay pipe to a host listener path: clears a dead leftover `oob.sock`, refuses
- * (never takes custody from) a live holder, and returns the canary listener relay fields: the broker binds
- * `relaySocketPath` itself and advertises `publicBaseUrl` (`oob-relay.internal` on the lab network).
- */
-export async function bindExternalOobRelaySocket(
-  sidecar: LabExternalSidecarRecord,
-): Promise<{ relaySocketPath: string; publicBaseUrl: string }> {
-  const pipe = LAB_EXTERNAL_PIPES.oob
-  const relaySocketPath = join(sidecar.socketDir, pipe.socket)
-  const probe = await probeAndCleanupStaleUnixSocket(relaySocketPath)
-  if (probe.kind === 'live')
-    throw new Error(`kovo-ext OOB relay socket ${relaySocketPath} is held by another live listener`)
-  return { relaySocketPath, publicBaseUrl: `http://${pipe.host}:${pipe.port}` }
 }

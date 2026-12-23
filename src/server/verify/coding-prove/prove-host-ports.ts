@@ -17,6 +17,7 @@ import type {
 } from '../../boundary/transport/canary-broker-types.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import type {
+  ForkabilityResolver,
   StandingUnforkableReason,
   TransientForkFaultReason,
 } from '../../core/ports/target-forkability.ts'
@@ -398,15 +399,17 @@ export interface ProveForkUniverse {
 }
 
 /**
- * Every reason a lab refuses a fork (`LabForkUnavailableReason`, structurally): closed, so a new lab reason does not
- * compile until `prove-fork-checkout.ts` says whether it is a standing answer or a failed checkout.
+ * Every reason a lab refuses a fork (`LabForkUnavailableReason`, structurally). A reason only explains the refusal: that
+ * the target can never fork is proven by {@link ProveForkPort.forkability} alone.
  */
 export type ProveForkRefusal =
   | StandingUnforkableReason
   | Exclude<TransientForkFaultReason, 'fork_dials_live_target'>
 
-/** A run's fork source (`LabRunner.forkPortFor`, structurally): every call checks out one fresh fork of `S_0`. */
+/** A run's fork source (`LabRunner.forkPortFor`, structurally): every `fork` checks out one fresh fork of `S_0`. */
 interface ProveForkPort {
+  /** The target's frozen `S_0` forkability; an `unsettled` reading proves nothing. */
+  readonly forkability: ForkabilityResolver
   fork(
     signal: AbortSignal,
   ): Promise<
@@ -418,9 +421,16 @@ interface ProveForkPort {
 /**
  * KOVO-NEXT-P5C: the run's lab fork universe (`LabRunner.forkPortFor`): every `fork(signal)` checks out a fresh copy of
  * the booted target (its own primary on a DB fork of the frozen `S_0`, behind its own host loopback forwarder) a
- * `kovo.fork` / `kovo.prove({ twins })` round dials. `unavailable`: no lab (a retest, a read-only re-adjudication, an
- * in-process cell): every fork request fails closed as `fork_unavailable`.
+ * `kovo.fork` / `kovo.prove({ twins })` round dials. `no_lab`: a run opened without any lab (a remote target, an
+ * in-process cell): no fork is ever served, and its `forkability` attests that. `unavailable`: no fork here, and nothing
+ * attested about the target (a retest, a read-only re-adjudication). Both refuse every fork request as
+ * `fork_unavailable`; only an attested target ever takes twins or a guarded principal write live.
  */
 export type ProveForkUniversePort =
   | { readonly kind: 'bound'; readonly port: ProveForkPort }
+  | {
+      readonly kind: 'no_lab'
+      readonly reason: string
+      readonly forkability: ForkabilityResolver
+    }
   | { readonly kind: 'unavailable'; readonly reason: string }

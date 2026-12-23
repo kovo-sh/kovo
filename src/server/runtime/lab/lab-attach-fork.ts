@@ -92,10 +92,17 @@ import type { LabForkLaunchOutcome } from './lab-fork-run-state.ts'
 import {
   ambiguousDbFinding,
   checkoutFaultOf,
+  noLabDbFinding,
   standingOnPrimary,
   unsettled,
 } from './lab-s0-forkability.ts'
-import type { RefusedFinding, S0Finding, StandingRefusal } from './lab-s0-forkability.ts'
+import type {
+  ContainerSpawnMeter,
+  RefusedFinding,
+  S0Finding,
+  S0Ledger,
+  StandingRefusal,
+} from './lab-s0-forkability.ts'
 import { readAttachForkTemplate } from './lab-attach-fork-template.ts'
 import { planAttachForkDb } from './lab-attach-fork-db.ts'
 import { attachUnresolvedFinding } from './lab-attach-unresolved.ts'
@@ -250,6 +257,8 @@ export interface LabAttachForkDeps {
   readonly fsSentinelFor: (runId: string) => LabFsSentinelMount | undefined
   /** Operator env: the `KOVO_LAB_MAX_*` ceilings every fork's memory / CPU / PIDs limits clamp to. */
   readonly env: NodeJS.ProcessEnv
+  /** The runner's one frozen `S_0` per run, shared with the booted-lab router. */
+  readonly s0: S0Ledger
 }
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -273,7 +282,8 @@ export class LabAttachForkRouter {
     this.#state = new LabForkRunState<AttachReady, OriginKey>({
       label: 'lab attach fork',
       now: () => performance.now(),
-      start: (runId, signal) => this.#startRun(runId, signal),
+      start: (runId, signal, meter) => this.#startRun(runId, signal, meter),
+      s0: deps.s0,
       exec: deps.exec,
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
       keyOf: runId => {
@@ -340,14 +350,23 @@ export class LabAttachForkRouter {
     throwAll(failures, `lab attach fork drop of run ${runId} failed`)
   }
 
-  async #startRun(runId: string, signal: AbortSignal): Promise<AttachStart> {
+  async #startRun(
+    runId: string,
+    signal: AbortSignal,
+    meter: ContainerSpawnMeter,
+  ): Promise<AttachStart> {
     const origin = this.#origins.get(runId)
     if (origin === undefined)
       throw new Error(`lab attach fork: run ${runId} has no attached origin`)
-    return this.#start(runId, origin, signal)
+    return this.#start(runId, origin, signal, meter)
   }
 
-  async #start(runId: string, origin: string, signal: AbortSignal): Promise<AttachStart> {
+  async #start(
+    runId: string,
+    origin: string,
+    signal: AbortSignal,
+    meter: ContainerSpawnMeter,
+  ): Promise<AttachStart> {
     const { exec, universe } = this.#deps
     const resolved = await resolveAttachContainersByOrigin(exec, origin, signal)
     if (resolved.kind === 'unresolved') return attachUnresolvedFinding(exec, origin, signal)
@@ -360,13 +379,17 @@ export class LabAttachForkRouter {
       standingOnPrimary(exec, { runId, primary, refusal: { proof: 'primary', reason }, signal })
     const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') {
-      if (selected.reason === 'no_lab_db') return standing(selected.reason)
+      if (selected.reason === 'no_lab_db') return noLabDbFinding(exec, { runId, primary, signal })
       const holders = discovery.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })
     }
     const { live } = selected
-    const network = await resolveAttachForkNetwork(exec, { template, live, bridgePeerIds, signal })
-    if (network === null) return standing('attach_network_ambiguous')
+    const joined = await resolveAttachForkNetwork(exec, {
+      ...{ runId, template, live, bridgePeerIds, signal },
+    })
+    if (joined.kind === 'unsettled') return joined
+    if (joined.kind === 'ambiguous') return standing('attach_network_ambiguous')
+    const network = joined.name
     // Several selected DBs are all server engines (`selectForkDbConnections`): only a lone SQLite DB has primary data.
     const primaryData = attachPrimaryData(template, live[0])
     if (live.some(conn => conn.engine === 'sqlite') && template.user.kind === 'root')
@@ -374,9 +397,9 @@ export class LabAttachForkRouter {
     // An attached stack runs no kovo-db-tap: its servers answer their own names.
     const freeze = { runId, live, networkName: network, fronts: () => [], signal }
     // ONE `S_0` per universe: the frozen servers, else the warm pool (never both).
-    const pg = await freezeClonedForkServers(this.#io, freeze)
+    const pg = await freezeClonedForkServers(this.#meteredIo(meter), freeze)
     if (pg.kind === 'none') {
-      const outcome = await universe.start(runId, live, exec, signal)
+      const outcome = await universe.start(runId, live, meter.exec(exec), signal)
       if (outcome.kind !== 'warm')
         return outcome.reason === 'engine_unforkable'
           ? standing(outcome.reason)
@@ -418,6 +441,12 @@ export class LabAttachForkRouter {
   /** The engine, DB executor and run ledger every isolation step runs through. */
   get #io() {
     return { docker: this.#docker, exec: this.#deps.exec, supervisor: this.#deps.supervisor }
+  }
+
+  /** {@link #io}, every container it launches counted. */
+  #meteredIo(meter: ContainerSpawnMeter) {
+    const { docker, exec, supervisor } = this.#io
+    return { docker: meter.docker(docker), exec: meter.exec(exec), supervisor }
   }
 
   #run(argv: string[], signal: AbortSignal): Promise<string> {

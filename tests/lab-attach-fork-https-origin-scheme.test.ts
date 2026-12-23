@@ -21,6 +21,7 @@ import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.t
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 /** Each attached origin, the only name its certificate holds, and the address its fork publishes on. */
 const ATTACHED = [
@@ -97,6 +98,7 @@ async function forksOverTls(
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
   const router = new LabAttachForkRouter({
+    s0: new S0Ledger(),
     exec: { run: (argv, signal) => docker([...argv], signal) },
     discover: async () => ({
       kind: 'discovered',

@@ -46,6 +46,7 @@ import type {
 import { inertScanRuntimePorts } from './inert-scan-runtime-ports.ts'
 import { testKernelPort } from './kernel-port-test-factory.ts'
 import { synthProfile, testRunHorizon, type SynthDriverEvent } from './synth-turn-driver.ts'
+import { forkableAtS0 } from './forkable-at-s0.ts'
 
 /** The scripted Root: one reply per request, read from the request's own wire structure (turn, tool results). */
 export type RootBrain = (view: SynthRequestView) => PlannedSynthReply
@@ -309,6 +310,7 @@ export function labForkSource(
     checkedOut: () => checkedOut,
     disposeAttempts: () => attempts,
     retained: () => retained,
+    forkability: forkableAtS0,
     async fork() {
       const n = checkedOut.length + 1
       const forkId = `fork-${n}`
@@ -342,9 +344,7 @@ export async function exploreOnFork<T>(
 ): Promise<T> {
   const checkout = source
     .fork(new AbortController().signal)
-    .then(out =>
-      out.kind === 'forked' ? out : { kind: 'unforkable' as const, reason: out.reason },
-    )
+    .then(out => (out.kind === 'forked' ? out : { kind: 'failed' as const, reason: out.reason }))
   const state = { fork: newRoundForkLedger({ kind: 'fork_on_first_hop', checkout }) }
   try {
     const out = await checkout

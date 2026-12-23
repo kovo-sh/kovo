@@ -60,6 +60,7 @@ import {
 import { releaseScopedBrowserForRun } from '../orchestration/browser-lifecycle.ts'
 import { disposePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import { disposeRunScope } from '../run-disposers.ts'
+import { noLabForkPort } from '../runtime/lab/lab-no-lab-fork-port.ts'
 import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
 import { privateModelProfiles, selectProfilePool } from '../runtime/llm/model-settings.ts'
 import { lookupRunTokenTelemetry, runLlmTelemetryCounters } from '../runtime/llm/token-telemetry.ts'
@@ -616,8 +617,12 @@ export async function createInProcessExecutionSeam(
       // DJ-DBDIFF: an in-process cell holds no lab DB custody of its own (a live session binds the run's lab DBs).
       v9DbSnapshot: { kind: 'unavailable', reason: 'in_process_cell_no_lab_db' },
       // P5C: an in-process cell holds no LabRunner, so no fork universe (`kovo.fork` / `kovo.prove({ twins })` fail closed as
-      // `fork_unavailable`); a live session checks out the run's LabRunner forks.
-      v9ForkUniverse: { kind: 'unavailable', reason: 'in_process_cell_no_lab_fork' },
+      // `fork_unavailable`) and its target attests that it has none; a live session checks out the run's LabRunner forks.
+      v9ForkUniverse: {
+        kind: 'no_lab',
+        reason: 'in_process_cell_no_lab_fork',
+        forkability: noLabForkPort().forkability,
+      },
       ...(seedRoutes.length > 0 ? { routes: [...(live.routes ?? []), ...seedRoutes] } : {}),
     }
     // Fail closed: the seam must resolve exactly the declared source mode (a white-box cell never runs black-box).

@@ -17,7 +17,7 @@ import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { toMountArg } from '../sandbox/mount-manifest.ts'
 import { isSameMount, ownMountFor } from './lab-attach-fork-launch.ts'
 import type { AttachMount, ForkOwnMount } from './lab-attach-fork-launch.ts'
-import { primaryMountsOfArgs } from './lab-fork-pg-route.ts'
+import { readableMountsOfArgs } from './lab-fork-pg-route.ts'
 import { forkVolumeMountArgs } from './lab-fork-volume-clone.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
@@ -44,7 +44,7 @@ function liveSentinelMounts(spec: LabFsSentinelMount | undefined): readonly Atta
   if (spec === undefined || spec.readOnly === true) return []
   const env = runtimeConfigEnv()
   const { hostDir, readPath, writeDir } = spec
-  return primaryMountsOfArgs([
+  return readableMountsOfArgs([
     ...toMountArg({ target: readPath, readonly: true }, join(hostDir, 'read'), env),
     ...toMountArg({ target: writeDir, readonly: false }, join(hostDir, 'write'), env),
   ])
@@ -98,7 +98,7 @@ export function bootedForkMountArgs(
   const shared: string[] = []
   for (let at = 0; at < rest.length; at += 2) {
     const pair = rest.slice(at, at + 2)
-    const [mount] = primaryMountsOfArgs(pair)
+    const [mount] = readableMountsOfArgs(pair)
     if (mount === undefined) shared.push(...pair)
     else own.push('--mount', ownMountFor(input.own, mount))
   }

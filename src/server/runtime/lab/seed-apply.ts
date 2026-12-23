@@ -162,7 +162,7 @@ function extMockView(state: SeedApplyState, mock: string, path: string): unknown
       return { count: mails.length, mails, latest, links: latest?.links ?? [] }
     }
     case 'oidc':
-      return oidcSeedView(host, state.recipe.personas, handle =>
+      return oidcSeedView(host, state.recipe, handle =>
         state.minted.get(`$ref(mint:email:${handle})`),
       )
     case 'http': {

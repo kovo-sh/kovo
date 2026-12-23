@@ -17,7 +17,7 @@
  *     whose mounts this engine never names a host path for (`engine_unforkable`); and so is one with a live peer, on any
  *     network of the primary, the fork bridge can never carry (`fork_peers_unreachable`, `lab-fork-pg-peers.ts`).
  *     Those are facts of the standing topology. A fault of the moment refuses too, and says nothing about the target:
- *     an engine, mount or peer it could not attest, or only a one-off container in the way
+ *     an engine, mount or peer it could not attest, or no running service of the primary's compose project in the way
  *     (`fork_engine_locality_unattested`, `fork_mounts_unattested`, `fork_peers_unattested`), or a primary that no
  *     longer is the inspected container with those mounts (`fork_primary_drifted`). Otherwise the fork is admitted with
  *     the live peers its bridge carries. {@link surveyForkIsolation} is that decision with what proves it (the `S_0`
@@ -27,6 +27,7 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { StandingUnforkableReason } from '../../core/ports/target-forkability.ts'
 import { LAB_PROXY_IMAGE_ENV } from './lab-proxy-spec.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import {
@@ -52,7 +53,6 @@ import {
 import type { LiveMountShare } from './lab-fork-pg-mounts.ts'
 import { attestPgForkPeers, refusedOtherNetworkPeers } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer, PgForkPeerAttestation } from './lab-fork-pg-peers.ts'
-import { standingContainersOf } from './lab-container-lifecycle.ts'
 import { checkoutFaultOf, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
 import type {
   LabForkFault,
@@ -158,14 +158,14 @@ async function dropAll(
 /** An isolated fork's admission: the live peers its bridge carries, or the typed reason it is refused. */
 export type IsolatedForkAdmission =
   | { readonly kind: 'admitted'; readonly peers: readonly PgForkBridgePeer[] }
-  | { readonly kind: 'unavailable'; readonly reason: StandingRefusal['reason'] | LabForkFault }
+  | { readonly kind: 'unavailable'; readonly reason: StandingUnforkableReason | LabForkFault }
 
-/** One admission with what proves its refusal. */
+/** One admission; a refusal is not standing until the containers it cites are attested ({@link standingOnPrimary}). */
 type ForkIsolationSurvey =
   | Extract<IsolatedForkAdmission, { readonly kind: 'admitted' }>
   | ForkIsolationRefusal
 type ForkIsolationRefusal =
-  | { readonly kind: 'standing'; readonly refusal: StandingRefusal; readonly detail: string }
+  | { readonly kind: 'refused'; readonly refusal: StandingRefusal; readonly detail: string }
   | UnsettledFinding
 
 /** Everything one fork admission reads; a re-admission asks the engine the same again. */
@@ -215,14 +215,9 @@ async function surveyForkIsolation(
   const lost = [...unattested, ...unreachable.map(peer => peer.name)]
   if (lost.length === 0) return { kind: 'admitted', peers: here.bridgeable }
   const detail = `its bridge cannot carry ${lost.join(', ')}`
-  const [peer, ...peers] = standingContainersOf(unreachable)
-  if (unattested.length > 0 || peer === undefined) return unsettled('fork_peers_unattested', detail)
-  const refusal = {
-    proof: 'peers',
-    reason: 'fork_peers_unreachable',
-    peers: [peer, ...peers],
-  } as const
-  return { kind: 'standing', refusal, detail }
+  if (unattested.length > 0) return unsettled('fork_peers_unattested', detail)
+  const refusal = { proof: 'peers', reason: 'fork_peers_unreachable', found: unreachable } as const
+  return { kind: 'refused', refusal, detail }
 }
 
 /** Whether an isolated fork of `primary` may launch now ({@link surveyForkIsolation}). */
@@ -233,7 +228,9 @@ export async function admitIsolatedFork(
   const survey = await surveyForkIsolation(io, input)
   if (survey.kind === 'admitted') return survey
   console.warn(`[lab] fork of ${input.primary.name} refused: ${survey.detail}`)
-  const reason = survey.kind === 'standing' ? survey.refusal.reason : survey.fault
+  const finding =
+    survey.kind === 'refused' ? await settleRefusal(io, input, survey.refusal) : survey
+  const reason = finding.kind === 'standing' ? finding.reason : finding.fault
   return { kind: 'unavailable', reason }
 }
 
@@ -248,14 +245,14 @@ export async function findForkIsolation(
       return { kind: 'forkable' }
     case 'unsettled':
       return survey
-    case 'standing':
-      return standingRefusalOf(io, input, survey.refusal)
+    case 'refused':
+      return settleRefusal(io, input, survey.refusal)
     default:
       return assertNever(survey)
   }
 }
 
-const standingRefusalOf = (
+const settleRefusal = (
   io: Pick<ForkIo, 'exec'>,
   { runId, primary, signal }: IsolatedForkInput,
   refusal: StandingRefusal,
@@ -339,7 +336,7 @@ async function liveMountRefusal(
   if (rewritten.kind === 'shared') {
     // Both sides are the primary's own mounts: it alone proves the share.
     const detail = 'the primary can write a mount it also holds read-only'
-    return { kind: 'standing', refusal: { proof: 'primary', reason: 'live_mount_shared' }, detail }
+    return { kind: 'refused', refusal: { proof: 'primary', reason: 'live_mount_shared' }, detail }
   }
   const unproven = shareRefusal(rewritten)
   if (unproven !== null) return unproven
@@ -347,7 +344,7 @@ async function liveMountRefusal(
   return drift.kind === 'held' ? null : unsettled(drift.fault, drift.detail)
 }
 
-/** What a mount share refuses the fork for, or null: only a sharer that stays makes it standing. */
+/** What a mount share refuses the fork for, or null. */
 function shareRefusal(share: LiveMountShare): ForkIsolationRefusal | null {
   switch (share.kind) {
     case 'unshared':
@@ -356,67 +353,91 @@ function shareRefusal(share: LiveMountShare): ForkIsolationRefusal | null {
       return unsettled(share.fault, share.detail)
     case 'unattestable':
       return {
-        kind: 'standing',
-        refusal: { proof: 'primary', reason: 'engine_unforkable' },
+        kind: 'refused',
+        refusal:
+          share.via === 'own_mount'
+            ? { proof: 'primary', reason: 'engine_unforkable' }
+            : { proof: 'peers', reason: 'engine_unforkable', found: share.holders },
         detail: share.detail,
       }
     case 'shared': {
       const detail = 'it shares a socket dir or a writable mount with a live container'
-      if (share.via === 'socket_dir')
-        return {
-          kind: 'standing',
-          refusal: { proof: 'primary', reason: 'live_mount_shared' },
-          detail,
-        }
-      const [peer, ...peers] = standingContainersOf(share.sharers)
-      return peer === undefined
-        ? unsettled('fork_mounts_unattested', `${detail} that is no standing one`)
-        : {
-            kind: 'standing',
-            refusal: { proof: 'peers', reason: 'live_mount_shared', peers: [peer, ...peers] },
-            detail,
-          }
+      return {
+        kind: 'refused',
+        refusal:
+          share.via === 'socket_dir'
+            ? { proof: 'primary', reason: 'live_mount_shared' }
+            : { proof: 'peers', reason: 'live_mount_shared', found: share.sharers },
+        detail,
+      }
     }
     default:
       return assertNever(share)
   }
 }
 
-/**
- * A booted primary's `--mount` / `--volume` argv as mounts (tmpfs and other kinds own no shared source). An argv
- * value this cannot read is returned as a bind of `/` (shares everything), so the mount check fails closed on it.
- */
-export function primaryMountsOfArgs(mountArgs: readonly string[]): AttachMount[] {
-  const unreadable: AttachMount = { kind: 'bind', source: '/', target: '/', readOnly: false }
+/** A booted primary's mounts, or the argv entry this cannot read (never a guess at what it mounts). */
+export type BootedMounts =
+  | { readonly kind: 'read'; readonly mounts: readonly AttachMount[] }
+  | { readonly kind: 'unreadable'; readonly detail: string }
+
+/** One `--mount` value: its mount, `none` for a tmpfs (it owns no shared source), or null when unreadable. */
+function mountOfSpec(value: string): AttachMount | 'none' | null {
+  const fields = new Map(
+    value.split(',').map(field => {
+      const eq = field.indexOf('=')
+      return eq < 0 ? [field, 'true'] : [field.slice(0, eq), field.slice(eq + 1)]
+    }),
+  )
+  const type = fields.get('type')
+  if (type === 'tmpfs') return 'none'
+  const source = fields.get('source') ?? fields.get('src') ?? ''
+  const target = fields.get('target') ?? fields.get('dst') ?? fields.get('destination') ?? ''
+  const readOnly = fields.has('readonly') || fields.has('ro')
+  if (source === '' || !target.startsWith('/')) return null
+  if (type === 'volume') return { kind: 'volume', name: source, target, readOnly }
+  return type === 'bind' && source.startsWith('/')
+    ? { kind: 'bind', source, target, readOnly }
+    : null
+}
+
+/** One `-v` value's mount, or null when unreadable (an anonymous volume names no source). */
+function mountOfVolume(value: string): AttachMount | null {
+  const [source = '', target = '', opts = ''] = value.split(':')
+  const readOnly = opts.split(',').includes('ro')
+  if (source === '' || !target.startsWith('/')) return null
+  return source.startsWith('/')
+    ? { kind: 'bind', source, target, readOnly }
+    : { kind: 'volume', name: source, target, readOnly }
+}
+
+/** A booted primary's `--mount` / `--volume` / `--tmpfs` argv (flag and value pairs) as mounts. */
+export function primaryMountsOfArgs(mountArgs: readonly string[]): BootedMounts {
   const mounts: AttachMount[] = []
-  for (const [at, flag] of mountArgs.entries()) {
-    const value = mountArgs[at + 1] ?? ''
-    if (flag === '--mount') {
-      const fields = new Map(
-        value.split(',').map(field => {
-          const eq = field.indexOf('=')
-          return eq < 0 ? [field, 'true'] : [field.slice(0, eq), field.slice(eq + 1)]
-        }),
-      )
-      const type = fields.get('type')
-      const source = fields.get('source') ?? fields.get('src') ?? ''
-      const target = fields.get('target') ?? fields.get('dst') ?? fields.get('destination') ?? ''
-      const readOnly = fields.has('readonly') || fields.has('ro')
-      if (type === 'volume' && source !== '')
-        mounts.push({ kind: 'volume', name: source, target, readOnly })
-      else if (type === 'bind' && source !== '')
-        mounts.push({ kind: 'bind', source, target, readOnly })
-      else if (type !== 'tmpfs') mounts.push(unreadable)
-    } else if (flag === '--volume' || flag === '-v') {
-      const [source = '', target = '', opts = ''] = value.split(':')
-      const readOnly = opts.split(',').includes('ro')
-      if (source.startsWith('/')) mounts.push({ kind: 'bind', source, target, readOnly })
-      else if (source !== '' && target !== '')
-        mounts.push({ kind: 'volume', name: source, target, readOnly })
-      else mounts.push(unreadable)
-    }
+  for (let at = 0; at < mountArgs.length; at += 2) {
+    const [flag, value = ''] = mountArgs.slice(at, at + 2)
+    if (flag === '--tmpfs') continue
+    const mount =
+      flag === '--mount'
+        ? mountOfSpec(value)
+        : flag === '--volume' || flag === '-v'
+          ? mountOfVolume(value)
+          : null
+    if (mount === null)
+      return {
+        kind: 'unreadable',
+        detail: `unreadable mount argv ${flag} ${JSON.stringify(value)}`,
+      }
+    if (mount !== 'none') mounts.push(mount)
   }
-  return mounts
+  return { kind: 'read', mounts }
+}
+
+/** The mounts of an argv this process wrote or already admitted; an unreadable one throws. */
+export function readableMountsOfArgs(mountArgs: readonly string[]): readonly AttachMount[] {
+  const booted = primaryMountsOfArgs(mountArgs)
+  if (booted.kind === 'unreadable') throw new Error(`lab fork: ${booted.detail}`)
+  return booted.mounts
 }
 
 /** The fork's DB connections: each live member's own database (same identity) on its server's clone. */

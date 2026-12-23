@@ -6,15 +6,12 @@
  * - teardown detaches an operator network (`owned: false`) without ever removing it, removes the run's own network
  *   (`owned: true`) only after the sidecar is gone, and leaves zero containers / socket dirs / crash records;
  * - `recoverAll()` spares a live owner's sidecar and reaps a dead owner's (container + socket dir);
- * - the trusted pipe script really splices TCP onto the host AF_UNIX socket (real process, loopback only);
- * - `bindExternalOobRelaySocket` clears a dead `oob.sock`, never steals a live one.
+ * - the trusted pipe script really splices TCP onto the host AF_UNIX socket (real process, loopback only).
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import {
   existsSync,
-  linkSync,
-  lstatSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -32,7 +29,6 @@ import type { TestContext } from 'node:test'
 import {
   LAB_EXTERNAL_SIDECAR_ALIASES,
   LAB_EXTERNAL_SIDECAR_SCRIPT,
-  bindExternalOobRelaySocket,
 } from '../src/server/runtime/lab/lab-external-sidecar.ts'
 import type { LabExternalSidecarRecord } from '../src/server/runtime/lab/lab-external-sidecar.ts'
 import { createLabSocketDir } from '../src/server/runtime/lab/lab-socket-dir.ts'
@@ -416,37 +412,5 @@ describe('kovo-ext pipe + OOB relay socket', () => {
     assert.equal(await get(idpPort), 'idp:GET /.well-known/openid-configuration')
     // No host listener on `smtp.sock`: the pipe drops the connection instead of answering.
     await assert.rejects(get(smtpPort), /socket hang up|ECONNRESET/)
-  })
-
-  test('bindExternalOobRelaySocket clears a dead oob.sock and never steals a live one', async t => {
-    const dir = shortBase(t)
-    const sidecar: LabExternalSidecarRecord = {
-      containerName: 'kovo-lab-ext-x',
-      socketDir: dir,
-      networkName: RUN_NET,
-      networkOwned: true,
-    }
-    const live = await listenOnHost(fromTest(t), (_req, res) => res.end(), {
-      socketPath: join(dir, 'oob.sock'),
-    })
-    await assert.rejects(bindExternalOobRelaySocket(sidecar), /held by another live listener/)
-    await live.close()
-    // A crashed holder's socket inode: hard-link a bound socket, then close its listener (which unlinks only its own path).
-    const dying = await listenOnHost(fromTest(t), (_req, res) => res.end(), {
-      socketPath: join(dir, 'dying.sock'),
-    })
-    linkSync(dying.socketPath, join(dir, 'oob.sock'))
-    await dying.close()
-    assert.ok(lstatSync(join(dir, 'oob.sock')).isSocket(), 'stale socket inode left behind')
-    const relay = await bindExternalOobRelaySocket(sidecar)
-    assert.deepEqual(relay, {
-      relaySocketPath: join(dir, 'oob.sock'),
-      publicBaseUrl: 'http://oob-relay.internal:8082',
-    })
-    assert.equal(
-      existsSync(relay.relaySocketPath),
-      false,
-      'dead leftover cleared for the broker bind',
-    )
   })
 })

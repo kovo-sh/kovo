@@ -39,6 +39,7 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
 // The loopback grant's lab opt-in: the broker admits the round's own writes to its 127.0.0.1 app.
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -95,6 +96,7 @@ async function forkedRead(t: TestContext, enforced: boolean) {
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
     port: {
+      forkability: forkableAtS0,
       fork: async () => {
         const fork = await notesUniverse(t, enforced)
         forks.push(fork)

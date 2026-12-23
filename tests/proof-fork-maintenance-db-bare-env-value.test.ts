@@ -34,6 +34,7 @@ import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const SERVER = 'kovo-lab-db-0011aabbcc'
 const LIVE_NET = 'kovo-lab-runfork-0011aabb'
@@ -149,6 +150,7 @@ async function bootedRun(
     healthTimeoutMs: 3_000,
   }
   const router = new LabForkRouter({
+    s0: new S0Ledger(),
     docker,
     exec,
     discover: async (_runId, signal) => {
@@ -254,16 +256,18 @@ test('an env naming the live server by any other spelling still launches only on
 })
 
 test('negative: a primary sharing a PostgreSQL socket dir or live mount source is refused before any launch', async t => {
-  for (const mountArgs of [
-    ['--mount', 'type=volume,source=kovo-lab-pgsock-0011,target=/var/run/postgresql'],
-    ['--mount', 'type=volume,source=kovo-lab-pgsock-0011,target=/run'],
-    ['--mount', `type=volume,source=${SERVER}-data,target=/srv/peek,readonly`],
-    ['--mount', 'type=npipe,source=x,target=/x'],
-  ]) {
+  for (const [reason, mount] of [
+    ['live_mount_shared', 'type=volume,source=kovo-lab-pgsock-0011,target=/var/run/postgresql'],
+    ['live_mount_shared', 'type=volume,source=kovo-lab-pgsock-0011,target=/run'],
+    // Neither a booted server (no compose service) nor an unreadable mount proves a standing share.
+    ['fork_mounts_unattested', `type=volume,source=${SERVER}-data,target=/srv/peek,readonly`],
+    ['fork_mounts_unattested', 'type=npipe,source=x,target=/x'],
+  ] as const) {
+    const mountArgs = ['--mount', mount]
     const h = await bootedRun(t, { user: 'app', env: ENV_BASE, extraEnv: {}, mountArgs })
     assert.deepEqual(
       await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000)),
-      { kind: 'unavailable', reason: 'live_mount_shared' },
+      { kind: 'unavailable', reason },
       JSON.stringify(mountArgs),
     )
     assert.deepEqual(h.engine.networks, [], 'no fork bridge')

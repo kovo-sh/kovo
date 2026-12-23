@@ -1,5 +1,5 @@
 /**
- * Short AF_UNIX socket directories for lab sidecars and a kernel-held lab-network liveness lock.
+ * Short AF_UNIX socket directories for lab sidecars and a stale-socket probe that never steals a live holder's path.
  *
  * `sockaddr_un.sun_path` holds 108 bytes on Linux (104 on macOS) including the trailing NUL, so a socket
  * under a deep run scratch root fails `bind()` with `EINVAL`/`ENAMETOOLONG`. Every lab socket dir is kept
@@ -18,9 +18,7 @@
  */
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, unlinkSync } from 'node:fs'
 import { connect } from 'node:net'
-import { basename, dirname, join } from 'node:path'
-import type { TeardownHost } from '../../core/fx/run-scope.ts'
-import { listenDisposable } from '../disposable-handles.ts'
+import { join } from 'node:path'
 
 // kovo-cap: physical: Linux `sockaddr_un.sun_path` is 108 bytes including the trailing NUL.
 const UNIX_SOCKET_PATH_MAX_BYTES = 107
@@ -140,53 +138,4 @@ export async function probeAndCleanupStaleUnixSocket(
   if (after.ino !== before.ino || after.dev !== before.dev) return { kind: 'live' }
   unlinkSync(socketPath)
   return { kind: 'stale_removed', inode: Number(before.ino) }
-}
-
-const LAB_NETWORK_LOCK_HELD = 'LAB_NETWORK_LOCK_HELD'
-
-class LabNetworkLockHeldError extends Error {
-  readonly code = LAB_NETWORK_LOCK_HELD
-  readonly lockSocketPath: string
-  constructor(lockSocketPath: string) {
-    super(`${LAB_NETWORK_LOCK_HELD}: a live holder is listening on ${lockSocketPath}.`)
-    this.name = 'LabNetworkLockHeldError'
-    this.lockSocketPath = lockSocketPath
-  }
-}
-
-export interface LabNetworkLivenessLock {
-  readonly lockSocketPath: string
-  /** Stale holder sockets unlinked on the way to this acquisition. */
-  readonly staleRecovered: number
-  /** Close the listener; the kernel releases the address and the socket file is unlinked. Idempotent. */
-  release(): Promise<void>
-}
-
-/**
- * Acquire the lab-network liveness lock by binding a listening AF_UNIX socket at `lockSocketPath`. The kernel
- * holds it exactly as long as the listener lives (no PID file, immune to PID reuse). On `EADDRINUSE` the path
- * is probed: a live listener means another holder owns it ({@link LabNetworkLockHeldError}); a refused
- * connection means the holder died, so its stale socket is unlinked and the bind retried. Each retry follows
- * the removal of a distinct dead inode. Release is also deferred onto `host`.
- */
-export async function acquireLabNetworkLivenessLock(
-  lockSocketPath: string,
-  host: TeardownHost,
-): Promise<LabNetworkLivenessLock> {
-  labSocketPath(dirname(lockSocketPath), basename(lockSocketPath))
-  let staleRecovered = 0
-  for (;;) {
-    try {
-      const listener = await listenDisposable(host, (_req, res) => res.end(), {
-        socketPath: lockSocketPath,
-      })
-      chmodSync(lockSocketPath, 0o600)
-      return { lockSocketPath, staleRecovered, release: listener.close }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err
-    }
-    const probe = await probeAndCleanupStaleUnixSocket(lockSocketPath)
-    if (probe.kind === 'live') throw new LabNetworkLockHeldError(lockSocketPath)
-    if (probe.kind === 'stale_removed') staleRecovered += 1
-  }
 }

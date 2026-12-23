@@ -139,7 +139,7 @@ function hostOfHostPort(raw: string): string | null {
  * database path or query; a value that is wholly `host[:port]` (`DB_HOST=db`, `db:5432`) names that host. Any other
  * value names nothing (a miss, never a guessed anchor).
  */
-function dsnHosts(value: string): Set<string> {
+export function dsnHosts(value: string): Set<string> {
   const v = value.trim()
   const sep = v.indexOf('://')
   const hosts = new Set<string>()

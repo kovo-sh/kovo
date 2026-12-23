@@ -29,13 +29,13 @@ export type StandingUnforkableReason =
 /** Why forkability (or one checkout) could not be settled now. Proves nothing standing: callers fail closed. */
 export type TransientForkFaultReason =
   | 'fork_engine_locality_unattested'
-  /** A mount or volume inspect failed, or the only sharer is a one-off container. */
+  /** A mount could not be read or inspected, or no service of the target's own compose project shares it. */
   | 'fork_mounts_unattested'
   /** The primary container or its mounts were replaced after `S_0`. */
   | 'fork_primary_drifted'
   /** No template for a moment: startup or a patch swap. */
   | 'template_retargeting'
-  /** A peer could not be inspected, or the only uncarriable peer is a one-off container. */
+  /** A peer could not be inspected, or no uncarriable peer is a service of the target's own compose project. */
   | 'fork_peers_unattested'
   | 'fork_volume_clone_failed'
   | 'fork_dials_live_target'
@@ -47,20 +47,33 @@ export type TransientForkFaultReason =
   | 'disposed'
 
 /**
- * A container the engine attested as part of the target's standing topology. A `compose run` container
- * (`com.docker.compose.oneoff=True`) leaves on its own, so it has no representation here.
+ * The target's own primary. It is the target, so its own facts need no membership proof (a booted lab's primary and a
+ * plain `docker run` one belong to no compose project); only a `compose run` container is never a primary.
  */
-export interface AttestedStandingContainer {
+interface AttestedPrimaryContainer {
   /** The engine's full container id. */
   readonly containerId: string
   readonly composeOneOff: false
 }
 
-type PrimaryTopology = {
-  readonly kind: 'primary'
-  readonly primary: AttestedStandingContainer
+/**
+ * A container the engine attested as a service of a compose project: it names exactly one project and a service, and
+ * Compose stamped it `com.docker.compose.oneoff=False`. Beside a primary it is standing topology only in the primary's
+ * own project. An unlabelled container, a `compose run` one or one of Kovo's own has no representation here.
+ */
+export interface AttestedStandingContainer extends AttestedPrimaryContainer {
+  /** Never empty. */
+  readonly composeProject: string
+  /** Never empty. */
+  readonly composeService: string
 }
 
+type PrimaryTopology = {
+  readonly kind: 'primary'
+  readonly primary: AttestedPrimaryContainer
+}
+
+/** Every peer is a service of `primary`'s own compose project. */
 type PrimaryWithPeersTopology = {
   readonly kind: 'primary_with_peers'
   readonly primary: AttestedStandingContainer
@@ -86,7 +99,8 @@ export interface StandingTopologyByReason {
           ...StandingComposeProject[],
         ]
       }
-  readonly engine_unforkable: PrimaryTopology
+  /** `primary` when its own mount or DB engine proves it, else the peers whose mounts no host path names. */
+  readonly engine_unforkable: PrimaryTopology | PrimaryWithPeersTopology
   readonly no_lab_db: PrimaryTopology
   readonly db_connections_ambiguous: PrimaryTopology
   readonly db_env_unrewritable: PrimaryTopology
@@ -98,7 +112,7 @@ export interface StandingTopologyByReason {
   readonly fork_peers_unreachable: PrimaryWithPeersTopology
 }
 
-/** The immutable `S_0` fact: only the `S_0` attestation mints one. */
+/** The immutable (deep-frozen) `S_0` fact: only the `S_0` attestation mints one. */
 export type TargetForkability =
   | { readonly kind: 'forkable'; readonly s0Epoch: string; readonly [S0_ATTESTED]: true }
   | {

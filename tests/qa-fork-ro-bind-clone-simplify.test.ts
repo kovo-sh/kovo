@@ -23,7 +23,7 @@ import * as hostPaths from '../src/server/runtime/lab/lab-fork-host-paths.ts'
 import * as pgMounts from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import {
   admitIsolatedFork,
-  primaryMountsOfArgs,
+  readableMountsOfArgs,
   readmitIsolatedFork,
 } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import { LabVolumeCloneError } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
@@ -70,7 +70,7 @@ function harness(t: TestContext, mountArgs: readonly string[]) {
   const io = { docker, exec: { run: (argv: readonly string[]) => docker([...argv]) }, supervisor }
   const input = {
     ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY, servers: [] },
-    primaryMounts: primaryMountsOfArgs(mountArgs),
+    primaryMounts: readableMountsOfArgs(mountArgs),
     replacedMounts: [],
     externalBridgePeerIds: new Set<string>(),
   }

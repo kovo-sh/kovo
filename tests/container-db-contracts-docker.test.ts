@@ -20,7 +20,7 @@
  *      target, or an unattestable volume is; on the wire, a `:ro` view reads a writable live server's files (refused)
  *      and refuses writes, and the engine attests `RW` per mount.
  *   7. `admitIsolatedFork` against real `ps` / `inspect`: an unlabelled-role live container with zero `POSTGRES_*` env on
- *      `--network none`, sharing a writable `/sockets` volume with the primary, refuses the fork (`live_mount_shared`).
+ *      `--network none`, sharing a writable `/sockets` volume with the primary, refuses the fork (`fork_mounts_unattested`).
  *
  * Gate: an engine is ready when it answers `info` and holds `postgres:16-alpine`. When `KOVO_REQUIRE_DOCKER_TESTS=1`
  * (CI docker-smoke) zero ready engines FAILS every case; unset, the suite skips cleanly on hosts without one. An
@@ -45,7 +45,7 @@ import {
 import { attestedShare } from './helpers/live-mount-share.ts'
 import {
   admitIsolatedFork,
-  primaryMountsOfArgs,
+  readableMountsOfArgs,
 } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
   DB_IMAGES,
@@ -597,7 +597,8 @@ for (const engine of TARGETS) {
           signal,
         },
       )
-      assert.deepEqual(admission, { kind: 'unavailable', reason: 'live_mount_shared' })
+      // A plain `docker run` sidecar is no compose service of the target: refused, but never standing.
+      assert.deepEqual(admission, { kind: 'unavailable', reason: 'fork_mounts_unattested' })
       const calls = run.calls.slice(before)
       assert.deepEqual(calls[0], ['ps', '--all', '--quiet', '--no-trunc'])
       assert.ok(
@@ -704,7 +705,7 @@ for (const engine of TARGETS) {
         [liveMount.readOnly, primaryMount.readOnly, liveRoMount.readOnly],
         [false, true, true],
       )
-      const primaryMounts = primaryMountsOfArgs(roArgs)
+      const primaryMounts = readableMountsOfArgs(roArgs)
       assert.deepEqual(primaryMounts, [primaryMount], 'the launch argv reads as the engine attests')
       const shares = (livePg: AttachMount) =>
         attestedShare(

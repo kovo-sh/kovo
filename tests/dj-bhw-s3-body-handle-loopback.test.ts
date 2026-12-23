@@ -659,7 +659,12 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
     // No approved origin: the bracket's lease admission is the broker's own per-hop lease (nothing held).
     allowedOrigins: new Set(),
     // Every read is refused, the lab-wide scan too: a hop addressing no planted row brackets no pre-seeded one.
-    dbSnapshots: { kind: 'bound', capture: refused, captureScope: refused, locate: async () => [] },
+    dbSnapshots: {
+      kind: 'bound',
+      capture: refused,
+      locateAddressedRows: async () => ({ kind: 'refused', reason: 'test' }),
+      locate: async () => [],
+    },
   })
   const state = {
     ...newRoundExecLedgers(),
@@ -954,6 +959,9 @@ async function proveRecords(
     },
     locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
     captureScope: signal => lab.captureScope(signal),
+    locateAddressedRows: (pks, signal) => lab.locateAddressedRows(pks, signal),
+    scanGrantRows: (plantIndex, signal) => lab.scanGrantRows(plantIndex, signal),
+    locateOwnedRows: (at, ownership, signal) => lab.locateOwnedRows(at, ownership, signal),
     discover: signal => lab.discover(signal),
     capturePlant: (at, targets, ownership, signal) =>
       lab.capturePlant(at, targets, ownership, signal),

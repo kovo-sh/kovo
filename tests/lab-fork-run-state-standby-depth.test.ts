@@ -16,6 +16,7 @@ import {
   LAB_FORK_STANDBY_BUDGET,
   resolveLabForkStandbyDepth,
 } from '../src/server/run-safety-budgets.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const RUN = 'run-depth-a'
 const FAST_MS = LAB_FORK_STANDBY_BUDGET.slowBootMs
@@ -35,6 +36,7 @@ function harness(t: TestContext) {
   /** Forks still running when the engine dropped the run's start (must always be none). */
   const droppedWith: string[][] = []
   const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
+    s0: new S0Ledger(),
     label: 'lab fork',
     now: () => clock,
     start: async () => ({ kind: 'ready' }),

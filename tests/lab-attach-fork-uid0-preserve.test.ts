@@ -23,6 +23,7 @@ import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-po
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
@@ -101,6 +102,7 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
     exec: { run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal) },
     discover: async () => ({ kind: 'discovered' as const, conns: [live] }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
+    s0: new S0Ledger(),
     universe,
     healthTimeoutMs: 3_000,
     relayImage: { kind: 'lab_proxy_default' as const },

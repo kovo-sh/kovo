@@ -108,6 +108,26 @@ export interface DbCanary {
   readonly plaintext: string
 }
 
+/** Which lab database a keyed read rides: the ONE whose catalog holds its tables, or the one a locate resolved. */
+export type DbPlantChoice =
+  | { readonly kind: 'by_tables' }
+  | { readonly kind: 'pinned'; readonly plantIndex: number }
+
+/** A read that names no row: why (a skipped / unreadable database, a ceiling breach, an abort). */
+export type DbLocateFailure = Exclude<DbRowRead, { readonly kind: 'complete' }>
+
+/** Where the ONE row a request's keys address sits across every lab database (`locateAddressedRow`). */
+export type AddressedRowLocation =
+  | { readonly kind: 'row'; readonly plantIndex: number; readonly row: DbRowObservation }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'ambiguous'; readonly cause: 'multiple_rows' | 'multiple_databases' }
+  | DbLocateFailure
+
+/** The keys of one table's rows a persona's live anchors reach through declared FKs (`locateOwnedRowKeys`). */
+export type OwnedRowKeys =
+  | { readonly kind: 'complete'; readonly pks: readonly string[] }
+  | DbLocateFailure
+
 /**
  * The run's lab DB row snapshot reader as the prove host consumes it (`ProveDbSnapshotPort`). `bound`: `capture` and
  * `locate` never throw (a failed read is a `refused` / `truncated` read, a refused location). `unavailable`: no lab DB.
@@ -127,6 +147,19 @@ export type DbSnapshotPort =
       ) => Promise<readonly CanaryLocation[]>
       /** KU-3: one whole-scope read of the ONE lab database (`captureDbScopeSnapshot`). */
       readonly captureScope: (signal: AbortSignal) => Promise<DbSnapshotReadOutcome>
+      /** D3: the ONE row keyed by any of `pks`, over every table of every lab database (key-scoped, no row ceiling). */
+      readonly locateAddressedRows: (
+        pks: readonly string[],
+        signal: AbortSignal,
+      ) => Promise<AddressedRowLocation>
+      /** D3: every row of every lab database, host-side only: never sealed whole, so no row ceiling applies. */
+      readonly scanGrantRows: (plantIndex: number, signal: AbortSignal) => Promise<DbRowRead>
+      /** The rows of `table` the persona `owner` may live-own: candidates only, each re-proved by a `capture`. */
+      readonly locateOwnedRows: (
+        at: { readonly table: string; readonly owner: string; readonly plant: DbPlantChoice },
+        ownership: DbSnapshotOwnershipContext,
+        signal: AbortSignal,
+      ) => Promise<OwnedRowKeys>
       /** Settles the run's catalog discovery under the caller's own signal, before any per-read bound starts. */
       readonly discover: (signal: AbortSignal) => Promise<DbDiscovery>
       /** `capture` on the ONE database a post-create read located its row in (`DbCreatePostRead.plantIndex`). */
@@ -333,12 +366,15 @@ export async function captureDbRowSnapshot(
  * (`no_primary_key`), the same in every read of one catalog. Row custody is not classified (no persona plane is
  * read): every row is `owner_identity_unresolved`; the insert stage never reads custody. A null or repeated key is
  * refused; over `DB_ROW_SNAPSHOT_MAX_ROWS` rows or `DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW` columns the read is `truncated`.
+ * `custody`: a `sealed` read rides a signed fact, so the row ceiling bounds it; a `host_only` one is reduced by its
+ * caller before anything is signed, so it has none.
  * Never throws (a `refused` capture naming the read error; an aborted read is `truncated`).
  */
 export async function captureDbScopeSnapshot(
   plant: DbPlant,
   graph: DbSchemaGraph,
   signal: AbortSignal,
+  custody: 'sealed' | 'host_only',
 ): Promise<DbSnapshotReadOutcome> {
   const keyedTable = (t: string): boolean => graph.tables.get(t)!.primaryKey.length !== 0
   const tables = [...graph.tables.keys()].filter(keyedTable).sort(byText)
@@ -371,7 +407,7 @@ export async function captureDbScopeSnapshot(
       const out = outs[i]!
       if (out.kind === 'refused')
         return outcome({ kind: 'refused', reason: `${out.reason}:${scan.table}` })
-      if (rows.length + out.rows.length > DB_ROW_SNAPSHOT_MAX_ROWS)
+      if (custody === 'sealed' && rows.length + out.rows.length > DB_ROW_SNAPSHOT_MAX_ROWS)
         return outcome({ kind: 'truncated', cause: 'row_ceiling' })
       const schema = graph.tables.get(scan.table)!
       for (const values of out.rows) {

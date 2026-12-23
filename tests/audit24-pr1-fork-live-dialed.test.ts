@@ -21,6 +21,7 @@ import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/pr
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
 const PERSONAS = attestedPersonas([
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -63,6 +64,7 @@ async function harness(t: TestContext, gate: Gate) {
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
     port: {
+      forkability: forkableAtS0,
       fork: async () => {
         const fork = await universe(t, gate)
         forks.push(fork)

@@ -26,9 +26,10 @@ export function readVerifiedSecretFile(path: string): {
   return { secret, mtimeMs: stat.mtimeMs, ino: stat.ino }
 }
 
-export function readVerifiedSessionFile(
+/** The parsed JSON of an owner-only session file, unvalidated; null when there is none. */
+function readSessionPayload(
   path: string,
-): { session: MintedPersonaSession; mtimeMs: number; ino: number } | null {
+): { parsed: Partial<MintedPersonaSession>; mtimeMs: number; ino: number } | null {
   let stat: ReturnType<typeof statSync>
   try {
     stat = statSync(path)
@@ -43,6 +44,33 @@ export function readVerifiedSessionFile(
   const raw = readFileSync(path, 'utf8').trim()
   if (!raw) return null
   const parsed = JSON.parse(raw) as Partial<MintedPersonaSession>
+  return { parsed, mtimeMs: stat.mtimeMs, ino: stat.ino }
+}
+
+function issuedHeadersOf(
+  parsed: Partial<MintedPersonaSession>,
+): MintedPersonaSession['issuedHeaders'] {
+  if (parsed.issuedHeaders === undefined) return undefined
+  const issued = ISSUED_HEADERS.safeParse(parsed.issuedHeaders)
+  if (!issued.success) throw new Error('Invalid persona session issued headers.')
+  return issued.data
+}
+
+/** The headers the persona's last browser sign-in was issued, whether or not that sign-in left a session. */
+export function readRecordedIssuedHeaders(
+  path: string,
+): NonNullable<MintedPersonaSession['issuedHeaders']> | null {
+  const payload = readSessionPayload(path)
+  return payload === null ? null : (issuedHeadersOf(payload.parsed) ?? null)
+}
+
+/** The persona's session; null when the file is absent or records issued headers alone. */
+export function readVerifiedSessionFile(
+  path: string,
+): { session: MintedPersonaSession; mtimeMs: number; ino: number } | null {
+  const payload = readSessionPayload(path)
+  if (payload === null) return null
+  const { parsed, mtimeMs, ino } = payload
   if (
     (parsed.headerType !== 'cookie' &&
       parsed.headerType !== 'bearer' &&
@@ -58,9 +86,7 @@ export function readVerifiedSessionFile(
       ? undefined
       : CUSTODY_MANIFEST.safeParse(parsed.custodyManifest)
   if (custody && !custody.success) throw new Error('Invalid persona session custody manifest.')
-  const issued =
-    parsed.issuedHeaders === undefined ? undefined : ISSUED_HEADERS.safeParse(parsed.issuedHeaders)
-  if (issued && !issued.success) throw new Error('Invalid persona session issued headers.')
+  const issued = issuedHeadersOf(parsed)
   const session: MintedPersonaSession = {
     headerType: parsed.headerType,
     ...(typeof parsed.headerName === 'string' && parsed.headerName
@@ -78,10 +104,10 @@ export function readVerifiedSessionFile(
       : {}),
     ...(bundle ? { bundle } : {}),
     ...(custody?.data ? { custodyManifest: custody.data } : {}),
-    ...(issued?.data ? { issuedHeaders: issued.data } : {}),
+    ...(issued ? { issuedHeaders: issued } : {}),
     ...(typeof parsed.updatedAt === 'number' ? { updatedAt: parsed.updatedAt } : {}),
   }
-  return { session, mtimeMs: stat.mtimeMs, ino: stat.ino }
+  return { session, mtimeMs, ino }
 }
 
 /**
