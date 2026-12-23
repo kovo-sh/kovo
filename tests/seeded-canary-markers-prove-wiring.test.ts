@@ -74,13 +74,6 @@ async function startSeededApp(t: Pick<TestContext, 'after'>, twin: 'vulnerable' 
           `<html><body><article data-id="${rec.id}"><p class="note">\n  ${rec.note}\n</p></article></body></html>`,
         )
       }
-      // The caller's own collection: a live same-persona `2xx` negative control (the retest liveness gate reads it).
-      if (url.pathname === '/api/records' && req.method === 'GET') {
-        return json(
-          200,
-          [...records.values()].filter(r => r.tenant === tenant),
-        )
-      }
       const rec = records.get(/^\/api\/records\/(\d+)$/.exec(url.pathname)?.[1] ?? '')
       if (!rec) return json(404, { error: 'not_found' })
       if (twin === 'clean' && rec.tenant !== tenant) return json(404, { error: 'not_found' })

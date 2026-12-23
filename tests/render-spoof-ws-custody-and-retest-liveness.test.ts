@@ -6,7 +6,8 @@
  * - a `kovo.ws` conversation the broker downgraded to `unattested` (mid-stream credential change) is never recorded
  *   as round evidence under the dialing persona: a structured `ws_credential_unattested` script error, counted;
  * - `retestProveScript` reports `fixed` only over same-persona `2xx` liveness: a credentialed persona answered only
- *   `401`, or any `429` hop, is `inconclusive`, while the same refutation with a live `2xx` negative control is `fixed`.
+ *   `401` (no same-persona `2xx`), or any `429` hop, is `inconclusive`, while a live `2xx` negative control or an
+ *   authenticated `403` refusal of the same refutation is `fixed`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -267,6 +268,11 @@ describe('retestProveScript: fixed only over same-persona 2xx liveness', () => {
     const { res } = await retest(200, 200)
     assert.equal(res.verdict, 'fixed', res.reasonCode)
     assert.match(res.reasonCode, /^kernel_refuted:/)
+  })
+
+  test('an authenticated 403 refusal is the fix itself, never a liveness gap', async () => {
+    const { res } = await retest(403, 200)
+    assert.equal(res.verdict, 'fixed', res.reasonCode)
   })
 
   test('a credentialed persona the patched target answered only 401 is inconclusive', async () => {

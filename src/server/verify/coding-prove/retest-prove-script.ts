@@ -7,9 +7,9 @@
  * refutation is not absence over an open stream: every hop's capture reached its end (`complete_eof`: a `kovo.ws`
  * conversation the server closed or completed, an untruncated `kovo.http` body) OR the unpatched baseline's differential
  * positive control reproduced (`RetestPositiveControl`). Otherwise the refutation is `retest_stream_horizon_open`.
- * The refutation also needs same-persona liveness: every credentialed persona that rode a hop got a `2xx` (an
- * accepted WebSocket upgrade) of its own and no hop was throttled (`429`); else `retest_persona_unanswered` /
- * `retest_rate_limited` (a dead session or a rate limiter is never a fix).
+ * The refutation also needs same-persona liveness: every credentialed persona the target answered `401` also got a
+ * `2xx` (an accepted WebSocket upgrade) of its own, and no hop was throttled (`429`); else `retest_persona_unanswered`
+ * / `retest_rate_limited` (a dead session or a rate limiter is never a fix).
  * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap, glue-class (a
  * non-2xx owner setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, a
  * `redacted_display_only` artifact (custody changed a replay input), persona-binding drift, or a vault disposable pool the
@@ -106,23 +106,27 @@ function wsStreamExtent(res: BrokerWebsocketResult): StreamCaptureExtent {
 
 /** HTTP `429 Too Many Requests`: the target throttled the hop, so it never judged the probe. */
 const RATE_LIMITED_STATUS = 429
+/** HTTP `401 Unauthorized`: the target did not authenticate the hop's credential (possibly a dead session). */
+const UNAUTHENTICATED_STATUS = 401
 
 /**
- * Same-persona liveness of one retest (`live` = a refutation may be `fixed`): every credentialed persona that rode a
- * hop got at least one `2xx` answer (a WebSocket: an accepted upgrade) of its own, and no hop was throttled. A
- * persona whose every answer was a `401` / `403` / `404` may simply hold a dead session on the patched lab, and a
- * `429` refusal is the target's rate limiter: absence observed through either is not a fix.
+ * Same-persona liveness of one retest (`live` = a refutation may be `fixed`): every credentialed persona the target
+ * answered `401` also got at least one `2xx` answer (a WebSocket: an accepted upgrade) of its own, and no hop was
+ * throttled. A credentialed `401` with no same-persona `2xx` may be a dead session on the patched lab, and a `429` is
+ * the target's rate limiter: absence observed through either is not a fix. A `403` / `404` is an authenticated
+ * refusal (the patched target recognized the session and denied it), the very answer a fix gives.
  */
 type RetestPersonaLiveness =
   | { readonly kind: 'live' }
   | { readonly kind: 'rate_limited'; readonly persona: string }
   | { readonly kind: 'persona_unanswered'; readonly persona: string }
 
-/** One retest hop's liveness facts: who rode it, whether it was answered `2xx`, whether it was throttled. */
+/** One retest hop's liveness facts: who rode it, and its `2xx` / `401` / `429` answer class. */
 interface RetestHopAnswer {
   readonly persona: string
   readonly credentialed: boolean
   readonly ok: boolean
+  readonly unauthenticated: boolean
   readonly rateLimited: boolean
 }
 
@@ -134,7 +138,7 @@ function personaLivenessOf(hops: readonly RetestHopAnswer[]): RetestPersonaLiven
   const throttled = hops.find(h => h.rateLimited)
   if (throttled) return { kind: 'rate_limited', persona: throttled.persona }
   const live = new Set(hops.filter(h => h.credentialed && h.ok).map(h => h.persona))
-  const dead = hops.find(h => h.credentialed && !live.has(h.persona))
+  const dead = hops.find(h => h.credentialed && h.unauthenticated && !live.has(h.persona))
   return dead ? { kind: 'persona_unanswered', persona: dead.persona } : { kind: 'live' }
 }
 
@@ -148,7 +152,13 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
   const answered = (persona: string | null, status: number | null, ok: boolean): void => {
     const credentialed = isCredentialedPersona(persona)
     const who = credentialed ? canonicalPersonaId(persona) : ANONYMOUS_PERSONA
-    hops.push({ persona: who, credentialed, ok, rateLimited: status === RATE_LIMITED_STATUS })
+    hops.push({
+      persona: who,
+      credentialed,
+      ok,
+      unauthenticated: status === UNAUTHENTICATED_STATUS,
+      rateLimited: status === RATE_LIMITED_STATUS,
+    })
   }
   const tapped: CodingProveHostOptions['send'] = async (persona, req, signal, custody) => {
     const res = await send(persona, req, signal, custody)
