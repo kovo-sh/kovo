@@ -389,7 +389,11 @@ export function actorLinked(
   )
 }
 
-/** Whether a cell of this value class can name an entity a grant joins through (a flag or an instant is no handle). */
+/**
+ * Whether a cell of this value class can name an entity a grant joins through (a flag or an instant is no handle). A
+ * class outside the catalog's closed set (a newer host's) joins: an extra actor link only narrows credit (fail
+ * closed), never throws.
+ */
 function joinsThrough(c: DbRowValueClass): boolean {
   switch (c) {
     case 'boolean':
@@ -405,7 +409,8 @@ function joinsThrough(c: DbRowValueClass): boolean {
       return true
     default: {
       const unreachable: never = c
-      throw new TypeError(`unknown db row value class ${JSON.stringify(unreachable)}`)
+      void unreachable
+      return true
     }
   }
 }
