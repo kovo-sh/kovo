@@ -548,11 +548,14 @@ export async function openCrossSiteOriginPage(deps: {
     if (attachedPages.has(p)) return Promise.resolve()
     attachedPages.add(p)
     deps.forbidRouting(p)
-    const recorded = attachCrossSiteWireRecorder(context, p, browserContextId, deps.sessionKey).then(
-      r => {
-        recorders.push(r)
-      },
-    )
+    const recorded = attachCrossSiteWireRecorder(
+      context,
+      p,
+      browserContextId,
+      deps.sessionKey,
+    ).then(r => {
+      recorders.push(r)
+    })
     // A popup is witnessed and armed like the root page (the root's witness attaches after its recorder).
     const popup =
       target === 'popup'
@@ -588,9 +591,12 @@ export async function openCrossSiteOriginPage(deps: {
     })
     await attachPage(rootPage, 'page')
     await armPage(rootPage, 'page').catch((err: unknown) =>
-      process.emitWarning(`cross-site execution attestor unarmed on the root page: ${String(err)}`, {
-        code: 'KOVO_CROSS_SITE_ATTESTOR_ATTACH',
-      }),
+      process.emitWarning(
+        `cross-site execution attestor unarmed on the root page: ${String(err)}`,
+        {
+          code: 'KOVO_CROSS_SITE_ATTESTOR_ATTACH',
+        },
+      ),
     )
     const witness = await attachCrossSiteCdpWitness(context, rootPage, execution)
     combined.throwIfAborted()

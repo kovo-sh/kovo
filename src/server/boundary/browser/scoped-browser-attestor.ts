@@ -657,7 +657,9 @@ export function createHostExecutionAttestor(options: {
       session.on('Runtime.executionContextCreated', params => frames.created(params))
       session.on('Runtime.executionContextDestroyed', params => frames.destroyed(params))
       session.on('Runtime.executionContextsCleared', () => frames.cleared())
-      session.on('Runtime.bindingCalled', params => onBindingCalled(session, target, frames, params))
+      session.on('Runtime.bindingCalled', params =>
+        onBindingCalled(session, target, frames, params),
+      )
       try {
         await session.send('Runtime.enable')
         await session.send('Page.enable')

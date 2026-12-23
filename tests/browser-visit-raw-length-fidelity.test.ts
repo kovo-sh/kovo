@@ -425,7 +425,8 @@ describe('isolated visit deadline bounds the C-8 settle drain', () => {
   const fakePage = () => new FakeCdpBrowserPage({ url: `${app}/inbox`, securityOrigin: app })
 
   it('an in-flight Page.getFrameTree read that never answers drains within the visit deadline', async () => {
-    const attestor = createHostExecutionAttestor({ now: Date.now,
+    const attestor = createHostExecutionAttestor({
+      now: Date.now,
       expectedOrigin: app,
       shortBindingName: 'q7',
       priorNonces: NO_PRIOR_NONCES,
@@ -450,7 +451,8 @@ describe('isolated visit deadline bounds the C-8 settle drain', () => {
   })
 
   it('clean twin: a promptly answered frame-tree read drains and attests before the deadline', async () => {
-    const attestor = createHostExecutionAttestor({ now: Date.now,
+    const attestor = createHostExecutionAttestor({
+      now: Date.now,
       expectedOrigin: app,
       priorNonces: NO_PRIOR_NONCES,
     })

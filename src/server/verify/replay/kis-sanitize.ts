@@ -180,7 +180,12 @@ function sanitizeSinkCustody(
     const tuples = n.executingContexts.tuples.map(t => ({ ...t, frameUrl: str(t.frameUrl) }))
     return { ...n, executingContexts: { ...n.executingContexts, tuples } }
   }
-  return { ...c, execution: sanitizeExecution(c.execution, str), probe: nav(c.probe), twin: nav(c.twin) }
+  return {
+    ...c,
+    execution: sanitizeExecution(c.execution, str),
+    probe: nav(c.probe),
+    twin: nav(c.twin),
+  }
 }
 
 /**
@@ -196,10 +201,17 @@ function sanitizeExecution(
   const m: unknown = x.message
   if (typeof m !== 'object' || m === null) return x
   const receipt = (r: MessageReceipt): MessageReceipt =>
-    typeof r === 'object' && r !== null && typeof r.receiverUrl === 'string' && typeof r.windowName === 'string'
+    typeof r === 'object' &&
+    r !== null &&
+    typeof r.receiverUrl === 'string' &&
+    typeof r.windowName === 'string'
       ? { ...r, receiverUrl: str(r.receiverUrl), windowName: str(r.windowName) }
       : r
-  const message = { ...x.message, probeReceipt: receipt(x.message.probeReceipt), twinReceipt: receipt(x.message.twinReceipt) }
+  const message = {
+    ...x.message,
+    probeReceipt: receipt(x.message.probeReceipt),
+    twinReceipt: receipt(x.message.twinReceipt),
+  }
   return { ...x, message }
 }
 

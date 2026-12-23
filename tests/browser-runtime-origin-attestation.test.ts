@@ -54,7 +54,8 @@ async function attach(opts: {
     opts.mode,
   )
   for (const frame of opts.frames ?? []) fake.addFrame(frame)
-  const attestor = createHostExecutionAttestor({ now: Date.now,
+  const attestor = createHostExecutionAttestor({
+    now: Date.now,
     expectedOrigin: opts.expectedOrigin ?? APP,
     priorNonces: NO_PRIOR_NONCES,
   })

@@ -40,7 +40,10 @@ const widget = (receiver: Receiver): string =>
 async function startApp(receiver: Receiver): Promise<App> {
   const server = http.createServer((req, res) => {
     if (req.url === '/widget') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+      })
       res.end(widget(receiver))
       return
     }
@@ -51,7 +54,11 @@ async function startApp(receiver: Receiver): Promise<App> {
   const { port } = server.address() as AddressInfo
   return {
     origin: `http://127.0.0.1:${port}`,
-    close: () => new Promise<void>(resolve => server.close(() => resolve())),
+    close: () =>
+      new Promise<void>(resolve => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      }),
   }
 }
 
@@ -129,7 +136,10 @@ describe('browser_exec Mode-2 postMessage delivery over CDP custody (real Chromi
   async function run(receiver: Receiver) {
     const app = await startApp(receiver)
     apps.push(app)
-    const result = await hostFor(app).runProofScript({ oracle: 'xss_dom', script: POST_MESSAGE_SCRIPT })
+    const result = await hostFor(app).runProofScript({
+      oracle: 'xss_dom',
+      script: POST_MESSAGE_SCRIPT,
+    })
     return { result, text: JSON.stringify(result) }
   }
 

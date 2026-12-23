@@ -46,7 +46,8 @@ const SHORT_RE = /^[a-z$][a-z0-9]$/
 const flush = () => new Promise(resolve => setImmediate(resolve))
 const fakePage = () => new FakeCdpBrowserPage({ url: `${APP}/inbox`, securityOrigin: APP })
 const attestorFor = (shortBindingName?: string) =>
-  createHostExecutionAttestor({ now: Date.now,
+  createHostExecutionAttestor({
+    now: Date.now,
     expectedOrigin: APP,
     ...(shortBindingName === undefined ? {} : { shortBindingName }),
     priorNonces: NO_PRIOR_NONCES,

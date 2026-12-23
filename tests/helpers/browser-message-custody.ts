@@ -90,7 +90,10 @@ export interface MessageOpts {
 /** The confirming `direct_navigation` request whose custody records a cross-origin message execution. */
 export function messageRequest(o: MessageOpts = {}): CausalProofRequest {
   const rows: (readonly [string, Raw])[] = [
-    ['embedder', { ...messagePage('/'), origin: MESSAGE_CANARY, requestHeaders: { accept: 'text/html' } }],
+    [
+      'embedder',
+      { ...messagePage('/'), origin: MESSAGE_CANARY, requestHeaders: { accept: 'text/html' } },
+    ],
     ...(o.before ?? []).map((r, i) => [`before-${i}`, r] as const),
     ['probe-load', o.probeLoad ?? messagePage('/widget')],
     ['twin-load', o.twinLoad ?? messagePage('/widget')],

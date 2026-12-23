@@ -343,7 +343,9 @@ describe('cross-site-ws-recorder sealed CDP facts (real Chromium, write -> seal 
       )
       const out = []
       for (const persona of personas) {
-        const session = await opened.newPage(persona, AbortSignal.timeout(30_000), { kind: 'unarmed' })
+        const session = await opened.newPage(persona, AbortSignal.timeout(30_000), {
+          kind: 'unarmed',
+        })
         await session.page.goto(opened.origin)
         await session.page.waitForURL(u => u.hash === '#done')
         await session.close()

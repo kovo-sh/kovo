@@ -39,6 +39,7 @@ import {
 } from '../../support/typed-outcome.ts'
 import { browserSinkGate, type BrowserSinkCustody } from '../adapters/browser-exec-parity.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
+import { foldStatus, outcomeIsOk } from '../../support/typed-outcome.ts'
 import { requestCarries, served } from './read-disclosure-effect.ts'
 import {
   definePureEffectModule,
@@ -273,10 +274,7 @@ function storedViewGate(
 }
 
 /** The sealed load's wire status is a `2xx` (an integer status only: a malformed one never credits). */
-const wire2xx = (arm: CustodyArm): boolean => {
-  const status = arm.fact.status
-  return status !== null && Number.isSafeInteger(status) && status >= 200 && status < 300
-}
+const wire2xx = (arm: CustodyArm): boolean => outcomeIsOk(foldStatus(arm.fact.status))
 
 /** A replayed custody's execution tag (`null`: no readable tag; `browserSinkGate` rejects the shape). */
 export const executionKindOf = (c: unknown): unknown => {

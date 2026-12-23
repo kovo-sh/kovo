@@ -46,7 +46,11 @@ import {
 } from './prove-causal-browser-exec-producer.ts'
 import { roundCrossSitePagesOf, type CrossSitePageRecord } from './prove-cross-site-settlement.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
-import { inferPathTemplate, type RoundExecutionResult, type RoundState } from './prove-round-state.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+} from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 
 /** The arming of one round's message delivery: no Mode-2 execution, a named host gap, or the kernel request. */
@@ -74,7 +78,10 @@ const unarmed = (reason: BrowserExecSettlementRejectCode): CrossSiteMessageDeliv
 })
 
 /** A lossless header record (a repeated request header name has two readings: `null`, fail closed). */
-function headerRecord(h: CrossSiteRecordedHeaders, joinRepeats: boolean): Record<string, string> | null {
+function headerRecord(
+  h: CrossSiteRecordedHeaders,
+  joinRepeats: boolean,
+): Record<string, string> | null {
   if (h.kind !== 'lossless') return null
   const out = new Map<string, string>()
   for (const line of h.lines) {
@@ -277,9 +284,22 @@ async function replayTwin(
 
 /**
  * Build the round's Mode-2 message delivery request: `none` when no armed `xs.newPage` page saw a verified callback
- * (the navigation paths judge the round), else the kernel request or the host gap that prevents arming it.
+ * (the navigation paths judge the round), else the kernel request or the host gap that prevents arming it. The script
+ * phase's signal already aborted: the replay twin runs under the host phase's own signal.
  */
-export async function buildCrossSiteMessageDelivery(
+export function buildCrossSiteMessageDelivery(
+  state: RoundState,
+  causal: BrowserExecCausalPort,
+): Promise<CrossSiteMessageDelivery> {
+  return messageDeliveryOf(
+    roundCrossSitePagesOf(state),
+    causal.ledgerOf(state, []),
+    new Set(state.browserExecNonces.map(m => m.nonce)),
+    effectiveRoundSignal(state.signal),
+  )
+}
+
+async function messageDeliveryOf(
   pages: readonly CrossSitePageRecord[],
   roundLedger: readonly RawFactExchangeInput[],
   mintedNonces: ReadonlySet<string>,
@@ -294,10 +314,12 @@ export async function buildCrossSiteMessageDelivery(
   if (!mintedNonces.has(nonce)) return unarmed('browser_exec_nonce_not_minted')
   await record.session.drain(signal)
   const probeFacts = pageFactsOf(record.session, 'probe')
-  if (probeFacts === null || probeFacts.omitted > 0) return unarmed('browser_exec_message_ledger_lossy')
+  if (probeFacts === null || probeFacts.omitted > 0)
+    return unarmed('browser_exec_message_ledger_lossy')
   const frames = new Set(probeFacts.callbacks.map(c => c.frameId))
   const [frameId] = frames
-  if (frames.size !== 1 || frameId === undefined) return unarmed('browser_exec_message_frame_ambiguous')
+  if (frames.size !== 1 || frameId === undefined)
+    return unarmed('browser_exec_message_frame_ambiguous')
   const firstCall = Math.min(...probeFacts.callbacks.map(c => c.attestedAt))
   const inert = inertMintOf(nonce)
   const probeNav = `${record.session.browserContextId}:message-probe`
@@ -319,7 +341,8 @@ export async function buildCrossSiteMessageDelivery(
   const embedderPath = `${embedderUrl.pathname}${embedderUrl.search}`
   const twin = await replayTwin(record, nonce, inert, embedderPath, latency, signal)
   if (twin === null) return unarmed('browser_exec_message_twin_unrun')
-  if (twin.facts === null || twin.facts.omitted > 0) return unarmed('browser_exec_message_ledger_lossy')
+  if (twin.facts === null || twin.facts.omitted > 0)
+    return unarmed('browser_exec_message_ledger_lossy')
   const twinFacts = twin.facts
   const twinNav = `${record.session.browserContextId}:message-twin`
   const toTarget = twinFacts.messages.filter(
@@ -336,9 +359,23 @@ export async function buildCrossSiteMessageDelivery(
   if (twinLoad === null) return unarmed('browser_exec_twin_load_unsealed')
   const endedAt = crossSiteHostNow()
   const carries = (...urls: string[]) => urls.some(u => u.includes(nonce))
-  const probe = navigationOf(probeNav, probeLoad, probeFacts, nonce, carries(probeLoad.wire.url), endedAt)
+  const probe = navigationOf(
+    probeNav,
+    probeLoad,
+    probeFacts,
+    nonce,
+    carries(probeLoad.wire.url),
+    endedAt,
+  )
   const twinCarries = carries(twinLoad.wire.url, twinReceipt.receiverUrl)
-  const twinNavigation = navigationOf(twinNav, twinLoad, twinFacts, nonce, twinCarries, twin.endedAt)
+  const twinNavigation = navigationOf(
+    twinNav,
+    twinLoad,
+    twinFacts,
+    nonce,
+    twinCarries,
+    twin.endedAt,
+  )
   const sinkCustody: BrowserSinkCustody = {
     mint: { nonce, mintedByHost: true },
     execution: {
@@ -346,7 +383,10 @@ export async function buildCrossSiteMessageDelivery(
       message: {
         senderOrigin: record.origin,
         twinSenderOrigin: twin.origin,
-        probeNavigationStart: { sent: probeLoad.wire.hostSpan.sent, done: probeLoad.wire.hostSpan.sent },
+        probeNavigationStart: {
+          sent: probeLoad.wire.hostSpan.sent,
+          done: probeLoad.wire.hostSpan.sent,
+        },
         executingFrameId: frameId,
         probeReceipt,
         twinReceipt,
@@ -380,16 +420,12 @@ export async function buildCrossSiteMessageDelivery(
  * The settlement hook (`settleHostBrowserExecRound`): a Mode-2 message round is judged here (`null`: the round has
  * no armed cross-site execution, so the navigation paths judge it).
  */
-export async function settleCrossSiteMessageDelivery(
+export function settleCrossSiteMessageDelivery(
+  built: CrossSiteMessageDelivery,
   state: RoundState,
   input: ProofScriptInput,
   causal: BrowserExecCausalPort,
-): Promise<RoundExecutionResult | null> {
-  const minted = new Set(state.browserExecNonces.map(m => m.nonce))
-  const pages = roundCrossSitePagesOf(state)
-  // The script phase's signal already aborted: the replay twin runs under the host phase's own signal.
-  const signal = effectiveRoundSignal(state.signal)
-  const built = await buildCrossSiteMessageDelivery(pages, causal.ledgerOf(state, []), minted, signal)
+): RoundExecutionResult | null {
   const path = inferPathTemplate(input, state.exchanges)
   switch (built.kind) {
     case 'none':

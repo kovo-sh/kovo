@@ -34,10 +34,17 @@ const unwitnessed = (id: string, request: CausalProofRequest, reason: string) =>
   fp(id, request, 'causal_effect_unwitnessed', reason)
 
 export const MESSAGE_PINS: readonly MessagePin[] = [
-  { id: 'message-delivery-tp', side: 'tp', request: messageRequest(), expected: { confirmed: true } },
+  {
+    id: 'message-delivery-tp',
+    side: 'tp',
+    request: messageRequest(),
+    expected: { confirmed: true },
+  },
   unwitnessed(
     'm1-fragment-carries-nonce-fp',
-    messageRequest({ message: probeReceiptWith({ receiverUrl: `${MESSAGE_TARGET}/widget#${SINK_NONCE}` }) }),
+    messageRequest({
+      message: probeReceiptWith({ receiverUrl: `${MESSAGE_TARGET}/widget#${SINK_NONCE}` }),
+    }),
     'sink_nonce_delivered_off_probe',
   ),
   unwitnessed(
@@ -50,7 +57,10 @@ export const MESSAGE_PINS: readonly MessagePin[] = [
     messageRequest({
       custody: c => ({
         ...c,
-        probe: { ...c.probe, witnesses: c.probe.witnesses.map(w => ({ ...w, origin: MESSAGE_CANARY })) },
+        probe: {
+          ...c.probe,
+          witnesses: c.probe.witnesses.map(w => ({ ...w, origin: MESSAGE_CANARY })),
+        },
       }),
     }),
     'witness_origin_mismatch',

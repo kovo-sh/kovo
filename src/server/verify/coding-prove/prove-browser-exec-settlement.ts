@@ -58,7 +58,10 @@ import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { hostBrowserExecCausalPort } from './prove-causal-browser-exec-producer.ts'
 import { storedWriterPrivilegeOf } from './prove-persona-privilege.ts'
-import { settleCrossSiteMessageDelivery } from './prove-browser-exec-message-delivery.ts'
+import {
+  buildCrossSiteMessageDelivery,
+  settleCrossSiteMessageDelivery,
+} from './prove-browser-exec-message-delivery.ts'
 import type { PreProbeHop } from './prove-pre-probe-arms.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import { roundBrowserQuiesceOf } from './prove-round-quiesce.ts'
@@ -734,7 +737,8 @@ export async function settleHostBrowserExecRound(
   const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
   const host = { credentialOf, causal: hostBrowserExecCausalPort(core) }
   // DJ-CBR-1a: an armed Mode-2 page that executed is a cross-origin message delivery, judged before navigations.
-  const message = await settleCrossSiteMessageDelivery(state, input, host.causal)
+  const delivery = await buildCrossSiteMessageDelivery(state, host.causal)
+  const message = settleCrossSiteMessageDelivery(delivery, state, input, host.causal)
   if (message !== null) return message
   // Stored writer privilege: declared tier, `anon` only when the write's broker wire record carries no credential.
   const wireOf = (id: string) =>

@@ -385,7 +385,9 @@ describe('browser_exec cross_origin_message (DJ-CBR-1a): Mode-2 postMessage deli
     const facade = kernel.evaluateCausalProof(req)
     assert.ok(facade.ok, JSON.stringify(facade))
     assert.equal(facade.verdict.reason, 'causal_proof_confirmed')
-    const snap = sanitizeKernelInputSnapshot(captureCausalProofSnapshot(req, facade, { opId: 'op-m' }))
+    const snap = sanitizeKernelInputSnapshot(
+      captureCausalProofSnapshot(req, facade, { opId: 'op-m' }),
+    )
     const parsed = parseKernelInputSnapshot(JSON.stringify(snap))
     assert.ok(parsed, 'the persisted message capsule passes its structural gate')
     const replay = evaluateSnapshot(parsed)
@@ -418,18 +420,27 @@ describe('browser_exec cross_origin_message (DJ-CBR-1a): Mode-2 postMessage deli
   })
 
   test('FP a message execution never rides a stored-write delivery (execution_delivery_mismatch)', () => {
-    const req = messageRequest() as Extract<CausalProofRequest, { readonly delivery: 'direct_navigation' }>
+    const req = messageRequest() as Extract<
+      CausalProofRequest,
+      { readonly delivery: 'direct_navigation' }
+    >
     const stored = {
       ...req,
       delivery: 'authorized_stored_write',
       write: 'embedder',
     } as unknown as CausalProofRequest
-    rejected(kernel.evaluateCausalProof(stored), 'causal_spec_malformed', 'execution_delivery_mismatch')
+    rejected(
+      kernel.evaluateCausalProof(stored),
+      'causal_spec_malformed',
+      'execution_delivery_mismatch',
+    )
   })
 
   test('FP a reflected / DOM custody never borrows the message twin admission (twin invoked)', () => {
     rejected(
-      kernel.evaluateCausalProof(direct('dom', { custody: c => ({ ...c, twin: { ...c.twin, bindingInvoked: true } }) })),
+      kernel.evaluateCausalProof(
+        direct('dom', { custody: c => ({ ...c, twin: { ...c.twin, bindingInvoked: true } }) }),
+      ),
       'causal_boundary_uncontrolled',
       'clean_twin_fired',
     )

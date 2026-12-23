@@ -220,6 +220,11 @@ const hostNow = (): number => performance.timeOrigin + performance.now()
 const obj = (v: unknown): Json => (typeof v === 'object' && v !== null ? (v as Json) : {})
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 const num = (v: unknown): number | null => (typeof v === 'number' ? v : null)
+/** `<session>:<id>` of one CDP numeric id (`null`: not a safe integer, so two wire ids never fold into one key). */
+const cdpIdKey = (session: string, id: number | null): string | null =>
+  id !== null && Number.isSafeInteger(id) ? `${session}:${id}` : null
+/** The witness session key of one OOPIF child session. */
+const oopifSessionKey = (sessionId: string): string => `oopif:${sessionId}`
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 
 interface MutableRequest {
@@ -436,9 +441,9 @@ export async function attachCrossSiteCdpWitness(
       const r = requestOf(requestId, target)
       if (r) r.responseStatus = num(params.statusCode)
     } else if (method === 'Runtime.bindingCalled' && params.name === POST_MESSAGE_BINDING) {
-      const key = `${session}:${num(params.executionContextId)}`
-      const frameId = contextFrames.get(key)
-      const securityOrigin = contextOrigins.get(key)
+      const key = cdpIdKey(session, num(params.executionContextId))
+      const frameId = key === null ? undefined : contextFrames.get(key)
+      const securityOrigin = key === null ? undefined : contextOrigins.get(key)
       const bound =
         frameId === undefined || securityOrigin === undefined
           ? undefined
@@ -453,7 +458,8 @@ export async function attachCrossSiteCdpWitness(
       if (inFlight.delete(requestId)) wakeSettled()
     } else if (method === 'Runtime.bindingCalled' && params.name === CLICK_BINDING) {
       // The frame is the one owning the reporting isolated-world context (`Runtime.executionContextCreated`).
-      const frameId = contextFrames.get(`${session}:${num(params.executionContextId)}`)
+      const key = cdpIdKey(session, num(params.executionContextId))
+      const frameId = key === null ? undefined : contextFrames.get(key)
       const observed =
         frameId === undefined
           ? null
@@ -462,12 +468,13 @@ export async function attachCrossSiteCdpWitness(
     } else if (method === 'Runtime.executionContextCreated') {
       const context = obj(params.context)
       const frameId = str(obj(context.auxData).frameId)
-      if (frameId === null || num(context.id) === null || context.name !== WITNESS_WORLD) return
+      const key = cdpIdKey(session, num(context.id))
+      if (frameId === null || key === null || context.name !== WITNESS_WORLD) return
       if (contextFrames.size >= CROSS_SITE_CDP_MAX_RECORDS) omitted += 1
       else {
-        contextFrames.set(`${session}:${num(context.id)}`, frameId)
+        contextFrames.set(key, frameId)
         const origin = str(context.origin)
-        if (origin !== null) contextOrigins.set(`${session}:${num(context.id)}`, origin)
+        if (origin !== null) contextOrigins.set(key, origin)
       }
     } else if (method === 'Page.javascriptDialogOpening') {
       dialogEvents += 1
@@ -511,7 +518,8 @@ export async function attachCrossSiteCdpWitness(
     (method, params = {}) =>
       new Promise<Json>((resolve, reject) => {
         const id = ++seq
-        const key = `${sessionId}:${id}`
+        const key = cdpIdKey(sessionId, id)
+        if (key === null) return reject(new Error('cross_site_cdp_id_unsafe'))
         pending.set(key, { resolve, reject })
         const message = JSON.stringify({ id, method, params })
         rootSend('Target.sendMessageToTarget', { sessionId, message }).catch((err: unknown) => {
@@ -532,28 +540,29 @@ export async function attachCrossSiteCdpWitness(
     }
     const id = num(message.id)
     if (sessionId !== null && id !== null) {
-      const waiter = pending.get(`${sessionId}:${id}`)
-      pending.delete(`${sessionId}:${id}`)
+      const key = cdpIdKey(sessionId, id)
+      const waiter = key === null ? undefined : pending.get(key)
+      if (key !== null) pending.delete(key)
       if (message.error !== undefined) waiter?.reject(new Error(JSON.stringify(message.error)))
       else waiter?.resolve(obj(message.result))
     } else {
       const method = str(message.method)
-      if (method === null) return
+      if (method === null || sessionId === null) return
       const params = obj(message.params)
-      onEvent('oopif', method, params, `oopif:${sessionId}`)
-      for (const listener of childListeners.get(`oopif:${sessionId}`)?.get(method) ?? [])
+      onEvent('oopif', method, params, oopifSessionKey(sessionId))
+      for (const listener of childListeners.get(oopifSessionKey(sessionId))?.get(method) ?? [])
         listener(params)
     }
   })
   rootOn('Target.detachedFromTarget', params => {
     const sessionId = str(params.sessionId)
     const detached = sessionId === null ? undefined : childrenBySession.get(sessionId)
-    if (sessionId !== null) childListeners.delete(`oopif:${sessionId}`)
+    if (sessionId !== null) childListeners.delete(oopifSessionKey(sessionId))
     if (detached !== undefined && sessionId !== null) {
       if (detached.frameId !== null) frameGone(detached.frameId)
       childrenBySession.delete(sessionId)
       children.delete(detached.targetId)
-      for (const [id, owner] of inFlight) if (owner === `oopif:${sessionId}`) inFlight.delete(id)
+      for (const [id, owner] of inFlight) if (owner === oopifSessionKey(sessionId)) inFlight.delete(id)
       wakeSettled()
     }
     for (const [key, waiter] of pending) {
@@ -600,7 +609,8 @@ export async function attachCrossSiteCdpWitness(
   /** The armed attestor over one OOPIF child session (a failed install is a counted gap: its frame never attests). */
   const armOopif = async (sessionId: string, send: CdpSend, targetId: string): Promise<void> => {
     if (execution.kind === 'unarmed') return
-    const key = `oopif:${sessionId}`
+    const attestor: HostExecutionAttestor = execution.attestor
+    const key = oopifSessionKey(sessionId)
     const listeners = new Map<string, ((params: unknown) => void)[]>()
     childListeners.set(key, listeners)
     const session: HostCdpSession = {
@@ -611,7 +621,7 @@ export async function attachCrossSiteCdpWitness(
     }
     // A frame whose binding never installed must never report a receipt either (a silent twin there is vacuous):
     // the failure rejects, so the witness listener is never instrumented on it (`instrumented: false`).
-    if (!(await execution.attestor.attachToCdp(session, 'oopif')))
+    if (!(await attestor.attachToCdp(session, 'oopif')))
       throw new Error(`execution_attestor_install_failed: ${targetId}`)
   }
 
@@ -713,7 +723,7 @@ export async function attachCrossSiteCdpWitness(
   const witnessContextOf = (child: ChildTarget): number | null => {
     let latest: number | null = null
     for (const [key, frameId] of contextFrames) {
-      const prefix = `oopif:${child.sessionId}:`
+      const prefix = `${oopifSessionKey(child.sessionId)}:`
       if (frameId === child.frameId && key.startsWith(prefix))
         latest = Number(key.slice(prefix.length))
     }

@@ -196,7 +196,8 @@ export function messageGate(
   if (twinSender === null || compareSchemefulSite(twinSender, targetOrigin).kind !== 'cross-site')
     return uncontrolled('message_twin_vacuous')
   const twinCustody = receiptCustodyMiss(t, twinSender, targetOrigin, twin.navigationId)
-  if (twinCustody !== null || t.data.kind !== 'twin_token') return uncontrolled('message_twin_vacuous')
+  if (twinCustody !== null || t.data.kind !== 'twin_token')
+    return uncontrolled('message_twin_vacuous')
   const twinInWindow = t.hostSpan.sent >= twin.startedAtMs && t.hostSpan.done <= twin.endedAtMs
   return twinInWindow ? null : uncontrolled('message_twin_vacuous')
 }
