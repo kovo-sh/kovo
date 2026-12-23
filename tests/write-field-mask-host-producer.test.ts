@@ -196,7 +196,11 @@ describe('vulnerable: a member writes a field hidden from its own read', () => {
 
 describe('clean twins never confirm', () => {
   const twins: readonly (readonly [string, Partial<App>, Script])[] = [
-    ['an open field the member reads', { memberView: i => ({ ...withoutPayout(i) }) }, { field: 'comment' }],
+    [
+      'an open field the member reads',
+      { memberView: i => ({ ...withoutPayout(i) }) },
+      { field: 'comment' },
+    ],
     ['the write is refused', { memberWrite: 'refused' }, {}],
     ['the hidden field is silently ignored', { memberWrite: 'ignores_hidden' }, {}],
     ['a write-only field no role reads', {}, { field: 'answer' }],
@@ -305,7 +309,13 @@ describe('resolveWriteFieldMaskPremise fails closed', () => {
         'actor_exposed',
         { transcript: { kind: 'complete', exchanges: [earlier], backfilled: new Set() } },
       ],
-      ['probe_unsupported', { probe: { ...probe, method: 'DELETE' }, round: [me, priv, mine, { ...probe, method: 'DELETE' }] }],
+      [
+        'probe_unsupported',
+        {
+          probe: { ...probe, method: 'DELETE' },
+          round: [me, priv, mine, { ...probe, method: 'DELETE' }],
+        },
+      ],
     ]
     for (const [reason, over] of cases) assert.equal(reasonOf(over), reason, dump(over))
   })

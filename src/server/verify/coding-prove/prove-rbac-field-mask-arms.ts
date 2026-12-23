@@ -188,11 +188,7 @@ export function resolveRoundFieldMask(input: {
   readonly witness: LiveDynamicDenialWitness | null
 } {
   const { probe, deps } = input
-  const own = witnessesBeforeProbe(
-    input.witnesses,
-    probe.exchangeId,
-    deps.factLogSeqOf,
-  ).filter(
+  const own = witnessesBeforeProbe(input.witnesses, probe.exchangeId, deps.factLogSeqOf).filter(
     w =>
       isRoleDenialWitness(w) &&
       w.softCorroboration === undefined &&
@@ -212,9 +208,7 @@ export function resolveRoundFieldMask(input: {
   })
   if (outcome.kind !== 'bound') return { outcome, witness: null }
   const reader = input.exchanges.find(e => e.exchangeId === outcome.premise.privReadId)
-  const sameReader = own.findLast(
-    w => norm(w.ownerExchange.persona) === norm(reader?.actorPersona),
-  )
+  const sameReader = own.findLast(w => norm(w.ownerExchange.persona) === norm(reader?.actorPersona))
   return { outcome, witness: sameReader ?? own.at(-1) ?? null }
 }
 
@@ -240,7 +234,8 @@ export async function fieldMaskReadbackOf(
 ): Promise<RbacReadbackArms> {
   if (premise?.kind !== 'write_field_mask') return { kind: 'tagged' }
   const reads = exchanges.filter(
-    e => readsTarget(e, probe) && e.actorTenant === probe.actorTenant && outranksProbe(e.actorPersona),
+    e =>
+      readsTarget(e, probe) && e.actorTenant === probe.actorTenant && outranksProbe(e.actorPersona),
   )
   const beforeOf = (persona: string) =>
     reads.findLast(e => e.seq < probe.seq && norm(e.actorPersona) === norm(persona))

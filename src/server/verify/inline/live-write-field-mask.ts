@@ -77,7 +77,9 @@ const isRecord = (v: unknown): v is JsonRecord =>
 
 /** The record id a REST item target addresses (its last path segment), else `null`. */
 export function itemLeafIdOf(pathAndQuery: string): string | null {
-  const id = (pathAndQuery.split(/[?#]/, 1)[0] ?? '').split('/').filter(Boolean).at(-1)
+  const [wire = ''] = pathAndQuery.split('#', 1)
+  const [path = ''] = wire.split('?', 1)
+  const id = path.split('/').filter(Boolean).at(-1)
   return id !== undefined && !id.includes('%') && isSerialEntityId(id) && isConcreteIdValue(id)
     ? id
     : null
