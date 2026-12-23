@@ -34,7 +34,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
-import { relayKernelWitness, type KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
+import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserSso } from '../../kernel/index.ts'
 
 /** Floor aligned with `browser-sso.ts`'s `strongCanary` (16 chars) so short tokens never fan out candidate loops. */
@@ -408,7 +408,9 @@ export function judgeCrossSiteSso3A(
             judgement: {
               oracle: v.oracle,
               vulnClass: v.vulnClass,
-              ...relayKernelWitness(v),
+              ...(v.confirmed
+                ? { confirmed: v.confirmed, witness: v }
+                : { confirmed: v.confirmed }),
               reasonCode: v.reasonCode,
               reason: v.reason,
             },
@@ -609,7 +611,9 @@ export function judgeCrossSiteSso3B(
                 judgement: {
                   oracle: v.oracle,
                   vulnClass: v.vulnClass,
-                  ...relayKernelWitness(v),
+                  ...(v.confirmed
+                    ? { confirmed: v.confirmed, witness: v }
+                    : { confirmed: v.confirmed }),
                   reasonCode: v.reasonCode,
                   reason: v.reason,
                 },

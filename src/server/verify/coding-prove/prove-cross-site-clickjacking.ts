@@ -20,7 +20,7 @@ import {
 } from '../../kernel/oracles/browser-clickjacking.ts'
 import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-site-browser-session.ts'
 import type { CrossSiteDispatchedClick } from '../../boundary/browser/cross-site-cdp-witness.ts'
-import { relayKernelWitness, type KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
+import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserClickjacking } from '../../kernel/index.ts'
 
 /** One framed-click arm: its page session, its action transcript, and the `observe()` readbacks bracketing it. */
@@ -209,7 +209,7 @@ export function judgeCrossSiteClickjacking(
   const v = evaluateBrowserClickjacking(input)
   return {
     oracle: v.oracle,
-    ...relayKernelWitness(v),
+    ...(v.confirmed ? { confirmed: v.confirmed, witness: v } : { confirmed: v.confirmed }),
     reasonCode: v.reasonCode,
     reason: v.reason,
     framedUrl: framedDoc?.url ?? null,

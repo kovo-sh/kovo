@@ -41,7 +41,7 @@ import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import type { CrossSitePageRecord, CrossSiteStateReadback } from './prove-cross-site-settlement.ts'
 import type { CrossSiteWindowBreach } from './prove-cross-site-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { relayKernelWitness, type KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
+import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserCswsh } from '../../kernel/index.ts'
 
 /** The settlement's host-order readers, passed in (this module never imports the settlement at runtime). */
@@ -281,7 +281,14 @@ export function judgeCrossSiteCswsh(
         roundTraffic,
       })
       const { oracle, reasonCode, reason } = verdict
-      const judgement = { oracle, ...relayKernelWitness(verdict), reasonCode, reason }
+      const judgement = {
+        oracle,
+        ...(verdict.confirmed
+          ? { confirmed: verdict.confirmed, witness: verdict }
+          : { confirmed: verdict.confirmed }),
+        reasonCode,
+        reason,
+      }
       const judged = { judgement, mode: candidate.kind }
       if (judgement.confirmed) {
         first = judged

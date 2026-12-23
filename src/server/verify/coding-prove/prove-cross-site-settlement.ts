@@ -53,7 +53,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
-import { relayKernelWitness, type KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
+import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserCsrf } from '../../kernel/index.ts'
 
 /** The canonical route `kovo-run --prove browser_csrf` settles through this handler. */
@@ -507,7 +507,9 @@ export function judgeCrossSiteCsrf(record: CrossSiteCsrfRecord): CrossSiteJudgem
   const verdict = verdicts.find(v => v.confirmed) ?? verdicts[0]!
   return {
     oracle: verdict.oracle,
-    ...relayKernelWitness(verdict),
+    ...(verdict.confirmed
+      ? { confirmed: verdict.confirmed, witness: verdict }
+      : { confirmed: verdict.confirmed }),
     reasonCode: verdict.reasonCode,
     reason: verdict.reason,
   }

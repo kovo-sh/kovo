@@ -14,7 +14,7 @@ import {
   confirmedSettlement,
   relayCustodyOutcome,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
-import { relayKernelWitness } from '../src/server/verify/inline/kernel-witness-relay.ts'
+import type { KernelRelayInput } from '../src/server/verify/inline/kernel-witness-relay.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { buildAlgebraicRound, setText } from './helpers/algebraic-eval-round-kit.ts'
 
@@ -33,8 +33,9 @@ export function forgedConfirmationsAreTypeErrors(flag: boolean): void {
   relayCustodyOutcome({ ...named, confirmed: true }, '/p', {})
   // @ts-expect-error An unbranded `{ confirmed: true }` never stands in for the witness.
   relayCustodyOutcome({ ...named, confirmed: true, witness: { confirmed: true } }, '/p', {})
-  // @ts-expect-error The relay helper itself admits no unbranded confirmation.
-  relayKernelWitness({ confirmed: true })
+  // @ts-expect-error The dispatcher's relay input itself admits no unbranded confirmation.
+  const forged: KernelRelayInput = { confirmed: true }
+  void forged
 }
 
 test('a kernel-minted witness settles through confirmedSettlement', () => {

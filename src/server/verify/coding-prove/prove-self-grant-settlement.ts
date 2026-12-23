@@ -23,7 +23,7 @@ import type {
   TwinReplay,
 } from '../../kernel/oracles/self-role-grant.ts'
 import { assertNever } from '../../run-status.ts'
-import { relayKernelWitness, type KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
+import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import {
   resolveFieldRestrictionPremise,
   resolveSelfGrantAuthorityPremise,
@@ -353,7 +353,14 @@ export function settleSelfRoleGrant(
   const verdict = ports.kernel.evaluateSelfRoleGrant(input)
   ports.onCounter(SELF_GRANT_KERNEL_EVALUATED)
   const { rejectedBy, reason } = verdict
-  const relayed = { kind: 'evaluated', ...relayKernelWitness(verdict), rejectedBy, reason } as const
+  const relayed = {
+    kind: 'evaluated',
+    ...(verdict.confirmed
+      ? { confirmed: verdict.confirmed, witness: verdict }
+      : { confirmed: verdict.confirmed }),
+    rejectedBy,
+    reason,
+  } as const
   if (!relayed.confirmed) return { ...relayed, principalEpochInvalidated: false }
   if (obs.sessionBridge.hopExchangeIds.length > 0 || obs.sessionBridge.rotation !== null)
     ports.onCounter(SELF_GRANT_SESSION_BRIDGE_VERIFIED)

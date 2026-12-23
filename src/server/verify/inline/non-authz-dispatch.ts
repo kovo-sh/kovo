@@ -21,11 +21,7 @@ import { type QueryDiffRound } from '../../kernel/causal/adapters/observational-
 import { type TimingDoseInput, type TimingDoseUnsat } from '../../kernel/oracles/timing-dose.ts'
 import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'
 import { raceArmRequestIdentity, type RaceTranscript } from './race-twin-request-identity.ts'
-import {
-  relayKernelWitness,
-  type KernelRelayInput,
-  type KernelWitnessRelay,
-} from './kernel-witness-relay.ts'
+import type { KernelRelayInput, KernelWitnessRelay } from './kernel-witness-relay.ts'
 import { stepUpFactorTwinAttested } from './step-up-factor-twin.ts'
 import {
   evaluateProtocolStateOracle,
@@ -92,7 +88,7 @@ const outcome = (
   Object.freeze({
     family,
     oracle,
-    ...relayKernelWitness(v),
+    ...(v.confirmed ? { confirmed: v.confirmed, witness: v } : { confirmed: v.confirmed }),
     reasonCode,
     reason: v.reason,
     witnessId,

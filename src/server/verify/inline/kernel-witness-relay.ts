@@ -2,6 +2,8 @@
  * The host's relay of a kernel confirmation witness (PPIR W0-B2, `layer: verify`): a relayed verdict says
  * `confirmed: true` only while carrying the `KernelConfirmedVerdict` the kernel facade minted for it. The host never
  * mints or casts one, so a settlement seam that requires `KernelWitness` refuses a raw `true` at compile time.
+ * Types only: each relay site spreads the kernel verdict's own two arms, so no verdict-returning helper lives outside
+ * the kernel (`scripts/kernel-verdict-tripwire.ts`).
  */
 import type { KernelConfirmedVerdict } from '../../kernel/index.ts'
 
@@ -15,7 +17,3 @@ export type KernelRelayInput = { readonly confirmed: false } | KernelWitness
 export type KernelWitnessRelay =
   | { readonly confirmed: false }
   | { readonly confirmed: true; readonly witness: KernelWitness }
-
-/** Relay one kernel verdict's `confirmed`, keeping the minted witness of a confirmation. */
-export const relayKernelWitness = (v: KernelRelayInput): KernelWitnessRelay =>
-  v.confirmed ? { confirmed: v.confirmed, witness: v } : { confirmed: v.confirmed }
