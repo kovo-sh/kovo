@@ -9,6 +9,12 @@ import type { ProveBrowserCustody } from '../../src/server/verify/coding-prove/p
 import type { BrowserTraceCustody } from '../../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import type { BrowserAttestationRecord } from '../../src/server/verify/coding-prove/prove-round-state.ts'
 
+/** A seal that admits every request (no fork, no attested principal). */
+export const openTestWriteSeal: ProveBrowserCustody['openWriteSeal'] = () => ({
+  requestGuard: { kind: 'admitted', admit: async () => undefined },
+  refused: () => null,
+})
+
 export function testBrowserCustody(remainingRoundMs: number | null = null): ProveBrowserCustody & {
   readonly navigations: Omit<BrowserAttestationRecord, 'navigationId'>[]
 } {
@@ -19,6 +25,7 @@ export function testBrowserCustody(remainingRoundMs: number | null = null): Prov
     resolveText: text => text,
     exchangeCount: () => 0,
     remainingRoundMs: () => remainingRoundMs,
+    openWriteSeal: openTestWriteSeal,
     recordNavigation: nav => void navigations.push(nav),
   }
 }

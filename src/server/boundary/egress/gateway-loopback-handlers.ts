@@ -217,7 +217,6 @@ async function forwardAdmitted(
   dial: ValidatedDial,
   client: Duplex,
 ): Promise<boolean> {
-  if (state.admitForward === undefined) return true
   try {
     await state.admitForward(hop)
   } catch (err) {

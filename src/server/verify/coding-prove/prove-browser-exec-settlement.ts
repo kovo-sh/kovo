@@ -258,8 +258,10 @@ export function roundBrowserCustody(
   state: RoundState,
   targetOrigin: string,
   traces: BrowserTraceCustody,
+  openWriteSeal: ProveBrowserCustody['openWriteSeal'],
 ): ProveBrowserCustody {
   return Object.freeze({
+    openWriteSeal,
     resolveUrl: (href: string) => {
       const url = new URL(substituteUrlHandles(href, targetOrigin, state.mints))
       // The fragment feeds client-side DOM sinks; the URL setter percent-encodes any unsafe plaintext byte.

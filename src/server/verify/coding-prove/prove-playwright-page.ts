@@ -18,8 +18,8 @@ import type {
   ScopedLivePage,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../../boundary/browser/wire-tap.ts'
-import { UNGUARDED_REQUESTS } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { ProveBrowserCustody } from './prove-browser.ts'
 import type { ProveBrowserBinding } from './prove-host-core.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import { PAGE_USAGE, pageIoOf, type PageIoDeps } from './prove-playwright-page-io.ts'
@@ -56,6 +56,7 @@ interface RoundUserPages extends UserPagesPort {
 
 interface RoundUserPagesDeps extends PageIoDeps {
   readonly binding: ProveBrowserBinding
+  readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText' | 'openWriteSeal'>
   /** The round's ONE quiesce admission of every page subrequest (`roundBrowserQuiesceOf`). */
   readonly quiesceOf: ProveRoundQuiesceOf
   /** Host-minted nonces the passive dialog observer watches when a page opens (`browserExecNonce` plaintexts). */
@@ -113,7 +114,7 @@ function boundUserPages(
         const live: HostScopedLivePage = await port.openLivePage(persona, {
           signal: deps.signal,
           quiesceOf: HOP_LEASE_ONLY,
-          requestGuard: UNGUARDED_REQUESTS,
+          requestGuard: deps.custody.openWriteSeal().requestGuard,
           dialogNonces: deps.dialogNonces(),
           entry: { kind: 'navigate' },
           jar: { jar: 'round', tap: deps.roundTap },

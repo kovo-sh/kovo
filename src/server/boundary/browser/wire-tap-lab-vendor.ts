@@ -74,7 +74,7 @@ export async function answerLabVendorRequest(
   const match = matchLabVendorHost(site.grant.labVendorRoutes ?? NO_LAB_VENDOR_ROUTES, req.url)
   if (match.kind !== 'vendor') return false
   if (
-    wireGuardRefuses(site.requestGuard, { method: req.method, url: req.url.href, setCookie: false })
+    await wireGuardRefuses(site.requestGuard, { method: req.method, url: req.url.href, setCookie: false })
   ) {
     site.onDenied(
       deniedRequestOf(req.url.href, req.navigation, {

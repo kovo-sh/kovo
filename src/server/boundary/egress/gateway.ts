@@ -225,7 +225,7 @@ export interface LoopbackProxyPolicy
    * Host admission of one already validated flow, awaited right before its dial (never asked for a virtual upstream).
    * A rejection severs the client connection unanswered: no status a page or a wire recorder could read as the target's.
    */
-  admitForward?: (hop: LoopbackForwardHop) => Promise<void>
+  admitForward: (hop: LoopbackForwardHop) => Promise<void>
 }
 
 // ---------------------------------------------------------------------------
@@ -488,7 +488,7 @@ export function egressRawHttp1<TTls = unknown>(
  * Every plain HTTP request and every CONNECT tunnel passes through `resolveAndValidateHost`,
  * `allowConnectPort`, `scopePolicy`, and dials ONLY the validated pinned IP.
  */
-export function createLoopbackProxy(initialPolicy: LoopbackProxyPolicy = {}): Promise<EgressLoopbackProxy> {
+export function createLoopbackProxy(initialPolicy: LoopbackProxyPolicy): Promise<EgressLoopbackProxy> {
   return startLoopbackProxy(GATEWAY_HOST, initialPolicy)
 }
 

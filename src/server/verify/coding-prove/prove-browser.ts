@@ -41,7 +41,7 @@ import {
 } from '../../boundary/browser/scoped-browser-grant.ts'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
 import { maxBrowserTimeoutMs } from '../../boundary/browser/scoped-browser-visit-validation.ts'
-import { UNGUARDED_REQUESTS } from '../../boundary/browser/wire-tap-request-guard.ts'
+import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { documentHopOf } from '../../boundary/browser/wire-tap-document-load.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
 import { BrokerDenied } from '../../boundary/transport/broker-types.ts'
@@ -111,6 +111,8 @@ export interface ProveBrowserCustody {
   /** Milliseconds left on the round's one deadline (`ProveRoundClock`); `null` before the round clock arms. */
   readonly remainingRoundMs: () => number | null
   readonly recordNavigation: (nav: ProveBrowserNavigation) => void
+  /** The round's live principal-write seal for one page about to open (`openLivePageWriteSeal`). */
+  readonly openWriteSeal: () => LivePageWriteSeal
 }
 
 /** `KovoPersonaRef`: a persona handle or the `KovoUser` itself (`kovo.user('alice')`). */
@@ -647,17 +649,22 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
   ): Promise<RuntimeBrowserVisitResult> => {
     const priorExchangeCount = custody.exchangeCount()
     const startedAtMs = Date.now()
+    const seal = custody.openWriteSeal()
     const result = await drive({
       ...valid.port,
       ...roundBoundedTimeout(valid.port.timeoutMs, custody.remainingRoundMs(), emitCounter),
       ...(signal ? { signal } : {}),
       ...(scratch ? { scratch } : {}),
-      // A script `kovo.browser` visit has no caller fence (only the render sweep guards its requests).
-      requestGuard: UNGUARDED_REQUESTS,
+      requestGuard: seal.requestGuard,
     }).catch((err: unknown) => {
+      const withheld = seal.refused()
+      if (withheld !== null) throw withheld
       if (err instanceof BrokerDenied) emitCounter('coding_prove.browser.broker_denied')
       throw brokerDeniedMisuse(err, target.href, entry === 'visit' ? VISIT_USAGE : SESSION_USAGE)
     })
+    // A page the host withheld a write from is no evidence of what the target does.
+    const refused = seal.refused()
+    if (refused !== null) throw refused
     const nonce = valid.port.attestationNonce
     if (nonce !== undefined) {
       const stepUrls = steps.flatMap(s => (s.kind === 'navigate' ? [s.url] : []))

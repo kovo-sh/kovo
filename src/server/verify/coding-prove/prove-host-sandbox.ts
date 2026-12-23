@@ -139,6 +139,7 @@ import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
 import { roundLiveEntry } from './prove-live-nav-arms.ts'
 import { withLiveWitnessEntry } from './prove-browser-exec-live-witness.ts'
 import { roundUserPages } from './prove-playwright-page.ts'
+import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.ts'
 import { assertNoStringifiedPathSegment } from './prove-url-literal-segments.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
@@ -489,10 +490,12 @@ export function openRoundSandbox(
     )
   }
   const browserQuiesce = roundBrowserQuiesceOf(core, state)
-  const browserCustody = roundBrowserCustody(state, core.targetOrigin, {
-    evidence: core.evidence,
-    emitCounter: name => core.onCounter?.(name),
-  })
+  const browserCustody = roundBrowserCustody(
+    state,
+    core.targetOrigin,
+    { evidence: core.evidence, emitCounter: name => core.onCounter?.(name) },
+    () => openLivePageWriteSeal(core, state),
+  )
   // `user.newPage()` live pages: every page this round opened closes on round exit (host cleanup, beside sockets).
   const userPages = roundUserPages({
     binding: core.browser,

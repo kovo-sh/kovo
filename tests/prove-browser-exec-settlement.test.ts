@@ -23,7 +23,7 @@ import {
   roundBrowserCustody,
   settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
-import { unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
+import { openTestWriteSeal, unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
 import { browserExecTestHost } from './helpers/browser-exec-causal-host.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import {
@@ -613,7 +613,7 @@ describe('browser_exec binding_not_invoked CDP initiator split (measurement only
   const noSinkHint = (probeFacts: RuntimeBrowserSubresources) => {
     const state = newState()
     const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
-    const custody = roundBrowserCustody(state, 'https://app.fixture.test', unboundBrowserTraces())
+    const custody = roundBrowserCustody(state, 'https://app.fixture.test', unboundBrowserTraces(), openTestWriteSeal)
     for (const [roleTag, subresources] of [
       ['probe', probeFacts],
       ['control', { documentBytes: 64, denied: [], pinned: [] }],

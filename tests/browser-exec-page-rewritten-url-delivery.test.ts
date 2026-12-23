@@ -24,7 +24,7 @@ import {
   type BrowserExecNonceMintRecord,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
+import { openTestWriteSeal, unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
@@ -102,7 +102,7 @@ async function armedRecord(
     onCapturedExchange: () => undefined,
     allowedOrigins: [ORIGIN],
     personas: ['admin'],
-    custody: roundBrowserCustody(state, ORIGIN, unboundBrowserTraces()),
+    custody: roundBrowserCustody(state, ORIGIN, unboundBrowserTraces(), openTestWriteSeal),
   })
   await api.visit('admin', path, { attestationNonce: NONCE, role: 'probe' })
   assert.equal(state.browserAttestations.length, 1)

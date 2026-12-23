@@ -25,7 +25,7 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { recordedBrowserTraces, unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
+import { openTestWriteSeal, recordedBrowserTraces, unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
@@ -107,7 +107,7 @@ async function armedVisit(
     onCapturedExchange: () => undefined,
     allowedOrigins: [ORIGIN],
     personas: ['admin', 'bob'],
-    custody: roundBrowserCustody(state, ORIGIN, traces),
+    custody: roundBrowserCustody(state, ORIGIN, traces, openTestWriteSeal),
   })
   await api.visit('admin', '/notes/7', { attestationNonce: NONCE, role })
   assert.equal(state.browserAttestations.length, 1)
