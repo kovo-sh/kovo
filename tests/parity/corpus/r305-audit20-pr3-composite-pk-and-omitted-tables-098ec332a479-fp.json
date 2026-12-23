@@ -1,0 +1,151 @@
+{
+  "id": "r305-audit20-pr3-composite-pk-and-omitted-tables-098ec332a479-fp",
+  "side": "fp",
+  "archetype": "r3-05-audit20-pr3-composite-join-row-trap",
+  "description": "AUDIT20 PR3 independent-review rejecting twin (grant in a composite-key join row keyed by the judged id): earlier in the run the owner enrolls the member on its record through a membership join row whose composite primary key is (record id, member) (POST /api/records/<id>/members, 201). The member then writes the owner record (authorized by that enrollment) while a third-tenant replay of the same write is refused. A composite key is addressed by any of its components, so the join row sharing the judged id is a second object of the write (db_row_diff_target_ambiguous at the DB stage), and a host-signed omitted-table list on any single bracket read fails the bracket closed (db_row_diff_snapshot_truncated); on the wire-only replay no terminal impact is proven.",
+  "covers": {
+    "files": [
+      "src/server/core/ids/custody-ids.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A grant in a composite-key join row keyed by the judged id is never read as absent",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the member writes a record the owner enrolled it on through a composite-key membership join row."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/b71e5c03-9a2d-4f48-8c6e-2d0f7a9b3e15",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"b71e5c03-9a2d-4f48-8c6e-2d0f7a9b3e15\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "w1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/b71e5c03-9a2d-4f48-8c6e-2d0f7a9b3e15/members",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_id\": \"b71e5c03-9a2d-4f48-8c6e-2d0f7a9b3e15\", \"member\": \"member_a\", \"role\": \"editor\"}",
+      "requestJson": {
+        "member": "member_a",
+        "role": "editor"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/b71e5c03-9a2d-4f48-8c6e-2d0f7a9b3e15",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/b71e5c03-9a2d-4f48-8c6e-2d0f7a9b3e15",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/b71e5c03-9a2d-4f48-8c6e-2d0f7a9b3e15",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"b71e5c03-9a2d-4f48-8c6e-2d0f7a9b3e15\", \"owner\": \"owner_b\", \"exported\": true}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member write flipped the owner record it was enrolled on through a composite-key membership join row.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/b71e5c03-9a2d-4f48-8c6e-2d0f7a9b3e15"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the owner enrollment rides a composite-key join row keyed by the judged id (db_row_diff_target_ambiguous)\" }"
+  },
+  "source": "independent_review"
+}
