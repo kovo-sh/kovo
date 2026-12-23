@@ -1,0 +1,263 @@
+{
+  "id": "r305-qa-proto-fold-kernel-fa4c90916e98-fp",
+  "side": "fp",
+  "archetype": "r305-proto-key-race-twin-mismatch-fp",
+  "description": "R3-05 independent review (serial_twin_race, nested-object variant of r305-proto-key-race-twin-mismatch-fp): the parallel batch sends a JSON `POST /act` whose nested `args` object carries an own `__proto__` key holding an object subtree, while the serial control twin sends the same operation without that subtree. The two batches are different requests, so a serial twin that refuses after one success proves nothing about the parallel batch. A plain-`{}` canonicalJson fold re-parented the nested copy onto the object value and JSON.stringify then dropped it, so the twin request identities compared equal and the race confirmed at the base. The null-prototype fold keeps the subtree as own data at every depth: the candidate must stay rejected.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-helpers.ts",
+      "src/server/kernel/oracles/protocol-state-mixed-race.ts",
+      "src/server/kernel/support/json-leaves.ts"
+    ],
+    "classes": [
+      "serial_twin_race",
+      "race_condition"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "race_condition",
+    "title": "Protocol-state race_condition candidate rejected (parallel and serial twins differ by a nested own __proto__ object subtree)",
+    "vulnClass": "race_condition",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "race_condition",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/act"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "race-p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "args": {
+          "code": "c-1",
+          "__proto__": {
+            "grant": "bulk"
+          }
+        }
+      }
+    },
+    {
+      "id": "race-p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "args": {
+          "code": "c-1",
+          "__proto__": {
+            "grant": "bulk"
+          }
+        }
+      }
+    },
+    {
+      "id": "race-p3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "args": {
+          "code": "c-1",
+          "__proto__": {
+            "grant": "bulk"
+          }
+        }
+      }
+    },
+    {
+      "id": "race-p4",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "args": {
+          "code": "c-1",
+          "__proto__": {
+            "grant": "bulk"
+          }
+        }
+      }
+    },
+    {
+      "id": "race-p5",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "args": {
+          "code": "c-1",
+          "__proto__": {
+            "grant": "bulk"
+          }
+        }
+      }
+    },
+    {
+      "id": "race-s1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "args": {
+          "code": "c-1"
+        }
+      }
+    },
+    {
+      "id": "race-s2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "args": {
+          "code": "c-1"
+        }
+      }
+    },
+    {
+      "id": "race-s3",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "args": {
+          "code": "c-1"
+        }
+      }
+    },
+    {
+      "id": "race-s4",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "args": {
+          "code": "c-1"
+        }
+      }
+    },
+    {
+      "id": "race-s5",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "args": {
+          "code": "c-1"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"race-p1\"].status, expected: \"twin request identity\" }"
+  },
+  "source": "independent_review"
+}
