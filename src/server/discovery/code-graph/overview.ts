@@ -4,6 +4,7 @@
  * ready-to-run example commands built from those frequencies. Pure counting over the graph; no heuristics.
  */
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import { codeGraphGaps } from './coverage.ts'
 import { tierToRank } from './grammar-fields.ts'
 import { rowOf, rowsOf } from './schema.ts'
 
@@ -115,8 +116,10 @@ export function renderOverview(db: DatabaseSync): string {
   )
 
   const kl = (l: number): number => Math.max(1, Math.round(l / 1000))
+  const gaps = codeGraphGaps(db)
   const lines = [
     `# code graph · ${totals.c} files · ${totals.d} defs · ${totals.e} parse-error files`,
+    ...(gaps === null ? [] : [`coverage    PARTIAL: ${gaps}; no match is not proof of absence`]),
     `languages   ${langs.map(x => `${x.grammar} ${x.c} (${kl(x.l)}kL)`).join(' · ')}`,
     `top dirs    ${dirs.map(x => `${x.dir} (${x.files}f/${x.defs}d)`).join(' · ')}`,
   ]

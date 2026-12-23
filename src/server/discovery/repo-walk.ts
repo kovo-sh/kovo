@@ -21,6 +21,18 @@ export interface RepoSourceFile {
   readonly ext: string
   readonly text: string
 }
+/**
+ * Why source the walk was asked for is missing from the index. `max_depth`, `unreadable` (on a directory) and
+ * `walk_budget` stand for a whole subtree / the rest of the walk; policy exclusions (ignored, vendored, test, secret and
+ * symlinked paths) are out of scope by contract and are not gaps.
+ */
+export type RepoWalkSkipReason = 'oversize' | 'unreadable' | 'binary' | 'max_depth' | 'walk_budget'
+export interface RepoWalkSkip {
+  /** Repo-relative path (`.` = the repo root); for `walk_budget`, the first path that was not visited. */
+  readonly rel: string
+  readonly reason: RepoWalkSkipReason
+  readonly detail: string
+}
 export interface RepoSourceIndex {
   readonly files: readonly RepoSourceFile[]
   readonly truncated: boolean
@@ -28,6 +40,9 @@ export interface RepoSourceIndex {
   /** Files skipped for exceeding `maxFileBytes` (never read; structured truncation telemetry). */
   readonly oversizeSkipped?: number
 }
+
+const errnoOf = (err: unknown): string =>
+  (err as NodeJS.ErrnoException | null)?.code ?? 'unknown error'
 
 /** Directory pruned before descent: the shared vendored / build-output / fixture registry, or the repo's own `.gitignore`. */
 const isPrunedDir = (name: string): boolean => PRUNED_DIRS.has(name) || NOISE_DIRS.has(name)
@@ -92,7 +107,8 @@ function readWalkIgnoreFile(path: string, maxFileBytes: number): WalkIgnoreFile 
  * Bounded, symlink-free, secret-free, gitignore-aware repo-root source walk shared by every adapter (one read per file).
  * Nested `.gitignore` files (the repo's own declaration of generated / vendored trees) and the shared pruned-dir registry
  * skip trees before they count against `maxFiles`; `extraSkipDirs` lets a caller skip more; `exts` is the caller's source
- * family (the obligation pass derives it from its consumers).
+ * family (the obligation pass derives it from its consumers). Every coverage gap is one `skipped` row; `truncated` is
+ * true when a budget or an unreadable path (never a merely oversize or binary file) left source out.
  */
 export function buildRepoSourceIndex(
   repoRoot: string,
@@ -103,29 +119,38 @@ export function buildRepoSourceIndex(
     /** Exact file names skipped before read / budget count. */
     readonly skipFileNames?: ReadonlySet<string>
   },
-): RepoSourceIndex & { readonly oversizeSkipped: number } {
+): RepoSourceIndex & {
+  readonly oversizeSkipped: number
+  readonly skipped: readonly RepoWalkSkip[]
+} {
   const skipDir = (name: string): boolean =>
     isPrunedDir(name) || opts.extraSkipDirs?.has(name) === true
   const exts = opts.exts
   let root: string
   try {
     root = realpathSync(repoRoot)
-  } catch {
-    return { files: [], truncated: false, bytesRead: 0, oversizeSkipped: 0 }
+  } catch (err) {
+    const skipped: RepoWalkSkip[] = [{ rel: '.', reason: 'unreadable', detail: errnoOf(err) }]
+    return { files: [], truncated: true, bytesRead: 0, oversizeSkipped: 0, skipped }
   }
   const files: RepoSourceFile[] = []
+  const skipped: RepoWalkSkip[] = []
   let bytesRead = 0,
-    truncated = false,
-    oversizeSkipped = 0,
-    unreadableDirs = 0
+    budgetSpent = false,
+    incomplete = false,
+    oversizeSkipped = 0
+  const dropUnread = (rel: string, reason: 'unreadable' | 'max_depth', detail: string): void => {
+    incomplete = true
+    skipped.push({ rel, reason, detail })
+  }
   const visit = (abs: string, rel: string, depth: number, scopes: readonly IgnoreScope[]): void => {
-    if (truncated) return
+    if (budgetSpent) return
     let names: string[],
       local = scopes
     try {
       names = [...readdirSync(abs)].sort()
-    } catch {
-      unreadableDirs += 1
+    } catch (err) {
+      dropUnread(rel || '.', 'unreadable', errnoOf(err))
       return
     } // unlistable dir: the subtree is dropped and reported
     if (names.includes('.gitignore')) {
@@ -136,21 +161,35 @@ export function buildRepoSourceIndex(
         bytesRead += ignore.bytes
         local = [...scopes, { base: rel, rules: ignore.rules }]
       } else if (ignore.kind === 'oversize') oversizeSkipped += 1
-      else if (ignore.kind === 'unreadable') unreadableDirs += 1
+      else if (ignore.kind === 'unreadable') incomplete = true
     }
     for (const name of names) {
+      if (budgetSpent) return
       if (files.length >= budgets.maxFiles || bytesRead >= budgets.maxTotalBytes) {
-        truncated = true
+        budgetSpent = true
+        const detail =
+          files.length >= budgets.maxFiles
+            ? `file budget ${budgets.maxFiles} spent`
+            : `byte budget ${budgets.maxTotalBytes} spent`
+        skipped.push({ rel: rel ? `${rel}/${name}` : name, reason: 'walk_budget', detail })
         return
       }
       if ((name.startsWith('.') && name !== '.') || opts.skipFileNames?.has(name)) continue
       const childAbs = join(abs, name),
         childRel = rel ? `${rel}/${name}` : name
-      const st = lstatSync(childAbs, { throwIfNoEntry: false })
+      let st
+      try {
+        st = lstatSync(childAbs, { throwIfNoEntry: false })
+      } catch (err) {
+        dropUnread(childRel, 'unreadable', errnoOf(err)) // listable but not searchable directory
+        continue
+      }
       if (!st || st.isSymbolicLink()) continue
       if (st.isDirectory()) {
         const pruned = skipDir(name) || isTestTreeDir(name) || isIgnored(local, childRel, true)
-        if (depth < budgets.maxDepth && !pruned) visit(childAbs, childRel, depth + 1, local)
+        if (pruned) continue
+        if (depth < budgets.maxDepth) visit(childAbs, childRel, depth + 1, local)
+        else dropUnread(childRel, 'max_depth', `directory depth budget ${budgets.maxDepth}`)
         continue
       }
       const ext = extOf(name)
@@ -159,21 +198,27 @@ export function buildRepoSourceIndex(
       if (isIgnored(local, childRel, false)) continue
       if (st.size > budgets.maxFileBytes) {
         oversizeSkipped += 1
+        const detail = `${st.size} bytes > ${budgets.maxFileBytes}`
+        skipped.push({ rel: childRel, reason: 'oversize', detail })
         continue
       }
       let text: string
       try {
         text = readFileSync(childAbs, 'utf8')
-      } catch {
+      } catch (err) {
+        dropUnread(childRel, 'unreadable', errnoOf(err))
         continue
       }
-      if (text.includes('\u0000')) continue
+      if (text.includes('\u0000')) {
+        skipped.push({ rel: childRel, reason: 'binary', detail: 'contains a NUL byte' })
+        continue
+      }
       bytesRead += text.length
       files.push({ rel: childRel, ext, text })
     }
   }
   visit(root, '', 0, [])
-  return { files, truncated: truncated || unreadableDirs > 0, bytesRead, oversizeSkipped }
+  return { files, truncated: budgetSpent || incomplete, bytesRead, oversizeSkipped, skipped }
 }
 
 // ---- logical router markers + GraphQL SDL ---------------------------------------------------------------------

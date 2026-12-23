@@ -7,16 +7,19 @@
  *     is ready. Plane preparation awaits it (bounded by the run signal and the registered stage-wait ceiling), so the
  *     Root's turn 1 sees the graph; it is fail-open: a failure is counted
  *     (`surface.code_graph.build_failed`) and leaves no graph on the plane; it never fails plane preparation;
+ *   - status: until the summary exists, `code-graph.status.json` says whether the build is pending or failed (and why),
+ *     so a worker is told to retry later or to stop asking, never a bare "not yet";
  *   - builtin: `kovo-graph <cmd> ...` is served host-side, in process, against the plane's graph opened
  *     `{ readOnly: true }` + `PRAGMA query_only` (ATTACH denied by the query engine's authorizer). The graph path is
  *     fixed: `--db` and `build` are refused, so a worker can never point the host at another file.
  */
-import { chmodSync, existsSync, readFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
 import {
   buildCodeGraph,
   CODE_GRAPH_SANDBOX_USAGE,
+  codeGraphFailureReason,
   codeGraphReadsStdin,
   parseCodeGraphArgv,
   runCodeGraphQuery,
@@ -30,6 +33,25 @@ import type { CodingSwarmToolOutput } from './tool-surface.ts'
 /** The published graph is immutable for the run: read-only for every reader, the host included. */
 const CODE_GRAPH_DB_MODE = 0o444
 
+/** Host-written build mark, present only while the plane holds no ready graph. */
+const CODE_GRAPH_STATUS_FILE = 'code-graph.status.json'
+type CodeGraphBuildMark =
+  | { readonly kind: 'pending' }
+  | { readonly kind: 'failed'; readonly reason: string }
+
+/** The plane's code graph as a worker can use it; `absent` = this run never builds one (no repository). */
+type CodeGraphStatus =
+  | { readonly kind: 'ready'; readonly summary: string }
+  | CodeGraphBuildMark
+  | { readonly kind: 'absent' }
+
+const writeBuildMark = (sharedDir: string, mark: CodeGraphBuildMark): void =>
+  writeFileAtomic(
+    join(sharedDir, CODE_GRAPH_STATUS_FILE),
+    `${JSON.stringify(mark)}\n`,
+    SHARED_FILE_MODE,
+  )
+
 const OVERVIEW_OPTIONS = {
   json: false,
   tier: 'name-unique',
@@ -40,8 +62,8 @@ const OVERVIEW_OPTIONS = {
 } as const
 
 /**
- * Build the graph of `repoRoot` into `sharedDir`, then its summary. Never rejects: a failed build is counted and
- * leaves neither file (the builder publishes the database only by its final rename).
+ * Build the graph of `repoRoot` into `sharedDir`, then its summary. Never rejects: a failed build is counted, leaves no
+ * summary and records its cause for the workers. What a published graph is missing is counted per reason.
  */
 export async function stageCodeGraph(
   repoRoot: string,
@@ -50,6 +72,7 @@ export async function stageCodeGraph(
 ): Promise<void> {
   const dbPath = join(sharedDir, CODE_GRAPH_DB_FILE)
   try {
+    writeBuildMark(sharedDir, { kind: 'pending' })
     const stats = await buildCodeGraph(repoRoot, dbPath)
     chmodSync(dbPath, CODE_GRAPH_DB_MODE)
     const overview = runCodeGraphQuery(dbPath, ['overview'], OVERVIEW_OPTIONS)
@@ -60,16 +83,26 @@ export async function stageCodeGraph(
       `${overview.stdout.join('\n')}\n`,
       SHARED_FILE_MODE,
     )
+    rmSync(join(sharedDir, CODE_GRAPH_STATUS_FILE), { force: true })
     bump('surface.code_graph.built')
     bump('surface.code_graph.files', stats.files)
     bump('surface.code_graph.build_ms', stats.totalMs)
     if (stats.walkTruncated) bump('surface.code_graph.walk_truncated')
     if (stats.oversizeSkipped > 0)
       bump('surface.code_graph.oversize_skipped', stats.oversizeSkipped)
+    for (const [reason, n] of Object.entries(stats.skipped))
+      bump(`surface.code_graph.skipped.${reason}`, n)
+    if (stats.parseErrorFiles > 0)
+      bump('surface.code_graph.parse_error_files', stats.parseErrorFiles)
   } catch (err) {
     const code = (err as NodeJS.ErrnoException | null)?.code
     bump('surface.code_graph.build_failed')
     if (typeof code === 'string') bump(`surface.code_graph.build_failed.${code}`)
+    try {
+      writeBuildMark(sharedDir, { kind: 'failed', reason: codeGraphFailureReason(err) })
+    } catch {
+      bump('surface.code_graph.status_write_failed')
+    }
   }
 }
 
@@ -77,6 +110,14 @@ export async function stageCodeGraph(
 export function readCodeGraphSummary(planeHostDir: string): string | null {
   const path = join(planeHostDir, CODE_GRAPH_SUMMARY_FILE)
   return existsSync(path) ? readFileSync(path, 'utf8') : null
+}
+
+function codeGraphStatus(planeHostDir: string): CodeGraphStatus {
+  const summary = readCodeGraphSummary(planeHostDir)
+  if (summary !== null) return { kind: 'ready', summary }
+  const path = join(planeHostDir, CODE_GRAPH_STATUS_FILE)
+  if (!existsSync(path)) return { kind: 'absent' }
+  return JSON.parse(readFileSync(path, 'utf8')) as CodeGraphBuildMark
 }
 
 /** Child turn-1 header above the inlined summary (live Flash ablation: 0/4 -> 8/8 turn-1 `kovo-graph` activation). */
@@ -87,14 +128,29 @@ const CHILD_TURN1_HEADER =
   '`ls`/`rg`:'
 
 /**
- * The opening turn's `kovo-graph` facts (`''` while the plane holds no ready graph): the one-line pointer for the
+ * The opening turn's `kovo-graph` facts (`''` on a run without a repository; one status line while the build is pending
+ * or after it failed, because the static `bash` schema advertises `kovo-graph` either way): the one-line pointer for the
  * Root, or — for child workers — a turn-1 imperative header plus the compact summary inlined verbatim, so a child
  * sees concrete repo symbols and ready-to-run `kovo-graph` commands on turn 1. The Root keeps the pointer alone (its
  * orientation card already carries the summary).
  */
 export function codeGraphOpeningLine(plane: RunSharedPlane, kind: SwarmSessionKind): string {
-  const summary = readCodeGraphSummary(plane.hostDir)
-  if (summary === null) return ''
+  const status = codeGraphStatus(plane.hostDir)
+  switch (status.kind) {
+    case 'absent':
+      return ''
+    case 'pending':
+      return 'Code graph: still building; use rg until kovo-graph answers (retry on a later turn)'
+    case 'failed':
+      return `Code graph: unavailable for this whole run (build failed: ${status.reason}); use rg, not kovo-graph`
+    case 'ready':
+      return readyOpeningLine(plane, kind, status.summary)
+    default:
+      return assertNever(status, 'code graph status')
+  }
+}
+
+function readyOpeningLine(plane: RunSharedPlane, kind: SwarmSessionKind, summary: string): string {
   const pointer =
     'Code graph: kovo-graph overview | symbols <name|path:line|-> | callers <def> [--depth N|all] | ' +
     `decorated <Name> | sql "<SELECT>" (host builtin, read-only; --help); summary: ` +
@@ -118,6 +174,23 @@ const render = (code: number, stdout: readonly string[], stderr: readonly string
     .join('\n'),
 })
 
+/** Why this plane cannot answer a query: whether to retry later or to stop asking. */
+function unavailableLine(
+  plane: RunSharedPlane,
+  status: Exclude<CodeGraphStatus, { kind: 'ready' }>,
+): string {
+  switch (status.kind) {
+    case 'pending':
+      return 'kovo-graph: the code graph is still building; use rg now and retry on a later turn'
+    case 'failed':
+      return `kovo-graph: no code graph for this whole run (build failed: ${status.reason}); do not retry, use rg`
+    case 'absent':
+      return `kovo-graph: this run has no code graph (${plane.mountedAt}/${CODE_GRAPH_DB_FILE}); do not retry`
+    default:
+      return assertNever(status, 'code graph status')
+  }
+}
+
 /** Serve one `kovo-graph` invocation against the plane's graph (read-only, in process on the host). */
 export function runKovoGraphBuiltin(
   plane: RunSharedPlane,
@@ -136,10 +209,8 @@ export function runKovoGraphBuiltin(
       if (parsed.db !== null)
         return render(2, [], ['kovo-graph: --db is not served; the plane graph is the only graph'])
       const dbPath = join(plane.hostDir, CODE_GRAPH_DB_FILE)
-      if (!existsSync(join(plane.hostDir, CODE_GRAPH_SUMMARY_FILE))) {
-        const shown = `${plane.mountedAt}/${CODE_GRAPH_DB_FILE}`
-        return render(1, [], [`kovo-graph: no code graph on this run's plane yet (${shown})`])
-      }
+      const status = codeGraphStatus(plane.hostDir)
+      if (status.kind !== 'ready') return render(1, [], [unavailableLine(plane, status)])
       const input = codeGraphReadsStdin(parsed.argv) ? (stdin ?? '') : ''
       const r = runCodeGraphQuery(dbPath, parsed.argv, { ...parsed.options, stdin: input })
       return render(r.code, r.stdout, r.stderr)

@@ -7,7 +7,7 @@
 import type { SQLOutputValue } from 'node:sqlite'
 
 export const CODE_GRAPH_SCHEMA_SQL = `
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 PRAGMA journal_mode = OFF;
 PRAGMA synchronous = OFF;
 
@@ -93,6 +93,14 @@ CREATE TABLE name_counts(
   cnt       INTEGER NOT NULL,
   PRIMARY KEY (name, owned)
 ) STRICT, WITHOUT ROWID;
+
+-- Source the graph does not (fully) hold: paths the walk or parser left out (one JSON array in \`meta\`), and indexed
+-- files whose syntax-error regions were not extracted.
+CREATE VIEW coverage_gaps AS
+  SELECT j.value ->> 'path' AS path, j.value ->> 'reason' AS reason, j.value ->> 'detail' AS detail
+  FROM meta, json_each(meta.value) j WHERE meta.key = 'skipped'
+  UNION ALL
+  SELECT path, 'syntax_errors', parse_errors || ' region(s) not extracted' FROM files WHERE parse_errors > 0;
 `
 
 export const CODE_GRAPH_INDEX_SQL = `
@@ -127,7 +135,7 @@ PRAGMA journal_mode = DELETE;
 
 /** One-line schema reminder printed on a `kovo-graph sql` error. */
 export const CODE_GRAPH_SCHEMA_HINT =
-  'schema: files(id,path,grammar,lines,parse_errors) · ' +
+  'schema: files(id,path,grammar,lines,parse_errors) · view coverage_gaps(path,reason,detail) · ' +
   'defs(id,file_id,parent_id,path,name,qualname,owner,is_local,kind,callable,start_line,line,end_line) · ' +
   'calls(id,file_id,caller_id,line,callee,receiver,receiver_kind,receiver_name,node_type) · ' +
   'header_refs(id,def_id,role,head,via,line) · typed_bindings(scope_id,name,type_head,line) · ' +

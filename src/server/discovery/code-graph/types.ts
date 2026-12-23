@@ -3,6 +3,8 @@
  * the worker-thread parser, the call-resolution tiers, and the build / query result envelopes.
  */
 
+import type { RepoWalkSkipReason } from '../repo-walk.ts'
+
 /** Grammar file shipped by `@vscode/tree-sitter-wasm` (`tree-sitter-<grammar>.wasm`). */
 export type Grammar =
   | 'typescript'
@@ -122,10 +124,26 @@ export interface ShardItem {
   readonly text: string
 }
 
-/** Worker -> builder message: the shard's extraction or a structured failure (never a silent drop). */
-export type ShardResult =
-  | { readonly kind: 'ok'; readonly files: readonly ExtractedFile[] }
-  | { readonly kind: 'error'; readonly message: string }
+/**
+ * Worker -> builder stream, in shard order: `ready` once every grammar loaded, then one message per file.
+ * `file_failed` ends the worker (a throw can leave the shared WASM heap inconsistent); the builder resumes the rest of
+ * the shard in a fresh one. `worker_failed` is a defect of the parser itself, never of one source file.
+ */
+export type ShardMessage =
+  | { readonly kind: 'ready' }
+  | { readonly kind: 'file'; readonly file: ExtractedFile }
+  | { readonly kind: 'file_failed'; readonly reason: string }
+  | { readonly kind: 'worker_failed'; readonly reason: string; readonly stack: string }
+
+/** Why a path is missing from the graph: a repo-walk gap, or a file whose parse / extraction threw. */
+export type SkipReason = RepoWalkSkipReason | 'parse_failed'
+
+/** One skipped row of the `coverage_gaps` view (`max_depth`, `walk_budget` and unreadable directories stand for whole subtrees). */
+export interface SkippedPath {
+  readonly path: string
+  readonly reason: SkipReason
+  readonly detail: string
+}
 
 export interface BuildStats {
   readonly files: number
@@ -135,6 +153,10 @@ export interface BuildStats {
   readonly callEdges: number
   readonly walkTruncated: boolean
   readonly oversizeSkipped: number
+  /** Skipped paths per reason (absent reason = none). */
+  readonly skipped: Readonly<Partial<Record<SkipReason, number>>>
+  /** Indexed files holding at least one syntax-error region (the region itself is not extracted). */
+  readonly parseErrorFiles: number
   readonly walkMs: number
   readonly parseMs: number
   readonly insertMs: number
