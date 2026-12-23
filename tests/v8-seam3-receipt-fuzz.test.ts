@@ -392,9 +392,10 @@ function buildAsyncPivotBaseline(channel: 'poll_convergence' | 'oob_relay' | 'br
     receivedAtMs: 2150,
     correlationIds: [corr],
   }
+  // The executing trace renders on its browser hop's own origin (A2#1: an off-origin executing trace binds nothing).
   const traceRec: HostBrowserTrace = {
     id: 'trace-ap-1',
-    origin: ORIGIN_APP,
+    origin: ORIGIN_API,
     sinks: ['dom_xss'],
     timestampMs: 1750,
     correlationIds: [corr],
