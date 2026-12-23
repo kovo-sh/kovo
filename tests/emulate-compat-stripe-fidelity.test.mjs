@@ -13,7 +13,9 @@ import { pathToFileURL } from 'node:url'
 import { DAY, lab } from './helpers/stripe-lab.mjs'
 
 const STRIPE_DIR = resolve(import.meta.dirname, '..', 'packages', 'cli', 'assets', 'emulate-compat')
-const { createWebhooks } = await import(pathToFileURL(join(STRIPE_DIR, 'stripe', 'webhooks.mjs')).href)
+const { createWebhooks } = await import(
+  pathToFileURL(join(STRIPE_DIR, 'stripe', 'webhooks.mjs')).href
+)
 const { vendor } = await import(pathToFileURL(join(STRIPE_DIR, 'services', 'stripe.mjs')).href)
 
 /** Every token in `text` that names an object Emulate mints (`cus_...`, `pi_..._secret_...`). */
@@ -42,7 +44,10 @@ function assertOrder(types, expected) {
   let at = -1
   for (const type of expected) {
     const next = types.indexOf(type, at + 1)
-    assert.ok(next > at, `${type} after ${expected[expected.indexOf(type) - 1] ?? 'start'} in ${types.join(', ')}`)
+    assert.ok(
+      next > at,
+      `${type} after ${expected[expected.indexOf(type) - 1] ?? 'start'} in ${types.join(', ')}`,
+    )
     at = next
   }
 }
@@ -51,7 +56,10 @@ test('stripe fidelity: every id the app sees is <prefix>_ + alphanumerics, and e
   const { ok, page, monthly, events, delivered } = await lab(t, {
     prices: [{ id: SEEDED_ID, product_name: 'Pro Plan', currency: 'usd', unit_amount: 3000 }],
   })
-  const customer = await ok('POST', '/v1/customers', { email: 'ids@example.com', expand: ['test_clock'] })
+  const customer = await ok('POST', '/v1/customers', {
+    email: 'ids@example.com',
+    expand: ['test_clock'],
+  })
   assertStripeIds(customer, 'customers.create')
   assert.equal(customer.invoice_prefix.length, 8)
   assert.match(customer.invoice_prefix, /^[A-Z0-9]{8}$/)
@@ -100,7 +108,10 @@ test('stripe fidelity: every id the app sees is <prefix>_ + alphanumerics, and e
   assert.equal(completed.customer.id, customer.id)
   await delivered('checkout.session.completed', 'payment_intent.succeeded', 'customer.created')
   const tokens = assertStripeIds(events, 'webhook events')
-  assert.ok(tokens.includes(customer.id) && tokens.includes(session.id), 'events name the same aliases')
+  assert.ok(
+    tokens.includes(customer.id) && tokens.includes(session.id),
+    'events name the same aliases',
+  )
   for (const e of events) assert.match(e.id, /^evt_[A-Za-z0-9]+$/)
 })
 
@@ -118,23 +129,42 @@ test('stripe fidelity: a declined renewal sends the invoice events, then custome
     items: [{ price: monthly.id }],
     trial_period_days: 7,
   })
-  await ok('POST', `/v1/test_helpers/test_clocks/${clock.id}/advance`, { frozen_time: start + 8 * DAY })
+  await ok('POST', `/v1/test_helpers/test_clocks/${clock.id}/advance`, {
+    frozen_time: start + 8 * DAY,
+  })
   await delivered('test_helpers.test_clock.ready')
   // The trial's end: the first paid period's invoice is created, finalized and paid, then the subscription turns active.
-  const trialEnd = events.find(e => e.type === 'invoice.created' && e.data.object.billing_reason === 'subscription_cycle')
+  const trialEnd = events.find(
+    e => e.type === 'invoice.created' && e.data.object.billing_reason === 'subscription_cycle',
+  )
   const trialTypes = typesFrom(events, trialEnd)
-  assertOrder(trialTypes, ['invoice.created', 'invoice.finalized', 'invoice.paid', 'customer.subscription.updated'])
-  const toActive = events.find(e => e.type === 'customer.subscription.updated' && e.data.object.status === 'active')
+  assertOrder(trialTypes, [
+    'invoice.created',
+    'invoice.finalized',
+    'invoice.paid',
+    'customer.subscription.updated',
+  ])
+  const toActive = events.find(
+    e => e.type === 'customer.subscription.updated' && e.data.object.status === 'active',
+  )
   assert.equal(toActive.data.previous_attributes.status, 'trialing')
 
-  const fail = await ok('POST', '/v1/payment_methods/pm_card_chargeCustomerFail/attach', { customer: customer.id })
-  await ok('POST', `/v1/customers/${customer.id}`, { invoice_settings: { default_payment_method: fail.id } })
+  const fail = await ok('POST', '/v1/payment_methods/pm_card_chargeCustomerFail/attach', {
+    customer: customer.id,
+  })
+  await ok('POST', `/v1/customers/${customer.id}`, {
+    invoice_settings: { default_payment_method: fail.id },
+  })
   const active = await ok('GET', `/v1/subscriptions/${sub.id}`)
   const seen = events.length
   await ok('POST', `/v1/test_helpers/test_clocks/${clock.id}/advance`, {
     frozen_time: active.items.data[0].current_period_end + 60,
   })
-  for (let i = 0; i < 200 && !events.slice(seen).some(e => e.type === 'customer.subscription.updated'); i++)
+  for (
+    let i = 0;
+    i < 200 && !events.slice(seen).some(e => e.type === 'customer.subscription.updated');
+    i++
+  )
     await new Promise(r => setTimeout(r, 10))
   const renewal = events.slice(seen).filter(e => e.type !== 'test_helpers.test_clock.advancing')
   const types = renewal.map(e => e.type).filter(type => type !== 'test_helpers.test_clock.ready')
@@ -164,7 +194,11 @@ test('stripe fidelity: Checkout creates the subscription incomplete, pays its in
   const done = await page(`/checkout/${session.id}/complete`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ email: 'order@example.com', method: 'card', card: '4242 4242 4242 4242' }),
+    body: new URLSearchParams({
+      email: 'order@example.com',
+      method: 'card',
+      card: '4242 4242 4242 4242',
+    }),
   })
   assert.equal(done.status, 303)
   await delivered('checkout.session.completed')
@@ -180,7 +214,10 @@ test('stripe fidelity: Checkout creates the subscription incomplete, pays its in
     'customer.subscription.updated',
     'checkout.session.completed',
   ])
-  assert.equal(events.find(e => e.type === 'customer.subscription.created').data.object.status, 'incomplete')
+  assert.equal(
+    events.find(e => e.type === 'customer.subscription.created').data.object.status,
+    'incomplete',
+  )
   const activated = events.find(e => e.type === 'customer.subscription.updated')
   assert.equal(activated.data.object.status, 'active')
   assert.deepEqual(activated.data.previous_attributes, { status: 'incomplete' })
@@ -226,7 +263,9 @@ test('stripe fidelity: an endpoint that never answers times out; retries stop af
   })
   const logs = []
   const webhooks = createWebhooks({
-    seeded: [{ url: `http://127.0.0.1:${silent.address().port}/hook`, events: ['*'], secret: 'whsec_x' }],
+    seeded: [
+      { url: `http://127.0.0.1:${silent.address().port}/hook`, events: ['*'], secret: 'whsec_x' },
+    ],
     now: () => Math.floor(Date.now() / 1000),
     log: line => logs.push(line),
     outward: text => text,
@@ -240,12 +279,21 @@ test('stripe fidelity: an endpoint that never answers times out; retries stop af
     logs.map(l => l.match(/attempt=(\d)/)?.[1] ?? l.match(/retries=\w+/)?.[0]),
     ['1', '2', '3', 'retries=exhausted'],
   )
-  assert.ok(logs.slice(0, 3).every(l => l.includes('failed=TimeoutError')), logs.join('\n'))
-  assert.equal(webhooks.event(event.id).pending_webhooks, 1, 'still owed: the endpoint never got it')
+  assert.ok(
+    logs.slice(0, 3).every(l => l.includes('failed=TimeoutError')),
+    logs.join('\n'),
+  )
+  assert.equal(
+    webhooks.event(event.id).pending_webhooks,
+    1,
+    'still owed: the endpoint never got it',
+  )
 })
 
 test('stripe fidelity: hosted Checkout and portal urls open on the vendor hosts the lab routes to the layer', async t => {
-  assert.ok(vendor.hosts.includes('checkout.stripe.com') && vendor.hosts.includes('billing.stripe.com'))
+  assert.ok(
+    vendor.hosts.includes('checkout.stripe.com') && vendor.hosts.includes('billing.stripe.com'),
+  )
   const fronted = ['api.stripe.com', 'checkout.stripe.com', 'billing.stripe.com']
   const { ok, page, monthly, customer } = await lab(t, { fronted })
   const session = await ok('POST', '/v1/checkout/sessions', {
@@ -260,7 +308,10 @@ test('stripe fidelity: hosted Checkout and portal urls open on the vendor hosts 
   // The HTTPS front hands a request for checkout.stripe.com to this same proxy, so the path is what the browser asks.
   const opened = await page(url.pathname)
   assert.equal(opened.status, 200)
-  assert.match(await opened.text(), /<form method="post" action="\/checkout\/cs_[A-Za-z0-9]+\/complete">/)
+  assert.match(
+    await opened.text(),
+    /<form method="post" action="\/checkout\/cs_[A-Za-z0-9]+\/complete">/,
+  )
   const portal = await ok('POST', '/v1/billing_portal/sessions', {
     customer: customer.id,
     return_url: 'http://app:3000/account',
@@ -275,5 +326,9 @@ test('stripe fidelity: hosted Checkout and portal urls open on the vendor hosts 
     line_items: [{ price: plain.monthly.id, quantity: 1 }],
     success_url: 'http://app:3000/done',
   })
-  assert.equal(new URL(local.url).origin, 'http://emulate:4009', 'without the HTTPS front: the seed URL')
+  assert.equal(
+    new URL(local.url).origin,
+    'http://emulate:4009',
+    'without the HTTPS front: the seed URL',
+  )
 })

@@ -61,7 +61,8 @@ async function fakeUpstream(handler = null) {
 async function startProxy(service, upstreamPort, { seed = SEED, fixes = null } = {}) {
   const logs = []
   const loaded =
-    fixes ?? (await loadFixes([service], seed, { env: {}, log: () => {}, fronted: [] })).get(service)
+    fixes ??
+    (await loadFixes([service], seed, { env: {}, log: () => {}, fronted: [] })).get(service)
   const server = createProxy({ service, upstreamPort, fixes: loaded, log: line => logs.push(line) })
   await new Promise(r => server.listen(0, '127.0.0.1', r))
   return {

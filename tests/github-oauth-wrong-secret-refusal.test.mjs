@@ -55,7 +55,9 @@ async function fakeEmulate() {
 /** Run `fn(exchange)` against the GitHub layer proxy in front of the fake Emulate. */
 async function withLayer(fn) {
   const upstream = await fakeEmulate()
-  const fixes = (await loadFixes(['github'], SEED, { env: {}, log: () => {}, fronted: [] })).get('github')
+  const fixes = (await loadFixes(['github'], SEED, { env: {}, log: () => {}, fronted: [] })).get(
+    'github',
+  )
   const proxy = createProxy({
     service: 'github',
     upstreamPort: upstream.address().port,

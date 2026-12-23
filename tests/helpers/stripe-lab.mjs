@@ -9,9 +9,19 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { fakeEmulateStripe } from './fake-emulate-stripe.mjs'
 
-const LAYER_DIR = resolve(import.meta.dirname, '..', '..', 'packages', 'cli', 'assets', 'emulate-compat')
+const LAYER_DIR = resolve(
+  import.meta.dirname,
+  '..',
+  '..',
+  'packages',
+  'cli',
+  'assets',
+  'emulate-compat',
+)
 const { createProxy } = await import(pathToFileURL(join(LAYER_DIR, 'proxy.mjs')).href)
-export const { emulateSeeds, loadFixes } = await import(pathToFileURL(join(LAYER_DIR, 'layer.mjs')).href)
+export const { emulateSeeds, loadFixes } = await import(
+  pathToFileURL(join(LAYER_DIR, 'layer.mjs')).href
+)
 
 export const KEY = 'sk_test_billing_seeded'
 export const SECRET = 'whsec_billing_lab_secret'

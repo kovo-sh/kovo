@@ -238,7 +238,10 @@ test('--through-layer runs the layer from the repo (read-only) in front of Emula
   // Transparent mode, as in a lab: the faked vendor hosts name the layer's container, which serves them over HTTPS
   // with a leaf from a throwaway CA the probe trusts; the folder holding them is gone once the run ends.
   const aliases = server.flatMap((arg, i) => (server[i - 1] === '--network-alias' ? [arg] : []))
-  assert.ok(aliases.includes('emulate') && aliases.includes('checkout.stripe.com'), aliases.join(' '))
+  assert.ok(
+    aliases.includes('emulate') && aliases.includes('checkout.stripe.com'),
+    aliases.join(' '),
+  )
   assert.ok(aliases.includes('billing.stripe.com') && aliases.includes('api.stripe.com'))
   assert.ok(server.includes('KOVO_COMPAT_TLS=/opt/kovo-tls/fake-tls.json'))
   assert.ok(probe.includes('NODE_EXTRA_CA_CERTS=/opt/kovo-tls/lab-ca.pem'))
