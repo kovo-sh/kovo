@@ -1730,7 +1730,11 @@ function fieldMembers(
 const readsTarget = (f: FactExchange, pf: FactExchange): boolean =>
   f.isReadOperation &&
   f.transport === 'rest' &&
-  f.origin === pf.origin &&
+  // The read decodes to the probe's own request-target under the read's method (one operation, one object).
+  bindEvidence([
+    { dimension: 'origin', claim: pf.origin, citation: f.origin },
+    operationRequirement({ ...pf, method: f.method, requestBody: null }, f),
+  ]).bound &&
   f.pathAndQuery === pf.pathAndQuery &&
   sameQueryReading(f.pathAndQuery, pf.pathAndQuery)
 
