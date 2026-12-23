@@ -4,7 +4,6 @@
  * CLI entry point. Hermetic temp slot dirs, < 5s.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { loadavg, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -207,15 +206,19 @@ test('the CLI prints the live host pool; KOVO_TEST_SLOTS fixes it', onLinux, asy
   assert.equal(gate.reservedSlots, Math.min(gate.slots, 8))
 })
 
-test('dead slot claims (runners killed before release) hold no slot and never discount the host load', onLinux, () => {
-  const dead = spawnSync(process.execPath, ['-e', '']).pid as number // reaped: its pid names no live process
-  const dir = join(tempDir(), 'test-slots')
-  mkdirSync(dir)
-  const claims = 4096 // far above any load average, so counting them as holders would zero the outside load
-  for (let i = 0; i < claims; i++) writeFileSync(join(dir, `slot-${i}`), `${dead}\n`)
-  const pool = hostTestSlots({ KOVO_CACHE_DIR: dirname(dir) })
-  const r = pool.read() // inside the first CPU window: the load1 warmup reading
-  const load1 = loadavg()[0]
-  assert.ok(r.kind === 'live' && r.source === 'load1-warmup', JSON.stringify(r))
-  assert.ok(Math.abs(r.outsideCores - load1) < 0.5, `outside ${r.outsideCores} vs load1 ${load1}`)
-})
+test(
+  'dead slot claims (runners killed before release) hold no slot and never discount the host load',
+  onLinux,
+  () => {
+    const dead = 4_194_305 // above Linux PID_MAX_LIMIT (2^22): no live process can hold it
+    const dir = join(tempDir(), 'test-slots')
+    mkdirSync(dir)
+    const claims = 4096 // far above any load average, so counting them as holders would zero the outside load
+    for (let i = 0; i < claims; i++) writeFileSync(join(dir, `slot-${i}`), `${dead}\n`)
+    const pool = hostTestSlots({ KOVO_CACHE_DIR: dirname(dir) })
+    const r = pool.read() // inside the first CPU window: the load1 warmup reading
+    const load1 = loadavg()[0]
+    assert.ok(r.kind === 'live' && r.source === 'load1-warmup', JSON.stringify(r))
+    assert.ok(Math.abs(r.outsideCores - load1) < 0.5, `outside ${r.outsideCores} vs load1 ${load1}`)
+  },
+)

@@ -319,7 +319,10 @@ test('gate main: a baseline without the debt section bootstraps once; V2..V5 / l
 })
 
 test('the committed repo baseline tracks the debt totals, so the shrink-only debt caps actually fire', () => {
-  const path = join(dirname(new URL(import.meta.url).pathname), '../scripts/bl-heuristic-baseline.json')
+  const path = join(
+    dirname(new URL(import.meta.url).pathname),
+    '../scripts/bl-heuristic-baseline.json',
+  )
   const decoded = decodeBlHeuristicBaseline(readFileSync(path, 'utf8'), path)
   assert.equal(decoded.kind, 'ok', JSON.stringify(decoded))
   assert.equal(decoded.kind === 'ok' && decoded.baseline.debt.kind, 'tracked')

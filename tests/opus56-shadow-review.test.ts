@@ -457,7 +457,11 @@ test('R3-05 lane: a landed diff far over MAX_ARG_STRLEN still reaches the node (
   f.git('add', '.')
   f.git('commit', '-qm', 'large landing')
   const head = f.git('rev-parse', 'HEAD')
-  const approved = { kind: 'approved', branch: 'b', source: { kind: 'reviewer', startedAt: 0 } } as const
+  const approved = {
+    kind: 'approved',
+    branch: 'b',
+    source: { kind: 'reviewer', startedAt: 0 },
+  } as const
   const o = { reviewId: 'kernel-big', repoDir: f.repo, stateDir: f.state, base: f.base, head }
   const env = { ...f.env, KOVO_REDBLUE_DISPATCH_BIN: s.file }
   startR305Shadow({ ...o, authModel: KERNEL_REVIEW_MODEL, result: approved }, env, () => {})
