@@ -21,6 +21,7 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import type { DbRowTarget, DbSnapshotOwnershipContext } from '../../runtime/lab/db-row-snapshot.ts'
 import type { DbBracketQuiesceCursor, DbPeerReplay, ReadPlane } from './prove-db-bracket-scope.ts'
+import type { BracketAddress } from './prove-db-bracket-peer.ts'
 import type { ReadBracketState, ReplayLocated } from './prove-db-read-bracket.ts'
 import type { DbCreateBracket } from './prove-db-create-bracket.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
@@ -310,9 +311,11 @@ export type DbBracketPhase =
   | 's5PeerPersist'
   | 's6PeerRepeat'
 
-/** What one DB row-diff bracket reads: its victim row, every host-planted row, and their owners' sealed anchors. */
-export interface DbBracketScope {
-  readonly target: DbRowTarget
+/**
+ * What one DB row-diff bracket reads: its victim row (and the request slot addressing it), every host-planted row, the
+ * discovered seeded peer row when no claimed row gives the peer one, and their owners' sealed anchors.
+ */
+export interface DbBracketScope extends BracketAddress {
   readonly targets: readonly DbRowTarget[]
   readonly ownership: DbSnapshotOwnershipContext
   /** The broker seq cursor opened on the round's lease right before `s0PreControl` (DBOP M2). */

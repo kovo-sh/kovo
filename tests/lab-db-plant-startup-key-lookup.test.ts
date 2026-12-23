@@ -163,4 +163,52 @@ describe('runLabDbPlantStartup attributes rows through the port lookup', () => {
     )
     assert.equal(outcome.plantedRowsByPersona.get('bob')?.map(r => r.plaintext)?.length, 1)
   })
+
+  test('raises serial floors before the first insert: a planted key never lands beside low seeded ones', async () => {
+    const file = join(root, 'floors.db')
+    const seedDb = new DatabaseSync(file)
+    seedDb.exec(`
+      CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT);
+      CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER REFERENCES accounts(id), body TEXT);
+      INSERT INTO accounts VALUES (1, 'alice@lab.test'), (2, 'bob@lab.test');
+      INSERT INTO notes VALUES (1, 1, 'n'), (2, 2, 'o');
+    `)
+    seedDb.close()
+    const argvLog: string[][] = []
+    const db = sqliteExec(argvLog)
+    const outcome = await runLabDbPlantStartup({
+      exec: {
+        async run(argv, s) {
+          if (argv[0] === 'ps') return 'ctr-app'
+          if (argv[0] === 'inspect')
+            return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${file}`], '/'])
+          return db.run(argv, s)
+        },
+      },
+      scope: { kind: 'compose_project', project: 'lab', runtime: 'docker' },
+      personas: [{ handle: 'bob', tenant: null, identities: ['bob@lab.test'] }],
+      signal,
+    })
+    assert.equal(outcome.kind, 'planted', JSON.stringify(outcome))
+    if (outcome.kind !== 'planted') return
+    const { sequenceFloor, rows } = outcome.databases[0]!
+    assert.equal(sequenceFloor.sequencesBumped, 2)
+    assert.deepEqual(sequenceFloor.skipped, [])
+    const [row] = rows
+    assert.ok(row?.status === 'planted' && Number(row.pkValue) >= sequenceFloor.floorBase)
+    const firstWrite = (needle: string): number =>
+      argvLog.findIndex(argv => argv.at(-1)!.includes(needle))
+    const raisedAt = firstWrite('UPDATE sqlite_sequence')
+    assert.ok(raisedAt >= 0 && raisedAt < firstWrite('INSERT INTO'))
+    const after = new DatabaseSync(file, { readOnly: true })
+    const seeded = after.prepare('SELECT id, account_id, body FROM notes WHERE id < 100').all()
+    after.close()
+    assert.deepEqual(
+      seeded.map(r => ({ ...r })),
+      [
+        { id: 1, account_id: 1, body: 'n' },
+        { id: 2, account_id: 2, body: 'o' },
+      ],
+    )
+  })
 })
