@@ -28,6 +28,7 @@ import {
   judgeRehomeMove,
   mayServe,
   rehomeAfterShown,
+  wireDenied,
   type AfterSight,
 } from './rehome-collection-value.ts'
 import { calibrationCustodyMiss } from './calibrated-submitter-custody.ts'
@@ -206,6 +207,8 @@ export function smallDomainStage(
         : {}),
     })
   if (!r.ok) return miss(r.reject)
+  if (move === 'rehome_seizure' && seizureReadbackUnstable(p, e.ownerAfter))
+    return miss('readback_unstable')
   if (afterServedBeforeProbe(p, probe, e, after, judged)) return miss('effect_precedes_probe')
   const acceptance = mintPrgAcceptance(p, probe, r)
   const anon = dischargeNegControl(
@@ -319,6 +322,28 @@ function postReadArms(p: FactEvidenceProjection, readback: CustodyArm): readonly
     if (arm === null || arm === readback) return []
     const arms = { readback: readback.fact.exchangeId, later: fact.exchangeId }
     return evaluateObligationTree(POST_READ, p.view, { arms, groups: {} }).ok ? [arm] : []
+  })
+}
+
+const SAME_READBACK = need(
+  { kind: 'same', a: 'readback', b: 'later', axis: ROUND_REQUEST },
+  'unbound',
+)
+const SETTLED_BEFORE = need({ kind: 'before', a: 'later', b: 'readback' }, 'unbound')
+
+/**
+ * R3-05 a5a9 r4 (`c60-f192bb0dc0`): a seizure's owner denial is the after state only while it holds. Some sealed read of
+ * the readback's exact request (`ROUND_REQUEST`) not surely before it (later, or unordered: fail closed) that is not
+ * itself wire-denied (`wireDenied`: a served read, a `401`, a redirect, an unsealed outcome) contradicts a one-off
+ * `403` / `404`, so the seizure never confirms.
+ */
+function seizureReadbackUnstable(p: FactEvidenceProjection, readback: CustodyArm): boolean {
+  return p.facts.some(fact => {
+    const arm = p.arm(fact)
+    if (arm === null || arm === readback) return false
+    const at = { arms: { readback: readback.fact.exchangeId, later: fact.exchangeId }, groups: {} }
+    if (!evaluateObligationTree(SAME_READBACK, p.view, at).ok) return false
+    return !evaluateObligationTree(SETTLED_BEFORE, p.view, at).ok && !wireDenied(p, arm)
   })
 }
 

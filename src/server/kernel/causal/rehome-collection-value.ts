@@ -224,7 +224,7 @@ function boundDocument(read: SmallDomainOwnerRead, entity: EntityBinding): Codec
 }
 
 /** A wire-credited `403`, or a wire-credited `404` (a `401` or a redirect never denies). */
-function wireDenied(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+export function wireDenied(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   return (
     isCreditedForbidden(p, arm) ||
     outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'not_found', 'credit')
