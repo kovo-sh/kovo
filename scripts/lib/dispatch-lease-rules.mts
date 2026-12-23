@@ -10,6 +10,8 @@ import { scanSource } from './test-impact.ts'
 const require = createRequire(import.meta.url)
 
 const RULE_DIR = '.agents/rules'
+/** The R3-05 rule covers every generated kernel-manifest file, on top of its own frontmatter globs. */
+const KERNEL_REVIEW_RULE_FILE = 'r3-05-kernel-review.md'
 const FRONTMATTER = /^\uFEFF?---[ \t]*\r?\n((?:[\s\S]*?\r?\n)?)---[ \t]*(?:\r?\n|$)/
 const FLOW_ITEM =
   /(?:^|,)\s*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|(?:\{[^{}]*\}|[^,{}])*?)(?=\s*(?:,|$))/g
@@ -43,6 +45,31 @@ function ruleGlobs(frontmatter: string): string[] {
     .filter(Boolean)
 }
 
+type KernelManifestFiles =
+  | { readonly kind: 'listed'; readonly files: readonly string[] }
+  | { readonly kind: 'absent' }
+
+/** The generated kernel manifest's `files[]`; `absent` when the tree has no manifest, throws on a malformed one. */
+function readKernelManifestFiles(repoRoot: string): KernelManifestFiles {
+  let text: string
+  try {
+    text = readFileSync(join(repoRoot, KERNEL_MANIFEST_LEASE_PATH), 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'absent' }
+    throw err
+  }
+  let manifest: unknown
+  try {
+    manifest = JSON.parse(text)
+  } catch (err) {
+    throw new Error(`${KERNEL_MANIFEST_LEASE_PATH}: ${(err as Error).message}`, { cause: err })
+  }
+  const files = (manifest as { files?: unknown } | null)?.files
+  if (!Array.isArray(files) || !files.every(f => typeof f === 'string'))
+    throw new Error(`${KERNEL_MANIFEST_LEASE_PATH}: files[] is not a string array`)
+  return { kind: 'listed', files }
+}
+
 export function selectMatchingRuleFiles(
   repoRoot: string,
   { lease = [], allowKernel, kernelReview, mode = 'implement' }: SelectionOptions,
@@ -73,6 +100,10 @@ export function selectMatchingRuleFiles(
     const content = readFileSync(join(repoRoot, relPath), 'utf8')
     const globs = ruleGlobs(FRONTMATTER.exec(content)?.[1] ?? '')
     const kernelRule = includeKernel && [filename, ...globs].some(value => /kernel/i.test(value))
+    if (filename === KERNEL_REVIEW_RULE_FILE) {
+      const manifest = readKernelManifestFiles(repoRoot)
+      if (manifest.kind === 'listed') globs.push(...manifest.files)
+    }
     if (kernelRule || globs.some(glob => lease.some(path => leaseGlobsOverlap(glob, path)))) {
       rules.push({ relPath, content })
     }
@@ -342,13 +373,13 @@ export function expandDirectTestImportersForLease(
   if (ls.status !== 0) return { kind: 'unreadable', reason: `git ls-files exit ${ls.status}` }
   let kernelFiles: Set<string>
   try {
-    const manifest: unknown = JSON.parse(
-      readFileSync(join(repoRoot, KERNEL_MANIFEST_LEASE_PATH), 'utf8'),
-    )
-    const files = (manifest as { files?: unknown }).files
-    if (!Array.isArray(files))
-      return { kind: 'unreadable', reason: 'kernel manifest lacks files[]' }
-    kernelFiles = new Set(files.map(String))
+    const manifest = readKernelManifestFiles(repoRoot)
+    if (manifest.kind === 'absent')
+      return {
+        kind: 'unreadable',
+        reason: `kernel manifest: ${KERNEL_MANIFEST_LEASE_PATH} is absent`,
+      }
+    kernelFiles = new Set(manifest.files)
   } catch (err) {
     return { kind: 'unreadable', reason: `kernel manifest: ${(err as Error).message}` }
   }
