@@ -101,7 +101,9 @@ async function recorderOverFakeCdp(): Promise<{
   const listeners = new Map<string, (p: unknown) => void>()
   const cdp = {
     send: async (method: string) =>
-      method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'F', url: `${CANARY}/page` } } } : {},
+      method === 'Page.getFrameTree'
+        ? { frameTree: { frame: { id: 'F', url: `${CANARY}/page` } } }
+        : {},
     on: (event: string, listener: (p: unknown) => void) => void listeners.set(event, listener),
   }
   const context = { newCDPSession: async () => cdp } as unknown as PlaywrightBrowserContext
@@ -145,19 +147,25 @@ describe('browser_cswsh round traffic over an overflowed wire log (P0 pmr-c17e17
     for (let i = 0; i < CROSS_SITE_CDP_MAX_RECORDS; i += 1)
       issue(emit, `r-${i}`, `${CANARY}/asset-${i}`)
     assert.equal(recorder.wireLog().kind, 'lossless')
-    assert.deepEqual(cswshRoundTraffic([], [recordedPage(recorder)], () => null), {
-      kind: 'lossless',
-      requests: [],
-    })
+    assert.deepEqual(
+      cswshRoundTraffic([], [recordedPage(recorder)], () => null),
+      {
+        kind: 'lossless',
+        requests: [],
+      },
+    )
     // The dropped request is the owner's own write inside the bracket: it must never vanish into a lossless log.
     issue(emit, 'r-dropped', `${TARGET}/api/delete?id=1`)
     const log = recorder.wireLog()
     assert.equal(log.kind, 'overflow')
     assert.equal(log.exchanges.length, CROSS_SITE_CDP_MAX_RECORDS)
-    assert.deepEqual(cswshRoundTraffic([], [recordedPage(recorder)], () => null), {
-      kind: 'unplaced',
-      count: 1,
-    })
+    assert.deepEqual(
+      cswshRoundTraffic([], [recordedPage(recorder)], () => null),
+      {
+        kind: 'unplaced',
+        count: 1,
+      },
+    )
   })
 
   it('merges per-recorder logs: any overflowed recorder overflows the page', () => {
