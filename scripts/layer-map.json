@@ -354,7 +354,6 @@
     "src/server/app-runtime.ts": "app",
     "src/server/approval-pattern.ts": "core",
     "src/server/assignment-claim.ts": "orchestration",
-    "src/server/board-tools.ts": "runtime",
     "src/server/broker-session-isolation.ts": "boundary",
     "src/server/capability-ledger.ts": "storage",
     "src/server/compose-parse.ts": "core",

@@ -1,17 +1,11 @@
 /**
- * `BrokerExchangeResult.reqBody`: the redacted projection of the originating request's wire body, populated by both
- * the H1 and H2 dispatch stages. Bodyless requests project `null`; a 303 rewrite keeps the originating write body; a
+ * `BrokerExchangeResult.reqBody`: the redacted projection of the originating request's wire body, populated by
+ * the dispatch stage. Bodyless requests project `null`; a 303 rewrite keeps the originating write body; a
  * 307 re-send keeps the same body; persona/registered secrets are scrubbed before the body ceiling clips the text.
- * Real 127.0.0.1 HTTP/1.1 and h2c servers (no stubbed transport).
+ * Real 127.0.0.1 HTTP/1.1 server (no stubbed transport).
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import {
-  createServer as createH2Server,
-  type Http2Server,
-  type ServerHttp2Session,
-  type ServerHttp2Stream,
-} from 'node:http2'
 import type { AddressInfo } from 'node:net'
 import test, { after, before, describe } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -26,7 +20,6 @@ const CALLER_SECRET = 'caller-named-secret-value-51be02'
 type Seen = { method: string; path: string; body: string }
 const h1Seen: Seen[] = []
 let h1Origin = ''
-let h2Origin = ''
 
 const h1Server = createServer((req: IncomingMessage, res: ServerResponse) => {
   const chunks: Buffer[] = []
@@ -45,33 +38,14 @@ const h1Server = createServer((req: IncomingMessage, res: ServerResponse) => {
     res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
   })
 })
-// Http2Server has no closeAllConnections(); its real teardown is destroying the tracked sessions below.
-const h2Server: Http2Server & { closeAllConnections?: () => void } = createH2Server()
-const h2Sessions = new Set<ServerHttp2Session>()
-h2Server.on('session', s => {
-  h2Sessions.add(s)
-  s.once('close', () => h2Sessions.delete(s))
-})
-h2Server.on('stream', (stream: ServerHttp2Stream) => {
-  stream.resume()
-  stream.on('end', () => {
-    stream.respond({ ':status': 200, 'content-type': 'application/json' })
-    stream.end('{"ok":true}')
-  })
-})
 
 before(async () => {
   await new Promise<void>(resolve => h1Server.listen(0, '127.0.0.1', resolve))
-  await new Promise<void>(resolve => h2Server.listen(0, '127.0.0.1', resolve))
   h1Origin = `http://127.0.0.1:${(h1Server.address() as AddressInfo).port}`
-  h2Origin = `http://127.0.0.1:${(h2Server.address() as AddressInfo).port}`
 })
 after(async () => {
-  for (const s of h2Sessions) s.destroy()
   h1Server.closeAllConnections()
-  h2Server.closeAllConnections?.()
   await new Promise<void>(resolve => h1Server.close(() => resolve()))
-  await new Promise<void>(resolve => h2Server.close(() => resolve()))
 })
 
 function persona(origin: string): ResolvedPersona {
@@ -233,42 +207,6 @@ describe('broker request-body projection', () => {
       assert.ok(!text.includes(CALLER_SECRET), 'caller-named secret scrubbed')
       assert.ok(text.includes('visible-field'))
       assert.equal(res.reqBody?.wireBytes, Buffer.byteLength(body))
-    })
-  })
-
-  test('H2 dispatch projects the same body field; bodyless GET projects null', async () => {
-    await withBroker(async broker => {
-      const grant = grantFor(h2Origin)
-      const sig = AbortSignal.timeout(5_000)
-      const body = JSON.stringify({ via: 'h2', secret: CALLER_SECRET })
-      const post = await broker.executeHttp2Exchange(
-        {
-          hopCustody: 'host_choreography',
-          origin: h2Origin,
-          method: 'POST',
-          pathAndQuery: '/items',
-          headers: jsonHeaders,
-          body,
-          secrets: [{ value: CALLER_SECRET, placeholder: '[caller-secret]' }],
-        },
-        grant,
-        sig,
-      )
-      assert.equal(post.status, 200)
-      assert.ok(post.reqBody, 'H2 POST carries a projection')
-      assert.ok(!post.reqBody.text.includes(CALLER_SECRET))
-      assert.ok(post.reqBody.text.includes('"via":"h2"'))
-      const get = await broker.executeHttp2Exchange(
-        {
-          hopCustody: 'host_choreography',
-          origin: h2Origin,
-          method: 'GET',
-          pathAndQuery: '/items',
-        },
-        grant,
-        sig,
-      )
-      assert.equal(get.reqBody, null)
     })
   })
 

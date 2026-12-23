@@ -829,7 +829,7 @@ test('WS-20 AST lint: EgressGateway direct egress* and loopback-proxy usage stay
   // ledger-recorded moves keep their allowance without manual desync.
   const moveLedger = loadMoveLedger(repoRoot)
 
-  // Direct EgressGateway.egress* / egressHttp2 transport calls are strictly confined to broker/gateway/provider/auth
+  // Direct EgressGateway.egress* transport calls are strictly confined to broker/gateway/provider/auth
   // (verify-rpc.ts has strictly 0 allowed bypasses after C-1 broker HTTP/2 migration).
   const egressCallAllowlist: Record<string, number> = {
     'src/server/egress-gateway.ts': Number.POSITIVE_INFINITY,

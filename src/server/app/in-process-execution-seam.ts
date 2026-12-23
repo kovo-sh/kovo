@@ -598,7 +598,6 @@ export async function createInProcessExecutionSeam(
   try {
     session = openRunSession(graph, source.prepare(graph, run), source)
     const declared = declaredPrincipals(opts.personas, session.approvedOrigins)
-    session.personaLedger.registerPrincipals(declared.principals)
     const bound = Object.create(session, {
       principals: { value: declared.principals },
       scopePolicy: { value: declared.scopePolicy },

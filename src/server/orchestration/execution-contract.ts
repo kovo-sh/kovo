@@ -26,7 +26,6 @@ export type ExecutionContext = Pick<
   | 'verifier'
   | 'reconPlanner'
   | 'tier3Approvals'
-  | 'warm'
   | 'claimRegistry'
   | 'budgetTracker'
   | 'wallClock'

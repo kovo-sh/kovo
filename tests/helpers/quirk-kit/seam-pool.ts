@@ -39,7 +39,7 @@ import {
   readCappedResponseBody,
 } from '../../../src/server/boundary/egress/gateway-http1.ts'
 import type { Transport } from '../../../src/server/boundary/transport/broker.ts'
-import { isJsonDocumentBody } from '../../../src/server/boundary/transport/broker-exchange-h2.ts'
+import { isJsonDocumentBody } from '../../../src/server/boundary/transport/broker-exchange-wire-binding.ts'
 import {
   defaultMaxBodyBytes,
   hardMaxBodyBytes,

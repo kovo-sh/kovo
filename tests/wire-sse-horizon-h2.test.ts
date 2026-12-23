@@ -1,6 +1,6 @@
 /**
  * WC-W1-A unified stream horizon (`core/http/stream-horizon.ts`):
- *  - native pinned HTTP/2 (`egressHttp2`) settles a held-open `text/event-stream` / NDJSON body through the one bounded
+ *  - the pooled HTTP/2 transport settles a held-open `text/event-stream` / NDJSON body through the one bounded
  *    reader (an idle-window cut, `bodyTruncated`, never a hang to the exchange deadline), and a server-ended stream is
  *    `complete_eof`;
  *  - a raw WebSocket script that stops at `maxFrames` while the server keeps talking is a capture cut (clean twin: a
@@ -19,7 +19,8 @@ import {
 } from 'node:http2'
 import type { AddressInfo, Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
-import { egressHttp2 } from '../src/server/boundary/egress/gateway.ts'
+import { createHttpTransport, resolveTransportConfig } from '../src/server/boundary/transport/transport.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { defaultWsTransport } from '../src/server/boundary/transport/broker-ws.ts'
 import { wsScriptStop } from '../src/server/boundary/transport/broker-ws-frame-horizon.ts'
 import { BrokerWsSession } from '../src/server/boundary/transport/broker-ws-session.ts'
@@ -67,15 +68,23 @@ async function h2Stream(
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
-const h2Get = (origin: string) =>
-  egressHttp2(
-    `${origin}/stream`,
-    { method: 'GET', signal: AbortSignal.timeout(6_000) },
-    { allowLocalLab: true, allowedOrigins: [origin], pinnedAddresses: ['127.0.0.1'] },
+const h2Get = (t: TestContext, origin: string) => {
+  const transport = createHttpTransport(
+    resolveTransportConfig({}, { http2: true }),
+    () => assert.fail('the pooled HTTP/2 lane never falls back to HTTP/1.1 here'),
+    liveHostRuntime,
   )
+  t.after(() => transport.close())
+  return transport(
+    new URL(`${origin}/stream`),
+    { address: '127.0.0.1', family: 4 },
+    AbortSignal.timeout(6_000),
+    { method: 'GET', readBody: true },
+  )
+}
 
 test(
-  'native H2: a held-open SSE stream (keep-alive comment) settles on the idle window as a cut',
+  'pooled H2: a held-open SSE stream (keep-alive comment) settles on the idle window as a cut',
   TEST_OPTS,
   async t => {
     const origin = await h2Stream(
@@ -84,11 +93,11 @@ test(
       ['data: a\n\n', ': keep-alive\n\n', 'event: tick\ndata: b\n\n', 'data: half'],
       'hold_open',
     )
-    const res = await h2Get(origin)
+    const res = await h2Get(t, origin)
     assert.equal(res.status, 200)
     assert.equal(res.bodyTruncated, true)
     const capture = res.sseCapture
-    assert.ok(capture, 'native H2 carries the bounded SSE capture')
+    assert.ok(capture, 'pooled H2 carries the bounded SSE capture')
     assert.equal(capture.horizon.kind, 'idle_window')
     assert.equal(capture.horizon.trailingFragment, true)
     assert.equal(streamHorizonAttestsAbsence(capture.horizon), false)
@@ -100,7 +109,7 @@ test(
 )
 
 test(
-  'native H2: a server-ended SSE stream is complete_eof and attests absence',
+  'pooled H2: a server-ended SSE stream is complete_eof and attests absence',
   TEST_OPTS,
   async t => {
     const origin = await h2Stream(
@@ -109,7 +118,7 @@ test(
       ['data: a\n\n', 'data: b\n\n'],
       'server_end',
     )
-    const res = await h2Get(origin)
+    const res = await h2Get(t, origin)
     assert.equal(res.bodyTruncated, false)
     assert.equal(res.sseCapture?.horizon.kind, 'complete_eof')
     assert.equal(res.sseCapture && streamHorizonAttestsAbsence(res.sseCapture.horizon), true)
@@ -118,7 +127,7 @@ test(
 )
 
 test(
-  'native H2: a held-open NDJSON stream settles as a truncated cut (no SSE summary)',
+  'pooled H2: a held-open NDJSON stream settles as a truncated cut (no SSE summary)',
   TEST_OPTS,
   async t => {
     const origin = await h2Stream(
@@ -127,7 +136,7 @@ test(
       ['{"n":1}\n{"n":2}\n', '{"n":'],
       'hold_open',
     )
-    const res = await h2Get(origin)
+    const res = await h2Get(t, origin)
     assert.equal(res.status, 200)
     assert.equal(res.bodyTruncated, true)
     assert.equal(res.sseCapture, undefined)

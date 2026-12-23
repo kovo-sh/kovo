@@ -231,7 +231,6 @@ export function buildV9LiveSeam(
     principals,
   } = session
   const {
-    personaLedger,
     wireCatalog,
     findingSink,
     approvedOrigins,
@@ -307,7 +306,6 @@ export function buildV9LiveSeam(
     principalTiers,
     breaker,
     factLog,
-    personaLedger,
     wireCatalog,
     hostMintLedger,
     liveRoleDenial: { ledger: session.liveRoleDenialLedger, pageExclusive },

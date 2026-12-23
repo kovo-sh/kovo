@@ -5,14 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  entityKindFromActionExport,
-  extractDeepEntityIds,
-  inferEntityKindFromPath,
-  PersonaObjectLedger,
-} from '../src/server/engine/persona-object-ledger.ts'
-
-const ORIGIN = 'http://127.0.0.1:4100'
+import { extractDeepEntityIds } from '../src/server/engine/deep-entity-ids.ts'
 const ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
 
 const one = (key: string) =>
@@ -55,24 +48,6 @@ test('isSecretKey vetoes id-grammar keys before classification', () => {
   }
 })
 
-test('FK-shaped *Uuid entries rank ahead of primary ids and answer entity-kind queries', () => {
-  const ledger = new PersonaObjectLedger()
-  ledger.ingestLiveResponse({
-    origin: ORIGIN,
-    method: 'GET',
-    path: '/api/invoices',
-    status: 200,
-    ownerPersona: 'alice',
-    responseJson: { invoices: [{ pk: '11111111-2222-4333-8444-555555555555', orgUuid: ID }] },
-  })
-  const rows = ledger.query({ ownerPersona: 'alice' })
-  assert.equal(rows[0]?.fieldName, 'orgUuid')
-  assert.deepEqual(
-    ledger.query({ entityKind: 'org' }).map(r => r.resourceId),
-    [ID],
-  )
-})
-
 test('structural container skipping: a Relay connection names its entity through edges / node envelopes', () => {
   const payload = { data: { invoices: { edges: [{ node: { id: 'inv_991', title: 'Q1' } }] } } }
   const got = extractDeepEntityIds(payload, { path: '/graphql' })
@@ -103,30 +78,12 @@ test('structural container skipping: a relation on an identified record outranks
   )
 })
 
-test('sessionId never enters the ledger (residual non-entity key floor)', () => {
-  const ledger = new PersonaObjectLedger()
-  const recorded = ledger.ingestLiveResponse({
-    origin: ORIGIN,
-    method: 'GET',
-    path: '/api/me',
-    status: 200,
-    ownerPersona: 'alice',
-    responseJson: { sessionId: 'sess_abc123456' },
-  })
-  assert.deepEqual(recorded, [])
-  assert.equal(ledger.size, 0)
-})
-
-test('URL collection segment and exact operation stems name entity kinds without verb / path wordlists', () => {
-  assert.equal(inferEntityKindFromPath('/client/cm9enva100001/items'), 'client')
-  assert.equal(inferEntityKindFromPath('/api/v2/invoices/:id'), 'invoice')
-  assert.equal(inferEntityKindFromPath('/notes/new'), 'note')
-  assert.equal(inferEntityKindFromPath('/graphql'), 'resource')
-  assert.equal(inferEntityKindFromPath('/api/trpc/admin.users.list'), 'user')
-  assert.equal(
-    inferEntityKindFromPath('/graphql', 'gql:mutation:Mutation.createInvoice'),
-    'invoice',
-  )
-  assert.equal(inferEntityKindFromPath('/graphql', 'gql:query:listProjects'), 'project')
-  assert.equal(entityKindFromActionExport('createSurveyAction'), 'survey')
+test('URL collection segment and dotted procedure name entity kinds without verb / path wordlists', () => {
+  const kindFor = (path: string) => extractDeepEntityIds({ id: ID }, { path })[0]?.entityKind
+  assert.equal(kindFor('/client/cm9enva100001/items'), 'client')
+  assert.equal(kindFor('/api/v2/invoices/:id'), 'invoice')
+  assert.equal(kindFor('/notes/new'), 'note')
+  assert.equal(kindFor('/graphql'), 'resource')
+  assert.equal(kindFor('/api/trpc/admin.users.list'), 'user')
+  assert.equal(kindFor('/api/trpc/createInvoice.persisted'), 'invoice')
 })

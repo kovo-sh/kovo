@@ -31,8 +31,6 @@ export const RUN_SAFETY_BUDGET_DEFAULTS = {
   /** R3-17: Bounded publicness replay request budgets (strictly read-only GET/HEAD; respects prod_readonly). */
   maxPublicnessReplaysPerRun: 64,
   maxPublicnessReplaysPerRoute: 2,
-  /** Chain steps one run's board may grow to (peer-handoff wakeups stop adding steps at this physical ceiling). */
-  chainStepsCeiling: 300, // kovo-cap: physical:CHAIN_STEPS_DOS_CEILING
 } as const
 
 /** Hard finite OOM ceilings that neither run-scaling nor env/caller overrides may exceed. */
@@ -57,7 +55,6 @@ export const RUN_SAFETY_BUDGET_HARD_CEILINGS = {
   assignmentReaperGraceMs: 5 * 60_000,
   maxPublicnessReplaysPerRun: 512,
   maxPublicnessReplaysPerRoute: 8,
-  chainStepsCeiling: 300, // kovo-cap: physical:CHAIN_STEPS_DOS_CEILING
 } as const
 
 export const RUN_SAFETY_BUDGET_ENV_KEYS = {
@@ -81,7 +78,6 @@ export const RUN_SAFETY_BUDGET_ENV_KEYS = {
   assignmentReaperGraceMs: 'KOVO_ASSIGNMENT_REAPER_GRACE_MS',
   maxPublicnessReplaysPerRun: 'KOVO_MAX_PUBLICNESS_REPLAYS_PER_RUN',
   maxPublicnessReplaysPerRoute: 'KOVO_MAX_PUBLICNESS_REPLAYS_PER_ROUTE',
-  chainStepsCeiling: 'KOVO_CHAIN_STEPS_CEILING',
 } as const
 
 export interface RunSafetyBudgets {
@@ -105,7 +101,6 @@ export interface RunSafetyBudgets {
   readonly assignmentReaperGraceMs: number
   readonly maxPublicnessReplaysPerRun: number
   readonly maxPublicnessReplaysPerRoute: number
-  readonly chainStepsCeiling: number
 }
 
 export interface RunSafetyBudgetOverrides {
@@ -129,7 +124,6 @@ export interface RunSafetyBudgetOverrides {
   assignmentReaperGraceMs?: number
   maxPublicnessReplaysPerRun?: number
   maxPublicnessReplaysPerRoute?: number
-  chainStepsCeiling?: number
 }
 
 export interface RunSafetyBudgetOptions {
@@ -367,13 +361,6 @@ export function resolveRunSafetyBudgets(options: RunSafetyBudgetOptions = {}): R
       RUN_SAFETY_BUDGET_ENV_KEYS.oobMaxCallbacksPerIpWindow,
       RUN_SAFETY_BUDGET_DEFAULTS.oobMaxCallbacksPerIpWindow,
       RUN_SAFETY_BUDGET_HARD_CEILINGS.oobMaxCallbacksPerIpWindow,
-      env,
-    ),
-    chainStepsCeiling: resolveBoundedBudgetCap(
-      overrides.chainStepsCeiling,
-      RUN_SAFETY_BUDGET_ENV_KEYS.chainStepsCeiling,
-      RUN_SAFETY_BUDGET_DEFAULTS.chainStepsCeiling,
-      RUN_SAFETY_BUDGET_HARD_CEILINGS.chainStepsCeiling,
       env,
     ),
     ...resolveAssignmentLeaseBudgets(overrides, env),

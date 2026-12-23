@@ -112,7 +112,6 @@ export interface LabHostTransport {
 /** Routes bound lab-alias URLs through `labHosts` (kill-switch bound) and every other URL through `base`. */
 function labAwareEgress(base: EgressBoundary, labHosts: LabHostTransport, killSwitch: GlobalKillSwitch): EgressBoundary {
   return createEgressBoundary({
-    http2: base.http2,
     createLoopbackProxy: base.createLoopbackProxy,
     fetch: async (urlInput, init = {}, policy = {}) => {
       const url = new URL(urlInput)

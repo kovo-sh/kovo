@@ -24,7 +24,6 @@ export type AdmissionOutcome = 'allow' | 'deny' | 'require_approval'
 
 export type AdmissionRequestKind =
   | 'http'
-  | 'http2'
   | 'browser'
   | 'websocket'
   | 'public_root'
@@ -126,8 +125,6 @@ export interface AdmissionRequest {
   allowQuery?: boolean | undefined
   /** Validate caller-supplied headers against forbidden/control-char rules. Defaults to true. */
   checkCallerHeaders?: boolean | undefined
-  /** Strip `:`-prefixed HTTP/2 pseudo-headers when validating caller headers. */
-  stripPseudoHeaders?: boolean | undefined
   /** WebSocket-specific outbound inputs checked against the destructive denylist. */
   wsSendMessages?: readonly string[] | undefined
   wsOriginHeader?: string | undefined
@@ -251,7 +248,6 @@ export interface GrantApprovalContext {
 export interface ValidateCallerHeadersOptions {
   allowSelfMintedBearer?: boolean
   allowSyntheticInvalidProbe?: boolean
-  stripPseudoHeaders?: boolean
   isAuthorizedEphemeralBearer?: (tokenDigestSha256: string) => boolean
   isLedgerDerivedJws?: (jwsSha256: string) => boolean
   isRedeemedToken?: (tokenDigestSha256: string) => boolean

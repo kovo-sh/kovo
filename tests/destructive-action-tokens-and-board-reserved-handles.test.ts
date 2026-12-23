@@ -2,7 +2,7 @@
  * One destructive-action verb set (`approval-pattern.ts` `hasDestructiveActionToken`) drives lease body scans, lease-side
  * JSON-RPC classification, and admission JSON-RPC classification; identifier tokens split case-sensitively so
  * `wallet.transfer` escalates while `ui.dropdownOptions` stays a plain call. One reserved board-handle list
- * (`boardReservedHandles`) drives specialist-post admission and peer/mention routing.
+ * (`boardReservedHandles`) drives specialist-post admission.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -12,10 +12,6 @@ import {
   hasDestructiveActionToken,
 } from '../src/server/approval-pattern.ts'
 import { inspectJsonRpcPayload } from '../src/server/boundary/transport/request-admission-mutation.ts'
-import {
-  ExecBoardManager,
-  type ExecBoardHost,
-} from '../src/server/orchestration/frontier/exec-board.ts'
 import { resolveBoardPost } from '../src/server/storage/repos/runs-board.ts'
 import type { RunsFacadeHost } from '../src/server/storage/repos/runs-host.ts'
 import type { Run } from '../src/server/storage/store-session.ts'
@@ -63,10 +59,8 @@ describe('board reserved handles', () => {
     )
   })
 
-  test('exec-board routing and runs-board specialist admission both honor every reserved handle', () => {
-    const board = new ExecBoardManager({} as ExecBoardHost)
+  test('runs-board specialist admission honors every reserved handle', () => {
     for (const handle of boardReservedHandles) {
-      assert.equal(board.isPeerBoardHandle(handle), false, handle)
       assert.throws(
         () =>
           resolveBoardPost(
@@ -79,6 +73,5 @@ describe('board reserved handles', () => {
         handle,
       )
     }
-    assert.equal(board.isPeerBoardHandle('bola'), true)
   })
 })

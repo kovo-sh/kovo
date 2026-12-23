@@ -189,11 +189,9 @@ export function validateCallerHeaders(
   | { ok: false; reasonCode: 'forbidden_header' | 'invalid_header'; reason: string } {
   const allowSelfMinted = options.allowSelfMintedBearer ?? true,
     allowSynthProbe = options.allowSyntheticInvalidProbe ?? true
-  const stripPseudo = options.stripPseudoHeaders ?? false
   const normalized: Record<string, string> = {}
   let ephemeralObservedAuth = false
   for (const [k, v] of Object.entries(headers ?? {})) {
-    if (stripPseudo && k.trimStart().startsWith(':')) continue
     if (!isHttpToken(k) || hasFieldValueCtl(v)) {
       return { ok: false, reasonCode: 'invalid_header', reason: 'Invalid request header.' }
     }

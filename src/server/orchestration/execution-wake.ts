@@ -45,7 +45,7 @@ type WakeStep =
   | 'runnable_drive'
 
 /** Run-agnostic wake phases: a throw is surfaced as a process warning and the remaining pass still runs. */
-type WakePassStep = 'roster_sync' | 'retest_scan' | 'runnable_scan'
+type WakePassStep = 'retest_scan' | 'runnable_scan'
 
 type WakeProfileLoad =
   | { ok: true; resolution: ReturnType<typeof resolveRuntimeModelProfiles> }
@@ -68,9 +68,6 @@ export function wakeExecution(ctx: ExecutionContext): void {
   if (ctx.stopped) return
   // `wake()` runs from a microtask and the safety interval, so a throw escaping it is an uncaught process fault:
   // every per-run step goes through `wakeStep` and every run-agnostic phase through `wakePassStep`.
-  // 0. Mirror roster state and retire warm members on stop/scope revocation.
-  wakePassStep('roster_sync', () => ctx.board.syncTrackedRuns())
-
   // 1. Revoke/abort any active job that lost authorization
   for (const [id, job] of [...ctx.active.entries()]) {
     wakeStep(ctx, job.assignment.runId, 'job_revoke', () => revokeIfUnauthorized(ctx, id, job))
@@ -354,7 +351,6 @@ function driveRunnableRun(
   // An unresolved profile set must not be pinned as the run's one-shot effective config.
   if (profilesResolved) ensureEffectiveConfigRecorded(ctx, run, profiles)
   if (ctx.storage.checkBudgetExceeded(run.id)) return
-  ctx.board.routeOperatorBoardMessages(run)
   reapOrphanedAssignments(ctx, run)
   wakeStep(ctx, run.id, 'liveness', () => emitRunLiveness(ctx, run))
 

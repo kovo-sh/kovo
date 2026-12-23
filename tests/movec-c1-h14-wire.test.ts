@@ -1,14 +1,7 @@
 /**
- * Move C Final Cross-File Wiring Regression Suite (`C-1` + `H-14` + `WS-20`)
- *
- * Covers:
- *  - C-1: `VerifyRpcServer.handleHttp2` routes strictly through `RequestBroker.executeHttp2Exchange`,
- *         enforcing per-origin slot acquisition/release, audit events (`allowed`/`observed`),
- *         hop-by-hop & pseudo-header stripping, headerProfile injection, and defensive circuit breaker.
- *  - H-14: `wireCredentialProvenance` emitted by `RequestBroker.executeHttp` and
- *         `RequestBroker.executeHttp2Exchange` is forwarded into `HostFactLog` entries and
- *         cryptographically signed into host fact records (`hostSignature`) so proof oracles can
- *         verify wire-observed `headerNames`, `cookieNames`, and `sources` without raw secret leakage.
+ * Move C cross-file wiring regression (`H-14`): `wireCredentialProvenance` emitted by `RequestBroker.executeHttp` is
+ * forwarded into `HostFactLog` entries and cryptographically signed into host fact records (`hostSignature`), so proof
+ * oracles can verify wire-observed `headerNames`, `cookieNames`, and `sources` without raw secret leakage.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'

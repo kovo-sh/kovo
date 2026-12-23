@@ -1,5 +1,5 @@
 /**
- * EXP134-S2A: live `SameSite` login custody, the shared H1/H2 CSRF carrier binder, `HostFactLog` omitted-`SameSite`
+ * EXP134-S2A: live `SameSite` login custody, the shared CSRF carrier binder, `HostFactLog` omitted-`SameSite`
  * attestation and `missing_authentication` anonymous-session carriers (ported from EXP-B3A / EXP-UC-G1 / EXP-S2 D4 /
  * EXP-S4; <5s, loopback only).
  *
@@ -15,13 +15,6 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import {
-  createServer as createH2Server,
-  type Http2Server,
-  type Http2ServerRequest,
-  type Http2ServerResponse,
-  type ServerHttp2Session,
-} from 'node:http2'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -889,7 +882,7 @@ describe('missing_authentication anon carriers', () => {
 
 // ===== 4. One CSRF carrier binder for H1 and H2 (EXP-S4) =====
 
-describe('shared H1/H2 CSRF carrier binder', () => {
+describe('shared CSRF carrier binder', () => {
   const FIELD_TOKEN = 'form-field-token-9d2e7a41c3'
   const HEADER_TOKEN = 'header-token-5b8c1f0e66'
   const CANARY_FIELD = 'authenticity_token'
@@ -920,10 +913,7 @@ describe('shared H1/H2 CSRF carrier binder', () => {
     return fields
   }
 
-  type Req = IncomingMessage | Http2ServerRequest
-  type Res = ServerResponse | Http2ServerResponse
-
-  function twinHandler(twin: Twin): (req: Req, res: Res) => void {
+  function twinHandler(twin: Twin): (req: IncomingMessage, res: ServerResponse) => void {
     return (req, res) => {
       const chunks: Buffer[] = []
       req.on('data', (c: Buffer) => chunks.push(c))
@@ -960,30 +950,15 @@ describe('shared H1/H2 CSRF carrier binder', () => {
   }
 
   const h1Twin: Twin = { origin: '', submits: [], nonces: [] }
-  const h2Twin: Twin = { origin: '', submits: [], nonces: [] }
   const h1Server = createServer(twinHandler(h1Twin))
-  // Http2Server has no closeAllConnections(); its real teardown is destroying the tracked sessions below.
-  const h2Server: Http2Server & { closeAllConnections?: () => void } = createH2Server(
-    twinHandler(h2Twin),
-  )
-  const h2Sessions = new Set<ServerHttp2Session>()
-  h2Server.on('session', s => {
-    h2Sessions.add(s)
-    s.once('close', () => h2Sessions.delete(s))
-  })
 
   before(async () => {
     await new Promise<void>(resolve => h1Server.listen(0, '127.0.0.1', resolve))
-    await new Promise<void>(resolve => h2Server.listen(0, '127.0.0.1', resolve))
     h1Twin.origin = `http://127.0.0.1:${(h1Server.address() as AddressInfo).port}`
-    h2Twin.origin = `http://127.0.0.1:${(h2Server.address() as AddressInfo).port}`
   })
   after(async () => {
-    for (const s of h2Sessions) s.destroy()
     h1Server.closeAllConnections()
-    h2Server.closeAllConnections?.()
     await new Promise<void>(resolve => h1Server.close(() => resolve()))
-    await new Promise<void>(resolve => h2Server.close(() => resolve()))
   })
 
   function grantFor(origin: string): Grant {
@@ -998,15 +973,13 @@ describe('shared H1/H2 CSRF carrier binder', () => {
     }
   }
 
-  type Transport = 'h1' | 'h2'
   type Send = (req: Omit<BrokerHttpRequest, 'origin'>) => Promise<BrokerExchangeResult>
 
-  /** Drive one transport through the SAME broker entry the product uses for it. */
+  /** Drive the twin through the SAME broker entry the product uses. */
   async function withTransport<T>(
-    transport: Transport,
     fn: (send: Send, twin: Twin) => Promise<T>,
   ): Promise<T> {
-    const twin = transport === 'h1' ? h1Twin : h2Twin
+    const twin = h1Twin
     twin.submits.length = 0
     return withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       const broker = new RequestBroker({
@@ -1016,9 +989,7 @@ describe('shared H1/H2 CSRF carrier binder', () => {
       const grant = grantFor(twin.origin)
       const signal = AbortSignal.timeout(5_000)
       const send: Send = req =>
-        transport === 'h1'
-          ? broker.executeHttp({ origin: twin.origin, ...req }, grant, signal)
-          : broker.executeHttp2Exchange({ origin: twin.origin, ...req }, grant, signal)
+        broker.executeHttp({ origin: twin.origin, ...req }, grant, signal)
       try {
         return await fn(send, twin)
       } finally {
@@ -1035,117 +1006,115 @@ describe('shared H1/H2 CSRF carrier binder', () => {
     return placeholder ? attestedCsrfDigestOf(placeholder) : null
   }
 
-  for (const transport of ['h1', 'h2'] as const) {
-    describe(`shared CSRF carrier binder over ${transport}`, () => {
-      test('urlencoded + multipart submits carry the form-field token only (no server-scraped companions)', async () => {
-        await withTransport(transport, async (send, twin) => {
-          const session = `${transport}-form`
-          await send({
-            hopCustody: 'host_choreography',
-            method: 'GET',
-            pathAndQuery: '/form',
-            ...scope(session),
-          })
-          const urlencoded = await send({
-            hopCustody: 'host_choreography',
-            ...{ method: 'POST', pathAndQuery: '/submit', ...scope(session) },
-            headers: { 'content-type': 'application/x-www-form-urlencoded' },
-            body: 'title=first',
-          })
-          await send({
-            hopCustody: 'host_choreography',
-            method: 'GET',
-            pathAndQuery: '/form',
-            ...scope(session),
-          })
-          await send({
-            hopCustody: 'host_choreography',
-            ...{ method: 'POST', pathAndQuery: '/submit', ...scope(session) },
-            headers: { 'content-type': 'multipart/form-data' },
-            multipartParts: [{ name: 'title', contentType: 'text/plain', content: 'second' }],
-          })
-          const [form, multipart] = twin.submits
-          assert.ok(form && multipart, 'both submits reached the twin')
-          assert.ok(multipart.contentType.startsWith('multipart/form-data; boundary='))
-          for (const [submit, title] of [
-            [form, 'first'],
-            [multipart, 'second'],
-          ] as const) {
-            assert.deepEqual(
-              submit.fields.get(CANARY_FIELD),
-              [FIELD_TOKEN],
-              'form-field token bound once',
-            )
-            // Same-form hidden siblings ride a real-browser capture replay, never a broker-side HTML scrape.
-            assert.equal(
-              submit.fields.get('nonce'),
-              undefined,
-              'no scraped same-form companion attached',
-            )
-            assert.deepEqual(submit.fields.get('title'), [title], 'caller field verbatim')
-          }
-          // The bound field token is attested: its placeholder digest is the token's digest, never the plaintext.
-          const recorded = urlencoded.body ?? ''
-          assert.ok(!recorded.includes(FIELD_TOKEN), 'field token never recorded in plaintext')
-          assert.equal(attestedDigestIn(recorded), csrfTokenDigest(FIELD_TOKEN))
+  describe('shared CSRF carrier binder over HTTP/1.1', () => {
+    test('urlencoded + multipart submits carry the form-field token only (no server-scraped companions)', async () => {
+      await withTransport(async (send, twin) => {
+        const session = 'h1-form'
+        await send({
+          hopCustody: 'host_choreography',
+          method: 'GET',
+          pathAndQuery: '/form',
+          ...scope(session),
         })
-      })
-
-      test('a response-header token echoes under its discovered header name; a configured name wins', async () => {
-        await withTransport(transport, async (send, twin) => {
-          const session = `${transport}-hdr`
-          await send({
-            hopCustody: 'host_choreography',
-            method: 'GET',
-            pathAndQuery: '/bootstrap',
-            ...scope(session),
-          })
-          const json = { 'content-type': 'application/json' }
-          await send({
-            hopCustody: 'host_choreography',
-            ...{ method: 'POST', pathAndQuery: '/api', ...scope(session) },
-            ...{ headers: json, body: '{"a":1}' },
-          })
-          await send({
-            hopCustody: 'host_choreography',
-            ...{ method: 'POST', pathAndQuery: '/api', ...scope(session) },
-            ...{ headers: json, body: '{"a":2}', csrfBind: { headerName: 'X-App-Guard' } },
-          })
-          const [discovered, configured] = twin.submits
-          assert.equal(discovered?.headers['x-xsrf-token'], HEADER_TOKEN)
-          assert.equal(
-            discovered?.headers['x-csrf-token'],
-            undefined,
-            'no fixed-name fallback header',
+        const urlencoded = await send({
+          hopCustody: 'host_choreography',
+          ...{ method: 'POST', pathAndQuery: '/submit', ...scope(session) },
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: 'title=first',
+        })
+        await send({
+          hopCustody: 'host_choreography',
+          method: 'GET',
+          pathAndQuery: '/form',
+          ...scope(session),
+        })
+        await send({
+          hopCustody: 'host_choreography',
+          ...{ method: 'POST', pathAndQuery: '/submit', ...scope(session) },
+          headers: { 'content-type': 'multipart/form-data' },
+          multipartParts: [{ name: 'title', contentType: 'text/plain', content: 'second' }],
+        })
+        const [form, multipart] = twin.submits
+        assert.ok(form && multipart, 'both submits reached the twin')
+        assert.ok(multipart.contentType.startsWith('multipart/form-data; boundary='))
+        for (const [submit, title] of [
+          [form, 'first'],
+          [multipart, 'second'],
+        ] as const) {
+          assert.deepEqual(
+            submit.fields.get(CANARY_FIELD),
+            [FIELD_TOKEN],
+            'form-field token bound once',
           )
-          assert.equal(configured?.headers['x-app-guard'], HEADER_TOKEN)
-          assert.equal(configured?.headers['x-xsrf-token'], undefined)
-        })
-      })
-
-      test('csrfBind off carries neither header nor field nor companion (0-FP clean twin)', async () => {
-        await withTransport(transport, async (send, twin) => {
-          const session = `${transport}-off`
-          await send({
-            hopCustody: 'host_choreography',
-            method: 'GET',
-            pathAndQuery: '/form',
-            ...scope(session),
-          })
-          await send({
-            hopCustody: 'host_choreography',
-            ...{ method: 'POST', pathAndQuery: '/submit', session, runId: `run-${session}` },
-            headers: { 'content-type': 'application/x-www-form-urlencoded' },
-            body: 'title=bare',
-          })
-          const [bare] = twin.submits
-          assert.ok(bare)
-          assert.deepEqual([...bare.fields.keys()], ['title'])
-          assert.equal(bare.headers['x-csrf-token'], undefined)
-        })
+          // Same-form hidden siblings ride a real-browser capture replay, never a broker-side HTML scrape.
+          assert.equal(
+            submit.fields.get('nonce'),
+            undefined,
+            'no scraped same-form companion attached',
+          )
+          assert.deepEqual(submit.fields.get('title'), [title], 'caller field verbatim')
+        }
+        // The bound field token is attested: its placeholder digest is the token's digest, never the plaintext.
+        const recorded = urlencoded.body ?? ''
+        assert.ok(!recorded.includes(FIELD_TOKEN), 'field token never recorded in plaintext')
+        assert.equal(attestedDigestIn(recorded), csrfTokenDigest(FIELD_TOKEN))
       })
     })
-  }
+
+    test('a response-header token echoes under its discovered header name; a configured name wins', async () => {
+      await withTransport(async (send, twin) => {
+        const session = 'h1-hdr'
+        await send({
+          hopCustody: 'host_choreography',
+          method: 'GET',
+          pathAndQuery: '/bootstrap',
+          ...scope(session),
+        })
+        const json = { 'content-type': 'application/json' }
+        await send({
+          hopCustody: 'host_choreography',
+          ...{ method: 'POST', pathAndQuery: '/api', ...scope(session) },
+          ...{ headers: json, body: '{"a":1}' },
+        })
+        await send({
+          hopCustody: 'host_choreography',
+          ...{ method: 'POST', pathAndQuery: '/api', ...scope(session) },
+          ...{ headers: json, body: '{"a":2}', csrfBind: { headerName: 'X-App-Guard' } },
+        })
+        const [discovered, configured] = twin.submits
+        assert.equal(discovered?.headers['x-xsrf-token'], HEADER_TOKEN)
+        assert.equal(
+          discovered?.headers['x-csrf-token'],
+          undefined,
+          'no fixed-name fallback header',
+        )
+        assert.equal(configured?.headers['x-app-guard'], HEADER_TOKEN)
+        assert.equal(configured?.headers['x-xsrf-token'], undefined)
+      })
+    })
+
+    test('csrfBind off carries neither header nor field nor companion (0-FP clean twin)', async () => {
+      await withTransport(async (send, twin) => {
+        const session = 'h1-off'
+        await send({
+          hopCustody: 'host_choreography',
+          method: 'GET',
+          pathAndQuery: '/form',
+          ...scope(session),
+        })
+        await send({
+          hopCustody: 'host_choreography',
+          ...{ method: 'POST', pathAndQuery: '/submit', session, runId: `run-${session}` },
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: 'title=bare',
+        })
+        const [bare] = twin.submits
+        assert.ok(bare)
+        assert.deepEqual([...bare.fields.keys()], ['title'])
+        assert.equal(bare.headers['x-csrf-token'], undefined)
+      })
+    })
+  })
 
   test('carrier attestation: one entry per distinct value, labelled under the principal session', () => {
     const entries = csrfCarrierSecretEntries('r1-alice', [

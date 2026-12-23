@@ -635,21 +635,3 @@ export function encodeWireEnvelope(tree: SlotTree): WireEnvelopeOutput {
     format: tree.format,
   }
 }
-
-/**
- * Bidirectional Media-Type + Protocol Envelope `SlotTree` Codec facade.
- * Stateless, pure, and non-kernel.
- */
-export class BidirectionalSlotCodec {
-  decode(req: WireEnvelopeInput): SlotTree {
-    return decodeWireEnvelope(req)
-  }
-
-  patchSlot(tree: SlotTree, slotPath: string, nextValue: SlotValue): SlotTree {
-    return patchWireSlot(tree, slotPath, nextValue)
-  }
-
-  encode(tree: SlotTree): WireEnvelopeOutput {
-    return encodeWireEnvelope(tree)
-  }
-}
