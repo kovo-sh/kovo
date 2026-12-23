@@ -317,6 +317,16 @@ test('PID 1 flags: clone-owned flags are stripped in every spelling; a non-serve
   )
 })
 
+test('SET PERSIST: a value that may be cut or spans columns refuses the freeze', async t => {
+  for (const value of ['x'.repeat(1024), 'a\tb'])
+    await assert.rejects(
+      freeze(t, 'mysql', { persisted: [['init_connect', value]] }),
+      /persisted setting .* is not whole/,
+    )
+  const { spec } = await freeze(t, 'mysql', { persisted: [['init_connect', 'SET NAMES utf8mb4']] })
+  assert.deepEqual(spec.passthroughArgs, ['--loose-init_connect=SET NAMES utf8mb4'])
+})
+
 test('accounts: only network-independent hosts restore; any network-spelled host refuses the freeze', async t => {
   for (const host of ['%', 'localhost', '127.0.0.1', '::1']) {
     const accounts = [
