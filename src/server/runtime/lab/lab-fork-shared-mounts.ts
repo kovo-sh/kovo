@@ -1,8 +1,8 @@
 /**
  * A fork's mounts beside its live primary's (`layer: runtime`, read by `lab-fork-router.ts` and
  * `lab-attach-fork.ts`): a fork never reaches anything a live service holds. Both paths admit a fork over the live
- * mounts it clones ({@link admissionMounts}) and launch it with its own copy of each (`lab-fork-app-mounts.ts`), so the
- * host-minted read sentinel, one regular file, is the only live mount it shares, `readonly`.
+ * mounts it replaces ({@link admissionMounts}) and launch it with its own copy of each (`lab-fork-app-mounts.ts`), so it
+ * shares, `readonly`, only the host-minted read sentinel, one regular file, and a read-only volume nothing can write.
  *
  *   - FS sentinel: an armed run binds `<hostDir>/write -> writeDir` writable into EVERY live service. A fork swaps that
  *     one bind for a fresh `<hostDir>/fork-*` dir of its own at the same `writeDir` ({@link mintForkSentinelWriteDir})

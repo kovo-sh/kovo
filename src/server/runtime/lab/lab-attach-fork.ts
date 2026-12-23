@@ -30,7 +30,8 @@
  *   - Container: `--cap-drop ALL`, `no-new-privileges`, a non-root numeric `--user`, ONLY its own `--internal` bridge
  *     (never the stack's network or `host`; no live alias) behind a one-way ingress relay on the stack's network that
  *     publishes `127.0.0.1:0:<port>` (an ephemeral loopback host port), every primary mount (named or
- *     anonymous volume, host bind) its own per-fork clone, `readonly` where the primary's is, the run's FS
+ *     anonymous volume, host bind) its own per-fork clone, `readonly` where the primary's is (a read-only volume
+ *     with no writer is shared as is, `lab-fork-app-mounts.ts`), the run's FS
  *     sentinel write bind its own private dir, every tmpfs its own, zero compose labels, every argv admitted by
  *     `assertSandboxRuleArgv` (a primary's `docker.sock` bind is `fork_volume_clone_failed`: no copy helper may mount it).
  *     A fork whose container stops while its health check runs fails at once (`waitForForkHealthOrExit`).
@@ -678,7 +679,7 @@ export class LabAttachForkRouter {
         runId,
         mounts: primaryMounts.filter(m => !isClonedLiveVolume(m, volume)),
         forkUser,
-        imageName: template.image,
+        primary: template.primaryContainer,
         bindImage: relayImageOf(this.#deps.relayImage),
       }
       const ownMounts = await cloneForkAppMounts(this.#io, app, clones, signal)

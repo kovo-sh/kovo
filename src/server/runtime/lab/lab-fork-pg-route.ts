@@ -156,7 +156,7 @@ export interface IsolatedForkInput {
   readonly primary: { readonly name: string; readonly id: string }
   /**
    * The primary's mounts, as it holds them, but the ones in `replacedMounts` and the host-minted FS sentinel: each
-   * launches as the fork's own clone, a read-only one still `readonly`.
+   * launches as the fork's own clone, a read-only one still `readonly` (a writer-free read-only volume is shared).
    */
   readonly primaryMounts: readonly AttachMount[]
   /** The primary's mounts the fork never shares because its DB fork replaces them (the cloned SQLite data volume). */
@@ -217,7 +217,7 @@ const PACKAGED_SOCKET_DIRS: readonly string[] = [
  * Every role label this run's own forks and their helpers carry (the fork, its ingress relay, every registered engine's
  * `S_0` init and cloned server): none of them ever counts as a live container.
  */
-const OWN_FORK_ROLES: ReadonlySet<string> = new Set([
+export const OWN_FORK_ROLES: ReadonlySet<string> = new Set([
   'fork',
   FORK_RELAY_ROLE,
   ...CLONED_SERVER_ADAPTERS.flatMap(({ names }) => [names.s0Role, names.cloneRole]),
@@ -228,7 +228,8 @@ const OWN_FORK_ROLES: ReadonlySet<string> = new Set([
  * dirs unioned with every other container's mounts (an unattestable container shares everything); then a read-only mount
  * the primary also writes through another one (the fork's two clones would diverge where the live mounts agree); then a
  * primary recreated since its mounts were read. A socket inside a mount never matters: the fork holds a copy of every
- * mount, where it has no listener, whenever the live one appears.
+ * mount, where it has no listener, whenever the live one appears; the one kind it shares, a read-only volume, has no
+ * writer to serve one (and a writer that appears later is a writable pair here, refused on re-admission).
  */
 async function forkReachesLiveMount(io: ForkIo, input: IsolatedForkInput): Promise<string | null> {
   const { runId, primary, primaryMounts, signal } = input

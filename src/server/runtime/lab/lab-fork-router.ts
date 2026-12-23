@@ -25,9 +25,9 @@
  *   - Container: the primary's own launch input (already-built image, non-root `--user`, `--cap-drop ALL`,
  *     `no-new-privileges`, `--read-only`; only the fork's own bridge, with the live launch's resolver mirrored) under a
  *     fresh name with NO live service alias, labelled `dev.kovo.role=fork`, named in the run's write-ahead record
- *     before `run`. It shares no live mount but the read-only FS sentinel file: its cloned data volume,
- *     a clone of every other mount (`lab-fork-app-mounts.ts`) and a private FS-sentinel write dir (in place of
- *     the run's shared one, `lab-fork-shared-mounts.ts`) are its own.
+ *     before `run`. It shares no live mount but the read-only FS sentinel file and a read-only volume with no
+ *     writer: its cloned data volume, a clone of every other mount (`lab-fork-app-mounts.ts`) and a private
+ *     FS-sentinel write dir (in place of the run's shared one, `lab-fork-shared-mounts.ts`) are its own.
  *   - Re-admission: the live stack can change while a fork builds or a standby idles, so the same admission runs again
  *     right before `docker run` and, once the fork is healthy, before any fork (cold or standby) is handed over
  *     (`readmitIsolatedFork`, `lab-fork-run-state.ts`).
@@ -627,6 +627,7 @@ export class LabForkRouter {
       const { primaryMounts } = admissionMounts(live, { cloned, sentinel: fsSentinel })
       const app = {
         runId,
+        primary: primaryContainer,
         mounts: primaryMounts,
         forkUser: template.runArgs.user,
         bindImage: relayImageOf(this.#deps.relayImage),

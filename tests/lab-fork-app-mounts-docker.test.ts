@@ -1,9 +1,10 @@
 /**
  * Rung 1 (real engine) for the mounts a fork app launches with (`lab-fork-app-mounts.ts`): a container DOES connect to a
- * live unix socket through a `readonly` bind (why no live mount is ever shared), while in the fork's own clone of
+ * live unix socket through a `readonly` bind (why no live bind is ever shared), while in the fork's own clone of
  * that bind, or of a volume, the copied socket refuses, files are the fork's to write (a read-only mount's stay read-only)
  * and the live source never changes; a socket created on the live bind after the clone never appears in it.
- * A root-seeded volume clones for an unprivileged fork user, who owns and writes the copy.
+ * A root-seeded volume clones for an unprivileged fork user, who owns and writes the copy; a read-only volume that user
+ * may not even list (root's `0700`), with no writer, is mounted as is instead of failing its copy.
  *
  * Gate: with `KOVO_REQUIRE_DOCKER_TESTS=1` a missing daemon or image FAILS the case; unset, it is a named skip. Every
  * container runs non-root, `--cap-drop ALL`, `no-new-privileges`, on `--network none` (SANDBOX-RULE); every volume
@@ -142,21 +143,33 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
     ...{ kind: 'volume', name: rootVolume, target: '/etc/apt', readOnly: false },
   }
 
+  // Root's own `0700` home, seeded into a volume: an unprivileged `cp -a` of it is EACCES.
+  const secretVolume = `kovo-lab-secretvol-${runId}`
+  await docker(['volume', 'create', '--label', label, secretVolume], signal)
+  await node(`type=volume,source=${secretVolume},target=/root`, '0', '')
+  const secret: AttachMount = {
+    ...{ kind: 'volume', name: secretVolume, target: '/root', readOnly: true },
+  }
+
   const stateDir = scratchDir(t, 'kfmm-state-')
   const io = {
     docker,
+    exec: { run: (argv: readonly string[], s?: AbortSignal) => docker([...argv], s) },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   }
   const clones: AttachForkVolumeClone[] = []
   const own = await cloneForkAppMounts(
     io,
     {
-      ...{ runId, mounts: [bind, file, volume, rooted, roBind], forkUser: '1000:1000' },
+      ...{ runId, mounts: [bind, file, volume, rooted, roBind, secret], forkUser: '1000:1000' },
+      primary: { name: 'app-a-web-1', id: 'a'.repeat(64) },
       bindImage: image,
     },
     clones,
     signal,
   )
+  assert.equal(own.at(-1)?.value, `type=volume,source=${secretVolume},target=/root,readonly`)
+  assert.equal(clones.length, own.length - 1, 'the writer-free read-only volume has no clone')
   const [dirClone = '', fileClone = '', volumeClone = '', rootClone = '', roClone = ''] = own.map(
     o => o.value,
   )
@@ -185,7 +198,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const left = await raw(['volume', 'ls', '--format', '{{.Name}}', '--filter', `label=${label}`])
   assert.deepEqual(
     left.split('\n').filter(Boolean).sort(),
-    [liveVolume, rootVolume].sort(),
+    [liveVolume, rootVolume, secretVolume].sort(),
     'every clone is reaped',
   )
 }
