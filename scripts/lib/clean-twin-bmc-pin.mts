@@ -103,7 +103,10 @@ const FAMILY_CASE: {
   missing_auth: {
     cwe: 'CWE-306',
     vulnClass: 'missing_authentication',
-    files: ['src/server/kernel/causal/adapters/missing-authn-causal-adapter.ts'],
+    files: [
+      'src/server/kernel/oracles/missing-authentication-unauth-read.ts',
+      'src/server/kernel/causal/adapters/missing-authn-causal-adapter.ts',
+    ],
     outerSignature: 'proof_receipt/auth_bypass:oracle_disagreement',
   },
 }
@@ -111,7 +114,8 @@ const FAMILY_CASE: {
 export const bmcOuterSignatureOf = (family: BmcFamilyFact['family']): string =>
   FAMILY_CASE[family].outerSignature
 
-const SYNTHETIC_HOST_SUFFIX = '.example.test'
+/** Reserved-TLD hosts only. Two sites, because no two `*.example.test` hosts are provably cross-site to the kernel. */
+const SYNTHETIC_HOST_SUFFIXES = ['.example.test', '.example.invalid'] as const
 /** Every absolute URL host in `text`, percent-encoded query values included. */
 function hostsIn(text: string): string[] {
   const decoded = text.replace(/%(?:3a|2f)/gi, m => decodeURIComponent(m))
@@ -124,8 +128,8 @@ const PRIVATE_CASE_ID = /(?:-vuln|decoy)-0\d\d/
 /**
  * The witness's corpus case (and its signature file when `outerSignature` is given). Throws instead of emitting a pin
  * that could not hold: a fixed verdict that confirms, names a harness-misuse code or rejects by a guard the witness's own
- * facts do not name (that pin would record another guard's rejection as this one's), a host outside `*.example.test`, a
- * private case id, or a malformed signature.
+ * facts do not name (that pin would record another guard's rejection as this one's), a host outside
+ * `SYNTHETIC_HOST_SUFFIXES`, a private case id, or a malformed signature.
  */
 export function formatBmcCorpusPin(input: BmcPinInput): readonly PinFile[] {
   const { witness, fixedVerdict, positiveTwin, outerSignature } = input
@@ -163,7 +167,7 @@ export function formatBmcCorpusPin(input: BmcPinInput): readonly PinFile[] {
   }
   const bytes = `${JSON.stringify(pinCase, null, 2)}\n`
   if (PRIVATE_CASE_ID.test(bytes)) return refuse('it names a private case id')
-  const foreign = hostsIn(bytes).find(h => !h.endsWith(SYNTHETIC_HOST_SUFFIX))
+  const foreign = hostsIn(bytes).find(h => !SYNTHETIC_HOST_SUFFIXES.some(s => h.endsWith(s)))
   if (foreign !== undefined) return refuse(`host ${foreign} is not synthetic`)
   const corpus: PinFile = { path: `tests/parity/corpus/${id}.json`, bytes }
   if (outerSignature === null) return [corpus]
