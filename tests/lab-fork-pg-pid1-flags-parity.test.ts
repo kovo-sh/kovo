@@ -1,7 +1,7 @@
 /**
  * Live-primary parity of every cloned-server engine (hermetic, < 2s, scripted engines of `tests/helpers/`): a clone and
  * the `S_0` restore server start with the settings the live server runs, wherever it got them (PID 1's own flags;
- * PostgreSQL's `config_file` and `postgresql.auto.conf`; MySQL / MariaDB option files), and a PID 1 that hides them (`--init`, a supervisor) refuses
+ * PostgreSQL's `config_file` and `postgresql.auto.conf`; MySQL / MariaDB option files; MySQL 8's `SET PERSIST`), and a PID 1 that hides them (`--init`, a supervisor) refuses
  * the freeze. A disposable PostgreSQL server never writes the live WAL archive and never runs a preloaded scheduler.
  */
 import assert from 'node:assert/strict'
@@ -284,3 +284,46 @@ for (const flavor of ['mysql', 'mariadb'] as const) {
     await assert.rejects(cloneAndInit(t, live, [bin]), /options are ambiguous/)
   })
 }
+
+/** A live server whose option files and command line both set `sql_mode`, over the given `SET PERSIST` settings. */
+const persistCase = (
+  flavor: 'mysql' | 'mariadb',
+  persisted: Parameters<typeof mysqlForkEngine>[0]['persisted'],
+): EngineCase => ({
+  ...ENGINES[flavor],
+  engine: cmdline => {
+    const optionFiles = () => ['--sql_mode=TRADITIONAL']
+    const servers = [SERVER]
+    const input = { network: NETWORK, servers, flavor, cmdline, optionFiles, persisted }
+    const engine = mysqlForkEngine(input)
+    return { answer: engine.answer, inits: engine.mysqlS0Inits }
+  },
+})
+
+test('mysql: SET PERSIST settings come last, over the option files and the live flags', async t => {
+  const live = persistCase('mysql', [
+    ['port', '3307'],
+    ['sql_mode', 'ANSI_QUOTES'],
+    ['validate_password.policy', 'LOW'],
+  ])
+  const { command, initEnv } = await cloneAndInit(t, live, ['mysqld', '--sql-mode=ANSI'])
+  const own = command.args.indexOf('--datadir=/var/lib/mysql')
+  assert.deepEqual(command.args.slice(0, own), [
+    ...['--no-defaults', '--sql_mode=TRADITIONAL', '--sql-mode=ANSI'],
+    ...['--loose-sql_mode=ANSI_QUOTES', '--loose-validate_password.policy=LOW'],
+  ])
+  assert.ok(initEnv.includes('KOVO_MYARG_2=--loose-sql_mode=ANSI_QUOTES'), initEnv)
+})
+
+// The engine helper fails any read of the persistence tables these servers do not have.
+for (const [name, flavor] of [
+  ['mariadb', 'mariadb'],
+  ['mysql 5.7', 'mysql'],
+] as const)
+  test(`${name}: a server without SET PERSIST freezes with its files and flags only`, async t => {
+    const { bin } = ENGINES[flavor]
+    const { command } = await cloneAndInit(t, persistCase(flavor, null), [bin, '--sql-mode=ANSI'])
+    const own = command.args.indexOf('--datadir=/var/lib/mysql')
+    const kept = ['--no-defaults', '--sql_mode=TRADITIONAL', '--sql-mode=ANSI']
+    assert.deepEqual(command.args.slice(0, own), kept)
+  })
