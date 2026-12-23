@@ -2,7 +2,7 @@
   "id": "r305-o56-e2-second-order-ebpf-clean-twin-fp",
   "side": "fp",
   "archetype": "stored-second-order-and-ebpf-exec-clean-twin-fp",
-  "description": "OPUS56-E2 (rejecting FP, R3-05) + R3-05 P0 9fe8c1d82c: two-step store -> trigger query_differential rounds (stored_trigger_abba: two baselines then K = 19 fresh pairs in a host-randomized balanced schedule whose last three injected steps alternate and which is never globally alternating) and the lab-only host_exec_observer blind_exec channel. A clean target that stores the operand as data (exact, excluded or prefix label match) reads true != base or true = false on the trigger reads and never confirms; the lag-3 counterexample (a trigger reading the store three steps late, which the fixed six-arm ABBA window confirmed deterministically) and every lag 1..38 read two opposite polarities alike, and an unattested, short or predictable schedule, a period-2 toggle and slot-carrying, unbracketed or reordered triggers reject; an exec channel confirms only on an exec naming the evaluated value inside the probe bracket over a complete, attested envelope with a silent literal control. e2Pins: the loopback outcomes, run by tests/stored-second-order-and-ebpf-exec-loopback.test.ts.",
+  "description": "OPUS56-E2 (rejecting FP, R3-05) + R3-05 P0 9fe8c1d82c: two-step store -> trigger query_differential rounds (stored_trigger_abba: two baselines then K = 34 adjacent fresh pairs whose orientations the host draws by CSPRNG from O_34 (Space 2: >= 8 pairs of each orientation, never globally alternating)) and the lab-only host_exec_observer blind_exec channel. A clean target that stores the operand as data (exact, excluded or prefix label match) reads true != base or true = false on the trigger reads and never confirms; the lag-3 counterexample (a trigger reading the store three steps late, which the fixed six-arm ABBA window confirmed deterministically) and every lag 1..70 or 100 never matches the drawn orientations, and an unattested, short or predictable schedule, a period-2 toggle and slot-carrying, unbracketed or reordered triggers reject; an exec channel confirms only on an exec naming the evaluated value inside the probe bracket over a complete, attested envelope with a silent literal control. e2Pins: the loopback outcomes, run by tests/stored-second-order-and-ebpf-exec-loopback.test.ts.",
   "covers": {
     "files": [
       "src/server/kernel/causal/effects/observational-quotient-effect.ts",
@@ -140,7 +140,7 @@
         "confirmed": true,
         "reasonCode": "confirmed"
       },
-      "description": "Vulnerable twin: the trigger read interprets the stored rule, so base = true != false on all 2 + 2K trigger reads of a host-randomized K = 19 schedule (stored_trigger_abba)."
+      "description": "Vulnerable twin: the trigger read interprets the stored rule, so base = true != false on all 2 + 2K trigger reads of a host-randomized K = 34 adjacent-pair schedule (stored_trigger_abba)."
     },
     {
       "id": "o56-e2-stored-rule-inverted-vulnerable",
@@ -192,9 +192,9 @@
       "side": "fp",
       "expected": {
         "confirmed": false,
-        "reasonCode": "false_arm_not_differs"
+        "reasonCode": "ambiguous_baseline_volatile"
       },
-      "description": "A trigger read that alternates per read, ignoring the stores: the repeated baseline drifts and no polarity is constant, so it never confirms."
+      "description": "A trigger read that alternates per read, ignoring the stores: the repeated baseline drifts (listed, then not), so no difference is ever credited outside the baseline noise and it never confirms."
     },
     {
       "id": "o56-e2-stored-schedule-unattested",
@@ -212,16 +212,16 @@
         "confirmed": false,
         "reasonCode": "stored_schedule_too_short"
       },
-      "description": "A balanced, alternating-tail schedule of K = 18 pairs on the vulnerable target: under the 19-pair floor."
+      "description": "A K = 33 adjacent-pair schedule on the vulnerable target: under the 34-pair floor."
     },
     {
-      "id": "o56-e2-stored-schedule-tail-predictable",
+      "id": "o56-e2-stored-schedule-non-adjacent",
       "side": "fp",
       "expected": {
         "confirmed": false,
         "reasonCode": "stored_schedule_predictable"
       },
-      "description": "A balanced K = 19 schedule whose last three injected steps do not alternate: a lagged clean twin could match it."
+      "description": "The pre-Space-2 monotone pairing on K = 34 (balanced T T F F ... blocks): the k-th true and the k-th false step are not adjacent, so a data-only twin learning the pairing from the shared canary words learns the orientations (stored_schedule_predictable)."
     },
     {
       "id": "o56-e2-stored-schedule-globally-alternating",

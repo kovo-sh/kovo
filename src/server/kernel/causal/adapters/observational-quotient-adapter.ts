@@ -6,7 +6,10 @@
  * whole-or-truncated response) plus either one citation per six-arm name (`base_1 < base_2 < t1 < f1 < f2 < t2`, or
  * the mirror; an arm the host never recorded is `missing`) and the round's observation plane (`http_abba |
  * db_wire_ast_diff | db_snapshot_diff`), or a `stored_trigger_abba` schedule citing every store and trigger read of its
- * `2 + 2K` host-randomized steps from the same ledger (`StoredQuotientRound`).
+ * `2 + 2K` host-randomized steps from the same ledger (`StoredQuotientRound`). Stored pairs are ADJACENT (Space 2,
+ * `O_K`; sync with the effect's module doc): pair `k` is `[injected[2k], injected[2k + 1]]`, one true and one false
+ * step in the orientation the host drew by CSPRNG after every pre-window exchange committed; the effect judges the
+ * shape (`K >= STORED_SCHEDULE_PAIR_FLOOR`, balance, never globally alternating), the adapter only cites and custodies.
  *
  * The adapter only resolves citations and checks custody; every ordering, request, response and plane rule is the
  * effect's. It adds:
@@ -246,7 +249,7 @@ export interface FirstOrderQueryDiffRound {
 export interface StoredQueryDiffRound extends StoredSchedule<QueryDiffExchange> {
   readonly vulnClass: QueryDiffVulnClass
   readonly order: 'store_then_trigger'
-  /** Pair `k`'s host-minted operand words (the `k`-th true and the `k`-th false injected store). */
+  /** Pair `k`'s host-minted operand words (the adjacent `injected[2k]` / `injected[2k + 1]` true and false stores). */
   readonly pairCanaries: readonly QuotientCanary[]
 }
 export type QueryDiffRound = FirstOrderQueryDiffRound | StoredQueryDiffRound
