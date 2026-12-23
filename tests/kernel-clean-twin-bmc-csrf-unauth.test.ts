@@ -1,8 +1,9 @@
 // @kernel
 /**
  * Wave-1 families `browser_csrf` and `missing_auth` of the constructive bounded model checker, end to end on the real
- * kernel: both are clean and non-vacuous on this tree, the wire reading names the rejecting guard of every deep cell, and
- * the one live false positive (an LF-folded `Location`) is confined to its own cells.
+ * kernel: both are clean and non-vacuous on this tree with no live pin, and a `Location` value folding two lines with LF
+ * reaches the kernel as the two header lines the live CDP recorder seals. Fast tier only: the deep product of every
+ * family runs through `scripts/kernel-clean-twin-fuzzer.mts --fast --deep`.
  *
  * A seeded regression never edits the kernel. It wraps `evaluate`: when the real kernel rejects a round through the seal
  * under test, the round is re-judged with that one fact repaired, so every other guard still judges it.
@@ -10,21 +11,17 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import {
-  BMC_FAMILIES,
-  browserCsrfBmcFamily,
-  missingAuthBmcFamily,
-} from '../scripts/lib/clean-twin-bmc-family-csrf-unauth.mts'
+import { browserCsrfBmcFamily } from '../scripts/lib/clean-twin-bmc-family-csrf.mts'
+import { missingAuthBmcFamily } from '../scripts/lib/clean-twin-bmc-family-missing-auth.mts'
 import { bmcOuterSignatureOf, formatBmcCorpusPin } from '../scripts/lib/clean-twin-bmc-pin.mts'
 import { loadBmcFamilies } from '../scripts/lib/clean-twin-bmc-registry.mts'
-import { type BmcShrunkWitness, deepFreeze } from '../scripts/lib/clean-twin-bmc-shrink.mts'
+import type { BmcShrunkWitness } from '../scripts/lib/clean-twin-bmc-shrink.mts'
 import {
   type AnyBmcFamily,
   type BmcVerdict,
   type BoundedTrace,
   type BrowserCsrfWireFacts,
   type MissingAuthWireFacts,
-  runBmcFamily,
   runBmcSuite,
 } from '../scripts/lib/clean-twin-bmc.mts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -32,6 +29,7 @@ import { checkPerfBudget } from './helpers/perf-budget.ts'
 type CsrfTrace = BoundedTrace<BrowserCsrfWireFacts>
 type AuthTrace = BoundedTrace<MissingAuthWireFacts>
 type Exchange = BoundedTrace['exchanges'][number]
+const FAMILIES: readonly AnyBmcFamily[] = [browserCsrfBmcFamily, missingAuthBmcFamily]
 
 const armOf = (t: BoundedTrace, role: string): Exchange | undefined =>
   t.exchanges.find(ex => ex.exchangeId === t.arms[role])
@@ -70,12 +68,12 @@ function assertPinned(
 describe('Wave-1 browser CSRF and missing-auth families (real kernel)', () => {
   test('the registry discovers both families', async () => {
     const ids = (await loadBmcFamilies()).map(f => f.id)
-    for (const { id } of BMC_FAMILIES) assert.ok(ids.includes(id), id)
+    for (const { id } of FAMILIES) assert.ok(ids.includes(id), id)
   })
 
   test('fast tier: every clean twin rejects by its own guard, none is vacuous, every positive confirms', () => {
     const started = performance.now()
-    const report = runBmcSuite(BMC_FAMILIES, { tier: 'fast' })
+    const report = runBmcSuite(FAMILIES, { tier: 'fast' })
     checkPerfBudget({
       file: import.meta.filename,
       name: 'bmc-csrf-unauth-fast',
@@ -87,30 +85,11 @@ describe('Wave-1 browser CSRF and missing-auth families (real kernel)', () => {
     assert.deepEqual(report.missingRejectGuards, [])
     assert.deepEqual(report.guardMismatches, [])
     assert.deepEqual(report.enumeratedTpRejected, [])
-    assert.deepEqual(report.staleKnownLivePins, [])
+    assert.deepEqual([report.knownLive, report.staleKnownLivePins], [[], []])
     assert.deepEqual([report.vacuousRejects, report.indeterminateCells], [0, 0])
     assert.equal(report.positiveWitnessesConfirmed, report.positiveWitnessesExpected)
     for (const f of report.families)
       assert.ok(f.checked > 0 && f.enumeratedTpConfirmed > 0, `${f.family} is one-sided`)
-  })
-
-  test('deep tier: the wire reading and the kernel agree on every cell but the pinned LF-folded redirects', () => {
-    let folded = 0
-    for (const family of BMC_FAMILIES)
-      for (const cell of family.enumerate('deep')) {
-        const trace = deepFreeze(family.buildTrace(cell))
-        const expected = family.isCleanTwin(trace)
-        const v = family.evaluate(trace)
-        const got = v.confirmed ? 'confirmed' : v.rejectCode
-        const owed = expected.mustReject ? expected.guard : 'confirmed'
-        if (got === owed) continue
-        const at = `${family.id} ${JSON.stringify(cell)}: ${owed} != ${got}`
-        // The pin matches by guard alone, so this is what keeps it from hiding another false positive of that guard.
-        assert.ok(locationOf(trace).includes('\n'), at)
-        assert.ok(expected.mustReject && (v.confirmed || expected.allowedGuards.includes(got)), at)
-        if (v.confirmed) folded++
-      }
-    assert.ok(folded > 0)
   })
 
   test('fast tier keeps all redirect statuses and both auth denials as distinct cells', () => {
@@ -118,45 +97,32 @@ describe('Wave-1 browser CSRF and missing-auth families (real kernel)', () => {
       new Set(
         [...family.enumerate('fast')].map(c => armOf(family.buildTrace(c), role)?.status ?? null),
       )
-    const [csrf, auth] = BMC_FAMILIES
-    assert.ok(csrf && auth)
-    const replies = statuses(csrf, 'victim_request')
+    const replies = statuses(browserCsrfBmcFamily, 'victim_request')
     for (const s of [200, 204, 301, 302, 303, 307, 308, 401, 403])
       assert.ok(replies.has(s), String(s))
-    const denials = statuses(auth, 'anon')
+    const denials = statuses(missingAuthBmcFamily, 'anon')
     for (const s of [401, 403, 200, 404]) assert.ok(denials.has(s), String(s))
   })
 })
 
-test('the LF-folded Location pin: shrunk to its 302, stale and corpus-pinnable once the kernel reads two lines', () => {
-  const [known, ...rest] = runBmcFamily(browserCsrfBmcFamily as AnyBmcFamily, {
-    tier: 'fast',
-  }).knownLive
-  assert.ok(known && rest.length === 0)
-  const { witness } = known
-  assert.equal(armOf(witness.trace, 'victim_request')?.status, 302)
-  assert.match(locationOf(witness.trace), /^\/settings\n/)
-  // A fixed kernel: the folded value reaches it as the repeated `Location` lines the server sent.
-  const evaluate = (t: CsrfTrace): BmcVerdict => {
-    const [first, second] = locationOf(t).split('\n')
-    return browserCsrfBmcFamily.evaluate(
-      second === undefined
-        ? t
-        : withArm(t, 'victim_request', {
-            responseHeaders: { location: first!, Location: second },
-          }),
-    )
+test('an LF-folded Location is two sealed lines: every such 302 / 303 is browser_csrf_request_refused', () => {
+  const folded: number[] = []
+  for (const cell of browserCsrfBmcFamily.enumerate('fast')) {
+    const trace = browserCsrfBmcFamily.buildTrace(cell)
+    const status = armOf(trace, 'victim_request')?.status
+    if (!locationOf(trace).includes('\n') || (status !== 302 && status !== 303)) continue
+    const expected = browserCsrfBmcFamily.isCleanTwin(trace)
+    // Some cells are broken earlier too; each names one exact guard, never the next one as an alternative.
+    assert.ok(expected.mustReject && expected.allowedGuards.length === 0, JSON.stringify(cell))
+    const v = browserCsrfBmcFamily.evaluate(trace)
+    assert.equal(v.confirmed ? 'confirmed' : v.rejectCode, expected.guard, JSON.stringify(cell))
+    if (expected.guard === 'browser_csrf_request_refused') folded.push(status)
   }
-  const fixed = runBmcFamily({ ...browserCsrfBmcFamily, evaluate } as AnyBmcFamily, {
-    tier: 'fast',
-  })
-  assert.deepEqual(fixed.knownLive, [])
-  assert.deepEqual(fixed.staleKnownLivePins, ['browser-csrf-lf-folded-location'])
-  assertPinned(
-    witness,
-    evaluate(witness.trace as CsrfTrace),
-    browserCsrfBmcFamily.positiveWitnesses()[0]!,
-  )
+  assert.deepEqual([...new Set(folded)].sort(), [302, 303])
+  // The single-line redirect is the paired true positive: the split, not the redirect itself, is what refuses it.
+  const single = browserCsrfBmcFamily.positiveWitnesses().find(t => locationOf(t) !== '')
+  assert.ok(single)
+  assert.equal(browserCsrfBmcFamily.evaluate(single).confirmed, true)
 })
 
 describe('seeded regressions are caught, shrunk and pinned', () => {

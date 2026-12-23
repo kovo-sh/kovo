@@ -1,20 +1,18 @@
 /**
  * QA P1 class flush (`infra-e67052aa92`): a clean-twin fuzzer lane that ran but exercised nothing is VACUOUS (exit 2),
- * never `OK` (exit 0). Before the fix `settleFuzzerRun` (then inline in `main`) only failed a vacuous relational model
- * check and a zero-applied fuzz, so three lanes passed vacuously:
+ * never `OK` (exit 0):
  *
- * 1. the DB-Ownership & Frame-Stability sub-cube with 0 realized cells (or an axis value no seed realized);
- * 2. the Auth-Lifecycle invariants with 0 checked invariants (or one invariant, e.g. `403_revocation`, no seed realized);
+ * 1. a Tier-B axiom check with 0 checked edits or an axiom no seed realized;
+ * 2. a scoped seed lane (lifecycle, DB-create, DB row bracket) with no seed to replay a mutant on: it throws, which the
+ *    CLI settles as exit 2;
  * 3. a full run whose twin-cell scenario seeds got 0 applied mutants while corpus seeds alone carried `appliedCount`;
- * 4. the DB-create sub-cube with 0 seeds, 0 realized cells, or a Family M variant point no seed realized alone.
- *
- * 5. a bounded-model-checker run in which a family checked or declared nothing, left a cell unrealized, lost a true
+ * 4. a bounded-model-checker run in which a family checked or declared nothing, left a cell unrealized, lost a true
  *    positive or a declared reject guard, was rejected before any guard judged it or by another guard than its facts
  *    name, or holds a stale known-live pin. `--allow-sealed-known-live` (base-pinned grading) lifts the stale pin alone.
  *
  * Each case below drives the real exit logic with the minimal report that reproduces the blind spot; the full in-process
  * `main` run in `tests/kernel-clean-twin-fuzzer.test.ts` proves this tree stays OK and non-vacuous on every gated lane.
- * Skipped DB-frame / lifecycle baselines (silently dropped before) are reported.
+ * Skipped baselines are reported, never dropped.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -29,13 +27,10 @@ import {
   type KnownLiveBmcPin,
   runBmcFamily,
 } from '../scripts/lib/clean-twin-bmc.mts'
+import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { fuzzScopedSeeds } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import type { FuzzReport } from '../scripts/lib/clean-twin-mutator.mts'
-import type {
-  DbFrameReport,
-  LifecycleReport,
-  ModelReport,
-} from '../scripts/lib/clean-twin-model-checker.mts'
-import type { DbCreateCubeReport } from '../scripts/lib/clean-twin-model-dbcreate.mts'
+import type { TierBReport } from '../scripts/lib/clean-twin-tierb-axioms.mts'
 
 const SCENARIO = 'tests/parity/tp-scenarios/app-a.json#intra_tenant_rbac.0'
 const CORPUS = 'tests/parity/corpus/app-b.json'
@@ -48,46 +43,20 @@ const fuzz = (applied: FuzzReport['applied']): FuzzReport => ({
   skipped: [],
   counterexamples: [],
 })
-const model: ModelReport = {
+const tierB: TierBReport = {
   seeds: 1,
-  cells: 1024,
+  anchors: 2,
+  checked: 8,
+  evaluations: 9,
+  perAxiom: {
+    A1_wire_loss: 2,
+    A2_principal_renaming: 2,
+    A3_citation_permutation: 2,
+    A4_exact_replay: 2,
+  },
+  unrealizedAxioms: [],
   skippedBaselines: [],
-  realized: 4,
-  unrealized: 0,
-  checked: 4,
-  evaluations: 4,
-  unrealizedValues: [],
-  counterexamples: [],
-}
-const dbFrame: DbFrameReport = {
-  seeds: 2,
-  cells: 48,
-  skippedBaselines: [],
-  realized: 70,
-  unrealized: 24,
-  evaluations: 72,
-  unrealizedValues: [],
-  knownLive: [],
-  staleKnownLive: [],
-  counterexamples: [],
-}
-const lifecycle: LifecycleReport = {
-  seeds: 3,
-  checked: 3,
-  unrealized: 0,
-  skippedBaselines: [],
-  unrealizedInvariants: [],
-  counterexamples: [],
-}
-const dbCreate: DbCreateCubeReport = {
-  seeds: 1,
-  arms: 12,
-  points: 23,
-  cells: 89,
-  skippedBaselines: [],
-  realized: 85,
-  unrealized: 4,
-  unrealizedPoints: [],
+  recallFlips: [],
   counterexamples: [],
 }
 const bmcFamily: BmcFamilyReport = {
@@ -113,14 +82,9 @@ const clean: FuzzerRun = {
     { fixture: SCENARIO, mutator: 'swap403To401', variant: null, rejectedBy: 'x' },
     { fixture: CORPUS, mutator: 'swap403To401', variant: null, rejectedBy: 'x' },
   ]),
-  model,
-  tierB: null,
+  tierB,
   bmc: bmcSuiteReportOf([bmcFamily]),
   allowSealedKnownLive: false,
-  dbFrame,
-  lifecycle,
-  dbCreate,
-  property: null,
   scenarioSeeds: [SCENARIO],
   elapsedMs: 1,
   json: false,
@@ -140,67 +104,25 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
   test('a fully exercised run is OK', () => {
     const r = settle(clean)
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /OK fixtures=2 applied=2 .* db_frame_realized=70 .* lifecycle_checked=3/)
-  })
-
-  test('proof 1: a DB-frame sub-cube that realized nothing is VACUOUS, not OK', () => {
-    const none = settle({ ...clean, dbFrame: { ...dbFrame, realized: 0, unrealized: 96 } })
-    assert.equal(none.status, 2, none.stdout)
-    assert.match(none.stderr, /VACUOUS db-frame check: 2 seed\(s\), 0 realized/)
-    const axis = settle({ ...clean, dbFrame: { ...dbFrame, unrealizedValues: ['owner=other'] } })
-    assert.equal(axis.status, 2, axis.stdout)
-    assert.match(axis.stderr, /VACUOUS db-frame check: .*\[owner=other\]/)
-  })
-
-  test('proof 2: a lifecycle lane with 0 checked or one unrealized invariant is VACUOUS, not OK', () => {
-    const none = settle({
-      ...clean,
-      lifecycle: {
-        ...lifecycle,
-        checked: 0,
-        unrealized: 9,
-        unrealizedInvariants: ['403_revocation'],
-      },
-    })
-    assert.equal(none.status, 2, none.stdout)
-    assert.match(none.stderr, /VACUOUS lifecycle check: 3 seed\(s\), 0 checked/)
-    const one = settle({
-      ...clean,
-      lifecycle: { ...lifecycle, unrealizedInvariants: ['403_revocation'] },
-    })
-    assert.equal(one.status, 2, one.stdout)
-    assert.match(one.stderr, /VACUOUS lifecycle check: .*\[403_revocation\]/)
-  })
-
-  test('the seeded property lane: 0 replayed worlds is VACUOUS; a confirming world is a shrunk CLEAN_TWIN_FP', () => {
-    const lane = { worlds: 8, seed: 7, workers: 2, applied: 8, vacant: 0, depths: [3, 3, 2] }
-    const ok = settle({ ...clean, property: { ...lane, counterexamples: [] } })
-    assert.equal(ok.status, 0, ok.stderr)
     assert.match(
-      ok.stdout,
-      /db_create_realized=85 lifecycle_checked=3 property_worlds=8 elapsedMs=/,
+      r.stdout,
+      /OK fixtures=2 applied=2 .* tierb_checked=8 .* bmc_checked=5 .* elapsedMs=1$/m,
     )
-    const vacuous = settle({
-      ...clean,
-      property: { ...lane, applied: 0, vacant: 8, counterexamples: [] },
-    })
-    assert.equal(vacuous.status, 2, vacuous.stdout)
-    assert.match(vacuous.stderr, /VACUOUS property lane: 8 world\(s\), 0 replayed/)
-    const witness = {
-      world: 5,
-      fixture: CORPUS,
-      evaluator: 'evaluateSnapshot',
-      chain: ['swap403To401', 'markBodyCut'] as const,
-      shrunk: ['markBodyCut'] as const,
-    }
-    const fp = settle({ ...clean, property: { ...lane, counterexamples: [witness] } })
-    assert.equal(fp.status, 1, fp.stdout)
-    const line = fp.stderr.split('\n').find(l => l.startsWith('CLEAN_TWIN_FP {"property"'))
-    assert.ok(line, fp.stderr)
-    assert.deepEqual(JSON.parse(line.slice('CLEAN_TWIN_FP '.length)).property, {
-      ...witness,
-      seed: 7,
-    })
+  })
+
+  test('proof 1: a Tier-B check with 0 checked edits or an unrealized axiom is VACUOUS, not OK', () => {
+    const none = settle({ ...clean, tierB: { ...tierB, checked: 0 } })
+    assert.equal(none.status, 2, none.stdout)
+    assert.match(none.stderr, /VACUOUS tier-b check: 1 seed\(s\), 0 checked/)
+    const axiom = settle({ ...clean, tierB: { ...tierB, unrealizedAxioms: ['A4_exact_replay'] } })
+    assert.equal(axiom.status, 2, axiom.stdout)
+    assert.match(axiom.stderr, /VACUOUS tier-b check: .*\[A4_exact_replay\]/)
+  })
+
+  test('proof 2: a scoped seed lane with nothing to replay throws, naming its lane', () => {
+    const corpus = loadAllCorpusSeeds()
+    assert.throws(() => fuzzScopedSeeds({ ...corpus, lifecycle: [] }), /VACUOUS lifecycle fuzz/)
+    assert.throws(() => fuzzScopedSeeds({ ...corpus, dbCreate: [] }), /VACUOUS db-create fuzz/)
   })
 
   test('proof 3: corpus seeds never stand in for a twin-cell scenario lane that fuzzed nothing', () => {
@@ -219,43 +141,7 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     assert.equal(settle({ ...clean, report: corpusOnly, scenarioSeeds: null }).status, 0)
   })
 
-  test('proof 4: a DB-create sub-cube with no seed, no realized cell or an unrealized point is VACUOUS', () => {
-    for (const [patch, want] of [
-      [
-        { seeds: 0, realized: 0, unrealized: 0 },
-        /VACUOUS db-create check: 0 seed\(s\), 0 realized/,
-      ],
-      [{ realized: 0, unrealized: 89 }, /VACUOUS db-create check: 1 seed\(s\), 0 realized/],
-      [
-        { unrealizedPoints: ['dbRowCanaryTo31Hex(drop_first_nibble)'] },
-        /VACUOUS db-create check: .*\[dbRowCanaryTo31Hex\(drop_first_nibble\)\]/,
-      ],
-    ] as const) {
-      const r = settle({ ...clean, dbCreate: { ...dbCreate, ...patch } })
-      assert.equal(r.status, 2, r.stdout)
-      assert.match(r.stderr, want)
-    }
-    const cell = [
-      'dbRowConcurrentDelta(third_tenant_insert)',
-      'dbRowSideTableSameKey(owner_side_row)',
-    ]
-    const fp = settle({
-      ...clean,
-      dbCreate: { ...dbCreate, counterexamples: [{ seed: CORPUS, cell, confirmed: true }] },
-    })
-    assert.equal(fp.status, 1, fp.stdout)
-    const line = fp.stderr.split('\n').find(l => l.startsWith('CLEAN_TWIN_FP {"dbCreate"'))
-    assert.ok(line, fp.stderr)
-    assert.deepEqual(JSON.parse(line.slice('CLEAN_TWIN_FP '.length)).dbCreate.cell, cell)
-    const skipped = settle({
-      ...clean,
-      dbCreate: { ...dbCreate, skippedBaselines: [{ seed: 'dbc-seed', rejectedBy: 'r3' }] },
-    })
-    assert.equal(skipped.status, 0, skipped.stderr)
-    assert.match(skipped.stderr, /db-create seed dbc-seed does not confirm \(r3\)/)
-  })
-
-  test('proof 5: a BMC run with a gap in any family is VACUOUS, not OK', () => {
+  test('proof 4: a BMC run with a gap in any family is VACUOUS, not OK', () => {
     const ok = settle(clean)
     assert.match(
       ok.stdout,
@@ -405,17 +291,15 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     })
   })
 
-  test('skipped DB-frame and lifecycle baselines are reported, never dropped', () => {
+  test('skipped fuzz and Tier-B baselines are reported, never dropped', () => {
+    const skipped = [{ seed: 'tb-seed', evaluator: 'snapshot', rejectedBy: 'r1' }]
     const r = settle({
       ...clean,
-      dbFrame: {
-        ...dbFrame,
-        skippedBaselines: [{ seed: 'db-seed', evaluator: 'snapshot', rejectedBy: 'r1' }],
-      },
-      lifecycle: { ...lifecycle, skippedBaselines: [{ seed: 'lc-seed', rejectedBy: 'r2' }] },
+      report: { ...clean.report, skippedBaselines: [{ fixture: 'fz-seed', rejectedBy: 'r2' }] },
+      tierB: { ...tierB, skippedBaselines: skipped },
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stderr, /db-frame seed db-seed does not confirm on snapshot \(r1\)/)
-    assert.match(r.stderr, /lifecycle seed lc-seed does not confirm \(r2\)/)
+    assert.match(r.stderr, /tier-b seed tb-seed does not confirm on snapshot \(r1\)/)
+    assert.match(r.stderr, /baseline fz-seed does not confirm \(r2\)/)
   })
 })

@@ -9,13 +9,12 @@
  *   input with a field-scope claim, credential-free write, query-differential pairs, revocation witness).
  * - Full-run CLI `main(argv, io)` (`scripts/kernel-clean-twin-scenario-fuzzer.mts`) in-process: seeds from the active
  *   C103 TP scenarios (`tests/parity/tp-scenarios/`, vuln twins
- *   through the real-seam fast lane) plus the corpus causal seeds and relational model checker, and replays a `--input` KIS snapshot captured from a twin cell through the untouched
+ *   through the real-seam fast lane) plus the corpus seeds, the BMC families and the Tier-B axiom check, and replays a `--input` KIS snapshot captured from a twin cell through the untouched
  *   kernel (exit 0, applied > 0, 0 FP, < 5s); vacuous / malformed runs exit 2.
  * - Entries (real process): the `--fast` CLI refuses a full run and names the full entry; both reject bad flags (exit 2).
  * - Pre-check (real process): the dispatcher helper turns a fuzzer counterexample into a persisted structured
- *   rejection, and spawns the real fuzzer script on this worktree end to end: its production argv (`--fast`) plus
- *   `--worlds 0` (the 10k property worlds are `tests/pre-enqueue-clean-twin-fuzz.test.ts`'s own lane), which pins the
- *   real `--fast --worlds 0` CLI's relational model summary (1,024 cells, the 48-cell DB sub-cube, no live P0).
+ *   rejection, and spawns the real fuzzer script on this worktree end to end with its production argv
+ *   (`--fast`), pinning the real CLI's summary: all seven BMC families, no unrealized cell, no retired-grid lane.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -633,7 +632,7 @@ async function cli(...args: string[]): Promise<{ status: number; stdout: string;
 
 describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () => {
   test('active TP scenarios: every applied mutant rejects (0 FP) in < 5s', async () => {
-    const r = await cli('--json', '--worlds', '0') // the seeded property lane has its own suite (pre-enqueue-clean-twin-fuzz)
+    const r = await cli('--json')
     assert.equal(r.status, 0, r.stderr)
     const report = JSON.parse(r.stdout) as {
       fixtures: number
@@ -642,9 +641,8 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
       skippedBaselines: unknown[]
       elapsedMs: number
       applied: { fixture: string; mutator: MutatorName }[]
-      modelCheck: { checked: number; counterexamples: unknown[]; skippedBaselines: unknown[] }
-      dbFrame: { realized: number; unrealizedValues: string[]; skippedBaselines: unknown[] }
-      lifecycle: { checked: number; unrealizedInvariants: string[]; skippedBaselines: unknown[] }
+      tierB: { checked: number; counterexamples: unknown[]; unrealizedAxioms: string[] }
+      bmc: { checked: number; counterexamples: unknown[]; unrealizedCells: string[] }
     }
     assert.ok(report.appliedCount > 0, 'vacuous fuzz run')
     assert.deepEqual(report.counterexamples, [])
@@ -659,21 +657,18 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
       report.applied.every(
         a =>
           a.fixture.startsWith('tests/parity/tp-scenarios/') ||
-          a.fixture.startsWith('tests/parity/corpus/'),
+          a.fixture.startsWith('tests/parity/corpus/') ||
+          a.fixture.startsWith('tests/helpers/dj-dbop-bracket.ts#'),
       ),
-      'every seed is a TP scenario KIS capture or a recorded corpus causal TP',
+      'every seed is a TP scenario KIS capture, a recorded corpus TP or a host DB row bracket',
     )
     assert.ok(report.applied.some(a => a.fixture.startsWith('tests/parity/tp-scenarios/')))
     assert.ok(report.applied.some(a => a.fixture.startsWith('tests/parity/corpus/')))
-    assert.ok(report.modelCheck.checked > 0, 'vacuous relational model check')
-    assert.deepEqual(report.modelCheck.counterexamples, [])
-    assert.deepEqual(report.modelCheck.skippedBaselines, [])
-    assert.ok(report.dbFrame.realized > 0, 'vacuous DB-frame sub-cube')
-    assert.deepEqual(report.dbFrame.unrealizedValues, [])
-    assert.deepEqual(report.dbFrame.skippedBaselines, [])
-    assert.ok(report.lifecycle.checked > 0, 'vacuous lifecycle invariants')
-    assert.deepEqual(report.lifecycle.unrealizedInvariants, [])
-    assert.deepEqual(report.lifecycle.skippedBaselines, [])
+    for (const lane of [report.tierB, report.bmc]) {
+      assert.ok(lane.checked > 0, 'vacuous lane')
+      assert.deepEqual(lane.counterexamples, [])
+    }
+    assert.deepEqual([report.tierB.unrealizedAxioms, report.bmc.unrealizedCells], [[], []])
     assert.ok(
       new Set(report.applied.map(a => a.mutator)).size >= 4,
       'most mutator classes reach the kernel',
@@ -731,12 +726,13 @@ describe('fuzzer entries (real process)', () => {
     assert.equal(r.status, 2, r.stderr)
     assert.match(r.stderr, /full run .*node scripts\/kernel-clean-twin-scenario-fuzzer\.mts/)
   })
-  test('both entries reject a bad flag with exit 2', () => {
-    for (const entry of ['kernel-clean-twin-fuzzer.mts', 'kernel-clean-twin-scenario-fuzzer.mts']) {
-      const r = spawnEntry(entry, '--fast', '--worlds', 'x')
-      assert.equal(r.status, 2, `${entry}: ${r.stderr}`)
-      assert.match(r.stderr, /needs an integer/)
-    }
+  test('both entries reject an unknown flag, the retired property-world ones included, with exit 2', () => {
+    for (const entry of ['kernel-clean-twin-fuzzer.mts', 'kernel-clean-twin-scenario-fuzzer.mts'])
+      for (const flag of ['--worlds', '--seed']) {
+        const r = spawnEntry(entry, '--fast', flag, '0')
+        assert.equal(r.status, 2, `${entry}: ${r.stderr}`)
+        assert.match(r.stderr, new RegExp(`unknown argument ${flag}`))
+      }
   })
 })
 
@@ -819,20 +815,19 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     assert.ok(thrown.lines.some(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_FAILED job=fuzz-stream')))
     assert.equal(existsSync(join(state, 'review-rejects')), false)
   })
-  test('the real fuzzer on this worktree passes the pre-check (the --fast --worlds 0 model summary)', () => {
-    // The pre-check's own argv, plus `--worlds 0`: the 10k worlds run once, in pre-enqueue-clean-twin-fuzz.test.ts.
+  test('the real fuzzer on this worktree passes the pre-check (the --fast summary)', () => {
     const argvs: string[][] = []
     let ms = 0
     let stderr = ''
-    const worlds0 = ((cmd: string, args: readonly string[], opts: object) => {
+    const timed = ((cmd: string, args: readonly string[], opts: object) => {
       argvs.push([...args])
       const started = performance.now()
-      const r = spawnSync(cmd, [...args, '--worlds', '0'], opts)
+      const r = spawnSync(cmd, args, opts)
       ms = performance.now() - started
       stderr = String(r.stderr ?? '')
       return r
     }) as typeof spawnSync
-    const { out, lines } = run(REPO, join(scratch, 'state-real'), worlds0)
+    const { out, lines } = run(REPO, join(scratch, 'state-real'), timed)
     assert.deepEqual(argvs, [[CLEAN_TWIN_FUZZER_REL, '--fast']])
     checkPerfBudget({
       file: import.meta.filename,
@@ -844,13 +839,8 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     const pass = lines.find(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_PASS job=fuzz-stream '))
     assert.match(
       pass ?? lines.join('\n'),
-      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ model_unrealized=\d+ tierb_anchors=[1-9]\d* tierb_checked=[1-9]\d* tierb_recall_flips=\d+ bmc_families=[1-9]\d* bmc_checked=[1-9]\d* bmc_unrealized=0 bmc_tp=[1-9]\d* bmc_missing_guards=0 bmc_tp_cells=[1-9]\d* bmc_indeterminate=\d+ bmc_known_live=\d+ db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 .*lifecycle_checked=\d+/,
+      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 tierb_anchors=[1-9]\d* tierb_checked=[1-9]\d* tierb_recall_flips=\d+ bmc_families=7 bmc_checked=[1-9]\d* bmc_unrealized=0 bmc_tp=[1-9]\d* bmc_missing_guards=0 bmc_tp_cells=[1-9]\d* bmc_indeterminate=\d+ bmc_known_live=\d+ elapsedMs=\d+/,
     )
-    assert.match(
-      pass ?? '',
-      / db_create_seeds=[1-9]\d* db_create_arms=12 db_create_points=\d+ db_create_cells=\d+ db_create_realized=[1-9]/,
-    )
-    assert.doesNotMatch(pass ?? '', /property_worlds=/)
     assert.doesNotMatch(stderr, /CLEAN_TWIN_FP/)
     // Only a BMC family's declared live pin may print one, each counted in the summary.
     const known = stderr.split('\n').filter(l => l.startsWith('KNOWN_LIVE_P0 '))

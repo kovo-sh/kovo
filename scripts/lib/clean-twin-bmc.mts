@@ -15,7 +15,7 @@
  * harness-misuse code (or no code, or a malformed spec it did not declare) before the guard under test could see it.
  *
  * Adding a family is one new `clean-twin-bmc-family-<name>.mts` file (`clean-twin-bmc-registry.mts` discovers it); its
- * `BmcFamilyFact` arm is declared here.
+ * `BmcFamilyFact` arm is declared here and its id in `clean-twin-bmc-ids.mts`.
  */
 import type {
   EntityTenantBinding,
@@ -38,16 +38,10 @@ import type {
   SealedBrowserStackCustody,
   SealedCdpWireExchange,
 } from '../../src/server/kernel/oracles/browser-csrf.ts'
+import type { BmcFamilyId } from './clean-twin-bmc-ids.mts'
 import { type BmcShrunkWitness, deepFreeze, shrinkBmcWitness } from './clean-twin-bmc-shrink.mts'
 
-export type BmcFamilyId =
-  | 'jwt_auth'
-  | 'header_redirect_cors'
-  | 'causal_tenancy_rbac'
-  | 'state_race'
-  | 'db_bracket'
-  | 'browser_csrf'
-  | 'missing_auth'
+export { BMC_FAMILY_IDS, type BmcFamilyId } from './clean-twin-bmc-ids.mts'
 export type BmcTier = 'fast' | 'deep'
 
 /** Host custody of one forged-JWT round: what the host forged and minted, never what the verdict should be. */

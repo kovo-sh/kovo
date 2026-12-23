@@ -1,8 +1,8 @@
 /**
  * Tier-B small-scope exhaustive axiom check over the REAL kernel (Audit 15 section 3; pure, deterministic, `$0`).
  *
- * The relational model (`clean-twin-model-checker.mts`) only asks "does a clean twin refuse?". Tier B asks whether the
- * verdict respects the kernel's algebra under evidence edits that must never mint a confirmation. Every edit is applied
+ * The bounded model checker (`clean-twin-bmc.mts`) asks "does a clean twin refuse?". Tier B asks whether the verdict
+ * respects the kernel's algebra under evidence edits that must never mint a confirmation. Every edit is applied
  * to each REFUSED anchor (the seed's realized one-axis must-reject neighbours) and must leave it refused:
  *
  * - `A1_wire_loss`: one exchange's response cut on the wire, or two cited role exchanges cut together. Losing bytes
@@ -29,7 +29,7 @@ import {
   type ModelCell,
   type ModelEvaluator,
   type ModelSeed,
-} from './clean-twin-model-checker.mts'
+} from './clean-twin-model-cells.mts'
 import {
   compact,
   credentialOf,

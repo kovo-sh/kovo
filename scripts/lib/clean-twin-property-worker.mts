@@ -1,7 +1,6 @@
 /**
  * `worker_threads` body of the clean-twin fuzzer's pool (`clean-twin-worker-pool.mts`): answers every `PoolJob`
- * message with exactly one `PoolReply` — a world chunk's `PropertyShard` over the job's precomputed tables, the
- * relational model check's (or its Tier-B axiom check's) report over the job's seed, one bounded-model-checker
+ * message with exactly one `PoolReply` — the Tier-B axiom check's report over the job's seed, one bounded-model-checker
  * family's report, or a fuzz shard's report. It reads no disk but the family modules a `bmc` job loads, and recomputes
  * no other job's inputs; a job that throws replies `threw` (a deterministic fault), so only a dead worker is an infra
  * fault. Messages are handled strictly in order, so a `close` never cuts off an earlier job's reply. The pool's `close`
@@ -16,19 +15,13 @@ import { loadBmcFamilies } from './clean-twin-bmc-registry.mts'
 import { runBmcSuite } from './clean-twin-bmc.mts'
 import { MODEL_EVALUATORS } from './clean-twin-corpus-seeds.mts'
 import { evaluateFuzzSubject } from './clean-twin-fuzz-shards.mts'
-import { modelCheck } from './clean-twin-model-checker.mts'
 import { fuzzCleanTwins } from './clean-twin-mutator.mts'
-import { runWorldRange } from './clean-twin-property-fuzzer.mts'
 import { tierBCheck } from './clean-twin-tierb-axioms.mts'
 import type { PoolJob, PoolMessage, PoolReplies, PoolReply } from './clean-twin-worker-pool.mts'
 import { assertNever } from '../../src/shared/run-status.ts'
 
 async function runJob(job: PoolJob): Promise<PoolReplies[PoolJob['kind']]> {
   switch (job.kind) {
-    case 'worlds':
-      return runWorldRange(job)
-    case 'model':
-      return modelCheck(job.seeds, MODEL_EVALUATORS)
     case 'tierb':
       return tierBCheck(job.seeds, MODEL_EVALUATORS)
     case 'fuzz':

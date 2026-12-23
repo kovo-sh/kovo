@@ -1,6 +1,6 @@
 /**
- * Family M clean-twin mutators (`scripts/lib/clean-twin-mutators-dbrow.mts`) and the DB-create sub-cube
- * (`scripts/lib/clean-twin-model-dbcreate.mts`) on the real kernel (<1s, $0).
+ * Family M clean-twin mutators (`scripts/lib/clean-twin-mutators-dbrow.mts`) and the fuzzer's scoped seed lanes that
+ * replay them (`fuzzScopedSeeds`, `scripts/lib/clean-twin-fuzz-shards.mts`) on the real kernel (<1s, $0).
  *
  * The seed is the corpus DB-plane owner-create TP (`r305-dbob-create-binding-tp`, loaded by
  * `clean-twin-corpus-seeds.mts` exactly as `tests/kernel-parity-pin.test.ts` judges it). Every variant point applies,
@@ -14,14 +14,13 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 
 import { CORPUS_REL, loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
-import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
+import { evaluateFuzzSubject, fuzzScopedSeeds } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import {
   CLEAN_TWIN_MUTATORS,
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import { modelCheckDbCreate } from '../scripts/lib/clean-twin-model-dbcreate.mts'
 import {
   computeDbSnapshotDigest,
   type HostDbRowSnapshotFact,
@@ -110,7 +109,8 @@ const PIN_FILES = readdirSync(CORPUS_REL)
   .sort()
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'))
 
-const seeds = loadAllCorpusSeeds().dbCreate
+const corpus = loadAllCorpusSeeds()
+const seeds = corpus.dbCreate
 const seed = seeds.find(f => f.fixture === SEED_ID)
 const inputOf = (s: FuzzSubject): TenancyCanaryInput => {
   assert.equal(s.kind, 'oracle_input')
@@ -228,16 +228,22 @@ describe('Family M DB-create clean-twin mutators (real kernel)', () => {
       }
   })
 
-  test('DB-create sub-cube: every point realized alone, 0 FP; a blind kernel is caught on every realized cell', () => {
-    const report = modelCheckDbCreate(seeds, evaluateFuzzSubject)
-    assert.equal(report.arms, 12)
-    assert.equal(report.points, POINTS.length)
-    assert.deepEqual(report.unrealizedPoints, [])
+  test('the scoped seed lanes replay every point, the revocation mutator and both DB row brackets, 0 FP', () => {
+    const report = fuzzScopedSeeds(corpus)
     assert.deepEqual(report.skippedBaselines, [])
     assert.deepEqual(report.counterexamples, [])
-    assert.ok(report.realized > POINTS.length, 'no depth-2 cell realized')
-    const blind = modelCheckDbCreate(seeds, () => ({ confirmed: true, rejectedBy: null }))
-    assert.equal(blind.counterexamples.length, blind.realized)
+    const on = (at: (fixture: string) => boolean): Set<string> =>
+      new Set(
+        report.applied.filter(a => at(a.fixture)).map(a => `${a.mutator}(${String(a.variant)})`),
+      )
+    assert.deepEqual([...on(f => f === SEED_ID)].sort(), Object.keys(EXPECTED).sort())
+    const revocation = new Set(corpus.lifecycle.map(f => f.fixture))
+    assert.deepEqual([...on(f => revocation.has(f))], ['revokeEffect401To403(null)'])
+    for (const mode of ['read', 'write']) {
+      const bracket = on(f => f === `tests/helpers/dj-dbop-bracket.ts#${mode}`)
+      for (const m of ['dropOwnershipDigest', 'mutateFrontierTemporal', 'hoistGrantBeforeS0'])
+        assert.ok(bracket.has(`${m}(null)`), `${mode}: ${m}`)
+    }
   })
 
   test('every r305-dbob FP corpus pin rejects end to end AND trips its exact attestDbOwnerCreate guard', () => {

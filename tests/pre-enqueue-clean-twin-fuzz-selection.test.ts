@@ -1,6 +1,6 @@
 /**
- * Selection pins (real repo, the merge gate's graph selector `selectGraphTests`). The 10k-world clean-twin fuzz suite
- * (`tests/pre-enqueue-clean-twin-fuzz.test.ts`, ~96 CPU-s) runs only when an input it reads changes. It was an
+ * Selection pins (real repo, the merge gate's graph selector `selectGraphTests`). The real-lane clean-twin fuzz suite
+ * (`tests/pre-enqueue-clean-twin-fuzz.test.ts`, ~31 CPU-s) runs only when an input it reads changes. It was an
  * always-on repo guard (git over the repo; the quirk-kit / corpus walks with an unresolved root; the full fuzzer's
  * scenario-lane and merge-infra module graphs); now its edges are the `--fast` fuzzer's own closure (kernel,
  * clean-twin scripts and mutators, the parity corpus) plus the gate lane it pins (`clean-twin-fuzz-grader.mts`).
@@ -34,10 +34,10 @@ import {
 import { importGraphSession, listFastTests } from '../scripts/lib/test-impact.ts'
 import { REPO_ROOT } from './helpers/test-impact-fixture.ts'
 
-const FUZZ_10K = 'tests/pre-enqueue-clean-twin-fuzz.test.ts'
+const FUZZ_LANE = 'tests/pre-enqueue-clean-twin-fuzz.test.ts'
 const FUZZ_GATE = 'tests/pre-enqueue-clean-twin-fuzz-gate.test.ts'
-const PINNED = [FUZZ_10K, FUZZ_GATE]
-const cacheDir = mkdtempSync(join(tmpdir(), 'kovo-fuzz-10k-guards-'))
+const PINNED = [FUZZ_LANE, FUZZ_GATE]
+const cacheDir = mkdtempSync(join(tmpdir(), 'kovo-fuzz-lane-guards-'))
 after(() => rmSync(cacheDir, { recursive: true, force: true }))
 
 /** The repo-guard scan with only the pinned suites' entries derived (from scratch, one derive lane). */
@@ -67,10 +67,10 @@ const graphs = {
   guards: (root: string) => (guardScan ??= pinnedGuardScan(root)),
 }
 
-/** Whether the merge gate's graph lane runs `suite` (default: the 10k suite) for a diff of `file` alone. */
+/** Whether the merge gate's graph lane runs `suite` (default: the lane suite) for a diff of `file` alone. */
 function selects(
   file: string,
-  suite: string = FUZZ_10K,
+  suite: string = FUZZ_LANE,
 ): { readonly selected: boolean; readonly how: string } {
   const sel = selectGraphTests(
     REPO_ROOT,
@@ -84,7 +84,7 @@ function selects(
   return { selected: sel.selectedTests.includes(suite), how: sel.reason }
 }
 
-test('unrelated scripts / src files and the scenario entry never select the 10k suite', () => {
+test('unrelated scripts / src files and the scenario entry never select the lane suite', () => {
   for (const file of [
     'scripts/lib/kovo-dispatch-gate-repair.mts',
     'src/server/app/cli/doctor-cli.ts',
@@ -101,6 +101,7 @@ test('a kernel file, a clean-twin script, the fuzzer and the gate lane select it
     'scripts/lib/clean-twin-mutator.mts',
     'scripts/kernel-clean-twin-fuzzer.mts',
     'scripts/lib/clean-twin-fuzz-grader.mts',
+    'scripts/lib/clean-twin-bmc-family-csrf.mts',
   ]) {
     const r = selects(file)
     assert.equal(r.selected, true, `${file}: ${r.how}`)
