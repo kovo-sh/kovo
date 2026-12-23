@@ -40,6 +40,12 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
     // The host sends each trigger right after its own store (`store_n < trigger_n < store_{n+1}`).
     trigger_not_after_store: 'integrity',
     trigger_bracket_unbound: 'integrity',
+    // The host draws the stored schedule (2 baselines + K >= 19 fresh pairs, balanced, alternating tail, never
+    // globally alternating) uniformly at random after every pre-window exchange: a schedule it never attested, one too
+    // short or one a lagged / toggling clean twin could match deterministically is a host integrity fault.
+    stored_schedule_unattested: 'integrity',
+    stored_schedule_too_short: 'integrity',
+    stored_schedule_predictable: 'integrity',
     baseline_not_repeated: 'integrity',
     arm_unsealable: 'integrity',
     arm_missing: 'integrity',

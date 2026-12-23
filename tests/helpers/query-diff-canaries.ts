@@ -14,7 +14,7 @@ import type { OrderEpochId } from '../../src/server/core/ports/kernel-host-ports
 import { unicodeTokens } from '../../src/server/core/text/unicode-tokens.ts'
 import {
   settleQueryDifferentialRound,
-  type QueryDiffRound,
+  type FirstOrderQueryDiffRound,
   type QueryDiffVerdict,
   type QueryDiffVulnClass,
 } from '../../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
@@ -50,7 +50,7 @@ export interface QueryDiffInput {
 const FIXTURE_EPOCH = 'query-diff-fixture' as OrderEpochId
 
 /** The fixture as the host's six-arm round (module doc): each arm stamped by its `seq` rank on one counter. */
-export function sixArmRound(input: QueryDiffInput): QueryDiffRound {
+export function sixArmRound(input: QueryDiffInput): FirstOrderQueryDiffRound {
   const { baseline, pair1, pair2 } = input
   const repeat = {
     ...baseline,
@@ -74,7 +74,7 @@ export function sixArmRound(input: QueryDiffInput): QueryDiffRound {
       const span = { orderEpochId: FIXTURE_EPOCH, startOrder: at, endOrder: at + 1 }
       return [n, { ...e, stamp: { kind: 'stamped', span } }]
     }),
-  ) as unknown as QueryDiffRound['arms']
+  ) as unknown as FirstOrderQueryDiffRound['arms']
   return {
     vulnClass: input.vulnClass,
     arms,

@@ -2,7 +2,7 @@
   "id": "r305-o56-e2-second-order-ebpf-clean-twin-fp",
   "side": "fp",
   "archetype": "stored-second-order-and-ebpf-exec-clean-twin-fp",
-  "description": "OPUS56-E2 (rejecting FP, R3-05): two-step store -> trigger query_differential rounds (stored_trigger_abba) and the lab-only host_exec_observer blind_exec channel. A clean target that stores the operand as data (exact or prefix label match) reads true != base or true = false on the trigger reads and never confirms; slot-carrying, unbracketed or reordered triggers reject; an exec channel confirms only on an exec naming the evaluated value inside the probe bracket over a complete, attested envelope with a silent literal control. e2Pins: the loopback outcomes, run by tests/stored-second-order-and-ebpf-exec-loopback.test.ts.",
+  "description": "OPUS56-E2 (rejecting FP, R3-05) + R3-05 P0 9fe8c1d82c: two-step store -> trigger query_differential rounds (stored_trigger_abba: two baselines then K = 19 fresh pairs in a host-randomized balanced schedule whose last three injected steps alternate and which is never globally alternating) and the lab-only host_exec_observer blind_exec channel. A clean target that stores the operand as data (exact, excluded or prefix label match) reads true != base or true = false on the trigger reads and never confirms; the lag-3 counterexample (a trigger reading the store three steps late, which the fixed six-arm ABBA window confirmed deterministically) and every lag 1..38 read two opposite polarities alike, and an unattested, short or predictable schedule, a period-2 toggle and slot-carrying, unbracketed or reordered triggers reject; an exec channel confirms only on an exec naming the evaluated value inside the probe bracket over a complete, attested envelope with a silent literal control. e2Pins: the loopback outcomes, run by tests/stored-second-order-and-ebpf-exec-loopback.test.ts.",
   "covers": {
     "files": [
       "src/server/kernel/causal/effects/observational-quotient-effect.ts",
@@ -140,7 +140,16 @@
         "confirmed": true,
         "reasonCode": "confirmed"
       },
-      "description": "Vulnerable twin: the trigger read interprets the stored rule, so base = true != false on the six trigger reads (stored_trigger_abba)."
+      "description": "Vulnerable twin: the trigger read interprets the stored rule, so base = true != false on all 2 + 2K trigger reads of a host-randomized K = 19 schedule (stored_trigger_abba)."
+    },
+    {
+      "id": "o56-e2-stored-rule-inverted-vulnerable",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "description": "Vulnerable twin, inverted render: the trigger lists what the stored rule excludes, so base = true = empty != false; still a blind boolean stored read and still confirmed."
     },
     {
       "id": "o56-e2-stored-label-exact-clean-twin",
@@ -159,6 +168,69 @@
         "reasonCode": "false_arm_not_differs"
       },
       "description": "Clean twin: the stored value is matched as a data prefix; true and false trigger reads stay equal."
+    },
+    {
+      "id": "o56-e2-stored-lag-3-exact-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "ambiguous_repeat_volatile"
+      },
+      "description": "R3-05 P0 9fe8c1d82c counterexample: an exact-label clean twin whose trigger reads the store three steps late after the first-order window (the six-arm window read (0, 0, 0, ITEM, ITEM, 0) = base ~ true != false). On the pinned S_19 schedule the late reads split one polarity and never confirm."
+    },
+    {
+      "id": "o56-e2-stored-lag-3-excluded-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "ambiguous_repeat_volatile"
+      },
+      "description": "R3-05 P0 9fe8c1d82c counterexample: an exclusion-label clean twin reading the store three steps late (byte-identical to a vulnerable target on the six-arm window); on the pinned S_19 schedule it never confirms."
+    },
+    {
+      "id": "o56-e2-stored-period-2-toggle",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "false_arm_not_differs"
+      },
+      "description": "A trigger read that alternates per read, ignoring the stores: the repeated baseline drifts and no polarity is constant, so it never confirms."
+    },
+    {
+      "id": "o56-e2-stored-schedule-unattested",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "stored_schedule_unattested"
+      },
+      "description": "The vulnerable round with scheduleCustody 'unattested': no host-randomized draw, fail closed."
+    },
+    {
+      "id": "o56-e2-stored-schedule-too-short",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "stored_schedule_too_short"
+      },
+      "description": "A balanced, alternating-tail schedule of K = 18 pairs on the vulnerable target: under the 19-pair floor."
+    },
+    {
+      "id": "o56-e2-stored-schedule-tail-predictable",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "stored_schedule_predictable"
+      },
+      "description": "A balanced K = 19 schedule whose last three injected steps do not alternate: a lagged clean twin could match it."
+    },
+    {
+      "id": "o56-e2-stored-schedule-globally-alternating",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "stored_schedule_predictable"
+      },
+      "description": "The globally alternating T F T F ... schedule: a period-2 toggle matches it."
     },
     {
       "id": "o56-e2-stored-first-order-reading",

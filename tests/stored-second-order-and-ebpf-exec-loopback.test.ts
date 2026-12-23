@@ -1,11 +1,13 @@
 /**
  * @kernel OPUS56-E2 (A5#4 + A5#2) unmocked loopback E2E, R3-05 rejecting FP pin
  * `r305-o56-e2-second-order-ebpf-clean-twin-fp`:
- *  - two-step `store -> trigger` `query_differential` rounds against a REAL `127.0.0.1` target: a store request
- *    carries the slot, one identical trigger read follows every store, settled by the one authoritative
- *    `settleQueryDifferentialRound` (`stored_trigger_abba` plane). The target that interprets its stored rule
- *    confirms; clean twins that keep the stored value as data (exact / prefix label match) reject, as do unbracketed,
- *    slot-carrying or first-order-only readings of the vulnerable round;
+ *  - two-step `store -> trigger` `query_differential` rounds against a REAL `127.0.0.1` target: two baselines then
+ *    K = 19 fresh pairs in a host-randomized balanced schedule, each store carrying the slot and followed by one
+ *    identical trigger read, settled by the one authoritative `settleQueryDifferentialRound` (`stored_trigger_abba`).
+ *    A target that interprets its stored rule (normal or inverted render) confirms; clean twins that keep the stored
+ *    value as data (exact / excluded / prefix label match), read it `k` steps late (R3-05 P0 9fe8c1d82c) or toggle
+ *    per read reject, as do unattested, short or predictable schedules and unbracketed, slot-carrying or
+ *    first-order-only readings of the vulnerable round;
  *  - lab `blind_exec` over the `host_exec_observer` channel: a REAL AF_UNIX sensor daemon streams `execve` frames to
  *    the real `LabEbpfSensorCollector` + `LabPhysicalSensorJournal` (one shared host order clock), judged by the real
  *    `evaluateBlindExecEffect`. Only an exec naming the evaluated value inside the probe bracket confirms; argv-only
@@ -13,13 +15,13 @@
  * Fakes sit only at the outer edges (the loopback HTTP target, the sensor daemon socket, Docker's pid lookup).
  */
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomInt } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { OrderEpochId } from '../src/server/core/ports/kernel-host-ports.ts'
@@ -36,9 +38,10 @@ import {
   type BlindExecEffectInput,
   type HostExchangeSpan,
 } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
-import type {
-  QuotientArmName,
-  QuotientCanary,
+import {
+  STORED_SCHEDULE_PAIR_FLOOR,
+  type QuotientCanary,
+  type StoredPolarity,
 } from '../src/server/kernel/causal/effects/observational-quotient-effect.ts'
 import {
   listenDisposable,
@@ -55,6 +58,7 @@ import {
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { mintBooleanOperands } from '../src/server/verify/coding-prove/prove-byte-parity.ts'
 import { QUERY_DIFFERENTIAL_REJECT_CODES } from '../src/server/verify/leads/reject-codes/query-differential.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE = 'r305-o56-e2-second-order-ebpf-clean-twin-fp'
@@ -89,45 +93,94 @@ const json = (res: ServerResponse, value: unknown): void => {
   res.end(JSON.stringify(value))
 }
 
-// ---- A5#4: two-step store -> trigger ----
+// ---- A5#4: two-step store -> trigger over a host-randomized K = 19 schedule ----
 
-/** How the target reads its stored rule on the trigger: interpreted, or kept as data (two clean twins). */
-type StoreMode = 'stored_rule_interpreted' | 'stored_label_exact' | 'stored_label_prefix'
+/** How the target reads its stored rule on the trigger: interpreted (normal / inverted render), or kept as data. */
+type StoreMode =
+  | 'stored_rule_interpreted'
+  | 'stored_rule_inverted'
+  | 'stored_label_exact'
+  | 'stored_label_excluded'
+  | 'stored_label_prefix'
 const BASE = '7'
 const ITEM = Object.freeze({ id: 7, title: 'Quarterly plan' })
 
 function visible(mode: StoreMode, stored: string): boolean {
   const w = stored.split(' ')
+  const rule = w[0] === BASE && (w.length === 1 || (w.length === 3 && w[1] === w[2]))
   switch (mode) {
     case 'stored_rule_interpreted':
-      return w[0] === BASE && (w.length === 1 || (w.length === 3 && w[1] === w[2]))
+      return rule
+    case 'stored_rule_inverted':
+      return !rule
     case 'stored_label_exact':
       return stored === BASE
+    case 'stored_label_excluded':
+      return stored !== BASE
     case 'stored_label_prefix':
       return w[0] === BASE
   }
 }
 
-async function storeTarget(t: TestContext, mode: StoreMode): Promise<string> {
-  let stored = ''
+/** `lag`: the trigger reads the write `lag` stores back (0 = its own store); `toggle`: alternates per read. */
+interface TargetOpts {
+  readonly lag?: number
+  readonly toggle?: boolean
+}
+
+async function storeTarget(
+  t: TestContext,
+  mode: StoreMode,
+  opts: TargetOpts = {},
+): Promise<string> {
+  const writes: string[] = []
+  let reads = 0
   return listenHttp(t, (req, body, res) => {
     const url = new URL(req.url ?? '/', 'http://target.invalid')
     if (req.method === 'POST' && url.pathname === '/prefs') {
-      stored = new URLSearchParams(body).get('rule') ?? ''
+      writes.push(new URLSearchParams(body).get('rule') ?? '')
       return json(res, { ok: true })
     }
-    const items = visible(mode, stored) ? [ITEM] : []
+    const stored = writes[writes.length - 1 - (opts.lag ?? 0)] ?? ''
+    const items = (opts.toggle ? reads++ % 2 === 0 : visible(mode, stored)) ? [ITEM] : []
     return json(res, { items, total: items.length })
   })
 }
 
 const EPOCH = 'o56-e2-loopback-round' as OrderEpochId
+const K = STORED_SCHEDULE_PAIR_FLOOR
+const pol = (s: string): StoredPolarity[] => [...s].map(c => (c === 'T' ? 'true' : 'false'))
+/** A fixed member of `S_19` (balanced, tail `F T F`, not globally alternating) for the pinned reason codes. */
+const PINNED = pol(`${'TTFF'.repeat(8)}FTTFTF`)
 
-/** The host's six-arm stored round over real sends, every exchange stamped on one counter. */
-async function storedRound(
-  origin: string,
-  opts: { readonly triggerCarriesSlot?: boolean } = {},
-): Promise<StoredQueryDiffRound> {
+/** The fake host's uniform draw from `S_k`: alternating tail, the rest shuffled, redrawn on a global alternation. */
+function drawSchedule(k: number): StoredPolarity[] {
+  for (;;) {
+    const tail = pol(randomInt(2) === 0 ? 'TFT' : 'FTF')
+    const lead = pol(
+      'T'.repeat(k - tail.filter(x => x === 'true').length) +
+        'F'.repeat(k - tail.filter(x => x === 'false').length),
+    )
+    for (let j = lead.length - 1; j > 0; j -= 1) {
+      const r = randomInt(j + 1)
+      ;[lead[j], lead[r]] = [lead[r]!, lead[j]!]
+    }
+    const s = [...lead, ...tail]
+    if (s.some((x, j) => j > 0 && x === s[j - 1])) return s
+  }
+}
+
+interface RoundOpts {
+  readonly triggerCarriesSlot?: boolean
+  readonly schedule?: readonly StoredPolarity[]
+}
+
+/**
+ * The host's stored round over real sends, every exchange stamped on one counter: the first-order ABBA window it
+ * settled before (pre-window traffic), then two baselines and `schedule`'s fresh pairs, each store followed by its
+ * trigger read.
+ */
+async function storedRound(origin: string, opts: RoundOpts = {}): Promise<StoredQueryDiffRound> {
   let order = 0
   let n = 0
   const send = async (method: string, path: string, body?: string): Promise<QueryDiffExchange> => {
@@ -155,40 +208,72 @@ async function storedRound(
     }
   }
   const used = new Set<string>()
-  const [r1, r2] = [1, 2].map(() => mintBooleanOperands(used, 'numeric', p => `h:${p}`))
-  const values: Record<QuotientArmName, string> = {
-    base_1: BASE,
-    base_2: BASE,
-    true_1: `${BASE} ${r1!.aValue} ${r1!.bEqualValue}`,
-    false_1: `${BASE} ${r1!.aValue} ${r1!.bUnequalValue}`,
-    false_2: `${BASE} ${r2!.aValue} ${r2!.bUnequalValue}`,
-    true_2: `${BASE} ${r2!.aValue} ${r2!.bEqualValue}`,
+  const mint = () => mintBooleanOperands(used, 'numeric', p => `h:${p}`)
+  type Minted = ReturnType<typeof mint>
+  const rule = (r: Minted, p: StoredPolarity) =>
+    `${BASE} ${r.aValue} ${p === 'true' ? r.bEqualValue : r.bUnequalValue}`
+  const store = (value: string) =>
+    send('POST', '/prefs', new URLSearchParams({ rule: value }).toString())
+  const [w1, w2] = [mint(), mint()]
+  for (const v of [
+    BASE,
+    BASE,
+    rule(w1, 'true'),
+    rule(w1, 'false'),
+    rule(w2, 'false'),
+    rule(w2, 'true'),
+  ])
+    await store(v)
+  const schedule = opts.schedule ?? drawSchedule(K)
+  const pairs = schedule.filter(p => p === 'true').map(mint)
+  const step = async (value: string) => {
+    const s = await store(value)
+    const q = opts.triggerCarriesSlot ? `?${new URLSearchParams({ v: value })}` : ''
+    return { store: s, trigger: await send('GET', `/report${q}`) }
   }
-  const arms = {} as Record<QuotientArmName, QueryDiffExchange>
-  const triggers = {} as Record<QuotientArmName, QueryDiffExchange>
-  // Host send order: base_1 < base_2 < t1 < f1 < f2 < t2, each store followed by its trigger read.
-  for (const name of ['base_1', 'base_2', 'true_1', 'false_1', 'false_2', 'true_2'] as const) {
-    arms[name] = await send(
-      'POST',
-      '/prefs',
-      new URLSearchParams({ rule: values[name] }).toString(),
-    )
-    const q = opts.triggerCarriesSlot ? `?${new URLSearchParams({ v: values[name] })}` : ''
-    triggers[name] = await send('GET', `/report${q}`)
-  }
+  const baselines = [await step(BASE), await step(BASE)] as const
+  const next: Record<StoredPolarity, number> = { true: 0, false: 0 }
+  const injected: StoredQueryDiffRound['injected'][number][] = []
+  for (const polarity of schedule)
+    injected.push({ polarity, ...(await step(rule(pairs[next[polarity]++]!, polarity))) })
   // The host's `mintedCanary`: the words whose position differs between a minted true / false operand.
-  const canary = (r: typeof r1): QuotientCanary => {
-    const [tt, ft] = [unicodeTokens(r!.bEqualValue), unicodeTokens(r!.bUnequalValue)]
+  const canary = (r: Minted): QuotientCanary => {
+    const [tt, ft] = [unicodeTokens(r.bEqualValue), unicodeTokens(r.bUnequalValue)]
     const words = [...new Set(tt.filter((w, i) => w !== ft[i]))]
-    return { kind: 'host_minted', value: words.join(' '), entropyBits: r!.entropyBits }
+    return { kind: 'host_minted', value: words.join(' '), entropyBits: r.entropyBits }
   }
   return {
     vulnClass: 'sqli_boolean',
     order: 'store_then_trigger',
-    arms,
-    triggers,
-    roundCanaries: { round_1: canary(r1), round_2: canary(r2) },
+    scheduleCustody: 'host_randomized',
+    baselines,
+    injected,
+    pairCanaries: pairs.map(canary),
   }
+}
+
+/** The vulnerable round's stores read first-order: two pairs nested ABBA (`t f f t` / `f t t f`), the store reads. */
+function firstOrderReading(r: StoredQueryDiffRound): FirstOrderQueryDiffRound {
+  const of = (p: StoredPolarity) => r.injected.flatMap((s, i) => (s.polarity === p ? [i] : []))
+  const [ts, fs] = [of('true'), of('false')]
+  for (let a = 0; a < ts.length; a += 1)
+    for (let b = a + 1; b < ts.length; b += 1) {
+      const [ta, fa, tb, fb] = [ts[a]!, fs[a]!, ts[b]!, fs[b]!]
+      if ((ta < fa && fa < fb && fb < tb) || (fa < ta && ta < tb && tb < fb))
+        return {
+          vulnClass: r.vulnClass,
+          arms: {
+            base_1: r.baselines[0].store,
+            base_2: r.baselines[1].store,
+            true_1: r.injected[ta]!.store,
+            false_1: r.injected[fa]!.store,
+            true_2: r.injected[tb]!.store,
+            false_2: r.injected[fb]!.store,
+          },
+          roundCanaries: { round_1: r.pairCanaries[a]!, round_2: r.pairCanaries[b]! },
+        }
+    }
+  throw new Error('schedule holds no nested ABBA pair')
 }
 
 const settle = (r: StoredQueryDiffRound | FirstOrderQueryDiffRound) =>
@@ -199,9 +284,13 @@ const expectPin = (id: string, r: StoredQueryDiffRound | FirstOrderQueryDiffRoun
   assert.equal(v.confirmed, p.expected.confirmed, `${id}: ${v.reasonCode} (${v.reason})`)
   assert.equal(v.reasonCode, p.expected.reasonCode, id)
 }
+const expectRejected = (label: string, r: StoredQueryDiffRound): void => {
+  const v = settle(r)
+  assert.equal(v.confirmed, false, `${label}: ${v.reasonCode} (${v.reason})`)
+}
 
 describe('A5#4 two-step store -> trigger query_differential over a real loopback target', () => {
-  it('pins the corpus case: rejecting FP, with a confirming vulnerable twin', () => {
+  it('pins the corpus case: rejecting FP, with confirming vulnerable twins', () => {
     assert.equal(corpus.id, CASE)
     assert.equal(corpus.side, 'fp')
     assert.equal(corpus.expected.confirmed, false)
@@ -209,9 +298,26 @@ describe('A5#4 two-step store -> trigger query_differential over a real loopback
     assert.ok(corpus.e2Pins.filter(p => p.side === 'fp').every(p => !p.expected.confirmed))
   })
 
-  it('vulnerable: a target interpreting its stored rule confirms on the trigger reads', async t => {
-    const round = await storedRound(await storeTarget(t, 'stored_rule_interpreted'))
-    expectPin('o56-e2-stored-rule-interpreted-vulnerable', round)
+  it('the pinned schedule is a member of S_19', () => {
+    assert.equal(PINNED.length, 2 * K)
+    assert.equal(PINNED.filter(p => p === 'true').length, K)
+    assert.ok(PINNED.at(-1) !== PINNED.at(-2) && PINNED.at(-2) !== PINNED.at(-3))
+    assert.ok(PINNED.some((p, j) => j > 0 && p === PINNED[j - 1]))
+  })
+
+  it('vulnerable: a blind stored rule confirms on the trigger reads, normal and inverted render', async t => {
+    const normal = await storedRound(await storeTarget(t, 'stored_rule_interpreted'))
+    assert.equal(normal.injected.length, 2 * K)
+    expectPin('o56-e2-stored-rule-interpreted-vulnerable', normal)
+    expectPin(
+      'o56-e2-stored-rule-inverted-vulnerable',
+      await storedRound(await storeTarget(t, 'stored_rule_inverted')),
+    )
+    // Schedule-independent: the pinned schedule confirms too.
+    const pinned = await storedRound(await storeTarget(t, 'stored_rule_interpreted'), {
+      schedule: PINNED,
+    })
+    assert.equal(settle(pinned).confirmed, true)
   })
 
   it('clean_twin_negative_control: a stored value kept as data never confirms', async t => {
@@ -225,13 +331,62 @@ describe('A5#4 two-step store -> trigger query_differential over a real loopback
     )
   })
 
+  it('clean_twin_negative_control (R3-05 P0 9fe8c1d82c): a trigger reading a store k steps late never confirms', async t => {
+    // The fixed six-arm ABBA window confirmed the lag-3 twins deterministically; the pinned counterexample.
+    expectPin(
+      'o56-e2-stored-lag-3-exact-clean-twin',
+      await storedRound(await storeTarget(t, 'stored_label_exact', { lag: 3 }), {
+        schedule: PINNED,
+      }),
+    )
+    expectPin(
+      'o56-e2-stored-lag-3-excluded-clean-twin',
+      await storedRound(await storeTarget(t, 'stored_label_excluded', { lag: 3 }), {
+        schedule: PINNED,
+      }),
+    )
+    for (const lag of [1, 2, 3, 4, 5, 6, 37, 38, 39, 100])
+      for (const mode of ['stored_label_exact', 'stored_label_excluded'] as const)
+        expectRejected(`${mode} lag ${lag}`, await storedRound(await storeTarget(t, mode, { lag })))
+  })
+
+  it('clean_twin_negative_control: a period-2 toggling trigger read never confirms', async t => {
+    expectPin(
+      'o56-e2-stored-period-2-toggle',
+      await storedRound(await storeTarget(t, 'stored_label_exact', { toggle: true }), {
+        schedule: PINNED,
+      }),
+    )
+    expectRejected(
+      'toggle',
+      await storedRound(await storeTarget(t, 'stored_label_exact', { toggle: true })),
+    )
+  })
+
+  it('fail closed: an unattested, short or predictable schedule rejects on the vulnerable target', async t => {
+    const origin = await storeTarget(t, 'stored_rule_interpreted')
+    const round = await storedRound(origin)
+    assert.equal(settle(round).confirmed, true)
+    expectPin('o56-e2-stored-schedule-unattested', { ...round, scheduleCustody: 'unattested' })
+    expectPin(
+      'o56-e2-stored-schedule-too-short',
+      await storedRound(origin, { schedule: drawSchedule(K - 1) }),
+    )
+    expectPin(
+      'o56-e2-stored-schedule-tail-predictable',
+      await storedRound(origin, { schedule: pol(`${'TTFF'.repeat(8)}TFTTFF`) }),
+    )
+    expectPin(
+      'o56-e2-stored-schedule-globally-alternating',
+      await storedRound(origin, { schedule: pol('TF'.repeat(K)) }),
+    )
+  })
+
   it('clean_twin_negative_control: the vulnerable round read first-order only (store responses) rejects', async t => {
-    const {
-      order: _o,
-      triggers: _t,
-      ...firstOrder
-    } = await storedRound(await storeTarget(t, 'stored_rule_interpreted'))
-    expectPin('o56-e2-stored-first-order-reading', firstOrder)
+    const round = await storedRound(await storeTarget(t, 'stored_rule_interpreted'), {
+      schedule: PINNED,
+    })
+    expectPin('o56-e2-stored-first-order-reading', firstOrderReading(round))
   })
 
   it('fail closed: slot-carrying, reordered, overlapping or uncited triggers reject', async t => {
@@ -241,47 +396,110 @@ describe('A5#4 two-step store -> trigger query_differential over a real loopback
       await storedRound(origin, { triggerCarriesSlot: true }),
     )
     const round = await storedRound(origin)
-    // SYNTHETIC reorderings of the recorded stamps (the wire bytes stay as recorded).
-    const restamp = (name: QuotientArmName, startOrder: number, endOrder: number) => ({
+    // SYNTHETIC restamps of the recorded stamps (the wire bytes stay as recorded).
+    const withTrigger = (k: number, trigger: QueryDiffExchange): StoredQueryDiffRound => ({
       ...round,
-      triggers: {
-        ...round.triggers,
-        [name]: {
-          ...round.triggers[name],
-          stamp: { kind: 'stamped', span: { orderEpochId: EPOCH, startOrder, endOrder } },
-        },
-      },
+      injected: round.injected.map((s, j) => (j === k ? { ...s, trigger } : s)),
     })
-    const s = (n: QuotientArmName) => {
-      const st = round.arms[n].stamp
-      assert.equal(st.kind, 'stamped')
-      return st.kind === 'stamped' ? st.span : { startOrder: 0, endOrder: 0 }
+    const restamp = (k: number, startOrder: number, endOrder: number) =>
+      withTrigger(k, {
+        ...round.injected[k]!.trigger,
+        stamp: { kind: 'stamped', span: { orderEpochId: EPOCH, startOrder, endOrder } },
+      })
+    const span = (e: QueryDiffExchange) => {
+      assert.equal(e.stamp.kind, 'stamped')
+      return e.stamp.kind === 'stamped' ? e.stamp.span : { startOrder: 0, endOrder: 0 }
     }
+    const store0 = span(round.injected[0]!.store)
     // The trigger read before its own store completed: it cannot observe that store.
-    expectPin(
-      'o56-e2-trigger-before-store',
-      restamp('true_1', s('true_1').startOrder, s('true_1').startOrder),
-    )
-    // The trigger read after the next arm's store: it observes another arm's state.
+    expectPin('o56-e2-trigger-before-store', restamp(0, store0.startOrder, store0.startOrder))
+    // The trigger read after the next step's store: it observes another step's state.
+    const store1 = span(round.injected[1]!.store)
     expectPin(
       'o56-e2-trigger-after-next-store',
-      restamp('true_1', s('false_1').endOrder + 1000, s('false_1').endOrder + 1001),
+      restamp(0, store1.endOrder + 1000, store1.endOrder + 1001),
     )
-    const unstamped = {
-      ...round,
-      triggers: {
-        ...round.triggers,
-        false_2: { ...round.triggers.false_2, stamp: { kind: 'unstamped' as const } },
-      },
-    }
+    const last = round.injected.length - 1
+    const unstamped = withTrigger(last, {
+      ...round.injected[last]!.trigger,
+      stamp: { kind: 'unstamped' },
+    })
     assert.equal(settle(unstamped).reasonCode, 'arm_unstamped')
-    const reused = { ...round, triggers: { ...round.triggers, true_2: round.triggers.true_1 } }
-    assert.equal(settle(reused).reasonCode, 'duplicate_exchange')
+    assert.equal(
+      settle(withTrigger(1, round.injected[0]!.trigger)).reasonCode,
+      'duplicate_exchange',
+    )
   })
 
   it('every new stored-round reject code is registered', () => {
-    for (const code of ['trigger_variance', 'trigger_not_after_store', 'trigger_bracket_unbound'])
+    for (const code of [
+      'trigger_variance',
+      'trigger_not_after_store',
+      'trigger_bracket_unbound',
+      'stored_schedule_unattested',
+      'stored_schedule_too_short',
+      'stored_schedule_predictable',
+    ])
       assert.ok(code in QUERY_DIFFERENTIAL_REJECT_CODES.kernel, code)
+  })
+})
+
+// ---- A5#4 host path: CodingProveHost -> recordedTrigger -> storedRandomizedWindow -> untouched kernel ----
+
+describe('A5#4 host-randomized stored window through the real prove host (loopback)', () => {
+  const disposers: Array<() => Promise<void> | void> = []
+  after(async () => {
+    for (const fn of disposers.reverse()) await fn()
+  })
+  /** `interpreted`: the report applies the stored `a = b` predicate; `label_exact`: lists the row iff the stored value is the base. */
+  async function hostTarget(t: TestContext, mode: 'interpreted' | 'label_exact', lag = 0) {
+    const writes: string[] = []
+    return listenHttp(t, (req, body, res) => {
+      if (req.method === 'POST') {
+        writes.push(String((JSON.parse(body) as { rule?: unknown }).rule ?? ''))
+        return json(res, { ok: true })
+      }
+      const stored = writes[writes.length - 1 - lag] ?? ''
+      const eq = /(\d+)\s*=\s*(\d+)/.exec(stored)
+      const shown = mode === 'interpreted' ? !eq || Number(eq[1]) === Number(eq[2]) : stored === '1'
+      return json(res, { rows: shown ? [{ id: 1, label: 'alpha-record' }] : [] })
+    })
+  }
+  const SCRIPT = `
+    const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
+    const store = v => kovo.http('anonymous', { method: 'POST', url: '/prefs', json: { rule: v } });
+    const read = () => kovo.http('anonymous', { method: 'GET', url: '/report' });
+    await store(bp.base);
+    kovo.bind({ baseline: await store(bp.base) });
+    await store(bp.trueArm);
+    await read();
+    await store(bp.falseArm);
+    await read();
+  `
+  async function prove(target: string) {
+    const rt = await createSeamScanRuntime({ target })
+    disposers.push(() => rt.dispose())
+    const out = await rt.kernel.runProofScript({
+      oracle: 'query_differential',
+      mode: 'sqli_boolean',
+      script: SCRIPT,
+    })
+    return { out, windows: rt.counters()['coding_prove.query_diff.stored_randomized_replay'] ?? 0 }
+  }
+
+  it('vulnerable: the host draws the schedule, sends 2 + 2K steps and the kernel confirms', async t => {
+    const { out, windows } = await prove(await hostTarget(t, 'interpreted'))
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.ok(windows >= 1, `stored windows: ${windows}`)
+    // The receipt cites every store and trigger of the 2 + 2K steps (80 exchanges at K = 19).
+    const receipt = (out as { receipt?: { round1?: { exchangeIds?: readonly string[] } } }).receipt
+    assert.equal(new Set(receipt?.round1?.exchangeIds).size, 4 + 4 * K)
+  })
+
+  it('clean_twin_negative_control (R3-05 P0 9fe8c1d82c): a lag-3 exact-label twin never confirms', async t => {
+    const { out, windows } = await prove(await hostTarget(t, 'label_exact', 3))
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.ok(windows >= 1, `stored windows: ${windows}`)
   })
 })
 

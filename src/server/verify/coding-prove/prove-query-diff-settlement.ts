@@ -4,23 +4,30 @@
  * `observational_quotient` window (`sixArmWindow`) and judged by the untouched kernel adapter
  * (`settleQueryDifferentialRound`) through the non-authz custody dispatcher. A first-order round the kernel rejects
  * whose recorded true / false stores were each followed by one identical handle-free read (`recordedTrigger`) is
- * re-judged as a two-step `store -> trigger` round: the host replays the fresh window with that trigger read sent
- * right after every store (`storedSixArmWindow`). The script's own return value is never consulted.
+ * re-judged as a two-step `store -> trigger` round: the host mints K fresh pairs, draws a uniformly random balanced
+ * polarity schedule only after every pre-window exchange committed, and sends two baselines plus the K pairs in that
+ * order, with the trigger read right after every store (`storedRandomizedWindow`). The script's own return value is
+ * never consulted.
  */
+import { randomInt } from 'node:crypto'
 import type { OrderEpochId } from '../../core/ports/kernel-host-ports.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import { unicodeTokens } from '../../core/text/unicode-tokens.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type {
+  FirstOrderQueryDiffRound,
   QueryDiffExchange,
-  QueryDiffRound,
   QueryDiffVulnClass,
   StoredQueryDiffRound,
 } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
-import type {
-  QuotientArmName,
-  QuotientCanary,
-  RoundCanaries,
+import {
+  STORED_SCHEDULE_PAIR_FLOOR,
+  type QuotientArmName,
+  type QuotientCanary,
+  type RoundCanaries,
+  type StoredInjectedStep,
+  type StoredPolarity,
+  type StoredSchedule,
+  type StoredStep,
 } from '../../kernel/causal/effects/observational-quotient-effect.ts'
 import {
   dispatchNonAuthzCustody,
@@ -41,6 +48,8 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import {
+  mintDisjointFreshPairs,
+  pairCanaryWords,
   replayFreshSecondPair,
   replayHostSixArmWindow,
   untriedBooleanStyleReplays,
@@ -66,8 +75,7 @@ const MODEL_SUPPLIED: QuotientCanary = Object.freeze({ kind: 'model_supplied' })
 
 /** The words whose position differs between a minted true / false operand (`a a b b` / `a b b a` -> `a b`). */
 function mintedCanary(trueText: string, falseText: string, entropyBits: number): QuotientCanary {
-  const [t, f] = [unicodeTokens(trueText), unicodeTokens(falseText)]
-  const words = t.length === f.length ? [...new Set(t.filter((w, i) => w !== f[i]))] : []
+  const words = pairCanaryWords(trueText, falseText)
   return words.length > 0
     ? { kind: 'host_minted', value: words.join(' '), entropyBits }
     : MODEL_SUPPLIED
@@ -137,9 +145,9 @@ export async function settleQueryDifferential(
   const settleArms = async (abba: readonly RecordedRoundExchange[]): Promise<Settled> => {
     const window = await sixArmWindow(replayCtx, baselineEx, abba)
     if (window.kind === 'refused') return window
-    const round = sealQueryDiffRound(core, state, vulnClass, window.window, null)
+    const round = sealSixArmRound(core, state, vulnClass, window.window)
     const out = dispatchNonAuthzCustody({ family: 'query_differential', input: round })
-    return { kind: 'settled', window: window.window, triggers: null, out }
+    return { kind: 'settled', exchangeIds: ARM_NAMES.map(n => window.window[n].exchangeId), out }
   }
   const path = normalizePathTemplate(trueEx.path)
   let settled = await settleArms([trueEx, falseEx, pair2.trueEx, pair2.falseEx])
@@ -157,28 +165,22 @@ export async function settleQueryDifferential(
   }
   const trigger = settled.out.confirmed ? null : recordedTrigger(state, trueEx, falseEx)
   if (trigger !== null) {
-    const abba = [trueEx, falseEx, pair2.trueEx, pair2.falseEx]
-    const stored = await storedSixArmWindow(replayCtx, baselineEx, abba, trigger)
+    const stored = await storedRandomizedWindow(replayCtx, baselineEx, trigger)
     if (stored.kind === 'refused') replays.push(`store_then_trigger -> ${stored.reason}`)
     else {
-      const round = sealQueryDiffRound(core, state, vulnClass, stored.window, stored.triggers)
+      const round = sealStoredRound(core, state, vulnClass, stored.schedule)
       const out = dispatchNonAuthzCustody({ family: 'query_differential', input: round })
       replays.push(`store_then_trigger -> ${out.reasonCode}`)
-      if (out.confirmed)
-        settled = { kind: 'settled', window: stored.window, triggers: stored.triggers, out }
+      const steps = [...stored.schedule.baselines, ...stored.schedule.injected]
+      const exchangeIds = steps.flatMap(x => [x.store.exchangeId, x.trigger.exchangeId])
+      if (out.confirmed) settled = { kind: 'settled', exchangeIds, out }
     }
   }
-  const { window, triggers, out } = settled
+  const { exchangeIds, out } = settled
   core.onCounter?.(`coding_prove.query_differential.observational_quotient.${out.reasonCode}`)
   const replayNote =
     replays.length > 0 ? `; host replayed untried boolean styles: ${replays.join(', ')}` : ''
-  const receipt = {
-    vulnClass,
-    witnessId: out.witnessId,
-    exchangeIds: ARM_NAMES.flatMap(n =>
-      triggers === null ? [window[n].exchangeId] : [window[n].exchangeId, triggers[n].exchangeId],
-    ),
-  }
+  const receipt = { vulnClass, witnessId: out.witnessId, exchangeIds }
   return relayCustodyOutcome(out, path, receipt, `${out.reason}${replayNote}`)
 }
 
@@ -195,9 +197,8 @@ const ARM_NAMES: readonly QuotientArmName[] = [
 type Settled =
   | {
       readonly kind: 'settled'
-      readonly window: HostSixArmWindow
-      /** A two-step stored round's trigger read per store arm; `null`: a first-order round. */
-      readonly triggers: TriggerWindow | null
+      /** Every exchange the settled round cites, in window order (a stored round: each store, then its trigger). */
+      readonly exchangeIds: readonly string[]
       readonly out: NonAuthzCustodyOutcome
     }
   | Extract<HostSixArmReplay, { readonly kind: 'refused' }>
@@ -226,9 +227,6 @@ async function sixArmWindow(
   return replayHostSixArmWindow(ctx, baselineEx, abba[0]!, abba[1]!)
 }
 
-/** The trigger read the host sent right after each store arm of a two-step window. */
-type TriggerWindow = Readonly<Record<QuotientArmName, RecordedRoundExchange>>
-
 /**
  * The model's recorded trigger read of a two-step stored round, or `null`: the exchanges recorded right after the
  * settled true and false stores are one identical request (method, target, body) carrying no host-minted handle and
@@ -252,54 +250,82 @@ function recordedTrigger(
 }
 
 /**
- * A2 / A5#4: the host-replayed two-step window. The one host window replay (`replayHostSixArmWindow`: fresh mints,
- * `base_1 < base_2 < t1 < f1 < f2 < t2`) with the recorded trigger read re-sent verbatim right after each store, so
- * every trigger observes exactly its own store's state (`store_n < trigger_n < store_{n+1}` on the round counter).
+ * One uniform draw from `S_K` (`STORED_SCHEDULE_PAIR_FLOOR`): the tail `(T, F, T)` or `(F, T, F)` with probability 1/2
+ * each (both classes hold `C(2K - 3, K - 2)` sequences), the remaining `K` / `K` polarities shuffled uniformly
+ * (Fisher-Yates over `crypto.randomInt`), redrawn on the two global alternations (probability `2^-32.08`).
  */
-async function storedSixArmWindow(
-  ctx: QueryDiffReplayContext,
-  baselineEx: RecordedRoundExchange,
-  abba: readonly RecordedRoundExchange[],
-  trigger: RecordedRoundExchange,
-): Promise<
-  | {
-      readonly kind: 'replayed'
-      readonly window: HostSixArmWindow
-      readonly triggers: TriggerWindow
+function drawStoredSchedule(k: number): readonly StoredPolarity[] {
+  for (;;) {
+    const tail: StoredPolarity[] =
+      randomInt(2) === 0 ? ['true', 'false', 'true'] : ['false', 'true', 'false']
+    const count = (p: StoredPolarity) => k - tail.filter(x => x === p).length
+    const lead: StoredPolarity[] = [
+      ...Array.from({ length: count('true') }, () => 'true' as const),
+      ...Array.from({ length: count('false') }, () => 'false' as const),
+    ]
+    for (let j = lead.length - 1; j > 0; j -= 1) {
+      const r = randomInt(j + 1)
+      ;[lead[j], lead[r]] = [lead[r]!, lead[j]!]
     }
-  | Extract<HostSixArmReplay, { readonly kind: 'refused' }>
-> {
-  const after = new Map<string, RecordedRoundExchange>()
-  const paired: QueryDiffReplayContext = {
-    ...ctx,
-    replay: async (src, swaps) => {
-      const store = await ctx.replay(src, swaps)
-      after.set(store.exchangeId, await ctx.replay(trigger, []))
-      return store
-    },
+    const schedule = [...lead, ...tail]
+    if (schedule.some((x, j) => j > 0 && x === schedule[j - 1])) return schedule
   }
-  const r = await replayHostSixArmWindow(paired, baselineEx, abba[0]!, abba[1]!)
-  if (r.kind === 'refused') return r
-  const triggers = Object.fromEntries(
-    ARM_NAMES.map(n => [n, after.get(r.window[n].exchangeId)!]),
-  ) as Record<QuotientArmName, RecordedRoundExchange>
-  return { kind: 'replayed', window: r.window, triggers }
 }
 
 /**
- * Seals one window for the kernel: each arm's raw wire planes, its host order stamp on the round counter
- * (`prove-host-order.ts`, one round epoch; never dispatched by this round = `unstamped`) and the arms' host-minted
- * round canaries (`roundCanaryOf`). The kernel decodes, resolves the slot and judges every rule itself.
+ * A2 / A5#4 (R3-05 P0 9fe8c1d82c): the host-randomized two-step window. The host mints K = 19 fresh pairs with
+ * pairwise-disjoint canary words (`mintDisjointFreshPairs`), then, only after every pre-window exchange committed,
+ * draws the polarity schedule (`drawStoredSchedule`) and sends `base_1`, `base_2` (the baseline verbatim) and the 2K
+ * injected stores in schedule order (pair `k` = the `k`-th true and the `k`-th false), the recorded trigger read
+ * re-sent verbatim right after every store: `2 + 2K` store -> trigger steps, 80 exchanges, one strict chain on the
+ * round counter. A clean twin reading a store late can never know the schedule it must match. Refuses
+ * `operand_not_host_fresh` when the settled arms carry no host mint record; transport failures throw.
  */
-function sealQueryDiffRound(
+async function storedRandomizedWindow(
+  ctx: QueryDiffReplayContext,
+  baselineEx: RecordedRoundExchange,
+  trigger: RecordedRoundExchange,
+): Promise<
+  | { readonly kind: 'replayed'; readonly schedule: StoredSchedule<RecordedRoundExchange> }
+  | Extract<HostSixArmReplay, { readonly kind: 'refused' }>
+> {
+  const pairs = mintDisjointFreshPairs(ctx, ctx.trueEx, ctx.falseEx, STORED_SCHEDULE_PAIR_FLOOR)
+  if (pairs === null) return { kind: 'refused', reason: 'operand_not_host_fresh' }
+  ctx.core.onCounter?.('coding_prove.query_diff.stored_randomized_replay')
+  const polarities = drawStoredSchedule(STORED_SCHEDULE_PAIR_FLOOR)
+  const step = async (
+    src: RecordedRoundExchange,
+    swaps: Parameters<QueryDiffReplayContext['replay']>[1],
+  ): Promise<StoredStep<RecordedRoundExchange>> => {
+    const store = await ctx.replay(src, swaps)
+    return { store, trigger: await ctx.replay(trigger, []) }
+  }
+  const base_1 = await step(baselineEx, [])
+  const base_2 = await step(baselineEx, [])
+  const next: Record<StoredPolarity, number> = { true: 0, false: 0 }
+  const injected: StoredInjectedStep<RecordedRoundExchange>[] = []
+  for (const polarity of polarities) {
+    const pair = pairs[next[polarity]++]!
+    const sent =
+      polarity === 'true' ? await step(ctx.trueEx, pair.t) : await step(ctx.falseEx, pair.f)
+    injected.push({ polarity, ...sent })
+  }
+  return {
+    kind: 'replayed',
+    schedule: { scheduleCustody: 'host_randomized', baselines: [base_1, base_2], injected },
+  }
+}
+
+/**
+ * Seals one exchange for the kernel: its raw wire planes and its host order stamp on the round counter
+ * (`prove-host-order.ts`, one round epoch; never dispatched by this round = `unstamped`).
+ */
+function exchangeSealer(
   core: ProveHostCore,
   state: RoundState,
-  vulnClass: QueryDiffVulnClass,
-  w: HostSixArmWindow,
-  triggers: TriggerWindow | null,
-): QueryDiffRound {
+): (ex: RecordedRoundExchange) => QueryDiffExchange {
   const epoch = `round-host-order:${core.runId}:${state.round}` as OrderEpochId
-  const seal = (ex: RecordedRoundExchange): QueryDiffExchange => {
+  return ex => {
     const { sentOrder, doneOrder } = roundHostOrder(state, ex.exchangeId)
     const { seq: _seq, ...wire } = toOutcomeOracleExchange(ex)
     return {
@@ -313,20 +339,56 @@ function sealQueryDiffRound(
             },
     }
   }
-  const round = {
+}
+
+/**
+ * Seals one six-arm window: each arm (`exchangeSealer`) and the arms' host-minted round canaries (`roundCanaryOf`).
+ * The kernel decodes, resolves the slot and judges every rule itself.
+ */
+function sealSixArmRound(
+  core: ProveHostCore,
+  state: RoundState,
+  vulnClass: QueryDiffVulnClass,
+  w: HostSixArmWindow,
+): FirstOrderQueryDiffRound {
+  const seal = exchangeSealer(core, state)
+  return {
     vulnClass,
-    arms: Object.fromEntries(ARM_NAMES.map(n => [n, seal(w[n])])) as QueryDiffRound['arms'],
+    arms: Object.fromEntries(
+      ARM_NAMES.map(n => [n, seal(w[n])]),
+    ) as FirstOrderQueryDiffRound['arms'],
     roundCanaries: roundCanariesOf(state, [w.true_1, w.false_1, w.true_2, w.false_2]),
   }
-  if (triggers === null) return round
-  const stored: StoredQueryDiffRound = {
-    ...round,
+}
+
+/**
+ * Seals one host-randomized stored schedule: every store and trigger (`exchangeSealer`), the host's
+ * `scheduleCustody`, and pair `k`'s canary from the mint record its `k`-th true and false stores carry.
+ */
+function sealStoredRound(
+  core: ProveHostCore,
+  state: RoundState,
+  vulnClass: QueryDiffVulnClass,
+  s: StoredSchedule<RecordedRoundExchange>,
+): StoredQueryDiffRound {
+  const seal = exchangeSealer(core, state)
+  const step = (x: StoredStep<RecordedRoundExchange>): StoredStep<QueryDiffExchange> => ({
+    store: seal(x.store),
+    trigger: seal(x.trigger),
+  })
+  const stores = (p: StoredPolarity) => s.injected.filter(x => x.polarity === p).map(x => x.store)
+  const [trues, falses] = [stores('true'), stores('false')]
+  return {
+    vulnClass,
     order: 'store_then_trigger',
-    triggers: Object.fromEntries(
-      ARM_NAMES.map(n => [n, seal(triggers[n])]),
-    ) as StoredQueryDiffRound['triggers'],
+    scheduleCustody: s.scheduleCustody,
+    baselines: [step(s.baselines[0]), step(s.baselines[1])],
+    injected: s.injected.map(x => ({ polarity: x.polarity, ...step(x) })),
+    pairCanaries: trues.map((t, k) => {
+      const f = falses[k]
+      return f === undefined ? MODEL_SUPPLIED : roundCanaryOf(state, t, f)
+    }),
   }
-  return stored
 }
 
 /** The recorded six-arm window (`sixArmWindow`), or `null` when no baseline repeat precedes every ABBA arm. */
