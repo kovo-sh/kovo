@@ -39,9 +39,10 @@
  *   b. real failure -> Claude Opus 5.5 fix (normal merge priority) via `scripts/kovo-dispatch.mjs` on
  *      `agents/ci-heal-<runId>`; if the branch touches a confirmation-kernel file
  *      (`scripts/kernel-manifest.json`), a fresh Opus R3-05 review session adds a rejecting FP pin
- *      + `Reviewed-by:` trailer; then `scripts/merge-stream.sh --clear-red-lock-if <lockId|none>` (only a
- *      merge_batch_main_red lock this heal observed before dispatch is waived, never cleared; a lock replaced meanwhile
- *      blocks the landing) + `git push`;
+ *      + `Reviewed-by:` trailer; then, over a waivable lock, `scripts/merge-stream.sh --clear-red-lock-if <lockId>` (only
+ *      a merge_batch_main_red lock this heal observed before dispatch is waived, never cleared; a lock replaced
+ *      meanwhile blocks the landing) + `git push`; with no lock on disk the branch is enqueued on the merge train
+ *      (lib/ci-heal-enqueue.mts; the train lands + pushes; HEAL_ENQUEUED, never waiting on merge-queue.lock);
  *      a dispatch infra exit (quota-gated / no pool node / unreachable) defers (HEAL_DEFERRED) without burning an attempt;
  *      a landing CONFLICT merges main into the heal branch (lib/ci-heal-land.mts) and lands once more, same attempt;
  *   c. after `--max-attempts` consecutive failed heals: ONE owned fix job (`agents/ci-heal-<runId>-owned`, critical,
@@ -92,6 +93,7 @@ import { currentOwner, ownerAlive } from './lib/boot-safe-lock.mts'
 import { acquirePidLock, releasePidLock } from './lib/pid-claim.mts'
 import { commitHealState, loadState, ownedFixOwnerAlive, saveState, updateHealState, writeFileAtomic } from './lib/ci-heal-state.mts'
 import { VERDICT_FLIP_RE, logMentionsVerdictFlip, mergeBaseIntoHealBranch } from './lib/ci-heal-land.mts'
+import { enqueueArgv, enqueueHealBranch, healLandingFor } from './lib/ci-heal-enqueue.mts'
 import { REMOTE_UNREACHABLE_EXIT_CODE, WAIT_EXIT_CODE } from './pool-scheduler.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
@@ -269,8 +271,9 @@ export function classifyRuns(runs) {
   return { state: 'UNKNOWN', run, lastGreen }
 }
 
-/** A fix for this red run landed: a merged Opus heal attempt or a merged owned fix job (main awaits its CI). */
-const healLanded = (rs) => Boolean(rs?.attempts?.some((a) => a.outcome === 'merged') || rs?.ownedFix?.status === 'merged')
+/** A fix for this red run landed or is on the merge train: a merged / enqueued heal attempt or owned fix job. */
+const HANDED_OFF = new Set(['merged', 'enqueued'])
+const healLanded = (rs) => Boolean(rs?.attempts?.some((a) => HANDED_OFF.has(a.outcome)) || HANDED_OFF.has(rs?.ownedFix?.status))
 
 const clip = (s, n = MAX_LINE_CHARS) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
@@ -848,6 +851,20 @@ export function runCiAutoHeal(opts, deps = {}) {
         if (review.kind === 'inconclusive') return job.defer('kernel_review', rv, review)
         if (review.value !== 0) return job.finish('kernel_review_failed', { ...dispatchFailure(rv), kernelFiles: kernel.files })
       }
+      // Green main (no lock to waive): the merge train lands and pushes it; never wait on its merge-queue.lock.
+      if (healLandingFor(waiveLock).kind === 'enqueue') {
+        const q = enqueueHealBranch({ exec, root, branch: healBranch, priority: job.priority })
+        if (q.kind === 'failed') {
+          const reason = redact(q.output).slice(-MAX_DISPATCH_STDERR_TAIL_CHARS)
+          return job.finish('enqueue_failed', { step: q.step, exitCode: q.code, reason })
+        }
+        job.finish('enqueued', { sha: q.sha, ticket: q.ticket, kernelFiles: kernel.files })
+        const say = deps.stderr ?? ((t) => process.stderr.write(t))
+        say(`HEAL_ENQUEUED run=${runId} branch=${healBranch} sha=${q.sha}\n`)
+        const kernelReviewed = kernel.files.length > 0
+        const result = { status: 'HEAL_ENQUEUED', ...base, attempt: job.attempt, branch: healBranch, sha: q.sha, kernelReviewed }
+        return { code: EXIT.OK, result }
+      }
       const land = () => exec('bash', mergeArgvFor(healBranch), { cwd: root, maxBuffer: 8 * 1024 * 1024, env: mergeEnv })
       let m = land()
       // CONFLICT: main moved while the heal ran. Merge main into the heal branch and land once more in the same attempt
@@ -898,8 +915,9 @@ export function runCiAutoHeal(opts, deps = {}) {
           dispatch: ['node', ...dispatchArgv],
           kernelReview: kernel ? kernel.files.length > 0 : 'after_dispatch',
           kernelFiles: kernel?.files ?? [],
-          merge: ['bash', ...mergeArgvFor(healBranch)],
-          push: ['git', ...pushArgv],
+          ...(healLandingFor(waiveLock).kind === 'enqueue'
+            ? { enqueue: ['node', ...enqueueArgv(healBranch, '<head sha>', priority)] }
+            : { merge: ['bash', ...mergeArgvFor(healBranch)], push: ['git', ...pushArgv] }),
         }
         const result = { status: 'HEAL_OPUS', ...base, dryRun: true, attempt, maxAttempts: opts.maxAttempts, promptFile, plan }
         return { code: EXIT.OK, result: { ...result, ...summary(dossier) } }
@@ -965,7 +983,7 @@ export function runCiAutoHeal(opts, deps = {}) {
         event({ type: 'owned_fix', ...base, status, outcome, ...extra })
         return null
       }
-      const finish = (outcome, extra = {}) => settle(outcome === 'merged' ? 'merged' : 'failed', outcome, extra)
+      const finish = (outcome, extra = {}) => settle(HANDED_OFF.has(outcome) ? outcome : 'failed', outcome, extra)
       // A dispatch-infra deferral restarts the owned job next tick ONCE; a repeat settles it failed (-> escalate).
       const defer = (stage, r, verdict, reason = verdict.detail) => {
         const extra = { ...dispatchFailure(r), fault: verdict.fault, reason }

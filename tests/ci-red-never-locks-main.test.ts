@@ -452,8 +452,10 @@ describe('ci-auto-heal re-reads the red lock on every attempt', () => {
   })
 
   it('a BLOCKED_RED_MAIN landing stops the loop at once: no further attempt, no owned fix, no escalation', t => {
-    // The heal worker succeeds; merge-stream refuses the landing with BLOCKED_RED_MAIN.
+    // The heal worker succeeds; merge-stream (the landing over a waivable lock) refuses it with BLOCKED_RED_MAIN.
     const sb = sandbox(t, TYPECHECK_RED, 'process.exit(0)')
+    const stamped = sb.lock(MAIN_RED_LOCK_SOURCE)
+    assert.equal(stamped.outcome, 'created')
     const r = sb.heal(3)
     assert.equal(r.code, 3, r.stderr)
     assert.equal(r.json.status, 'HEAL_STOPPED_RED_MAIN', JSON.stringify(r.json))
@@ -462,8 +464,8 @@ describe('ci-auto-heal re-reads the red lock on every attempt', () => {
     assert.equal(sb.merges().length, 1)
     assert.match(
       sb.merges()[0],
-      /--clear-red-lock-if none /,
-      'no lock on disk when attempt 1 was gated',
+      new RegExp(`--clear-red-lock-if ${readRedLock(sb.lockFile)?.token} `),
+      'merge-stream waives the lock attempt 1 observed',
     )
     const st = sb.healState()
     assert.deepEqual(
