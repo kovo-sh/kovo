@@ -110,17 +110,25 @@ function displayUrl(raw: string): string {
   }
 }
 
-/** Write `body` to `path` atomically (same-dir temp + rename), owner-only from the first byte. */
-function writeOwnerOnlyFileAtomic(path: string, body: string | Uint8Array): void {
+/**
+ * Write `body` to `path` atomically (same-dir temp + rename), owner-only from the first byte. `validate` runs on
+ * the temp file before the rename, so a body that fails it never replaces (or deletes) an existing `path`.
+ */
+function writeOwnerOnlyFileAtomic(
+  path: string,
+  body: string | Uint8Array,
+  validate: (tmpPath: string) => void,
+): void {
   const tmp = join(dirname(path), `.${randomUUID()}.kovo-tmp`)
   const fd = openSync(tmp, 'wx', 0o600)
   try {
-    writeFileSync(fd, body)
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
-  }
-  try {
+    try {
+      writeFileSync(fd, body)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    validate(tmp)
     renameSync(tmp, path)
   } catch (err) {
     rmSync(tmp, { force: true })
@@ -188,7 +196,7 @@ async function runCaptureCommand(
       const frame = session.latestFrame()
       if (!frame) throw new Error('No screencast frame yet; wait for the page to render.')
       const path = resolve(rest.trim() || 'auth-capture.jpg')
-      writeOwnerOnlyFileAtomic(path, Buffer.from(frame.data, 'base64'))
+      writeOwnerOnlyFileAtomic(path, Buffer.from(frame.data, 'base64'), () => undefined) // any JPEG frame
       console.error(`[kovo] auth-capture: frame saved to ${path}`)
       return 'continue'
     }
@@ -292,13 +300,19 @@ export async function runAuthCaptureCli(argv: readonly string[]): Promise<AgentE
     }
     const bundle = await session.completeCapture()
     const summary = summarizeBrowserStorageBundle(bundle, session.captureMetadata())
-    writeOwnerOnlyFileAtomic(args.out, browserSessionPersonaFile(args, bundle, summary.verifyPath))
-    try {
-      loadPersonaFile(`${args.handle}:${args.out}`, [args.origin], args.localLab)
-    } catch (err) {
-      rmSync(args.out, { force: true })
-      throw new Error(`captured persona file failed to load; removed it: ${(err as Error).message}`)
-    }
+    writeOwnerOnlyFileAtomic(
+      args.out,
+      browserSessionPersonaFile(args, bundle, summary.verifyPath),
+      tmp => {
+        try {
+          loadPersonaFile(`${args.handle}:${tmp}`, [args.origin], args.localLab)
+        } catch (err) {
+          throw new Error(
+            `captured persona file failed to load; ${args.out} left unchanged: ${(err as Error).message}`,
+          )
+        }
+      },
+    )
     const manifest = bundle.custodyManifest
     console.log(
       JSON.stringify({

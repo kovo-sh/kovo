@@ -397,16 +397,17 @@ const hasWriteMethod = (node: ts.Node): boolean =>
       isWriteVerb(p.initializer),
   )
 
-/** The Web Platform request sends: `fetch(...)`, `<user>.fetch(...)` and `new Request(...)`. */
+/**
+ * The request sends as `[input, init]`: `fetch(...)`, `<user>.fetch(...)`, `new Request(...)` and the host
+ * persona send `kovo.http(persona, input, init)` (its persona argument dropped).
+ */
 const requestArgsOf = (node: ts.Node): readonly ts.Expression[] | null => {
   if (ts.isCallExpression(node)) {
     const callee = node.expression
-    const name = ts.isIdentifier(callee)
-      ? callee.text
-      : ts.isPropertyAccessExpression(callee)
-        ? callee.name.text
-        : null
-    return name === 'fetch' ? node.arguments : null
+    if (ts.isIdentifier(callee)) return callee.text === 'fetch' ? node.arguments : null
+    if (!ts.isPropertyAccessExpression(callee)) return null
+    if (callee.name.text === 'fetch') return node.arguments
+    return callee.name.text === 'http' ? node.arguments.slice(1) : null
   }
   if (
     ts.isNewExpression(node) &&
@@ -418,7 +419,7 @@ const requestArgsOf = (node: ts.Node): readonly ts.Expression[] | null => {
 }
 
 /**
- * True when the script SENDS a DELETE / PATCH: a `fetch` / `new Request` whose first argument is a `'DELETE /path'`
+ * True when the script SENDS a DELETE / PATCH: a `fetch` / `new Request` / `kovo.http` whose request input is a `'DELETE /path'`
  * request line, or whose init (inline, or a `const` init passed by name) carries `method: 'DELETE' | 'PATCH'`. A
  * verb that only appears in a log line, a comment or an unsent object is no write probe.
  */
@@ -441,7 +442,7 @@ function sendsWriteVerb(code: string): boolean {
   visit(sf)
   return requests.some(
     ([input, init]) =>
-      (input !== undefined && isWriteVerb(input)) ||
+      (input !== undefined && (isWriteVerb(input) || hasWriteMethod(input))) || // `kovo.http(p, { method, url })`
       (init !== undefined &&
         (hasWriteMethod(init) || (ts.isIdentifier(init) && writeInits.has(init.text)))),
   )

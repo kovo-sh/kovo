@@ -19,7 +19,7 @@
  * CLI (operator / real-process tests): `node scripts/lib/agy-node-registry-auto-refresh.mts [--json]`.
  */
 import { randomUUID } from 'node:crypto'
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGY_NODES_FILE, AGY_PROBE_TIMEOUT_MS, refreshAgyNodes } from './agy-node-registry.mts'
 import { envLayoutPath } from './pool-registry.mts'
@@ -89,12 +89,56 @@ function acquireLock(path: string, nowMs: number, staleMs: number): string | nul
       return body
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || attempt === 1) return null
-      const at = readAt(path, 'at') ?? lockMtime(path) ?? nowMs // a just-released lock reads as live
-      if (nowMs - at < staleMs) return null // a live dispatch holds it: read the cache
-      rmSync(path, { force: true }) // crashed holder: reclaim once
+      try {
+        const seen = readBody(path)
+        if (seen === null) continue // released between our write and read: retry the exclusive create
+        const at = readAt(path, 'at') ?? lockMtime(path) ?? nowMs // a just-released lock reads as live
+        if (nowMs - at < staleMs) return null // a live dispatch holds it: read the cache
+        if (!reclaimStale(path, seen)) return null // a racer re-took it first: its lock is live
+      } catch (reclaimErr) {
+        process.stderr.write(
+          `[agy-node-registry] refresh lock reclaim failed: ${(reclaimErr as Error).message}\n`,
+        )
+        return null // fail closed: read the cache rather than race an unknown holder
+      }
     }
   }
   return null
+}
+
+function readBody(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+}
+
+/**
+ * Reclaim a crashed holder's lock without a read-then-unlink race: atomically move the lock aside and keep it
+ * removed only when the moved file is still the stale body judged; a racer's fresh lock moved by mistake is
+ * restored (`link` never overwrites a third holder's lock). True when the stale lock is gone.
+ */
+function reclaimStale(path: string, staleBody: string): boolean {
+  const aside = `${path}.${randomUUID()}.reclaim`
+  try {
+    renameSync(path, aside)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return true // another reclaimer moved it: retry create
+    throw err
+  }
+  try {
+    if (readFileSync(aside, 'utf8') === staleBody) return true
+    try {
+      linkSync(aside, path) // a racer's fresh lock: put it back
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    }
+    return false
+  } finally {
+    rmSync(aside, { force: true })
+  }
 }
 
 /**

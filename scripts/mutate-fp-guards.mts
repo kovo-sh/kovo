@@ -202,6 +202,17 @@ interface SuiteRun {
   readonly output: string
 }
 
+/** Process groups of the live detached suites: a SIGINT / SIGTERM of this CLI kills them before removing the copy. */
+const liveSuiteGroups = new Set<number>()
+
+const killSuiteGroup = (pid: number): void => {
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err // ESRCH: the group already exited
+  }
+}
+
 /** `node --test <tests>` in `cwd` as its own process group, SIGKILLed as a group after `timeoutMs`. */
 function runSuite(
   cwd: string,
@@ -220,6 +231,8 @@ function runSuite(
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
+    const group = child.pid
+    if (group !== undefined) liveSuiteGroups.add(group)
     let output = ''
     child.stdout.on('data', (b: Buffer) => (output += b.toString('utf8')))
     child.stderr.on('data', (b: Buffer) => (output += b.toString('utf8')))
@@ -229,10 +242,11 @@ function runSuite(
         ? null
         : setTimeout(() => {
             timedOut = true
-            if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL')
+            if (group !== undefined) killSuiteGroup(group)
           }, timeoutMs)
     child.on('error', fail)
     child.on('close', code => {
+      if (group !== undefined) liveSuiteGroups.delete(group)
       if (timer) clearTimeout(timer)
       done({ exitCode: code, timedOut, ms: Math.round(performance.now() - started), output })
     })
@@ -329,6 +343,7 @@ async function main(): Promise<number> {
   const copy = materializeCopy(root)
   const cleanup = (): void => rmSync(copy, { recursive: true, force: true })
   const onSignal = (signal: NodeJS.Signals): void => {
+    for (const group of liveSuiteGroups) killSuiteGroup(group) // detached: the signal never reached them
     cleanup()
     process.exit(signal === 'SIGINT' ? 130 : 143)
   }
