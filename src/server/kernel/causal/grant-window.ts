@@ -74,7 +74,6 @@
  * file SCC.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
-import { foldedId } from './db-row-diff-parties.ts'
 import type { ObligationOrder, ObligationView } from '../primitives/obligation-types.ts'
 import {
   NO_PROVABLE_CREATE_SLOT,
@@ -291,12 +290,15 @@ function candidates(
 }
 
 /**
- * Audit 11 #7: the spelling-free identity of a relayed value (NFKC compatibility fold, then `foldedId`: case fold,
- * cased letters and digits only): a server that normalizes an invite before lookup redeems `KQ7M-XA2P` as `kq7mxa2p` or its fullwidth form, so
- * a relay never hides behind separators, case or compatibility forms. A value with no letter or digit folds to itself.
+ * Audit 11 #7: the spelling-free identity of a relayed value (NFKC compatibility fold, case fold, cased letters and
+ * ASCII digits only, as `foldedId` reads row ids): a server that normalizes an invite before lookup redeems
+ * `KQ7M-XA2P` as `kq7mxa2p` or its fullwidth form, so a relay never hides behind separators, case or compatibility
+ * forms. A value with no cased letter or digit folds to itself.
  */
 function relayFold(v: string): string {
-  const out = foldedId(v.normalize('NFKC'))
+  let out = ''
+  for (const ch of v.normalize('NFKC').toLowerCase())
+    if (ch !== ch.toUpperCase() || (ch >= '0' && ch <= '9')) out += ch
   return out === '' ? v : out
 }
 

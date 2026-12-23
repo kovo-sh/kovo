@@ -22,6 +22,7 @@ import {
   computeDbSnapshotDigest,
   verifyHostDbRowSnapshotFact,
   type DbCellObservation,
+  type DbRowValueClass,
   type DbRowObservation,
   type DbSnapshotPhase,
   type HostDbRowSnapshotFact,
@@ -388,12 +389,30 @@ export function actorLinked(
   )
 }
 
-/** Value classes that never name an entity a grant joins through (a flag or an instant is no handle). */
-const JOIN_INERT_CLASSES: ReadonlySet<string> = new Set(['boolean', 'temporal'])
+/** Whether a cell of this value class can name an entity a grant joins through (a flag or an instant is no handle). */
+function joinsThrough(c: DbRowValueClass): boolean {
+  switch (c) {
+    case 'boolean':
+    case 'temporal':
+      return false
+    case 'text':
+    case 'signed_int':
+    case 'unsigned_int':
+    case 'uuid':
+    case 'json':
+    case 'enum':
+    case 'other':
+      return true
+    default: {
+      const unreachable: never = c
+      throw new TypeError(`unknown db row value class ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
 /** A row's whole-cell join values, folded (`foldedId`); empty foldings never join. */
 function joinValuesOf(r: IndexedRow): string[] {
   return r.row.cells.flatMap(({ valueClass, value: v }) =>
-    v.kind === 'text' && !JOIN_INERT_CLASSES.has(valueClass) && foldedId(v.spelling) !== ''
+    v.kind === 'text' && joinsThrough(valueClass) && foldedId(v.spelling) !== ''
       ? [foldedId(v.spelling)]
       : [],
   )

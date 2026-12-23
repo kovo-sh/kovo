@@ -396,6 +396,13 @@ export const outcomeIsOk = (o: TypedOutcome): boolean => o.kind === 'ok'
 /** Authentication / authorization denial (401 / 403, or a typed `2xx` envelope denial). */
 export const outcomeIsAuthDenial = (o: TypedOutcome): boolean =>
   o.kind === 'unauthenticated' || o.kind === 'forbidden'
+const HTTP_MULTI_STATUS = 207
+/**
+ * Audit 11 #3: a succeeding exchange whose 2xx attests the whole request: never a `207 Multi-Status` (RFC 4918), whose
+ * success lives per item (any item may be the refusal a claim reads).
+ */
+export const outcomeIsWholeOk = (o: TypedOutcome): boolean =>
+  o.kind === 'ok' && o.status !== HTTP_MULTI_STATUS
 /** Not found, including `410 Gone`. */
 export const outcomeIsNotFound = (o: TypedOutcome): boolean => o.kind === 'not_found'
 /** Denied-control outcome: auth denial or a non-`gone` not-found (401 / 403 / 404). */
@@ -696,8 +703,6 @@ function sealedResponseHeaders(
 const denialBasisOf = (o: DenialOutcome): DenialBasis =>
   o.kind === 'redirect' ? 'auth_redirect' : o.source === 'wire' ? 'wire_status' : 'envelope'
 
-const HTTP_MULTI_STATUS = 207
-
 function sealedOf(
   ref: AttestedExchangeRef,
   o: TypedOutcome,
@@ -708,8 +713,7 @@ function sealedOf(
     case 'ok': {
       const partial = transport !== null && envelopeCarriesErrors(transport, json)
       // Audit 11 #3: a `207 Multi-Status` (RFC 4918) answers per item; its 2xx never attests any one item's success.
-      const payload: OkPayload =
-        o.status === HTTP_MULTI_STATUS
+      const payload: OkPayload = !outcomeIsWholeOk(o)
           ? 'partial'
           : !o.substantive
             ? 'empty'

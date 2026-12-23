@@ -584,7 +584,11 @@ function groupTokenJoin(
     text('group', group),
     text('member', prober),
   ])
-  const owner: DbRowObservation['owner'] = { kind: 'owned', principal: prober, tenant: tenant ?? prober }
+  const owner: DbRowObservation['owner'] = {
+    kind: 'owned',
+    principal: prober,
+    tenant: tenant ?? prober,
+  }
   return [link('scope_acl', 'acl-grp', [fk, text('grantee', group)]), { ...membership, owner }]
 }
 

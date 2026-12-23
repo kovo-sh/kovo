@@ -61,7 +61,9 @@ describe('Audit 11 #1 egress_exfil: a cut control echo scan never proves the sil
   }
   const withScan = (input: EgressExfilInput, token: string, cut: 'whole' | 'cut') => ({
     ...input,
-    hits: input.hits.map((h): EgressCallbackHit => (h.token === token ? { ...h, echoScan: cut } : h)),
+    hits: input.hits.map((h): EgressCallbackHit =>
+      h.token === token ? { ...h, echoScan: cut } : h,
+    ),
   })
 
   it('the seed confirms; a cut echo scan on the attested probe hit itself still confirms', () => {
@@ -72,7 +74,10 @@ describe('Audit 11 #1 egress_exfil: a cut control echo scan never proves the sil
 
   it('FP: the control callback past the broker capture bound rejects as egress_exfil_control_echo', () => {
     const input = seed()
-    assert.ok(input.hits.some(h => h.token === input.control.token), 'control fired a callback')
+    assert.ok(
+      input.hits.some(h => h.token === input.control.token),
+      'control fired a callback',
+    )
     const v = assessEgressExfil(withScan(input, input.control.token, 'cut'))
     assert.equal(v.confirmed, false)
     assert.equal(!v.confirmed && v.code, 'egress_exfil_control_echo')
@@ -160,7 +165,16 @@ describe('Audit 11 #2 auth_state_machine: a 202 job queued before B vetoes the r
   const tp = (): RawFactExchangeInput[] => [
     ex('base', 1, 'mallory', 'GET', '/admin/settings', 403, undefined, forbidden),
     ex('ctl', 2, 'mallory', 'POST', '/invitations/accept', 403, { code: 'inv-1' }, forbidden),
-    ex('step', 3, 'mallory', 'POST', '/invitations/accept', 200, { code: 'inv-1', role: 'admin' }, { ok: true }),
+    ex(
+      'step',
+      3,
+      'mallory',
+      'POST',
+      '/invitations/accept',
+      200,
+      { code: 'inv-1', role: 'admin' },
+      { ok: true },
+    ),
     ex('read', 4, 'mallory', 'GET', '/admin/settings', 200, undefined, { plan: 'enterprise' }),
   ]
   const run = (exchanges: readonly RawFactExchangeInput[]) =>
@@ -170,7 +184,16 @@ describe('Audit 11 #2 auth_state_machine: a 202 job queued before B vetoes the r
     })
   /** A prober request before B: answered `status` (`null`: never answered, so no response plane at all). */
   const queued = (status: number | null): RawFactExchangeInput =>
-    ex('queue', 0, 'mallory', 'POST', '/access-requests', status, { scope: 'admin' }, status === null ? undefined : { status: 'queued' })
+    ex(
+      'queue',
+      0,
+      'mallory',
+      'POST',
+      '/access-requests',
+      status,
+      { scope: 'admin' },
+      status === null ? undefined : { status: 'queued' },
+    )
 
   it('the seed confirms; a synchronously completed 200 act before B keeps it confirming', () => {
     assert.equal(run(tp()).confirmed, true, run(tp()).reason)

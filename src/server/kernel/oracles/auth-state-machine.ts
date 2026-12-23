@@ -826,10 +826,7 @@ export function evaluateAuthStateMachineOracle(
   // Audit 11 #2: a pending wire act (`202 Accepted`, RFC 9110: not yet completed; or unanswered) of any actor issued
   // before R, even before B, other than T may land its effect inside B..R, so R's success is no longer T's.
   const pending = (x: FactExchange): boolean =>
-    x !== t &&
-    x !== r &&
-    (x.status === HTTP_ACCEPTED || x.status === null) &&
-    !v.before(r, x)
+    x !== t && x !== r && (x.status === HTTP_ACCEPTED || x.status === null) && !v.before(r, x)
   if (!deniedWrite && graph.exchanges.some(pending))
     return reject(
       'confounding_transition_in_window',

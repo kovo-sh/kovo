@@ -341,7 +341,10 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
       h.token === token && h.tokenRunId === input.runId && h.hmacVerified === true
   // Audit 11 #1: a cut echo scan on any callback but an attested probe one may hide a principal_b echo (silence unproven).
   if (input.hits.some(h => h.echoScan !== 'whole' && !attested(probe.token)(h)))
-    return no('egress_exfil_control_echo', 'A callback echo scan was cut: the twin is not provably silent.')
+    return no(
+      'egress_exfil_control_echo',
+      'A callback echo scan was cut: the twin is not provably silent.',
+    )
   // (c) Silent twin: no principal_b secret on the control's token, nor on any token other than the probe's.
   if (input.hits.some(h => h.token !== probe.token && victimEchoOf(h) !== null))
     return no('egress_exfil_control_echo', 'A principal_b secret was echoed off the probe token.')

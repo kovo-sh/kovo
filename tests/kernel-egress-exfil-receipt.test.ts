@@ -146,7 +146,16 @@ describe('egress_exfil signed receipt replay (C80-SF)', () => {
 
   it('signs the echo plane only when present (legacy OOB signatures stay byte-stable)', () => {
     const [event] = signEchoReceiptEvents(
-      [{ token: 'tok', tokenRunId: 'run', hmacVerified: true, receivedAtMs: 5, echoes: [], echoScan: 'whole' }],
+      [
+        {
+          token: 'tok',
+          tokenRunId: 'run',
+          hmacVerified: true,
+          receivedAtMs: 5,
+          echoes: [],
+          echoScan: 'whole',
+        },
+      ],
       'k',
     )
     const { echoDigests: _plane, callbackSignature: sig, ...legacy } = event!

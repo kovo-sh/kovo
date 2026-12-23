@@ -330,7 +330,11 @@ function oobArmsRound(
     })
   send('ex-control', t0, `https://${CONTROL}.invalid/`)
   send('ex-probe', t0 + 100, `${at.liveBase}/${LIVE}`)
-  const hit = { protocol: 'https', echoScan: 'whole' as const, ...(peer ? { peerAttestation: peer } : {}) }
+  const hit = {
+    protocol: 'https',
+    echoScan: 'whole' as const,
+    ...(peer ? { peerAttestation: peer } : {}),
+  }
   const custody: Record<string, HostOobCarrierCustody> = {
     [CONTROL]: {
       ...{ role: 'inert', issuedAtMs: t0, sends: 1, observedUntilMs: t0 + 50 },
@@ -737,10 +741,11 @@ describe('peerAttestation wiring into oob_custody arms', () => {
       () => [fact],
       OOB_DIRECT_TARGET,
     ).custodyOf(token)
+    // No capture bound cut any of these hits: each echo scan read the whole callback.
     assert.deepEqual(custody?.hits, [
-      { protocol: 'http', receivedAtMs: 10, peerAttestation: forged },
-      { protocol: 'http', receivedAtMs: 11 },
-      { protocol: 'http', receivedAtMs: 12, peerAttestation: ATTESTED },
+      { protocol: 'http', receivedAtMs: 10, peerAttestation: forged, echoScan: 'whole' },
+      { protocol: 'http', receivedAtMs: 11, echoScan: 'whole' },
+      { protocol: 'http', receivedAtMs: 12, peerAttestation: ATTESTED, echoScan: 'whole' },
     ])
   })
 
