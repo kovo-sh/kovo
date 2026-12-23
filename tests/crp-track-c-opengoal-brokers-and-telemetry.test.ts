@@ -20,7 +20,11 @@ import { ProveRejectTally } from '../src/server/engine/coding-swarm/root-finish-
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { all, evaluateObligationTree, need } from '../src/server/kernel/primitives/obligation-core.ts'
+import {
+  all,
+  evaluateObligationTree,
+  need,
+} from '../src/server/kernel/primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../src/server/kernel/primitives/obligation-types.ts'
 import { sealFactTranscript } from '../src/server/kernel/support/tenancy-wire-primitives.ts'
 import type { AutoArmerPlan } from '../src/server/verify/coding-prove/auto-armer/types.ts'
@@ -561,7 +565,10 @@ describe('(3) no_round | host_unarmed | kernel_open', () => {
   const op = { oracle: 'cross_tenant_write', opId: 'PATCH /api/records/7' }
   const reject = { confirmed: false } as const
   const cases = [
-    ['no_round', { ...reject, preflightRefused: true, reasonCode: 'victim_object_binding_missing' }],
+    [
+      'no_round',
+      { ...reject, preflightRefused: true, reasonCode: 'victim_object_binding_missing' },
+    ],
     ['no_round', { ...reject, failedStage: 'dry_run' }],
     ['host_unarmed', { ...reject, errorClass: 'script_error' }],
     ['host_unarmed', { ...reject, reasonCode: 'no_attacker_tenant' }],

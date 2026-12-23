@@ -135,9 +135,10 @@ type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
  * role, no role restriction exists on the operation); a tenancy premise gap of the chosen actor pair is `open`. `missing_host_*`
  * choreography omissions, `sandbox_api_misuse`, and script errors are deliberately absent — the worker can fix its
  * script, so the obligation stays `open`. The table is exhaustive over `RejectReasonCode`: host settle / fallback codes
- * map to an explicit `open` (they contribute no settled class), and a new code fails to compile until classified.
+ * map to an explicit `open`, or `host_unarmed` when the host minted them for a round no kernel verdict judged (neither
+ * contributes a settled class: `proveGapKindOf` reads the split), and a new code fails to compile until classified.
  */
-export const REASON_CLASS: Readonly<Record<RejectReasonCode, SettledClass | 'open'>> =
+export const REASON_CLASS: Readonly<Record<RejectReasonCode, SettledClass | 'open' | 'host_unarmed'>> =
   Object.freeze({
     invariant_enforced_hardened: 'enforced_control',
     control_blocked_cleanly: 'enforced_control',
@@ -159,7 +160,7 @@ export const REASON_CLASS: Readonly<Record<RejectReasonCode, SettledClass | 'ope
     prober_platform_scope: 'open',
     prober_tenant_ancestor: 'open',
     // DJ6-S3: a host planner refusal / an owner-side readback the worker can still bind: never settled.
-    same_tenant_non_peer_probe: 'open',
+    same_tenant_non_peer_probe: 'host_unarmed',
     peer_attach_not_owner_side: 'open',
     // The kernel-settled `premise_absent` arm; retryable host gaps are demoted to `open` first (`rolePremiseGapOf`).
     missing_role_restriction_premise: 'not_applicable',
@@ -185,14 +186,14 @@ export const REASON_CLASS: Readonly<Record<RejectReasonCode, SettledClass | 'ope
     script_verifier_unavailable: 'transient_error',
 
     kernel_confirmed: 'open',
-    evidence_not_in_fact_log: 'open',
-    fact_log_unbound: 'open',
+    evidence_not_in_fact_log: 'host_unarmed',
+    fact_log_unbound: 'host_unarmed',
     terminal_oracle_rejected: 'open',
     tenancy_canary_rejected: 'open',
     intra_tenant_rbac_rejected: 'open',
     custody_oracle_rejected: 'open',
     ambiguous_multi_oracle: 'open',
-    universal_no_candidate: 'open',
+    universal_no_candidate: 'host_unarmed',
   })
 
 /** `script_error` is the worker's own script defect: retry with a fixed script, so it stays `open`. */
@@ -202,10 +203,12 @@ const ERROR_CLASS: Readonly<Record<ProofScriptErrorClass, ObligationOutcome>> = 
   script_error: 'open',
 })
 
+const reasonClassOf = (code: unknown): SettledClass | 'open' | 'host_unarmed' =>
+  typeof code === 'string' && isRejectReasonCode(code) ? REASON_CLASS[code] : 'open'
+
 function codeClass(code: unknown): SettledClass | null {
-  if (typeof code !== 'string' || !isRejectReasonCode(code)) return null
-  const cls = REASON_CLASS[code]
-  return cls === 'open' ? null : cls
+  const cls = reasonClassOf(code)
+  return cls === 'open' || cls === 'host_unarmed' ? null : cls
 }
 
 /**
@@ -360,14 +363,6 @@ export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationO
  */
 export type ProveGapKind = 'no_round' | 'host_unarmed' | 'kernel_open'
 
-/** Host-minted `open` codes of a round no kernel verdict judged (exact-match tokens). */
-const HOST_UNARMED_CODES: ReadonlySet<string> = new Set([
-  'evidence_not_in_fact_log',
-  'fact_log_unbound',
-  'same_tenant_non_peer_probe',
-  'universal_no_candidate',
-] as const satisfies readonly RejectReasonCode[])
-
 /** A role-premise gap a host settlement stage minted before the kernel ran (`ROLE_PREMISE_GAP_STAGES`). */
 function hostPremiseStage(evidence: ProveOutcomeEvidence): boolean {
   const kind = rolePremiseGapOf(evidence)?.kind
@@ -383,7 +378,7 @@ export function proveGapKindOf(evidence: ProveOutcomeEvidence): ProveGapKind {
     evidence.errorClass !== undefined ||
     classifyProveOutcome(evidence) === 'blocked_missing_prereq' ||
     hostPremiseStage(evidence) ||
-    (evidence.reasonCode !== undefined && HOST_UNARMED_CODES.has(evidence.reasonCode))
+    reasonClassOf(evidence.reasonCode) === 'host_unarmed'
   return unarmed ? 'host_unarmed' : 'kernel_open'
 }
 
