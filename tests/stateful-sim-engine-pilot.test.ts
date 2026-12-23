@@ -14,6 +14,7 @@
  *
  * Planted-bug meta-tests prove each check can fail, shrinks, and replays from its printed `ksim1_` token.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { BrokerOriginQuiesce } from '../src/server/boundary/transport/broker-origin-quiesce.ts'
@@ -164,7 +165,7 @@ function setupWorld(plants: ReadonlySet<PilotPlant>, stats: PilotStats): PilotWo
     plants,
     stats,
     runKey: 'stateful-sim-run',
-    quiesce: new BrokerOriginQuiesce(),
+    quiesce: new BrokerOriginQuiesce(liveHostRuntime),
     runAbort: new AbortController(),
     holders: new Map(),
     siblingsLive: new Map(),

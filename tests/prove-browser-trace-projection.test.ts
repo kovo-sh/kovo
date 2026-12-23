@@ -4,6 +4,7 @@
  * nonce plaintext never lands in the log), and `sinks: ['browser_exec']` only for a host-verified executing callback.
  * A clean twin whose markup was escaped or whose execution CSP blocked records `sinks: []`.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
@@ -47,7 +48,7 @@ function newState(): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'c82:1',

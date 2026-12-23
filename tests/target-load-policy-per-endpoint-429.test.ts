@@ -10,6 +10,7 @@
  *   (c3) the same route recovering after its own cooldown does not discount its 429 (only ANOTHER route's admission does);
  *   (e) once escalated, the origin-wide verdict holds for the circuit window despite a later admitted answer.
  */
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
@@ -63,7 +64,7 @@ function endpointBroker() {
     circuit5xxThreshold: 3,
     circuitWindowMs: 30_000,
     onLoadEvent: e => void events.push(e),
-    now: () => clock,
+    runtime: liveRuntimeAtWall(() => clock),
   })
   const advance = (ms: number) => void (clock += ms)
   return { broker, events, advance }

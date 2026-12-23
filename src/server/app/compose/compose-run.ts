@@ -132,6 +132,7 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
   const capturedWireVault = resolveRunCapturedWireVault(runId)
   const graph: LiveRunGraph = {
     runId,
+    runtime: deps.broker.runtime,
     config: Object.freeze({
       maxDurationMs: effectiveV9DurationMs(run, deps.maxDurationMs),
       turnTimeouts: deps.turnTimeouts ?? {},

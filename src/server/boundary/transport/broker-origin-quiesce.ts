@@ -8,6 +8,7 @@
  * Also tallies the run's persona auth custody v2 outcomes (`broker.persona_auth.*` counters) from custody events.
  */
 import { randomUUID } from 'node:crypto'
+import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import {
   type OriginQuiesceBarrier,
   OriginQuiesceBarrierRegistry,
@@ -44,7 +45,13 @@ export interface QuiesceHopGrant {
 }
 
 export class BrokerOriginQuiesce {
-  readonly #registry = new OriginQuiesceBarrierRegistry()
+  readonly #runtime: HostRuntime
+  readonly #registry: OriginQuiesceBarrierRegistry
+
+  constructor(runtime: HostRuntime) {
+    this.#runtime = runtime
+    this.#registry = new OriginQuiesceBarrierRegistry(runtime)
+  }
 
   /** The run's ONE barrier, for multi-origin burst entry (race / batch / WS) sharing these lanes. */
   forRun(runKey: string): OriginQuiesceBarrier {
@@ -99,7 +106,7 @@ export class BrokerOriginQuiesce {
     const ownLease = input.leaseToken === null
     const leaseToken =
       input.leaseToken ?? barrier.openLease({ origin: input.origin, workerId: input.workerId })
-    const startedAt = performance.now()
+    const startedAt = this.#runtime.monotonicNow()
     let hop: OriginQuiesceHop
     try {
       hop = await barrier.enterHop({
@@ -113,7 +120,7 @@ export class BrokerOriginQuiesce {
     const stamp: OriginQuiesceStamp = {
       leaseMode: barrier.snapshotLease(leaseToken).holdsExclusive ? 'exclusive' : 'shared',
       originMutationEpoch: hop.epoch,
-      lockWaitMs: Math.max(0, Math.round(performance.now() - startedAt)),
+      lockWaitMs: Math.max(0, Math.round(this.#runtime.monotonicNow() - startedAt)),
     }
     let released = false
     const release = (): void => {

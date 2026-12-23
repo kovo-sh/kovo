@@ -19,6 +19,7 @@ process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
  *     OOM ceilings for `maxRedactedSecretsPerRun`, WS-10 origin quarantine thresholds,
  *     and WS-14 OOB callback quotas.
  */
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
@@ -114,7 +115,7 @@ test('R4-H-19.1: 2,500 rotating-cookie + rotating-CSRF responses through one jar
     transport,
     storage: store,
     maxRedactedSecretsPerRun: 16,
-    now: () => fakeNow,
+    runtime: liveRuntimeAtWall(() => fakeNow),
   })
   const grant = makeGrant({ runId: 'run-rot-10k', storage: store })
   const signal = AbortSignal.timeout(30_000)

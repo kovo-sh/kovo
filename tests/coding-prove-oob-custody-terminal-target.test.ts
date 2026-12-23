@@ -15,6 +15,7 @@
  *       live + inert carriers) confirms on a vulnerable target, rejects on a silent clean twin (0 FP), and a missing
  *       inert carrier rejects `oob_control_missing` with the assembly-eligibility diagnostic.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
@@ -249,6 +250,7 @@ async function proveOob(
     personas: attestedPersonas([...PERSONAS]),
     send: recording.send,
     evidence: recording.evidence,
+    runtime: liveHostRuntime,
     kernel: createProveHostKernel(),
     endSession: NO_SESSION_JARS,
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
@@ -456,6 +458,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       personas: attestedPersonas([...PERSONAS]),
       send: recording.send,
       evidence: recording.evidence,
+      runtime: liveHostRuntime,
       kernel: createProveHostKernel(),
       endSession: NO_SESSION_JARS,
       sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },

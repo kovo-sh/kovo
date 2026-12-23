@@ -248,8 +248,8 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
         s.includePersona = Boolean(s.personaHeaders && Object.keys(s.personaHeaders).length > 0)
         s.jar = this.getOrCreateSessionJar(req, grant)
 
-        s.started = Date.now()
-        s.deadline = AbortSignal.any([boundSignal(ctx), AbortSignal.timeout(s.timeoutMs)])
+        s.started = this.now()
+        s.deadline = s.wireDeadline.arm(boundSignal(ctx), s.timeoutMs)
       },
       'hop-preflight': () => {
         s.ks.assertAllowed(grant.tenantId ?? null)
@@ -390,6 +390,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
       stages,
       onWireError: (ctx, err) => this.recordExchangeWireError(s, grant, boundSignal(ctx), err),
       onHopLimit: null,
+      onSettled: () => s.wireDeadline.dispose(),
     }
   }
 }

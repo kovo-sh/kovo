@@ -12,6 +12,7 @@
  *
  * Defensive QA verification only: benign loopback requests against host-owned fixtures.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
@@ -50,7 +51,9 @@ function counterSink() {
 
 describe('origin quiesce barrier: read-only hold deadline', () => {
   it('a granted hold reports its revocation deadline; revoked and unheld leases report not_holding', async () => {
-    const barrier = new OriginQuiesceBarrierRegistry({ holdMaxMs: 40 }).forRun('deadline')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime, { holdMaxMs: 40 }).forRun(
+      'deadline',
+    )
     const before = performance.now()
     const token = await barrier.acquireExclusiveLease({
       origin: ORIGIN,
@@ -119,6 +122,7 @@ describe('settlement phase: linked cancellation and the barrier deadline', () =>
     const cancel = new AbortController()
     const scriptSignal = new AbortController().signal
     const clock = armSettlementClock({
+      runtime: liveHostRuntime,
       timeoutMs: 30_000,
       holds: [{ kind: 'holding', deadlineMs: performance.now() + 60_000 }],
       cancel: cancel.signal,
@@ -167,6 +171,7 @@ describe('settlement phase: linked cancellation and the barrier deadline', () =>
   it('a barrier hold shorter than the timeout ends the phase at the hold deadline', async () => {
     const sink = counterSink()
     const clock = armSettlementClock({
+      runtime: liveHostRuntime,
       timeoutMs: 30_000,
       holds: [{ kind: 'holding', deadlineMs: performance.now() + 40 }],
       cancel: null,
@@ -200,7 +205,10 @@ describe('settlement phase: linked cancellation and the barrier deadline', () =>
       [[], AbortSignal.abort(), 'cancelled'],
     ] as const) {
       let started = false
-      const clock = armSettlementClock({ timeoutMs: 30_000, holds, cancel, onCounter: undefined })
+      const clock = armSettlementClock({
+        ...{ runtime: liveHostRuntime, timeoutMs: 30_000 },
+        ...{ holds, cancel, onCounter: undefined },
+      })
       const err = await runHostSettlementPhase(clock, async () => {
         started = true
         return 'settled'
@@ -216,6 +224,7 @@ describe('settlement phase: linked cancellation and the barrier deadline', () =>
 
   it('a settlement inside its budget settles; phase end still aborts its signal (no straggler outlives it)', async () => {
     const clock = armSettlementClock({
+      runtime: liveHostRuntime,
       timeoutMs: 30_000,
       holds: [],
       cancel: new AbortController().signal,
@@ -235,7 +244,9 @@ describe('prove host: every settled round arms the barrier-bounded settlement cl
   /** A tenancy round (target-origin lease held from round open) whose single hop answers after `sendDelayMs`. */
   function hostRound(holdMaxMs: number, sendDelayMs: number) {
     const sink = counterSink()
-    const barrier = new OriginQuiesceBarrierRegistry({ holdMaxMs }).forRun('settle-clock')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime, { holdMaxMs }).forRun(
+      'settle-clock',
+    )
     const prove = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'settle-clock',

@@ -1,3 +1,4 @@
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { describe, it } from 'node:test'
@@ -45,7 +46,7 @@ function hop(
 
 let runSeq = 0
 const newBarrier = (options: OriginQuiesceBarrierOptions = {}): OriginQuiesceBarrier =>
-  new OriginQuiesceBarrierRegistry(options).forRun(`run-${(runSeq += 1)}`)
+  new OriginQuiesceBarrierRegistry(liveHostRuntime, options).forRun(`run-${(runSeq += 1)}`)
 const errorCode = (error: unknown) =>
   error instanceof OriginQuiesceError ? error.code : String(error)
 
@@ -269,7 +270,10 @@ describe('origin quiesce barrier', () => {
   })
 
   it('fails closed on lease misuse and disposes run barriers through the registry', async () => {
-    const registry = new OriginQuiesceBarrierRegistry({ waitMaxMs: 2_000, holdMaxMs: 2_000 })
+    const registry = new OriginQuiesceBarrierRegistry(liveHostRuntime, {
+      waitMaxMs: 2_000,
+      holdMaxMs: 2_000,
+    })
     const barrier = registry.forRun('run-1')
     assert.equal(registry.forRun('run-1'), barrier)
     assert.notEqual(registry.forRun('run-2'), barrier)

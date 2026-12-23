@@ -6,6 +6,7 @@
  *   (b) a round queued behind another worker's exclusive origin quiesce hold is not charged for the queue wait: its
  *       clock pauses (credit bounded by `ORIGIN_QUIESCE_WAIT_MAX_MS`), so it never fails as `sandbox_timeout`.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { describe, it } from 'node:test'
@@ -89,7 +90,7 @@ describe('proof realm microtask custody', () => {
   })
 
   it('the round clock expires once per phase and bounds straggler drains by the past deadline', async () => {
-    const clock = new ProveRoundClock()
+    const clock = new ProveRoundClock(liveHostRuntime)
     assert.equal(clock.drainTimeoutMs(), undefined, 'a never-armed realm is unbounded')
     const expired: string[] = []
     clock.arm(80, cause => expired.push(cause))
@@ -112,7 +113,9 @@ describe('origin quiesce queue wait', () => {
     ['tenancy_canary', false],
   ] as const) {
     it(`pauses the round clock: a 400ms ${oracle} round queued 600ms behind a foreign hold does not time out`, async () => {
-      const barrier = new OriginQuiesceBarrierRegistry().forRun(`esa-quiesce-${oracle}`)
+      const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun(
+        `esa-quiesce-${oracle}`,
+      )
       const counters: Record<string, number> = {}
       const hostOf = (worker: string, holdMs: number) =>
         createCodingProveHost({
@@ -159,7 +162,7 @@ describe('origin quiesce queue wait', () => {
   }
 
   it('credit is bounded per phase and only granted to a live phase', () => {
-    const clock = new ProveRoundClock()
+    const clock = new ProveRoundClock(liveHostRuntime)
     assert.deepEqual(clock.holdForQueueWait()(), { creditedMs: 0, uncreditedMs: 0 })
     clock.arm(1_000, () => assert.fail('must not expire'))
     const first = clock.holdForQueueWait()

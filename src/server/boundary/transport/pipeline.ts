@@ -251,6 +251,10 @@ export async function runExchangePipeline(ctx: ExchangeCtx): Promise<ExchangeCtx
     if (out instanceof BrokerCircuitOpen && ctx.hop.origins.length > 0) out.markWireSent()
     throw out
   } finally {
-    await finalizeEntered(ctx, entered)
+    try {
+      await finalizeEntered(ctx, entered)
+    } finally {
+      ctx.hooks.onSettled?.()
+    }
   }
 }

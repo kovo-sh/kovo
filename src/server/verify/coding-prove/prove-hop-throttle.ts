@@ -1,7 +1,6 @@
 /**
  * Broker throttle pacing of one prove-host hop (`layer: verify`), split out of `prove-host-dispatch.ts`.
  */
-import { setTimeout as delay } from 'node:timers/promises'
 import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
 import { TARGET_LOAD_POLICY_DEFAULTS } from '../../target-load-policy.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -39,7 +38,7 @@ export async function sendThroughThrottle<T>(
       }
       core.onCounter?.('coding_prove.broker_throttled_wait')
       await aroundWait(() =>
-        delay(waitMs, undefined, { signal }).catch(() => {
+        core.runtime.sleep(waitMs, signal).catch(() => {
           throw throttle
         }),
       )

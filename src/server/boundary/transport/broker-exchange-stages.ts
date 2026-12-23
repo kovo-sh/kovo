@@ -55,6 +55,7 @@ import { projectBrokerSseCapture } from './broker-sse-projection.ts'
 import { redactWithCrossPersonaWitness } from './broker-cross-persona-witness.ts'
 import { computeCredentialFingerprint } from './origin-budget-breaker.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
+import { ExchangeWireDeadline } from './broker-wire-deadline.ts'
 import { observed, parseSetCookies, preferredPinnedAddress } from './broker-helpers.ts'
 import { parseCookieHeaderPairs, parseSetCookieHeaderEntries } from './broker-jar.ts'
 import {
@@ -204,7 +205,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     ctx.hop.release = () => (slotRelease(), quiesce.release())
     this.stampHopJarLineage(s, ctx, req, grant, lease.injectedCsrfHeaderName)
     s.signal ??= lease.signal
-    s.deadline = AbortSignal.any([lease.signal, AbortSignal.timeout(s.timeoutMs)]) // wire clock starts after admission
+    s.deadline = s.wireDeadline.arm(lease.signal, s.timeoutMs) // wire clock starts after admission
     return chosenAddress
   }
 
@@ -425,7 +426,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
               urlOrigin: s.url.origin,
             })
             // A re-login minted the next jar generation: a session end's dead generation is healed from now on.
-            if (settled.kind === 'recovered') this.sessionEnds.heal(runKey, loginKey, Date.now())
+            if (settled.kind === 'recovered') this.sessionEnds.heal(runKey, loginKey, this.now())
             return settled
           },
       initialOrigin: s.initialOrigin,
@@ -436,7 +437,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     const supersedes = (since: number) =>
       this.authCustody.supersedingGeneration({ personaKey: exchange.personaKey, startedAt: since })
     if (recovery?.kind === 'recovered' && deadSince !== null && supersedes(deadSince) !== null)
-      this.sessionEnds.heal(runKey, loginKey, Date.now())
+      this.sessionEnds.heal(runKey, loginKey, this.now())
     // A recovery that kept the credential in the persona (stale generation, bundle carrier) retries on its current one.
     const current = recovery?.kind === 'recovered' && !recovery.rebuilt && shared && persona
     const rebuilt = current ? buildPersonaHeader(persona, s.initialOrigin) : null
@@ -467,7 +468,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     if (sessionEndWireOf(headers, cleared) === null) return jar
     // A custody heal the tripwire never saw (no prior trip) replaced this exchange's login: its successor stays live.
     if (this.authCustody.supersedingGeneration(x) !== null) return SUPERSEDED_JAR
-    this.sessionEnds.trip(x.runKey, loginKey, Date.now())
+    this.sessionEnds.trip(x.runKey, loginKey, this.now())
     if (!expired && x.status < 400) {
       const { loginRoutes } = deriveVaultSessionLifecycleRoutes(grant.personas ?? new Map())
       this.sessionEnds.recordRoute(x.runKey, sessionEndRouteOf(s.url, x.method), loginRoutes)
@@ -693,7 +694,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
         effectiveSecrets,
         Math.min(req.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes),
       ),
-      durationMs: Date.now() - s.started,
+      durationMs: this.now() - s.started,
       wireCredentialProvenance: s.wireCredentialProvenance,
       csrfWireCarriers: hops.csrfCarriers,
       csrfWireBinding: hops.csrfWireBinding,
@@ -764,6 +765,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
   /** Fresh hop state for one exchange (`session-binding` fills the prepared fields). */
   protected newExchangeHopState(grant: Grant): Partial<ExchangeHopState> {
     return {
+      wireDeadline: new ExchangeWireDeadline(this.runtime),
       includePersona: false,
       quiesceStamp: null,
       quiesceAdmitted: false,

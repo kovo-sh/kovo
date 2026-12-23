@@ -7,6 +7,7 @@
  *   (d) a prove round waits out the cooldown deferral (`sendThroughThrottle`) instead of failing as a transport error,
  *       and a structured broker refusal keeps its code instead of erasing to `transport_error`.
  */
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
@@ -27,7 +28,7 @@ const WINDOW_MS = 10_000
 const BASE_MS = 1_000
 const audit: Grant['audit'] = () => undefined
 
-/** Exposes the protected status/slot seams; the clock is injected through the broker's `now` option. */
+/** Exposes the protected status/slot seams; the clock is injected through the broker's `runtime` option. */
 class PacingBroker extends RequestBroker {
   status(status: number, headers?: Record<string, string>): void {
     this.recordStatus(ORIGIN, status, audit, { configuredRps: 10, ...(headers ? { headers } : {}) })
@@ -62,7 +63,7 @@ function pacingBroker(opts: { now?: () => number; backoffBaseMs?: number } = {})
     circuitBackoffBaseMs: opts.backoffBaseMs ?? BASE_MS,
     circuitBackoffMaxMs: 30_000,
     onLoadEvent: e => void events.push(e),
-    ...(opts.now ? { now: opts.now } : {}),
+    ...(opts.now ? { runtime: liveRuntimeAtWall(opts.now) } : {}),
   })
   return { broker, events }
 }

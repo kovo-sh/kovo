@@ -3,6 +3,7 @@
  * production prove host (post-merge seam review: the option used to be dropped before `mintHostBooleanPair`).
  * Loopback vulnerable twin confirms with framed arms; an inert clean twin and a malformed frame fail closed.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -125,7 +126,7 @@ function makeReplayContext(sqlBreakout?: SqlBooleanBreakout): {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(text => text),
     session: 'replay-sql-breakout-test',

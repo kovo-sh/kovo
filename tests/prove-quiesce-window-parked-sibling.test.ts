@@ -12,6 +12,7 @@
  *
  * Defensive QA verification only: benign loopback requests against a host-owned fixture.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -356,7 +357,9 @@ describe('origin-quiesce window: siblings refused at the barrier leave no trace'
 
   it('a sibling hop timing out at the barrier (waitMaxMs) is dropped, not abandoned', async () => {
     const ORIGIN = 'http://127.0.0.1:4100'
-    const barrier = new OriginQuiesceBarrierRegistry({ waitMaxMs: 50 }).forRun(RUN_ID)
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime, { waitMaxMs: 50 }).forRun(
+      RUN_ID,
+    )
     const log = new HostFactLog()
     const ledger = originDispatchLedgerOf(log)
     const fact = (exchangeId: string, method: string) => {

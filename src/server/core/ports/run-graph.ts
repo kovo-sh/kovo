@@ -10,6 +10,7 @@
  * Invariant (locked by `tests/run-graph-composition-root.test.ts` and `check-architecture-ratchets` G3): `RunGraph`
  * has ZERO optional `?` members — a missing service fails at composition time, never as a silent `?? new X()`.
  */
+import type { HostRuntime } from '../fx/host-runtime.ts'
 import type { RunScope as NativeRunScope } from '../fx/run-scope.ts'
 import type { NamedSecret } from '../redact/redact-types.ts'
 
@@ -348,6 +349,8 @@ interface RunGraphBindings {
 /** The frozen, zero-optional per-run service graph built once by `composeRun`. */
 export interface RunGraph<T extends RunGraphBindings> {
   readonly runId: string
+  /** The run's ONE clock + timer source: its broker's, so barrier holds, pacing and proof rounds share a timebase. */
+  readonly runtime: HostRuntime
   readonly config: T['config']
   readonly storage: T['storage']
   readonly broker: T['broker']

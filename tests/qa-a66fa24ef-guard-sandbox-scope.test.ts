@@ -6,6 +6,7 @@
  *   promise resolution, outside the round watchdog: the callback fails closed instead.
  * - A floating rejection on a script-built (Proxy) prototype chain fails its own round only, never a concurrent one.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { type Context, Script } from 'node:vm'
@@ -27,7 +28,7 @@ function realmValue(realm: Context, source: string): unknown {
 
 /** A round's realm + scope, opened the way a prove round opens it (its host code continues in the round's context). */
 function openRound(): { readonly realm: Context; readonly scope: VmRejectionScope } {
-  const { realm } = openProveRealm(new ProveRoundClock())
+  const { realm } = openProveRealm(new ProveRoundClock(liveHostRuntime))
   realm['hits'] = 0
   return { realm, scope: openVmRejectionScope(realm) }
 }

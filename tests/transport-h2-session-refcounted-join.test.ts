@@ -1,3 +1,4 @@
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -35,7 +36,11 @@ function h2Transport(t: TestContext) {
     fallbackCalls.push(url.href)
     throw signal.reason ?? new Error('fallback not expected')
   }
-  const transport = createHttpTransport(resolveTransportConfig({}, { http2: true }), fallback)
+  const transport = createHttpTransport(
+    resolveTransportConfig({}, { http2: true }),
+    fallback,
+    liveHostRuntime,
+  )
   t.after(() => transport.close())
   return { transport, fallbackCalls }
 }

@@ -75,6 +75,7 @@ export function createPostWorkerAdjudicator(
   const unavailable = { kind: 'unavailable', reason: READ_ONLY_REASON } as const
   const host = createCodingProveHost({
     runId,
+    runtime: rounds.runtime,
     targetOrigin: allowedOrigins[0]!,
     allowedOrigins,
     // The Tier 2 pass deadline each explore carries is the handle's own wall clock.

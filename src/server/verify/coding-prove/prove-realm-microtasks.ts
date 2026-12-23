@@ -20,6 +20,7 @@
  */
 import { AsyncResource, executionAsyncId } from 'node:async_hooks'
 import { type Context, createContext, Script } from 'node:vm'
+import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import {
   LAB_COLD_BOOT_DISCOVERY_MAX_MS,
   ORIGIN_QUIESCE_WAIT_MAX_MS,
@@ -66,7 +67,7 @@ interface ArmedPhase {
   /** Start of the open pause segment (meaningful while any bucket holds). */
   segmentAt: number
   readonly buckets: Record<HoldKind, HoldBucket>
-  timer: ReturnType<typeof setTimeout> | undefined
+  timer: HostTimer | undefined
   readonly onExpired: (cause: RoundClockExpiry) => void
 }
 
@@ -88,15 +89,21 @@ const emptyBucket = (): HoldBucket => ({
   windowUncreditedMs: 0,
 })
 
+/** Bounds a round on its run's monotonic clock, so a wall-clock jump never expires (or extends) a live proof. */
 export class ProveRoundClock {
+  readonly #runtime: HostRuntime
   #state: ClockState = { kind: 'unarmed' }
+
+  constructor(runtime: HostRuntime) {
+    this.#runtime = runtime
+  }
 
   /** Start a host phase bounded by `budgetMs`; `onExpired` fires at most once, never after {@link end}. */
   arm(budgetMs: number, onExpired: (cause: RoundClockExpiry) => void): void {
     this.end()
     const phase: ArmedPhase = {
       kind: 'armed',
-      deadlineAt: Date.now() + budgetMs,
+      deadlineAt: this.#runtime.monotonicNow() + budgetMs,
       segmentAt: 0,
       buckets: { fork: emptyBucket(), queue: emptyBucket() },
       timer: undefined,
@@ -110,8 +117,8 @@ export class ProveRoundClock {
   end(): void {
     const s = this.#state
     if (s.kind !== 'armed') return
-    clearTimeout(s.timer)
-    this.#state = { kind: 'ended', deadlineAt: effectiveDeadline(s, Date.now()) }
+    s.timer?.dispose()
+    this.#state = { kind: 'ended', deadlineAt: effectiveDeadline(s, this.#runtime.monotonicNow()) }
   }
 
   /**
@@ -135,8 +142,9 @@ export class ProveRoundClock {
   drainTimeoutMs(): number | undefined {
     const s = this.#state
     if (s.kind === 'unarmed') return undefined
-    const deadline = s.kind === 'armed' ? effectiveDeadline(s, Date.now()) : s.deadlineAt
-    return Math.max(1, Math.ceil(deadline - Date.now()))
+    const deadline =
+      s.kind === 'armed' ? effectiveDeadline(s, this.#runtime.monotonicNow()) : s.deadlineAt
+    return Math.max(1, Math.ceil(deadline - this.#runtime.monotonicNow()))
   }
 
   /** A realm drain was terminated at the deadline: the live phase (if any) expires now. */
@@ -147,7 +155,7 @@ export class ProveRoundClock {
   #hold(kind: HoldKind): () => QueueWaitCredit {
     const s = this.#state
     if (s.kind !== 'armed') return () => NO_CREDIT
-    const now = Date.now()
+    const now = this.#runtime.monotonicNow()
     settleSegment(s, now)
     const bucket = s.buckets[kind]
     if (bucket.holds++ === 0) {
@@ -163,25 +171,30 @@ export class ProveRoundClock {
         bucket.holds--
         return NO_CREDIT
       }
-      settleSegment(s, Date.now())
+      settleSegment(s, this.#runtime.monotonicNow())
       const last = --bucket.holds === 0
       this.#reschedule(s)
       if (!last) return NO_CREDIT
-      return { creditedMs: bucket.windowCreditedMs, uncreditedMs: bucket.windowUncreditedMs }
+      // Whole milliseconds: the credit feeds counters (the deadline itself keeps the exact value).
+      return {
+        creditedMs: Math.round(bucket.windowCreditedMs),
+        uncreditedMs: Math.round(bucket.windowUncreditedMs),
+      }
     }
   }
 
   #reschedule(s: ArmedPhase): void {
-    clearTimeout(s.timer)
-    const now = Date.now()
+    s.timer?.dispose()
+    const now = this.#runtime.monotonicNow()
     // A paused phase cannot expire before its holds' remaining credit runs out: re-check only then.
     const at = s.deadlineAt + headroomMs(s)
-    s.timer = setTimeout(() => this.#tick(s), Math.max(0, at - now))
+    s.timer = this.#runtime.schedule(Math.max(0, at - now), () => this.#tick(s), 'ref')
   }
 
   #tick(s: ArmedPhase): void {
     if (this.#state !== s) return
-    if (effectiveDeadline(s, Date.now()) > Date.now()) this.#reschedule(s)
+    if (effectiveDeadline(s, this.#runtime.monotonicNow()) > this.#runtime.monotonicNow())
+      this.#reschedule(s)
     else this.#expire(s, 'deadline')
   }
 

@@ -7,6 +7,7 @@
  *     handshake itself: a TCP peer that never speaks TLS rejects within the deadline and the client
  *     socket is destroyed.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer as createHttpServer } from 'node:http'
@@ -94,6 +95,7 @@ test(
       const transport = createHttpTransport(
         { http2: false, proxy: { protocol: 'http:', host: '127.0.0.1', port } },
         fallback,
+        liveHostRuntime,
       )
       const reason = new Error('pre-aborted canary')
       const { uncaught, outcome } = await countUncaught(() =>

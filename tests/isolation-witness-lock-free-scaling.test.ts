@@ -10,6 +10,7 @@
  *    hold through both (its kernel window spans the round);
  *  - no ms / retry-count cap is introduced: every wait is the broker's own throttle hint or the test's own gate.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { BrokerThrottled } from '../src/server/boundary/transport/broker-types.ts'
@@ -46,7 +47,9 @@ const PERSONAS = [
 
 let runSeq = 0
 const newBarrier = (): OriginQuiesceBarrier =>
-  new OriginQuiesceBarrierRegistry({ waitMaxMs: 2_000 }).forRun(`iw-${(runSeq += 1)}`)
+  new OriginQuiesceBarrierRegistry(liveHostRuntime, { waitMaxMs: 2_000 }).forRun(
+    `iw-${(runSeq += 1)}`,
+  )
 
 const settledWithin = <T>(p: Promise<T>, ms: number) =>
   Promise.race([
@@ -178,7 +181,7 @@ function workerRound(barrier: OriginQuiesceBarrier, worker: string, counters: Ma
   const state = {
     explore: false,
     session: `round-${worker}`,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     signal: new AbortController().signal,
     caller: { kind: 'run_session' as const },
   }

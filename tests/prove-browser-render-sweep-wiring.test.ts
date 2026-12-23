@@ -10,6 +10,7 @@
  * The loopback runtime attests a visit only when the rendered markup executes the binding with exactly the armed
  * nonce (an unescaped inline script carrying it), like the scoped browser's C-8 binding.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -279,7 +280,7 @@ function newState(): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'r1:1',

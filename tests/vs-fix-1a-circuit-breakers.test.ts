@@ -7,6 +7,7 @@
  * (b) `OriginBudgetBreaker` quarantine is a bounded, exponentially escalating half-open cooldown — not a run-long
  *     kill — and slow-but-completed dials are proof of life, never a quarantine.
  */
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
@@ -34,7 +35,7 @@ describe('broker breaker: HTTP 500/501 are captured evidence, never a circuit tr
     let clock = 5_000_000
     const origin = 'https://app.vsfix1a.example'
     const broker = new RequestBroker({
-      now: () => clock,
+      runtime: liveRuntimeAtWall(() => clock),
       resolve: async () => [publicAddr],
       transport: async url => {
         clock += 1_000 // fake clock: one second per dial keeps the per-origin token bucket refilled

@@ -8,6 +8,7 @@
  *      `query` / `form` / `URLSearchParams` / `Uint8Array` / `cookies` shape the wire request, and misuse
  *      (conflicting carriers, unknown keys, 4+ args, `fetch`) is `ProveSandboxApiMisuseError`.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createContext, Script } from 'node:vm'
@@ -81,7 +82,7 @@ describe('S0 sandbox realm purity', () => {
     const sandbox = buildProveSandboxGlobals(
       fakeKovo,
       Object.freeze({ log: () => undefined }),
-      new ProveRoundClock(),
+      new ProveRoundClock(liveHostRuntime),
       Object.freeze({
         afterEach: (fn: unknown) => {
           deferred.push(fn as () => unknown)

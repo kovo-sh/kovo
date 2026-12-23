@@ -195,6 +195,8 @@ export interface ExchangeHooks {
   readonly onWireError: ((ctx: ExchangeCtx, error: unknown) => void) | null
   /** Hop-limit overflow handler; must throw (the broker raises `BrokerDenied`). */
   readonly onHopLimit: ((ctx: ExchangeCtx) => never) | null
+  /** Runs last on every exit path: releases what the exchange still holds (its wire deadline timer). */
+  readonly onSettled: (() => void) | null
 }
 
 export interface ExchangeDeps {

@@ -10,6 +10,7 @@
  *
  * Defensive QA verification only: in-process fixtures, no network.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -70,7 +71,7 @@ type LeaseCore = Pick<
 >
 
 async function leasedCore(opts: { readonly retireOwnWrite: boolean }) {
-  const barrier = new OriginQuiesceBarrierRegistry().forRun('c111-uncertain')
+  const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('c111-uncertain')
   const port = barrierQuiescePort(barrier, 'w0')
   assert.equal(port.kind, 'bound')
   if (port.kind !== 'bound') throw new Error('bound port expected')

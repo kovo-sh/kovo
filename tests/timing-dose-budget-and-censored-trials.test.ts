@@ -9,6 +9,7 @@
  *  - settlement: a schedule over the ceiling sends no trial; a trial at its deadline is censored and ends the schedule;
  *  - `ProveSettlementPhaseEndedError` maps to a typed `settlement_phase_ended` (`inconclusive`), never transport glue.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -296,6 +297,7 @@ describe('settlement phase end reclassification', () => {
 
   it('settlementPhaseRemainingMs reads only an armed phase signal, and 0 once it ends', () => {
     const clock = armSettlementClock({
+      runtime: liveHostRuntime,
       timeoutMs: 30_000,
       holds: [],
       cancel: null,

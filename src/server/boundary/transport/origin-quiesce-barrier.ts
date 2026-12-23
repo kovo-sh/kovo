@@ -15,6 +15,7 @@
  * settlement fails closed.
  */
 import { randomUUID } from 'node:crypto'
+import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import {
   ORIGIN_QUIESCE_HOLD_MAX_MS,
   ORIGIN_QUIESCE_WAIT_MAX_MS,
@@ -71,7 +72,7 @@ export interface OriginQuiesceLeaseSnapshot {
 
 /**
  * C93 M1: when a lease's exclusive hold is revoked (`ORIGIN_QUIESCE_HOLD_MAX_MS` after its grant), read without
- * touching the lane. `deadlineMs` is on the monotonic `performance.now()` timebase; a lease that holds no exclusive
+ * touching the lane. `deadlineMs` is on the runtime's `monotonicNow()` timebase; a lease that holds no exclusive
  * hold (never granted one, or revoked) is `not_holding` with its window state.
  */
 export type OriginQuiesceHoldDeadline =
@@ -122,8 +123,8 @@ interface LeaseState {
   own: number
   uncertain: boolean
   lockWaitMs: number
-  holdTimer: ReturnType<typeof setTimeout> | null
-  /** When the live exclusive hold is revoked (`performance.now()` timebase); `null` while it holds none. */
+  holdTimer: HostTimer | null
+  /** When the live exclusive hold is revoked (`monotonicNow()` timebase); `null` while it holds none. */
   holdDeadlineAt: number | null
 }
 
@@ -175,6 +176,7 @@ function normalizeOrigin(raw: string): string {
 /** One run's barrier: a FIFO lane per origin plus its leases. Built only via the run registry below. */
 export type { OriginQuiesceBarrier }
 class OriginQuiesceBarrier {
+  readonly #runtime: HostRuntime
   readonly #waitMaxMs: number
   readonly #holdMaxMs: number
   readonly #maxBuckets: number
@@ -185,7 +187,8 @@ class OriginQuiesceBarrier {
   #foldedEvents = 0
   #disposed = false
 
-  constructor(options: OriginQuiesceBarrierOptions = {}) {
+  constructor(runtime: HostRuntime, options: OriginQuiesceBarrierOptions) {
+    this.#runtime = runtime
     this.#waitMaxMs = clampToCeiling(options.waitMaxMs, ORIGIN_QUIESCE_WAIT_MAX_MS)
     this.#holdMaxMs = clampToCeiling(options.holdMaxMs, ORIGIN_QUIESCE_HOLD_MAX_MS)
     this.#maxBuckets = clampToCeiling(options.telemetryMaxBuckets, WORKER_TELEMETRY_MAX_BUCKETS)
@@ -250,16 +253,16 @@ class OriginQuiesceBarrier {
         lease,
         exclusive,
         mutating,
-        enqueuedAt: performance.now(),
+        enqueuedAt: this.#runtime.monotonicNow(),
         settle: outcome =>
           outcome instanceof OriginQuiesceError ? reject(outcome) : resolve(outcome),
         detach: () => {},
       }
-      const timer = setTimeout(() => this.#failWaiter(waiter, 'wait_timeout'), this.#waitMaxMs)
+      const expire = () => this.#failWaiter(waiter, 'wait_timeout')
+      const timer = this.#runtime.schedule(this.#waitMaxMs, expire, 'unref')
       const onAbort = () => this.#failWaiter(waiter, 'aborted')
       signal?.addEventListener('abort', onAbort, { once: true })
-      waiter.detach = () => (clearTimeout(timer), signal?.removeEventListener('abort', onAbort))
-      timer.unref()
+      waiter.detach = () => (timer.dispose(), signal?.removeEventListener('abort', onAbort))
       lane.queue.push(waiter)
       this.#pump(lane)
     })
@@ -364,7 +367,7 @@ class OriginQuiesceBarrier {
     for (const lane of this.#lanes.values())
       for (const waiter of lane.queue.splice(0))
         this.#settleWaiter(waiter, quiesceError('barrier_disposed', lane.origin))
-    for (const lease of this.#leases.values()) if (lease.holdTimer) clearTimeout(lease.holdTimer)
+    for (const lease of this.#leases.values()) lease.holdTimer?.dispose()
     this.#lanes.clear()
     this.#leases.clear()
     this.#workerBuckets.clear()
@@ -453,16 +456,15 @@ class OriginQuiesceBarrier {
 
   #grant(lane: Lane, waiter: Waiter): void {
     const lease = waiter.lease
-    lease.lockWaitMs += performance.now() - waiter.enqueuedAt
+    lease.lockWaitMs += this.#runtime.monotonicNow() - waiter.enqueuedAt
     if (lane.holder === lease) {
       this.#count(lease, 'reentrant_hits')
     } else if (waiter.exclusive !== null) {
       lane.holder = lease
       lease.hold = waiter.exclusive
       this.#count(lease, 'exclusive_grants')
-      lease.holdDeadlineAt = performance.now() + this.#holdMaxMs
-      lease.holdTimer = setTimeout(() => this.#revoke(lease), this.#holdMaxMs)
-      lease.holdTimer.unref()
+      lease.holdDeadlineAt = this.#runtime.monotonicNow() + this.#holdMaxMs
+      lease.holdTimer = this.#runtime.schedule(this.#holdMaxMs, () => this.#revoke(lease), 'unref')
     } else {
       this.#count(lease, 'shared_grants')
     }
@@ -476,7 +478,7 @@ class OriginQuiesceBarrier {
     const lease = waiter.lease
     const drainStalled = index === 0 && this.#drainBlocked(lane, waiter)
     lane.queue.splice(index, 1)
-    lease.lockWaitMs += performance.now() - waiter.enqueuedAt
+    lease.lockWaitMs += this.#runtime.monotonicNow() - waiter.enqueuedAt
     if (drainStalled) this.#retireUncertain(lane, lease)
     const detail = `${lane.origin} exclusive=${waiter.exclusive} max=${this.#waitMaxMs}ms drain_stalled=${drainStalled}`
     this.#settleWaiter(waiter, quiesceError(code, detail))
@@ -512,7 +514,7 @@ class OriginQuiesceBarrier {
   }
 
   #endWindow(lease: LeaseState, state: 'released' | 'revoked'): void {
-    if (lease.holdTimer) clearTimeout(lease.holdTimer)
+    lease.holdTimer?.dispose()
     lease.holdTimer = null
     lease.holdDeadlineAt = null
     if (lease.lane.holder === lease) lease.lane.holder = null
@@ -597,17 +599,19 @@ export function releaseHopLease(barrier: OriginQuiesceBarrier, leaseToken: strin
 
 /** Run-level registry: every transport seam of one run shares ONE barrier (and so one FIFO lane per origin). */
 export class OriginQuiesceBarrierRegistry {
+  readonly #runtime: HostRuntime
   readonly #options: OriginQuiesceBarrierOptions
   readonly #barriers = new Map<string, OriginQuiesceBarrier>()
 
-  constructor(options: OriginQuiesceBarrierOptions = {}) {
+  constructor(runtime: HostRuntime, options: OriginQuiesceBarrierOptions = {}) {
+    this.#runtime = runtime
     this.#options = options
   }
 
   forRun(runId: string): OriginQuiesceBarrier {
     const existing = this.#barriers.get(runId)
     if (existing) return existing
-    const barrier = new OriginQuiesceBarrier(this.#options)
+    const barrier = new OriginQuiesceBarrier(this.#runtime, this.#options)
     this.#barriers.set(runId, barrier)
     return barrier
   }

@@ -8,6 +8,7 @@
  *     (the kernel reason is still relayed verbatim first);
  *   - the swarm goal no longer drops a reproducible Medium-impact defect.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { SWARM_IMPACT_GOAL } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
@@ -48,7 +49,7 @@ function newState(): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(liveHostRuntime),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'r1:1',

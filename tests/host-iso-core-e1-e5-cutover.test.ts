@@ -15,6 +15,7 @@
  *
  * Clean twins (no foreign write, a lease-held window) never reject: 0 FP.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -226,7 +227,7 @@ describe('M2: multi-origin shared-store quiesce, tight window end', () => {
   it('E3: the round lease holds both origins; a sibling-origin write parks until round end (clean twin)', async () => {
     rows = []
     const log = new HostFactLog()
-    const barrier = new OriginQuiesceBarrierRegistry().forRun('host-iso-cutover')
+    const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('host-iso-cutover')
     const counters: string[] = []
     const core = testProveHostCore({
       targetOrigin: A,

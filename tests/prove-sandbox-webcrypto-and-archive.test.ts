@@ -10,6 +10,7 @@
  *   4. An archive past the in-memory request body bound fails closed before allocation (`request_body_too_large`).
  *   5. A real proof round exposes both globals and an archive rides `kovo.http` as an uploaded file's bytes.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createHmac, generateKeyPairSync, sign as hostSign, webcrypto } from 'node:crypto'
 import { describe, it } from 'node:test'
@@ -42,7 +43,7 @@ function realm() {
   return buildProveSandboxGlobals(
     kovo,
     Object.freeze({ log: () => undefined }),
-    new ProveRoundClock(),
+    new ProveRoundClock(liveHostRuntime),
     INERT_PROVE_SCRIPT_GLOBALS,
   )
 }

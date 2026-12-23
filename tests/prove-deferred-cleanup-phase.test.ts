@@ -3,6 +3,7 @@
  * nothing can settle) is abandoned at the round clock's phase end instead of holding every later LIFO entry — the
  * round's host teardown, registered first — forever; entries run after the phase see its aborted signal.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
@@ -22,7 +23,7 @@ const PERSONAS = [
 ] as const
 
 function driven() {
-  const clock = new ProveRoundClock()
+  const clock = new ProveRoundClock(liveHostRuntime)
   return { realm: openProveRealm(clock).realm, clock }
 }
 

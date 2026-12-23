@@ -299,7 +299,7 @@ export function openRoundSandbox(
     oobMints: [],
     seq: 0,
     signal: cancel ? AbortSignal.any([roundAbort.signal, cancel]) : roundAbort.signal,
-    clock: new ProveRoundClock(),
+    clock: new ProveRoundClock(core.runtime),
     notes,
     console: new ProveConsoleBuffer(t => scrubMintedSecretsFromBody(t, state), core.onCounter),
     session: plan.session,

@@ -13,6 +13,7 @@
  *   - T1: a script throw after live traffic drains its in-flight send BEFORE any `afterEach` cleanup hop, and the
  *     JS exception (with its line) stays the reason — host settlement never runs on a thrown round.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -58,7 +59,7 @@ function realm() {
   return buildProveSandboxGlobals(
     kovo,
     Object.freeze({ log: () => undefined }),
-    new ProveRoundClock(),
+    new ProveRoundClock(liveHostRuntime),
     INERT_PROVE_SCRIPT_GLOBALS,
   )
 }

@@ -5,6 +5,7 @@
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
+import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import {
@@ -85,6 +86,7 @@ export abstract class BrokerRecordingBase {
   ): ReturnType<RequestBroker['resolveScopeRunKey']>
 
   protected readonly options: BrokerOptions
+  readonly runtime: HostRuntime
   protected readonly origins = new Map<string, OriginHealth>()
   protected readonly aggregateBuckets: Record<
     AggregateBucketKind,
@@ -157,6 +159,7 @@ export abstract class BrokerRecordingBase {
 
   constructor(options: BrokerOptions, defaults: BrokerCoreDefaults) {
     this.options = options
+    this.runtime = options.runtime ?? liveHostRuntime
     this.reauthHandler = options.reauth
     this.mintIsolatedSessionHandler = options.mintIsolatedSession
     const safetyBudgets = resolveRunSafetyBudgets({
@@ -174,7 +177,8 @@ export abstract class BrokerRecordingBase {
     )
     this.transportConfig = resolveTransportConfig(defaults.env, options.transportConfig)
     this.httpTransport =
-      options.transport ?? createHttpTransport(this.transportConfig, defaults.defaultTransport)
+      options.transport ??
+      createHttpTransport(this.transportConfig, defaults.defaultTransport, this.runtime)
     this.transports = createTransportRegistry([
       createH1Transport({ wire: this.httpTransport }),
       createH2Transport({
@@ -673,7 +677,7 @@ export abstract class BrokerRecordingBase {
   }
 
   protected now(): number {
-    return this.options.now ? this.options.now() : Date.now()
+    return this.runtime.wallNow()
   }
 
   protected health(origin: string, capacity = defaultMaxRpsPerOrigin): OriginHealth {
