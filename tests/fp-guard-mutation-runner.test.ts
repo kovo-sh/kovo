@@ -6,7 +6,7 @@
  */
 import { after, before, describe, it, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -19,6 +19,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { spawnDisposable } from './helpers/disposable.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const SCRIPT = resolve(
@@ -198,10 +199,18 @@ describe('mutate-fp-guards (real process)', { concurrency: true }, () => {
     }
     delete env.NODE_TEST_CONTEXT
     delete env.KOVO_FAST_TEST_JOBS
-    const args = [SCRIPT, '--root', repo, '--target', 'src/guard.ts', '--test', 'extra/hang.test.ts']
-    const child = spawn(process.execPath, args, { cwd: base, env, stdio: 'ignore' })
+    const args = [
+      SCRIPT,
+      '--root',
+      repo,
+      '--target',
+      'src/guard.ts',
+      '--test',
+      'extra/hang.test.ts',
+    ]
+    // Only the runner's own pid is signaled below: its detached suite group must be killed by the runner itself.
+    const { child } = spawnDisposable(t, process.execPath, args, { cwd: base, env, stdio: 'ignore' })
     const exited = new Promise<number | null>(done => child.on('close', code => done(code)))
-    t.after(() => child.kill('SIGKILL'))
     while (!existsSync(pidFile) || readFileSync(pidFile, 'utf8') === '')
       await new Promise(r => setTimeout(r, 20))
     const suitePid = Number(readFileSync(pidFile, 'utf8'))
