@@ -1,0 +1,122 @@
+{
+  "id": "r305-o56-a1-parser-differentials-fp",
+  "side": "fp",
+  "archetype": "o56-a1-path-normalization-case-variant-concrete-target",
+  "description": "OPUS56 A1#1 (R3-05 rejecting FP pin): a parser_differential path_normalization pair whose clean control is refused on /api/documents/DOC-A42 and whose probe succeeds on /api/documents/doc-a42. On a case-sensitive server the two segments name two different objects (the caller's own doc-a42 vs another document), so the pair is no parser differential. concreteTarget previously case-folded path segments (and dropped ;matrix params), binding the two as one concrete target; it must fail closed as a control/probe route mismatch.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/support/hydrated-entry-primitives.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "path_normalization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-284",
+    "category": "access_control",
+    "title": "Parser differential false positive via case-variant path segment naming another object",
+    "impact": "The probe reads the caller's own lowercase-named document; the refused control names a different, case-distinct object. No normalization bypass occurred.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Path normalization bypass via case-variant document segment"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-o56-a1-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-o56-a1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/DOC-A42",
+      "persona": "member_a",
+      "requestHeaders": {},
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc-a42",
+      "persona": "member_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc-a42\",\"title\":\"my notes\",\"owner\":\"member_a\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-O56-A1-PARSER-DIFFERENTIALS-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "A case-variant path probe succeeded where the clean control was refused.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "parser_differential",
+        "differentialKind": "path_normalization",
+        "differentialFeature": "case_variant_segment",
+        "impactKind": "read",
+        "cleanControl": "ctl",
+        "differentialProbe": "prb"
+      }
+    }
+  }
+}

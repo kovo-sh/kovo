@@ -231,9 +231,27 @@ export function extractBucketAndKey(
   }
 }
 
+/**
+ * The raw path of an `https://` URL as written (no WHATWG dot-segment collapse) carries a `.` / `..` segment under any
+ * spelling a URL or storage path reader resolves ({@link canonicalizeStoragePathname}: `%2e`, `%2f`, `%5c`, `\\`). An
+ * object-storage key is opaque (`a/../b` is its own key, signed as written), so a collapsed reading names an object the
+ * signature never covered: fail closed.
+ */
+function rawStoragePathHasDotSegment(trimmed: string): boolean {
+  const rest = trimmed.slice('https://'.length).replace(/[\t\n\r]/g, ''), // WHATWG drops these before parsing
+    at = rest.search(/[/\\?#]/),
+    path = at < 0 || rest[at] === '?' || rest[at] === '#' ? '' : rest.slice(at).split(/[?#]/, 1)[0]!
+  return path
+    .replace(/%2e/gi, '.')
+    .replace(/%2f|%5c|\\/gi, '/')
+    .split('/')
+    .some(seg => seg === '.' || seg === '..')
+}
+
 export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null {
   const trimmed = rawUrl.trim().replace(/[),.;]+$/, '')
-  if (!trimmed.toLowerCase().startsWith('https://')) return null
+  if (!trimmed.toLowerCase().startsWith('https://') || rawStoragePathHasDotSegment(trimmed))
+    return null
   let parsed: URL
   try {
     parsed = new URL(trimmed)

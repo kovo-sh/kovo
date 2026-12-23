@@ -14,6 +14,7 @@
 import { createHash } from 'node:crypto'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
+import { setCookieAttributes, setCookieEntries } from '../core/http/html-wire-codec.ts'
 import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 import { isHttp2xxStatus, isHttpAuthDeniedStatus } from '../core/http/next-flight.ts'
 import { sealLiveEvidenceView, witnessedExchangeError } from './evidence-view/seal.ts'
@@ -140,14 +141,15 @@ function headerLeaves(headers: WireHeadersLike | null | undefined, sink: Sink): 
         push(sink, stringLeaf(`hdr:${name}`, 'hdr', name, v.trim()))
         continue
       }
-      const pair = v.split(';', 1)[0]!
-      const eq = pair.indexOf('=')
-      const cname = (eq < 0 ? '' : pair.slice(0, eq)).trim()
-      if (!cname) {
-        sink.truncated = true
-        continue
+      // One shared folded-header grammar: a `\n` or `, token=` fold is its own cookie. A comma the wire cannot place
+      // (more than one segment) or a nameless line leaves a reading unread: fail closed.
+      const entries = setCookieEntries(v)
+      if (entries.length === 0) sink.truncated = true
+      for (const segments of entries) {
+        const cookie = setCookieAttributes(segments.join(','))
+        if (!cookie || segments.length > 1) sink.truncated = true
+        if (cookie) push(sink, stringLeaf(`cookie:${cookie.name}`, 'cookie', cookie.name, cookie.value))
       }
-      push(sink, stringLeaf(`cookie:${cname}`, 'cookie', cname, pair.slice(eq + 1).trim()))
     }
   }
 }

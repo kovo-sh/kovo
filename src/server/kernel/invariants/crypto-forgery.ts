@@ -449,7 +449,9 @@ function sameReadTarget(a: HydratableEntry, b: HydratableEntry): boolean {
 function canonicalReadbackRouteKey(e: HydratableEntry): string {
   const raw = (e.step.pathAndQuery ?? e.step.route ?? '').trim()
   if (!raw) return ''
-  const [path = '', q = ''] = raw.split('?', 2)
+  const qAt = raw.indexOf('?'), // the FIRST `?`: a later one is query text, never dropped
+    path = qAt < 0 ? raw : raw.slice(0, qAt),
+    q = qAt < 0 ? '' : raw.slice(qAt + 1)
   const cleanP = normalizeGuardPath(path),
     qs = q.split('#', 1)[0] ?? ''
   const pairs = [...new URLSearchParams(qs).entries()]
