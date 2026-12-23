@@ -441,7 +441,10 @@ test('booted Postgres: an unavailable standby launch resolves prewarm unavailabl
   const h = await bootedHarness(t, 'postgres')
   // The live launch names the run's sinkhole but the fork bridge has none: every fork is `fork_peers_unreachable`.
   h.swap({
-    resolver: { kind: 'lab_sinkhole', ip: '10.220.63.14' } as LabForkTemplate['runArgs']['resolver'],
+    resolver: {
+      kind: 'lab_sinkhole',
+      ip: '10.220.63.14',
+    } as LabForkTemplate['runArgs']['resolver'],
   })
   const unreachable = { kind: 'unavailable', reason: 'fork_peers_unreachable' } as const
   assert.deepEqual(await h.port.prewarm(new AbortController().signal), unreachable)

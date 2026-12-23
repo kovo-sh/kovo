@@ -439,7 +439,11 @@ test('no false ready: a prewarm that lands on unavailable emits fork_prewarm.una
   )
   assert.deepEqual(turn, { kind: 'unavailable', reason: 'sqlite_root_owned' })
   const calls = h.calls()
-  assert.deepEqual(calls.filter(c => isFreeze(c) || isForkRun(c)), [], 'no S_0, no standby fork')
+  assert.deepEqual(
+    calls.filter(c => isFreeze(c) || isForkRun(c)),
+    [],
+    'no S_0, no standby fork',
+  )
   // Write -> read round trip through the run's SQLite event store: never `fork_prewarm.ready`.
   const prewarm = h.events().filter(e => e.kind.startsWith('fork_prewarm.'))
   assert.deepEqual(
