@@ -14,12 +14,16 @@
  *     and a `GET ?flag` setter: `artifact_grant_window_intruded`), and the clean twin's tenant check refuses the
  *     outsider (`probe_not_outsider_read`);
  *   - fail closed: a job polled without `kovo.settle` seals no poll series (`artifact_target_unminted`), and two settle
- *     series inside the export window are ambiguous (unarmed, no kernel call).
+ *     series inside the export window are ambiguous (unarmed, no kernel call);
+ *   - universal (`kovo-run --prove` without an oracle): `kovo.prove({ setup: plant, probe })` alone around the polled
+ *     job; the route's `canSettle` admits the owned settle series and the variant derives every owner arm from the
+ *     host ledger -> CONFIRMED on the vulnerable app, never on its clean twins.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it, type TestContext } from 'node:test'
+import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
 
@@ -148,12 +152,30 @@ await kovo.http('outsider', 'POST /api/records/77/export')
 
 const BASE: Choreography = { beforePlant: '', poll: SETTLE_POLL, probeInit: '' }
 
-async function prove(t: TestContext, mode: AppMode, c: Choreography) {
+/**
+ * The universal round: no `--prove` oracle and no owner role tag, only `kovo.prove({ setup: plant, probe })` around the
+ * `kovo.settle`-polled queued export (the host derives every owner arm from its ledger).
+ */
+function universalScript(c: Choreography): string {
+  return script(c)
+    .replace('kovo.bind({ plant: await', 'const plant = (await')
+    .replace("{ format: 'slug' }) } }) })", "{ format: 'slug' }) } }))")
+    .replace(/kovo\.bind\(\{ (sourceReadBefore|sourceReadAfter): (await kovo\.http\([^\n]*\)) \}\)/g, '$2')
+    .replace('kovo.bind({ exportTrigger: ex })', '')
+    .replace('kovo.bind({ probe: await', 'const probe = (await')
+    .replace(/(GET ' \+ file[^\n]*\)) \}\)/, '$1)\nawait kovo.prove({ setup: plant, probe })')
+}
+
+async function prove(t: TestContext, mode: AppMode, c: Choreography, universal = false) {
   const { handler, secretOf } = app(mode)
   const listener = await listenDisposable(t, handler)
   const { host, counters, close } = exportedArtifactLiveHost(listener.origin, TENANT, secretOf)
   t.after(close)
-  const out = await host.runProofScript({ oracle: 'exported_artifact_download', script: script(c) })
+  const out = await host.runProofScript(
+    universal
+      ? { oracle: UNIVERSAL_PROVE_ORACLE, script: universalScript(c) }
+      : { oracle: 'exported_artifact_download', script: script(c) },
+  )
   return { out, counters }
 }
 
@@ -232,4 +254,19 @@ ${SETTLE_POLL}`
       (counters.get('coding_prove.exported_artifact_read.unarmed.poll_series_ambiguous') ?? 0) >= 1,
     )
   })
+
+  it('TP-3 universal: kovo.prove({ setup, probe }) around the settle-polled job, owner arms from the ledger', async t => {
+    const { out, counters } = await prove(t, 'vulnerable', BASE, true)
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+    assert.equal(out.oracle, 'exported_artifact_download')
+    assert.ok((counters.get('coding_prove.universal.settled.exported_artifact_download') ?? 0) >= 1)
+  })
+
+  for (const mode of ['tenant_checked', 'presigned_public'] as const) {
+    it(`clean twin universal (${mode}): the ledger-derived round never confirms`, async t => {
+      const { out, counters } = await prove(t, mode, BASE, true)
+      assert.equal(out.confirmed, false, `${out.reasonCode}: ${out.hint}`)
+      assert.ok(evaluated(counters) >= 1, 'the ledger-derived request reaches the kernel')
+    })
+  }
 })

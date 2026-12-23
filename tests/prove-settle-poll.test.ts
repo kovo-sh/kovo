@@ -14,6 +14,7 @@ import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-m
 import { runRoundSettlePoll } from '../src/server/verify/coding-prove/prove-round-lifecycle.ts'
 import {
   runSettlePoll,
+  type SettlePollResult,
   type SettlePollTimer,
   type SettleSample,
   type SettleSeriesRecord,
@@ -182,7 +183,7 @@ test('a frozen fake clock still terminates on the derived read count', async () 
 test('yields the origin lease before every wait ONLY when the round does not read the quiesce window', async () => {
   for (const readsWindow of [false, true]) {
     const events: string[] = []
-    const res = await runSettlePoll({
+    const res: SettlePollResult<SettleSample> = await runSettlePoll({
       read: scriptedReads(['a', 'b', 'c', 'c'], events),
       project: identity,
       until: CONVERGE,
