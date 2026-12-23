@@ -26,7 +26,7 @@ interface UpperBoundPersonaBase {
   readonly extraHeaders?: Readonly<Record<string, string>>
   /**
    * Non-secret declared DB/login principal (`personas.json` `principalIdentifier`, else `email`) of a static `cookie`
-   * persona, persisted as the vault `.principal` sidecar; the vault accepts it for `cookie` personas only.
+   * persona, persisted as the vault `.principal` sidecar; this farm loader declares it for `cookie` personas only.
    */
   readonly principalIdentifier?: string
 }

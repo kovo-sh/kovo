@@ -169,9 +169,9 @@ export interface ResolvedPersona {
    */
   routingHeaders?: Record<string, string>
   /**
-   * Operator-declared principal of a static `cookie` persona (0600 `.principal` sidecar, `persona-principal-sidecar.ts`):
-   * attested as its prober identity only while the vault sends its own cookie jar. Absent = undeclared (opaque jars
-   * then attest no identity, fail closed).
+   * Operator-declared principal of a static cookie, bearer or header persona (0600 `.principal` sidecar,
+   * `persona-principal-sidecar.ts`): attested as its prober identity only while the vault holds its credential. Absent =
+   * undeclared (an opaque credential then attests no identity, fail closed).
    */
   principalIdentifier?: string
 }

@@ -363,9 +363,9 @@ export function declaredParentTenantOf(ref: string | null | undefined): string |
 }
 
 /**
- * Operator-declared principal identifier of a static `cookie` persona (e.g. the user id behind an opaque session-cookie
- * jar that carries no JWT claims). Vault custody only: attested as the persona's prober identity solely while the vault
- * itself sends that persona's cookie jar; never read from a request, a probe input, or a cookie value.
+ * Operator-declared principal identifier of a static `cookie`, `bearer` or `header` persona (e.g. the user id behind an
+ * opaque session cookie, token or API key that carries no JWT claims). Vault custody only: attested as the persona's
+ * prober identity solely while the vault holds its credential; never read from a request, probe input or credential.
  */
 export const personaPrincipalIdentifierSchema = z.string().trim().min(1).max(320).optional()
 export const personaPrivilegeSchema = z.enum(personaPrivileges).nullable().optional()
@@ -453,11 +453,12 @@ export const createPersona = z
     principalIdentifier: personaPrincipalIdentifierSchema,
   })
   .superRefine((val, ctx) => {
-    if (val.principalIdentifier !== undefined && val.authKind !== 'cookie') {
+    if (val.principalIdentifier !== undefined && val.authKind === 'login') {
       ctx.addIssue({
         code: 'custom',
         path: ['principalIdentifier'],
-        message: 'A declared principal identifier is only valid for a static cookie persona.',
+        message:
+          'A declared principal identifier is only valid for a cookie, bearer or header persona.',
       })
     }
     if (val.authKind === 'login' && val.verifyPath !== undefined) {

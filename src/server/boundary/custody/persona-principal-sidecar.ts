@@ -1,9 +1,9 @@
 /**
- * Vault custody of a static cookie persona's operator-declared principal identifier (`createPersona.principalIdentifier`):
- * an owner-only `<credential>.principal` sidecar beside the credential file (like `.lifecycle` / `.routing`). It names
- * the principal behind an opaque session-cookie jar that carries no JWT claims, so the persona's prober identity is
- * attested from vault custody instead of staying unattested. The identifier is bound to ONE credential file: a
- * credential rotation drops it (a new jar may belong to another principal), never carries it over. A sidecar with
+ * Vault custody of a static (cookie, bearer or header) persona's operator-declared principal identifier
+ * (`createPersona.principalIdentifier`): an owner-only `<credential>.principal` sidecar beside the credential file (like
+ * `.lifecycle` / `.routing`). It names the principal behind an opaque cookie jar, token or API key that carries no JWT
+ * claims, so the persona's prober identity is attested from vault custody instead of staying unattested. The identifier is bound to ONE credential file: a
+ * credential rotation drops it (a new credential may belong to another principal), never carries it over. A sidecar with
  * unsafe permissions, an unknown version or an empty identifier fails closed at resolve time.
  */
 import { chmodSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
