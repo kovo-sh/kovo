@@ -38,6 +38,7 @@ interface Pin {
     readonly seedExchangeId: string
     readonly probeExchangeId: string
     readonly anonControlExchangeId: string
+    readonly probeIdentifiers?: readonly string[]
     readonly factLog: readonly JsonFact[]
   }
 }
@@ -59,6 +60,8 @@ const toInput = (p: Pin, facts?: readonly FlowCanaryFact[]): FlowCanaryInput => 
   probeExchangeId: p.input.probeExchangeId,
   anonControlExchangeId: p.input.anonControlExchangeId,
   factLog: facts ?? p.input.factLog.map(f => ({ ...f, origin: FLOW_ORIGIN })),
+  // c60-8832cfae23: corpus pins predating prober identity attestation run as host-attested zero extra ids (`[]`).
+  probeIdentifiers: p.input.probeIdentifiers ?? [],
 })
 const pinById = (id: string): Pin => {
   const p = doc.flowCanaryPins.find(x => x.id === id)
