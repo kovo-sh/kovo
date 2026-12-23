@@ -19,7 +19,9 @@
  *         denial never restricts a read, and two same-rank arms on one object differ only by verb or body (field- or
  *         verb-level authorization), never a role restriction of the probe: all fail closed.
  *       - `same_singleton_write`: a WRITE probe and a safe-read separating request on the probe's exact origin and
- *         target (a singleton resource). A singleton read probe never discharges.
+ *         target (a singleton resource). A singleton read probe never discharges, and a target that addresses a wire
+ *         object (a bound subject, or any path value a recorded response shows at an exact slot: an echoed or
+ *         pre-existing id) is never a singleton (its minter, an ownership split, would go unchecked).
  *  3. Causal quiet window and anonymous control: no write lands in `[min(dominance pair, separating pair, object
  *     mint), probe]` other than the object's mint, the probe, and auth-denied witness arms (a per-object grant or a
  *     role change inside separates by grant, never by role); a credential-free arm is auth-denied (`401` / `403`) on
@@ -219,6 +221,10 @@ function scopeHolds(
       return { ok: true, mint: o.mint }
     }
     case 'same_singleton_write':
+      // A target addressing a wire object (a bound subject, or a path value some response showed at an exact slot) is
+      // never a singleton: its minter (an ownership split) is unchecked here, so it binds only through `same_object`.
+      if (s.object(pf.exchangeId).kind !== 'unbound' || s.pathObjectShown(pf.exchangeId))
+        return miss('wire_dominance_object_mismatch', 'singleton target addresses a wire object')
       if (effectFloor(pf) === 0 || effectCeiling(sep) !== 0)
         return miss(
           'wire_dominance_non_monotonic_effect',

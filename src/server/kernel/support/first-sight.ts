@@ -342,6 +342,15 @@ function ownerChained(view: SightingView, ledger: readonly SightingExchange[], i
 }
 
 /**
+ * How `sightAs` reads a response that, after the value's first sight, echoes a value its own request carried:
+ *  - `counted`: every response sighting counts (the strict `firstSight` reading);
+ *  - `create_echo_immune` (the CE-01 create mint, `firstCreateMint`): the first sight must be one exact leaf of a
+ *    non-safe create, and a later response to a request that itself carried the value only echoes what its requester
+ *    already named: never a second principal's sighting (a credential-free echo still makes the value `public`).
+ */
+type EchoReading = 'counted' | 'create_echo_immune'
+
+/**
  * First-sight provenance of `value` over `ledger` (one view, host order, strictly before the probe) for `observer`.
  * Every numeral sighting is also a token sighting, so a numeral-read own mint is always a token-read one: an own mint
  * resolves exactly as the token reading does, and every other provenance is read as numerals (`Reading`).
@@ -352,14 +361,68 @@ export function firstSight(
   ledger: readonly SightingExchange[],
   observer: PrincipalCustodyKey,
 ): ValueProvenance {
+  return provenance(view, value, ledger, observer, 'counted')
+}
+
+/**
+ * CE-01 create mint: `firstSight` where the value's first sight must be one exact leaf of a non-safe create (anything
+ * else is `unslotted`), and a later response echoing a value its own request carried never counts as a second
+ * principal (a served read of `/x/<id>` answering `{ "id": "<id>" }` names nothing its requester did not already send).
+ * Every other veto stands: a multi-slot first sight, a credential-free sighting, a second principal's un-requested
+ * sighting, and any unreadable or unordered plane.
+ */
+export function firstCreateMint(
+  view: SightingView,
+  value: string,
+  ledger: readonly SightingExchange[],
+  observer: PrincipalCustodyKey,
+): ValueProvenance {
+  return provenance(view, value, ledger, observer, 'create_echo_immune')
+}
+
+function provenance(
+  view: SightingView,
+  value: string,
+  ledger: readonly SightingExchange[],
+  observer: PrincipalCustodyKey,
+  echoes: EchoReading,
+): ValueProvenance {
   const needle = foldIdentityText(value)
   if (needle === null) return { kind: 'unsighted' }
   if (ledger.some((ex, i) => i > 0 && view.order(ledger[i - 1]!.ref, ex.ref) !== 'before'))
     return { kind: 'unplaceable', why: 'unordered' }
-  const own = sightAs(view, needle, ledger, observer, 'token')
+  const own = sightAs(view, needle, ledger, observer, 'token', echoes)
   return own.kind === 'observer_owns_mint'
     ? own
-    : sightAs(view, needle, ledger, observer, 'numeral')
+    : sightAs(view, needle, ledger, observer, 'numeral', echoes)
+}
+
+/**
+ * Whether some response of `ledger` shows `value` at an exact slot (one exact JSON leaf, `Location` terminal or HTML
+ * attribute slot), the shape every mint takes: the wire names it as an object, never a route literal. Veto polarity:
+ * an unreadable plane reads as shown. Values compare after the entity-handle fold.
+ */
+export function shownAtExactSlot(
+  view: SightingView,
+  value: string,
+  ledger: readonly SightingExchange[],
+): boolean {
+  const needle = foldIdentityText(value)
+  if (needle === null) return false
+  return ledger.some(ex => {
+    const seen = responseSighting(
+      bodySighting(view, ex.ref, needle, 'token'),
+      locationSighting(locationValues(view, ex.ref) ?? [], needle, 'token'),
+    )
+    return seen.kind === 'unreadable' || (seen.kind === 'seen' && seen.exactLeaves > 0)
+  })
+}
+
+/** Whether `ex`'s own request carried `needle` (`unreadable`: a plane that cannot be read). */
+function requestCarries(ex: SightingExchange, needle: string, reading: Reading): Presence {
+  const surface = extractRequestAddressSurface(ex.request)
+  if (surface.kind === 'undecidable') return 'unreadable'
+  return presenceIn(surface.rawPlanes, needle, 'request', reading)
 }
 
 function sightAs(
@@ -368,15 +431,14 @@ function sightAs(
   ledger: readonly SightingExchange[],
   observer: PrincipalCustodyKey,
   reading: Reading,
+  echoes: EchoReading,
 ): ValueProvenance {
   let first: { readonly at: number; readonly seen: Seen } | null = null
   const principals = new Set<PrincipalCustodyKey | null>()
   let firstPublic: AttestedExchangeRef | null = null
   for (const [i, ex] of ledger.entries()) {
     if (first === null) {
-      const surface = extractRequestAddressSurface(ex.request)
-      if (surface.kind === 'undecidable') return { kind: 'unplaceable', why: 'unreadable_plane' }
-      const supplied = presenceIn(surface.rawPlanes, needle, 'request', reading)
+      const supplied = requestCarries(ex, needle, reading)
       if (supplied === 'unreadable') return { kind: 'unplaceable', why: 'unreadable_plane' }
       if (supplied === 'found') return { kind: 'requester_supplied', at: ex.ref }
     }
@@ -386,16 +448,23 @@ function sightAs(
     )
     if (seen.kind === 'unreadable') return { kind: 'unplaceable', why: 'unreadable_plane' }
     if (seen.kind === 'none') continue
+    if (ex.principal === null) firstPublic ??= ex.ref
+    if (first !== null && echoes === 'create_echo_immune') {
+      const echo = requestCarries(ex, needle, reading)
+      if (echo === 'unreadable') return { kind: 'unplaceable', why: 'unreadable_plane' }
+      if (echo === 'found') continue
+    }
     first ??= { at: i, seen }
     principals.add(ex.principal)
-    if (ex.principal === null) firstPublic ??= ex.ref
   }
   if (first === null) return { kind: 'unsighted' }
   if (first.seen.exactLeaves + first.seen.otherSlots >= 2)
     return { kind: 'value_collision', reason: 'multi_slot' }
   if (firstPublic !== null) return { kind: 'public', at: firstPublic }
-  if (principals.size >= 2) return { kind: 'value_collision', reason: 'multi_principal' }
   const ex = ledger[first.at]!
+  if (echoes === 'create_echo_immune' && !isCreate(view, ex))
+    return { kind: 'unplaceable', why: 'unslotted' }
+  if (principals.size >= 2) return { kind: 'value_collision', reason: 'multi_principal' }
   const owner = ex.principal
   const mintable = !first.seen.uri || isCreate(view, ex) || ownerChained(view, ledger, first.at)
   if (first.seen.exactLeaves !== 1 || owner === null || !mintable)
