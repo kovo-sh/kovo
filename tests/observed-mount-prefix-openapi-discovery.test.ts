@@ -92,12 +92,21 @@ describe('mounted spec probe plan', () => {
       plan.directPaths.indexOf('/app-ctx/api-docs') < plan.directPaths.indexOf('/openapi.json'),
     )
     assert.ok(!plan.directPaths.some(p => p.includes('swagger-ui')), 'no Swagger-UI page guesses')
-    assert.deepEqual(plan.linksetPaths, ['/.well-known/api-catalog'], 'the API catalog is root-only')
+    assert.deepEqual(
+      plan.linksetPaths,
+      ['/.well-known/api-catalog'],
+      'the API catalog is root-only',
+    )
     assert.equal(new Set(plan.directPaths).size, plan.directPaths.length)
   })
 
   it('marks only the exact conventional root spec locations as probe paths, never suffix look-alikes', () => {
-    for (const p of ['/openapi.json', '/v3/api-docs', '/api/openapi.json', '/.well-known/api-catalog'])
+    for (const p of [
+      '/openapi.json',
+      '/v3/api-docs',
+      '/api/openapi.json',
+      '/.well-known/api-catalog',
+    ])
       assert.equal(isRuntimeDeclaredSpecProbePath(p), true, p)
     for (const p of [
       '/api/orders',
@@ -217,7 +226,11 @@ describe('walkMountedSpecPlan link frontier', () => {
     const { out, fetched } = await walk(
       {
         '/.well-known/api-catalog': [
-          JSON.stringify({ linkset: [{ anchor: `${ORIGIN}/.well-known/api-catalog`, item: [{ href: '/app-ctx/api' }] }] }),
+          JSON.stringify({
+            linkset: [
+              { anchor: `${ORIGIN}/.well-known/api-catalog`, item: [{ href: '/app-ctx/api' }] },
+            ],
+          }),
           '',
         ],
         '/app-ctx/api': ['{}', desc('/app-ctx/app.json')],

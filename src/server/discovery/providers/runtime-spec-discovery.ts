@@ -258,7 +258,12 @@ export async function walkMountedSpecPlan<Hit, Stop>(
     if (fetched.kind === 'skip') continue
     const self = project(seed.path, fetched.text)
     if (self !== null) return { kind: 'found', hit: self }
-    let frontier = [{ path: seed.path, links: linkedPaths(origin, { ...fetched, path: seed.path }, seed.catalog) }]
+    let frontier = [
+      {
+        path: seed.path,
+        links: linkedPaths(origin, { ...fetched, path: seed.path }, seed.catalog),
+      },
+    ]
     for (let depth = 1; depth <= MAX_SPEC_DISCOVERY_HOP_DEPTH && frontier.length > 0; depth += 1) {
       const next: typeof frontier = []
       for (const parent of frontier) {

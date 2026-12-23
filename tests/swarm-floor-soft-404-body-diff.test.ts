@@ -203,10 +203,7 @@ describe('swarm floor soft-404 body differential', () => {
       ['GET /api/orders'],
     )
     assert.equal(r.proveCalls, 1)
-    assert.ok(
-      probedPaths.includes('/ctx/openapi.json'),
-      'the root-redirect mount is probed',
-    )
+    assert.ok(probedPaths.includes('/ctx/openapi.json'), 'the root-redirect mount is probed')
   })
 
   it('never drops a never-probed application GET that merely ends in a spec-like suffix', async () => {

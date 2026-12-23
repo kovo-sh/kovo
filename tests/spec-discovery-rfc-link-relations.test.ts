@@ -28,7 +28,8 @@ const OPENAPI = JSON.stringify({
   paths: { '/api/items/{id}': { get: {} } },
 })
 
-const SOFT_404 = '<!DOCTYPE html>\n<html><head><title>Not found</title></head><body>nope</body></html>'
+const SOFT_404 =
+  '<!DOCTYPE html>\n<html><head><title>Not found</title></head><body>nope</body></html>'
 
 describe('RFC 8288 Link field values', () => {
   it('parses comma-separated links, quoted / bare params and the first rel only', () => {
@@ -49,20 +50,29 @@ describe('RFC 8288 Link field values', () => {
   })
 
   it('accepts service-desc among other rels, ignores describedby and unregistered look-alikes', () => {
-    assert.deepEqual(serviceDescTargets('</openapi/v1.json>; rel="service-desc service-doc"', base('/api')), [
-      '/openapi/v1.json',
-    ])
+    assert.deepEqual(
+      serviceDescTargets('</openapi/v1.json>; rel="service-desc service-doc"', base('/api')),
+      ['/openapi/v1.json'],
+    )
     assert.deepEqual(serviceDescTargets('</docs>; rel="describedby"', base('/')), [])
     assert.deepEqual(serviceDescTargets('</spec.json>; rel="x-service-description"', base('/')), [])
-    assert.deepEqual(serviceDescTargets('</spec.json>; rel="SERVICE-DESC"', base('/')), ['/spec.json'])
+    assert.deepEqual(serviceDescTargets('</spec.json>; rel="SERVICE-DESC"', base('/')), [
+      '/spec.json',
+    ])
   })
 
   it('resolves relative targets against the response URL and drops cross-origin ones', () => {
     assert.deepEqual(serviceDescTargets('<spec.yaml>; rel=service-desc', base('/app-ctx/api/')), [
       '/app-ctx/api/spec.yaml',
     ])
-    assert.deepEqual(serviceDescTargets('<https://other.example/spec.json>; rel=service-desc', base('/')), [])
-    assert.deepEqual(serviceDescTargets('<//other.example/spec.json>; rel=service-desc', base('/')), [])
+    assert.deepEqual(
+      serviceDescTargets('<https://other.example/spec.json>; rel=service-desc', base('/')),
+      [],
+    )
+    assert.deepEqual(
+      serviceDescTargets('<//other.example/spec.json>; rel=service-desc', base('/')),
+      [],
+    )
   })
 })
 
@@ -74,7 +84,11 @@ describe('RFC 9727 API catalog (RFC 9264 linkset)', () => {
           anchor: `${ORIGIN}${API_CATALOG_WELL_KNOWN_PATH}`,
           item: [{ href: '/api/v1' }, { href: 'https://other.example/api' }],
         },
-        { anchor: `${ORIGIN}/api/v1`, 'service-desc': [{ href: '/api/v1/openapi.json' }], describedby: [{ href: '/d' }] },
+        {
+          anchor: `${ORIGIN}/api/v1`,
+          'service-desc': [{ href: '/api/v1/openapi.json' }],
+          describedby: [{ href: '/d' }],
+        },
       ],
     })
     assert.deepEqual(apiCatalogTargets(catalog, base(API_CATALOG_WELL_KNOWN_PATH)), [
@@ -93,11 +107,16 @@ describe('RFC 9727 API catalog (RFC 9264 linkset)', () => {
 
   it('an HTML soft-404 or arbitrary JSON catalog body names nothing', () => {
     assert.deepEqual(apiCatalogTargets(SOFT_404, base(API_CATALOG_WELL_KNOWN_PATH)), [])
-    assert.deepEqual(apiCatalogTargets('{"items":[{"href":"/x"}]}', base(API_CATALOG_WELL_KNOWN_PATH)), [])
+    assert.deepEqual(
+      apiCatalogTargets('{"items":[{"href":"/x"}]}', base(API_CATALOG_WELL_KNOWN_PATH)),
+      [],
+    )
   })
 
   it('probes the catalog at the origin root only', () => {
-    assert.deepEqual(buildMountedSpecProbePlan(['/app-ctx/api']).linksetPaths, [API_CATALOG_WELL_KNOWN_PATH])
+    assert.deepEqual(buildMountedSpecProbePlan(['/app-ctx/api']).linksetPaths, [
+      API_CATALOG_WELL_KNOWN_PATH,
+    ])
   })
 })
 
@@ -113,7 +132,8 @@ async function discover(served: Readonly<Record<string, Served>>, notFoundLink =
   const events: { kind: string; data: unknown }[] = []
   const params = {
     storage: {
-      event: (_run: string, kind: string, _label: string, data: unknown) => events.push({ kind, data }),
+      event: (_run: string, kind: string, _label: string, data: unknown) =>
+        events.push({ kind, data }),
       upsertEndpoint: () => ({ id: 'ep' }),
       upsertEndpointParam: () => undefined,
     },
@@ -144,7 +164,12 @@ async function discover(served: Readonly<Record<string, Served>>, notFoundLink =
       return `ex-${probed.length}`
     },
     requestTimeoutMs: 1_000,
-    handoff: { liveOrigins: [ORIGIN], staticRowsByOrigin: {}, prepassRequestsUsed: 0, observedPathsByOrigin: {} },
+    handoff: {
+      liveOrigins: [ORIGIN],
+      staticRowsByOrigin: {},
+      prepassRequestsUsed: 0,
+      observedPathsByOrigin: {},
+    },
   } as unknown as RuntimeSpecDiscoveryParams
   await runRuntimeDeclaredSpecDiscovery(params)
   const summary = events.find(e => e.kind === 'discovery.static_coverage')?.data as {
@@ -157,23 +182,36 @@ async function discover(served: Readonly<Record<string, Served>>, notFoundLink =
 describe('runRuntimeDeclaredSpecDiscovery over standard web links', () => {
   it('follows a 2xx response Link rel="service-desc" to a non-conventional spec location', async () => {
     const { summary, probed } = await discover({
-      '/api-docs': { body: '<html>docs</html>', link: '</contract/v1.json>; rel="service-desc service-doc"' },
+      '/api-docs': {
+        body: '<html>docs</html>',
+        link: '</contract/v1.json>; rel="service-desc service-doc"',
+      },
       '/contract/v1.json': { body: OPENAPI },
     })
     assert.equal(summary.static_coverage, 'runtime_spec')
-    assert.deepEqual(summary.specs.map(s => s.path), ['/contract/v1.json'])
+    assert.deepEqual(
+      summary.specs.map(s => s.path),
+      ['/contract/v1.json'],
+    )
     assert.equal(probed.at(-1), '/contract/v1.json')
   })
 
   it('walks /.well-known/api-catalog -> item -> service-desc', async () => {
     const { summary, probed } = await discover({
       [API_CATALOG_WELL_KNOWN_PATH]: {
-        body: JSON.stringify({ linkset: [{ anchor: `${ORIGIN}${API_CATALOG_WELL_KNOWN_PATH}`, item: [{ href: '/svc' }] }] }),
+        body: JSON.stringify({
+          linkset: [
+            { anchor: `${ORIGIN}${API_CATALOG_WELL_KNOWN_PATH}`, item: [{ href: '/svc' }] },
+          ],
+        }),
       },
       '/svc': { body: '{"ok":true}', link: '</svc/description>; rel=service-desc' },
       '/svc/description': { body: OPENAPI },
     })
-    assert.deepEqual(summary.specs.map(s => s.path), ['/svc/description'])
+    assert.deepEqual(
+      summary.specs.map(s => s.path),
+      ['/svc/description'],
+    )
     assert.deepEqual(probed.slice(-3), [API_CATALOG_WELL_KNOWN_PATH, '/svc', '/svc/description'])
     assert.equal(new Set(probed).size, probed.length, 'each location is fetched once')
   })
@@ -190,7 +228,10 @@ describe('runRuntimeDeclaredSpecDiscovery over standard web links', () => {
     })
     assert.equal(summary.static_coverage, 'none')
     assert.deepEqual(summary.specs, [])
-    assert.ok(!probed.includes('/docs') && !probed.includes('/x.json'), `followed a non-spec link: ${probed}`)
+    assert.ok(
+      !probed.includes('/docs') && !probed.includes('/x.json'),
+      `followed a non-spec link: ${probed}`,
+    )
   })
 
   it('never follows a Link on a non-2xx response', async () => {

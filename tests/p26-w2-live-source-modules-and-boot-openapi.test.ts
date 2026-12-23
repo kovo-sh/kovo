@@ -425,11 +425,9 @@ async function walkServiceDescChainFromBootFacts(
   })
   const at = (s: string): number => order.indexOf(`send ${s}`)
   const llmAt = order.indexOf('llm turn0')
-  const chain = [
-    '/app-ctx/api-docs',
-    '/app-ctx/ui-config/app-a',
-    '/app-ctx/specs/app-a.json',
-  ].map(at)
+  const chain = ['/app-ctx/api-docs', '/app-ctx/ui-config/app-a', '/app-ctx/specs/app-a.json'].map(
+    at,
+  )
   assert.ok(llmAt > 0, `the Root ran: ${order}`)
   assert.ok(
     chain.every((i, k) => i >= 0 && (k === 0 || i > chain[k - 1]!)),

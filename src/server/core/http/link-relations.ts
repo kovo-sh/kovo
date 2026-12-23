@@ -20,9 +20,11 @@ export interface WebLink {
 export const API_CATALOG_WELL_KNOWN_PATH = '/.well-known/api-catalog'
 
 /** Relation types a `Link` header names a served API description (or its catalog) with. */
+// @syntactic-regex: IANA link relation registry tokens (RFC 8631 `service-desc`, RFC 9727 `api-catalog`)
 const SPEC_LINK_RELS: ReadonlySet<string> = new Set(['service-desc', 'api-catalog'])
 
 /** Relation types an API catalog linkset names APIs (`item`) and their descriptions with. */
+// @syntactic-regex: IANA link relation registry tokens (RFC 8631, RFC 9727 `item` / `api-catalog`)
 const CATALOG_LINK_RELS: ReadonlySet<string> = new Set(['service-desc', 'api-catalog', 'item'])
 
 /** Whitespace between link elements: RFC 9110 OWS, plus CR / LF for the multi-line `application/linkset` form. */
@@ -134,7 +136,8 @@ function parseLinksetJson(text: string): readonly WebLink[] | null {
     for (const [rel, targets] of Object.entries(ctx as Record<string, unknown>)) {
       if (rel === 'anchor' || !Array.isArray(targets)) continue
       for (const t of targets) {
-        const href = typeof t === 'object' && t !== null ? (t as Record<string, unknown>)['href'] : null
+        const href =
+          typeof t === 'object' && t !== null ? (t as Record<string, unknown>)['href'] : null
         if (typeof href === 'string') out.push({ href, rels: [rel.toLowerCase()] })
       }
     }
