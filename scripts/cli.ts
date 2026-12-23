@@ -6,7 +6,12 @@ import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { defaultWorkerConcurrency, defaultWorkerMaxTurns, type CapabilityTier } from '../src/domain.ts'
-import { buildRunUnverifiedLeadsDocument, formatUnverifiedLeadsJson, selectUnverifiedLeads } from '../src/server/app/export/leads-export.ts'
+import {
+  buildRunUnverifiedLeadsDocument,
+  formatUnverifiedLeadsJson,
+  selectStoredLeads,
+  selectUnverifiedLeads,
+} from '../src/server/app/export/leads-export.ts'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import { autoCertifyAdvisoriesForRun, runAdvisoryCli } from '../src/server/app/cli/advisory-cli.ts'
 import { runSeedCli } from '../src/server/app/cli/seed-cli.ts'
@@ -51,7 +56,7 @@ import {
   resolveOperatorLabBoot, type CliLabSeedReport, type CliModelProfileSource,
 } from './lib/cli-lab-seed.ts'
 import { admitCliSeedPersonas } from '../src/server/app/cli/seed-persona-admit.ts'
-import { determineExitCodeFromSarif, projectCliFindings, sarifReportableFindings } from './lib/cli-exit-code.ts'
+import { buildCliTierSummary, determineExitCodeFromSarif, projectCliFindings, sarifReportableFindings } from './lib/cli-exit-code.ts'
 import { computeGitDiffScope, mountLocalReposReadOnlyCopy } from './lib/cli-repo-mount.ts'
 import { assertCliObjectPrototypeIntegrity, hardenCliProcess } from './lib/cli-process-hardening.ts'
 import { installCliSignalReport, type CliDiagnosticState } from './lib/cli-signal-report.ts'
@@ -526,13 +531,27 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     if (verdict.abnormalNotice !== null) console.error(`[kovo] ${verdict.abnormalNotice}`)
     const sarifReportable = sarifReportableFindings(sarif.log)
     const unverifiedLeads = selectUnverifiedLeads(findingsView.unverified)
-    // C19 kernel-rejected stored leads + Tier 1.5 Judged assessments join the same file (as the Markdown report).
-    const leadsDoc = buildRunUnverifiedLeadsDocument(storage, runId, unverifiedLeads)
+    // C19 kernel-rejected stored leads + Tier 1.5 Judged assessments, scoped like SARIF, join the same file (as the
+    // Markdown report) and feed the `summary.json` tier counts.
+    const inScope = (origin: string) => !approvedOrigins || approvedOrigins.includes(origin)
+    const storedLeads = selectStoredLeads(storage.listVerificationLeadsForRun(runId)).filter(l => inScope(l.origin))
+    const judgedAssessments = storage.listPolicyCorroboratedAssessmentsForRun(runId).filter(a => inScope(a.origin))
+    const leadsDoc = buildRunUnverifiedLeadsDocument(
+      { listVerificationLeadsForRun: () => storedLeads, listPolicyCorroboratedAssessmentsForRun: () => judgedAssessments },
+      runId,
+      unverifiedLeads,
+    )
     // Leads live in their own file, never in the SARIF failing results or the confirmed counts.
     const leadsPath = join(opts.outputDir, 'leads.json')
     // Same fail-closed export policy (KOVO_ZDR_MODE + persona / model-key keyring) as the Markdown report and SARIF.
     const leadsPolicy = loadExportRedactionPolicy(storage, finalRun, { zdr: undefined, extraSecrets: [], context: 'leads.json export' })
     writeFileSync(leadsPath, formatUnverifiedLeadsJson(leadsDoc, leadsPolicy), { mode: 0o600 })
+    const tierSummary = buildCliTierSummary({
+      sarifReportable,
+      unverifiedLeadsCount: unverifiedLeads.length,
+      storedLeads,
+      judgedAssessments,
+    })
     const summary = {
       runId,
       status: finalRun.status,
@@ -543,10 +562,9 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       settlement: verdict.settlement,
       failOn: opts.failOn,
       exitCode: verdict.exitCode,
-      // Reportable = runtime-confirmed + static-verified; unverified leads are counted separately.
-      findingsTotal: sarifReportable.length,
-      confirmedCount: sarifReportable.filter(f => f.runtimeConfirmed).length,
-      unverifiedLeadsCount: leadsDoc.unverifiedLeadsCount,
+      // Reportable = runtime-confirmed + static-verified; confirmedCount is Tier 1 Proved only. Tier 1.5 Judged,
+      // Tier 2 Runtime-Evidenced and Tier 3 Unverified leads are counted separately (`tierCounts`).
+      ...tierSummary,
       leadsPath,
       spentUsd: cliSummarySpentUsd(finalRun),
       sarifPath: sarifOut,

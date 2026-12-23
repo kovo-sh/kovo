@@ -6,6 +6,7 @@
 import { and, desc, eq } from 'drizzle-orm'
 import type { Finding } from '../domain.ts'
 import { projectRunFindings } from '../findings-view.ts'
+import { classifyLeadExportTier, type ExportedTierCounts } from '../lead.ts'
 import { assertNever } from '../shared/run-status.ts'
 import type { CompositeProofReceipt } from './composite-receipt.ts'
 import {
@@ -191,8 +192,8 @@ export function buildSarifLog(input: SarifBuildInput): SarifLog {
     results.push(buildFindingSarifResult(resultContext, projected, suppressed, isStaticVerified))
   }
 
-  // c111 Tier 2 Judged (`policy_corroborated`): advisory `review` rows, in scope, one per lead; never counted as
-  // confirmed and never an exit code. A corroborated lead leaves the Tier 3 stored-lead rows below.
+  // c111 Tier 1.5 Judged (`policy_corroborated`): advisory `review` rows, in scope, one per lead; never counted as
+  // confirmed and never an exit code. A corroborated lead leaves the Tier 2 / Tier 3 stored-lead rows below.
   const judgedLeadIds = new Set<string>()
   for (const assessment of input.policyCorroborated ?? []) {
     if (judgedLeadIds.has(assessment.leadId) || !approved.has(assessment.origin)) continue
@@ -204,20 +205,24 @@ export function buildSarifLog(input: SarifBuildInput): SarifLog {
   // byte-identical regardless of lead volume); opt-in emits disjoint `review`/`none` rows.
   const unverifiedLeads = selectUnverifiedLeads(view.unverified)
   const leadExport = input.leads ?? { kind: 'count_only' }
+  // Live (unsuperseded, undismissed), in-scope, not-Judged stored leads, each once: the Tier 2 / Tier 3 split source.
+  const seenLeadIds = new Set<string>()
+  const liveStoredLeads = selectStoredLeads(leadExport.storedLeads ?? []).filter(stored => {
+    if (seenLeadIds.has(stored.id) || judgedLeadIds.has(stored.id) || !approved.has(stored.origin)) return false
+    seenLeadIds.add(stored.id)
+    return true
+  })
+  const tier2RuntimeEvidenced = liveStoredLeads.filter(
+    stored => classifyLeadExportTier(stored) === 'tier_2_runtime_evidenced',
+  ).length
   let storedLeadsIncluded = 0
   switch (leadExport.kind) {
     case 'count_only':
       break
     case 'review_rows': {
       for (const lead of unverifiedLeads) results.push(buildReviewLeadSarifResult(resultContext, lead))
-      // Stored Tier-2 `verification_leads` rows: live (unsuperseded, undismissed), in scope, each emitted once.
-      const seen = new Set<string>()
-      for (const stored of selectStoredLeads(leadExport.storedLeads)) {
-        if (seen.has(stored.id) || judgedLeadIds.has(stored.id) || !approved.has(stored.origin)) continue
-        seen.add(stored.id)
-        results.push(buildStoredReviewLeadSarifResult(resultContext, stored))
-      }
-      storedLeadsIncluded = seen.size
+      for (const stored of liveStoredLeads) results.push(buildStoredReviewLeadSarifResult(resultContext, stored))
+      storedLeadsIncluded = liveStoredLeads.length
       break
     }
     default:
@@ -267,6 +272,13 @@ export function buildSarifLog(input: SarifBuildInput): SarifLog {
           excludedCount: view.counts.excluded,
           unverifiedLeadsCount: unverifiedLeads.length,
           policyCorroboratedCount: judgedLeadIds.size,
+          runtimeEvidencedLeadsCount: tier2RuntimeEvidenced,
+          tierCounts: {
+            tier1Proved: confirmedCount,
+            tier15Judged: judgedLeadIds.size,
+            tier2RuntimeEvidenced,
+            tier3Unverified: unverifiedLeads.length + liveStoredLeads.length - tier2RuntimeEvidenced,
+          } satisfies ExportedTierCounts,
           ...(leadExport.kind === 'review_rows'
             ? { unverifiedLeadsIncluded: true, storedVerificationLeadsIncluded: storedLeadsIncluded }
             : {}),
@@ -382,10 +394,11 @@ export function exportReportSarif(
     secrets: policy.secrets,
     zdr: policy.zdr,
     policyCorroborated: storage.listPolicyCorroboratedAssessmentsForRun(run.id),
-    // Tier-2 review leads: the run's stored `verification_leads` rows are read once, only on opt-in.
-    leads: options.includeLeads === true
-      ? { kind: 'review_rows', storedLeads: storage.listVerificationLeadsForRun(run.id) }
-      : { kind: 'count_only' },
+    // Stored `verification_leads` rows, read once: review rows only on opt-in; `tierCounts` either way.
+    leads: {
+      kind: options.includeLeads === true ? 'review_rows' : 'count_only',
+      storedLeads: storage.listVerificationLeadsForRun(run.id),
+    },
   })
 
   // `buildSarifLog` already redacted every structured leaf/key under `policy` (verified fix code kept byte-identical);

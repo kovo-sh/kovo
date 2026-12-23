@@ -1,7 +1,10 @@
 /** CLI exit-code + summary classification (split from `scripts/cli.ts`; re-exported there). */
 import type { Finding } from '../../src/domain.ts'
 import { projectRunFindings, type OperatorTriageOverlay } from '../../src/findings-view.ts'
+import { classifyLeadExportTier, type ExportedTierCounts } from '../../src/lead.ts'
 import type { SarifLog } from '../../src/server/sarif-export.ts'
+import type { StoredPolicyCorroboratedAssessment } from '../../src/server/storage/repos/policy-corroborated-assessments.ts'
+import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
 import type { FailOnSeverity } from './cli-args.ts'
 
 const SEVERITY_ORDER: Record<string, number> = {
@@ -110,4 +113,54 @@ function exitCodeForReportable(
     return 1
   }
   return 0
+}
+
+export interface CliTierSummaryInput {
+  /** `sarifReportableFindings(log)`: only `runtimeConfirmed` rows are Tier 1 Proved. */
+  readonly sarifReportable: readonly { readonly runtimeConfirmed: boolean }[]
+  /** Finding-backed unverified leads (`selectUnverifiedLeads`): always Tier 3. */
+  readonly unverifiedLeadsCount: number
+  /** Live, in-scope stored `verification_leads` rows (`selectStoredLeads`). */
+  readonly storedLeads: readonly StoredVerificationLead[]
+  /** In-scope Tier 1.5 Judged assessments; a corroborated stored lead counts only as Judged. */
+  readonly judgedAssessments: readonly StoredPolicyCorroboratedAssessment[]
+}
+
+export interface CliTierSummary {
+  readonly findingsTotal: number
+  readonly confirmedCount: number
+  readonly judgedCount: number
+  readonly runtimeEvidencedLeadsCount: number
+  readonly unverifiedLeadsCount: number
+  readonly tierCounts: ExportedTierCounts
+}
+
+/**
+ * `summary.json` four-tier projection, agreeing with SARIF `tierCounts` and `leads.json`: `confirmedCount` is Tier 1
+ * Proved only; Tier 1.5 / 2 / 3 are advisory (never confirmed, never an exit code). `unverifiedLeadsCount` is every
+ * non-Judged lead (Tier 2 + Tier 3), matching `leads.json#unverifiedLeadsCount`.
+ */
+export function buildCliTierSummary(input: CliTierSummaryInput): CliTierSummary {
+  const judgedLeadIds = new Set(input.judgedAssessments.map(a => a.leadId))
+  const stored = new Map<string, StoredVerificationLead>()
+  for (const lead of input.storedLeads)
+    if (!judgedLeadIds.has(lead.id) && !stored.has(lead.id)) stored.set(lead.id, lead)
+  const tier2RuntimeEvidenced = [...stored.values()].filter(
+    lead => classifyLeadExportTier(lead) === 'tier_2_runtime_evidenced',
+  ).length
+  const tier3Unverified = input.unverifiedLeadsCount + stored.size - tier2RuntimeEvidenced
+  const confirmedCount = input.sarifReportable.filter(f => f.runtimeConfirmed).length
+  return {
+    findingsTotal: input.sarifReportable.length,
+    confirmedCount,
+    judgedCount: judgedLeadIds.size,
+    runtimeEvidencedLeadsCount: tier2RuntimeEvidenced,
+    unverifiedLeadsCount: tier2RuntimeEvidenced + tier3Unverified,
+    tierCounts: {
+      tier1Proved: confirmedCount,
+      tier15Judged: judgedLeadIds.size,
+      tier2RuntimeEvidenced,
+      tier3Unverified,
+    },
+  }
 }
