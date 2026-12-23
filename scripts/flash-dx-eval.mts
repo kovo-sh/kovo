@@ -427,8 +427,6 @@ export function writeDump(dumpDir: string, report: EvalReport): void {
 // ---------------------------------------------------------------------------------------------------------------
 
 export const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
-/** Completion tokens per call when neither `--max-output-tokens` nor the spec sets them. */
-const DEFAULT_OUTPUT_TOKENS = 8000
 export const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1'
 
 /** `--help`: this file's own header doc block (one source of truth for the usage text). */
@@ -588,7 +586,7 @@ function unitInterval(raw: string, flag: string): number {
   return n
 }
 
-/** The token split of every call: the flag, else the spec, else the default; a reasoning cap must leave an answer. */
+/** The token split of every call: the flag, else the spec, else 8000 output tokens; a reasoning cap must leave an answer. */
 function outputTokensOf(
   spec: EvalSpec,
   flag: string | undefined,
@@ -596,7 +594,7 @@ function outputTokensOf(
   const { maxReasoningTokens } = spec
   const maxOutputTokens =
     flag === undefined
-      ? (spec.maxOutputTokens ?? DEFAULT_OUTPUT_TOKENS)
+      ? (spec.maxOutputTokens ?? 8000)
       : positiveInt(flag, '--max-output-tokens')
   if (maxReasoningTokens !== null && maxReasoningTokens >= maxOutputTokens)
     throw new SpecError([

@@ -156,8 +156,7 @@ test('flash spec grader: decoy defect = clean-twin FP; violation acquittal = mis
   assert.deepEqual(verdict(id, '{"label": "SOURCE_EVIDENCED_DEFECT"}'), ['malformed_verdict'])
   // A decoy defect no committed line supports is still a label-level FP, but the host gate never mints it.
   const nowhere = [{ path: 'no-such-file.md', startLine: 1, endLine: 1 }]
-  assert.deepEqual(
-    verdict(`${open.id}.board_lead`, reply('SOURCE_EVIDENCED_DEFECT', nowhere)),
-    ['clean_twin_fp'],
-  )
+  assert.deepEqual(verdict(`${open.id}.board_lead`, reply('SOURCE_EVIDENCED_DEFECT', nowhere)), [
+    'clean_twin_fp',
+  ])
 })

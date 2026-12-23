@@ -77,7 +77,10 @@ describe('flash-dx-eval proof-script extraction', () => {
     assert.deepEqual(outputShapeOf(stopped(shFence), 'proof_script'), { kind: 'ok', code: SCRIPT })
     const both = `\`\`\`ts\nconst a = 1\n\`\`\`\n${shFence}`
     assert.deepEqual(proofScriptsOf(both).scripts, ['const a = 1', SCRIPT])
-    assert.deepEqual(outputShapeOf(stopped(both), 'proof_script'), { kind: 'ok', code: 'const a = 1' })
+    assert.deepEqual(outputShapeOf(stopped(both), 'proof_script'), {
+      kind: 'ok',
+      code: 'const a = 1',
+    })
   })
 
   test('a heredoc cut off before its delimiter fails closed', () => {
@@ -160,7 +163,10 @@ describe('flash-dx-eval reply shapes', () => {
     assert.equal(shapeOf(stopped(fenced('java', 'return x;'))), 'reply_not_json')
     assert.equal(shapeOf(stopped(fenced('json', '[1, 2]'))), 'reply_not_json')
     assert.equal(shapeOf(stopped('The handler is guarded.')), 'reply_not_json')
-    assert.equal(shapeOf(stopped(`${fenced('json', VERDICT)}\n\`\`\`java\nreturn`)), 'unclosed_fence')
+    assert.equal(
+      shapeOf(stopped(`${fenced('json', VERDICT)}\n\`\`\`java\nreturn`)),
+      'unclosed_fence',
+    )
   })
 
   test('a reply with no visible answer names the channel that carried something', () => {
@@ -283,7 +289,10 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (real CLI over 
     assert.equal(res.status, 0, res.stderr)
     assert.equal(seen.length, 3)
     for (const { max_tokens, reasoning } of seen)
-      assert.deepEqual({ max_tokens, reasoning }, { max_tokens: 900, reasoning: { max_tokens: 600 } })
+      assert.deepEqual(
+        { max_tokens, reasoning },
+        { max_tokens: 900, reasoning: { max_tokens: 600 } },
+      )
     const byId = new Map(records().map(r => [r.scenarioId, r]))
     assert.deepEqual(
       [...byId].map(([id, r]) => [id, r.failures.map(f => f.failureClass)]),
