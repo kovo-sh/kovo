@@ -3,7 +3,7 @@
  * record -> JSON -> replay: an `out[k] = x` copy would run the `Object.prototype.__proto__` setter and drop it.
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { after, before, test } from 'node:test'
 import {
   recordKernelCall,
   replayKernelRecord,
@@ -18,8 +18,30 @@ import {
 const roundTrip = (v: unknown): unknown =>
   replayKernelRecord(JSON.parse(JSON.stringify(recordKernelCall(v))))
 
-test('this process keeps the `__proto__` accessor (else the regression below would be vacuous)', () => {
-  assert.ok(Object.getOwnPropertyDescriptor(Object.prototype, '__proto__')?.set)
+// The gate may run with `--disable-proto=delete`, where the lossy copy is harmless and this regression would be vacuous:
+// install the default-Node accessor for this file only, and remove it again (test processes can be reused).
+const protoAccessorMissing = !Object.hasOwn(Object.prototype, '__proto__')
+before(() => {
+  if (!protoAccessorMissing) return
+  Object.defineProperty(Object.prototype, '__proto__', {
+    configurable: true,
+    enumerable: false,
+    get(this: object) {
+      return Object.getPrototypeOf(this)
+    },
+    set(this: object, proto: unknown) {
+      if (proto === null || typeof proto === 'object') Object.setPrototypeOf(this, proto)
+    },
+  })
+})
+after(() => {
+  if (protoAccessorMissing) Reflect.deleteProperty(Object.prototype, '__proto__')
+})
+
+test('a plain `out[k] = x` copy drops an own `__proto__` key here (the regression below has teeth)', () => {
+  const lossy: Record<string, unknown> = {}
+  for (const [k, x] of Object.entries(JSON.parse('{"__proto__":{"a":1}}'))) lossy[k] = x
+  assert.deepEqual(Object.keys(lossy), [])
 })
 
 for (const [name, json] of [
