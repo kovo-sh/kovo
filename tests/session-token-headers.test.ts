@@ -93,7 +93,9 @@ async function tokenHeaderApp(t: TestContext, limited: { retryAfterSec: number |
     if (email === undefined) return json(res, 401, { error: 'unauthenticated' })
     if (req.url === '/api/elsewhere')
       return void res.writeHead(302, { location: `${otherOrigin}/landing` }).end()
-    json(res, 200, { id: 4, email, echo: [h['access-token'], h.client] })
+    // A page that repeats a header value proves nothing about it: only `/api/echo` does.
+    const echo = req.url === '/api/echo' ? { echo: [h['access-token'], h.client] } : {}
+    json(res, 200, { id: 4, email, ...echo })
   })
   return {
     ...{ origin, otherOrigin, other, live },
@@ -204,7 +206,7 @@ test('captured headers are attested persona custody, redacted, and never reach a
     )
   const token = app.tokenOf(EMAIL)
 
-  const own = await get('/api/profile', 'ada')
+  const own = await get('/api/echo', 'ada')
   assert.equal(own.status, 200)
   assert.deepEqual(own.wireCredentialProvenance?.vaultHeaderNames, ['access-token'])
   assert.ok(!JSON.stringify(own).includes(token))
