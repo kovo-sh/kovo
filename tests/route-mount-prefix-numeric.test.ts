@@ -97,8 +97,7 @@ describe('boot evidence to spec probes', () => {
     const evidence = bootMountEvidenceOf({
       target: 'http://127.0.0.1:9/',
       vault: {
-        listTemplates: () =>
-          templates.map(pathTemplate => ({ method: 'GET', pathTemplate })),
+        listTemplates: () => templates.map(pathTemplate => ({ method: 'GET', pathTemplate })),
         listConcreteGets: () =>
           routes.map((pathAndQuery, i) => ({
             method: 'GET',
