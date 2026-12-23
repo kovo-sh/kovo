@@ -291,6 +291,8 @@ interface Scenario {
   readonly script: string
   /** `false`: the run has no lab DB at all (the non-vacuity control). */
   readonly labDb?: boolean
+  /** A persona the prober identity port attests no identity for (its handle names no live identity row). */
+  readonly unattested?: PersonaId
 }
 
 /** One tapped tenancy kernel evaluation (the host's KIS port): the sealed input and the verdict. */
@@ -332,7 +334,8 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => broker.closeTransport())
   const factLog = new HostFactLog()
-  bindProberIdentityPort(factLog, new Map(IDS.map(id => [id, [PERSONAS[id].email]])))
+  const attestedIds = IDS.filter(id => id !== s.unattested)
+  bindProberIdentityPort(factLog, new Map(attestedIds.map(id => [id, [PERSONAS[id].email]])))
   const recordedIds = new Set<string>()
   const counters = new Map<string, number>()
   const dbSnapshots: ProveDbSnapshotPort =
@@ -591,6 +594,23 @@ describe('DB-BINDING S2 clean twins: the span never credits a row the owner did 
     const script = silentCreate('write', { between })
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script })
     assertSpanRefused(r, 'db_row_diff_grant_frontier_moved')
+  })
+
+  it('CE-7: a probe actor no live identity row pins voids the span (its link to the row is unseen)', async t => {
+    const script = silentCreate('write')
+    const r = await prove(t, {
+      mode: 'write',
+      twin: 'vulnerable',
+      script,
+      unattested: 'principal_b',
+    })
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'victim_object_binding_missing', dump(r))
+    assert.equal(r.counters.get('coding_prove.db_create_span.sealed'), undefined, dump(r))
+    // The first round's span voids, so no span ever seals (the void stage is terminal for the round).
+    const voided = r.counters.get('coding_prove.db_create_span.void.actor_identity_unresolved')
+    assert.ok((voided ?? 0) >= 1, dump(r))
+    for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), 'spans:0', dump(r))
   })
 
   it('CE-6: an app that denies the write (same redirect, row unchanged) never confirms', async t => {
