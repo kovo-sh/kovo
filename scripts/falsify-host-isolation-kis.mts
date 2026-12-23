@@ -220,7 +220,9 @@ function summarize(c: Corpus) {
   const twins = c.rows.filter(r => r.isDecoy)
   const vetoes = findings.filter(r => r.handleScope !== null)
   const flips = vetoes.filter(r => r.isolated.confirmed)
-  const regressions = c.rows.filter(r => r.baseline.confirmed && !r.isolated.confirmed)
+  // Clean twins are excluded: a twin baseline confirmation is a false positive, so isolation rejecting it is no regression
+  // (twin soundness is gated by `twinConfirms`).
+  const regressions = findings.filter(r => r.baseline.confirmed && !r.isolated.confirmed)
   const twinConfirms = twins.filter(r => r.isolated.confirmed)
   const collateralFlips = findings.filter(
     r => r.handleScope === null && !r.baseline.confirmed && r.isolated.confirmed,
