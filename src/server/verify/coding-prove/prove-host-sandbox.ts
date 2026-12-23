@@ -439,7 +439,9 @@ export function openRoundSandbox(
       return runKovoSync(thunks, {
         state: on,
         callScript,
-        release: cleanup ? arms => releaseCleanupBurst(on, arms) : arms => dispatchBurst(sendCore, on, arms),
+        release: cleanup
+          ? arms => releaseCleanupBurst(on, arms)
+          : arms => dispatchBurst(sendCore, on, arms),
         frame: framed,
         onCounter: core.onCounter,
       })

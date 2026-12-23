@@ -66,10 +66,12 @@ describe('kovo.sync inside afterEach rides the post-verdict sub-round', () => {
         ]))`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
-    assert.deepEqual(
-      [...seen].sort(),
-      ['alice DELETE /gone/a', 'alice GET /notes/n1', 'bob DELETE /gone/b', 'bob DELETE /notes/b'],
-    )
+    assert.deepEqual([...seen].sort(), [
+      'alice DELETE /gone/a',
+      'alice GET /notes/n1',
+      'bob DELETE /gone/b',
+      'bob DELETE /notes/b',
+    ])
     assert.deepEqual(
       out.exchanges.map(e => `${e.method} ${e.path}`),
       ['GET /notes/n1'],
