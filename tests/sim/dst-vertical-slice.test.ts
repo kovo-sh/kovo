@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { resourceDelta } from '../../scripts/lib/resource-delta.mts'
 import type { FaultPlan } from '../../scripts/lib/synth-llm/types.ts'
+import { runSettleGraceMs } from '../../src/server/core/budgets/run-safety-budgets-deadline.ts'
 import type { SimProfile } from './sim-provider.ts'
 import type { SimRuntime } from './sim-runtime.ts'
 import {
@@ -147,13 +148,24 @@ describe('TP-1: the stop gate trips while three workers prove', () => {
   })
 
   test('the run deadline ends the scan as a deadline, wherever it falls', async () => {
-    for (const [seed, maxDurationMs] of [
-      [1, 15_500], // mid-proof, with the Root's own model request timing out on the same tick
-      [6, 23_000], // two findings already durable, the third proof in flight
+    // A hard abort never cancels a request already on the wire (its write must stay on the record), so the expired
+    // grace of the first case is sampled where the drain sees that last hop end.
+    for (const { seed, maxDurationMs, afterTrip } of [
+      { seed: 1, maxDurationMs: 10_500, afterTrip: 'grace_expired' }, // mid-proof, too far from its end to settle
+      { seed: 6, maxDurationMs: 15_333, afterTrip: 'lands' }, // two findings durable, the third proof in flight
     ] as const) {
       const s = await scan({ ...UNHURRIED, seed, maxDurationMs })
       assert.equal(s.stopReason, 'deadline', `seed ${seed}`)
-      assert.ok(at(s, 'finding.verified').every(landed => landed <= tripOf(s)))
+      const trip = tripOf(s)
+      const landed = at(s, 'finding.verified')
+      const graceEnd = trip + runSettleGraceMs(maxDurationMs)
+      assert.ok(
+        landed.every(ms => ms <= graceEnd),
+        `seed ${seed}: ${landed} within ${graceEnd}`,
+      )
+      assert.equal(landed.filter(ms => ms > trip).length, afterTrip === 'lands' ? 1 : 0)
+      const expired = s.counters['coding_swarm.deadline_settle.grace_expired']
+      assert.equal(expired, afterTrip === 'grace_expired' ? 1 : undefined, `seed ${seed}`)
     }
   })
 })
