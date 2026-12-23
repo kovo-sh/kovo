@@ -550,6 +550,8 @@ export function enqueueBranch(
  * Unverified tickets (pre-enqueue-deferral.mts): a lead claims alone, others stay queued, and while one gates under a
  * live claim only an emergency critical-lane claim proceeds (it gates on main); every other claim is held
  * (`CLAIM_HELD reason=unverified_in_flight`, merge-train-critical-scope.mts `unverifiedHold`): nothing stacks on it.
+ * `role`: a head claim (default) or a speculative candidate stacked on a head of a pass-rate lane: a candidate on a
+ * rest head is the kernel class when one is ready (merge-train-priority.mts `kernelLeads`, REST-BEFORE-KERNEL-HEAD).
  * `holdFacts`: the git / dispatcher facts dead operator holds are swept with (null: host facts, cwd repo).
  * A ticket whose check re-runs (`recheck_pending`, merge-train-unverified-recheck.mts) is left queued while its owner
  * lives, so the verified tickets behind it are claimed and batched (`recheckPendingHold`).
@@ -566,6 +568,7 @@ export function dequeueReadyBatch({
   ),
   admit = () => true,
   holdFacts = /** @type {import('./merge-train-hold-sweep.mts').HoldFacts | null} */ (null),
+  role = /** @type {import('./merge-train-priority.mts').ClaimRole} */ (lane.HEAD_CLAIM),
 } = {}) {
   return withQueue(file, q => {
     const at = new Date().toISOString()
@@ -607,7 +610,7 @@ export function dequeueReadyBatch({
     const sweeps = lane.queueNonKernelSweeps(q) // non-kernel fast lane + its kernel starvation guard
     const fullSweeps = gateHint.queueFullSweeps(q) // gate-lane split + its FULL starvation guard
     // One class (kernel | non-kernel) and one gate lane (FULL | scoped) unless a P0 claim.
-    const claim = lane.composeClaim(sel, { nonKernel: sweeps, full: fullSweeps })
+    const claim = lane.composeClaim(sel, { nonKernel: sweeps, full: fullSweeps }, role)
     const bound = size.sizeReadyBatch(q, soloSlots, now(), claim.lane) // that pass-rate lane's own size
     const solo = size.isolateUnverified(claim.tickets) // an unverified ticket is never grouped
     const ready = solo.tickets.slice(0, Math.min(max, bound.n))
@@ -621,7 +624,8 @@ export function dequeueReadyBatch({
       log(size.formatBatchSizeLine(bound, ready.length, queued.length))
       log(
         lane.formatClaimLine(ready, sel, q.consecutiveNonKernelSweeps) +
-          gateHint.gateLaneClaimTag(ready, q.consecutiveFullSweeps),
+          gateHint.gateLaneClaimTag(ready, q.consecutiveFullSweeps) +
+          lane.claimRoleTag(role),
       )
     }
     for (const e of ready) {

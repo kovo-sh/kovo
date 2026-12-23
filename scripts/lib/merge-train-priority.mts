@@ -412,16 +412,56 @@ type KernelClassified = QueuedTicket & { readonly nonKernel?: unknown }
 /** A ticket not classified non-kernel at enqueue (legacy unclassified tickets count as kernel). */
 export const isKernelTicket = (e: { readonly nonKernel?: unknown }): boolean => e.nonKernel !== true
 
+/**
+ * Where a claim stacks (REST-BEFORE-KERNEL-HEAD): on main as the next `head`, or `stacked` as the depth-2 speculative
+ * candidate on the in-flight head batch of pass-rate lane `on` (merge-train-speculative.mts).
+ */
+export type ClaimRole =
+  | { readonly kind: 'head' }
+  | { readonly kind: 'stacked'; readonly on: PassRateLane }
+export const HEAD_CLAIM: ClaimRole = Object.freeze({ kind: 'head' })
+
+/** ` stacked_on=<lane>` claim-line tag of a speculative candidate's claim (empty for a head claim). */
+export function claimRoleTag(role: ClaimRole): string {
+  switch (role.kind) {
+    case 'head':
+      return ''
+    case 'stacked':
+      return ` stacked_on=${role.on}`
+    default:
+      return assertNever(role)
+  }
+}
+
+/**
+ * Does the chosen lane's kernel class lead a mixed claim? A head claim (and a candidate behind a kernel or critical
+ * head) keeps the fast lane: the rest class leads until NON_KERNEL_SWEEP_LIMIT claims passed over a kernel ticket.
+ * A candidate stacked on a REST head is the kernel class whenever one is ready (REST-BEFORE-KERNEL-HEAD): the fast,
+ * likely-green rest head lands first and the slow, likely-red kernel batch gates beside it instead of heading in front
+ * of more rest work, so a ready kernel ticket waits behind one rest head (its candidate slot).
+ */
+function kernelLeads(nonKernelSweeps: number, role: ClaimRole): boolean {
+  switch (role.kind) {
+    case 'head':
+      return nonKernelSweeps >= NON_KERNEL_SWEEP_LIMIT
+    case 'stacked':
+      return role.on === 'rest' || nonKernelSweeps >= NON_KERNEL_SWEEP_LIMIT
+    default:
+      return assertNever(role)
+  }
+}
+
 /** Claim order of the chosen lane's `picked` tickets under the fast lane and its starvation guard (one class). */
 export function fastLaneOrder<T extends KernelClassified>(
   picked: readonly T[],
   nonKernelSweeps: number,
+  role: ClaimRole,
 ): readonly T[] {
   const kernel = picked.filter(isKernelTicket)
   const fast = picked.filter(e => !isKernelTicket(e))
   if (!kernel.length || !fast.length || picked.some(e => entryPriority(e) === 'critical'))
     return picked
-  return nonKernelSweeps >= NON_KERNEL_SWEEP_LIMIT ? kernel : fast
+  return kernelLeads(nonKernelSweeps, role) ? kernel : fast
 }
 
 /** One claim before sizing: its ordered tickets and the pass-rate lane that sizes it (merge-train-batch-size.mts). */
@@ -432,7 +472,8 @@ export interface ComposedClaim<T> {
 
 /**
  * Compose `sel` (selectPriorityBatch) into one claim under the fast lane's `nonKernelSweeps` (GATE-KERNEL-LANE a)
- * and the gate-lane split's `fullSweeps` (merge-train-lane-hint.mts). A true P0 claim (a ticket enqueued `critical`)
+ * and the gate-lane split's `fullSweeps` (merge-train-lane-hint.mts), for a claim of `role` (head or stacked
+ * speculative candidate: `kernelLeads`). A true P0 claim (a ticket enqueued `critical`)
  * is unchanged: its tickets, then the piggybacked riders, sized by the `critical` lane. Any other claim is
  * homogeneous: `fastLaneOrder` picks the lead class, `gateLaneOrder` its gate lane (FULL vs scoped, same starvation
  * bound), only riders of that class and gate lane ride, and it is sized by the `kernel` or `rest` lane of that class.
@@ -440,6 +481,7 @@ export interface ComposedClaim<T> {
 export function composeClaim<T extends KernelClassified & { readonly gateLane?: unknown }>(
   sel: LaneSelection<T>,
   sweeps: { readonly nonKernel: number; readonly full: number },
+  role: ClaimRole,
 ): ComposedClaim<T> {
   if (sel.picked.some(e => entryPriority(e) === 'critical'))
     return { tickets: sel.picked, lane: 'critical' }
@@ -447,6 +489,7 @@ export function composeClaim<T extends KernelClassified & { readonly gateLane?: 
     fastLaneOrder(
       sel.picked.filter(e => !sel.piggybacked.includes(e)),
       sweeps.nonKernel,
+      role,
     ),
     sweeps.full >= NON_KERNEL_SWEEP_LIMIT,
   )
