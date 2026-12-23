@@ -246,7 +246,6 @@ describe('identity-binding settlement and causal JWT producer capture the signed
   })
 
   it('a run with no ext host bound counts nothing and settles as before', () => {
-    assert.deepEqual(settleBoth({ kind: 'unavailable', reason: 'test_no_lab_ext' }), [
-    ])
+    assert.deepEqual(settleBoth({ kind: 'unavailable', reason: 'test_no_lab_ext' }), [])
   })
 })
