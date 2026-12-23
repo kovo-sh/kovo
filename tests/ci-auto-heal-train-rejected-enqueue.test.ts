@@ -95,7 +95,11 @@ function sandbox(t: TestContext) {
   }
   const jobs = {
     jobs: [
-      { name: 'typecheck', conclusion: 'failure', steps: [{ name: 'Run tsc', conclusion: 'failure' }] },
+      {
+        name: 'typecheck',
+        conclusion: 'failure',
+        steps: [{ name: 'Run tsc', conclusion: 'failure' }],
+      },
     ],
   }
   const replies = {
@@ -129,7 +133,11 @@ function sandbox(t: TestContext) {
       { env: { ...env, ...extraEnv }, encoding: 'utf8', timeout: 15_000 },
     )
     assert.equal(r.error, undefined)
-    return { code: r.status, stderr: r.stderr, json: JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}') }
+    return {
+      code: r.status,
+      stderr: r.stderr,
+      json: JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}'),
+    }
   }
   const queue = () => (JSON.parse(readFileSync(queueFile, 'utf8')) as { entries: Entry[] }).entries
   /** The train settles every ticket of `branch`: e.g. a merged-tree gate FAIL. */
@@ -146,7 +154,10 @@ function sandbox(t: TestContext) {
   const record = () =>
     (
       JSON.parse(readFileSync(join(state, 'ci-heal-state.json'), 'utf8')) as {
-        runs: Record<string, { attempts: Record<string, unknown>[]; ownedFix?: Record<string, unknown> }>
+        runs: Record<
+          string,
+          { attempts: Record<string, unknown>[]; ownedFix?: Record<string, unknown> }
+        >
       }
     ).runs[String(RUN_ID)]!
   return { git, head, healSha, ownedSha, heal, queue, settle, dispatches, record }
@@ -183,7 +194,10 @@ it('attempts and the owned fix all rejected by the train escalate to the coordin
   const owned = sb.heal(1)
   assert.equal(owned.json.status, 'HEAL_ENQUEUED', JSON.stringify(owned.json))
   assert.equal(owned.json.attempt, 'owned')
-  assert.deepEqual([sb.record().ownedFix?.status, sb.record().ownedFix?.sha], ['enqueued', sb.ownedSha])
+  assert.deepEqual(
+    [sb.record().ownedFix?.status, sb.record().ownedFix?.sha],
+    ['enqueued', sb.ownedSha],
+  )
   // An operator drop retires the owned fix's ticket: still not landed.
   sb.settle(OWNED_BRANCH, { state: 'superseded' })
   const out = sb.heal(1)
