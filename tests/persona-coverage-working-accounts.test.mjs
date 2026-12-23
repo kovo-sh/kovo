@@ -131,7 +131,13 @@ test('a request Kovo refused owns the fix, unless the app answered an error', ()
     inputs: { identifier: false, password: false, oneTimeCode: false, ssoLink: false },
     errorResponses: [],
     blockedRequests: [
-      { resourceType: 'script', url: `${ORIGIN}/app.js`, code: 'scope_denied', reason: 'denied', needed: true },
+      {
+        resourceType: 'script',
+        url: `${ORIGIN}/app.js`,
+        code: 'scope_denied',
+        reason: 'denied',
+        needed: true,
+      },
     ],
   }
   const observation = parseSignInObservation(refused)
