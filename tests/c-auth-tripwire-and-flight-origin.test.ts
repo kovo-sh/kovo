@@ -130,6 +130,7 @@ function lab(t: TestContext, apps: readonly App[], relogin: Relogin) {
     ...(relogin === 'none' ? {} : { reauth }),
     // Each isolated login is per origin: its credential is valid (and may be sent) only there.
     mintIsolatedSession: async ({ origin }) => {
+      assert.ok(origin !== undefined, 'an isolated login names its origin')
       await gate.mint(origin)
       const sid = mintSid()
       apps.find(a => a.origin === origin)?.valid.add(sid)
