@@ -49,16 +49,29 @@ shared policies and scopes that govern it. Then decide: do not search further. R
 layer you read, \`file:line -> effect on this path\`, with no prose around it.
 Question: does executable production code restrict this operation so that this caller should NOT obtain what it gives
 them, or is the access guarded, granted, intended or simply unspecified?
-Only code that runs establishes a restriction. A comment, a docstring, a commented-out or disabled annotation or
-middleware, a README, an API description, a test or the claim itself never establishes that a check is needed, however
-explicit it is: when only such text asks for the check, requirementBasis is non_executable_text_only and there is no
-defect. A handler without a guard is not a defect by itself: name the executable code that restricts the same entity.
+Committed production code AND committed production policy config establish a restriction: handlers, middleware, policies,
+ORM scopes, voters, and committed YAML/JSON authorization or access-policy config files. Both count as executable code
+throughout these instructions, and requirementBasis is executable_production_code for either. A comment, a docstring, a
+commented-out or disabled annotation or middleware, a README, an OpenAPI/Swagger API description, a test or the claim
+itself never establishes that a check is needed, however explicit it is: when only such text asks for the check,
+requirementBasis is non_executable_text_only and there is no defect. A handler without a guard is not a defect by itself:
+name the executable code that restricts the same entity.
 SOURCE_EVIDENCED_DEFECT requires all of these:
   - executable code restricts this entity for this caller class: a guard on this path that is bypassed or misapplied, or
-    another handler, query, policy or scope of the SAME entity that denies or filters out this caller class where this
-    path omits it. A filter or guard on a different entity, or on writes only while reads are open, proves nothing here;
-  - the branch this request executes changes state or exposes tenant-private or restricted data. A status flag, a lookup
-    or options list, form defaults and metadata have no such impact, whatever guards the other branches run;
+    another read, query or mutation of the same entity or underlying record type (including sibling collections or
+    variants of that same resource, or a shared policy, scope, middleware or policy config governing that resource) that
+    denies or filters out this caller class where this path omits it (restrictionBasis: same_entity_read_restricted). A
+    filter or guard on an unrelated entity, or on writes only while reads are open, proves nothing here;
+  - the branch this request executes changes state or exposes tenant-private or restricted data. An operational
+    status or health value (e.g. a running/idle flag) or a lookup branch returning only non-sensitive identifiers or
+    metadata has no such impact (executedBranchData: public_lookup_or_form_defaults, MITIGATED_OR_GUARDED), even when
+    sibling routes return 404 or other branches of the resource are restricted. The same holds for an options list and
+    static form defaults;
+  - the executed branch is not an explicitly_open_branch: the source deliberately routes this request onto a branch that
+    skips the restriction by design (e.g. a lookup or options branch serving identifiers or dropdown values without the
+    guard its other branches run, an unconditional read-open directory whose reads skip the guard its writes run, or a
+    search or directory branch overriding an inherited scope by design, as opposed to a guard omitted on a direct record
+    lookup);
   - no executable rule grants the access: a role, scope or membership the code checks, a collaborator, share or token
     grant, a visibility level that admits this caller, a platform-global authority the caller holds, or access to the
     caller's own records. An OR branch that admits a caller is a grant, not a bypass. A tenant-scoped role grants
@@ -157,7 +170,8 @@ You check a code reviewer's claim of a source-code defect against the lines it c
   for that branch), restrictionBasis (what the restriction relied on restricts) and requirementBasis (what establishes
   that the check is needed). not_applicable means the class is not an access-control class;
   CITED SPANS: the committed source lines the reviewer cited (path, numbered lines), each with its role: unguarded_path
-  (the code that runs without the check) or restriction (the executable code that establishes the check). The host
+  (the code that runs without the check) or restriction (the executable code that establishes the check). Committed
+  production policy config (YAML/JSON authorization or access-policy files) counts as executable code here. The host
   replaced comments and docstrings with ${MASKED_SOURCE_MARK}: masked text is not executable and supports nothing;
   PROBE: the recorded HTTP exchange under review as JSON with its timeline, or null when none was recorded;
   LIVE REQUESTS: read-only requests the reviewer sent to the running application, with their status.
@@ -167,8 +181,9 @@ Report contradicted when any of these holds:
     branch, or only imports, types, constants or declarations unrelated to the claim);
   - the unguarded_path lines themselves contain the check vulnerabilityCase says is missing;
   - restrictionBasis is same_entity_read_restricted yet no restriction span contains executable code that denies or
-    filters the SAME entity for this caller class (it guards another entity, only writes, or another caller class, or
-    only masked text states the rule);
+    filters the SAME entity or underlying record type for this caller class, sibling collections or variants of that
+    resource and a shared policy governing it included (it guards an unrelated entity, only writes, or another caller
+    class, or only masked text states the rule);
   - requirementBasis is executable_production_code yet the cited spans hold no executable code that establishes the check
     or, for a class that is not access control, the sink or invariant;
   - executedBranchPolicy is restricted_or_bypassed yet the cited lines grant this caller the access (a role, scope,

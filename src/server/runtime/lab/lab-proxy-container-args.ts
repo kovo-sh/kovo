@@ -189,23 +189,21 @@ export function buildSyntheticEnvArgs(
   env: Record<string, string> | undefined,
   extraInternalEnv: Record<string, string> = {},
 ): string[] {
-  const synthetic: Record<string, string> = {
-    PORT: String(internalPort),
-    HOST: '0.0.0.0',
-    KOVO_LAB: '1',
-  }
+  const synthetic = new Map<string, string>(
+    Object.entries({ PORT: String(internalPort), HOST: '0.0.0.0', KOVO_LAB: '1' }),
+  )
   for (const [k, v] of Object.entries(env ?? {})) {
     if (!SAFE_ENV_KEY.test(k) || isForbiddenLabEnvEntry(k, String(v))) {
       throw new Error(`Forbidden unsafe environment variable key "${k}" rejected.`)
     }
     // Intact: silently clipping a DSN/secret/JSON env value corrupts the lab app; the OS argv ceiling (E2BIG) fails closed.
-    synthetic[k] = String(v)
+    synthetic.set(k, String(v))
   }
   for (const [k, v] of Object.entries(extraInternalEnv)) {
-    synthetic[k] = v
+    synthetic.set(k, v)
   }
   const args: string[] = []
-  for (const [k, v] of Object.entries(synthetic)) {
+  for (const [k, v] of synthetic) {
     args.push('-e', `${k}=${v}`)
   }
   return args

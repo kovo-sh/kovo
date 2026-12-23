@@ -189,7 +189,8 @@ the API may read only a token: see "Token accounts for an API that ignores cooki
 to that address, so the secret is fine: do not remove the account. `rate_limited` means the app is throttling sign-ins,
 so the secret is fine too: wait `data.check.retryAfterSec` seconds, then test again. To test several accounts, name them all
 in one command (`kovo persona test ada alice bob --json`): Kovo waits as long as the app asks between them and answers one
-entry per account in `data.checks`. An entry whose `rateLimit` is not null was rate limited first: Kovo waited
+entry per account in `data.checks`. Accounts with the same problem are named together in `message`, with one `remediation`
+for all of them; an entry has its own `message` only when the account repeats another one. An entry whose `rateLimit` is not null was rate limited first: Kovo waited
 `rateLimit.waitedSec` seconds and tested it again, and the entry shows that second result. `data.check.httpStatus` is the
 status of `data.check.path`, null when the sign-in failed before Kovo opened that page (`data.check.signIn` then has the
 sign-in page and its status).

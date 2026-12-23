@@ -105,7 +105,7 @@ describe('arm request document frames forms by Content-Type', () => {
     })
     assert.deepEqual(declared, {
       carrier: 'form',
-      document: { id: '7', note: 'a b' },
+      document: { __proto__: null, id: '7', note: 'a b' },
       queryKeys: [],
     })
     assert.equal(carrierOf('id=7&id=8&note=n'), 'form')

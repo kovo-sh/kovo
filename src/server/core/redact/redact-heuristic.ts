@@ -366,9 +366,12 @@ export function redactProofReceiptDisplayText<T extends { receipt?: unknown } | 
     keys: readonly string[],
   ): Record<string, unknown> | undefined => {
     if (!rec || typeof rec !== 'object') return rec
-    const out = { ...rec }
-    for (const k of keys) if (typeof out[k] === 'string') out[k] = redactForExport(out[k] as string)
-    return out
+    return Object.fromEntries(
+      Object.entries(rec).map(([k, v]) => [
+        k,
+        typeof v === 'string' && keys.includes(k) ? redactForExport(v) : v,
+      ]),
+    )
   }
   return {
     ...proof,

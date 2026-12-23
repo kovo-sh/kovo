@@ -118,7 +118,8 @@ test('an account that repeats a sign-in email is never signed in, and nothing wa
     [eve.status, eve.check.outcome, eve.duplicateOf],
     ['error', 'duplicate', ['alice']],
   )
-  assert.match(eve.message, /did not sign eve in.*same account as alice \(one sign-in email\)/)
+  assert.match(env.data.message, /did not sign eve in/)
+  assert.match(eve.message, /same account as alice \(one sign-in email\)/)
   assert.ok(
     env.remediation.some(r => r.command === `kovo persona remove eve --project ${PROJECT} --json`),
   )

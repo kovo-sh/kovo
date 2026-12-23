@@ -35,6 +35,8 @@ export interface ReplyChannels {
 
 export type OutputShape =
   | { readonly kind: 'ok'; readonly code: string }
+  /** A finished `json_object` reply whose visible channel is empty: `code` closes its hidden reasoning. */
+  | { readonly kind: 'recovered_from_reasoning'; readonly code: string }
   | { readonly kind: 'malformed'; readonly failureClass: string; readonly detail: string }
 
 const CODE_LANGS = new Set(['', 'ts', 'typescript', 'js', 'javascript', 'mts', 'mjs', 'tsx', 'jsx'])
@@ -122,6 +124,15 @@ function isJsonObject(text: string): boolean {
   }
 }
 
+/** The fenced JSON object `text` ends with (`null`: cut off, not JSON, or followed by anything but blank space). */
+function trailingFencedJsonOf(text: string): string | null {
+  const { blocks, unclosed } = fencedBlocks(text)
+  const last = blocks.at(-1)
+  // Every fence is closed, so a bare fence on the last line is the one that closes the last block.
+  const closesText = /(?:^|\n)[ \t]*(?:`{3,}|~{3,})$/.test(text.trimEnd())
+  return !unclosed && closesText && last !== undefined && isJsonObject(last.body) ? last.body : null
+}
+
 /** A reply with no visible answer, by the channel that carried something instead. */
 function answerlessShapeOf({ reasoning, toolCalls }: ReplyChannels): OutputShape {
   if (toolCalls.length > 0)
@@ -141,7 +152,8 @@ function answerlessShapeOf({ reasoning, toolCalls }: ReplyChannels): OutputShape
 
 /**
  * Classify one reply BEFORE grading: truncated / no visible answer / abnormal finish / unclosed fence or heredoc / no
- * JSON object (`json_object`) fail closed.
+ * JSON object (`json_object`) fail closed. The one recovery: a `json_object` reply that finished with `stop` but put its
+ * complete fenced answer at the end of the reasoning channel.
  */
 export function outputShapeOf(reply: ReplyChannels, format: ReplyFormat): OutputShape {
   const { text, finishReason } = reply
@@ -160,7 +172,13 @@ export function outputShapeOf(reply: ReplyChannels, format: ReplyFormat): Output
       failureClass: 'abnormal_finish',
       detail: `finish_reason=${String(finishReason)}`,
     }
-  if (text.trim() === '') return answerlessShapeOf(reply)
+  if (text.trim() === '') {
+    const code =
+      format === 'json_object' && reply.toolCalls.length === 0
+        ? trailingFencedJsonOf(reply.reasoning)
+        : null
+    return code === null ? answerlessShapeOf(reply) : { kind: 'recovered_from_reasoning', code }
+  }
   const { blocks, unclosed } = fencedBlocks(text)
   if (unclosed)
     return {

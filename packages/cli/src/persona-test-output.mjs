@@ -1,0 +1,102 @@
+// What `kovo persona test` answers: accounts with the same outcome and the same advice are one group, said once with all
+// their handles, and each account's entry carries only what the next step needs (the whole account view stays in
+// `kovo persona list`). Leaf module: no I/O.
+
+/**
+ * @typedef {import('./persona-scan.mjs').PersonaView} PersonaView
+ * @typedef {'ok' | 'inconclusive' | 'error'} TestStatus
+ * @typedef {{ text: string, command: string | null }} Fix
+ * @typedef {{ message: string, fixes: Fix[] }} Said
+ * @typedef {(handles: string[]) => Said} Say the message and fixes for the accounts that share them; any fact that differs
+ *   between two accounts is in the words, so equal words for one handle mean one group
+ * @typedef {{ message: string, fixes: Fix[] }} AccountNote what is true of one account only (it repeats another one); an empty
+ *   message when there is nothing to add
+ * @typedef {{ persona: PersonaView, status: TestStatus, check: import('./persona.mjs').SignInCheck, say: Say,
+ *   note: AccountNote, rateLimit: import('./persona.mjs').RateLimitWait | null, duplicateOf: string[] }} TestedPersona
+ * @typedef {{ status: TestStatus, message: string, data: Record<string, unknown>, fixes: Fix[] }} TestReport
+ */
+
+/** The account(s) as the subject of a sentence. @param {string[]} handles */
+export const subject = handles => (handles.length === 1 ? `Persona ${handles[0]}` : handles.join(', '))
+
+/**
+ * `kovo persona remove` takes one account, so a group's advice to remove is said once and then only names the others.
+ * @param {string[]} handles @param {string} projectId @param {string} text @returns {Fix[]}
+ */
+export function removeEach(handles, projectId, text) {
+  return handles.map((handle, i) => ({
+    text: i === 0 ? text : `Do the same for ${handle}`, command: `kovo persona remove ${handle} --project ${projectId}`,
+  }))
+}
+
+/**
+ * The account fields a test result names. Never the recorded sign-in state: the result itself is the newer one.
+ * @param {PersonaView} p
+ */
+function testedPersona({ handle, id, tenantRef, privilege, roleLabel, authKind }) {
+  return { handle, id, tenantRef, privilege, ...(roleLabel === '' || roleLabel === privilege ? {} : { roleLabel }), authKind }
+}
+
+/** Accounts that say the same thing, in the order they were tested. @param {TestedPersona[]} tested */
+function groupsOf(tested) {
+  /** @type {Map<string, TestedPersona[]>} */
+  const groups = new Map()
+  for (const entry of tested) {
+    const key = JSON.stringify([entry.status, entry.say(['<handle>'])])
+    groups.set(key, [...groups.get(key) ?? [], entry])
+  }
+  return [...groups.values()].map(entries => {
+    const handles = entries.map(({ persona }) => persona.handle)
+    return { status: entries[0].status, handles, ...entries[0].say(handles) }
+  })
+}
+
+/** @param {TestedPersona} tested @param {string} projectId @returns {TestReport} */
+function reportOne({ persona, status, check, say, note, duplicateOf }, projectId) {
+  const { message, fixes } = say([persona.handle])
+  return {
+    status, message: message + note.message, fixes: [...fixes, ...note.fixes],
+    data: { projectId, persona: testedPersona(persona), check, duplicateOf },
+  }
+}
+
+/**
+ * One account answers `data.check`; several answer `data.checks`, one entry each, with every group's words in the message.
+ * @param {TestedPersona[]} tested @param {string} projectId
+ * @param {'terminal' | 'envelope'} reader an envelope has each account's note in its entry; a terminal prints it as a line
+ * @returns {TestReport}
+ */
+export function personaTestReport(tested, projectId, reader) {
+  if (tested.length === 1) return reportOne(tested[0], projectId)
+  const failed = tested.filter(({ status }) => status !== 'ok')
+  const groups = groupsOf(failed)
+  const noted = tested.filter(({ note }) => note.message !== '')
+  const working = tested.length - failed.length
+  const count = failed.length === 0
+    ? `All ${tested.length} personas sign in.`
+    : `${working} of ${tested.length} personas sign in`
+      + (working === 0 ? '.' : `; not ${failed.map(({ persona }) => persona.handle).join(', ')}.`)
+  const same = noted.length === 0
+    ? ''
+    : ` Same account as another persona: ${noted.map(({ persona }) => persona.handle).join(', ')}.`
+      + (reader === 'envelope' ? ' Read their message in data.checks.' : '')
+  const notes = noted.map(({ note }) => note.message.trim())
+  const lines = [count + same, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : [])]
+  return {
+    status: failed.length === 0 ? 'ok' : failed.some(({ status }) => status === 'error') ? 'error' : 'inconclusive',
+    message: lines.join(reader === 'terminal' ? '\n' : ' '),
+    data: {
+      projectId,
+      checks: tested.map(({ persona, status, check, note, rateLimit, duplicateOf }) => ({
+        persona: testedPersona(persona), status, ...(note.message === '' ? {} : { message: note.message.trim() }),
+        check, rateLimit, duplicateOf,
+      })),
+    },
+    fixes: [
+      // With one group the advice is everyone's; with more, each says whose it is.
+      ...groups.flatMap(({ handles, fixes }) =>
+        fixes.map(fix => (groups.length === 1 ? fix : { ...fix, text: `${handles.join(', ')}: ${fix.text}` }))),
+      ...noted.flatMap(({ note }) => note.fixes),
+    ],
+  }
+}
