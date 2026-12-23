@@ -122,10 +122,7 @@ export function settledOracleOf(
 }
 
 /** The settled verdict's host-attested facts the operation key reads when the prove named no `--op`. */
-type AttestedOperation = Pick<
-  ProofScriptOutcome,
-  'probeMethod' | 'pathTemplate' | 'decisive'
-> &
+type AttestedOperation = Pick<ProofScriptOutcome, 'probeMethod' | 'pathTemplate' | 'decisive'> &
   Partial<Pick<ProofScriptOutcome, 'oracle'>>
 
 /** The key of a rejection's decisive probe; `null` without a host anchor or a sound wire route (fail closed). */

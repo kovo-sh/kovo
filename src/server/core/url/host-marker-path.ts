@@ -12,14 +12,17 @@ const MARKER_STEM = 'kovo_'
 /** `run` with the host marker it carries (at any offset, up to the run's end) replaced by `:id`. */
 function foldMarkerRun(run: string): string {
   for (let i = run.indexOf(MARKER_STEM); i !== -1; i = run.indexOf(MARKER_STEM, i + 1))
+    // @syntactic-regex: canary `HOST_MARKER_RE` — host-minted canary marker grammar
     if (HOST_MARKER_RE.test(run.slice(i))) return `${run.slice(0, i)}${ID_MARKER}`
   return run
 }
 
+// @syntactic-regex: canary `HOST_MARKER_RE` — maximal runs of the host marker alphabet
 const foldMarkerRuns = (text: string): string => text.replace(/[A-Za-z0-9_-]+/g, foldMarkerRun)
 
 /** `[pathname, query + fragment]` of a request path (the tail keeps its `?` / `#`). */
 export function splitPathTail(path: string): readonly [string, string] {
+  // @syntactic-regex: rfc RFC 3986 — the query / fragment delimiters
   const cut = path.search(/[?#]/)
   return cut === -1 ? [path, ''] : [path.slice(0, cut), path.slice(cut)]
 }
