@@ -610,6 +610,7 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
     universe,
     healthTimeoutMs: 3_000,
     relayImage: { kind: 'lab_proxy_default' },
+    env: {},
   })
   t.after(() => router.disposeAll())
   const port = router.portFor('run-attach', ORIGIN)

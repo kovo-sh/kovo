@@ -24,11 +24,11 @@ import {
   LAB_SERVICE_MEMORY_DEFAULT_CEILING_BYTES,
 } from '../src/server/run-safety-budgets.ts'
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { labServiceMemoryRequest } from '../src/server/runtime/lab/lab-runner-base.ts'
 import {
-  labServiceMemoryRequest,
   withLabContainerExitDiagnostics,
   withLabSidecarExitDiagnostics,
-} from '../src/server/runtime/lab/lab-runner-base.ts'
+} from '../src/server/runtime/lab/lab-container-exit-diagnostics.ts'
 import {
   type SeedSynthesizeInput,
   synthesizeSeedRecipe,

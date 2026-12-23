@@ -19,7 +19,7 @@
  * `--log-driver none` (role `relay`), zero published ports, the run's `--internal` bridge, lab + run + role labels
  * plus the supervisor's owner labels (reaped with the run).
  */
-import { createHash } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { chmodSync } from 'node:fs'
 import type { Socket } from 'node:net'
 import { join } from 'node:path'
@@ -29,7 +29,7 @@ import { RunScope } from '../../core/fx/run-scope.ts'
 import { listenDisposableStream } from '../disposable-handles.ts'
 import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
-import { attestLabNetworkPeer } from './lab-proxy-egress-sink.ts'
+import { createLabNetworkPeerAttestor } from './lab-proxy-egress-sink.ts'
 import type { LabNetworkPeerAttestation } from './lab-proxy-egress-sink.ts'
 import { waitForContainerPort } from './lab-proxy-relay.ts'
 import {
@@ -39,8 +39,8 @@ import {
   assertValidNonRootNumericUser,
 } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import { ByteQueue, createDbWireDecoder } from './lab-db-wire-codecs.ts'
-import type { DbTapProtocol, DbWireEvent } from './lab-db-wire-codecs.ts'
+import { ByteQueue, createDbWireDecoder, scrubDbWireCredentials } from './lab-db-wire-codecs.ts'
+import type { DbTapProtocol, DbWireEvent, DbWireSealedEvent } from './lab-db-wire-codecs.ts'
 
 /** The wire protocol a lab database speaks; `null` for an in-app store with no network wire (SQLite). */
 function tapProtocolOf(kind: LabDatabaseKind): DbTapProtocol | null {
@@ -79,11 +79,19 @@ export interface DbWireWitness {
   /** Kernel-observed peer IPv4 written by the tee (`0.0.0.0` when the tee saw no IPv4 peer). */
   readonly peerIp: string
   readonly peer: LabNetworkPeerAttestation
-  /** The decoded event, redacted of every live served canary value and watched run secret (host custody). */
-  readonly event: DbWireEvent
+  /**
+   * The decoded event, redacted of every live served canary value and watched run secret, with every Postgres `Bind`
+   * value and Redis credential replaced by its length + host-keyed digest (host custody).
+   */
+  readonly event: DbWireSealedEvent
   /** Watched run secrets whose exact bytes occur in the event's decoded text (pre-redaction provenance tags). */
   readonly watchedSecrets: readonly LabSensorWatchedSecretHit[]
 }
+
+/** Per-process key of the witness digests: equal bound values compare equal in one host, never brute-forced offline. */
+const TAP_DIGEST_KEY = randomBytes(32)
+const tapDigest = (bytes: Buffer): string =>
+  createHmac('sha256', TAP_DIGEST_KEY).update(bytes).digest('hex')
 
 const TAP_PREAMBLE_BYTES = 6
 const TAP_FRAME_HEADER_BYTES = 5
@@ -140,6 +148,11 @@ interface DbTapHostInput {
 /** Bind the host end of one tap: attest each connection's peer, demux its frames, seal every decoded event. */
 async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise<void> }> {
   const scope = new RunScope()
+  const attestor = createLabNetworkPeerAttestor(input.docker, {
+    runId: input.runId,
+    networks: { kind: 'fixed', networks: [input.networkName] },
+  })
+  scope.defer(() => attestor.clear())
   let hostSeq = 0
   let connSeq = 0
   const handle = (socket: Socket): void => {
@@ -163,7 +176,8 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
           connSeq: conn,
           peerIp,
           peer,
-          event,
+          // Watched-secret tags read the decoded bytes above; the persisted event never carries a credential.
+          event: scrubDbWireCredentials(event, tapDigest),
           watchedSecrets,
         })
       }
@@ -209,11 +223,8 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
       const pre = queue.take(TAP_PREAMBLE_BYTES)
       peerIp = `${pre[0]}.${pre[1]}.${pre[2]}.${pre[3]}`
       socket.pause()
-      void attestLabNetworkPeer(input.docker, {
-        runId: input.runId,
-        networks: [input.networkName],
-        peerIp,
-      })
+      void attestor
+        .attest(peerIp)
         .then(attestation => {
           peer = attestation
           drain()
