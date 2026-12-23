@@ -30,6 +30,10 @@ export const SEED_MANIFEST_FILE = 'seed-manifest.json'
 export const CODE_GRAPH_DB_FILE = 'code-graph.sqlite'
 /** The graph's `kovo-graph overview` text, written after the database (its presence means the graph is ready). */
 export const CODE_GRAPH_SUMMARY_FILE = 'code-graph.md'
+/** Every decorator / base-type head of the graph with its count and first `file:line` (never inlined). */
+export const CODE_GRAPH_HEADS_FILE = 'code-graph-heads.tsv'
+/** Declared-spec route doc: one JSON row per OpenAPI / Swagger operation (`/kovo-shared` + `/surface/`). */
+export const OPENAPI_ROUTES_DOC = 'openapi-routes.jsonl'
 
 interface SharedPlaneDoc {
   readonly path: string
@@ -101,6 +105,36 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     oneLiner: `jq -c 'select(.source == "role_denial")' ${S('observed-surface.jsonl')}`,
   },
   {
+    path: S(OPENAPI_ROUTES_DOC),
+    writer:
+      'plane preparation (repo + project OpenAPI / Swagger specs) and each spec the live target serves, black- and ' +
+      'white-box; the orientation card counts its distinct method + path operations as declared_routes. A declared route is a lead: ' +
+      'its live mount prefix may differ',
+    schema: '{opKey, method, pathTemplate, sourceFile, line, guardChain, paramSlots}',
+    oneLiner: `jq -r '[.method, .pathTemplate, "\\(.sourceFile):\\(.line)"] | @tsv' ${S(OPENAPI_ROUTES_DOC)}`,
+  },
+  {
+    path: S('personas.json'),
+    writer: 'plane preparation: the roster kovo.personas returns (never credentials or canary values)',
+    schema:
+      '{personas: [{id, tenant, role, authenticated, rank, label, custody, exploreSendable, plantedRowCount}]}',
+    oneLiner: `jq -c '.personas[] | [.id, .tenant, .role, .exploreSendable]' ${S('personas.json')}`,
+  },
+  {
+    path: S('route-ledger.jsonl'),
+    writer: 'every explore round of every worker, one appended line per exchange',
+    schema: '{workerId, roundId, method, pathTemplate, persona, status, bytes, bodyDigest}',
+    oneLiner: `jq -r '[.method, .pathTemplate, .persona, .status] | @tsv' ${S('route-ledger.jsonl')} | sort -u`,
+  },
+  {
+    path: S('route-coverage.json'),
+    writer: 'the host at boot, after every explore round and at finish_scan (rewritten whole; raw facts, never a gate)',
+    schema:
+      '{unprobedRoutes, notFoundOnlyRoutes, observedLivePrefixes, unprefixedNotFoundOnly, unprovedLive2xxOps, ' +
+      'routeStrataGaps, untouchedDirs, thrashRoutes: [{op, nonConfirming}]}',
+    oneLiner: `jq -r '.unprobedRoutes[]' ${S('route-coverage.json')}`,
+  },
+  {
     path: S(SEED_MANIFEST_FILE),
     writer:
       'lab-seeded runs only: the seed recipe projection (persona slots, tenants, seeded objects, startup flags, ' +
@@ -124,6 +158,14 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     schema:
       'SQLite tables files, defs, calls, call_edges, header_refs, imports (+ view heritage) / markdown summary',
     oneLiner: `cat ${S(CODE_GRAPH_SUMMARY_FILE)}`,
+  },
+  {
+    path: S(CODE_GRAPH_HEADS_FILE),
+    writer:
+      'white-box runs only: every decorator (decoration) and base type (heritage) name in the code graph, most ' +
+      'frequent first',
+    schema: 'tab-separated role, head, count, first file:line',
+    oneLiner: `rg '^decoration' ${S(CODE_GRAPH_HEADS_FILE)}`,
   },
   {
     path: S('external-report[.<ext>]'),

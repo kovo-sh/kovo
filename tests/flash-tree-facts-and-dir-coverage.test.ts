@@ -1,7 +1,7 @@
 /**
  * Flash discovery scaling wave 1 (`$0`, hermetic, < 5s):
  *   - `repo-tree.md` folds single-child directory chains into one path line with raw whole-subtree file counts (no
- *     framework / language knowledge); the plane tree and the Root card carry the walk's own bytes (the Turn-0 repo
+ *     framework / language knowledge); the plane tree carries the walk's own bytes and the card points at it (the Turn-0 repo
  *     map is the run's ONE route map: no second entrypoint producer re-renders the tree);
  *   - the byte budget admits the shallowest rows first, so a late top-level subtree is never hidden behind one deep one;
  *   - the Root brief keeps the audit-worker host mechanics out of the optional class-balance cue.
@@ -66,7 +66,7 @@ describe('folded repo-tree.md', () => {
     assert.match(tree, new RegExp(`_${4003 - shown} deeper directory row\\(s\\) omitted`))
   })
 
-  test('the plane tree and the Root card carry the walk digest even beside a legacy entrypoint index doc', () => {
+  test('the plane tree carries the walk digest and the Root card points at it, even beside a legacy entrypoint index doc', () => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-flash-tree-'))
     try {
       const walkTree = renderRepoTree(FILES, TELEMETRY)
@@ -78,15 +78,17 @@ describe('folded repo-tree.md', () => {
       const published = readFileSync(join(dir, REPO_TREE_DOC), 'utf8')
       assert.equal(published, walkTree, 'no entrypoint re-render from a second route producer')
       const card = buildRootOrientationCard({
-        repoTree: walkTree,
+        whitebox: true,
         planeHostDir: dir,
         observed: [],
+        bootEvidence: [],
         authPaths: [],
         floorSummary: 'floor ok',
         personas: [],
         maxBytes: 64 * 1024,
       })
-      assert.ok(card.text.includes(`- \`${DEEP}\` files=3`), card.text)
+      assert.equal(card.text.includes(DEEP), false, 'the tree is never inlined')
+      assert.match(card.text, /Source topology on disk \(rg \/ sed it\): repo-tree\.md \(\d+ line\(s\)\)/)
       assert.equal(card.text.includes('entrypoints='), false, card.text)
     } finally {
       rmSync(dir, { recursive: true, force: true })

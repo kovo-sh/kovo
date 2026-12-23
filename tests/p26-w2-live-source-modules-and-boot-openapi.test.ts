@@ -216,6 +216,7 @@ const findAll = (root: string, name: string): string[] =>
 
 /** What the Root's Turn 0 saw: plane rows, `route-coverage.json` dirs, and the run counters recorded before it. */
 interface Turn0View {
+  readonly opening: string
   readonly openapiRows: number
   readonly untouchedDirs: unknown
   readonly counters: ReadonlyMap<string, number>
@@ -260,12 +261,13 @@ async function runToTurn0(o: {
     contextWindow: 200_000,
     calls: () => 0,
     spendUsd: () => 0,
-    async complete() {
+    async complete(req) {
       if (turn0 === null) {
         o.order.push('llm turn0')
         const [routes] = findAll(runScratch, OPENAPI_ROUTES_DOC)
         const [cov] = findAll(runScratch, 'route-coverage.json')
         turn0 = {
+          opening: req.messages.map(m => m.content ?? '').join('\n'),
           openapiRows: routes ? readFileSync(routes, 'utf8').trim().split('\n').length : 0,
           untouchedDirs: cov ? JSON.parse(readFileSync(cov, 'utf8')).untouchedDirs : null,
           counters: new Map(counters),
@@ -333,6 +335,9 @@ describe('coordinator: the boot mount-spec probe runs before the Root Turn 0', (
     assertProbeBeforeTurn0(order)
     assert.equal(turn0?.openapiRows, 2)
     assert.deepEqual(turn0?.untouchedDirs, ['src/lib/', 'src/routes/'])
+    // The black-box Root's opening counts the served spec and still names the live mount.
+    assert.match(turn0?.opening ?? '', /declared_routes=2 \(openapi-routes\.jsonl\)/)
+    assert.match(turn0?.opening ?? '', /Observed live base prefix\(es\): \/app-ctx/)
   })
 
   it('Basic-Auth, no auth path, no floor 2xx: Phase-0 vault concrete GETs mount the probe before Turn 0', async () => {

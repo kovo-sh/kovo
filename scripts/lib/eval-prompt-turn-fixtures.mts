@@ -627,9 +627,10 @@ export function renderDecisionTurn(f: DecisionFixture): RenderedDecisionTurn {
         ? renderRootBrief({
             ...f.session.facts,
             orientationCard: buildRootOrientationCard({
-              repoTree: f.repoTree,
+              whitebox: f.repoTree !== null,
               planeHostDir: plane.hostDir,
               observed: f.observed,
+              bootEvidence: [],
               authPaths: [],
               floorSummary: f.session.floorSummary,
               personas: f.personas,

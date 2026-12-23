@@ -62,9 +62,9 @@ import {
 import { countHostMarkers, publishSeedManifest, type SeedManifest } from './shared-plane-surface.ts'
 import { resolveCodeGraphStageWaitMs } from '../../core/budgets/run-safety-budgets-code-graph.ts'
 import { stageCodeGraph } from './code-graph-plane.ts'
+import { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
 
-/** Advisory declared-spec route doc: one JSON row per OpenAPI / Swagger operation (`/kovo-shared` + `/surface/`). */
-export const OPENAPI_ROUTES_DOC = 'openapi-routes.jsonl'
+export { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
 /** Every doc `writeSurfaceTopologyDocs` writes. */
 export const SURFACE_TOPOLOGY_DOCS: readonly string[] = [...REPO_TOPOLOGY_DOCS, OPENAPI_ROUTES_DOC]
 
@@ -191,8 +191,8 @@ export interface SeamSurfaceBinding {
 export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   const topology = deps.repoRoot === null ? null : buildSurfaceTopology(deps.repoRoot)
   // Stage-1 structural index: a pure projection of the same walk (no second walk, no framework extractor). Its
-  // `route` rows are the declared spec operations only (empty for a spec-less repo): code-registered routes live in
-  // the entrypoint-sink index; the Root's orientation card counts both (`declared_routes`, `entrypoint_rows`).
+  // `route` rows are the repo's declared spec operations only (empty for a spec-less repo); the Root's orientation card
+  // counts `declared_routes` from `openapi-routes.jsonl`, which also holds project-spec and served-spec rows.
   const index =
     topology &&
     buildStage1StructuralIndex({

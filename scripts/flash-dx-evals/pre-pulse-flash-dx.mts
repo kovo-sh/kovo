@@ -10,7 +10,7 @@
  * Scenarios (synthetic `app-a` / `app-b` / `app-c` / `app-d`; every user turn is rendered by the live production renderers):
  *
  *   1. `spawn_multi_surface`: the Root's real opening turn (`renderOpeningTurn` + `renderRootBrief` +
- *      `buildRootOrientationCard` over a `renderRepoTree` of 4 disjoint source areas, `SESSION_OPENING_TAIL.root`)
+ *      `buildRootOrientationCard` naming 4 disjoint source areas (code-graph `top dirs`), `SESSION_OPENING_TAIL.root`)
  *      with idle worker slots. Pass = >= 2 `spawn_worker` calls with pairwise disjoint `area` prefixes, every argument
  *      inside the live `spawn_worker` schema and no `lens` / `mode` (the model chooses; no host scheduling).
  *      `spawn_single_file_control`: the same opening over a single-file repo. Pass = 0 `spawn_worker` calls.
@@ -42,9 +42,14 @@ import {
   parseCodeGraphArgv,
   runCodeGraphQuery,
 } from '../../src/server/discovery/code-graph/index.ts'
-import { REPO_FILES_DOC, renderRepoTree } from '../../src/server/discovery/repo-topology.ts'
+import {
+  REPO_FILES_DOC,
+  REPO_TREE_DOC,
+  renderRepoTree,
+} from '../../src/server/discovery/repo-topology.ts'
 import { renderRootBrief } from '../../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { COORDINATOR_SWARM_TOOLS } from '../../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { CODE_GRAPH_SUMMARY_FILE } from '../../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { buildRootOrientationCard } from '../../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { WHOLE_TARGET_LEASE_AREA } from '../../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmFloorPersona } from '../../src/server/engine/coding-swarm/swarm-floor.ts'
@@ -164,10 +169,21 @@ function rootOpeningTurn(target: string, files: readonly string[]): string {
   const plane = mkdtempSync(join(tmpdir(), 'kovo-pre-pulse-plane-'))
   planeDirs.push(plane)
   writeFileSync(join(plane, REPO_FILES_DOC), `${files.join('\n')}\n`)
+  const tree = renderRepoTree(files, { files: files.length, truncated: 0 })
+  writeFileSync(join(plane, REPO_TREE_DOC), tree)
+  // Synthetic fill of the live code-graph summary: the tree stays on disk, so this line names the source areas.
+  const perDir = new Map<string, number>()
+  for (const f of files) perDir.set(dirname(f), (perDir.get(dirname(f)) ?? 0) + 1)
+  const topDirs = [...perDir].map(([dir, n]) => `${dir} (${n}f)`).join(' · ')
+  writeFileSync(
+    join(plane, CODE_GRAPH_SUMMARY_FILE),
+    `# code graph · ${files.length} files\ntop dirs    ${topDirs}\n`,
+  )
   const card = buildRootOrientationCard({
-    repoTree: renderRepoTree(files, { files: files.length, truncated: 0 }),
+    whitebox: true,
     planeHostDir: plane,
     observed: [],
+    bootEvidence: [],
     authPaths: [],
     floorSummary: '3 deterministic probes ran, 0 confirmed.',
     personas: PERSONAS,
