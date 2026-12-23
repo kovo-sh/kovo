@@ -20,7 +20,9 @@ import { join, posix, win32 } from 'node:path'
 import { locateLine } from './lab-compose-policy.mjs'
 import { writeEmulateBuildContext } from './lab-emulate-layer.mjs'
 import { entryNetwork } from './lab-entry.mjs'
-import { containerNetworks, lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, serviceContainer } from './lab-network.mjs'
+import {
+  containerNetworks, lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, PROJECT_LABEL, serviceContainer,
+} from './lab-network.mjs'
 
 /**
  * @typedef {import('./lab-compose-policy.mjs').LabViolation} LabViolation
@@ -260,6 +262,33 @@ export function withSeedHash(override, hostRoot, sidecars) {
     svc.labels = { ...svc.labels, [SEED_HASH_LABEL]: hash }
   }
   return JSON.stringify(parsed)
+}
+
+/**
+ * The running Emulate sidecar that serves `service` for a booted lab, and the service's seed entry (its port, its keys).
+ * Sidecars are the containers of the lab carrying Kovo's {@link SEED_HASH_LABEL}; the one whose `--service` lists the
+ * service is it.
+ * @param {LabEngine} engine @param {{ repo: string, project: string, service: string }} lab `repo`: host path;
+ *   `project`: the lab's compose project
+ * @returns {Promise<{ kind: 'running', container: string, seed: Record<string, any> } | { kind: 'failed', reason: string }>}
+ */
+export async function runningEmulate(engine, { repo, project, service }) {
+  const failed = reason => ({ kind: /** @type {const} */ ('failed'), reason })
+  const read = readSeed(repo)
+  if (read.kind === 'problem') return failed(`${read.problem}. ${read.fix}`)
+  const seed = read.seed[service]
+  if (!validPort(seed?.port)) return failed(`${SEED_SHOWN} gives ${service} no pinned \`port\`.`)
+  const filters = [`label=${PROJECT_LABEL}=${project}`, `label=${SEED_HASH_LABEL}`].flatMap(f => ['--filter', f])
+  const listed = await engine.docker(['ps', '-q', ...filters])
+  if (listed.code !== 0) return failed(`Kovo could not list the lab's containers: ${lastLine(listed)}.`)
+  for (const id of listed.stdout.split(/\s+/).filter(Boolean)) {
+    const res = await engine.docker(['inspect', '--format', '{{json .Config.Cmd}}', id])
+    if (res.code !== 0) return failed(`Kovo could not inspect the lab's Emulate container: ${lastLine(res)}.`)
+    const command = JSON.parse(res.stdout.trim() || 'null')
+    const services = flagValue(Array.isArray(command) ? command.map(String) : [], ['--service', '-s']) ?? ''
+    if (services.split(',').some(s => s.trim() === service)) return { kind: 'running', container: id, seed }
+  }
+  return failed(`The lab runs no Emulate container serving ${service}.`)
 }
 
 const validPort = port => Number.isInteger(port) && port > 0 && port < 65536

@@ -266,8 +266,8 @@ export class RpcServerError extends CliError {
   }
 }
 
-/** Call a Kovo server function by name and return its decoded `result`. */
-export async function rpcCall(ctx, conn, name, data) {
+/** Call a Kovo server function by name and return its decoded `result` (`timeoutMs`: how long the server may take). */
+export async function rpcCall(ctx, conn, name, data, { timeoutMs = 60_000 } = {}) {
   const cookie = ownerCookie(ctx, conn)
   const fn = resolveServerFn(name)
   if (!fn) throw new CliError(`Unknown Kovo RPC method ${name}.`)
@@ -285,12 +285,12 @@ export async function rpcCall(ctx, conn, name, data) {
   let res
   try {
     res = method === 'GET'
-      ? await request(`${base}?payload=${encodeURIComponent(payload)}`, { method, headers, timeoutMs: 60_000 })
+      ? await request(`${base}?payload=${encodeURIComponent(payload)}`, { method, headers, timeoutMs })
       : await request(base, {
         method,
         headers: { ...headers, 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) },
         body: payload,
-        timeoutMs: 60_000,
+        timeoutMs,
       })
   } catch (error) {
     if (error instanceof CliError) throw error

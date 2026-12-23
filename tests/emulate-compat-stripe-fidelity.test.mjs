@@ -290,6 +290,44 @@ test('stripe fidelity: an endpoint that never answers times out; retries stop af
   )
 })
 
+test('stripe fidelity: webhook deliveries of a customer are listed with the answers and sent again, only with the key', async t => {
+  const { api, ok, events, delivered } = await lab(t)
+  const customer = await ok('POST', '/v1/customers', { email: 'told@example.com' })
+  await delivered('customer.created')
+  const path = '/kovo/webhook_deliveries'
+  const settled = async () => {
+    for (;;) {
+      const found = await ok('GET', path, { customer: customer.id })
+      if (found.data.every(d => d.state !== 'pending')) return found
+      await new Promise(r => setTimeout(r, 10))
+    }
+  }
+  const { endpoints, data } = await settled()
+  assert.equal(endpoints, 1)
+  assert.deepEqual(
+    data.map(d => [d.type, d.customer, d.state, d.attempts, d.answer]),
+    [
+      [
+        'customer.created',
+        customer.id,
+        'delivered',
+        1,
+        { kind: 'http', status: 200, body: '{}', bodyChars: 2 },
+      ],
+    ],
+  )
+  const resend = which => ok('POST', `${path}/resend`, { customer: customer.id, which })
+  await resend('failed')
+  assert.equal(events.filter(e => e.type === 'customer.created').length, 1, 'nothing had failed')
+  await resend('all')
+  await settled()
+  const [first, second] = events.filter(e => e.type === 'customer.created')
+  assert.equal(second.id, first.id)
+  assert.equal((await ok('GET', `/v1/events/${first.id}`)).pending_webhooks, 0)
+  assert.equal((await api('GET', path, { customer: customer.id }, null))[0], 401)
+  assert.equal((await api('POST', `${path}/resend`, { customer: customer.id, which: 'x' }))[0], 400)
+})
+
 test('stripe fidelity: hosted Checkout and portal urls open on the vendor hosts the lab routes to the layer', async t => {
   assert.ok(
     vendor.hosts.includes('checkout.stripe.com') && vendor.hosts.includes('billing.stripe.com'),

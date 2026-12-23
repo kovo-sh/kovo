@@ -20,6 +20,8 @@ Learn whether the app has tenants (organizations, teams, workspaces) and roles (
   its role with `--privilege viewer|member|editor|admin|owner`.
 - Roles but no tenants: two accounts with different roles (for example an admin and a member), both with the same
   `--tenant` (for example `--tenant app`), each with its `--privilege`.
+- Paid plans (the app sells subscriptions through Stripe): one of these accounts gets a paid plan and at least one
+  stays free, so Kovo can check that paid features are closed to free accounts. See "Give one account a paid plan".
 
 Tell the user in one plain sentence which accounts and why, for example: "I'll test with three accounts, an admin and
 a member in one organization and a member in another, so Kovo can check that nobody reaches data or actions they
@@ -68,6 +70,44 @@ https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-s
 users. When Kovo cannot sign in such an account (`kovo persona test` is not `ok`), fall back to a cookie account:
 `kovo persona add --kind cookie`, with the signed-in session cookie given as any other secret (below).
 
+## Give one account a paid plan (Stripe)
+
+Only in a lab that runs Kovo's fake Stripe. Kovo does not guess how the app connects a Stripe customer to its user: read
+the app's code first. Look at its checkout route (what it passes to `checkout.sessions.create`), its Stripe webhook
+handler (which field it uses to find the user) and its user or organization model (a `stripeCustomerId` or similar
+column). Take the price id from the app's plan config; it must be in the seed's `stripe.prices` with its `recurring`
+interval. Then pick one mode:
+
+- **The webhook handler finds the user by the customer's email, or by customer or subscription metadata: api mode.**
+  Kovo creates the Stripe customer with the account's email and your fields, pays with a test card and creates the
+  subscription. Use the exact field names the app reads, and the user's or organization's id from the lab's seed or
+  database as the value:
+
+  ```sh
+  kovo persona subscribe ada --price price_pro --customer-metadata userId=user_ada --json
+  kovo persona subscribe ada --price price_pro --subscription-metadata orgId=org_a --trial-days 14 --json
+  ```
+
+- **The app records the link itself during checkout** (`client_reference_id`, session metadata, or a customer id it saves
+  before it redirects): **checkout mode.** Kovo signs in as the account, opens the path you give and pays in the fake
+  Checkout page, so the app's own code makes the link:
+
+  ```sh
+  kovo persona subscribe ada --price price_pro --checkout-path '/api/checkout?plan=pro' --json
+  ```
+
+  The path must redirect to Checkout when a signed-in user opens it. Kovo presses no button in the app, so when checkout
+  starts only from a form or a button (a POST), use api mode with the fields that checkout route sets.
+
+Both modes wait for the fake to send its webhooks and list each one with the app's answer in
+`data.webhooks.deliveries`. `error` means the app refused at least one (a wrong handler URL, a different webhook secret, a
+customer it cannot link): fix that and run the same command again. It creates nothing twice, sends the refused webhooks
+again, and adds linking fields you corrected. A 2xx answer only says the app took the webhook, not that it found the
+user: check that the account now has the plan, for example with `kovo persona test ada --verify-path /<paid page>`.
+
+**Keep one account free**: do not subscribe every account. When the plan belongs to a whole organization, the free account
+must be in another one. After the `emulate` service restarts, the fake Stripe is empty again: run the command again.
+
 ## Check what the project already has
 
 ```sh
@@ -79,7 +119,9 @@ kovo persona list --json
 Two accounts with different roles in one tenant are `covered` with `data.coverage.notApplicable: ["cross_tenant"]`:
 right for an app with roles but no tenants; an app with tenants still needs a member in another tenant. Each account
 must be a different user: two handles that sign in with the same email are listed in
-`data.coverage.accounts.duplicates` and count once. Kovo cannot tell cookie, token or `--storage-state` accounts
+`data.coverage.accounts.duplicates` and count once. A subscribed account shows its plan in
+`data.personas[].entitlement`; a paid and a free account cover the `entitlement` pair, and when every account is paid
+that pair is in `data.coverage.missing`. Kovo cannot tell cookie, token or `--storage-state` accounts
 apart, so it lists them in `data.coverage.accounts.unconfirmed`: make sure each one is a different user. A thin set
 never blocks a scan: add the missing account if you can, else tell the user in one sentence what the scan cannot
 check.

@@ -19,6 +19,7 @@ const persona = (handle: string, tenantRef: string | null, privilege: string | n
   roleLabel: handle,
   tenantRef,
   privilege,
+  entitlement: null as unknown,
   authKind: 'login',
   adapter: 'browser_session',
   originAllowlist: ['http://web:3000'],

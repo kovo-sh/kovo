@@ -175,6 +175,12 @@ and signs its webhooks the way Stripe does. If the app verifies Stripe webhooks,
 (`STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET}`), and in the seed's `stripe` block list the app's handler as
 `"webhooks": [{ "url": "http://app:<port>/<path>", "secret_env": "STRIPE_WEBHOOK_SECRET" }]`.
 
+To test paid features, seed the app's plan as a price with `"recurring": { "interval": "month" }` and the price id the app
+uses, then give one test account the plan with `kovo persona subscribe` (see "Give one account a paid plan" in
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md). It works only with Kovo's fake:
+in a lab on the user's own Stripe test account Kovo refuses, because it would create customers and subscriptions there
+and Stripe cannot send webhooks into the lab.
+
 Otherwise the boot answers `needs_human` with one question per vendor in `data.vendorQuestions`: Kovo's fake (and
 what it lacks), the vendor's test mode, or off, with a recommendation. Relay each question to the user as written and
 wait. Run the command of the option they pick, `kovo lab vendor <name> --use fake|test|off`, then boot again. Never

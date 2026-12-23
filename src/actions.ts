@@ -19,11 +19,13 @@ import {
   modelSaveInput,
   newProject,
   newRun,
+  payPersonaCheckoutSchema,
   personaLoginConfigSchema,
   projectAsset,
   providerRemoveInput,
   providerRotateKeyInput,
   providerSaveInput,
+  recordPersonaEntitlementSchema,
   registerLabSignInProviderSchema,
   registerLabVendorRoutesSchema,
   runCommand,
@@ -248,6 +250,14 @@ export const registerLabSignInProvider = createServerFn({ method: 'POST' }).vali
 /** `kovo lab boot`: the lab's faked vendor routes (gate proxy, lab CA, hosts) for Kovo's browsers. */
 export const registerLabVendorRoutes = createServerFn({ method: 'POST' }).validator(registerLabVendorRoutesSchema)
   .handler(({ data }) => personasRpc.registerLabVendorRoutes(actionContext(), data))
+
+/** `kovo persona subscribe`: the billing state of a lab account it subscribed in the lab's fake Stripe. */
+export const recordPersonaEntitlement = createServerFn({ method: 'POST' }).validator(recordPersonaEntitlementSchema)
+  .handler(({ data }) => personasRpc.recordPersonaEntitlement(actionContext(), data))
+
+/** `kovo persona subscribe --checkout-path`: sign in as the persona and pay in the lab's fake Stripe Checkout. */
+export const payPersonaCheckout = createServerFn({ method: 'POST' }).validator(payPersonaCheckoutSchema)
+  .handler(({ data }) => personasRpc.payPersonaCheckout(actionContext(), data))
 
 export const testPersonaAuthAction = createServerFn({ method: 'POST' })
   .validator(z.object({

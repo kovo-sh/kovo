@@ -179,6 +179,7 @@ export async function lab(
   const once = prices_.find(p => p.unit_amount === 9900)
   const someCustomer = (await ok('GET', '/v1/customers', { limit: 1 })).data[0]
   return {
+    origin,
     api,
     ok,
     page,

@@ -342,6 +342,17 @@ async function readLabVendors(repo) {
 }
 
 /**
+ * What `.kovo/lab.json` records for one vendor right now, without settling or writing anything.
+ * @param {string} repo host path @param {string} name
+ * @returns {Promise<{ kind: 'invalid', reason: string } | { kind: 'unlisted' } | VendorDecision>}
+ */
+export async function labVendorDecision(repo, name) {
+  const read = await readLabVendors(repo)
+  if (read.kind === 'invalid') return read
+  return read.vendors.find(v => v.name === name)?.decision ?? { kind: 'unlisted' }
+}
+
+/**
  * Settle the lab's vendors before a boot: re-evaluate every Kovo decision and record the fake for each vendor it fully
  * covers, keep every user decision that still covers `uses`, and turn the rest into questions for the user.
  * @param {string} repo host path @returns {Promise<VendorSettlement>}

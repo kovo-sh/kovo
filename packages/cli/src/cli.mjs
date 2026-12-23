@@ -5,6 +5,7 @@ import { runDoctor } from './doctor.mjs'
 import { cmdTargetClear, cmdTargetConfirm, cmdTargetShow } from './live-target.mjs'
 import { cmdMcp } from './mcp.mjs'
 import { cmdPersonaAdd, cmdPersonaList, cmdPersonaRemove, cmdPersonaTest } from './persona.mjs'
+import { cmdPersonaSubscribe } from './persona-subscribe.mjs'
 import {
   cmdRunsApprovals, cmdRunsApprove, cmdRunsBudget, cmdRunsDeny, cmdRunsPause, cmdRunsResume, cmdRunsStop,
 } from './run-control.mjs'
@@ -42,7 +43,7 @@ Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
 Scanning (Web-RPC against the running server):
   scan      Create a project + run for --origin URLs and wait for results
   runs      list | inspect | export | approvals | approve | deny | stop | pause | resume | budget <run-id>
-  persona   add | list | remove | test: the test accounts Kovo signs in as (pass them to scan --persona)
+  persona   add | list | remove | test | subscribe: the test accounts Kovo signs in as (pass them to scan --persona)
   target    confirm <url> | show | clear: record the user's permission to scan a live staging/production app
 
 Coding agents:
@@ -301,6 +302,13 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
       },
       remove: { options: { ...DIR, ...CONN, project: str, json: bool }, run: cmdPersonaRemove },
       test: { options: { ...DIR, ...CONN, project: str, origin: str, 'verify-path': str, json: bool }, run: cmdPersonaTest },
+      subscribe: {
+        options: {
+          ...DIR, ...CONN, project: str, price: str, 'checkout-path': str, 'trial-days': str, email: str, json: bool,
+          'customer-metadata': { type: 'string', multiple: true }, 'subscription-metadata': { type: 'string', multiple: true },
+        },
+        run: cmdPersonaSubscribe,
+      },
     },
     help: `Usage:
   kovo persona list [--json]
@@ -311,6 +319,9 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
   kovo persona add --handle <h> --storage-state <file> [options]
   kovo persona test <handle|id> [--verify-path <path>] [--origin <url>] [--json]
   kovo persona remove <handle|id> [--json]
+  kovo persona subscribe <handle|id> --price <price id> [--customer-metadata k=v] [--subscription-metadata k=v]
+      [--trial-days <n>] [--json]
+  kovo persona subscribe <handle|id> --price <price id> --checkout-path /<path> [--json]
 
 Test accounts ("personas") Kovo signs in as, so a scan can check that one user cannot reach another's data.
 Add at least two accounts in different tenants, then scan with \`kovo scan --persona <a> --persona <b>\`.
@@ -319,11 +330,16 @@ at a hidden prompt (needs a terminal: the user runs it), --secret-stdin reads it
 For SSO, OAuth or MFA sign-in, sign in once in your own browser, export Playwright's storageState.json, and
 pass it with --storage-state.
 
+subscribe: give an account a paid plan in the lab's fake Stripe (never a real Stripe account), wait for the webhooks
+and report what the app answered. Without --checkout-path Kovo creates the Stripe customer and subscription, with
+the metadata the app links them to its user by; with it, Kovo signs in as the account and pays in the app's own
+checkout. Running it again creates nothing twice and sends the webhooks the app refused again.
+
 Options:
   --project <id>        Project (default: the lab Kovo booted for the repo holding the current directory)
   --handle <h>          Short name: lowercase letters, digits, _ and - (add)
   --kind <kind>         login (email + password), cookie (Cookie header), bearer (token), header (add)
-  --email <email>       Account to sign in as (--kind login)
+  --email <email>       Account to sign in as (--kind login; subscribe: the email of a cookie or token account)
   --login-url <url>     Sign-in page or login API URL (--kind login; optional)
   --adapter <a>         browser_session (fill the sign-in form, default) or json (POST a JSON login API)
   --header-name <name>  Header that carries the secret (--kind header)
@@ -337,6 +353,11 @@ Options:
   --secret-stdin        Read the secret from stdin
   --create-in-clerk     Lab running Clerk in test mode: create the user in its Clerk app with a password Kovo
                         makes up and keeps (no secret needed)
+  --price <id>          Stripe price of the plan (subscribe)
+  --customer-metadata, --subscription-metadata <k=v>
+                        Fields the app links the Stripe customer or subscription to its user by (subscribe; repeatable)
+  --trial-days <n>      Start the subscription with a free trial (subscribe)
+  --checkout-path <p>   The app's path that redirects to Stripe Checkout (subscribe)
   --json                One kovo.agent/v1 envelope
   --url, --token, --dir Server, session and Kovo home (default: saved session / KOVO_URL / KOVO_TOKEN)`,
   },

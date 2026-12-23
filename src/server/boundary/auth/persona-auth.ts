@@ -8,8 +8,9 @@
 
 import type { AuthAdapterContext, AuthAdapterRegistry, AuthStrategyHost, CredentialAuthRequest, ImportedAuthRequest } from './spi.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { PersonaAuthError } from './persona-auth-types.ts'
+import { CLOSE_AFTER_SIGN_IN, PersonaAuthError } from './persona-auth-types.ts'
 import type {
+  AfterSignIn,
   AuthenticateResult,
   CredentialPlaintextGrant,
   PersonaAuthStrategyDeps,
@@ -248,9 +249,10 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
     personaId: string,
     signal?: AbortSignal,
     runId?: string,
-    options?: { persist?: boolean },
+    options?: { persist?: boolean; afterSignIn?: AfterSignIn },
   ): Promise<AuthenticateResult> {
     const persist = options?.persist !== false
+    const afterSignIn = options?.afterSignIn ?? CLOSE_AFTER_SIGN_IN
     const project = storage.project(projectId)
     const tenantId = project.tenantId ?? null
     this.killSwitch.assertAllowed(tenantId)
@@ -288,7 +290,9 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
     const credentialRequest = (): CredentialAuthRequest => {
       const { email, password } = this.custody.readLoginCredentials(secretPath)
       const signIn = personaSignIn(storage, projectId, config, email)
-      return { kind: 'credential', persona, config, email, password, targetOrigin, plaintext, signIn, signal, tenantId, persist }
+      return {
+        kind: 'credential', persona, config, email, password, targetOrigin, plaintext, signIn, afterSignIn, signal, tenantId, persist,
+      }
     }
     switch (adapter.requestKind) {
       case 'browser_session':
@@ -312,7 +316,7 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
     const host: AuthStrategyHost = {
       authenticateBrowserLogin: r =>
         this.authenticateBrowserLogin(
-          r.persona, r.config, r.email, r.password, r.targetOrigin, r.plaintext, r.signIn, r.signal, r.tenantId, r.persist,
+          r.persona, r.config, r.email, r.password, r.targetOrigin, r.plaintext, r.signIn, r.signal, r.tenantId, r.persist, r.afterSignIn,
         ),
       authenticateJson: r =>
         this.authenticateJson(

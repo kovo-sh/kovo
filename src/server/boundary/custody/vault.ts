@@ -194,6 +194,7 @@ export function createProjectPersona(
         parentTenantRef: input.parentTenantRef ?? null,
         platformScope: input.platformScope ?? false,
         privilege: input.privilege ?? null,
+        entitlement: null,
         originAllowlist: dedupedAllowlist,
         authKind: input.authKind,
         headerName: input.authKind === 'header' ? (input.headerName ?? 'X-Api-Key') : null,
