@@ -1,7 +1,8 @@
 /**
  * UI tier (real Chromium): a persona signs in, through the production launcher and egress proxy, to an app whose script
  * keeps the token headers its sign-in answered with and sends them on every API call. The API ignores cookies, so the
- * persona tests ok only when Kovo's session carries those headers; the second test reuses that session.
+ * persona tests ok only when Kovo's session carries those headers; the second test reuses that session. Nobody names a
+ * check page and every page is public, so the check finds the page's own API request and saves it.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
@@ -124,7 +125,7 @@ test('a persona of an app that reads only its own token headers tests ok, twice,
     roleLabel: 'Member',
     originAllowlist: [origin],
     authKind: 'login',
-    loginConfig: { adapter: 'browser_session', email: EMAIL, verifyPath: '/api/profile' },
+    loginConfig: { adapter: 'browser_session', email: EMAIL },
     secret: PASSWORD,
     canaryMarkers: [],
   })
@@ -133,6 +134,7 @@ test('a persona of an app that reads only its own token headers tests ok, twice,
   for (const attempt of [1, 2]) {
     const check = await testPersonaAuth(storage, broker, { projectId, personaId }, manager)
     assert.equal(check.outcome, 'ok', `test ${attempt}: ${check.authHint}`)
+    assert.equal(check.path, '/api/profile')
     assert.equal(signIns, 1)
   }
   const persona = resolveRunPersonas(storage, projectId, [personaId]).get('ada')!

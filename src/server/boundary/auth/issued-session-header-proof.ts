@@ -8,7 +8,7 @@
  *      (`401` or a login redirect). Still `2xx`, a `400` for a missing selector or a `403` admits nothing.
  * Without a witness or an answer nothing is admitted.
  */
-import { headerCI } from '../../core/http/header-read.ts'
+import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import {
   authSinkPathKind,
   isAuthRedirectTarget,
@@ -26,10 +26,10 @@ export type SessionHeaderProof =
     }
 
 /** `401`, or a redirect to a login challenge (never a step-up, denial or picker page). */
-function isAuthRefusal(response: Response, url: string): boolean {
-  if (response.status === 401) return true
-  if (response.status < 300 || response.status >= 400) return false
-  const location = headerCI(Object.fromEntries(response.headers), 'location')
+export function isAuthRefusal(status: number, headers: HeaderBag, url: string): boolean {
+  if (status === 401) return true
+  if (status < 300 || status >= 400) return false
+  const location = headerCI(headers, 'location')
   return (
     isAuthRedirectTarget(location, new URL(url).origin) &&
     URL.canParse(location, url) &&
@@ -74,7 +74,8 @@ export async function proveSessionHeaders(input: {
           url,
           entries.filter(other => other !== entry),
         )
-        if (isAuthRefusal(without, url)) proven.push(entry)
+        if (isAuthRefusal(without.status, Object.fromEntries(without.headers), url))
+          proven.push(entry)
       }
       if (proven.length > 0) return { kind: 'proven', headers: new Map(proven) }
     }

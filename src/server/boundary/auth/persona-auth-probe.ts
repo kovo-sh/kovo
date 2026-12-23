@@ -1,7 +1,8 @@
 /**
  * Persona sign-in probe (`testPersonaAuth`): replays one persona's custody against an allowlisted origin through the
  * request broker, follows at most one same-origin non-login redirect, and diffs the authenticated response against an
- * anonymous one so identical public shells are reported `inconclusive` instead of a false-green sign-in. Every verdict is
+ * anonymous one so identical public shells are reported `inconclusive` instead of a false-green sign-in. When nobody named
+ * a check page, a `GET` the signed-in page sent itself that the app refuses signed out replaces it. Every verdict is
  * recorded on the persona (`PersonaSignInCheck`): account coverage counts only accounts whose last check was `ok`.
  */
 import { createHash } from 'node:crypto'
@@ -10,7 +11,7 @@ import type { PersonaAuthTestOutcome } from '../../../domain.ts'
 import type { BrokerExchangeResult, RequestBroker } from '../transport/broker.ts'
 import { readCompleteBrokerBody } from '../transport/broker-captured-body.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from '../transport/persona-auth-custody.ts'
-import { readRecord } from '../transport/persona-self-principal.ts'
+import { namedValues, readRecord } from '../transport/persona-self-principal.ts'
 import {
   recordPersonaSignInCheck,
   saveVerifyPath,
@@ -32,7 +33,9 @@ import {
   stableAuthDocument,
 } from './session-liveness.ts'
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
+import { isAuthRefusal } from './issued-session-header-proof.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
+import { witnessPathsOn } from './signed-in-page-gets.ts'
 import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { redact } from '../../redact.ts'
@@ -105,7 +108,8 @@ type RawCheckBody = { readonly body: string; readonly bodyTruncated: boolean }
 /**
  * Digests of who a check signed in as: the credential the broker sent, and the top-level `id` of the JSON record the
  * checked path answered (read pre-redaction, so a scrubbed value never makes two users look alike). The id only
- * compares between accounts checked on the same address, where one id is one user.
+ * compares between accounts checked on the same address, where one id is one user; an id the address itself names (a
+ * workspace's page) is the resource asked for, never who asked.
  */
 function accountKeysOf(
   address: string,
@@ -115,9 +119,11 @@ function accountKeysOf(
   const credential = exchange.principalCredentialFingerprint
   const body = raw === null ? null : readCompleteBrokerBody(raw)
   const record = body?.kind === 'complete' ? readRecord(body.text, exchange.mediaType) : null
+  const { pathname, search } = new URL(address)
+  const isUser = record !== null && !namedValues(`${pathname}${search}`).has(record.id)
   return [
     ...(credential !== undefined && credential !== 'anon' ? [`credential:${credential}`] : []),
-    ...(record !== null
+    ...(isUser
       ? [`user:${createHash('sha256').update(`${address}\0${record.id}`).digest('hex')}`]
       : []),
   ]
@@ -127,6 +133,8 @@ function accountKeysOf(
 interface PendingCheck {
   path: string
   accountKeys: string[]
+  /** The path to save as the persona's verify path when the check passes; null for the default or already saved one. */
+  savePath: string | null
 }
 
 /** Everything one check asks the app with: the persona, its page, and the one deadline and kill switch over it. */
@@ -138,13 +146,20 @@ interface CheckScope {
   readonly persona: ResolvedPersona
   readonly origin: string
   readonly initialPath: string
+  /** Who chose `initialPath`: the caller or the persona's saved verify path, or nobody (the app root). */
+  readonly checkPage: 'named' | 'default'
   readonly signal: AbortSignal
   readonly check: PendingCheck
 }
 
 /** A fresh sign-in either holds a session (`hint` names its adapter) or is itself the verdict of the check. */
 type FreshSignIn =
-  | { readonly kind: 'signed_in'; readonly hint: string }
+  | {
+      readonly kind: 'signed_in'
+      readonly hint: string
+      /** `AuthenticateResult.pageGets` */
+      readonly pageGets: readonly string[]
+    }
   | { readonly kind: 'verdict'; readonly result: PersonaAuthTestResult }
 
 /**
@@ -160,7 +175,7 @@ const CHECK_REQUEST = {
 
 /**
  * Check that a persona signs in (on its stored verify path unless `input.path` names one) and record the verdict. An
- * `input.path` that passes becomes the stored one.
+ * `input.path` that passes becomes the stored one, and so does the page's own request that proved an unnamed check.
  */
 export async function testPersonaAuth(
   storage: Store,
@@ -169,7 +184,12 @@ export async function testPersonaAuth(
   personaAuth?: PersonaAuthManager,
 ): Promise<PersonaAuthTestResult> {
   // An unusable `path` argument is the caller's mistake, never a check of the account.
-  const check: PendingCheck = { path: normalizeVerifyPath(input.path), accountKeys: [] }
+  const path = normalizeVerifyPath(input.path)
+  const check: PendingCheck = {
+    path,
+    accountKeys: [],
+    savePath: input.path === undefined ? null : path,
+  }
   const record = (outcome: PersonaAuthTestOutcome, checkedPath: string) =>
     recordPersonaSignInCheck(storage, input.projectId, input.personaId, {
       outcome,
@@ -180,8 +200,8 @@ export async function testPersonaAuth(
   try {
     const result = await probePersonaAuth(storage, broker, input, check, personaAuth)
     record(result.outcome, result.path)
-    if (result.outcome === 'ok' && input.path !== undefined)
-      saveVerifyPath(storage, input.projectId, input.personaId, result.origin, check.path)
+    if (result.outcome === 'ok' && check.savePath !== null)
+      saveVerifyPath(storage, input.projectId, input.personaId, result.origin, check.savePath)
     return result
   } catch (err) {
     // A tripped kill switch says nothing about the account; any other error is a sign-in that did not work.
@@ -213,9 +233,8 @@ async function probePersonaAuth(
       : persona.originAllowlist[0]
   if (!origin) throw new Error('Persona has no allowlisted origin configured.')
 
-  const initialPath = normalizeVerifyPath(
-    input.path ?? storedVerifyPathOf(storage, project.id, persona.id, origin),
-  )
+  const namedPath = input.path ?? storedVerifyPathOf(storage, project.id, persona.id, origin)
+  const initialPath = normalizeVerifyPath(namedPath)
   check.path = initialPath
 
   // Playwright / browser-form logins need more than 20 s for launch, hydration, and redirect.
@@ -225,6 +244,7 @@ async function probePersonaAuth(
   const ksBound = ks.bindSignal(controller.signal, tenantId)
   const scope: CheckScope = {
     ...{ storage, broker, project, resolved, persona, origin, initialPath, check },
+    checkPage: namedPath === undefined ? 'default' : 'named',
     signal: ksBound.signal,
   }
   try {
@@ -235,7 +255,11 @@ async function probePersonaAuth(
       scope,
       personaAuth ?? new PersonaAuthManager({ killSwitch: ks }),
     )
-    return signIn.kind === 'verdict' ? signIn.result : await checkSession(scope, signIn.hint)
+    if (signIn.kind === 'verdict') return signIn.result
+    const result = await checkSession(scope, signIn.hint)
+    return result.outcome === 'inconclusive' && scope.checkPage === 'default'
+      ? ((await checkOnPageGet(scope, signIn)) ?? result)
+      : result
   } finally {
     ksBound.release()
     clearTimeout(timeout)
@@ -289,7 +313,7 @@ async function signInAgain(
       custodyBefore,
       authManager.custodyTelemetry(),
     )
-    return { kind: 'signed_in', hint }
+    return { kind: 'signed_in', hint, pageGets: authRes.pageGets }
   } catch (err) {
     if (err instanceof KillSwitchTrippedError) throw err
     if (ks.isActive(tenantId)) ks.assertAllowed(tenantId)
@@ -359,29 +383,87 @@ async function signInAgain(
   }
 }
 
-/** Open the check page with the persona's current session and compare it with a signed-out request. */
-async function checkSession(
-  scope: CheckScope,
-  loginAdapterHint: string | null,
-): Promise<PersonaAuthTestResult> {
-  const { storage, broker, project, resolved, persona, origin, initialPath, signal, check } = scope
-  const tenantId = project.tenantId ?? null
-  const ks = broker.getKillSwitch()
-  ks.assertAllowed(tenantId)
-  const secrets = personaSecrets(resolved)
-  const grant = {
+/** The broker grant of a check: this persona alone, on its own origins. */
+function checkGrant({ project, resolved, persona, origin }: CheckScope) {
+  return {
     origin,
     ...(project.tenantId != null ? { tenantId: project.tenantId } : {}),
     tier: 2 as const,
     maxRpsPerOrigin: 6,
     allowLocalLab: project.environment === 'local-lab' && isLocalLabEnvEnabled(),
     personas: resolved,
-    secrets,
+    secrets: personaSecrets(resolved),
     canRead: (target: string) => persona.originAllowlist.includes(target),
     audit: () => {
       /* health check only */
     },
   }
+}
+
+/**
+ * The verdict of an unnamed check whose default page looks the same signed out, from the signed-in page's own `GET`s: the
+ * first one the app refuses without the session (`401` or a login redirect, never a `400` or `403`) and answers `2xx`
+ * with it is the check page. Null when none does, the app throttles, or the check ran out of time.
+ */
+async function checkOnPageGet(
+  scope: CheckScope,
+  signIn: Extract<FreshSignIn, { kind: 'signed_in' }>,
+): Promise<PersonaAuthTestResult | null> {
+  const { broker, project, persona, origin, initialPath, signal, check } = scope
+  const grant = checkGrant(scope)
+  const paths = witnessPathsOn(
+    signIn.pageGets,
+    origin,
+    initialPath,
+    path => redact(path, grant.secrets) === path,
+  )
+  for (const path of paths) {
+    try {
+      const signedOut = await broker.executeHttp(
+        { origin, method: 'GET', pathAndQuery: path, ...CHECK_REQUEST },
+        grant,
+        signal,
+      )
+      const { status, respHeaders } = signedOut
+      if (rateLimitAnswer(status, Object.entries(respHeaders), Date.now()) !== null) return null
+      if (!isAuthRefusal(status, respHeaders, `${origin}${path}`)) continue
+      const result = await checkSession({ ...scope, initialPath: path }, signIn.hint)
+      if (result.outcome === 'rate_limited') return null
+      // A redirect the check followed is another page's answer, not this one's.
+      if (result.outcome !== 'ok' || result.path !== path) continue
+      check.path = path
+      check.savePath = path
+      const why = `GET ${initialPath} looks the same signed out, so Kovo checked GET ${path}, which the signed-in page sent`
+      return { ...result, authHint: `${why} · ${result.authHint}` }
+    } catch (err) {
+      broker.getKillSwitch().assertAllowed(project.tenantId ?? null)
+      if (err instanceof KillSwitchTrippedError) throw err
+      const reason = err instanceof Error ? err.message : String(err)
+      console.info(
+        JSON.stringify({
+          type: 'auth.page_get_check.failed',
+          persona: persona.handle,
+          path,
+          reason: redact(reason, grant.secrets),
+        }),
+      )
+      if (signal.aborted) return null
+    }
+  }
+  return null
+}
+
+/** Open the check page with the persona's current session and compare it with a signed-out request. */
+async function checkSession(
+  scope: CheckScope,
+  loginAdapterHint: string | null,
+): Promise<PersonaAuthTestResult> {
+  const { storage, broker, project, persona, origin, initialPath, signal, check } = scope
+  const tenantId = project.tenantId ?? null
+  const ks = broker.getKillSwitch()
+  ks.assertAllowed(tenantId)
+  const grant = checkGrant(scope)
+  const { secrets } = grant
 
   const raw: { body: RawCheckBody | null } = { body: null }
   const onRawResponse = (capture: RawCheckBody) => {

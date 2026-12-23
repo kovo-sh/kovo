@@ -386,6 +386,7 @@ export async function browserSessionLoginStrategy(
       },
       { recovery: 'none' as const },
     ),
+    pageGets: [],
     session: initial.session,
   }
 }
