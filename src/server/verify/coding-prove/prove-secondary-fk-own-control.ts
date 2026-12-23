@@ -189,6 +189,7 @@ async function planOwnWrite(
     : await withoutForeignAntiForgery(
         state,
         probe.origin,
+        state.fork.active,
         { headers: asRawCallerHeaders(swappedHeaders), body: sent.body },
         name => core.onCounter?.(name),
       )

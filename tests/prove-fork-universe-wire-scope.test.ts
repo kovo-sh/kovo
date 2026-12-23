@@ -91,7 +91,10 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
       resolvedHeaders: {},
     }
     await inFork(h, async () => {
-      const outcome = await acquireSurfaceCsrfPreWindow(h.core, h.state, hop)
+      const outcome = await acquireSurfaceCsrfPreWindow(h.core, h.state, {
+        ...hop,
+        dial: h.state.fork.active,
+      })
       assert.ok(outcome !== null)
     })
     assert.ok(h.sends.length > 0, 'the warm-up sent')

@@ -41,6 +41,7 @@ import type {
 import { assertNever } from '../../run-status.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { livePageDialOf, type HopDialSource } from './prove-fork-universe.ts'
 import { acquireSurfaceCsrfPreWindow } from './auto-armer/csrf-surface.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
@@ -142,6 +143,9 @@ async function beforeProbePageHop(
   state: RoundState,
   hop: LiveRoundPendingHop,
 ): Promise<void> {
+  // A page always dials the live target: captured first, so a fork entry never races the hop (nor its arms below).
+  const dial = livePageDialOf(state)
+  const inherit: HopDialSource = { kind: 'inherit', dial }
   // Every page hop, a safe read included, waits for the page create it follows to land its DB reads.
   await drainPageCreateLanding(state)
   if (isReplaySafeReadMethod(hop.method)) return
@@ -153,6 +157,7 @@ async function beforeProbePageHop(
     method: hop.method,
     resolvedUrl: hop.url,
     resolvedHeaders: hop.headers,
+    dial,
   }
   await acquireSurfaceCsrfPreWindow(core, state, surface)
   const query = losslessQueryOf(hop.url)
@@ -180,14 +185,19 @@ async function beforeProbePageHop(
   core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)
   const pre = { ...request, role: 'probe' }
   // DJ-DBDIFF: a bound lab DB brackets the pre-probe arms (`s2PostProbe` is read at settlement for a page probe).
-  const control = hostPreProbeArmDispatch(core, state, 'control')
+  const control = hostPreProbeArmDispatch(core, state, 'control', inherit)
   // CONTROL_FIRST parity with a `kovo.http` probe hop: a canary-less tenancy write / delete page probe gets the same
   // pre-probe anonymous / third-tenant controls and owner re-reads (persona arms on the round jar, where the personas'
   // sessions live: the claimed page itself rides its probe phase's fork), so its settlement never exits
   // `control_first_anon_missing` for want of them.
   const arms = async (): Promise<void> => {
     await brokerPreProbeArms(core, state, pre, control)
-    await brokerControlFirstWriteArms(core, state, pre, hostControlFirstDispatch(core, state))
+    await brokerControlFirstWriteArms(
+      core,
+      state,
+      pre,
+      hostControlFirstDispatch(core, state, inherit),
+    )
   }
   await bracketDbRowPreWindow(core, state, pre, signal, arms, control, UNPLANTED_HOP)
 }

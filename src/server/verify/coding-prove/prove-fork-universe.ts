@@ -66,6 +66,16 @@ export type HopDial =
 const CANONICAL_DIAL: HopDial = Object.freeze({ kind: 'canonical' })
 
 /**
+ * Where a prepared hop takes its dial from. `round`: the round's current ledger (a script hop, a settlement-time send).
+ * `inherit`: the dial of the hop a host arm belongs to, so the arm never re-reads a ledger another call moved meanwhile.
+ */
+export type HopDialSource =
+  | { readonly kind: 'round' }
+  | { readonly kind: 'inherit'; readonly dial: HopDial }
+
+export const ROUND_DIAL: HopDialSource = Object.freeze({ kind: 'round' })
+
+/**
  * DJBLH W0-B: the custody an explore (round-0) hop rides, read only off its host-prepared dial. A canonical dial reaches
  * the shared seeded `S_0` state every later proof rides (`shared_recon_readonly`: local-lab state changes stay
  * host-classified non-destructive); a fork dial reaches only a disposable universe cloned from the frozen zero-client
@@ -188,6 +198,8 @@ export interface RoundForkLedger {
   entered: boolean
   /** `true` once the round entered its one fork scope (never reset: refuses a second entry and every live hop). */
   used: boolean
+  /** `true` once any hop captured the live dial, before its response lands (never reset: refuses a later fork entry). */
+  liveDialed: boolean
   active: HopDial
   readonly scopes: ForkScopedExchange[]
   /** The active probe fork's answered hops in record order (cleared when the probe fork is disposed). */
@@ -202,6 +214,7 @@ export interface RoundForkLedger {
 export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger => ({
   entered: false,
   used: false,
+  liveDialed: false,
   active: CANONICAL_DIAL,
   scopes: [],
   probeSends: [],
@@ -219,21 +232,50 @@ const FORK_OFF_TARGET_HOP =
   'fork_scope_unsupported — a fork universe serves only the canonical target origin: no hop to another origin inside it'
 
 /**
- * The dial a hop to `origin` prepared now rides. Every round send (script hop, host arm, CSRF warm-up) resolves its
- * dial here: a live hop of a round that already used its fork scope fails closed, and so does a hop inside a fork to
- * an origin other than the canonical target its forwarder serves (it would be answered by the wrong universe).
+ * The dial a hop to `origin` prepared now rides, off the round ledger: a live hop of a round that already used its fork
+ * scope fails closed, and so does a hop inside a fork to an origin its forwarder does not serve. A canonical dial marks
+ * the round `liveDialed` in the same tick, so no fork entry slips in between the capture and the recorded response.
  */
 export function roundHopDialOf(state: Pick<RoundState, 'fork'>, origin: string): HopDial {
   const { active, used } = state.fork
   if (active.kind === 'canonical' && used)
     throw forkMisuse('kovo.fork', FORKED_ROUND_LIVE_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
-  if (active.kind === 'fork' && origin !== active.fork.canonicalOrigin) {
-    // An explore round's auto-fork serves only the canonical origin: another allowed origin keeps shared recon custody
-    // (its persona re-check is the dispatcher's `canonical_only` plane).
-    if (active.role === 'explore') return CANONICAL_DIAL
-    throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+  const dial = servedDialOf(active, origin)
+  if (dial.kind === 'canonical') state.fork.liveDialed = true
+  return dial
+}
+
+/** `dial` for a hop to `origin`: a fork serves only its canonical origin (any other would be the wrong universe). */
+function servedDialOf(dial: HopDial, origin: string): HopDial {
+  if (dial.kind === 'canonical' || origin === dial.fork.canonicalOrigin) return dial
+  // An explore round's auto-fork serves only the canonical origin: another allowed origin keeps shared recon custody
+  // (its persona re-check is the dispatcher's `canonical_only` plane).
+  if (dial.role === 'explore') return CANONICAL_DIAL
+  throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+}
+
+/** The dial of a hop to `origin` under its {@link HopDialSource}. */
+export async function hopDialOf(
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>,
+  origin: string,
+  source: HopDialSource,
+): Promise<HopDial> {
+  switch (source.kind) {
+    case 'round':
+      return exploreHopDialOf(core, state, origin)
+    case 'inherit':
+      return servedDialOf(source.dial, origin)
+    default:
+      return assertNever(source, 'HopDialSource')
   }
-  return active
+}
+
+/** The dial of a live page hop: always the live target, so it refuses in a forked round and marks `liveDialed`. */
+export function livePageDialOf(state: Pick<RoundState, 'fork'>): HopDial {
+  assertCanonicalUniverse(state, 'kovo.browser')
+  state.fork.liveDialed = true
+  return CANONICAL_DIAL
 }
 
 const EXPLORE_FORK_USAGE =
@@ -247,7 +289,7 @@ const EXPLORE_FORK_USAGE =
  * reserved persona still fails closed as `persona_reserved_for_prove`). A hop after the round released its fork throws
  * `fork_unavailable`.
  */
-export async function exploreHopDialOf(
+async function exploreHopDialOf(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
   state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>,
   origin: string,
@@ -507,7 +549,8 @@ async function onFork<T>(
 
 /**
  * Enter the round's one fork scope: a nested, concurrent or second entry fails closed as `fork_nested`, an entry after
- * the round already recorded a live exchange as `fork_scope_unsupported` (wrap the round's whole script instead).
+ * the round already dialed the live target (its response may still be in flight) as `fork_scope_unsupported` (wrap the
+ * round's whole script instead).
  */
 async function withForkEntry<T>(
   state: Pick<RoundState, 'fork' | 'exchanges'>,
@@ -517,7 +560,7 @@ async function withForkEntry<T>(
 ): Promise<T> {
   if (state.fork.entered || state.fork.used)
     throw forkMisuse(entry, 'fork_nested — the round already entered its one fork scope', usage)
-  if (state.exchanges.length > 0) {
+  if (state.fork.liveDialed || state.exchanges.length > 0) {
     const problem =
       'fork_scope_unsupported — enter the fork before the round sends its first request'
     throw forkMisuse(entry, problem, usage, 'fork_scope_unsupported')

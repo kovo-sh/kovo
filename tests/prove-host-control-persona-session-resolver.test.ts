@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { CausalArm } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { ROUND_DIAL } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   dispatchPreparedExchange,
@@ -75,14 +76,14 @@ test('a revoker host control rides state.personaSessionOf, not the divergent rou
   await subjectReadsFirst(h)
   assert.equal(h.state.session, 'upstream-login:r1:1')
   assert.equal(h.state.personaSessionOf('owner'), 'r1:1')
-  await hostControlFirstDispatch(h.core, h.state).round(arm('owner'))
+  await hostControlFirstDispatch(h.core, h.state, ROUND_DIAL).round(arm('owner'))
   assert.deepEqual(h.sessions.at(-1), { persona: 'owner', session: 'r1:1' })
 })
 
 test('clean twin: a session-preserving round control keeps the one round jar', async () => {
   const h = harness(undefined)
   await subjectReadsFirst(h)
-  await hostControlFirstDispatch(h.core, h.state).round(arm('owner'))
+  await hostControlFirstDispatch(h.core, h.state, ROUND_DIAL).round(arm('owner'))
   assert.equal(h.state.session, 'r1:1')
   assert.deepEqual(h.sessions.at(-1), { persona: 'owner', session: 'r1:1' })
 })
@@ -90,7 +91,7 @@ test('clean twin: a session-preserving round control keeps the one round jar', a
 test('clean twin: an anonymous control stays on its isolated ephemeral control jar', async () => {
   const h = harness('temporal_revocation')
   await subjectReadsFirst(h)
-  await hostControlFirstDispatch(h.core, h.state).control(arm('anonymous'))
+  await hostControlFirstDispatch(h.core, h.state, ROUND_DIAL).control(arm('anonymous'))
   const anon = h.sessions.filter(s => s.persona === 'anonymous')
   assert.ok(anon.length > 0, JSON.stringify(h.sessions))
   for (const s of anon) {
