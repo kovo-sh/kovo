@@ -216,7 +216,8 @@ export class LabRunner extends LabRunnerBase {
         await binding.close() // fail closed: nothing left listening for a binding that never bound
         throw err
       })
-    return this.extServices.bind(runId, binding, { containers, docker: this.docker })
+    const attachDbWireJournal = this.wireSensors.attachDbWireJournal.bind(this.wireSensors, labRunId)
+    return this.extServices.bind(runId, binding, { containers, docker: this.docker, attachDbWireJournal })
   }
   /** The run's split-horizon resolver map (`LiveRunSession.labExtResolverMap`); empty when none is bound. */
   extResolverFor(runId: string): LabExtResolverMap {

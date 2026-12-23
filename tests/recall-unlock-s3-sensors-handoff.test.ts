@@ -133,6 +133,7 @@ test('valid 0600 descriptor binds live SMTP / webhook / sensor capture planes fo
   await services.bind('run-1', binding, {
     containers: [],
     docker: async () => '',
+    attachDbWireJournal: () => () => undefined,
   })
   const planes = services.planeCapturesFor('run-1')
   assert.equal(planes.kind, 'bound')
