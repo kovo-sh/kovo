@@ -56,6 +56,7 @@ import type {
   WarmFileResult,
 } from './fast-test-worker-pool.mts'
 import type { WarmSegment } from './fast-test-warm-units.mts'
+import { resourceDelta } from './resource-delta.mts'
 import { UNIT_SEGMENT_API, type UnitSegmentApi } from './test-import-trace.mts'
 
 const ARM_KEY = Symbol.for('kovo.fast-test-runner-driver.arm')
@@ -246,18 +247,6 @@ function disarmTrap(state: TrapState, frame: FileFrame): IsolationViolation[] {
   replaceEnv(frame.baseEnv)
   process.argv.splice(1, process.argv.length - 1, ...frame.argvBefore)
   return state.violations
-}
-
-/** Resource names present now but not in `before` (multiset difference). */
-function resourceDelta(before: readonly string[], now: readonly string[]): string[] {
-  const remaining = [...before]
-  const delta: string[] = []
-  for (const name of now) {
-    const idx = remaining.indexOf(name)
-    if (idx >= 0) remaining.splice(idx, 1)
-    else delta.push(name)
-  }
-  return delta
 }
 
 /** Handles the file still holds after its last result, polled up to LEAK_SETTLE_MAX_MS for in-flight closes. */

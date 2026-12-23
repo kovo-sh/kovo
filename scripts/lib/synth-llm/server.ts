@@ -4,8 +4,11 @@
  * URL session routing (`POST /s/<sessionId>/v1/responses`, plus the default session at `/v1/responses`) lets ONE
  * listener serve every seed, profile, and concurrent run with zero port churn. Each registered session owns its
  * policy, choice tape, coverage ledger, and wire telemetry. `kovo_connection` pings never consume tape draws.
+ *
+ * `handleSynthRequest` is the transport-independent request handler over a `SynthRouter` (the session table); this
+ * listener and `in-process-fetch.ts` are its two transports.
  */
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { ChoiceTape } from './choice-tape.ts'
 import {
@@ -40,8 +43,11 @@ import {
   responsesJson,
   sendJson,
   sendKvRejection,
+  serverResponseSink,
   writeSseReply,
+  type Sleep,
   type WireReply,
+  type WireSink,
   type WireUsage,
 } from './wire.ts'
 import {
@@ -54,7 +60,8 @@ import {
 } from './world-tracker.ts'
 
 export const DEFAULT_SYNTH_SESSION = 'default'
-const MAX_BODY_BYTES = 16 * 1024 * 1024
+/** Larger request bodies are refused with a 400 on every transport. */
+export const MAX_BODY_BYTES = 16 * 1024 * 1024
 const DEFAULT_USAGE: WireUsage = { input: 120, output: 40, cached: 0 }
 
 export interface SynthSessionConfig {
@@ -379,12 +386,182 @@ function simulateKv(
   }
 }
 
+/** The session table one or more transports serve: registered sessions plus their telemetry / tape readers. */
+export interface SynthRouter extends Pick<
+  SynthLlmServer,
+  'registerSession' | 'getTelemetry' | 'getTape' | 'getLabels'
+> {
+  session(sessionId: string): SessionState | undefined
+}
+
+export function createSynthRouter(defaultSession?: SynthSessionConfig): SynthRouter {
+  const sessions = new Map<string, SessionState>()
+  if (defaultSession) sessions.set(DEFAULT_SYNTH_SESSION, newState(defaultSession))
+  const must = (sid: string): SessionState => {
+    const st = sessions.get(sid)
+    if (!st) throw new Error(`synth session '${sid}' is not registered`)
+    return st
+  }
+  return {
+    session: sid => sessions.get(sid),
+    registerSession: (sid, config) => void sessions.set(sid, newState(config)),
+    getTelemetry: sid => {
+      const st = must(sid)
+      recompute(st)
+      return structuredClone(st.telemetry)
+    },
+    getTape: sid => must(sid).tape,
+    getLabels: sid => [...must(sid).labels],
+  }
+}
+
+/** One request as every transport presents it. */
+export interface SynthHttpRequest {
+  readonly method: string
+  /** Request target or absolute URL; only its path routes. */
+  readonly url: string
+  /** Lower-cased header names. */
+  readonly headers: Readonly<Record<string, unknown>>
+  /** The UTF-8 body, or `null` when it exceeds {@link MAX_BODY_BYTES}. */
+  readBody(): Promise<string | null>
+}
+
+/** Time as the handler sees it: stalls wait on `sleep`, HTTP-date `Retry-After` reads `now`. */
+export interface SynthClock {
+  readonly sleep: Sleep
+  readonly now: () => number
+}
+
+/** Serve one request into `res`; a handler failure becomes a 500, or a reset once the head is out. */
+export async function handleSynthRequest(
+  router: SynthRouter,
+  req: SynthHttpRequest,
+  res: WireSink,
+  clock: SynthClock,
+): Promise<void> {
+  try {
+    await serveRequest(router, req, res, clock)
+  } catch (err) {
+    if (res.headersSent) return res.reset()
+    sendJson(res, 500, {
+      error: { message: `synth handler failure: ${(err as Error).name}`, type: 'server_error' },
+    })
+  }
+}
+
+async function serveRequest(
+  router: SynthRouter,
+  req: SynthHttpRequest,
+  res: WireSink,
+  clock: SynthClock,
+): Promise<void> {
+  const path = new URL(req.url, 'http://127.0.0.1').pathname
+  if (req.method === 'GET' && path.endsWith('/models')) {
+    return sendJson(res, 200, {
+      object: 'list',
+      data: [{ id: 'kovo-synth', object: 'model', owned_by: 'kovo-synth' }],
+    })
+  }
+  const sid = sessionIdFromPath(path)
+  const st = sid ? router.session(sid) : undefined
+  if (req.method !== 'POST' || !st) {
+    return sendJson(res, 404, {
+      error: { message: 'Unknown synth endpoint or session.', type: 'invalid_request_error' },
+    })
+  }
+  const raw = await req.readBody()
+  let body: JsonRecord | null = null
+  try {
+    body = raw === null ? null : asRecord(JSON.parse(raw))
+  } catch {
+    body = null
+  }
+  if (!body || raw === null)
+    return sendJson(res, 400, {
+      error: { message: 'Invalid JSON body.', type: 'invalid_request_error' },
+    })
+  const wireView = parseResponsesRequest({
+    body,
+    headers: req.headers,
+    keyOrigins: st.config.keyOrigins,
+  })
+  // The coding swarm's `bash` surface: policies plan over virtual probe / verdict tools (`shell-surface.ts`).
+  const shellTool = shellSurfaceTool(wireView)
+  const view = shellTool ? virtualizeShellView(wireView) : wireView
+  const usage: WireUsage = { ...DEFAULT_USAGE, ...(st.config.usage ?? {}) }
+  const model = st.config.model ?? (view.model || 'kovo-synth')
+  if (view.isPing) {
+    const p = ++st.telemetry.pings
+    const ping: WireReply = {
+      responseId: `resp_ping_${p}`,
+      model,
+      text: '',
+      usage,
+      // seq 0 is reserved for pings (replies start at 1), so ping ids never collide with tape-planned call ids.
+      calls: prepareCalls(
+        [
+          {
+            name: CONNECTION_PING_TOOL,
+            arguments: { status: 'ready' },
+            callId: `call_ping_${p}`,
+          },
+        ],
+        0,
+      ),
+    }
+    if (!view.stream) return sendJson(res, 200, responsesJson(ping))
+    await writeSseReply(res, ping, undefined, { sleep: clock.sleep })
+    return
+  }
+  observeRequest(st, view, raw)
+  const kvUsage = simulateKv(st, body, view.sessionKey)
+  if (kvUsage && 'kind' in kvUsage) return sendKvRejection(res, kvUsage)
+  const n = ++st.seq
+  const { reply, calls, attempt, verdicts, faultedVerdicts } = planTurn(
+    st,
+    view,
+    n,
+    shellTool && st.config.manifest ? shellManifest(st.config.manifest) : st.config.manifest,
+  )
+  recompute(st)
+  const faults = reply.faults
+  if (faults?.http) {
+    countFault(st, `http:${faults.http.kind}`)
+    if (isHardNonRetryableHttpFault(faults.http) && st.telemetry.verdictCalls === 0)
+      st.telemetry.hardFaultsBeforeFirstVerdict += 1
+    if (
+      (await executeHttpFault(res, faults.http, clock.sleep, clock.now)) === 'handled' ||
+      res.destroyed
+    )
+      return
+  }
+  // Only verdict calls the product can actually receive count as activity (an L1 fault never delivers them).
+  st.telemetry.verdictCalls += verdicts
+  st.telemetry.argFaultedVerdictCalls += faultedVerdicts
+  const wire: WireReply = {
+    responseId: `resp_${n}`,
+    model,
+    text: reply.kind === 'text' ? reply.text : (reply.text ?? ''),
+    calls: prepareCalls(shellTool ? encodeShellCalls(shellTool, calls) : calls, n),
+    usage: { ...usage, ...(kvUsage ?? {}), ...(reply.usage ?? {}) },
+  }
+  if (!view.stream) return sendJson(res, 200, responsesJson(wire))
+  if (faults?.sse) countFault(st, `sse:${faults.sse.kind}`)
+  const deltaChunks =
+    1 + st.tape.forTurn(view.sessionKey, view.conversationTurn, attempt).pick('wire.chunks', 4)
+  const out = await writeSseReply(res, wire, faults?.sse, {
+    sleep: clock.sleep,
+    deltaChunks,
+  })
+  st.telemetry.sseFramesSent += out.frames
+  if (out.completed) st.telemetry.sseStreamsCompleted += 1
+}
+
 /** Start the single-listener Synth-LLM server. */
 export async function createSynthLlmServer(
   defaultSession?: SynthSessionConfig,
 ): Promise<SynthLlmServer> {
-  const sessions = new Map<string, SessionState>()
-  if (defaultSession) sessions.set(DEFAULT_SYNTH_SESSION, newState(defaultSession))
+  const router = createSynthRouter(defaultSession)
   const timers = new Set<{ timer: ReturnType<typeof setTimeout>; done: () => void }>()
   let closed = false
   const sleep = (ms: number): Promise<void> =>
@@ -397,132 +574,27 @@ export async function createSynthLlmServer(
       timers.add(entry)
     })
 
-  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
-    if (req.method === 'GET' && path.endsWith('/models')) {
-      return sendJson(res, 200, {
-        object: 'list',
-        data: [{ id: 'kovo-synth', object: 'model', owned_by: 'kovo-synth' }],
-      })
-    }
-    const sid = sessionIdFromPath(path)
-    const st = sid ? sessions.get(sid) : undefined
-    if (req.method !== 'POST' || !st) {
-      return sendJson(res, 404, {
-        error: { message: 'Unknown synth endpoint or session.', type: 'invalid_request_error' },
-      })
-    }
-    const raw = await readBody(req)
-    let body: JsonRecord | null = null
-    try {
-      body = raw === null ? null : asRecord(JSON.parse(raw))
-    } catch {
-      body = null
-    }
-    if (!body || raw === null)
-      return sendJson(res, 400, {
-        error: { message: 'Invalid JSON body.', type: 'invalid_request_error' },
-      })
-    const wireView = parseResponsesRequest({
-      body,
-      headers: req.headers,
-      keyOrigins: st.config.keyOrigins,
-    })
-    // The coding swarm's `bash` surface: policies plan over virtual probe / verdict tools (`shell-surface.ts`).
-    const shellTool = shellSurfaceTool(wireView)
-    const view = shellTool ? virtualizeShellView(wireView) : wireView
-    const usage: WireUsage = { ...DEFAULT_USAGE, ...(st.config.usage ?? {}) }
-    const model = st.config.model ?? (view.model || 'kovo-synth')
-    if (view.isPing) {
-      const p = ++st.telemetry.pings
-      const ping: WireReply = {
-        responseId: `resp_ping_${p}`,
-        model,
-        text: '',
-        usage,
-        // seq 0 is reserved for pings (replies start at 1), so ping ids never collide with tape-planned call ids.
-        calls: prepareCalls(
-          [
-            {
-              name: CONNECTION_PING_TOOL,
-              arguments: { status: 'ready' },
-              callId: `call_ping_${p}`,
-            },
-          ],
-          0,
-        ),
-      }
-      if (!view.stream) return sendJson(res, 200, responsesJson(ping))
-      await writeSseReply(res, ping, undefined, { sleep })
-      return
-    }
-    observeRequest(st, view, raw)
-    const kvUsage = simulateKv(st, body, view.sessionKey)
-    if (kvUsage && 'kind' in kvUsage) return sendKvRejection(res, kvUsage)
-    const n = ++st.seq
-    const { reply, calls, attempt, verdicts, faultedVerdicts } = planTurn(
-      st,
-      view,
-      n,
-      shellTool && st.config.manifest ? shellManifest(st.config.manifest) : st.config.manifest,
-    )
-    recompute(st)
-    const faults = reply.faults
-    if (faults?.http) {
-      countFault(st, `http:${faults.http.kind}`)
-      if (isHardNonRetryableHttpFault(faults.http) && st.telemetry.verdictCalls === 0)
-        st.telemetry.hardFaultsBeforeFirstVerdict += 1
-      if ((await executeHttpFault(res, faults.http, sleep)) === 'handled' || res.destroyed) return
-    }
-    // Only verdict calls the product can actually receive count as activity (an L1 fault never delivers them).
-    st.telemetry.verdictCalls += verdicts
-    st.telemetry.argFaultedVerdictCalls += faultedVerdicts
-    const wire: WireReply = {
-      responseId: `resp_${n}`,
-      model,
-      text: reply.kind === 'text' ? reply.text : (reply.text ?? ''),
-      calls: prepareCalls(shellTool ? encodeShellCalls(shellTool, calls) : calls, n),
-      usage: { ...usage, ...(kvUsage ?? {}), ...(reply.usage ?? {}) },
-    }
-    if (!view.stream) return sendJson(res, 200, responsesJson(wire))
-    if (faults?.sse) countFault(st, `sse:${faults.sse.kind}`)
-    const deltaChunks =
-      1 + st.tape.forTurn(view.sessionKey, view.conversationTurn, attempt).pick('wire.chunks', 4)
-    const out = await writeSseReply(res, wire, faults?.sse, { sleep, deltaChunks })
-    st.telemetry.sseFramesSent += out.frames
-    if (out.completed) st.telemetry.sseStreamsCompleted += 1
-  }
-
   const server = createServer((req, res) => {
-    handle(req, res).catch(err => {
-      if (!res.headersSent)
-        sendJson(res, 500, {
-          error: { message: `synth handler failure: ${(err as Error).name}`, type: 'server_error' },
-        })
-      else res.destroy()
-    })
+    const request: SynthHttpRequest = {
+      method: req.method ?? 'GET',
+      url: req.url ?? '/',
+      headers: req.headers,
+      readBody: () => readBody(req),
+    }
+    void handleSynthRequest(router, request, serverResponseSink(res), { sleep, now: Date.now })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const port = (server.address() as AddressInfo).port
   const url = `http://127.0.0.1:${port}`
-  const must = (sid: string): SessionState => {
-    const st = sessions.get(sid)
-    if (!st) throw new Error(`synth session '${sid}' is not registered`)
-    return st
-  }
   return {
     url,
     port,
     baseUrlFor: sid =>
       sid === DEFAULT_SYNTH_SESSION ? `${url}/v1` : `${url}/s/${encodeURIComponent(sid)}/v1`,
-    registerSession: (sid, config) => void sessions.set(sid, newState(config)),
-    getTelemetry: sid => {
-      const st = must(sid)
-      recompute(st)
-      return structuredClone(st.telemetry)
-    },
-    getTape: sid => must(sid).tape,
-    getLabels: sid => [...must(sid).labels],
+    registerSession: router.registerSession,
+    getTelemetry: router.getTelemetry,
+    getTape: router.getTape,
+    getLabels: router.getLabels,
     close: async () => {
       closed = true
       for (const t of [...timers]) t.done()
