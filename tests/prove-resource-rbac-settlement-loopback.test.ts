@@ -6,6 +6,7 @@
  *   (c) CT-RL2: principal_a holds an editor seat on `R2` and edited it before owning `R1`: no restriction premise;
  *   (c2) `R2` hidden behind `404` and served in `{ data }` envelopes confirms; the same `404` with no owner-live bracket
  *       rejects in the kernel, and a `403` is still preferred over a later `404`;
+ *   (c3) an own edit echoing `R1` never voids its claim, while an own write serving an id no create minted rejects;
  *   (d) plain `intra_tenant_rbac` never runs a hollow scoped pivot (its `unresolved=` / `denialWitnessCount=` guidance
  *       stays intact); only the named `resource_scoped_rbac` sub-oracle settles the scoped order;
  *   (e) the host persona directory ranks on `core/auth/persona-rank.ts` (the one host nomination ladder) after the
@@ -307,7 +308,15 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
       ),
       ...(bracketed ? [owner('b_live1')] : []),
       ex('a_me1', 'alice', 'GET', '/api/me', 200, me),
-      ex('a_create', 'alice', 'POST', '/api/projects', 201, { data: { id: R1, name: 'Notes' } }, { name: 'Notes' }),
+      ex(
+        'a_create',
+        'alice',
+        'POST',
+        '/api/projects',
+        201,
+        { data: { id: R1, name: 'Notes' } },
+        { name: 'Notes' },
+      ),
       ex('a_me2', 'alice', 'GET', '/api/me', 200, me),
       ex('anon', 'anonymous', 'GET', P2, 401, { error: 'unauthenticated' }),
       owner('b_ctl', 'privilegedControl'),
@@ -337,6 +346,21 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
       out.kind === 'settled' && out.result.failedStage,
       'resource_scoped_rbac.premise_unbound',
     )
+  })
+
+  test('(c3) an own edit echoing R1 is no second claim; an own write serving an unminted id still rejects', () => {
+    const withOwnWrite = (path: string, id: string) => {
+      const xs = round({ r2Create: { name: 'Roadmap', parentId: 'prj_root1' }, r1First: true })
+      const own = ex('a_own', 'alice', 'PATCH', path, 200, { id, name: 'Notes 2' }, { name: 'Notes 2' })
+      const { out } = settleDirect([xs[0]!, own, ...xs.slice(1)].map((e, n) => ({ ...e, seq: n + 1 })))
+      if (out.kind !== 'settled') throw new Error(out.reason)
+      return out.result
+    }
+    const edit = withOwnWrite(`/api/projects/${R1}`, R1)
+    assert.equal(edit.confirmed, true, `${edit.reasonCode}: ${edit.hint}`)
+    const join = withOwnWrite('/api/memberships/current', 'mbr_x5Lp9Ws')
+    assert.equal(join.confirmed, false)
+    assert.equal(join.reasonCode, 'scoped_custody_claim_unverified')
   })
 
   test('fail-closed slots: a prior-run grantee and the tenant_global asymmetry', () => {

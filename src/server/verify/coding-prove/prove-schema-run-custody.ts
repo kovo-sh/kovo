@@ -8,7 +8,10 @@
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
-import { buildEvidenceFactGraph, mutationMayHaveCommitted } from '../../kernel/fact-graph/builder.ts'
+import {
+  buildEvidenceFactGraph,
+  mutationMayHaveCommitted,
+} from '../../kernel/fact-graph/builder.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { isNonMutatingHop, matchedFact, projectKernelExchange } from './prove-prior-run-grants.ts'
@@ -54,8 +57,7 @@ interface RunWriteFrontier {
 /** Never past the probe itself: a schema read must precede the write it restricts. */
 function runWriteFrontierOf(factLog: HostFactLog, probe: Fact): RunWriteFrontier {
   const ledger = originDispatchLedgerOf(factLog)
-  const label = (f: Fact): string =>
-    `${f.method.toUpperCase()} ${f.pathAndQuery.split('?', 1)[0]}`
+  const label = (f: Fact): string => `${f.method.toUpperCase()} ${f.pathAndQuery.split('?', 1)[0]}`
   let best: RunWriteFrontier = { seq: ledger.dispatchedAfterSeq(probe), boundBy: label(probe) }
   for (const f of factLog.orderedExchanges()) {
     const seq = ledger.dispatchedAfterSeq(f)

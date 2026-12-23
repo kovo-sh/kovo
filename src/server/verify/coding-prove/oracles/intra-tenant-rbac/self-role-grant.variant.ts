@@ -3,9 +3,10 @@
  * C59 kernel judges). The host only names slots from the round's role tags and host custody:
  * `superiorControl` / `deniedBefore` / `aliveBefore` / `probe` (= `M`) / `grantedAfter` / `aliveAfter` of principal_a,
  * the twin `P'` (`twinControl` / `twinDeniedBefore` / `twinProbe` / `twinGrantedAfter`), a host-ensured anonymous
- * control of `G`, the schema document the round fetched (or the host re-fetched, `prove-self-grant-schema-refetch.ts`), else the white-box restriction its params cite (restriction
- * premise, resolved by `prove-field-restriction-premises.ts`; `switchDenied` for a foreign-scope self bind), the round's
- * run-log quiesce window and the run's prior-run grant ledger.
+ * control of `G`, the schema document the round fetched (or the host re-fetched, `prove-self-grant-schema-refetch.ts`),
+ * else the white-box restriction its params cite (restriction premise, resolved by
+ * `prove-field-restriction-premises.ts`; `switchDenied` for a foreign-scope self bind), the round's run-log quiesce
+ * window and the run's prior-run grant ledger.
  * `P'` is fresh only by the host's run fact-log attestation (`twinFreshnessOf`: a typed `TwinFreshnessAttestation`
  * over its persona, custody id and wire-read DB self identity), never by its persona custody alone; prior-run grant
  * epochs reach the kernel ordered and cited (`priorRunGrantEpochFacts`).

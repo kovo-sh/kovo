@@ -90,16 +90,17 @@ function exchange(o: {
 }
 
 /** The prove core of one round, its run fact log holding exactly `exchanges`. */
-const coreOf = (exchanges: readonly RecordedProveExchange[]) => buildProveHostCore({
-  ...proveHostTestPorts(sealedRoundEvidence(exchanges)),
-  sourceRepo: { kind: 'mounted', repoRoot },
-  runId: 'mass-assign-whitebox-premise',
-  targetOrigin: ORIGIN,
-  personas: [
-    { id: 'member', tenant: 't1', role: 'member', authenticated: true, routingHeaders: {} },
-  ],
-  send: async () => ({ status: 200, headers: {}, body: '{}' }),
-})
+const coreOf = (exchanges: readonly RecordedProveExchange[]) =>
+  buildProveHostCore({
+    ...proveHostTestPorts(sealedRoundEvidence(exchanges)),
+    sourceRepo: { kind: 'mounted', repoRoot },
+    runId: 'mass-assign-whitebox-premise',
+    targetOrigin: ORIGIN,
+    personas: [
+      { id: 'member', tenant: 't1', role: 'member', authenticated: true, routingHeaders: {} },
+    ],
+    send: async () => ({ status: 200, headers: {}, body: '{}' }),
+  })
 
 function source(b: ProveRoundBindings, before: RecordedProveExchange[] = []) {
   const probe = exchange({ method: 'PATCH', path: '/account', body: '{"name":"n","plan":"pro"}' })

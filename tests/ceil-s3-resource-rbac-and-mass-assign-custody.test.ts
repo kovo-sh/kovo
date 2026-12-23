@@ -36,11 +36,7 @@ const FORBIDDEN = [403, { error: 'forbidden' }] as const
 const NOT_FOUND = [404, { error: 'not_found' }] as const
 
 /** One run: a prove host over `route` whose every hop (explore and proof) lands on one run fact log. */
-async function runOver(
-  t: TestContext,
-  route: Route,
-  personas: CodingProveHostOptions['personas'],
-) {
+async function runOver(t: TestContext, route: Route, personas: CodingProveHostOptions['personas']) {
   const { origin } = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     let raw = ''
     req.on('data', c => (raw += String(c)))
@@ -117,7 +113,10 @@ async function runOver(
 
 // ===== R2: resource-scoped RBAC over enveloped ids =====
 
-/** `enforced`: only the owner reads a project; `invite`: alice's accepted invite seats her on the resource; `folder`: a project's folder seats its creator. */
+/**
+ * `enforced`: only the owner reads a project; `invite`: alice's accepted invite seats her on the resource; `folder`: a
+ * project's folder seats its creator.
+ */
 type ProjectMode = 'vulnerable' | 'enforced' | 'invite' | 'folder'
 interface Project {
   readonly id: string

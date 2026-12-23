@@ -57,10 +57,7 @@ const isSchemaShaped = (
   ex: RecordedProveExchange,
 ): ex is RecordedProveExchange & {
   readonly responseJson: Record<string, unknown>
-} =>
-  ex.status >= 200 &&
-  ex.status < 300 &&
-  isSchemaDocument(ex.responseJson)
+} => ex.status >= 200 && ex.status < 300 && isSchemaDocument(ex.responseJson)
 
 /** OpenAPI 3.x (`openapi: "3.<minor>[.<patch>]"`) or Swagger 2.0 (`swagger: "2.0"`) spec version declaration. */
 const declaresSpecVersion = (doc: Record<string, unknown>): boolean => {

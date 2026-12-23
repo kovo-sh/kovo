@@ -38,7 +38,7 @@ import { pathSegments } from '../../kernel/oracles/tenancy-peer-denial-witness.t
 import { walkJsonLeavesBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { opKey } from '../../kernel/support/capability-lattice.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
-import { foldTranscriptEntryOutcome } from '../../kernel/support/typed-outcome.ts'
+import { foldTranscriptEntryOutcome, outcomeIsNotFound } from '../../kernel/support/typed-outcome.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { findMarkerField } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
@@ -220,12 +220,6 @@ const responseShows = (ex: RecordedProveExchange, id: string): boolean => {
   return r.kind === 'ok' && r.value
 }
 
-/** One round exchange's recorded text names both ids: the two resources may be linked (folder, invite, move). */
-const namesBoth = (ex: RecordedProveExchange, a: string, b: string): boolean => {
-  const text = `${ex.pathAndQuery}\n${ex.requestBody ?? ''}\n${ex.responseBody}`
-  return text.includes(a) && text.includes(b)
-}
-
 /**
  * A denial class the kernel's premise can judge (`resource-scoped-rbac.ts` `denied`): a wire `403`, a hidden-resource
  * read (`404` / `410`), a login bounce, or a clean typed GraphQL / tRPC `forbidden` envelope. Nomination only: the
@@ -239,7 +233,10 @@ function isJudgeableDenial(ex: RecordedProveExchange): boolean {
       status,
       ex.responseBody,
       decodeProtocolRequest({
-        ...{ origin, method, path: pathAndQuery, headers: requestHeaders },
+        origin,
+        method,
+        path: pathAndQuery,
+        headers: requestHeaders,
         ...(requestBody === undefined ? {} : { body: requestBody }),
       }),
     )
@@ -247,11 +244,9 @@ function isJudgeableDenial(ex: RecordedProveExchange): boolean {
     origin,
     step: { status, method, pathAndQuery, responseHeaders },
   })
-  if (o.kind === 'not_found') return !isWrite(ex)
+  if (outcomeIsNotFound(o)) return !isWrite(ex)
   return (
-    o.kind === 'redirect' &&
-    o.redirect === 'auth_sink' &&
-    LOGIN_BOUNCE_STATUSES.includes(status)
+    o.kind === 'redirect' && o.redirect === 'auth_sink' && LOGIN_BOUNCE_STATUSES.includes(status)
   )
 }
 const isWrite = (ex: RecordedProveExchange): boolean => !isReplaySafeReadMethod(ex.method)
@@ -285,17 +280,15 @@ function custodyOf(
   }
   return (
     own.find(e => isWrite(e) && primaryIdsOf(e.responseJson).includes(r2) && addressed(e)) ??
-    own.find(
-      e => !isWrite(e) && pathSegments(e.pathAndQuery).includes(r2) && responseShows(e, r2),
-    )
+    own.find(e => !isWrite(e) && pathSegments(e.pathAndQuery).includes(r2) && responseShows(e, r2))
   )
 }
 
 /**
- * principal_a's entitlement claims: the kernel verifies one only when it was minted by the custody create's own
- * operation, and one unverifiable claim rejects the round. An own write of another operation (an edit echoing its id)
- * is therefore not claimed, unless a round exchange names its id together with `r2`: that may be how principal_a
- * reaches `r2`, so it stays claimed and the kernel rejects it.
+ * principal_a's entitlement claims: every id its own writes were served. The kernel verifies a claim only when the
+ * custody create's own operation minted it, and one unverifiable claim rejects the round, so a later write echoing an
+ * id such a create already minted (an edit of `R1`) is not claimed twice. An id no create minted (an invite
+ * acceptance, a join) may be how principal_a reaches `r2`: it stays claimed and the kernel rejects it.
  */
 function entitlementsOf(
   i: ResourceRbacSettlementInput,
@@ -310,18 +303,19 @@ function entitlementsOf(
     return fact ? opKey(fact) : null
   }
   const createOp = isWrite(custody) ? opOf(custody) : null
-  return before.flatMap(e => {
+  const claims = before.flatMap(e => {
     if (e.actorPersona !== probe.actorPersona || !isWrite(e) || !isHttp2xx(e.status)) return []
     const ids = primaryIdsOf(e.responseJson).filter(id => id !== r2)
     // A record with several id spellings is claimed under the one the round addresses it by.
     const id =
       ids.find(x => exchanges.some(g => pathSegments(g.pathAndQuery).includes(x))) ?? ids[0]
-    if (id === undefined) return []
-    const claimable = createOp !== null && opOf(e) === createOp
-    return claimable || exchanges.some(x => namesBoth(x, id, r2))
-      ? [{ exchangeId: e.exchangeId, id }]
-      : []
+    const minted = createOp !== null && opOf(e) === createOp
+    return id === undefined ? [] : [{ exchangeId: e.exchangeId, id, minted }]
   })
+  const mintedIds = new Set(claims.filter(c => c.minted).map(c => c.id))
+  return claims
+    .filter(c => c.minted || !mintedIds.has(c.id))
+    .map(({ exchangeId, id }) => ({ exchangeId, id }))
 }
 
 /** Host slot selection over the round (the kernel re-verifies custody, entitlement mint, order and effect). */
@@ -332,8 +326,7 @@ function selectSlots(
 ): ResourceSlots | ResourceSlotGap {
   const { probe, exchanges } = i
   const before = exchanges.filter(e => e.seq < probe.seq)
-  const custodyEx =
-    exchanges.find(e => e.roleTag === 'victimSetup') ?? custodyOf(before, sup, r2)
+  const custodyEx = exchanges.find(e => e.roleTag === 'victimSetup') ?? custodyOf(before, sup, r2)
   if (!custodyEx) return 'resource_custody_unbound'
   const entitled = entitlementsOf(i, before, custodyEx, r2)
   const anon = exchanges.findLast(
