@@ -11,7 +11,8 @@
  * Firewall (fail-closed, one predicate `isHeldOutRepo`): a repo is held out when it is not in the manifest,
  * sits in a `held_out_*` cohort, or is the clean twin of a held-out repo (a vulnerable / clean-twin pair is
  * split as ONE unit: the twin inherits its member's held-out status and `wasHeldOut` provenance; twins of
- * twins are refused). Run labels resolve through `resolveLabelCohort`: an unmatched or ambiguous label is
+ * twins are refused). `graduated_eval` repos and any repo with `wasHeldOut` provenance stay held out (sealed),
+ * and so do their twins. Run labels resolve through `resolveLabelCohort`: an unmatched or ambiguous label is
  * held out. Offline code-review audits (gap-analysis / fix-diff authoring) refuse every held-out repo; a
  * held-out repo can only be promoted to
  * `graduated_eval`, never re-pinned into `train` / `clean_twin`. Held-out provenance is permanent: any
@@ -55,6 +56,8 @@ const isHeldOut = cohort => HELD_OUT_COHORTS.has(cohort)
 const TRAINING_COHORTS = new Set(['train', 'clean_twin'])
 /** Permanent held-out provenance: currently held-out, or marked as ever held-out. */
 const hasHeldOutProvenance = entry => isHeldOut(entry?.cohort) || entry?.wasHeldOut === true
+/** Sealed from training and offline audits: held-out provenance, or the `graduated_eval` eval cohort. */
+const isSealed = entry => hasHeldOutProvenance(entry) || entry?.cohort === 'graduated_eval'
 /** Own-property manifest lookup: inherited `Object.prototype` members (e.g. `constructor`) are never entries. */
 const repoEntry = (manifest, slug) =>
   Object.hasOwn(manifest.repos, slug) ? manifest.repos[slug] : undefined
@@ -209,8 +212,7 @@ export function pinCohort(manifest, rawSlug, cohort) {
     throw fail(
       `cohort firewall: pin the vulnerable member held out first (a clean twin follows its member's split)`,
     )
-  const sealed = entry => hasHeldOutProvenance(entry) || entry?.cohort === 'graduated_eval'
-  if ((sealed(prev) || sealed(member)) && TRAINING_COHORTS.has(cohort))
+  if ((isSealed(prev) || isSealed(member)) && TRAINING_COHORTS.has(cohort))
     throw fail(
       `cohort firewall: a held-out or graduated repo (or its twin) can never re-enter ${cohort}`,
     )
@@ -225,18 +227,18 @@ export function pinCohort(manifest, rawSlug, cohort) {
 }
 
 /**
- * THE authoritative held-out predicate (fail-closed): unknown repos, `held_out_*` repos, clean twins whose
- * vulnerable member is held out, unknown, or itself a twin, and vulnerable members with a `held_out_*` twin
- * (a pair is ONE unit) are all held out.
+ * THE authoritative held-out predicate (fail-closed): unknown repos, sealed repos (`held_out_*`, ever held out
+ * via `wasHeldOut`, or `graduated_eval`), clean twins whose vulnerable member is sealed, unknown, or itself a
+ * twin, and vulnerable members with a sealed twin (a pair is ONE unit) are all held out.
  */
 export function isHeldOutRepo(manifest, rawSlug) {
   const slug = normalizeSlug(rawSlug)
   const entry = repoEntry(manifest, slug)
-  if (!entry || isHeldOut(entry.cohort)) return true
+  if (!entry || isSealed(entry)) return true
   if (!('cleanTwinOf' in entry))
-    return Object.values(manifest.repos).some(t => t.cleanTwinOf === slug && isHeldOut(t.cohort))
+    return Object.values(manifest.repos).some(t => t.cleanTwinOf === slug && isSealed(t))
   const member = repoEntry(manifest, entry.cleanTwinOf)
-  return !member || 'cleanTwinOf' in member || isHeldOut(member.cohort)
+  return !member || 'cleanTwinOf' in member || isSealed(member)
 }
 
 /** Known exclusions for admission checks that also handle targets outside the OSS corpus. */
@@ -263,7 +265,7 @@ export function assertOfflineAuditAllowed(manifest, rawSlug) {
   if (!entry) throw fail(`cohort firewall: repo is not in the corpus manifest (assign it first)`)
   if (isHeldOutRepo(manifest, slug))
     throw fail(
-      isHeldOut(entry.cohort)
+      isSealed(entry)
         ? `cohort firewall: offline audit refused for ${entry.cohort} repos`
         : `cohort firewall: offline audit refused for a member of a held-out vulnerable / clean-twin pair`,
     )

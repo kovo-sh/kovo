@@ -77,3 +77,31 @@ test('clean twin: an unrelated train repo stays auditable', () => {
     },
   )
 })
+
+test('graduated_eval repos and their clean twins stay held out (audit refused, label heldOut)', async () => {
+  const { loadManifest, resolveLabelCohort } = await import('../scripts/lib/oss-corpus-manifest.mjs')
+  withManifest(trainPair, path => {
+    assert.equal(run(path, '--pin', 'acme/app-a', '--cohort', 'held_out_cve').status, 0)
+    assert.equal(run(path, '--pin', 'acme/app-a', '--cohort', 'graduated_eval').status, 0)
+    const saved = JSON.parse(readFileSync(path, 'utf8'))
+    assert.equal(saved.repos['acme/app-a'].wasHeldOut, true)
+    for (const slug of ['acme/app-a', 'acme/app-a-fixed']) {
+      const audit = run(path, '--check-audit', slug)
+      assert.equal(audit.status, 1, `${slug}: ${audit.stdout}`)
+      assert.match(audit.stderr, /cohort firewall: offline audit refused/)
+      assert.equal(resolveLabelCohort(loadManifest(path), slug).heldOut, true)
+    }
+    assert.deepEqual(resolveLabelCohort(loadManifest(path), 'app-a'), {
+      cohort: 'graduated_eval',
+      heldOut: true,
+    })
+  })
+})
+
+test('a graduated_eval repo pinned straight from train is sealed too, with its twin', () => {
+  withManifest(trainPair, path => {
+    assert.equal(run(path, '--pin', 'acme/app-a', '--cohort', 'graduated_eval').status, 0)
+    assert.equal(run(path, '--check-audit', 'acme/app-a').status, 1)
+    assert.equal(run(path, '--check-audit', 'acme/app-a-fixed').status, 1)
+  })
+})
