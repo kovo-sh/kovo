@@ -125,7 +125,12 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
     const browser = { close: async () => void browserCloses++ } as unknown as PlaywrightBrowser
     await assert.rejects(
       openCrossSiteLiveOrigin(
-        { targetOrigin: TARGET, upstreams: new Map(), custody: { kind: 'read_only' }, signal: controller.signal },
+        {
+          targetOrigin: TARGET,
+          upstreams: new Map(),
+          custody: { kind: 'read_only' },
+          signal: controller.signal,
+        },
         GRANT,
         () => [],
         async () => {
@@ -146,7 +151,12 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
       },
     })
     const opening = scoped.openCrossSiteOrigin(
-      { targetOrigin: TARGET, upstreams: new Map(), custody: { kind: 'read_only' }, signal: new AbortController().signal },
+      {
+        targetOrigin: TARGET,
+        upstreams: new Map(),
+        custody: { kind: 'read_only' },
+        signal: new AbortController().signal,
+      },
       GRANT,
     )
     await scoped.close()

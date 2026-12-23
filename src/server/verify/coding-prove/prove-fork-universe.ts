@@ -27,7 +27,12 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HopCustody, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { ChainAblationNotSent } from './prove-chain-ablation.ts'
-import { checkoutFork, FORK_COUNTER, hasServedFork, type ForkCheckout } from './prove-fork-checkout.ts'
+import {
+  checkoutFork,
+  FORK_COUNTER,
+  hasServedFork,
+  type ForkCheckout,
+} from './prove-fork-checkout.ts'
 import {
   enterForkSentinels,
   leaveForkSentinels,

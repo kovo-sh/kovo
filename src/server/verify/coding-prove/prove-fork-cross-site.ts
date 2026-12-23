@@ -11,7 +11,10 @@ import type { LoopbackForwardHop } from '../../boundary/egress/gateway-types.ts'
 import { assertCanonicalUniverse, livePageDialOf } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { GuardedCrossSitePort } from './prove-host-port-seams.ts'
-import { assertNoLivePrincipalWrite, assertNoOpaqueLiveTunnel } from './prove-live-principal-seal.ts'
+import {
+  assertNoLivePrincipalWrite,
+  assertNoOpaqueLiveTunnel,
+} from './prove-live-principal-seal.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 /** The first refused cross-site hop of each round (an entry dies with its round's state). */

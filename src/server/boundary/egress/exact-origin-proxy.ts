@@ -7,7 +7,11 @@
  * virtual upstreams it is given (a cross-site canary document server), each dialed only at its registered loopback port,
  * and passively observes the target's own plaintext WebSocket upgrades (`ws-handshake-wire-observer.ts`).
  */
-import type { CrossSiteLoopbackProxy, EgressLoopbackProxy, LoopbackForwardHop } from './gateway-types.ts'
+import type {
+  CrossSiteLoopbackProxy,
+  EgressLoopbackProxy,
+  LoopbackForwardHop,
+} from './gateway-types.ts'
 import type { LoopbackProxyPolicy } from './gateway.ts'
 import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
 import { assertNever } from '../../../shared/run-status.ts'

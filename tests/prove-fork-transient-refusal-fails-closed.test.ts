@@ -256,6 +256,9 @@ describe('a cross-site page passes the live-write guard at its proxy', () => {
     assert.deepEqual(lab.live.writes, [])
     const admitted = await run(NOTE)
     assert.doesNotMatch(JSON.stringify(admitted), /fork_scope_unsupported/)
-    assert.equal(lab.live.writes.some(w => w === `POST ${NOTE}`), true)
+    assert.equal(
+      lab.live.writes.some(w => w === `POST ${NOTE}`),
+      true,
+    )
   })
 })

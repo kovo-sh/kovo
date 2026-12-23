@@ -283,10 +283,15 @@ describe('cross-site loopback proxy tap (real sockets)', () => {
     })
     await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve))
     const authority = `127.0.0.1:${(target.address() as AddressInfo).port}`
-    const proxy = await createCrossSiteLoopbackProxy(new URL(`http://${authority}`), new Map(), {
-      kind: 'sealed',
-      hmac,
-    }, { kind: 'read_only' })
+    const proxy = await createCrossSiteLoopbackProxy(
+      new URL(`http://${authority}`),
+      new Map(),
+      {
+        kind: 'sealed',
+        hmac,
+      },
+      { kind: 'read_only' },
+    )
     try {
       const key = mintKey()
       const answer = await new Promise<string>((resolve, reject) => {

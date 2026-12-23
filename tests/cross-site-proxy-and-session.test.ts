@@ -360,7 +360,8 @@ describe('Mode 2 cross-site Chromium session (real Chromium)', () => {
       origin: {
         scheme: crossSiteVirtualScheme(new URL(targetOrigin)),
         extraUpstreams: new Map(),
-        custody: { kind: 'read_only' }, wsCookies: { kind: 'unobserved' },
+        custody: { kind: 'read_only' },
+        wsCookies: { kind: 'unobserved' },
       },
       signal: AbortSignal.timeout(30_000),
     })

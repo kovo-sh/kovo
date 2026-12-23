@@ -19,7 +19,10 @@ import { createServer as createHttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 import { createCrossSiteLoopbackProxy } from '../egress/exact-origin-proxy.ts'
-import type { CrossSiteTargetCustody, WsHandshakeCookieCustody } from '../egress/exact-origin-proxy.ts'
+import type {
+  CrossSiteTargetCustody,
+  WsHandshakeCookieCustody,
+} from '../egress/exact-origin-proxy.ts'
 import type { CrossSiteLoopbackProxy } from '../egress/gateway-types.ts'
 import { virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'

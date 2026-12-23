@@ -31,7 +31,12 @@ async function withOrigin(
   const controller = new AbortController()
   const browser = { close: async () => undefined } as unknown as PlaywrightBrowser
   const opened = await openCrossSiteLiveOrigin(
-    { targetOrigin: TARGET, upstreams: new Map(), custody: { kind: 'read_only' }, signal: controller.signal },
+    {
+      targetOrigin: TARGET,
+      upstreams: new Map(),
+      custody: { kind: 'read_only' },
+      signal: controller.signal,
+    },
     grant,
     () => [],
     async () => browser,
