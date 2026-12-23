@@ -158,6 +158,44 @@ test('QA-CAAB-B: a hand-picked plane subset (a ternary query drop, a body read w
   }
 })
 
+test('c60-1f2295d7b9: a step-shaped veto reading a raw step body without its json plane', t => {
+  const ANON_READ = 'src/server/kernel/causal/anon-read-entitlement.ts'
+  const v = check(t, invariant.fixtures.violating)
+  assert.ok(
+    v.some(x => x.startsWith(`${ANON_READ}:`) && x.includes('step-json-plane-dropped')),
+    v.join('\n'),
+  )
+  const cases: readonly (readonly [string, string, readonly string[]])[] = [
+    [
+      ANON_READ,
+      "export const b = e => containsToken(e.step.body ?? '', 'x')",
+      ['step-json-plane-dropped'],
+    ],
+    [
+      ANON_READ,
+      "export const b = step => containsToken(step.body ?? '', 'x')",
+      ['step-json-plane-dropped'],
+    ],
+    [ANON_READ, 'export const b = e => [e.step.body, JSON.stringify(e.step.json)]', []],
+    // The json read must sit in the same function: a sibling reading json does not cover the body read.
+    [
+      ANON_READ,
+      "export const j = e => e.step.json\nexport const b = e => containsToken(e.step.body ?? '', 'x')",
+      ['step-json-plane-dropped'],
+    ],
+    // Only the listed step-shaped veto modules are held to it; a request-side `canary.body` is not a step read.
+    [OTHER, "export const b = e => containsToken(e.step.body ?? '', 'x')", []],
+    [ANON_READ, 'export const b = canary => canary.body.toLowerCase()', []],
+  ]
+  for (const [file, body, want] of cases) {
+    const v2 = check(t, { ...invariant.fixtures.clean, [file]: body })
+    assert.deepEqual(shapes(v2), want, `${file}: ${body}`)
+  }
+  const files = { ...invariant.fixtures.clean }
+  delete (files as Record<string, string>)[ANON_READ]
+  assert.ok(check(t, files).some(x => x.startsWith(`${ANON_READ}: migrated veto module vanished`)))
+})
+
 test('the real runner passes this rule over the checkout', () => {
   const r = spawnSync(
     process.execPath,

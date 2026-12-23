@@ -9,8 +9,10 @@
  *  c. on the probe's own target (the caller binds the SAME origin through `bindEvidence`, so an unobserved origin
  *     never binds, and the same request path: same-URL scope, never a sibling, parent or child route, so a public
  *     child never speaks for a private parent or the reverse);
- *  d. carrying the owner's minted handle as a whole token anywhere in its served body (format-agnostic: JSON, HTML or
- *     XML listings alike; the byte-level token match never decodes, so it cannot be fooled by a lossy codec).
+ *  d. carrying the owner's minted handle as a whole token anywhere on its served response plane ({@link responsePlane}:
+ *     the raw body, the pre-parsed `json` the credit paths read, and every response header value; format-agnostic:
+ *     JSON, HTML or XML listings alike; the byte-level token match never decodes, so it cannot be fooled by a lossy
+ *     codec). A JSON-only step (`body` unset) is read through its `json`, never skipped.
  *
  * The verdict is veto-only: an entitled read means anonymous callers already see the objects that operation creates,
  * so a credential-free create on it is open intake by design (a public comment thread, a guestbook), and no guard on a
@@ -128,7 +130,7 @@ export function anonReadEntitlement<E extends AnonReadEntry>(
       ports.sameTarget(e, probe) &&
       ports.credentialFree(e) &&
       ports.served(e) &&
-      containsToken(e.step.body ?? '', handle),
+      containsToken(responsePlane(e.step), handle),
   )
   return read === undefined
     ? NOT_ENTITLED
