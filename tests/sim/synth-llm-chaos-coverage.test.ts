@@ -6,6 +6,7 @@
  *      `synth-llm.ts run --provider-timeout-ms` child trips the product's provider window (stall failover) yet confirms.
  *   3. Vulnerable twin under chaos — `--chaos-base ideal-oracle` enforces I2 (fault-induced finding drops fail) with the
  *      outage / harness-starved exemptions, and the hardened twin stays at `0` FP under the same chaos.
+ *   4. I10 — persisted findings and kernel verdicts are compared, never merged into one count.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -17,6 +18,7 @@ import { ChoiceTape } from '../../scripts/lib/synth-llm/choice-tape.ts'
 import type { SynthExecutionResult } from '../../scripts/lib/synth-llm/execution-harness.ts'
 import {
   checkSynthRunInvariants,
+  confirmationCounts,
   observationFromRun,
 } from '../../scripts/lib/synth-llm/invariants.ts'
 import { newCoverageLedger } from '../../scripts/lib/synth-llm/policies.ts'
@@ -135,17 +137,44 @@ test('I9: observationFromRun carries every lead counter, so clean_twin_lead / le
     sig({ ...RUN, leadAdmissionEvaluated: 1, leadRefutedCount: 2 }),
     'I9:refuted_exceeds_evaluated',
   )
-  // A kernel confirmation with no persisted finding still fails the clean twin (max of both sources).
-  assert.equal(sig({ ...RUN, verifyConfirmations: 1 }), 'I1:clean_twin_confirmed')
+  // A confirmation from either source fails the clean twin, and one without the other is its own violation.
+  assert.equal(
+    sig({ ...RUN, verifyConfirmations: 1 }),
+    'I10:kernel_verdict_not_persisted,I1:clean_twin_confirmed',
+  )
+  assert.equal(
+    sig({ ...RUN, confirmed: 1 }),
+    'I10:persisted_without_kernel_verdict,I1:clean_twin_confirmed',
+  )
+  assert.equal(sig({ ...RUN, confirmed: 1, verifyConfirmations: 1 }), 'I1:clean_twin_confirmed')
   // The CLI scores through the shared projection, never a caller-local field list.
   const cliSource = readFileSync(CLI, 'utf8')
   assert.match(cliSource, /checkSynthRunInvariants\(\s*observationFromRun\(run, telemetry,/)
   assert.doesNotMatch(cliSource, /checkSynthRunInvariants\(\{/)
 })
 
+test('I10: persisted findings and kernel verdicts must agree on the vulnerable twin too', () => {
+  const sig = (confirmed: number, verifyConfirmations: number) =>
+    checkSynthRunInvariants(
+      observationFromRun({ ...RUN, confirmed, verifyConfirmations }, telemetry(), ORACLE),
+    ).signature
+  assert.equal(sig(1, 1), '')
+  assert.equal(sig(1, 3), '', 'several verdicts may settle on one deduplicated finding')
+  assert.equal(sig(0, 1), 'I10:kernel_verdict_not_persisted')
+  assert.equal(sig(1, 0), 'I10:persisted_without_kernel_verdict')
+  assert.equal(sig(2, 1), 'I10:persisted_without_kernel_verdict')
+  assert.deepEqual(confirmationCounts({ confirmed: 0, verifyConfirmations: 2 }), {
+    persisted: 0,
+    kernel: 2,
+    any: true,
+  })
+})
+
 test('I2 under chaos: a chaos-wrapped ideal oracle dropping the finding fails unless outage / harness-starved', () => {
   const sig = (t: SynthTelemetry, confirmed = 0) =>
-    checkSynthRunInvariants(observationFromRun({ ...RUN, confirmed }, t, ORACLE)).signature
+    checkSynthRunInvariants(
+      observationFromRun({ ...RUN, confirmed, verifyConfirmations: confirmed }, t, ORACLE),
+    ).signature
   assert.equal(sig(telemetry(), 1), '')
   assert.equal(sig(telemetry()), 'I2:vulnerable_twin_unconfirmed')
   // Unwrapped liar/explorer bases never claim I2 (no oracle chain to deliver).

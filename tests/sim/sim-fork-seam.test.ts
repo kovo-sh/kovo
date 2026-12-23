@@ -24,7 +24,7 @@ import { withEnv } from '../helpers/with-env.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { createStubWorkerBackend } from './flight-sim.ts'
 import { createSimForkPort, type SimForkBehavior, type SimForkEvent } from './sim-fork-port.ts'
-import { createSimProvider } from './sim-provider.ts'
+import { createSimProvider, createSimTapes } from './sim-provider.ts'
 import { createSimRuntime, SIM_EPOCH_MS } from './sim-runtime.ts'
 import {
   createLoopbackSimTarget,
@@ -139,6 +139,7 @@ async function scan(t: TestContext, behavior: SimForkBehavior) {
       })
     const provider = createSimProvider({
       seed: SEED,
+      latency: createSimTapes(SEED).latency,
       runtime,
       brain,
       profiles: [{ id: 'p1', fault: () => undefined }],

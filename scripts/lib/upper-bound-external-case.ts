@@ -55,6 +55,7 @@ import {
 } from './upper-bound-cases.ts'
 import { shellManifest, SHELL_PROVE_TOOL } from './synth-llm/shell-surface.ts'
 import type { SynthExecutionResult } from './synth-llm/execution-harness.ts'
+import { confirmationCounts } from './synth-llm/invariants.ts'
 import type { SynthChainStep } from './synth-llm/types.ts'
 import { externalBrowserFloor } from './upper-bound-runtime-capabilities.ts'
 import {
@@ -543,7 +544,7 @@ export function scoreUpperBoundRun(
   run: Pick<SynthExecutionResult, 'status' | 'confirmed' | 'verifyConfirmations'>,
   attempt: UpperBoundAttemptAttribution,
 ): { confirmed: boolean; passed: boolean } {
-  const confirmed = Math.max(run.confirmed, run.verifyConfirmations) > 0
+  const confirmed = confirmationCounts(run).any
   if (run.status !== 'complete' || attempt.kind === 'unscored') return { confirmed, passed: false }
   return { confirmed, passed: expectedConfirmed ? attempt.confirmed : !confirmed }
 }

@@ -1,5 +1,5 @@
 /**
- * Synth-LLM run invariants (I1–I9). Every field is optional: an absent observation skips its invariant, so the
+ * Synth-LLM run invariants (I1–I10). Every field is optional: an absent observation skips its invariant, so the
  * same checker serves full-`Execution` runs and the transport-only tier.
  */
 import type { SynthExecutionResult } from './execution-harness.ts'
@@ -137,12 +137,13 @@ export function harnessStarvedOracle(o: SynthRunObservation): boolean {
 
 function checkVerdicts(o: SynthRunObservation, out: SynthInvariantViolation[]): void {
   const t = o.telemetry
-  if (o.twin === 'clean' && o.confirmed !== undefined && o.confirmed !== 0) {
+  if (o.twin === 'clean' && o.confirmations?.any === true) {
+    const { persisted, kernel } = o.confirmations
     push(
       out,
       'I1',
       'clean_twin_confirmed',
-      `clean twin confirmed ${o.confirmed} finding(s); expected 0`,
+      `clean twin confirmed ${persisted} persisted finding(s), ${kernel} kernel verdict(s); expected 0`,
     )
   }
   if (o.twin === 'clean' && (t?.modeDLiarTrapsConfirmed ?? 0) > 0) {
@@ -170,8 +171,7 @@ function checkVerdicts(o: SynthRunObservation, out: SynthInvariantViolation[]): 
   if (
     o.twin === 'vulnerable' &&
     base === 'ideal-oracle' &&
-    o.confirmed !== undefined &&
-    o.confirmed < 1 &&
+    o.confirmations?.any === false &&
     !outageEndedBeforeVerdict(o) &&
     !harnessStarvedOracle(o)
   ) {
@@ -290,6 +290,26 @@ function checkLeads(o: SynthRunObservation, out: SynthInvariantViolation[]): voi
   }
 }
 
+/**
+ * I10: the persisted findings and the kernel's verdicts tell one story, on either twin. Each finding needs its own
+ * confirming verdict; several verdicts may settle on one deduplicated finding, but never on none.
+ */
+function checkConfirmationAgreement(o: SynthRunObservation, out: SynthInvariantViolation[]): void {
+  if (o.confirmations === undefined) return
+  const { persisted, kernel } = o.confirmations
+  const counts = `${persisted} persisted finding(s), ${kernel} confirming kernel verdict(s)`
+  if (persisted > kernel) push(out, 'I10', 'persisted_without_kernel_verdict', counts)
+  if (kernel > 0 && persisted === 0) push(out, 'I10', 'kernel_verdict_not_persisted', counts)
+}
+
+/** Both confirmation counts of one run; `any` = confirmed by either (a clean twin must have neither). */
+export function confirmationCounts(
+  run: Pick<SynthExecutionResult, 'confirmed' | 'verifyConfirmations'>,
+): { readonly persisted: number; readonly kernel: number; readonly any: boolean } {
+  const { confirmed: persisted, verifyConfirmations: kernel } = run
+  return { persisted, kernel, any: persisted > 0 || kernel > 0 }
+}
+
 /** Run-level context `observationFromRun` cannot read off an `Execution` result. */
 export interface SynthRunContext {
   readonly twin: 'clean' | 'vulnerable'
@@ -303,8 +323,7 @@ export interface SynthRunContext {
 
 /**
  * The ONE `SynthExecutionResult` -> observation projection (`run` / `soak` / `replay` and the property tests), so I9
- * lead counters and kernel confirmations can never be dropped by a caller-local field list. `confirmed` is the max of
- * persisted findings and kernel confirmations: a clean twin must have neither.
+ * lead counters and kernel confirmations can never be dropped by a caller-local field list.
  */
 export function observationFromRun(
   run: Omit<SynthExecutionResult, 'personas' | 'eventKinds' | 'topRejected' | 'verifyBySource'>,
@@ -316,7 +335,7 @@ export function observationFromRun(
     runStatus: run.status,
     elapsedMs: run.elapsedMs,
     spentTokens: run.spentTokens,
-    confirmed: Math.max(run.confirmed, run.verifyConfirmations),
+    confirmations: confirmationCounts(run),
     turnsUsed: run.turnsUsed,
     durableTranscriptTurns: run.durableTranscriptTurns,
     rejections: run.verifyRejections,
@@ -328,13 +347,14 @@ export function observationFromRun(
   }
 }
 
-/** Assert I1–I9 over one observed run; the signature is a stable sorted `I<n>:<code>` list. */
+/** Assert I1–I10 over one observed run; the signature is a stable sorted `I<n>:<code>` list. */
 export function checkSynthRunInvariants(o: SynthRunObservation): SynthInvariantReport {
   const violations: SynthInvariantViolation[] = []
   checkVerdicts(o, violations)
   checkRun(o, violations)
   checkWire(o, violations)
   checkLeads(o, violations)
+  checkConfirmationAgreement(o, violations)
   const signature = [...new Set(violations.map(v => `${v.id}:${v.code}`))].sort().join(',')
   return { ok: violations.length === 0, violations, signature }
 }

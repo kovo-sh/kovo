@@ -223,7 +223,7 @@ export interface SynthTargetManifest {
   readonly stringPool?: readonly string[]
 }
 
-export type SynthInvariantId = 'I1' | 'I2' | 'I3' | 'I4' | 'I5' | 'I6' | 'I7' | 'I8' | 'I9'
+export type SynthInvariantId = 'I1' | 'I2' | 'I3' | 'I4' | 'I5' | 'I6' | 'I7' | 'I8' | 'I9' | 'I10'
 
 export interface SynthInvariantViolation {
   readonly id: SynthInvariantId
@@ -270,7 +270,12 @@ export interface SynthRunObservation {
   readonly elapsedMs?: number
   readonly budgetMs?: number
   readonly spentTokens?: number
-  readonly confirmed?: number
+  /** Persisted confirmed findings and confirming kernel verdicts, kept apart so I10 can compare them. */
+  readonly confirmations?: {
+    readonly persisted: number
+    readonly kernel: number
+    readonly any: boolean
+  }
   readonly turnsUsed?: number
   readonly durableTranscriptTurns?: number
   /** Kernel rejections observed outside the wire (run events); merged with wire-observed verdict rejections. */

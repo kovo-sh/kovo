@@ -15,7 +15,14 @@
  *     (confirmation replay; a pass or an identity flip is a {@link FlakyFailure}), then shrunk shortlex-canonically
  *     while preserving that id; distinct secondary ids met while shrinking are harvested (max 4).
  *   - The shrunk trace prints as a portable `ksim1_<base64url(body || crc32c)>` token; `KOVO_SIM_REPLAY` replays it.
+ *   - A model that declares a `worldConfig` also owns keyed world choices (latencies, faults: `ChoiceTape` draws). Its
+ *     non-canonical ones are the trace's {@link ChoiceOverride}s, shrunk with the steps and printed as a `ksim2_` token
+ *     bound to the model and the config: a token of another world, or one whose overrides the world no longer draws
+ *     (`sim:stale_override`), is refused instead of replaying something else.
  */
+import { isUtf8 } from 'node:buffer'
+import { createHash } from 'node:crypto'
+import { ddminStaged } from '../../scripts/lib/synth-llm/shrink.ts'
 
 // ---- failure identity -------------------------------------------------------------------------------------------
 
@@ -70,10 +77,21 @@ export interface StepRecord {
   readonly schedulePicks: readonly number[]
 }
 
+/** One non-canonical world choice: `key` = `<tape>\0<choiceKey(coordinates)>`, `value >= 1` (`0` is canonical). */
+export interface ChoiceOverride {
+  readonly key: string
+  readonly value: number
+}
+
 export interface SimTrace {
   readonly seed: bigint
   readonly steps: readonly StepRecord[]
+  /** Present exactly when the model declares a `worldConfig`; every choice not listed is canonical (`0`). */
+  readonly overrides?: readonly ChoiceOverride[]
 }
+
+const byKeyBytes = (a: ChoiceOverride, b: ChoiceOverride): number =>
+  Buffer.compare(Buffer.from(a.key), Buffer.from(b.key))
 
 const UINT32_MAX = 0xffff_ffff
 const MASK64 = (1n << 64n) - 1n
@@ -153,9 +171,10 @@ interface VirtualTimer {
 const firesBefore = (a: VirtualTimer, b: VirtualTimer): boolean =>
   a.deadlineMs !== b.deadlineMs ? a.deadlineMs < b.deadlineMs : a.id < b.id
 
-/** Binary min-heap by `(deadlineMs, id)`: equal deadlines keep scheduling order. */
+/** Binary min-heap by `(deadlineMs, id)`, indexed by id: equal deadlines keep scheduling order. */
 class TimerHeap {
   readonly #heap: VirtualTimer[] = []
+  readonly #slotOf = new Map<number, number>()
 
   get size(): number {
     return this.#heap.length
@@ -166,21 +185,34 @@ class TimerHeap {
   }
 
   push(timer: VirtualTimer): void {
+    this.#slotOf.set(timer.id, this.#heap.length)
     this.#heap.push(timer)
     this.#siftUp(this.#heap.length - 1)
   }
 
   /** Every timer due at `nowMs`, in scheduling order. */
   due(nowMs: number): VirtualTimer[] {
-    return this.#heap.filter(t => t.deadlineMs <= nowMs).sort((a, b) => a.id - b.id)
+    const due: VirtualTimer[] = []
+    // A timer that is not due has no due descendant.
+    const visit = (at: number): void => {
+      const timer = this.#heap[at]
+      if (timer === undefined || timer.deadlineMs > nowMs) return
+      due.push(timer)
+      visit(2 * at + 1)
+      visit(2 * at + 2)
+    }
+    visit(0)
+    return due.sort((a, b) => a.id - b.id)
   }
 
   remove(id: number): boolean {
-    const at = this.#heap.findIndex(t => t.id === id)
-    if (at < 0) return false
+    const at = this.#slotOf.get(id)
+    if (at === undefined) return false
+    this.#slotOf.delete(id)
     const last = this.#heap.pop()!
     if (at === this.#heap.length) return true
     this.#heap[at] = last
+    this.#slotOf.set(last.id, at)
     this.#siftDown(at)
     this.#siftUp(at)
     return true
@@ -208,7 +240,10 @@ class TimerHeap {
   }
 
   #swap(a: number, b: number): void {
-    ;[this.#heap[a], this.#heap[b]] = [this.#heap[b]!, this.#heap[a]!]
+    const [up, down] = [this.#heap[b]!, this.#heap[a]!]
+    this.#heap[a] = up
+    this.#heap[b] = down
+    this.#slotOf.set(up.id, a).set(down.id, b)
   }
 }
 
@@ -289,16 +324,18 @@ export class DeterministicScheduler implements VirtualClock {
   }
 
   #runnables(parked: Map<number, () => void>): (() => void)[] {
+    const timers = this.#timers.due(this.#nowMs).map(timer => () => {
+      this.#timers.remove(timer.id)
+      timer.fn()
+    })
+    if (parked.size === 0) return timers
     const tasks = [...parked].sort(([a], [b]) => a - b)
     return [
       ...tasks.map(([index, resume]) => () => {
         parked.delete(index)
         resume()
       }),
-      ...this.#timers.due(this.#nowMs).map(timer => () => {
-        this.#timers.remove(timer.id)
-        timer.fn()
-      }),
+      ...timers,
     ]
   }
 }
@@ -321,8 +358,18 @@ export interface SimAction<W> {
 export interface StatefulModel<W> {
   readonly name: string
   readonly actions: readonly SimAction<W>[]
-  /** A fresh world per execution (each trial, each confirmation replay, each shrink candidate). */
-  setup(): W
+  /**
+   * Plain JSON data that decides the world beside the trace. Declaring it opts the model into `ksim2_` tokens, which
+   * replay only against the same model and config.
+   */
+  readonly worldConfig?: unknown
+  /**
+   * A fresh world per execution (each trial, each confirmation replay, each shrink candidate). With `replay` (only a
+   * model with a `worldConfig` gets one) the world draws exactly the forced choices, and `0` everywhere else.
+   */
+  setup(replay?: { readonly forced: ReadonlyMap<string, number> }): W
+  /** The non-canonical choices `world` drew so far (read before teardown; needs a `worldConfig`). */
+  overridesOf?(world: W): readonly ChoiceOverride[]
   /** Deterministic disposal of every per-world handle (always runs, pass or fail). */
   teardown(world: W): void | Promise<void>
   /** Hard invariants checked after every step (throw {@link InvariantFailure}). */
@@ -339,9 +386,21 @@ async function execute<W>(
   seed: bigint,
   steps: readonly StepRecord[],
   generate: number,
+  overrides?: readonly ChoiceOverride[],
 ): Promise<Execution> {
-  const world = model.setup()
+  const world =
+    overrides === undefined
+      ? model.setup()
+      : model.setup({ forced: new Map(overrides.map(o => [o.key, o.value])) })
   const ran: StepRecord[] = []
+  const traced = (): SimTrace =>
+    model.worldConfig === undefined
+      ? { seed, steps: ran }
+      : {
+          seed,
+          steps: ran,
+          overrides: [...(model.overridesOf?.(world) ?? [])].sort(byKeyBytes),
+        }
   try {
     for (let index = 0; index < steps.length + generate; index += 1) {
       const replay = steps[index]
@@ -367,29 +426,31 @@ async function execute<W>(
         model.invariants(world)
       } catch (err) {
         ran.push(record())
-        return { kind: 'failed', trace: { seed, steps: ran }, origin: originOf(err) }
+        return { kind: 'failed', trace: traced(), origin: originOf(err) }
       }
       ran.push(record())
     }
-    return { kind: 'passed', trace: { seed, steps: ran } }
+    return { kind: 'passed', trace: traced() }
   } finally {
     await model.teardown(world)
   }
 }
 
 const replayTrace = <W>(model: StatefulModel<W>, trace: SimTrace) =>
-  execute(model, trace.seed, trace.steps, 0)
+  execute(model, trace.seed, trace.steps, 0, trace.overrides)
 
 // ---- shortlex shrinker ------------------------------------------------------------------------------------------
 
-const flatten = (t: SimTrace): number[] =>
-  t.steps.flatMap(s => [
+const flatten = (t: SimTrace): number[] => [
+  ...t.steps.flatMap(s => [
     s.actionId,
     s.choices.length,
     ...s.choices,
     s.schedulePicks.length,
     ...s.schedulePicks,
-  ])
+  ]),
+  ...(t.overrides ?? []).map(o => o.value),
+]
 
 /** Shortlex order: fewer steps, then a shorter flat tape, then lexicographically smaller values. */
 export function compareTraces(a: SimTrace, b: SimTrace): number {
@@ -423,23 +484,28 @@ async function shrink<W>(
   start: SimTrace,
   target: FailureOrigin,
   budget: ShrinkBudget,
+  encode: (trace: SimTrace) => string,
 ): Promise<ShrinkResult> {
   let best = start
   let bestOrigin = target
   let trials = 0
   let stalls = 0
-  const seen = new Set<string>([encodeReplayToken(start)])
+  /** Every candidate run so far, and whether it failed as the target. */
+  const seen = new Map<string, boolean>([[encode(start), true]])
   const secondaries = new Map<string, FailureOrigin>()
   const exhausted = () => trials >= budget.maxShrinkTrials || stalls >= budget.maxShrinkStalls
-  /** Try one candidate; adopt its (normalized) failing trace when it keeps `target.id` and is shortlex-smaller. */
-  const attempt = async (steps: readonly StepRecord[]): Promise<boolean> => {
-    const candidate: SimTrace = { seed: best.seed, steps }
-    const key = encodeReplayToken(candidate)
-    if (exhausted() || seen.has(key) || compareTraces(candidate, best) >= 0) return false
-    seen.add(key)
+  const candidateOf = (steps: readonly StepRecord[], overrides = best.overrides): SimTrace => ({
+    seed: best.seed,
+    steps,
+    ...(overrides === undefined ? {} : { overrides }),
+  })
+  /** Run one unseen candidate; adopt its (normalized) failing trace when it keeps `target.id` and is shortlex-smaller. */
+  const run = async (key: string, candidate: SimTrace): Promise<boolean> => {
     trials += 1
     const result = await replayTrace(model, candidate)
-    if (result.kind === 'failed' && result.origin.id === target.id) {
+    const reproduced = result.kind === 'failed' && result.origin.id === target.id
+    seen.set(key, reproduced)
+    if (reproduced) {
       if (compareTraces(result.trace, best) < 0) {
         best = result.trace
         bestOrigin = result.origin
@@ -456,11 +522,36 @@ async function shrink<W>(
     stalls += 1
     return false
   }
-  const withStep = (i: number, step: StepRecord) => best.steps.map((s, j) => (j === i ? step : s))
-  /** Binary-search one tape slot toward 0 (`get`/`set` address the slot on the current best). */
+  /** Did this candidate make the best trace smaller? */
+  const attempt = async (candidate: SimTrace): Promise<boolean> => {
+    const key = encode(candidate)
+    if (exhausted() || seen.has(key) || compareTraces(candidate, best) >= 0) return false
+    return run(key, candidate)
+  }
+  /** Does the best trace still fail as the target with only `subset` of its overrides? (the `ddmin` question) */
+  const failsWith = async (subset: readonly ChoiceOverride[]): Promise<boolean> => {
+    const candidate = candidateOf(
+      best.steps,
+      subset.map(({ key, value }) => ({ key, value })).sort(byKeyBytes),
+    )
+    const key = encode(candidate)
+    if (!seen.has(key) && !exhausted()) await run(key, candidate)
+    return seen.get(key) ?? false
+  }
+  const withStep = (i: number, step: StepRecord) =>
+    candidateOf(best.steps.map((s, j) => (j === i ? step : s)))
+  /** The best trace with override `key` at `value` (`0` drops it: canonical choices are never listed). */
+  const withOverride = (key: string, value: number) =>
+    candidateOf(
+      best.steps,
+      (best.overrides ?? []).flatMap(o =>
+        o.key !== key ? [o] : value === 0 ? [] : [{ key, value }],
+      ),
+    )
+  /** Binary-search one tape slot or override toward 0 (`get`/`set` address it on the current best). */
   const minimizeSlot = async (
     get: (t: SimTrace) => number | undefined,
-    set: (t: SimTrace, v: number) => readonly StepRecord[],
+    set: (t: SimTrace, v: number) => SimTrace,
   ): Promise<boolean> => {
     const value = get(best)
     if (value === undefined || value === 0) return false
@@ -477,20 +568,34 @@ async function shrink<W>(
 
   for (let changed = true; changed && !exhausted();) {
     changed = false
-    // Pass 1 — DeleteStepChunks: halving chunk sizes, back to front.
+    // Pass 1a — DropOverrides: staged `ddmin` (faults and turn structure first, then latencies and other values).
+    if (best.overrides !== undefined && best.overrides.length > 0) {
+      const before = best
+      const siteOf = (key: string) => key.slice(key.lastIndexOf('\0') + 1)
+      await ddminStaged(
+        best.overrides.map(o => ({ ...o, site: siteOf(o.key) })),
+        failsWith,
+      )
+      changed = best !== before
+    }
+    // Pass 1b — DeleteStepChunks: halving chunk sizes, back to front.
     for (
       let size = Math.max(1, Math.floor(best.steps.length / 2));
       size >= 1;
       size = Math.floor(size / 2)
     ) {
       for (let from = best.steps.length - size; from >= 0; from -= 1)
-        if (await attempt([...best.steps.slice(0, from), ...best.steps.slice(from + size)]))
+        if (
+          await attempt(
+            candidateOf([...best.steps.slice(0, from), ...best.steps.slice(from + size)]),
+          )
+        )
           changed = true
       if (size === 1) break
     }
     // Pass 2 — MinimizeStepChoices: truncate each tape (a dry tape replays 0, so later slots zero together and
     // a re-interpreted suffix cannot trap the search), then binary-search the action id, every choice and every
-    // schedule pick toward 0.
+    // schedule pick toward 0, and last every kept override.
     for (let i = 0; i < best.steps.length; i += 1) {
       const step = (t: SimTrace) => t.steps[i]
       for (const tape of ['choices', 'schedulePicks'] as const)
@@ -512,11 +617,19 @@ async function shrink<W>(
           if (await minimizeSlot(get, set)) changed = true
         }
     }
+    for (const { key } of best.overrides ?? [])
+      if (
+        await minimizeSlot(
+          t => t.overrides?.find(o => o.key === key)?.value,
+          (_, v) => withOverride(key, v),
+        )
+      )
+        changed = true
     // Pass 3 — SwapAdjacentSteps: canonical order of independent steps.
     for (let i = 0; i + 1 < best.steps.length; i += 1) {
       const swapped = [...best.steps]
       ;[swapped[i], swapped[i + 1]] = [swapped[i + 1]!, swapped[i]!]
-      if (await attempt(swapped)) changed = true
+      if (await attempt(candidateOf(swapped))) changed = true
     }
   }
   return { trace: best, origin: bestOrigin, secondaries: [...secondaries.values()], trials }
@@ -541,12 +654,23 @@ export function crc32c(bytes: Uint8Array): number {
   return (crc ^ 0xffff_ffff) >>> 0
 }
 
-const TOKEN_PREFIX = 'ksim1_'
 const MAGIC = [0x4b, 0x53, 0x49, 0x4d] // "KSIM"
-const TOKEN_VERSION = 1
-const HEADER_BYTES = MAGIC.length + 1 + 8
 const CRC_BYTES = 4
+const HASH_BYTES = 8
 const BASE64URL_RE = /^[A-Za-z0-9_-]*$/
+
+/** `ksim1_` carries the steps alone; `ksim2_` adds the world identity and the choice overrides. */
+type TokenVersion = 1 | 2
+
+/** Bytes before the first step count: magic, version, seed (and v2's two identity hashes). */
+const HEADER_BYTES = { 1: MAGIC.length + 1 + 8, 2: MAGIC.length + 1 + 2 * HASH_BYTES + 8 } as const
+
+export class ReplayTokenError extends Error {
+  constructor(detail: string, version: TokenVersion = 1) {
+    super(`invalid ksim${version} replay token: ${detail}`)
+    this.name = 'ReplayTokenError'
+  }
+}
 
 function pushVarint(out: number[], value: number): void {
   if (!Number.isSafeInteger(value) || value < 0 || value > UINT32_MAX)
@@ -559,11 +683,10 @@ function pushVarint(out: number[], value: number): void {
   out.push(v)
 }
 
-/** `ksim1_<base64url("KSIM" | v1 | seed u64be | steps... | crc32c u32be)>`, unpadded. */
-export function encodeReplayToken(trace: SimTrace): string {
+/** `seed u64be | step count | steps...`, the part both versions share. */
+function pushSteps(body: number[], trace: SimTrace): void {
   if (trace.seed < 0n || trace.seed > MASK64)
     throw new RangeError('stateful-sim token: seed is not a uint64')
-  const body: number[] = [...MAGIC, TOKEN_VERSION]
   for (let shift = 56n; shift >= 0n; shift -= 8n) body.push(Number((trace.seed >> shift) & 0xffn))
   pushVarint(body, trace.steps.length)
   for (const step of trace.steps) {
@@ -573,54 +696,187 @@ export function encodeReplayToken(trace: SimTrace): string {
       for (const v of tape) pushVarint(body, v)
     }
   }
+}
+
+function sealToken(version: TokenVersion, body: number[]): string {
   const crc = crc32c(Uint8Array.from(body))
   body.push(crc >>> 24, (crc >>> 16) & 0xff, (crc >>> 8) & 0xff, crc & 0xff)
-  return TOKEN_PREFIX + Buffer.from(body).toString('base64url')
+  return `ksim${version}_${Buffer.from(body).toString('base64url')}`
 }
 
-export class ReplayTokenError extends Error {
-  constructor(detail: string) {
-    super(`invalid ksim1 replay token: ${detail}`)
-    this.name = 'ReplayTokenError'
+/** The CRC-checked body of a `ksim<version>_` token: prefix, alphabet, length, CRC-32C, magic, version. */
+function openToken(version: TokenVersion, token: string): Buffer {
+  const refuse = (detail: string): never => {
+    throw new ReplayTokenError(detail, version)
   }
-}
-
-/** Fail-closed decoder: prefix, alphabet, length, CRC-32C, magic/version, varint bounds, no trailing bytes. */
-export function decodeReplayToken(token: string): SimTrace {
-  if (!token.startsWith(TOKEN_PREFIX))
-    throw new ReplayTokenError(`missing '${TOKEN_PREFIX}' prefix`)
-  const payload = token.slice(TOKEN_PREFIX.length)
-  if (!BASE64URL_RE.test(payload)) throw new ReplayTokenError('payload is not unpadded base64url')
-  if (payload.length % 4 === 1) throw new ReplayTokenError('payload length is not valid base64url')
+  const prefix = `ksim${version}_`
+  if (!token.startsWith(prefix)) refuse(`missing '${prefix}' prefix`)
+  const payload = token.slice(prefix.length)
+  if (!BASE64URL_RE.test(payload)) refuse('payload is not unpadded base64url')
+  if (payload.length % 4 === 1) refuse('payload length is not valid base64url')
   const bytes = Buffer.from(payload, 'base64url')
-  if (bytes.length < HEADER_BYTES + 1 + CRC_BYTES)
-    throw new ReplayTokenError(`truncated (${bytes.length} bytes)`)
+  if (bytes.length < HEADER_BYTES[version] + 1 + CRC_BYTES)
+    refuse(`truncated (${bytes.length} bytes)`)
   const body = bytes.subarray(0, bytes.length - CRC_BYTES)
   if (bytes.readUInt32BE(bytes.length - CRC_BYTES) !== crc32c(body))
-    throw new ReplayTokenError('CRC-32C mismatch (corrupted or truncated)')
-  if (MAGIC.some((b, i) => body[i] !== b)) throw new ReplayTokenError('bad magic (expected "KSIM")')
-  if (body[MAGIC.length] !== TOKEN_VERSION)
-    throw new ReplayTokenError(`unsupported version ${body[MAGIC.length]}`)
-  const seed = body.readBigUInt64BE(MAGIC.length + 1)
-  let at = HEADER_BYTES
+    refuse('CRC-32C mismatch (corrupted or truncated)')
+  if (MAGIC.some((b, i) => body[i] !== b)) refuse('bad magic (expected "KSIM")')
+  if (body[MAGIC.length] !== version) refuse(`unsupported version ${body[MAGIC.length]}`)
+  return body
+}
+
+/** Bounded reads over a token body, from the seed on: varint bounds, no read past the end, no trailing bytes. */
+function bodyReader(version: TokenVersion, body: Buffer) {
+  let at: number = HEADER_BYTES[version]
   const varint = (): number => {
     let [value, scale] = [0, 1]
     for (;;) {
-      if (at >= body.length) throw new ReplayTokenError('truncated varint')
+      if (at >= body.length) throw new ReplayTokenError('truncated varint', version)
       const byte = body[at++]!
       value += (byte & 0x7f) * scale
-      if (value > UINT32_MAX) throw new ReplayTokenError('varint exceeds uint32')
+      if (value > UINT32_MAX) throw new ReplayTokenError('varint exceeds uint32', version)
       if ((byte & 0x80) === 0) return value
       scale *= 0x80
     }
   }
   const tape = (): number[] => Array.from({ length: varint() }, varint)
-  const count = varint()
-  const steps: StepRecord[] = []
-  for (let i = 0; i < count; i += 1)
-    steps.push({ actionId: varint(), choices: tape(), schedulePicks: tape() })
-  if (at !== body.length) throw new ReplayTokenError(`${body.length - at} trailing byte(s)`)
-  return { seed, steps }
+  return {
+    varint,
+    steps: (): StepRecord[] => {
+      const count = varint()
+      const steps: StepRecord[] = []
+      for (let i = 0; i < count; i += 1)
+        steps.push({ actionId: varint(), choices: tape(), schedulePicks: tape() })
+      return steps
+    },
+    bytes: (length: number): Buffer => {
+      if (length > body.length - at) throw new ReplayTokenError('truncated bytes', version)
+      return body.subarray(at, (at += length))
+    },
+    end: (): void => {
+      if (at !== body.length)
+        throw new ReplayTokenError(`${body.length - at} trailing byte(s)`, version)
+    },
+  }
+}
+
+/** `ksim1_<base64url("KSIM" | v1 | seed u64be | steps... | crc32c u32be)>`, unpadded. */
+export function encodeReplayToken(trace: SimTrace): string {
+  if (trace.overrides !== undefined)
+    throw new RangeError('stateful-sim token: ksim1 cannot carry choice overrides')
+  const body: number[] = [...MAGIC, 1]
+  pushSteps(body, trace)
+  return sealToken(1, body)
+}
+
+/** Fail-closed `ksim1_` decoder. */
+export function decodeReplayToken(token: string): SimTrace {
+  const body = openToken(1, token)
+  const read = bodyReader(1, body)
+  const steps = read.steps()
+  read.end()
+  return { seed: body.readBigUInt64BE(MAGIC.length + 1), steps }
+}
+
+/** The world a `ksim2_` token belongs to: truncated SHA-256 of the model's name + actions, and of its config. */
+export interface SimIdentity {
+  readonly modelIdHash: Buffer
+  readonly worldConfigHash: Buffer
+}
+
+/** Key-sorted JSON of plain data; anything JSON would drop or collapse throws, so two configs never hash alike. */
+function plainJson(value: unknown): string {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean')
+    return JSON.stringify(value)
+  if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${Array.from(value, plainJson).join(',')}]`
+  if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype)
+    return `{${Object.entries(value)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([k, v]) => `${JSON.stringify(k)}:${plainJson(v)}`)
+      .join(',')}}`
+  throw new TypeError(`stateful-sim: worldConfig holds a non-JSON value (${typeof value})`)
+}
+
+const identityHash = (value: unknown): Buffer =>
+  createHash('sha256').update(plainJson(value)).digest().subarray(0, HASH_BYTES)
+
+/** `null` for a model without a `worldConfig` (its traces are `ksim1_`). */
+export function simIdentityOf<W>(model: StatefulModel<W>): SimIdentity | null {
+  if (model.worldConfig === undefined) {
+    if (model.overridesOf === undefined) return null
+    throw new TypeError(`stateful-sim: ${model.name} has overridesOf but no worldConfig`)
+  }
+  return {
+    modelIdHash: identityHash([model.name, model.actions.map(a => a.name)]),
+    worldConfigHash: identityHash(model.worldConfig),
+  }
+}
+
+/**
+ * `ksim2_<base64url("KSIM" | v2 | modelIdHash[8] | worldConfigHash[8] | seed u64be | steps... | overrides... | crc)>`;
+ * each override is `key length | key utf8 | value`, in strictly ascending key-byte order.
+ */
+export function encodeReplayTokenV2(trace: SimTrace, id: SimIdentity): string {
+  if (id.modelIdHash.length !== HASH_BYTES || id.worldConfigHash.length !== HASH_BYTES)
+    throw new RangeError(`stateful-sim token: identity hashes must be ${HASH_BYTES} bytes`)
+  const body: number[] = [...MAGIC, 2, ...id.modelIdHash, ...id.worldConfigHash]
+  pushSteps(body, trace)
+  const overrides = [...(trace.overrides ?? [])].sort(byKeyBytes)
+  pushVarint(body, overrides.length)
+  for (const [i, { key, value }] of overrides.entries()) {
+    if (!key.isWellFormed()) throw new RangeError('stateful-sim token: override key is not UTF-8')
+    if (key === overrides[i - 1]?.key)
+      throw new RangeError(`stateful-sim token: duplicate override ${JSON.stringify(key)}`)
+    if (value === 0)
+      throw new RangeError(`stateful-sim token: canonical override ${JSON.stringify(key)}`)
+    const utf8 = Buffer.from(key)
+    pushVarint(body, utf8.length)
+    for (const byte of utf8) body.push(byte)
+    pushVarint(body, value)
+  }
+  return sealToken(2, body)
+}
+
+/** Fail-closed `ksim2_` decoder: every `ksim1_` check, the `expected` identity, and one canonical encoding only. */
+export function decodeReplayTokenV2(token: string, expected: SimIdentity): SimTrace {
+  const refuse = (detail: string): never => {
+    throw new ReplayTokenError(detail, 2)
+  }
+  const body = openToken(2, token)
+  const hashAt = (at: number) => body.subarray(at, at + HASH_BYTES)
+  if (!hashAt(MAGIC.length + 1).equals(expected.modelIdHash))
+    refuse('model hash mismatch (recorded for another model)')
+  if (!hashAt(MAGIC.length + 1 + HASH_BYTES).equals(expected.worldConfigHash))
+    refuse('world config hash mismatch (recorded for another config)')
+  const read = bodyReader(2, body)
+  const steps = read.steps()
+  const overrides: ChoiceOverride[] = []
+  const count = read.varint()
+  for (let previous: Buffer | null = null; overrides.length < count;) {
+    const utf8 = read.bytes(read.varint())
+    if (!isUtf8(utf8)) refuse('override key is not UTF-8')
+    if (previous !== null && Buffer.compare(previous, utf8) >= 0)
+      refuse('override keys are not in canonical order')
+    const value = read.varint()
+    if (value === 0) refuse('override value 0 is canonical and never listed')
+    overrides.push({ key: utf8.toString('utf8'), value })
+    previous = utf8
+  }
+  read.end()
+  const seed = body.readBigUInt64BE(HEADER_BYTES[2] - 8)
+  const trace: SimTrace = { seed, steps, overrides }
+  // An overlong varint or stray base64url bits would give one trace two tokens.
+  if (encodeReplayTokenV2(trace, expected) !== token) refuse('not the canonical encoding')
+  return trace
+}
+
+/** Decode the one token version `expected` (the replaying model's identity) admits. */
+export function decodeAnyReplayToken(token: string, expected: SimIdentity | null): SimTrace {
+  if (expected !== null) return decodeReplayTokenV2(token, expected)
+  if (token.startsWith('ksim2_'))
+    throw new ReplayTokenError('the model declares no worldConfig to check it against', 2)
+  return decodeReplayToken(token)
 }
 
 // ---- runner -----------------------------------------------------------------------------------------------------
@@ -630,7 +886,10 @@ export interface SimOptions {
   readonly trials: number
   readonly stepsPerTrial: number
   readonly shrinkBudget?: ShrinkBudget
-  /** A `ksim1_` token to replay instead of searching; defaults to `process.env.KOVO_SIM_REPLAY`. */
+  /**
+   * A token to replay instead of searching (`ksim2_` for a model with a `worldConfig`, else `ksim1_`); defaults to
+   * `process.env.KOVO_SIM_REPLAY`.
+   */
   readonly replay?: string | null
 }
 
@@ -653,7 +912,24 @@ const render = <W>(model: StatefulModel<W>, trace: SimTrace): string =>
       (s, i) =>
         `  #${i} ${model.actions[s.actionId]?.name ?? `?${s.actionId}`} choices=[${s.choices}] picks=[${s.schedulePicks}]`,
     )
+    .concat(
+      (trace.overrides ?? []).map(
+        o => `  world ${JSON.stringify(o.key.split('\0').join(' '))} = ${o.value}`,
+      ),
+    )
     .join('\n')
+
+/** A replayed token must decide every choice it lists: one the world never drew, or clamped, replays another run. */
+function assertOverridesDrawn(asked: SimTrace, ran: SimTrace): void {
+  const drawn = new Map(ran.overrides?.map(o => [o.key, o.value]))
+  const stale = (asked.overrides ?? []).filter(o => drawn.get(o.key) !== o.value)
+  check(
+    stale.length === 0,
+    'sim:stale_override',
+    () =>
+      `the world did not draw ${stale.map(o => JSON.stringify(`${o.key}=${o.value}`)).join(', ')}`,
+  )
+}
 
 /** Search `trials` seeded traces (or replay one token); confirm, shrink and tokenize the first failure. */
 export async function runStatefulSim<W>(
@@ -662,10 +938,15 @@ export async function runStatefulSim<W>(
 ): Promise<SimReport> {
   const replay =
     options.replay === undefined ? (process.env.KOVO_SIM_REPLAY ?? null) : options.replay
+  const identity = simIdentityOf(model)
+  const encode = (trace: SimTrace): string =>
+    identity === null ? encodeReplayToken(trace) : encodeReplayTokenV2(trace, identity)
   let found: Extract<Execution, { kind: 'failed' }> | null = null
   let [trials, steps] = [0, 0]
   if (replay !== null && replay !== '') {
-    const result = await replayTrace(model, decodeReplayToken(replay))
+    const trace = decodeAnyReplayToken(replay, identity)
+    const result = await replayTrace(model, trace)
+    assertOverridesDrawn(trace, result.trace)
     if (result.kind === 'passed')
       return { kind: 'passed', trials: 1, steps: result.trace.steps.length }
     found = result
@@ -683,15 +964,16 @@ export async function runStatefulSim<W>(
     throw new FlakyFailure(
       found.origin,
       confirm.kind === 'passed' ? null : confirm.origin,
-      encodeReplayToken(found.trace),
+      encode(found.trace),
     )
   const shrunk = await shrink(
     model,
     found.trace,
     found.origin,
     options.shrinkBudget ?? DEFAULT_SHRINK_BUDGET,
+    encode,
   )
-  const token = encodeReplayToken(shrunk.trace)
+  const token = encode(shrunk.trace)
   return {
     kind: 'failed',
     origin: shrunk.origin,

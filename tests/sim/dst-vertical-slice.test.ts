@@ -2,15 +2,32 @@
  * Deterministic simulation of whole multi-worker scans (`sim-scan.ts`: the real store, broker, engine, prove host and
  * confirmation kernel in virtual time). Each case is the scan-level form of a race or outage that wall-clock suites can
  * only sample: a stop gate tripping mid-proof, provider and target rate limits, a wall-clock jump, and the clean twin of
- * the same schedule. The last cases prove the harness itself catches what it claims to.
+ * the same schedule. The last cases prove the harness itself catches what it claims to, and that a failing world shrinks
+ * to a `ksim2_` token which replays that world or is refused.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { resourceDelta } from '../../scripts/lib/resource-delta.mts'
 import type { FaultPlan } from '../../scripts/lib/synth-llm/types.ts'
-import type { SimProfile } from './sim-provider.ts'
+import { createSimTapes, overridesOf, type SimProfile, type SimTapes } from './sim-provider.ts'
 import type { SimRuntime } from './sim-runtime.ts'
 import { COLLECTIONS, type SimScan, type SimScanOptions, simulateScan } from './sim-scan.ts'
+import {
+  check,
+  type ChoiceOverride,
+  crc32c,
+  decodeAnyReplayToken,
+  decodeReplayTokenV2,
+  encodeReplayToken,
+  encodeReplayTokenV2,
+  ReplayTokenError,
+  runStatefulSim,
+  type SimIdentity,
+  simIdentityOf,
+  type SimReport,
+  type SimTrace,
+  type StatefulModel,
+} from './stateful-sim.ts'
 
 const steady = (id: string): SimProfile => ({ id, fault: () => undefined })
 
@@ -234,13 +251,301 @@ describe('CT-4: the harness catches what it claims to', () => {
   })
 })
 
+/** A world of keyed choices with a planted bug: it fails once `latency\0…\0slow >= 3` meets `fault.x`. */
+interface ToyWorld {
+  readonly draw: (key: string, seeded: number) => number
+  readonly drawn: Map<string, number>
+}
+const SLOW = 'latency\0a\x001\x000\0slow'
+const FAULT = 'latency\0a\x001\x000\0fault.x'
+const NOISE = Array.from({ length: 6 }, (_, i) => `target\0b\0${i}\x000\0latency`)
+
+const toyModel = (config: unknown = { app: 'toy', limit: 3 }): StatefulModel<ToyWorld> => ({
+  name: 'toy-world',
+  worldConfig: config,
+  actions: [
+    { name: 'idle', run: () => {} },
+    {
+      name: 'request',
+      run: ({ draw }) => {
+        for (const key of NOISE) draw(key, 5)
+        const slow = draw(SLOW, 9)
+        const fault = draw(FAULT, 1)
+        check(!(slow >= 3 && fault === 1), 'inv:planted_slow_fault', () => `slow=${slow}`)
+      },
+    },
+  ],
+  setup: replay => {
+    const drawn = new Map<string, number>()
+    const draw = (key: string, seeded: number): number => {
+      const value = replay === undefined ? seeded : Math.min(replay.forced.get(key) ?? 0, 9)
+      drawn.set(key, value)
+      return value
+    }
+    return { draw, drawn }
+  },
+  teardown: () => {},
+  invariants: () => {},
+  overridesOf: ({ drawn }) =>
+    [...drawn].filter(([, v]) => v !== 0).map(([key, value]) => ({ key, value })),
+})
+
+const SEARCH = { seed: 7n, trials: 20, stepsPerTrial: 6 } as const
+
+const identityOf = <W>(model: StatefulModel<W>): SimIdentity => {
+  const id = simIdentityOf(model)
+  assert.ok(id !== null)
+  return id
+}
+
+function assertFailed(report: SimReport): asserts report is Extract<SimReport, { kind: 'failed' }> {
+  assert.equal(report.kind, 'failed')
+}
+
+describe('ksim2: one token replays the steps and the world', () => {
+  const id = identityOf(toyModel())
+  const trace: SimTrace = {
+    seed: 0xffff_ffff_ffff_ffffn,
+    steps: [{ actionId: 3, choices: [0, 300], schedulePicks: [2] }],
+    // Canonical order is by key bytes: U+FF5E sorts before U+1F600 in UTF-8, after it in UTF-16.
+    overrides: [
+      { key: 'latency\0a', value: 1 },
+      { key: 'latency\0\uff5e', value: 0xffff_ffff },
+      { key: 'latency\0\u{1f600}', value: 128 },
+    ],
+  }
+  const token = encodeReplayTokenV2(trace, id)
+  /** `token` with its body rewritten behind a freshly valid CRC-32C. */
+  const reCrc = (mutate: (body: Buffer) => Buffer): string => {
+    const body = mutate(Buffer.from(token.slice('ksim2_'.length), 'base64url').subarray(0, -4))
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(crc32c(body))
+    return `ksim2_${Buffer.concat([body, crc]).toString('base64url')}`
+  }
+  /** A body holding no steps and exactly `overrides`, in the given order. */
+  const withOverrides = (overrides: readonly (readonly [Buffer, number])[]): string =>
+    reCrc(body =>
+      Buffer.concat([
+        body.subarray(0, 29),
+        Buffer.from([0, overrides.length]),
+        ...overrides.flatMap(([key, value]) => [
+          Buffer.from([key.length]),
+          key,
+          Buffer.from([value]),
+        ]),
+      ]),
+    )
+
+  test('round-trips, and encodes overrides in one canonical order', () => {
+    assert.match(token, /^ksim2_[A-Za-z0-9_-]+$/)
+    assert.deepEqual(decodeReplayTokenV2(token, id), trace)
+    const shuffled = { ...trace, overrides: [...trace.overrides!].reverse() }
+    assert.equal(encodeReplayTokenV2(shuffled, id), token)
+    assert.deepEqual(decodeAnyReplayToken(token, id), trace)
+  })
+
+  test('the identity covers the model, its actions and the config, not key order', () => {
+    const { modelIdHash, worldConfigHash } = id
+    const reordered = identityOf(toyModel({ limit: 3, app: 'toy' }))
+    assert.deepEqual(reordered, id)
+    const renamed = identityOf({ ...toyModel(), name: 'other' })
+    assert.notDeepEqual(renamed.modelIdHash, modelIdHash)
+    const fewerActions = identityOf({ ...toyModel(), actions: toyModel().actions.slice(1) })
+    assert.notDeepEqual(fewerActions.modelIdHash, modelIdHash)
+    assert.notDeepEqual(identityOf(toyModel({ limit: 4 })).worldConfigHash, worldConfigHash)
+    for (const lossy of [new Map([[1, 2]]), { at: NaN }, { fn: () => 0 }, { missing: undefined }])
+      assert.throws(() => simIdentityOf(toyModel(lossy)), TypeError)
+    const { worldConfig: _, ...undeclared } = toyModel()
+    assert.throws(() => simIdentityOf(undeclared), /overridesOf but no worldConfig/)
+  })
+
+  test('refuses another model, another config and the wrong token version', () => {
+    const other = Buffer.alloc(8)
+    assert.throws(() => decodeReplayTokenV2(token, { ...id, modelIdHash: other }), /model hash/)
+    assert.throws(
+      () => decodeReplayTokenV2(token, { ...id, worldConfigHash: other }),
+      /config hash/,
+    )
+    const v1 = encodeReplayToken({ seed: 1n, steps: [] })
+    assert.throws(() => decodeAnyReplayToken(v1, id), ReplayTokenError)
+    assert.throws(() => decodeAnyReplayToken(token, null), /no worldConfig/)
+    assert.deepEqual(decodeAnyReplayToken(v1, null), { seed: 1n, steps: [] })
+    assert.throws(() => encodeReplayToken(trace), /cannot carry choice overrides/)
+  })
+
+  test('refuses corrupted and non-canonical tokens', () => {
+    const [a, b] = [Buffer.from('a'), Buffer.from('b')]
+    assert.equal(
+      decodeReplayTokenV2(
+        reCrc(body => body),
+        id,
+      ).steps.length,
+      1,
+    )
+    const decoded = decodeReplayTokenV2(
+      withOverrides([
+        [a, 1],
+        [b, 1],
+      ]),
+      id,
+    )
+    assert.equal(decoded.overrides?.length, 2)
+    const flipped = `${token.slice(0, 40)}${token[40] === 'A' ? 'B' : 'A'}${token.slice(41)}`
+    const order = /canonical order/
+    for (const [bad, why] of [
+      [flipped, /CRC-32C/],
+      [token.slice(0, -3), ReplayTokenError],
+      [token.replace('ksim2_', 'ksim1_'), /prefix/],
+      [
+        withOverrides([
+          [b, 1],
+          [a, 1],
+        ]),
+        order,
+      ],
+      [
+        withOverrides([
+          [a, 1],
+          [a, 1],
+        ]),
+        order,
+      ],
+      [withOverrides([[a, 0]]), /value 0/],
+      [withOverrides([[Buffer.from([0xc3, 0x28]), 1]]), /not UTF-8/],
+      [reCrc(body => Buffer.concat([body, Buffer.from([0])])), /trailing/],
+      [reCrc(body => body.subarray(0, -1)), /truncated/],
+      // An overlong zero for the override count.
+      [
+        reCrc(body => Buffer.concat([body.subarray(0, 29), Buffer.from([0, 0x80, 0])])),
+        /canonical/,
+      ],
+    ] as const)
+      assert.throws(() => decodeReplayTokenV2(bad, id), why)
+    const encode = (overrides: ChoiceOverride[]) => () =>
+      encodeReplayTokenV2({ ...trace, overrides }, id)
+    assert.throws(encode([{ key: 'a', value: 0 }]), RangeError)
+    assert.throws(encode([{ key: '\ud800', value: 1 }]), RangeError)
+    assert.throws(
+      encode([
+        { key: 'a', value: 1 },
+        { key: 'a', value: 2 },
+      ]),
+      /duplicate/,
+    )
+  })
+
+  test('steps and overrides shrink together, and the token replays the shrunk world', async () => {
+    const report = await runStatefulSim(toyModel(), { ...SEARCH, replay: null })
+    assertFailed(report)
+    assert.deepEqual(report.trace.steps, [{ actionId: 1, choices: [], schedulePicks: [] }])
+    assert.deepEqual(report.trace.overrides, [
+      { key: FAULT, value: 1 },
+      { key: SLOW, value: 3 },
+    ])
+    const again = await runStatefulSim(toyModel(), { ...SEARCH, replay: report.token })
+    assertFailed(again)
+    assert.deepEqual([again.origin, again.token], [report.origin, report.token])
+  })
+
+  test('a token whose override the world no longer draws is refused, passing or failing', async () => {
+    const steps = [{ actionId: 1, choices: [], schedulePicks: [] }]
+    const replay = (overrides: ChoiceOverride[]) =>
+      runStatefulSim(toyModel(), {
+        ...SEARCH,
+        replay: encodeReplayTokenV2({ seed: 1n, steps, overrides }, id),
+      })
+    const stale = { message: /^sim:stale_override/ }
+    const failing = [
+      { key: SLOW, value: 3 },
+      { key: FAULT, value: 1 },
+    ]
+    assert.equal((await replay(failing)).kind, 'failed')
+    assert.equal((await replay([{ key: SLOW, value: 3 }])).kind, 'passed')
+    await assert.rejects(replay([...failing, { key: 'latency\0gone', value: 1 }]), stale)
+    await assert.rejects(replay([{ key: 'latency\0gone', value: 1 }]), stale)
+    // Drawn, but clamped to its bound.
+    await assert.rejects(replay([{ key: SLOW, value: 10 }]), stale)
+  })
+})
+
+describe('ksim2 over whole scans', () => {
+  /** Any of the first four model requests may be rate limited. */
+  const flaky: SimProfile = {
+    id: 'p1',
+    fault: (n, pick) => (n <= 4 && pick(2) === 1 ? RATE_LIMITED : undefined),
+  }
+  const options: SimScanOptions = { ...UNHURRIED, profiles: [flaky] }
+
+  test('forcing the drawn choices over a canonical world replays the seeded schedule', async () => {
+    const tapes = createSimTapes(options.seed)
+    const seeded = await scan({ ...options, tapes })
+    const forced = new Map(overridesOf(tapes).map(o => [o.key, o.value]))
+    assert.ok([...forced.keys()].some(key => key.startsWith('target\0')))
+    assert.ok([...forced.keys()].some(key => key.endsWith('\0fault.model')))
+    const replayed = createSimTapes(options.seed, { forced, canonicalDefault: true })
+    assert.deepEqual(scheduleOf(await scan({ ...options, tapes: replayed })), scheduleOf(seeded))
+    assert.deepEqual(overridesOf(replayed), overridesOf(tapes))
+  })
+
+  test('a planted scan failure shrinks to its one fault and replays from the token', async () => {
+    interface ScanWorld {
+      readonly tapes: SimTapes
+      scan: SimScan | null
+    }
+    const model: StatefulModel<ScanWorld> = {
+      name: 'dst-scan',
+      worldConfig: { seed: options.seed, twin: options.twin, faults: 'model requests 1-4: 429' },
+      actions: [
+        {
+          name: 'scan',
+          run: async world => void (world.scan = await scan({ ...options, tapes: world.tapes })),
+        },
+      ],
+      setup: replay => ({
+        tapes: createSimTapes(options.seed, { ...replay, canonicalDefault: replay !== undefined }),
+        scan: null,
+      }),
+      teardown: () => {},
+      overridesOf: world => overridesOf(world.tapes),
+      invariants: world => {
+        const waits = world.scan === null ? [] : at(world.scan, 'v9.option7.provider_retry_after')
+        check(waits.length === 0, 'inv:planted_never_rate_limited', () => `${waits.length} wait(s)`)
+      },
+    }
+    const search = { seed: 1n, trials: 1, stepsPerTrial: 1 } as const
+    const report = await runStatefulSim(model, { ...search, replay: null })
+    assertFailed(report)
+    assert.equal(report.origin.id, 'inv:planted_never_rate_limited')
+    const kept = only(report.trace.overrides ?? [], 'kept override')
+    assert.match(kept.key, /^latency\0p1\0[1-4]\x000\0fault\.model$/)
+    assert.equal(kept.value, 1)
+    const again = await runStatefulSim(model, {
+      ...search,
+      replay: report.token,
+      shrinkBudget: { maxShrinkTrials: 0, maxShrinkStalls: 0 },
+    })
+    assertFailed(again)
+    assert.deepEqual([again.origin, again.token], [report.origin, report.token])
+  })
+})
+
 test('throughput of the measured scans', (t: TestContext) => {
+  const [cold, ...warm] = measured
+  assert.ok(cold !== undefined && warm.length > 0)
   const mean = (of: (s: SimScan) => number): number =>
-    measured.reduce((sum, s) => sum + of(s), 0) / measured.length
+    warm.reduce((sum, s) => sum + of(s), 0) / warm.length
   const realMs = mean(s => s.elapsedRealMs)
   const perCore = 60_000 / realMs
+  t.diagnostic(`cold scan (first in the process): ${cold.elapsedRealMs.toFixed(0)}ms real`)
   t.diagnostic(
-    `${measured.length} scans: ${realMs.toFixed(0)}ms real for ${mean(s => s.elapsedVirtualMs).toFixed(0)}ms virtual ` +
+    `${warm.length} warm scans: ${realMs.toFixed(0)}ms real for ${mean(s => s.elapsedVirtualMs).toFixed(0)}ms virtual ` +
       `per scan; ${perCore.toFixed(0)} scans/min on one core, ${(perCore * 16).toFixed(0)} projected on 16`,
+  )
+  const turns = mean(s => s.runtime.stats().turns)
+  t.diagnostic(
+    `per warm scan: ${mean(s => s.runtime.stats().settles).toFixed(0)} settles, ${turns.toFixed(0)} turns ` +
+      `(${mean(s => s.runtime.stats().busyTurns).toFixed(0)} busy, ` +
+      `${mean(s => s.runtime.stats().idleTailTurns).toFixed(0)} idle tail), ` +
+      `${mean(s => s.runtime.stats().settleRealMs).toFixed(0)}ms inside settle`,
   )
 })
