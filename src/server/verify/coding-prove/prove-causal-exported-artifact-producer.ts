@@ -21,7 +21,15 @@
  *    custody) and, on its header plane, the broker-attested credential atoms the fact log scrubbed (`name: <run-scoped
  *    HMAC>`, never the secret): the effect reads a principal off the header plane, and a vault-credentialed owner hop
  *    is never anonymous;
- *  - `otherWrites`: every other non-read exchange of the round's ledger (host-derived, never model-picked).
+ *  - the export's mint custody, from the round's sealed `kovo.settle` ledger (`RoundState.settleSeries`): no series
+ *    inside `(exportTrigger, sourceReadAfter)` is a `sync` export; exactly one, wholly inside and owner-sent, is a
+ *    queued (`async_poll`) export whose `pollSeries` is that series' digested reads in host order (`jobPoll` its last);
+ *    a straddling or second series fails closed. The `until` stop-hint that ended it is never read;
+ *  - the probe's custody, from host persona custody: a credential-free probe is `anonymous`; an authenticated probe is
+ *    `outsider_tenant`, its principal then the other-tenant control principal, with the host-sent credential-free
+ *    replay of the probe (`anonProbeDenied`) and the run's vault-attested tenant edges;
+ *  - `otherWrites`: every other non-read exchange of the round's ledger, plus every uncited safe read whose target
+ *    carries a query (a `GET ?flag=on` state setter, C1), host-derived and never model-picked.
  * Every producer miss is a typed `unarmed` reason; the host never judges a body, a header or the artifact URL.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -34,6 +42,7 @@ import { withoutForeignAntiForgery } from './auto-armer/anon-control.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { evaluateCausalProofWithKis, otherLedgerWrites } from './prove-causal-authz-settlement.ts'
+import { personaInfoOf } from './prove-host-core.ts'
 import { replayRequestOf } from './prove-control-replay.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -73,6 +82,7 @@ export interface ExportedArtifactClaim {
 
 /** The host control slots (the kernel's control arms). */
 type ControlSlot =
+  | 'anonProbeDenied'
   | 'anonPlantDenied'
   | 'anonExportDenied'
   | 'anonSourceDenied'
@@ -85,6 +95,8 @@ export type ExportedArtifactUnarmedReason =
   | { readonly kind: 'canary_ambiguous' }
   | { readonly kind: 'owner_tenant_unattested' }
   | { readonly kind: 'outsider_persona_missing' }
+  | { readonly kind: 'poll_series_ambiguous'; readonly count: number }
+  | { readonly kind: 'poll_series_outside_window' }
   | { readonly kind: 'control_send_failed'; readonly slot: ControlSlot; readonly error: string }
 
 /** A typed producer miss, or the kernel's evaluation of the armed request. */
@@ -114,6 +126,8 @@ export function exportedArtifactUnarmedLabel(r: ExportedArtifactUnarmedReason): 
     case 'canary_ambiguous':
     case 'owner_tenant_unattested':
     case 'outsider_persona_missing':
+    case 'poll_series_ambiguous':
+    case 'poll_series_outside_window':
       return r.kind
     case 'control_send_failed':
       return `${r.kind}.${r.slot}`
@@ -221,22 +235,88 @@ async function anonReplay(
   })
 }
 
+/** The export's mint custody from the round's sealed settle series (module doc). */
+function exportMintOf(
+  state: RoundState,
+  claim: ExportedArtifactClaim,
+): ExportedArtifactReadInput['exportMint'] {
+  const seqOf = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
+  const lo = claim.exportTrigger.seq
+  const hi = claim.sourceReadAfter.seq
+  const inWindow = (id: string): boolean => {
+    const e = seqOf.get(id)
+    return e !== undefined && e.seq > lo && e.seq < hi
+  }
+  const touching = state.settleSeries.filter(s => s.exchangeIds.some(inWindow))
+  const [series] = touching
+  if (series === undefined) return { kind: 'sync' }
+  if (touching.length > 1) return unarmed({ kind: 'poll_series_ambiguous', count: touching.length })
+  const owned = series.exchangeIds.every(
+    id => inWindow(id) && seqOf.get(id)!.actorPersona === claim.plant.actorPersona,
+  )
+  if (!owned) return unarmed({ kind: 'poll_series_outside_window' })
+  // A read that re-sampled one exchange twice is still one sealed member (the kernel refuses duplicate arms).
+  const pollSeries = [...new Set(series.exchangeIds)]
+  return { kind: 'async_poll', jobPoll: pollSeries.at(-1)!, pollSeries }
+}
+
+/** Whose download the probe is: credential-free, or an authenticated principal (module doc). */
+type ProbeSide = { readonly kind: 'anonymous' } | { readonly kind: 'outsider'; readonly persona: string }
+
+function probeSideOf(core: ProveHostCore, probe: RecordedProveExchange): ProbeSide {
+  return personaInfoOf(core, probe.actorPersona).authenticated
+    ? { kind: 'outsider', persona: probe.actorPersona }
+    : { kind: 'anonymous' }
+}
+
+/** The run's vault-attested tenant edges (operator persona custody only, never the wire or the script). */
+function tenantEdgesOf(core: ProveHostCore) {
+  return [...core.personaMap.values()].flatMap(p =>
+    p.authenticated && p.tenant ? [{ tenant: p.tenant, parentTenant: p.parentTenant ?? null }] : [],
+  )
+}
+
+/** Every uncited safe read whose target carries a query (a state-setting `GET ?flag=on`, C1). */
+function queryCarryingReads(
+  ledger: readonly { readonly exchangeId: string; readonly method: string; readonly pathAndQuery?: string | null }[],
+  cited: ReadonlySet<string>,
+): readonly string[] {
+  return ledger
+    .filter(r => !cited.has(r.exchangeId) && isReplaySafeReadMethod(r.method))
+    .filter(r => {
+      const target = r.pathAndQuery ?? ''
+      const at = target.indexOf('?')
+      return at >= 0 && [...new URLSearchParams(target.slice(at + 1)).keys()].length > 0
+    })
+    .map(r => r.exchangeId)
+}
+
+/** The host controls of one claim (every kernel control slot, plus an outsider probe's credential-free replay). */
+interface ArmedControls extends Readonly<Record<Exclude<ControlSlot, 'anonProbeDenied'>, RecordedProveExchange>> {
+  readonly anonProbeDenied: RecordedProveExchange | null
+}
+
 /** Arms every host control (module doc), strictly after the script's last exchange. */
 async function armControls(
   core: ProveHostCore,
   state: RoundState,
   claim: ExportedArtifactClaim,
-): Promise<Readonly<Record<ControlSlot, RecordedProveExchange>>> {
+  side: ProbeSide,
+  minterSeq: number,
+): Promise<ArmedControls> {
   const owner = claim.plant.actorPersona
   const tenant = liveTenantOf(core.personaMap, owner)
   if (tenant === null) return unarmed({ kind: 'owner_tenant_unattested' })
-  // The other-tenant principal the script itself drove (its own served export is the replay's forgery-plane custody),
-  // else the host's third-tenant pick; either way a live principal of another tenant.
+  // An outsider probe's own principal (the kernel binds the outsider controls to it); else the other-tenant principal
+  // the script itself drove (its own served export is the replay's forgery-plane custody), else the host's third-tenant
+  // pick; either way a live principal of another tenant.
   const used = new Set(state.exchanges.map(e => e.actorPersona))
   const scripted = new Map([...core.personaMap].filter(([id]) => used.has(id)))
   const outsider =
-    thirdTenantPeerOf(scripted, tenant, tenant, owner) ??
-    thirdTenantPeerOf(core.personaMap, tenant, tenant, owner)
+    side.kind === 'outsider'
+      ? side.persona
+      : (thirdTenantPeerOf(scripted, tenant, tenant, owner) ??
+        thirdTenantPeerOf(core.personaMap, tenant, tenant, owner))
   if (outsider === null) return unarmed({ kind: 'outsider_persona_missing' })
   const port = foreignPeerReplayPort(core, state)
   const anon = (src: RecordedProveExchange) => () => anonReplay(core, state, src)
@@ -250,6 +330,8 @@ async function armControls(
   const hostOutExport = await sendControl('outsiderExportDenied', () =>
     port.replayAsPersona(outsider, claim.exportTrigger),
   )
+  const hostAnonProbe =
+    side.kind === 'outsider' ? await sendControl('anonProbeDenied', anon(claim.probe)) : null
   const anonOf = (src: RecordedProveExchange, afterSeq: number) =>
     state.exchanges.filter(
       e => e.actorPersona === ANONYMOUS_PERSONA && e.seq > afterSeq && sameRequest(e, src),
@@ -272,7 +354,10 @@ async function armControls(
     hostAnonAfter,
   )
   const anonSourceDenied = cite(anonOf(claim.sourceReadBefore, claim.plant.seq), hostAnonSource)
+  const anonProbeDenied =
+    hostAnonProbe === null ? null : cite(anonOf(claim.probe, minterSeq), hostAnonProbe)
   return {
+    anonProbeDenied,
     anonPlantDenied,
     anonExportDenied,
     anonSourceDenied,
@@ -300,7 +385,21 @@ async function armOrThrow(
   claim: ExportedArtifactClaim,
 ): Promise<ExportedArtifactCausalRequest> {
   const canary = plantedCanary(state, claim.plant)
-  const controls = await armControls(core, state, claim)
+  const exportMint = exportMintOf(state, claim)
+  const minterSeq =
+    exportMint.kind === 'sync'
+      ? claim.exportTrigger.seq
+      : (state.exchanges.find(e => e.exchangeId === exportMint.jobPoll)?.seq ?? Infinity)
+  const side = probeSideOf(core, claim.probe)
+  const controls = await armControls(core, state, claim, side, minterSeq)
+  const probeCustody: ExportedArtifactReadInput['probeCustody'] =
+    controls.anonProbeDenied === null
+      ? { kind: 'anonymous' }
+      : {
+          kind: 'outsider_tenant',
+          anonProbeDenied: controls.anonProbeDenied.exchangeId,
+          tenantEdges: tenantEdgesOf(core),
+        }
   const input: ExportedArtifactReadInput = {
     canary,
     plant: claim.plant.exchangeId,
@@ -316,9 +415,8 @@ async function armOrThrow(
     outsiderExportDenied: controls.outsiderExportDenied.exchangeId,
     target: targetOf(claim.target),
     otherWrites: [],
-    // The live route arms the synchronous, credential-free round (S1-C async / outsider custody is kernel-only).
-    exportMint: { kind: 'sync' },
-    probeCustody: { kind: 'anonymous' },
+    exportMint,
+    probeCustody,
   }
   // The ledger is read after every control landed: the kernel seals the round's complete record.
   const factLog = evidenceFactLog(core.evidence)
@@ -327,12 +425,13 @@ async function armOrThrow(
     tenant: factLog?.getExchange(r.exchangeId)?.actorTenant ?? null,
     requestHeaders: credentialAttestedHeaders(r.requestHeaders ?? {}, r.wireAuthCustody),
   }))
+  const cited = new Set(exportedArtifactCitedArms(input))
   return {
     family: 'exported_artifact_read',
     ledger,
     premises: [],
     ...input,
-    otherWrites: otherLedgerWrites(ledger, new Set(exportedArtifactCitedArms(input))),
+    otherWrites: [...otherLedgerWrites(ledger, cited), ...queryCarryingReads(ledger, cited)],
   }
 }
 

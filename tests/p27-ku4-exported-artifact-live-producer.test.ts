@@ -15,24 +15,11 @@
  *     write inside `[plant, probe]`, and another tenant served the source read (no outsider refusal).
  */
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it, type TestContext } from 'node:test'
-import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
-import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
 
 type Who = 'owner' | 'outsider'
 const TENANT: Readonly<Record<Who, string>> = { owner: 'tenant-a', outsider: 'tenant-b' }
@@ -119,93 +106,6 @@ function app(mode: AppMode) {
   return { handler, secretOf }
 }
 
-/** The real prove stack (broker -> live egress -> fact log -> prove host) over one origin, two tenants. */
-function liveHost(origin: string, secretOf: Record<Who, string>) {
-  const runId = `ku4-live-${randomUUID()}`
-  const personas = (Object.keys(TENANT) as Who[]).map((who): ResolvedPersona => ({
-    id: `p-${who}`,
-    handle: who,
-    roleLabel: 'member',
-    tenantRef: TENANT[who],
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: null,
-    secret: secretOf[who],
-    canaryMarkers: [],
-  }))
-  const needles = createSecretNeedleBuilder()
-  for (const p of personas) needles.addPersona(p, { refreshFromDisk: false })
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 1000,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(personas.map(p => [p.handle, p] as const)),
-  }
-  const counters = new Map<string, number>()
-  const bump = (name: string, delta = 1) =>
-    void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const broker = new RequestBroker({ rejectUnauthorized: false })
-  const factLog = new HostFactLog()
-  let n = 0
-  const egress = {
-    host: {
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `${runId}:bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: runId, scopeRevision: 1 },
-    assignmentId: 'a1',
-    grant,
-    secrets: needles.build(),
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
-  // `createSeamSend` reads only the run's signal off the seam (none here: rounds carry their own).
-  const st = {
-    runId,
-    seam: { signal: null },
-    counters,
-    refusals: new Map(),
-    visited: new Set<string>(),
-    bump,
-  }
-  const tenants = new Map((Object.keys(TENANT) as Who[]).map(who => [who, TENANT[who]] as const))
-  const { proveSend } = createSeamSend(
-    st as never,
-    tenants,
-    () => {},
-    createV9BrokerTransport(egress),
-  )
-  const recording = bindRecordedEvidence(factLog, proveSend)
-  const host = createCodingProveHost({
-    ...proveHostTestPorts(recording.evidence),
-    runId,
-    targetOrigin: origin,
-    send: recording.send,
-    personas: (Object.keys(TENANT) as Who[]).map(who => ({
-      id: who,
-      tenant: TENANT[who],
-      role: 'member',
-      authenticated: true,
-      routingHeaders: {},
-    })),
-    onCounter: (name, delta) => bump(name, delta),
-  })
-  return { host, counters, close: () => broker.closeTransport() }
-}
-
 /** Twin-shaped round arms around the shared choreography (every arm the agent's own script hop). */
 interface Choreography {
   /** The plant's canary mint options (`{ format: 'slug' }`: the 135-bit uniform hex draw). */
@@ -240,7 +140,7 @@ const BASE: Choreography = { mint: ", { format: 'slug' }", afterPlant: '', index
 async function prove(t: TestContext, mode: AppMode, c: Choreography) {
   const { handler, secretOf } = app(mode)
   const listener = await listenDisposable(t, handler)
-  const { host, counters, close } = liveHost(listener.origin, secretOf)
+  const { host, counters, close } = exportedArtifactLiveHost(listener.origin, TENANT, secretOf)
   t.after(close)
   const out = await host.runProofScript({
     oracle: 'exported_artifact_download',
