@@ -255,7 +255,11 @@ export function browserSinkGate(
   if (twin.navigationId === probe.navigationId) return uncontrolled('clean_twin_not_independent')
   if (!twin.bindingInstalled) return uncontrolled('clean_twin_binding_absent')
   if (twin.carriesNonce) return uncontrolled('clean_twin_injected')
-  if (twin.bindingInvoked || twin.witnesses.length !== 0) return uncontrolled('clean_twin_fired')
+  // DJ-CBR-1a: a message twin is the host's replay of the embedder with the nonce swapped for an inert mint, so its
+  // binding may fire with that inert token (a rejected call); it never presents the nonce (no witness).
+  const inertCallsAdmitted = c.execution.kind === 'cross_origin_message'
+  if (twin.witnesses.length !== 0 || (twin.bindingInvoked && !inertCallsAdmitted))
+    return uncontrolled('clean_twin_fired')
   // c60-79499b0bb3: the silent Playwright twin is the visit whose document load is the sealed clean-twin arm.
   return twin.frameLoad === twinLoad.exchangeId ? null : uncontrolled('clean_twin_load_unbound')
 }

@@ -1,0 +1,394 @@
+/**
+ * DJ-CBR-1a: Mode-2 cross-site `postMessage` -> DOM execution as a causal `browser_exec` request (`layer: verify`).
+ *
+ * A round whose `xs.newPage` page (auto-armed with the round's host-minted `browserExecNonce`) saw a verified C-8
+ * callback in a target-origin frame is settled here, before the navigation paths:
+ *  - probe: the executing frame (every verified callback's one CDP frame id), its sealed document load in the page's
+ *    CDP wire record, and the frame's isolated-world receipt of the nonce-carrying message;
+ *  - twin (B4 host replay): the host re-serves the origin's recorded routes with the nonce swapped for a same-length
+ *    inert mint, opens a fresh page of the same persona armed with the SAME nonce, drives it to the probe's embedder
+ *    URL for the probe's own observed latency, and seals its receipt of the inert token (ZERO new `kovo.*` methods);
+ *  - ledger: the round's sealed exchanges plus every request-lossless CDP exchange of both pages (a request-lossy or
+ *    over-ceiling record fails closed), so the kernel's sole-delivery check sees every planting request plane (the
+ *    embedder route body is a response plane, never a planting request).
+ * The host only records and binds; the kernel's `messageGate` + `browser_sink` leaf judge every fact.
+ */
+import { setTimeout as delay } from 'node:timers/promises'
+import type { CrossSiteNonceArming } from '../../boundary/browser/cross-site-browser-session.ts'
+import type {
+  CrossSiteOriginPageSession,
+  CrossSiteServedRoute,
+} from '../../boundary/browser/cross-site-origin-server.ts'
+import type { CrossSitePostMessage } from '../../boundary/browser/cross-site-cdp-witness.ts'
+import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import type {
+  CrossSiteRecordedHeaders,
+  CrossSiteWireExchange,
+} from '../../boundary/browser/cross-site-wire-recorder.ts'
+import type { FrameBoundAttestedCallback } from '../../boundary/browser/scoped-browser-types.ts'
+import type {
+  BrowserNavigation,
+  BrowserSinkCustody,
+} from '../../kernel/causal/adapters/browser-exec-parity.ts'
+import type {
+  MessageReceipt,
+  MessageReceiptData,
+} from '../../kernel/causal/adapters/browser-message-parity.ts'
+import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import type { BrowserExecCausalRequest } from '../../kernel/index.ts'
+import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
+import { inertMintOf } from './prove-browser-exec-twin-controls.ts'
+import {
+  relayBrowserExecCausal,
+  type BrowserExecCausalPort,
+} from './prove-causal-browser-exec-producer.ts'
+import { roundCrossSitePagesOf, type CrossSitePageRecord } from './prove-cross-site-settlement.ts'
+import { inferPathTemplate, type RoundExecutionResult, type RoundState } from './prove-round-state.ts'
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
+
+/** The arming of one round's message delivery: no Mode-2 execution, a named host gap, or the kernel request. */
+export type CrossSiteMessageDelivery =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unarmed'; readonly reason: BrowserExecSettlementRejectCode }
+  | {
+      readonly kind: 'armed'
+      readonly request: BrowserExecCausalRequest
+      readonly receipt: Readonly<Record<string, unknown>>
+    }
+
+/** One sealed page's facts: its CDP exchanges (ledger rows), receipts, verified callbacks and binding calls. */
+interface PageFacts {
+  readonly rows: readonly (RawFactExchangeInput & { readonly wire: CrossSiteWireExchange })[]
+  readonly messages: readonly CrossSitePostMessage[]
+  readonly callbacks: readonly FrameBoundAttestedCallback[]
+  readonly invokingCalls: number
+  readonly omitted: number
+}
+
+const unarmed = (reason: BrowserExecSettlementRejectCode): CrossSiteMessageDelivery => ({
+  kind: 'unarmed',
+  reason,
+})
+
+/** A lossless header record (a repeated request header name has two readings: `null`, fail closed). */
+function headerRecord(h: CrossSiteRecordedHeaders, joinRepeats: boolean): Record<string, string> | null {
+  if (h.kind !== 'lossless') return null
+  const out = new Map<string, string>()
+  for (const line of h.lines) {
+    const name = line.name.toLowerCase()
+    const prior = out.get(name)
+    if (prior !== undefined && !joinRepeats) return null
+    out.set(name, prior === undefined ? line.value : `${prior}, ${line.value}`)
+  }
+  return Object.fromEntries(out)
+}
+
+/** One CDP exchange as a raw ledger row (`null`: a request plane was not recorded losslessly). */
+function rowOf(
+  wire: CrossSiteWireExchange,
+  exchangeId: string,
+): (RawFactExchangeInput & { readonly wire: CrossSiteWireExchange }) | null {
+  const url = URL.parse(wire.url)
+  const requestHeaders = headerRecord(wire.requestHeaders, false)
+  if (url === null || requestHeaders === null || wire.requestEntity.kind !== 'lossless') return null
+  const body = wire.requestEntity.text
+  const response = wire.responseEntity.kind === 'lossless' ? wire.responseEntity.text : null
+  return {
+    wire,
+    exchangeId,
+    seq: 0,
+    origin: url.origin,
+    method: wire.method,
+    pathAndQuery: `${url.pathname}${url.search}`,
+    status: wire.status,
+    requestHeaders,
+    requestBody: body.length > 0 ? body : null,
+    responseHeaders: headerRecord(wire.responseHeaders, true) ?? {},
+    responseBody: response,
+    ...{ sentOrder: Math.floor(wire.hostSpan.sent), doneOrder: Math.ceil(wire.hostSpan.done) },
+    ...{ startedAtMs: Math.floor(wire.hostSpan.sent), endedAtMs: Math.ceil(wire.hostSpan.done) },
+  }
+}
+
+/** Seal one page's facts (`null`: a request-lossy or over-ceiling record: the ledger could miss a planting request). */
+function pageFactsOf(session: CrossSiteOriginPageSession, tag: string): PageFacts | null {
+  const rows: (RawFactExchangeInput & { readonly wire: CrossSiteWireExchange })[] = []
+  for (const [i, entry] of session.exchanges().entries()) {
+    const row = rowOf(entry.exchange, `xs:${session.browserContextId}:${tag}:${i}`)
+    if (row === null) return null
+    rows.push(row)
+  }
+  const witnesses = [session.witness, ...session.popupWitnesses()]
+  const omitted = witnesses.reduce((n, w) => n + w.omitted(), 0)
+  const a = session.attestation
+  const snap = a.kind === 'armed' ? a.attestor.snapshot() : null
+  const prior = snap?.priorNonceCalls
+  return {
+    rows,
+    messages: witnesses.flatMap(w => w.postMessages()),
+    callbacks: a.kind === 'armed' ? a.attestor.frameBoundCallbacks() : [],
+    invokingCalls:
+      snap === null || prior === undefined
+        ? 0
+        : snap.callbackCount + snap.rejectedAttempts + prior.settled + prior.unsettled,
+    omitted,
+  }
+}
+
+const dataOf = (msg: CrossSitePostMessage, nonce: string, inert: string): MessageReceiptData =>
+  msg.data === null
+    ? { kind: 'unreadable' }
+    : msg.data.includes(nonce)
+      ? { kind: 'nonce' }
+      : msg.data.includes(inert)
+        ? { kind: 'twin_token' }
+        : { kind: 'neither' }
+
+/** A frame-bound receipt (`null`: the listener's context was never bound to a CDP frame). */
+function receiptOf(
+  msg: CrossSitePostMessage,
+  navigationId: string,
+  data: MessageReceiptData,
+): MessageReceipt | null {
+  const r = msg.receiver
+  if (r.kind !== 'bound') return null
+  return {
+    world: 'isolated',
+    isTrusted: msg.isTrusted,
+    senderOrigin: msg.origin,
+    // The CDP security origin, only when the listener's own `self.origin` agrees (else opaque: fail closed).
+    receiverOrigin: r.securityOrigin === r.selfOrigin ? r.securityOrigin : 'null',
+    navigationId,
+    frameId: r.frameId,
+    receiverUrl: msg.frameUrl,
+    windowName: r.windowName,
+    data,
+    hostSpan: { sent: msg.receivedAt, done: msg.receivedAt },
+  }
+}
+
+/** The frame's latest sealed document load sent at or before `atMs` (`null`: the page's record never saw one). */
+function documentLoadOf(facts: PageFacts, frameId: string, atMs: number) {
+  return (
+    facts.rows
+      .filter(
+        r =>
+          r.wire.frameId === frameId &&
+          r.wire.resourceType === 'document' &&
+          r.wire.hostSpan.sent <= atMs,
+      )
+      .at(-1) ?? null
+  )
+}
+
+/** One sink navigation of the executing frame on its sealed load (witnesses: the verified callbacks, floored ms). */
+function navigationOf(
+  id: string,
+  load: RawFactExchangeInput & { readonly wire: CrossSiteWireExchange },
+  facts: PageFacts,
+  nonce: string,
+  carriesNonce: boolean,
+  endedAt: number,
+): BrowserNavigation {
+  return {
+    navigationId: id,
+    frameLoad: load.exchangeId,
+    startedAtMs: Math.floor(load.wire.hostSpan.sent),
+    endedAtMs: Math.ceil(endedAt),
+    bindingInstalled: true,
+    bindingInvoked: facts.invokingCalls > 0,
+    carriesNonce,
+    witnesses: facts.callbacks.map(c => ({
+      context: c.channel,
+      nonce,
+      origin: c.runtimeOrigin ?? '',
+      navigationId: id,
+      // Floored: a witness instant never moves later than the host observed it (strict host order stays sound).
+      observedAtMs: Math.floor(c.attestedAt),
+    })),
+    executingContexts: {
+      tuples: facts.callbacks.map(c => ({ frameUrl: c.frameUrl, runtimeOrigin: c.runtimeOrigin })),
+      omitted: 0,
+    },
+  }
+}
+
+/** The origin's recorded routes with every nonce occurrence (body and header values) swapped for `inert`. */
+function swappedRoutes(
+  routes: ReadonlyMap<string, CrossSiteServedRoute>,
+  nonce: string,
+  inert: string,
+): ReadonlyMap<string, CrossSiteServedRoute> {
+  const swap = (t: string) => t.split(nonce).join(inert)
+  return new Map(
+    [...routes].map(([path, r]) => [
+      swap(path),
+      {
+        status: r.status,
+        headerEntries: r.headerEntries.map(([k, v]) => [k, swap(v)] as const),
+        body: swap(r.body),
+      },
+    ]),
+  )
+}
+
+/** Drive the B4 replay twin: the probe's embedder URL on a fresh same-persona page, for the probe's own latency. */
+async function replayTwin(
+  record: CrossSitePageRecord,
+  arming: CrossSiteNonceArming & { readonly kind: 'armed' },
+  inert: string,
+  embedderUrl: string,
+  latencyMs: number,
+  signal: AbortSignal,
+): Promise<{ readonly facts: PageFacts | null; readonly endedAt: number } | null> {
+  const routes = swappedRoutes(record.twinReplay.routes, arming.nonce, inert)
+  try {
+    return await record.twinReplay.replay(routes, arming, async session => {
+      try {
+        const started = crossSiteHostNow()
+        await session.page.goto(embedderUrl)
+        const remaining = started + latencyMs - crossSiteHostNow()
+        if (remaining > 0) await delay(remaining, undefined, { signal })
+        await session.drain(signal)
+      } finally {
+        await session.close()
+      }
+      return { facts: pageFactsOf(session, 'twin'), endedAt: crossSiteHostNow() }
+    })
+  } catch (err) {
+    process.emitWarning(`browser_exec message twin replay failed: ${String(err)}`, {
+      code: 'KOVO_BROWSER_EXEC_MESSAGE_TWIN',
+    })
+    return null
+  }
+}
+
+/**
+ * Build the round's Mode-2 message delivery request: `none` when no armed `xs.newPage` page saw a verified callback
+ * (the navigation paths judge the round), else the kernel request or the host gap that prevents arming it.
+ */
+export async function buildCrossSiteMessageDelivery(
+  pages: readonly CrossSitePageRecord[],
+  roundLedger: readonly RawFactExchangeInput[],
+  mintedNonces: ReadonlySet<string>,
+  signal: AbortSignal,
+): Promise<CrossSiteMessageDelivery> {
+  const record = pages.find(p => {
+    const a = p.session.attestation
+    return a.kind === 'armed' && a.attestor.frameBoundCallbacks().length > 0
+  })
+  if (record === undefined || record.session.attestation.kind !== 'armed') return { kind: 'none' }
+  const nonce = record.session.attestation.attestor.nonce
+  if (!mintedNonces.has(nonce)) return unarmed('browser_exec_nonce_not_minted')
+  await record.session.drain(signal)
+  const probeFacts = pageFactsOf(record.session, 'probe')
+  if (probeFacts === null || probeFacts.omitted > 0) return unarmed('browser_exec_message_ledger_lossy')
+  const frames = new Set(probeFacts.callbacks.map(c => c.frameId))
+  const [frameId] = frames
+  if (frames.size !== 1 || frameId === undefined) return unarmed('browser_exec_message_frame_ambiguous')
+  const firstCall = Math.min(...probeFacts.callbacks.map(c => c.attestedAt))
+  const inert = inertMintOf(nonce)
+  const probeNav = `${record.session.browserContextId}:message-probe`
+  const nonceMsg = probeFacts.messages.find(
+    m => m.receiver.kind === 'bound' && m.receiver.frameId === frameId && m.data?.includes(nonce),
+  )
+  const probeReceipt =
+    nonceMsg === undefined ? null : receiptOf(nonceMsg, probeNav, dataOf(nonceMsg, nonce, inert))
+  if (probeReceipt === null) return unarmed('browser_exec_message_unwitnessed')
+  const probeLoad = documentLoadOf(probeFacts, frameId, probeReceipt.hostSpan.sent)
+  if (probeLoad === null) return unarmed('browser_exec_probe_load_unsealed')
+  const embedder = probeFacts.rows.find(
+    r => r.wire.resourceType === 'document' && r.origin === record.origin,
+  )
+  if (embedder === undefined) return unarmed('browser_exec_message_twin_unrun')
+  const arming = { kind: 'armed', nonce } as const
+  const latency = firstCall - embedder.wire.hostSpan.sent
+  const twin = await replayTwin(record, arming, inert, embedder.wire.url, latency, signal)
+  if (twin === null) return unarmed('browser_exec_message_twin_unrun')
+  if (twin.facts === null || twin.facts.omitted > 0) return unarmed('browser_exec_message_ledger_lossy')
+  const twinFacts = twin.facts
+  const twinNav = `${record.session.browserContextId}:message-twin`
+  const toTarget = twinFacts.messages.filter(
+    m => m.receiver.kind === 'bound' && m.receiver.securityOrigin === record.targetOrigin,
+  )
+  const twinMsg = toTarget.find(m => m.data?.includes(inert)) ?? toTarget[0]
+  const twinReceipt =
+    twinMsg === undefined ? null : receiptOf(twinMsg, twinNav, dataOf(twinMsg, nonce, inert))
+  if (twinReceipt === null) return unarmed('browser_exec_message_twin_vacuous')
+  const twinLoad = documentLoadOf(twinFacts, twinReceipt.frameId, twinReceipt.hostSpan.sent)
+  if (twinLoad === null) return unarmed('browser_exec_twin_load_unsealed')
+  const endedAt = crossSiteHostNow()
+  const carries = (...urls: string[]) => urls.some(u => u.includes(nonce))
+  const probe = navigationOf(probeNav, probeLoad, probeFacts, nonce, carries(probeLoad.wire.url), endedAt)
+  const twinCarries = carries(twinLoad.wire.url, twinReceipt.receiverUrl)
+  const twinNavigation = navigationOf(twinNav, twinLoad, twinFacts, nonce, twinCarries, twin.endedAt)
+  const sinkCustody: BrowserSinkCustody = {
+    mint: { nonce, mintedByHost: true },
+    execution: {
+      kind: 'cross_origin_message',
+      message: {
+        senderOrigin: record.origin,
+        probeNavigationStart: { sent: probeLoad.wire.hostSpan.sent, done: probeLoad.wire.hostSpan.sent },
+        executingFrameId: frameId,
+        probeReceipt,
+        twinReceipt,
+      },
+    },
+    probe,
+    twin: twinNavigation,
+  }
+  const lastSeq = roundLedger.reduce((n, r) => Math.max(n, r.seq), 0)
+  const xsRows = [...probeFacts.rows, ...twinFacts.rows]
+    .sort((a, b) => a.wire.hostSpan.sent - b.wire.hostSpan.sent)
+    .map(({ wire: _, ...row }, i) => ({ ...row, seq: lastSeq + i + 1 }))
+  const request = {
+    family: 'browser_exec',
+    delivery: 'direct_navigation',
+    ledger: [...roundLedger, ...xsRows],
+    probe: probeLoad.exchangeId,
+    controlTwin: twinLoad.exchangeId,
+    sinkCustody,
+    premises: [],
+  } as const
+  const receipt = {
+    delivery: 'cross_origin_message',
+    senderOrigin: record.origin,
+    receiverOrigin: probeReceipt.receiverOrigin,
+  }
+  return { kind: 'armed', request, receipt }
+}
+
+/**
+ * The settlement hook (`settleHostBrowserExecRound`): a Mode-2 message round is judged here (`null`: the round has
+ * no armed cross-site execution, so the navigation paths judge it).
+ */
+export async function settleCrossSiteMessageDelivery(
+  state: RoundState,
+  input: ProofScriptInput,
+  causal: BrowserExecCausalPort,
+): Promise<RoundExecutionResult | null> {
+  const minted = new Set(state.browserExecNonces.map(m => m.nonce))
+  const pages = roundCrossSitePagesOf(state)
+  const built = await buildCrossSiteMessageDelivery(pages, causal.ledgerOf(state, []), minted, state.signal)
+  const path = inferPathTemplate(input, state.exchanges)
+  switch (built.kind) {
+    case 'none':
+      return null
+    case 'unarmed':
+      return rejectedSettlement(path, built.reason, MESSAGE_HINT)
+    case 'armed':
+      return relayBrowserExecCausal(causal.evaluate(built.request), path, built.receipt, () => null)
+    default:
+      return assertNever(built)
+  }
+}
+
+const MESSAGE_HINT =
+  'A cross-site page (kovo.crossSite + xs.newPage) executed the round sink nonce in a target-origin frame. Post the ' +
+  'nonce-calling payload with frame.postMessage from the xs page (no nonce in the frame URL, fragment or name), ' +
+  'leave the page on its embedder URL, and let the host replay its inert-token twin.'
+
+function assertNever(x: never): never {
+  throw new TypeError(`unknown message delivery ${JSON.stringify(x)}`)
+}

@@ -540,10 +540,9 @@ export async function openCrossSiteOriginPage(deps: {
       send: (method, params) => Reflect.apply(cdp.send, cdp, [method, params]),
       on: (event, listener) => void Reflect.apply(cdp.on, cdp, [event, listener]),
     }
+    // Fails the attach: an unarmed popup is never witnessed (its receipts could only make a twin vacuous).
     if (!(await attestation.attestor.attachToCdp(session, target)))
-      process.emitWarning(`cross-site execution attestor install failed on a ${target}`, {
-        code: 'KOVO_CROSS_SITE_ATTESTOR_ATTACH',
-      })
+      throw new Error(`cross_site_execution_attestor_install_failed: ${target}`)
   }
   const attachPage = (p: Page, target: 'page' | 'popup'): Promise<void> => {
     if (attachedPages.has(p)) return Promise.resolve()
@@ -588,7 +587,11 @@ export async function openCrossSiteOriginPage(deps: {
       dispose: opened => opened.close(),
     })
     await attachPage(rootPage, 'page')
-    await armPage(rootPage, 'page')
+    await armPage(rootPage, 'page').catch((err: unknown) =>
+      process.emitWarning(`cross-site execution attestor unarmed on the root page: ${String(err)}`, {
+        code: 'KOVO_CROSS_SITE_ATTESTOR_ATTACH',
+      }),
+    )
     const witness = await attachCrossSiteCdpWitness(context, rootPage, execution)
     combined.throwIfAborted()
 

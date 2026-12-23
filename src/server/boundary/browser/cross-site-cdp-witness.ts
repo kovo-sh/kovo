@@ -609,8 +609,10 @@ export async function attachCrossSiteCdpWitness(
         listeners.set(event, [...(listeners.get(event) ?? []), listener])
       },
     }
+    // A frame whose binding never installed must never report a receipt either (a silent twin there is vacuous):
+    // the failure rejects, so the witness listener is never instrumented on it (`instrumented: false`).
     if (!(await execution.attestor.attachToCdp(session, 'oopif')))
-      reportOopifFailure(targetId)(new Error('execution_attestor_install_failed'))
+      throw new Error(`execution_attestor_install_failed: ${targetId}`)
   }
 
   await instrument(rootSend)

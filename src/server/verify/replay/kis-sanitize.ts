@@ -15,6 +15,7 @@ import type {
   BrowserNavigation,
   BrowserSinkCustody,
 } from '../../kernel/causal/adapters/browser-exec-parity.ts'
+import type { MessageReceipt } from '../../kernel/causal/adapters/browser-message-parity.ts'
 import type { IntraTenantRolePremise } from '../../kernel/index.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
@@ -179,7 +180,27 @@ function sanitizeSinkCustody(
     const tuples = n.executingContexts.tuples.map(t => ({ ...t, frameUrl: str(t.frameUrl) }))
     return { ...n, executingContexts: { ...n.executingContexts, tuples } }
   }
-  return { ...c, probe: nav(c.probe), twin: nav(c.twin) }
+  return { ...c, execution: sanitizeExecution(c.execution, str), probe: nav(c.probe), twin: nav(c.twin) }
+}
+
+/**
+ * DJ-CBR-1a: a message delivery's receiver URL and `window.name` run through the same canary-shielded `redact()` (the
+ * sink nonce stays verbatim, so the kernel's off-channel check reads the same verdict on replay); every other arm and
+ * a malformed receipt pass through untouched.
+ */
+function sanitizeExecution(
+  x: BrowserSinkCustody['execution'],
+  str: (v: string) => string,
+): BrowserSinkCustody['execution'] {
+  if (typeof x !== 'object' || x === null || x.kind !== 'cross_origin_message') return x
+  const m: unknown = x.message
+  if (typeof m !== 'object' || m === null) return x
+  const receipt = (r: MessageReceipt): MessageReceipt =>
+    typeof r === 'object' && r !== null && typeof r.receiverUrl === 'string' && typeof r.windowName === 'string'
+      ? { ...r, receiverUrl: str(r.receiverUrl), windowName: str(r.windowName) }
+      : r
+  const message = { ...x.message, probeReceipt: receipt(x.message.probeReceipt), twinReceipt: receipt(x.message.twinReceipt) }
+  return { ...x, message }
 }
 
 /** Token68-safe fingerprint spelling: a wire credential keeps its auth scheme and stays one kernel-readable token. */

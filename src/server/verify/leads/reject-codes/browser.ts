@@ -35,6 +35,13 @@ const HOST = {
   browser_exec_twin_load_unsealed: 'inconclusive',
   browser_exec_stored_write_missing: 'inconclusive',
   browser_exec_stored_write_unrecorded: 'inconclusive',
+  // DJ-CBR-1a Mode-2 message delivery: an executing cross-site round whose message receipt, single executing frame,
+  // request-lossless CDP ledger or host replay twin (run, non-vacuous) the host could not seal is never judged.
+  browser_exec_message_unwitnessed: 'inconclusive',
+  browser_exec_message_frame_ambiguous: 'inconclusive',
+  browser_exec_message_ledger_lossy: 'inconclusive',
+  browser_exec_message_twin_unrun: 'inconclusive',
+  browser_exec_message_twin_vacuous: 'inconclusive',
 } as const satisfies Record<string, NonRefutedRejectClass>
 
 /** Codes the browser-exec settlement may reject with before the kernel runs (a compile error for anything else). */
@@ -67,12 +74,22 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     clean_twin_unserved: 'inconclusive',
     xss_stored_writer_undeclared: 'flash_suppliable',
     viewer_not_attested_persona: 'flash_suppliable',
+    // A callback from another origin than the frame load's (e.g. a Mode-2 canary page invoking the binding itself):
+    // the executing origin was never observed, so the lead stays open (never refuted).
+    witness_origin_mismatch: 'inconclusive',
+    // DJ-CBR-1a `messageGate` / `browser_sink` message custody gaps (host-sealed receipts malformed or unbound).
+    message_delivery_malformed: 'integrity',
+    message_sender_not_canary: 'integrity',
+    message_receipt_unbound: 'integrity',
+    message_witness_unbound: 'integrity',
+    execution_delivery_mismatch: 'integrity',
+    // The twin channel never delivered its inert token: the control is vacuous, never a refutation.
+    message_twin_vacuous: 'inconclusive',
   },
   host: HOST,
   refuted: {
     binding_not_invoked: true,
     witness_not_isolated_binding: true,
-    witness_origin_mismatch: true,
     witness_out_of_navigation: true,
     sink_nonce_weak: true,
     compact_nonce_not_host_minted: true,
@@ -97,5 +114,15 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     frame_precedes_sink_write: true,
     clean_twin_not_viewer: true,
     frame_is_writer_self_render: true,
+    // DJ-CBR-1a message delivery: an untrusted / same-site / opaque-receiver message, execution in another frame,
+    // a message without the nonce, a nonce on the frame URL / fragment / name / load, or execution before receipt.
+    message_untrusted: true,
+    message_sender_not_cross_site: true,
+    message_receiver_origin_mismatch: true,
+    message_receipt_frame_unbound: true,
+    message_lacks_sink_nonce: true,
+    message_probe_carries_nonce: true,
+    message_probe_load_carries_nonce: true,
+    message_host_order_broken: true,
   },
 }
