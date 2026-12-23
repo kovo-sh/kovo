@@ -187,7 +187,9 @@ export function createLockFile(lock: string, text: string): boolean {
 function guardHolderDead(view: LockFileView): boolean {
   const [host, pidText, , bootId = '', pidStart = ''] = view.text.split('\t')
   const pid = Number(pidText)
-  return host === HOST && Number.isInteger(pid) && pid > 0 && !holderAlive(pid, host, bootId, pidStart)
+  return (
+    host === HOST && Number.isInteger(pid) && pid > 0 && !holderAlive(pid, host, bootId, pidStart)
+  )
 }
 
 /** How long a reclaim-guard wait may last: until the protected lock's wait deadline, or while the holder lives. */
