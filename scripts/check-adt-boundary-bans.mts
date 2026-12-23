@@ -21,7 +21,11 @@ import {
 } from './lib/path-aliases.ts'
 import type { LiveShimPooling } from './lib/path-aliases.ts'
 import { enforceBaseRatchet, raisedCountTables } from './lib/ratchet-base-compare.ts'
-import { TIER_FIREWALL_GUIDANCE, TIER_FIREWALL_HINTS, tierBrandRule } from './lib/adt-tier-firewall.mts'
+import {
+  TIER_FIREWALL_GUIDANCE,
+  TIER_FIREWALL_HINTS,
+  tierBrandRule,
+} from './lib/adt-tier-firewall.mts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
 
 const TAG = 'check-adt-boundary-bans'
@@ -332,9 +336,7 @@ function serverSources(root: string, pooling: LiveShimPooling): ServerTree {
       production &&
       CLIPPED_PREVIEW_SCOPES.some(prefix => scope.startsWith(prefix)) &&
       [...CLIPPED_PREVIEW_NAMES].some(name => text.includes(name))
-    const tier =
-      production &&
-      TIER_FIREWALL_HINTS.some(name => text.includes(name))
+    const tier = production && TIER_FIREWALL_HINTS.some(name => text.includes(name))
     specifiers.set(
       absolute,
       Array.from(text.matchAll(RELATIVE_MODULE_HINT), match => match[1]),

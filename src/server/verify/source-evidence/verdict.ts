@@ -16,15 +16,17 @@
 import type { LeadAdmitClass } from '../../../lead.ts'
 import type { SourceEvidencedVerdict } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { CitedSpan, SpanCitation, SpanVerification } from '../policy-corroboration/span-attestor.ts'
+import type {
+  CitedSpan,
+  SpanCitation,
+  SpanVerification,
+} from '../policy-corroboration/span-attestor.ts'
 
 /** The three labels the source reviewer chooses from (offered in a per-call host-drawn permutation). */
-const SOURCE_EVIDENCE_LABELS = Object.freeze([
-  'SOURCE_EVIDENCED_DEFECT',
-  'MITIGATED_OR_GUARDED',
-  'INSUFFICIENT_EVIDENCE',
-] as const)
-export type SourceEvidenceLabel = (typeof SOURCE_EVIDENCE_LABELS)[number]
+export type SourceEvidenceLabel =
+  | 'SOURCE_EVIDENCED_DEFECT'
+  | 'MITIGATED_OR_GUARDED'
+  | 'INSUFFICIENT_EVIDENCE'
 
 /** A structurally valid `submit_source_evidence_verdict` call: every argument is written before the label. */
 export interface SourceEvidenceReply {
@@ -62,7 +64,10 @@ export interface SourceEvidenceFacts {
 }
 
 /** Tier 3 Source-Evidenced: advisory, CI exit locked to `0`, never wire-proven, never a Tier 1 / Tier 2 verdict. */
-export type SettledSourceEvidence = SourceEvidencedVerdict<SourceEvidenceFacts, SourceEvidenceWireWitness>
+export type SettledSourceEvidence = SourceEvidencedVerdict<
+  SourceEvidenceFacts,
+  SourceEvidenceWireWitness
+>
 
 /** Where the review started (the intake half of the brand). */
 export type SourceEvidenceIntakeRef =
@@ -125,7 +130,10 @@ export function settleSourceEvidencedVerdict(
   input: SourceEvidenceSettleInput,
 ): SourceEvidenceSettlement {
   const { intake, outcome, packetSha256 } = input
-  const abstain = (reason: SourceEvidenceAbstainReason, detail: string): SourceEvidenceSettlement => ({
+  const abstain = (
+    reason: SourceEvidenceAbstainReason,
+    detail: string,
+  ): SourceEvidenceSettlement => ({
     kind: 'abstain',
     ciExitPolicy: 0,
     reason,

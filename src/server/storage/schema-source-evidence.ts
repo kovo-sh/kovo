@@ -23,9 +23,7 @@ export function defineSourceEvidencedFindingsTable(runsId: () => AnySQLiteColumn
     SOURCE_EVIDENCED_FINDINGS_TABLE,
     {
       id: text('id').primaryKey().notNull(),
-      runId: text('run_id')
-        .notNull()
-        .references(runsId, { onDelete: 'cascade' }),
+      runId: text('run_id').notNull().references(runsId, { onDelete: 'cascade' }),
       intakeSource: text('intake_source').$type<SourceEvidenceIntakeSource>().notNull(),
       /** `board_messages.id` of a `board_lead`, or `verification_leads.id` of a kernel-rejected lead. */
       sourceLeadRef: text('source_lead_ref').notNull(),

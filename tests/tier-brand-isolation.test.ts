@@ -36,7 +36,10 @@ import type {
 } from '../src/shared/brands.ts'
 import type { FindingSink } from '../src/server/verify/finding-sink.ts'
 import type { JudgedAssessment } from '../src/server/verify/policy-corroboration/verdict.ts'
-import type { CitedSpan, SpanVerification } from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import type {
+  CitedSpan,
+  SpanVerification,
+} from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
   settleSourceEvidencedVerdict,
   type SettledSourceEvidence,
@@ -339,10 +342,14 @@ const span = (path: string, commitSha = COMMIT): CitedSpan => ({
 })
 const verified = (s: CitedSpan): SpanVerification => ({ kind: 'verified', span: s })
 const reply = (over: Partial<SourceEvidenceReply> = {}): SourceEvidenceReply => ({
-  vulnerabilityCase: 'The handler mutates account state from the request body without a signature check.',
-  steelmanDefense: 'Checked the router mounts and the auth middleware; this route is exempted from both.',
-  guardCheckTrace: 'app.ts mounts the route before the session middleware; no handler-level check exists.',
-  missingRuntimeProofReason: 'The sandbox lacked the provider secret, so the handler branch was never reached.',
+  vulnerabilityCase:
+    'The handler mutates account state from the request body without a signature check.',
+  steelmanDefense:
+    'Checked the router mounts and the auth middleware; this route is exempted from both.',
+  guardCheckTrace:
+    'app.ts mounts the route before the session middleware; no handler-level check exists.',
+  missingRuntimeProofReason:
+    'The sandbox lacked the provider secret, so the handler branch was never reached.',
   label: 'SOURCE_EVIDENCED_DEFECT',
   citations: [{ path: 'src/routes/hook.ts', startLine: 42, endLine: 68 }],
   ...over,
@@ -364,9 +371,14 @@ const settle = (
 const replied = (
   over: Partial<SourceEvidenceReply> = {},
   checks: readonly SpanVerification[] = [verified(span('src/routes/hook.ts'))],
-  spanClaim: Extract<SourceEvidenceOutcome, { kind: 'replied' }>['spanClaim'] = { kind: 'consistent' },
+  spanClaim: Extract<SourceEvidenceOutcome, { kind: 'replied' }>['spanClaim'] = {
+    kind: 'consistent',
+  },
 ): SourceEvidenceOutcome => ({ kind: 'replied', reply: reply(over), checks, spanClaim })
-const minted = (outcome: SourceEvidenceOutcome, intake?: SourceEvidenceIntakeRef): SettledSourceEvidence => {
+const minted = (
+  outcome: SourceEvidenceOutcome,
+  intake?: SourceEvidenceIntakeRef,
+): SettledSourceEvidence => {
   const r = settle(outcome, intake)
   assert.equal(r.kind, 'source_evidenced', JSON.stringify(r))
   if (r.kind !== 'source_evidenced') throw new Error('unreachable')
@@ -383,7 +395,12 @@ describe('settleSourceEvidencedVerdict (Tier 3 Source-Evidenced host gate)', () 
       ['source_evidenced', false, false, false, 0, 'SOURCE_EVIDENCED_DEFECT'],
     )
     assert.deepEqual([v.intakeSource, v.wireWitness, v.citedSpans.length], ['board_lead', null, 1])
-    const witness = { leadId: 'lead-1', kisSnapshotId: 'kis-1', admitClass: 'safety_blocked_destructive', rejectCode: 'r' } as const
+    const witness = {
+      leadId: 'lead-1',
+      kisSnapshotId: 'kis-1',
+      admitClass: 'safety_blocked_destructive',
+      rejectCode: 'r',
+    } as const
     const k = minted(replied(), { intakeSource: 'kernel_reject_unreviewed', wireWitness: witness })
     assert.deepEqual([k.intakeSource, k.wireWitness], ['kernel_reject_unreviewed', witness])
   })
@@ -397,7 +414,12 @@ describe('settleSourceEvidencedVerdict (Tier 3 Source-Evidenced host gate)', () 
     assert.equal(reason({ kind: 'malformed', detail: 'label_not_offered' }), 'malformed_reply')
     assert.equal(reason(replied({ label: 'MITIGATED_OR_GUARDED' })), 'label_mitigated_or_guarded')
     assert.equal(reason(replied({ label: 'INSUFFICIENT_EVIDENCE' })), 'label_insufficient_evidence')
-    for (const field of ['vulnerabilityCase', 'steelmanDefense', 'guardCheckTrace', 'missingRuntimeProofReason'] as const)
+    for (const field of [
+      'vulnerabilityCase',
+      'steelmanDefense',
+      'guardCheckTrace',
+      'missingRuntimeProofReason',
+    ] as const)
       assert.equal(reason(replied({ [field]: '   ' })), 'blank_argument', field)
     assert.equal(reason(replied({ citations: [] }, [])), 'no_citation')
     const rejected: SpanVerification = {
@@ -407,9 +429,18 @@ describe('settleSourceEvidencedVerdict (Tier 3 Source-Evidenced host gate)', () 
     }
     assert.equal(reason(replied({}, [rejected])), 'span_unverified')
     // A span resolved at any other commit than the review's pinned intake commit never verifies.
-    assert.equal(reason(replied({}, [verified(span('src/routes/hook.ts', 'd'.repeat(40)))])), 'span_unverified')
-    assert.equal(reason(replied({}, undefined, { kind: 'mismatch', detail: 'x' })), 'span_claim_mismatch')
-    assert.equal(reason(replied({}, undefined, { kind: 'check_failed', detail: 'x' })), 'span_claim_check_failed')
+    assert.equal(
+      reason(replied({}, [verified(span('src/routes/hook.ts', 'd'.repeat(40)))])),
+      'span_unverified',
+    )
+    assert.equal(
+      reason(replied({}, undefined, { kind: 'mismatch', detail: 'x' })),
+      'span_claim_mismatch',
+    )
+    assert.equal(
+      reason(replied({}, undefined, { kind: 'check_failed', detail: 'x' })),
+      'span_claim_check_failed',
+    )
   })
 })
 
@@ -437,32 +468,65 @@ describe('source_evidenced_findings store', () => {
     const { storage, runId } = await tier3Store(t)
     const row = storage.recordSourceEvidencedFinding(runId, subject, minted(replied()), 'flash')
     assert.deepEqual(
-      [row.tier, row.exportedTier, row.wireProven, row.ciExitPolicy, row.intakeSource, row.wireWitness, row.method],
+      [
+        row.tier,
+        row.exportedTier,
+        row.wireProven,
+        row.ciExitPolicy,
+        row.intakeSource,
+        row.wireWitness,
+        row.method,
+      ],
       ['source_evidenced', 'tier_3_source_evidenced', false, 0, 'board_lead', null, 'POST'],
     )
     assert.equal(row.citedSpans.length, 1)
     assert.ok(!('text' in row.citedSpans[0]!), 'span text is never stored')
-    const again = storage.recordSourceEvidencedFinding(runId, subject, minted(replied({ steelmanDefense: 'other' })), 'flash')
+    const again = storage.recordSourceEvidencedFinding(
+      runId,
+      subject,
+      minted(replied({ steelmanDefense: 'other' })),
+      'flash',
+    )
     assert.equal(again.id, row.id, 'one row per (run, origin, operation, class)')
     assert.equal(again.steelmanDefense, row.steelmanDefense)
     assert.equal(storage.listSourceEvidencedFindingsForRun(runId).length, 1)
     const dismissed = storage.dismissSourceEvidencedFinding(runId, row.id, 'expected by design')
-    assert.deepEqual([dismissed.operatorDisposition, dismissed.operatorNote], ['dismissed', 'expected by design'])
+    assert.deepEqual(
+      [dismissed.operatorDisposition, dismissed.operatorNote],
+      ['dismissed', 'expected by design'],
+    )
     // The Tier 3 rows never reach Tier 1 findings or the Tier 2 Judged store.
     const count = (table: string) =>
-      (storage.client.prepare(`SELECT count(*) AS n FROM ${table} WHERE run_id = ?`).get(runId) as { n: number }).n
+      (
+        storage.client
+          .prepare(`SELECT count(*) AS n FROM ${table} WHERE run_id = ?`)
+          .get(runId) as { n: number }
+      ).n
     assert.deepEqual([count('findings'), count('policy_corroborated_assessments')], [0, 0])
   })
 
   it('a kernel-reject row binds its witness lead; the intake CHECK refuses a board lead carrying wire context', async t => {
     const { storage, runId } = await tier3Store(t)
-    const witness = { leadId: 'lead-7', kisSnapshotId: 'kis-7', admitClass: 'unseedable_custody', rejectCode: 'r' } as const
-    const verdict = minted(replied(), { intakeSource: 'kernel_reject_unreviewed', wireWitness: witness })
+    const witness = {
+      leadId: 'lead-7',
+      kisSnapshotId: 'kis-7',
+      admitClass: 'unseedable_custody',
+      rejectCode: 'r',
+    } as const
+    const verdict = minted(replied(), {
+      intakeSource: 'kernel_reject_unreviewed',
+      wireWitness: witness,
+    })
     assert.throws(
       () => storage.recordSourceEvidencedFinding(runId, subject, verdict, 'flash'),
       /is not the reviewed intake row/,
     )
-    const row = storage.recordSourceEvidencedFinding(runId, { ...subject, sourceLeadRef: 'lead-7' }, verdict, 'flash')
+    const row = storage.recordSourceEvidencedFinding(
+      runId,
+      { ...subject, sourceLeadRef: 'lead-7' },
+      verdict,
+      'flash',
+    )
     assert.deepEqual(row.wireWitness, witness)
     const insert = (intake: string, kis: string | null) =>
       storage.client
@@ -474,7 +538,15 @@ describe('source_evidenced_findings store', () => {
            VALUES (?, ?, ?, 'ref', ?, ?, ?, 'o', 'GET', '/x', 'GET /x', ?, 'SOURCE_EVIDENCED_DEFECT', 'c', 's', 'g',
              'm', '[{}]', 'sha', 'p', 'flash', 1, 1)`,
         )
-        .run(`raw-${intake}-${kis}`, runId, intake, kis, kis && 'premise_gap', kis && 'r', `class-${intake}-${kis}`)
+        .run(
+          `raw-${intake}-${kis}`,
+          runId,
+          intake,
+          kis,
+          kis && 'premise_gap',
+          kis && 'r',
+          `class-${intake}-${kis}`,
+        )
     assert.throws(() => insert('board_lead', 'kis-x'), /CHECK constraint failed/)
     assert.throws(() => insert('kernel_reject_unreviewed', null), /CHECK constraint failed/)
   })
@@ -482,7 +554,10 @@ describe('source_evidenced_findings store', () => {
   it('a read-only pre-upgrade snapshot without the table verifies and lists empty; a migrated store fails closed', async t => {
     const { dir, storage, runId } = await tier3Store(t)
     storage.client.exec('DROP TABLE source_evidenced_findings')
-    assert.throws(() => verifyStoreSchema(storage.client, 'migrated'), /missing table "source_evidenced_findings"/)
+    assert.throws(
+      () => verifyStoreSchema(storage.client, 'migrated'),
+      /missing table "source_evidenced_findings"/,
+    )
     assert.doesNotThrow(() => verifyStoreSchema(storage.client, 'read_only_snapshot'))
     storage.client.exec('PRAGMA wal_checkpoint(TRUNCATE)')
     const readOnly = new Store(dir, { readOnly: true })
@@ -494,8 +569,11 @@ describe('source_evidenced_findings store', () => {
     const { dir } = await tier3Store(t)
     const db = new DatabaseSync(join(dir, 'kovo.sqlite'), { readOnly: true })
     t.after(() => db.close())
-    const columns = (db.prepare('PRAGMA table_info(board_messages)').all() as { name: string }[]).map(c => c.name)
-    for (const column of ['source', 'area', 'route', 'oracle', 'raw_body']) assert.ok(columns.includes(column), column)
+    const columns = (
+      db.prepare('PRAGMA table_info(board_messages)').all() as { name: string }[]
+    ).map(c => c.name)
+    for (const column of ['source', 'area', 'route', 'oracle', 'raw_body'])
+      assert.ok(columns.includes(column), column)
   })
 })
 
@@ -522,7 +600,8 @@ function adtBaseline(files: Record<string, string>): Record<string, number> {
 }
 
 describe('check-adt-boundary-bans tier firewall (real process)', () => {
-  const NAMES_TIER3 = "import type { SourceEvidencedVerdict } from '../../shared/brands.ts'\nexport type X = SourceEvidencedVerdict<object, object>\n"
+  const NAMES_TIER3 =
+    "import type { SourceEvidencedVerdict } from '../../shared/brands.ts'\nexport type X = SourceEvidencedVerdict<object, object>\n"
   it('counts a SourceEvidencedVerdict named in the Judged or confirmation seam; the Tier 3 owner stays quiet', () => {
     assert.deepEqual(
       adtBaseline({
@@ -530,7 +609,10 @@ describe('check-adt-boundary-bans tier firewall (real process)', () => {
         'src/server/verify/finding-sink.ts': NAMES_TIER3,
         'src/server/verify/source-evidence/verdict.ts': NAMES_TIER3,
       }),
-      { 'src/server/orchestration/run-session-judged.ts': 2, 'src/server/verify/finding-sink.ts': 2 },
+      {
+        'src/server/orchestration/run-session-judged.ts': 2,
+        'src/server/verify/finding-sink.ts': 2,
+      },
     )
   })
   it('clean twin: the Judged seam naming its own Tier 2 brand is quiet', () => {

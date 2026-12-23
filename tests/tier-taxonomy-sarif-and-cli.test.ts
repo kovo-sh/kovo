@@ -278,7 +278,8 @@ test('SARIF + CLI summary + leads.json separate all four tiers; only Tier 1 is c
     ['review', 'none', 'tier_1_5_judged', false, 0],
   )
   assert.equal(t15!.k.tier, 'judged')
-  assert.equal(JSON.stringify(withRows).includes('Tier 2 Judged'), false)
+  // Judged displays as Tier 2 (machine token `tier_1_5_judged` unchanged); the retired `Tier 1.5` label never ships.
+  assert.equal(JSON.stringify(withRows).includes('Tier 1.5'), false)
 
   const [t2] = kovoOf(k => k.leadId === tier2.id)
   assert.ok(t2!.r.message.text.startsWith('[Tier 2 Runtime-Evidenced Lead — not confirmed]'))

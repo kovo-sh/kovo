@@ -32,7 +32,8 @@ const NEUTRAL_HELPERS = [
   `${SERVER}/orchestration/pinned-repo-reviewer.ts`,
 ] as const
 
-const isSource = (rel: string): boolean => /\.tsx?$/.test(rel) && !/\.(?:test|spec)\.tsx?$/.test(rel)
+const isSource = (rel: string): boolean =>
+  /\.tsx?$/.test(rel) && !/\.(?:test|spec)\.tsx?$/.test(rel)
 
 interface Zones {
   readonly tier3: ReadonlySet<string>
@@ -41,7 +42,8 @@ interface Zones {
 
 function zonesOf(ctx: RepoInvariantContext, out: string[]): Zones {
   const tier3 = new Set<string>(TIER3_FILES)
-  if (ctx.exists(TIER3_DIR)) for (const rel of ctx.files(TIER3_DIR)) if (isSource(rel)) tier3.add(rel)
+  if (ctx.exists(TIER3_DIR))
+    for (const rel of ctx.files(TIER3_DIR)) if (isSource(rel)) tier3.add(rel)
   const tier12 = new Map<string, 'Tier 1' | 'Tier 2'>()
   for (const rel of TIER1_FILES) tier12.set(rel, 'Tier 1')
   for (const name of ctx.list(FINDINGS_REPO_DIR))
@@ -92,7 +94,8 @@ export const invariant: RepoInvariant = {
       [TIER3_FILES[0]]: "import { t } from '../schema.ts'\nexport const r = t\n",
       [TIER3_FILES[1]]: 'export const t = 1\n',
       [`${SERVER}/storage/schema.ts`]: "export { t } from './schema-source-evidence.ts'\n",
-      [`${FINDINGS_REPO_DIR}/findings.ts`]: "import { t } from '../schema.ts'\nexport const f = t\n",
+      [`${FINDINGS_REPO_DIR}/findings.ts`]:
+        "import { t } from '../schema.ts'\nexport const f = t\n",
       [TIER1_FILES[0]]: 'export const sink = 1\n',
       [TIER1_FILES[1]]: "import { sink } from '../finding-sink.ts'\nexport const s = sink\n",
       ...Object.fromEntries([...JUDGED_SEAM_FILES].map(rel => [rel, 'export const judged = 1\n'])),
@@ -112,8 +115,7 @@ export const invariant: RepoInvariant = {
         "import type { S } from './source-evidence/verdict.ts'\nexport type Sink = S\n",
       [TIER1_FILES[1]]: 'export const s = 1\n',
       ...Object.fromEntries([...JUDGED_SEAM_FILES].map(rel => [rel, 'export const judged = 1\n'])),
-      [NEUTRAL_HELPERS[1]]:
-        "import { judged } from './verdict.ts'\nexport const span = judged\n",
+      [NEUTRAL_HELPERS[1]]: "import { judged } from './verdict.ts'\nexport const span = judged\n",
     },
   },
 }
