@@ -35,6 +35,7 @@ import {
   coalesceWindowMs,
   drainRollingTrain,
   queuePath,
+  readQueue,
   trainPush,
   type CoalesceYield,
   type ConsumeCycleResult,
@@ -268,6 +269,7 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
   const onChange = () => {
     debounce ??= setTimeout(() => {
       debounce = null
+      noteQueue() // a new unverified head re-checks now, even while a cycle gates
       wakeNow()
     }, WAKE_DEBOUNCE_MS)
   }
@@ -276,6 +278,16 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
   const intervalMs = opts.interval * 1000
   const { windowMs } = config
   const recheck = createPostLandingRecheck({ repo: opts.repo, base: opts.base, file, log })
+  /** The queue's unverified heads re-check before they lead (merge-train-standing-consumer.mts `onQueue`). */
+  const noteQueue = () => {
+    try {
+      recheck.onQueue(readQueue(file).entries)
+    } catch (err) {
+      log(
+        `QUEUED_RECHECK_FAILED fault=queue_read ${(err as Error).message} (no unverified re-check started)`,
+      )
+    }
+  }
   const drainDeps = {
     file,
     lockPath: deps.lockPath,
@@ -320,6 +332,7 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     sweepTimer = setInterval(sweepIfReady, intervalMs)
     while (!stopping) {
       try {
+        noteQueue()
         if (existsSync(deps.redLock)) {
           const fixForward = await deps.onRedFixForward(abort.signal)
           if (fixForward.kind === 'attempted' && !existsSync(deps.redLock)) continue // landed: resume

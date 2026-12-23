@@ -11,8 +11,8 @@
  *     (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`), whichever producer enqueues it (remerge, orphan repair, discovery,
  *     `--skip-check`); a new head re-checks, and a main move re-arms the same head (`PRE_ENQUEUE_FAIL_REARMED`);
  *   - otherwise the ticket carries the typed `PreEnqueueFact` of its head's latest check (`preEnqueue` on the queue
- *     entry, shown by `--status`): an `unverified` ticket (the check reached no verdict) gates solo, and only an
- *     emergency critical-lane claim proceeds while it is in flight (merge-train-critical-scope.mts `unverifiedHold`);
+ *     entry, shown by `--status`): an `unverified` ticket (the check reached no verdict) gates solo, and a
+ *     speculative candidate stacks on it like on any head (merge-train-speculative.mts);
  *   - a torn / malformed row (read, then failed to parse) is logged once (`PRE_ENQUEUE_VERDICT_UNREADABLE`, ledgered
  *     for `--status`) and replaced by an `inconclusive` row: that key re-checks (gates solo), never a pass, and no
  *     other key is blocked;

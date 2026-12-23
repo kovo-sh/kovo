@@ -30,8 +30,9 @@
  * the one windowed). The claimed lane's bound uses that lane's p; an empty lane window adds no bound.
  *
  * An `unverified` ticket (its pre-enqueue check reached no verdict, pre-enqueue-deferral.mts) is never grouped:
- * `isolateUnverified` claims it alone when it leads, else leaves it queued, and `unverifiedInFlight` holds every
- * other claim (a speculative batch or a critical ticket stacked on its candidate) while it gates. A ticket whose
+ * `isolateUnverified` claims it alone when it leads, else leaves it queued. It never holds the train: while it gates,
+ * a speculative batch or a critical ticket stacks on its candidate like on any head (merge-train-speculative.mts),
+ * discarded if it fails. A ticket whose
  * check re-runs in the background (`recheck_pending`, merge-train-unverified-recheck.mts) is never claimed while its
  * owner lives (`recheckPendingHold`): verified tickets behind it batch; its re-check's outcome decides what it becomes.
  */
@@ -39,6 +40,7 @@ import type { BootIdentity } from './boot-safe-lock.mts'
 import { assertNever, runFaultRow, settleRow } from './merge-infra-verdict.mts'
 import { isUnverifiedTicket, recheckPendingFact } from './pre-enqueue-deferral.mts'
 import { claimEndedByStop } from './merge-train-claim-stop.mts'
+import { inCriticalScope } from './merge-train-critical-scope.mts'
 import { settleRequeue } from './merge-train-first-enqueue.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { entryPriority, isKernelTicket } from './merge-train-priority.mts'
@@ -604,6 +606,19 @@ export function reclaimDeadClaims(
   return [...[...byPid].map(([from, k]) => `RECLAIMED n=${k} ${from}`), ...exhausted]
 }
 
+/**
+ * Is `e` a queued `unverified` ticket a re-check pass picks up (merge-train-unverified-recheck.mts)? An EMERGENCY
+ * critical one is not: the emergency lane claims it alone at once (parking it behind a re-check delays a red-main fix).
+ */
+export function awaitsRecheck(e: {
+  readonly state?: unknown
+  readonly preEnqueue?: unknown
+  readonly priority?: unknown
+  readonly laneAdmission?: unknown
+}): boolean {
+  return e.state === 'queued' && isUnverifiedTicket(e) && !inCriticalScope(e, 'emergency')
+}
+
 /** The claimable tickets (claim order) a claim may group: an unverified lead alone, else every verified one. */
 export function isolateUnverified<
   T extends { readonly branch: string; readonly preEnqueue?: unknown },
@@ -625,20 +640,6 @@ export function isolateUnverified<
       ? `CLAIM_UNVERIFIED_LEFT_QUEUED branches=${left.join(',')} (gates solo when it leads)`
       : null,
   }
-}
-
-/** The in-flight unverified ticket of a live claim (nothing else is claimed while it gates), else null. */
-export function unverifiedInFlight<
-  T extends {
-    readonly state?: unknown
-    readonly claimedBy?: unknown
-    readonly preEnqueue?: unknown
-  },
->(entries: readonly T[], alive: (pid: unknown) => boolean): T | null {
-  return (
-    entries.find(e => e.state === 'in_flight' && alive(e.claimedBy) && isUnverifiedTicket(e)) ??
-    null
-  )
 }
 
 /**
