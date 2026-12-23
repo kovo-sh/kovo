@@ -149,7 +149,9 @@ export interface RejectCodeWitnessContext {
  * `intra_tenant_rbac`. One predicate, so the persisted label never misses the RBAC-scoped ceiling below.
  */
 const isRbacLeadOracle = (oracle: string | undefined): boolean =>
-  oracle === 'access_control' || oracle === 'intra_tenant_rbac' || oracle === 'intra_tenant_rbac_bfla'
+  oracle === 'access_control' ||
+  oracle === 'intra_tenant_rbac' ||
+  oracle === 'intra_tenant_rbac_bfla'
 
 /**
  * DJ-VIS S3: a premise-verified RBAC write the app answers with no HTTP-readable state delta (a bodyless `204` with no

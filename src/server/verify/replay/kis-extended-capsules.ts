@@ -423,7 +423,8 @@ function headerBagOf(h: WireHeadersLike | null | undefined): Record<string, stri
   for (const [name, value] of Object.entries(h)) {
     if (value === null || value === undefined) continue
     if (typeof value === 'string') out.set(name, value)
-    else if (value.length === 1 || name.toLowerCase() !== 'location') out.set(name, value.join(', '))
+    else if (value.length === 1 || name.toLowerCase() !== 'location')
+      out.set(name, value.join(', '))
   }
   return Object.fromEntries(out)
 }
