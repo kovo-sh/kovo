@@ -387,11 +387,10 @@ function simulateKv(
 }
 
 /** The session table one or more transports serve: registered sessions plus their telemetry / tape readers. */
-export interface SynthRouter
-  extends Pick<
-    SynthLlmServer,
-    'registerSession' | 'getTelemetry' | 'getTape' | 'getLabels'
-  > {
+export interface SynthRouter extends Pick<
+  SynthLlmServer,
+  'registerSession' | 'getTelemetry' | 'getTape' | 'getLabels'
+> {
   session(sessionId: string): SessionState | undefined
 }
 
@@ -530,7 +529,11 @@ async function serveRequest(
     countFault(st, `http:${faults.http.kind}`)
     if (isHardNonRetryableHttpFault(faults.http) && st.telemetry.verdictCalls === 0)
       st.telemetry.hardFaultsBeforeFirstVerdict += 1
-    if ((await executeHttpFault(res, faults.http, clock.sleep, clock.now)) === 'handled' || res.destroyed) return
+    if (
+      (await executeHttpFault(res, faults.http, clock.sleep, clock.now)) === 'handled' ||
+      res.destroyed
+    )
+      return
   }
   // Only verdict calls the product can actually receive count as activity (an L1 fault never delivers them).
   st.telemetry.verdictCalls += verdicts

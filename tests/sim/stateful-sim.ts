@@ -187,7 +187,7 @@ class TimerHeap {
   }
 
   #siftUp(from: number): void {
-    for (let at = from; at > 0; ) {
+    for (let at = from; at > 0;) {
       const parent = (at - 1) >> 1
       if (!firesBefore(this.#heap[at]!, this.#heap[parent]!)) return
       this.#swap(at, parent)
@@ -196,7 +196,7 @@ class TimerHeap {
   }
 
   #siftDown(from: number): void {
-    for (let at = from; ; ) {
+    for (let at = from; ;) {
       let least = at
       for (const child of [2 * at + 1, 2 * at + 2])
         if (child < this.#heap.length && firesBefore(this.#heap[child]!, this.#heap[least]!))

@@ -56,7 +56,9 @@ export function createSimTarget(mode: 'vulnerable' | 'hardened', seed: number): 
       })
       const wire = Buffer.from(JSON.stringify(json))
       const read = options.readBody === true && method !== 'HEAD'
-      const rawBytes = read ? wire.subarray(0, options.maxBodyBytes ?? wire.length) : Buffer.alloc(0)
+      const rawBytes = read
+        ? wire.subarray(0, options.maxBodyBytes ?? wire.length)
+        : Buffer.alloc(0)
       return {
         status,
         headers: { 'content-type': 'application/json', 'content-length': String(wire.length) },

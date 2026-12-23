@@ -139,7 +139,10 @@ describe('HTTP listener vs in-process fetch', () => {
     const sse = textOf(await agree('clean-sse', session(), post(turn(true))))
     assert.match(sse, /^event: response\.created\n/)
     assert.ok(sse.includes('héllo → wörld ✓') && sse.endsWith('data: [DONE]\n\n'))
-    const keys = server.getTape('clean-sse').trace().map(e => e.sessionKey)
+    const keys = server
+      .getTape('clean-sse')
+      .trace()
+      .map(e => e.sessionKey)
     assert.ok(keys.length > 0 && keys.every(k => k.includes('conformance-session')))
     const json = textOf(await agree('clean-json', session(), post(turn(false))))
     assert.equal((JSON.parse(json) as { status: string }).status, 'completed')
@@ -176,7 +179,10 @@ describe('HTTP listener vs in-process fetch', () => {
       return seen.kind === 'response' ? seen.status : seen.kind
     }
     assert.equal(await status('bad-json', session(), post('{')), 400)
-    assert.equal(await status('unknown', session(), post(turn(true)), '/s/absent/v1/responses'), 404)
+    assert.equal(
+      await status('unknown', session(), post(turn(true)), '/s/absent/v1/responses'),
+      404,
+    )
     assert.equal(await status('models', session(), { method: 'GET' }, '/v1/models'), 200)
     const plan = (): never => {
       throw new RangeError('planner')
@@ -203,7 +209,11 @@ describe('HTTP listener vs in-process fetch', () => {
     await assert.rejects(pending, err => err === reason)
     release.resolve()
     await new Promise<void>(resolve => setImmediate(resolve))
-    assert.equal(router.getTelemetry('default').sseFramesSent, 0, 'nothing is served to a gone peer')
+    assert.equal(
+      router.getTelemetry('default').sseFramesSent,
+      0,
+      'nothing is served to a gone peer',
+    )
   })
 })
 
@@ -233,7 +243,11 @@ describe('virtual timers', () => {
       },
     ])
     assert.deepEqual(log, ['ran@0', 't10@10', 't30@30', 't40@40', 'woke@45'])
-    assert.equal(scheduler.pendingTimerCount(), 1, 'the 50 ms timer outlives the batch and stays visible')
+    assert.equal(
+      scheduler.pendingTimerCount(),
+      1,
+      'the 50 ms timer outlives the batch and stays visible',
+    )
     assert.throws(() => scheduler.scheduleAfter(-1, () => {}), RangeError)
     assert.throws(() => scheduler.scheduleAfter(Number.NaN, () => {}), RangeError)
   })
@@ -283,14 +297,13 @@ describe('virtual timers', () => {
           name: 'two stalled turns',
           run: async (world, ctx) => {
             const router = createSynthRouter(session({ sse: { kind: 'idle_stall', ms: HOUR_MS } }))
-            const client =
-              (name: string) => async (_yieldPoint: unknown, clock: VirtualClock) => {
-                const send = createSynthFetch(router, synthClock(clock))
-                const res = await send(`${BASE}/v1/responses`, post(turn(true), `session-${name}`))
-                await res.text()
-                assert.equal(clock.nowMs(), HOUR_MS)
-                world.finished.push(name)
-              }
+            const client = (name: string) => async (_yieldPoint: unknown, clock: VirtualClock) => {
+              const send = createSynthFetch(router, synthClock(clock))
+              const res = await send(`${BASE}/v1/responses`, post(turn(true), `session-${name}`))
+              await res.text()
+              assert.equal(clock.nowMs(), HOUR_MS)
+              world.finished.push(name)
+            }
             await ctx.concurrently([client('a'), client('b')])
           },
         },
@@ -305,7 +318,11 @@ describe('virtual timers', () => {
     assert.equal(report.trace.steps[0]!.schedulePicks.length, 2)
     for (let i = 0; i < 2; i += 1) {
       orders.length = 0
-      const again: SimReport = await runStatefulSim(model, { ...search, trials: 0, replay: report.token })
+      const again: SimReport = await runStatefulSim(model, {
+        ...search,
+        trials: 0,
+        replay: report.token,
+      })
       assert.equal(again.kind === 'failed' && again.token, report.token)
       assert.equal(orders[0], 'ba')
     }
@@ -372,9 +389,15 @@ describe('sim-transport', () => {
   it('the real broker reads the vulnerable and hardened twins, identically on every run', async () => {
     const vulnerable = await peerRead('vulnerable')
     const hardened = await peerRead('hardened')
-    assert.deepEqual(vulnerable.exchanges.map(e => e.status), [201, 200, 200])
+    assert.deepEqual(
+      vulnerable.exchanges.map(e => e.status),
+      [201, 200, 200],
+    )
     assert.match(vulnerable.exchanges[2]!.body, /canary-1/)
-    assert.deepEqual(hardened.exchanges.map(e => e.status), [201, 200, 403])
+    assert.deepEqual(
+      hardened.exchanges.map(e => e.status),
+      [201, 200, 403],
+    )
     assert.doesNotMatch(hardened.exchanges[2]!.body, /canary-1/)
     assert.deepEqual(vulnerable.requests, [
       'POST /api/records',

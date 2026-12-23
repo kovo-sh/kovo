@@ -677,10 +677,7 @@ export class KvCacheSimulator {
 }
 
 /** Realistic provider error for a KV-simulation rejection (context overflow / breakpoint limit). */
-export function sendKvRejection(
-  res: WireSink,
-  outcome: Exclude<KvOutcome, { kind: 'ok' }>,
-): void {
+export function sendKvRejection(res: WireSink, outcome: Exclude<KvOutcome, { kind: 'ok' }>): void {
   const message =
     outcome.kind === 'context_overflow'
       ? `This model's maximum context length is ${outcome.limit} tokens. However, your messages resulted in ` +

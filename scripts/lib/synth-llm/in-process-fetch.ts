@@ -6,12 +6,7 @@
  * A TCP reset errors the response body stream the way undici reports a dropped socket (`TypeError: terminated`, cause
  * `UND_ERR_SOCKET`). Over real HTTP the reset can also beat the response head, in which case `fetch` itself rejects.
  */
-import {
-  handleSynthRequest,
-  MAX_BODY_BYTES,
-  type SynthClock,
-  type SynthRouter,
-} from './server.ts'
+import { handleSynthRequest, MAX_BODY_BYTES, type SynthClock, type SynthRouter } from './server.ts'
 import type { WireSink } from './wire.ts'
 
 export function createSynthFetch(router: SynthRouter, clock: SynthClock): typeof fetch {
