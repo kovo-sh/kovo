@@ -277,7 +277,8 @@ export function checkRunLimit(
 ): V9TerminationReason | null {
   const latched = metrics.terminationReason
   if (latched !== 'completed' && latched !== 'timed_out') return latched
-  if (host.signal.aborted) return latched === 'timed_out' ? latched : (metrics.terminationReason = 'aborted')
+  if (host.signal.aborted)
+    return latched === 'timed_out' ? latched : (metrics.terminationReason = 'aborted')
   const { atMs, settleGraceMs } = resolveRunDeadline(deadline)
   const now = host.runtime.wallNow()
   if (latched === 'timed_out' || now >= atMs) {

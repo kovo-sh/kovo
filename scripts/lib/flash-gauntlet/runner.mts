@@ -489,7 +489,8 @@ async function runLiveCell(
     const repo = statsOf(served)
     if (summary.kind === 'inconclusive') return { repo, outcome: summary }
     const { score, sarifPath } = summary.value
-    if (score.confirmed === 0) return { repo, outcome: conclusive({ ...score, plantedConfirmed: 0 }) }
+    if (score.confirmed === 0)
+      return { repo, outcome: conclusive({ ...score, plantedConfirmed: 0 }) }
     try {
       if (sarifPath === null) throw new Error('summary.json names no sarifPath')
       const at = { gc, variant, repo: served.repo, sarifPath }

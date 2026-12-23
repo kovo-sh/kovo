@@ -130,7 +130,10 @@ const REPORT = z.object({
     .min(1),
   gate: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('pass') }),
-    z.object({ kind: z.literal('fail'), reasons: z.array(z.object({ kind: z.string(), detail: z.string().optional() })) }),
+    z.object({
+      kind: z.literal('fail'),
+      reasons: z.array(z.object({ kind: z.string(), detail: z.string().optional() })),
+    }),
   ]),
 })
 type ProbeReport = z.infer<typeof REPORT>
@@ -160,8 +163,7 @@ function scoreOf(r: ProbeReport, label: string): InfraVerdict<Score> {
     const first = r.cells.find(c => c.outcome.kind === 'inconclusive')?.outcome
     const cutOff =
       r.gate.kind === 'fail' ? r.gate.reasons.find(x => x.kind === 'twin_inconclusive') : undefined
-    const why =
-      first?.kind === 'inconclusive' ? first.detail : (cutOff?.detail ?? 'unnamed cell')
+    const why = first?.kind === 'inconclusive' ? first.detail : (cutOff?.detail ?? 'unnamed cell')
     return inconclusive('no_verdict', `${label}: ${r.inconclusive} inconclusive cell(s): ${why}`)
   }
   const confirmed = r.cells.flatMap(c =>

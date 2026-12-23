@@ -200,7 +200,10 @@ describe('2. the deadline settles proofs in flight', () => {
     assert.equal(gate.signal.aborted, false)
     await assert.rejects(kernel.runProofScript(PROOF), /no new round may start/)
     await assert.rejects(
-      kernel.runExploreScript({ script: 's', autoMatrix: { kind: 'off', reason: 'agent_explore_round' } }),
+      kernel.runExploreScript({
+        script: 's',
+        autoMatrix: { kind: 'off', reason: 'agent_explore_round' },
+      }),
       /no new round may start/,
     )
     f.release(CONFIRMED)
@@ -281,7 +284,12 @@ async function operatorDataDir(): Promise<string> {
   const store = new Store(dir, { autoRecover: false })
   try {
     const { providerId } = saveModelProvider(
-      { name: 'p', endpoint: 'https://api.example/v1', protocol: 'responses', key: 'sk-test-key-0001' },
+      {
+        name: 'p',
+        endpoint: 'https://api.example/v1',
+        protocol: 'responses',
+        key: 'sk-test-key-0001',
+      },
       store,
     )
     const rates = { inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 }

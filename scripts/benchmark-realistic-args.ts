@@ -700,8 +700,7 @@ export function parseRealisticArgs(
     concurrency,
     workerConcurrency,
     workerConcurrencyOverride,
-    engineMaxDurationMs:
-      a['max-duration-ms'] === undefined ? null : maxDurationMs,
+    engineMaxDurationMs: a['max-duration-ms'] === undefined ? null : maxDurationMs,
     ...(dataDirRaw ? { dataDir: isAbsolute(dataDirRaw) ? dataDirRaw : resolve(dataDirRaw) } : {}),
     noLlm,
     conventionalWordlist: a['conventional-wordlist'] === true,
