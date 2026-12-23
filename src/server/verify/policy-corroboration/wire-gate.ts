@@ -53,7 +53,7 @@ import {
   responseLeavesOf,
   restrictingPeerDenials,
   sameOperationFactsOf,
-  servesAnonymousData,
+  servesAnonymously,
 } from './wire-facts.ts'
 
 export type Tier2WireGateReason =
@@ -275,7 +275,7 @@ function controlGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2Wire
 function publicObjectGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGateResult {
   if (anonVetoScopeOf(snapshot) === 'non_authz') return PASS
   const served = sameOperationFactsOf(snapshot, probe).some(
-    f => f.path === probe.path && isAnonymousKisFact(snapshot, f) && servesAnonymousData(f),
+    f => f.path === probe.path && isAnonymousKisFact(snapshot, f) && servesAnonymously(f),
   )
   return served
     ? refuse(

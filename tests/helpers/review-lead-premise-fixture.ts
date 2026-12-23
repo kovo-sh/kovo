@@ -23,7 +23,7 @@ export const PERSONAS = new Map([
   ['owner_a', { tenantRef: 'tenant-a', privilege: 'owner' }],
   ['member_a', { tenantRef: 'tenant-a', privilege: 'member' }],
   ['viewer_a', { tenantRef: 'tenant-a', privilege: 'viewer' }],
-  ['member_a2', { tenantRef: 'tenant-a', privilege: 'member' }],
+  ['editor_a', { tenantRef: 'tenant-a', privilege: 'editor' }],
 ])
 export const PREMISE = {
   kind: 'role_defining_mutation',
@@ -62,8 +62,13 @@ export function kx(
   }
 }
 
-/** The premise-stripped attempt: the kernel rejects ONLY for the missing role premise. */
-export function strippedSnapshotRow() {
+/**
+ * The premise-stripped attempt: the kernel rejects ONLY for the missing role premise. `without_peer_refusal` drops the
+ * higher-rank refusal the Tier 2 gate needs, leaving a transcript a host-bound role premise alone would confirm.
+ */
+export function strippedSnapshotRow(
+  peerRefusal: 'with_peer_refusal' | 'without_peer_refusal' = 'with_peer_refusal',
+) {
   // WRU-K4c: a substantive owner read the member is forbidden is the wire owner > member order (no role ladder),
   // so a counterfactually bound role premise unlocks on wire proof alone.
   const sepOwner = kx('sep_owner', 1, 'GET', SEPARATING, 'owner_a', 200, [
@@ -76,10 +81,10 @@ export function strippedSnapshotRow() {
     keys: [{ id: 'k1', label: 'old' }],
   })
   const denied = kx('denied', 6, 'POST', ROTATE, null, 401)
-  // An equal-rank same-tenant peer refused the very rotation the probe was served: the Tier 2 wire gate's restriction
+  // A higher-rank same-tenant peer refused the very rotation the probe was served: the Tier 2 wire gate's restriction
   // fact (`restrictingPeerDenials`; the probe's own readback marker proves its effect, never a restriction).
   const peer = {
-    ...kx('peer_rotate', 8, 'POST', ROTATE, 'member_a2', 403, { error: 'forbidden' }),
+    ...kx('peer_rotate', 8, 'POST', ROTATE, 'editor_a', 403, { error: 'forbidden' }),
     requestBody: { label: MARKER },
   }
   const after = kx('after', 7, 'GET', LIST, 'owner_a', 200, { keys: [{ id: 'k1', label: MARKER }] })
@@ -93,7 +98,10 @@ export function strippedSnapshotRow() {
     readbackMarker: MARKER,
     readbackField: 'label',
     anonExchanges: [denied],
-    transcript: [sepOwner, sepMember, priv, before, denied, after, peer],
+    transcript: [
+      ...[sepOwner, sepMember, priv, before, denied, after],
+      ...(peerRefusal === 'with_peer_refusal' ? [peer] : []),
+    ],
   }
   const verdict = evaluateIntraTenantRbac(input)
   assert.equal(verdict.confirmed, false)

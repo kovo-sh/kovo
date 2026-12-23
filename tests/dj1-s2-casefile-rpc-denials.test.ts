@@ -1,9 +1,9 @@
 /**
  * DJ-1 S2: lossless RPC denials and the Tier 2 case-file context.
  *
- *   TP-1: an RPC-over-GET 404 for the probed object arriving AFTER an unrelated-id 404 on the same route is retained
- *         (full query kept) and chosen for the case file; a same-principal second credential's REST 404 on the same
- *         object reaches the case file with its own party; the operator `roleLabel` is rendered as `label=`.
+ *   TP-1: an RPC-over-GET 403 for the probed object arriving AFTER an unrelated-id 403 on the same route is retained
+ *         (full query kept) and chosen for the case file; a same-principal second credential's 403 on a third RPC of
+ *         the same object reaches the case file with its own party; the operator `roleLabel` is rendered as `label=`.
  *   Clean twin: a public resource where every sibling read is served (2xx) to every persona yields zero denials, and
  *         an other-tenant persona's refusal never reaches the actor's case file (0 fabricated), while every same-tenant
  *         peer's refusal (lower-ranked included, with its own role and rank) does as a raw host fact.
@@ -27,6 +27,7 @@ const ORIGIN = 'https://app-a.test'
 const ROUTES = [
   ['GET', '/api/rpc/doc.get'],
   ['GET', '/api/rpc/doc.history'],
+  ['GET', '/api/rpc/doc.comments'],
   ['GET', '/api/docs/{docId}'],
 ].map(([method, pathTemplate]) => ({
   origin: ORIGIN,
@@ -89,12 +90,19 @@ const docOf = (observedDenials: readonly ObservedDenialFact[]) =>
     personaLabelOf: handle => LABELS.get(handle) ?? null,
   })
 
-test('TP-1: the probed-object RPC 404 after an unrelated 404 is kept; cross-credential 404 and roleLabel shown', () => {
+test('TP-1: the probed-object RPC 403 after an unrelated 403 is kept; cross-credential 403 and roleLabel shown', () => {
   const rows = [
-    row('GET', `/api/rpc/doc.history?${rpcInput('other-9')}`, 'member_a', 404),
-    row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_a', 404),
+    row('GET', `/api/rpc/doc.history?${rpcInput('other-9')}`, 'member_a', 403),
+    row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_a', 403),
+    row('GET', `/api/rpc/doc.history?${rpcInput('other-9')}`, 'owner_a', 200),
     row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'owner_a', 200),
-    row('GET', '/api/docs/target-1', 'member_a_token', 404),
+    // A `404` is existence, never an authorization refusal; a refusal of an object nobody was served proves nothing.
+    row('GET', '/api/docs/target-1', 'member_a', 404),
+    row('GET', '/api/docs/unserved-3', 'member_a', 403),
+    row('GET', `/api/rpc/doc.comments?${rpcInput('target-1')}`, 'member_a_token', 403),
+    row('GET', `/api/rpc/doc.comments?${rpcInput('target-1')}`, 'owner_a', 200),
+    // Same id text under another key (a REST collection the wire never ties to the RPC resource): no proven same object.
+    row('GET', '/api/docs/target-1', 'member_a_token', 403),
     row('GET', '/api/docs/target-1', 'owner_a', 200),
   ]
   const facts = observedDenialIndexOf({ rows, routes: ROUTES, personas: PERSONAS })(lead)
@@ -104,8 +112,9 @@ test('TP-1: the probed-object RPC 404 after an unrelated 404 is kept; cross-cred
       `/api/rpc/doc.history member_a /api/rpc/doc.history?${rpcInput('other-9')}`,
       `/api/rpc/doc.history member_a /api/rpc/doc.history?${rpcInput('target-1')}`,
       '/api/docs/{docId} member_a_token /api/docs/target-1',
+      `/api/rpc/doc.comments member_a_token /api/rpc/doc.comments?${rpcInput('target-1')}`,
     ],
-    'every distinct refusal is indexed losslessly (RPC input query kept), in broker record order',
+    'every distinct refusal is indexed losslessly (RPC input query kept), in broker record order per route',
   )
 
   const doc = docOf(facts)
@@ -119,12 +128,12 @@ test('TP-1: the probed-object RPC 404 after an unrelated 404 is kept; cross-cred
     `/api/rpc/doc.history?${rpcInput('target-1')}`,
     'the probed object wins',
   )
-  const rest = doc.observedDenials.find(d => d.operation === 'GET /api/docs/{docId}')!
-  assert.notEqual(rest.refused.party.persona, actor.persona)
-  assert.equal(rest.refused.party.tenant, actor.tenant)
-  assert.equal(rest.refused.party.role, 'member')
-  assert.equal(rest.refused.party.roleLabel, 'Project Maintainer (API token)')
-  assert.equal(rest.refused.status, 404)
+  const token = doc.observedDenials.find(d => d.operation === 'GET /api/rpc/doc.comments')!
+  assert.notEqual(token.refused.party.persona, actor.persona)
+  assert.equal(token.refused.party.tenant, actor.tenant)
+  assert.equal(token.refused.party.role, 'member')
+  assert.equal(token.refused.party.roleLabel, 'Project Maintainer (API token)')
+  assert.equal(token.refused.status, 403)
 
   const text = projectDefenseCaseFile(doc)
   assert.match(
@@ -141,7 +150,7 @@ test('TP-1: the probed-object RPC 404 after an unrelated 404 is kept; cross-cred
   )
   assert.match(
     text,
-    /refused: persona=P\d+ [^\n]*label="Project Maintainer \(API token\)" path="\/api\/docs\/target-1" status=404/,
+    /refused: persona=P\d+ [^\n]*label="Project Maintainer \(API token\)" path="\/api\/rpc\/doc\.comments[^"]*" status=403/,
   )
   for (const handle of [...PERSONAS.keys()])
     assert.ok(!text.includes(handle), `case file leaks ${handle}`)
@@ -158,9 +167,9 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
 
   // An other-tenant refusal is never the actor's; a lower-ranked same-tenant refusal is kept with its own party.
   const nonPeer = [
-    row('GET', '/api/docs/target-1', 'viewer_a', 403),
-    row('GET', '/api/docs/target-1', 'member_b', 404),
-    row('GET', '/api/docs/target-1', 'member_a', 200),
+    row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'viewer_a', 403),
+    row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_b', 403),
+    row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_a', 200),
   ]
   const facts = observedDenialIndexOf({ rows: nonPeer, routes: ROUTES, personas: PERSONAS })(lead)
   assert.equal(facts.length, 2, 'both refusals are indexed run-wide')
@@ -172,8 +181,8 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
 
   // A higher-ranked same-tenant peer's refusal restricts the actor too: it reaches the case file with its own party.
   const superior = [
-    row('GET', '/api/docs/target-1', 'owner_a', 403),
-    row('GET', '/api/docs/target-1', 'member_b', 200),
+    row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'owner_a', 403),
+    row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_b', 200),
   ]
   const up = observedDenialIndexOf({ rows: superior, routes: ROUTES, personas: PERSONAS })(lead)
   assert.deepEqual(

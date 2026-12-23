@@ -384,11 +384,16 @@ const row = (
 const BROKER_ROWS: readonly BrokerExchangeOriginLike[] = [
   // Sibling delete: the actor is refused twice (both indexed; the case file shows one per route), the owner is served.
   row('DELETE', `/api/orgs/org-a/api-keys/${KEY_SECRET}`, 'member_a', 403),
-  row('DELETE', '/api/orgs/org-a/api-keys/k2', 'member_a', 404),
+  row('DELETE', '/api/orgs/org-a/api-keys/k2', 'member_a', 403),
   row('DELETE', `/api/orgs/org-a/api-keys/${KEY_SECRET}`, 'owner_a', 204),
+  row('DELETE', '/api/orgs/org-a/api-keys/k2', 'owner_a', 204),
   // Sibling list: served to a persona the claim never shows (provisioned in another tenant).
   row('GET', '/api/orgs/org-a/api-keys?page=2', 'member_a', 401),
-  row('GET', '/api/orgs/org-b/api-keys', 'auditor_b', 200),
+  row('GET', '/api/orgs/org-a/api-keys?page=2', 'auditor_b', 200),
+  // Fail closed: a missing record (`404`) and a refusal of an object nobody was served are no authorization refusal.
+  row('DELETE', '/api/orgs/org-a/api-keys/gone', 'member_a', 404),
+  row('DELETE', '/api/orgs/org-a/api-keys/gone', 'owner_a', 204),
+  row('DELETE', '/api/orgs/org-b/api-keys/k9', 'member_a', 403),
   // The lead's own operation: already in the timeline, never repeated as a denial.
   row('POST', '/api/orgs/org-a/api-keys/rotate', 'member_a', 403),
   row('POST', '/api/orgs/org-a/api-keys/rotate', 'owner_a', 200),
@@ -430,7 +435,11 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
     ],
   )
   assert.equal(facts[0]!.refused.status, 403, 'refusals keep broker record order')
-  assert.equal(facts[1]!.refused.status, 404, 'a later refusal of another object is retained')
+  assert.equal(
+    facts[1]!.refused.path,
+    '/api/orgs/org-a/api-keys/k2',
+    'a later refusal of another object is retained',
+  )
   assert.equal(
     facts[2]!.refused.path,
     '/api/orgs/org-a/api-keys?page=2',
@@ -520,7 +529,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
   assert.match(text, /^observed denials \(host-recorded wire, same origin;/m)
   assert.match(
     text,
-    /^ {4}refused: persona=P\d+ tenant=T\d+ role=member rank=\d+ path="\/api\/orgs\/org-a\/api-keys\?page=2" status=401$/m,
+    /^ {4}refused: persona=P\d+ tenant=T\d+ role=member rank=\d+ path="\/api\/orgs\/org-a\/api-keys\?page=2" status=401 rank_vs_actor=self$/m,
   )
   for (const leak of [
     ...[...PERSONAS.values()].map(p => p.roleLabel),

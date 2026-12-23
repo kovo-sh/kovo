@@ -5,7 +5,7 @@
  *
  *   - `isAnonymousKisFact`: who sent it (a prove round seals its anonymous arm under the reserved `anonymous` handle
  *     with no `isAnonymous` flag, so every reader must share this predicate);
- *   - `servesAnonymousData` / `anonVetoScopeOf`: what makes an access-control / tenancy object public;
+ *   - `servesAnonymously` / `anonVetoScopeOf`: what makes an access-control / tenancy object public;
  *   - `restrictingPeerDenials`: the only same-operation refusals that restrict the probe actor (same concrete object,
  *     same known tenant, proven equal-or-higher rank);
  *   - `priorRunExchangesOf`: the run-wide exchanges (possible grants) that touch the probed object or its actor.
@@ -100,12 +100,15 @@ function isDataFreeRefusal(f: KisFact): boolean {
 }
 
 /**
- * A sealed 2xx served data: never a `204` / `205`, a data-free protocol refusal, nor a recorded body projecting no leaf
- * (empty, `{}`); a fact with no body custody at all, a broker-cut or truncated body, or any projected leaf does (fail
- * closed toward the veto).
+ * A sealed 2xx makes its object public. A state change was performed whatever it returned (`204`, `{"ok":true}`), unless
+ * the protocol envelope refused it. A read must have served data: never a `204` / `205`, a data-free protocol refusal,
+ * nor a recorded body projecting no leaf (empty, `{}`); a fact with no body custody at all, a broker-cut or truncated
+ * body, or any projected leaf does (fail closed toward the veto).
  */
-export function servesAnonymousData(f: KisFact): boolean {
-  if (!isServedStatus(f.status) || isNoContent(f.status)) return false
+export function servesAnonymously(f: KisFact): boolean {
+  if (!isServedStatus(f.status)) return false
+  if (!decodedRequestOf(f).isReadOperation) return !isDataFreeRefusal(f)
+  if (isNoContent(f.status)) return false
   if (
     f.responseBody === undefined &&
     f.responseJson === undefined &&

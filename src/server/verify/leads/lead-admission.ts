@@ -59,7 +59,7 @@ import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import {
   anonVetoScopeOf,
   isAnonymousKisFact,
-  servesAnonymousData,
+  servesAnonymously,
   type AnonVetoScope,
 } from '../policy-corroboration/wire-facts.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
@@ -187,7 +187,7 @@ interface BoundRowSummary {
   readonly witness: RejectCodeWitnessContext
   /** The probe's exact request target (`exactTargetKey`). */
   readonly probeTarget: string
-  /** Exact targets a sealed anonymous fact of the capsule was served substantive data on (`servesAnonymousData`). */
+  /** Exact targets a sealed anonymous fact of the capsule was served substantive data on (`servesAnonymously`). */
   readonly anonServedTargets: readonly string[]
   /** Whether an anonymous 2xx on the probe's exact target vetoes this capsule's claim (`anonVetoScopeOf`). */
   readonly anonVeto: AnonVetoScope
@@ -371,7 +371,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     probeTarget: exactTargetKey(op, probe.path),
     // Any sealed anonymous serve in the capsule marks its own exact target public, whichever operation it probed.
     anonServedTargets: s.facts.flatMap(f => {
-      if (!isAnonymousKisFact(s, f) || !servesAnonymousData(f)) return []
+      if (!isAnonymousKisFact(s, f) || !servesAnonymously(f)) return []
       const fop = f === probe || sameOp.includes(f) ? op : operationOf(f, s)
       return fop === null ? [] : [exactTargetKey(fop, f.path)]
     }),

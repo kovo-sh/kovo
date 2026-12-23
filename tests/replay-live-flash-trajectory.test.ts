@@ -54,6 +54,12 @@ function rotationSnapshot(premise: 'stripped' | 'bound'): KernelInputSnapshotV1 
   const denied = kx('denied', 6, 'POST', ROTATE, null, 401)
   // Lower-role same-tenant denial on the same operation: the P1 witness the admission needs (a recorded KIS fact).
   const viewer = kx('viewer_denied', 7, 'POST', ROTATE, 'viewer_a', 403)
+  // A higher-role peer refused the very rotation: the restriction fact the Tier 2 wire gate argues from. It contradicts
+  // the restored role premise, so only the stripped (review-lead) round records it.
+  const peer = {
+    ...kx('peer_rotate', 9, 'POST', ROTATE, 'editor_a', 403),
+    requestBody: { label: MARKER },
+  }
   const after = kx('after', 8, 'GET', LIST, 'owner_a', 200, { keys: [{ id: 'k1', label: MARKER }] })
   const input = (p: Parameters<typeof evaluateIntraTenantRbac>[0]['premise']) => ({
     probeExchange: probe,
@@ -65,7 +71,10 @@ function rotationSnapshot(premise: 'stripped' | 'bound'): KernelInputSnapshotV1 
     readbackMarker: MARKER,
     readbackField: 'label',
     anonExchanges: [denied],
-    transcript: [sepHi, sepLo, priv, before, denied, viewer, after],
+    transcript: [
+      ...[sepHi, sepLo, priv, before, denied, viewer, after],
+      ...(premise === 'stripped' ? [peer] : []),
+    ],
   })
   const personas = [...PERSONAS].map(([handle, p]) => ({
     handle,

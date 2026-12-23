@@ -79,7 +79,7 @@ const conviction = {
   citations: [{ path: 'src/records.js', startLine: 17, endLine: 21 }],
 }
 
-test('decodeSubmitVerdict: a conviction contradicting its own executed-branch fact is rejected with an actionable fix', () => {
+test('decodeSubmitVerdict: a conviction contradicting its own executed-branch fact is rejected and never coached to flip it', () => {
   assert.equal(decodeSubmitVerdict(conviction, OFFERED).kind, 'parsed')
   const data = decodeSubmitVerdict(
     { ...conviction, executedBranchData: 'public_lookup_or_form_defaults' },
@@ -99,15 +99,15 @@ test('decodeSubmitVerdict: a conviction contradicting its own executed-branch fa
     reason: 'restriction_contradicts_executed_branch_policy',
     detail: 'EXPLICIT_RESTRICTION_VIOLATED with executedBranchPolicy explicitly_open_branch',
   })
-  for (const [parse, field, correction] of [
-    [data, 'executedBranchData', 'tenant_private_or_state_change'],
-    [policy, 'executedBranchPolicy', 'restricted_or_bypassed'],
+  for (const [parse, convictingValue] of [
+    [data, 'tenant_private_or_state_change'],
+    [policy, 'restricted_or_bypassed'],
   ] as const) {
     const text = submitVerdictRejectionText(parse, OFFERED)
     assert.match(text, new RegExp(`^submit_verdict rejected \\(${parse.reason}: `))
     assert.ok(text.includes('INTENTIONALLY_OPEN_OR_UNSPECIFIED'), parse.reason)
-    assert.ok(text.includes(`correct ${field} (${correction})`), parse.reason)
-    assert.match(text, /call submit_verdict again\.$/)
+    assert.ok(!text.includes(convictingValue), parse.reason)
+    assert.match(text, /a later EXPLICIT_RESTRICTION_VIOLATED is not accepted/)
   }
 })
 
@@ -120,7 +120,7 @@ test('FP pin 1: a conviction on an unspecified executed branch is rejected (stri
   })
   if (r.kind === 'branch_fact_rejected') {
     const text = submitVerdictRejectionText(r, OFFERED)
-    assert.ok(text.includes('requires executedBranchPolicy restricted_or_bypassed'))
+    assert.ok(!text.includes('restricted_or_bypassed'))
     assert.ok(text.includes('INTENTIONALLY_OPEN_OR_UNSPECIFIED'))
   }
   // The same open-override reply under a non-violation label still decodes (the fact itself is never refused).

@@ -180,12 +180,9 @@ test('restrictionBasis: required closed enum; only same_entity_read_restricted p
     })
     if (r.kind !== 'branch_fact_rejected') continue
     const text = submitVerdictRejectionText(r, OFFERED)
-    for (const phrase of [
-      'same_entity_read_restricted',
-      'different_entity_only',
-      'call submit_verdict again',
-    ])
-      assert.ok(text.includes(phrase), `retry text names ${phrase}`)
+    assert.ok(text.includes('different_entity_only'))
+    assert.match(text, /a later EXPLICIT_RESTRICTION_VIOLATED is not accepted/)
+    assert.ok(!text.includes('same_entity_read_restricted'), 'the convicting value is never coached')
   }
   const role = decodeSubmitVerdict(
     { ...conviction, executedBranchPolicy: 'authorized_by_role_or_scope' },
@@ -296,8 +293,11 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
   assert.ok(input !== undefined)
   assert.deepEqual(Object.keys(input).sort(), [
     'citedSpans',
+    'executedBranchData',
     'executedBranchPolicy',
+    'platformGlobalAuthority',
     'probe',
+    'restrictionBasis',
     'steelmanDefense',
     'violationCase',
   ])
