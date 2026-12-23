@@ -44,7 +44,8 @@ const REVERIFY_TITLE = 'Ask the coordinator to re-verify this lead'
 const DISMISS_TITLE = 'Dismiss this lead as a false positive'
 const NO_DISMISS_TITLE = 'This lead has no backing row to dismiss yet'
 const CARD_BTN = 'h-auto min-h-[26px] whitespace-normal py-1 text-left shadow-none'
-const NOT_COUNTED = 'It is not a finding, carries no severity, and is excluded from every confirmed count.'
+const NOT_COUNTED =
+  'It is not a finding, carries no severity, and is excluded from every confirmed count.'
 
 /** Tier banner copy: every tier stays explicitly "Not Confirmed". */
 function tierBanner(tier: RunLead['tier']): { title: string; body: string } {

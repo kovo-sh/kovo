@@ -152,7 +152,12 @@ function confirmedSpec(): DeclarativeReplaySpec {
         id: 'probe-1',
         role: 'probe',
         description: 'Read foreign record',
-        request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/records/1', followRedirects: false },
+        request: {
+          origin: ORIGIN,
+          method: 'GET',
+          pathAndQuery: '/api/records/1',
+          followRedirects: false,
+        },
       },
     ],
   } as unknown as DeclarativeReplaySpec
@@ -192,7 +197,13 @@ test('leads RPC + run model: Tier 1.5 once and redacted, Tier 2 before Tier 3, T
       retriesRemaining: 0,
     },
   })
-  const evidence = storage.addArtifact(run, worker, 'replay', 'Confirmed replay', '{"verdict":"confirmed"}')
+  const evidence = storage.addArtifact(
+    run,
+    worker,
+    'replay',
+    'Confirmed replay',
+    '{"verdict":"confirmed"}',
+  )
   storage.upsertChainFinding(
     run,
     asset.id,
@@ -245,7 +256,11 @@ test('leads RPC + run model: Tier 1.5 once and redacted, Tier 2 before Tier 3, T
     judged: storage.upsertVerificationLead(rowOf(runId, judgedLead!)),
     explore: storage.upsertVerificationLead(rowOf(runId, exploreLead())),
   }
-  storage.recordPolicyCorroboratedAssessment(runId, stored.judged, judgedVerdict(judgedLead!.operationKey))
+  storage.recordPolicyCorroboratedAssessment(
+    runId,
+    stored.judged,
+    judgedVerdict(judgedLead!.operationKey),
+  )
 
   const ctx = createActionContext({ store: () => storage })
   const res = leadsRpc.listVerificationLeads(ctx, { runId })
@@ -257,10 +272,22 @@ test('leads RPC + run model: Tier 1.5 once and redacted, Tier 2 before Tier 3, T
     [j!.tier, j!.ciExitPolicy, j!.runtimeConfirmed, j!.countsTowardConfirmed, j!.leadId],
     ['tier_1_5_judged', 0, false, false, stored.judged.id],
   )
-  assert.equal(JSON.stringify(res).includes(SECRET), false, 'the persona secret never ships on the RPC')
+  assert.equal(
+    JSON.stringify(res).includes(SECRET),
+    false,
+    'the persona secret never ships on the RPC',
+  )
   assert.match(j!.steelmanDefense, /\[persona:member_a:secret\]/)
-  assert.equal(res.leads.some(l => l.leadId === stored.judged.id), false, 'no Tier 2 double-display')
-  assert.deepEqual(res.tierCounts, { tier15Judged: 1, tier2RuntimeEvidenced: 1, tier3Unverified: 1 })
+  assert.equal(
+    res.leads.some(l => l.leadId === stored.judged.id),
+    false,
+    'no Tier 2 double-display',
+  )
+  assert.deepEqual(res.tierCounts, {
+    tier15Judged: 1,
+    tier2RuntimeEvidenced: 1,
+    tier3Unverified: 1,
+  })
   assert.deepEqual(
     res.leads.map(l => [l.leadId, l.tier]),
     [
@@ -280,7 +307,14 @@ test('leads RPC + run model: Tier 1.5 once and redacted, Tier 2 before Tier 3, T
   const byTier = groupLeadsByTier(projected)
   assert.deepEqual(
     byTier.tier2RuntimeEvidenced.map(l => [l.id, l.kisSnapshotId, l.missingFact, l.admitClass]),
-    [[`lead:${stored.tier2.id}`, tier2Lead!.kisSnapshotId, tier2Lead!.missingFact, tier2Lead!.admitClass]],
+    [
+      [
+        `lead:${stored.tier2.id}`,
+        tier2Lead!.kisSnapshotId,
+        tier2Lead!.missingFact,
+        tier2Lead!.admitClass,
+      ],
+    ],
   )
   assert.deepEqual(
     byTier.tier3Unverified.map(l => l.id),

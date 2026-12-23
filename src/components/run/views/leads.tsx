@@ -151,9 +151,14 @@ function JudgedAssessmentCard({ j }: { j: JudgedWire }) {
 function TierSection(props: { slot: string; title: string; count: number; children: ReactNode }) {
   if (!props.count) return null
   return (
-    <section data-slot={props.slot} aria-label={props.title} className="flex min-w-0 flex-col gap-3">
+    <section
+      data-slot={props.slot}
+      aria-label={props.title}
+      className="flex min-w-0 flex-col gap-3"
+    >
       <h3 className="m-0 mt-1 text-[12px] font-medium text-fg-muted">
-        {props.title} <span className="font-normal tabular-nums text-fg-subtle">{fmtN(props.count)}</span>
+        {props.title}{' '}
+        <span className="font-normal tabular-nums text-fg-subtle">{fmtN(props.count)}</span>
       </h3>
       {props.children}
     </section>
