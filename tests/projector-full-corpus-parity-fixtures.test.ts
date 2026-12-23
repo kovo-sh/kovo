@@ -14,6 +14,7 @@ import {
 import {
   buildEvidenceFactGraph,
   evaluateAntiAbuseParity,
+  evaluateAuthStateMachineOracle,
   type AntiAbuseExchange,
   type AntiAbuseParityInput,
   type IdentityBindingClaim,
@@ -24,10 +25,9 @@ import {
   type XffRateLimitBypassInput,
   type XffRateLimitExchange,
 } from '../src/server/kernel/index.ts'
-import {
-  evaluateAuthStateMachineOracle,
-  type AuthStateMachineClaim,
-  type AuthStateMachineInput,
+import type {
+  AuthStateMachineClaim,
+  AuthStateMachineInput,
 } from '../src/server/kernel/oracles/auth-state-machine.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import {

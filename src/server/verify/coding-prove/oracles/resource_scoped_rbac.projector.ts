@@ -27,7 +27,6 @@ export const projector = defineIdSlotProjector<
   sdkAliases: {
     probe: 'probeId',
     control: 'privControlId',
-    anonControl: 'anonDeniedId',
     after: 'aliveAfterDenialId',
   },
   settle: (input, kernel) => ({

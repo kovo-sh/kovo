@@ -19,245 +19,22 @@ export type KovoArm = () => Promise<unknown>
 
 /**
  * Host causal order of one round: s0 -> anon_control -> peer_control -> s1 -> probe -> s2 -> s3 -> peer_own_readback
- * (peer arms only when the lab holds 3+ tenants). The host synthesizes anon controls when
- * `anonControl` is absent.
+ * (peer arms only when the lab holds 3+ tenants). The host sends the anonymous controls.
  */
-export type KovoProveSpec =
-  | {
-      oracle: 'anti_abuse_parity'
-    }
-  | {
-      oracle: 'app_stated_limits'
-      /** Fills `variedAllowedId`. */
-      probe?: KovoArm
-      /** Fills `entitledControlId`. */
-      control?: KovoArm
-      /** Fills `baselineDeniedId`. */
-      before?: KovoArm
-      /** Fills `recheckDeniedId`. */
-      after?: KovoArm
-    }
-  | {
-      oracle: 'auth_state_machine'
-    }
-  | {
-      oracle: 'blind_exec'
-      /** Fills `probe`. */
-      probe?: KovoArm
-      /** Fills `literalControl`. */
-      control?: KovoArm
-    }
-  | {
-      oracle: 'browser_clickjacking'
-    }
-  | {
-      oracle: 'browser_csrf'
-    }
-  | {
-      oracle: 'browser_cswsh'
-    }
-  | {
-      oracle: 'browser_exec'
-    }
-  | {
-      oracle: 'browser_sso'
-    }
-  | {
-      oracle: 'cross_tenant_causal'
-      /** Fills `probe`. */
-      probe?: KovoArm
-      /** Fills `anon`. */
-      anonControl?: KovoArm
-    }
-  | {
-      oracle: 'economic_conservation'
-    }
-  | {
-      oracle: 'exported_artifact_read'
-      /** Fills `probe`. */
-      probe?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      plant?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      sourceReadBefore?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      exportTrigger?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      sourceReadAfter?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      anonPlantDenied?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      anonExportDenied?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      anonSourceDenied?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      anonSourceDeniedAfter?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      outsiderSourceDenied?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      outsiderExportDenied?: KovoArm
-    }
-  | {
-      oracle: 'field_scope_rls'
-    }
-  | {
-      oracle: 'file_boundary'
-    }
-  | {
-      oracle: 'flow_canary'
-      /** Fills `probeExchangeId`. */
-      probe?: KovoArm
-      /** Fills `anonControlExchangeId`. */
-      anonControl?: KovoArm
-      /** Fills `seedExchangeId`. */
-      setup?: KovoArm
-    }
-  | {
-      oracle: 'header_contract'
-    }
-  | {
-      oracle: 'identity_binding'
-    }
-  | {
-      oracle: 'intra_tenant_rbac'
-      /** Fills `probeExchange`. */
-      probe?: KovoArm
-      /** Fills `controlExchanges`. */
-      control?: KovoArm
-      /** Fills `anonExchanges`. */
-      anonControl?: KovoArm
-      /** Fills `beforeReadExchange`. */
-      before?: KovoArm
-      /** Fills `afterReadExchange`. */
-      after?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      privilegedControlExchange?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      capabilityUnlockBeforeExchange?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      capabilityUnlockAfterExchange?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      priorRunGrants?: KovoArm
-    }
-  | {
-      oracle: 'intra_tenant_role_causal'
-      /** Fills `probe`. */
-      probe?: KovoArm
-    }
-  | {
-      oracle: 'jwt_oauth_bypass'
-      /** Fills `probe`. */
-      probe?: KovoArm
-    }
-  | {
-      oracle: 'missing_authentication'
-      /** Fills `probe`. */
-      probe?: KovoArm
-    }
-  | {
-      oracle: 'mixed_op_race'
-      /** Fills `racers`. */
-      probe?: KovoArm
-    }
-  | {
-      oracle: 'oob_custody'
-      /** Fills `probe`. */
-      probe?: KovoArm
-    }
-  | {
-      oracle: 'protocol_state'
-    }
-  | {
-      oracle: 'resource_scoped_rbac'
-      /** Fills `probeId`. */
-      probe?: KovoArm
-      /** Fills `privControlId`. */
-      control?: KovoArm
-      /** Fills `anonDeniedId`. */
-      anonControl?: KovoArm
-      /** Fills `aliveAfterDenialId`. */
-      after?: KovoArm
-    }
-  | {
-      oracle: 'same_tenant_refused_then_done'
-      /** Fills `replayId`. */
-      probe?: KovoArm
-      /** Fills `deniedId`. */
-      before?: KovoArm
-    }
-  | {
-      oracle: 'self_role_grant'
-      /** Fills `mutationId`. */
-      probe?: KovoArm
-      /** Fills `superiorControlGId`. */
-      control?: KovoArm
-      /** Fills `anonGateId`. */
-      anonControl?: KovoArm
-      /** Fills `deniedBeforeGId`. */
-      before?: KovoArm
-      /** Fills `grantedAfterGId`. */
-      after?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      aliveBeforeId?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      sessionBridgeIds?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      aliveAfterId?: KovoArm
-    }
-  | {
-      oracle: 'sensitive_disclosure'
-    }
-  | {
-      oracle: 'signed_url_upload_policy'
-    }
-  | {
-      oracle: 'small_domain_transition'
-      /** Fills `probe`. */
-      probe?: KovoArm
-    }
-  | {
-      oracle: 'stream_wire_event'
-      /** Fills `carrier`. */
-      probe?: KovoArm
-    }
-  | {
-      oracle: 'temporal_revocation'
-      /** Fills `postRevokeReplay`. */
-      probe?: KovoArm
-      /** Fills `revoke`. */
-      setup?: KovoArm
-    }
-  | {
-      oracle: 'tenancy_canary'
-      /** Fills `probeExchange`. */
-      probe?: KovoArm
-      /** Fills `controlExchanges`. */
-      control?: KovoArm
-      /** Fills `anonExchanges`. */
-      anonControl?: KovoArm
-      /** Fills `victimSetupExchange`. */
-      setup?: KovoArm
-      /** Fills `beforeReadExchange`. */
-      before?: KovoArm
-      /** Fills `afterReadExchange`. */
-      after?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      attackerBaselineExchange?: KovoArm
-      /** Kernel intent key (no base-key alias). */
-      priorRunGrants?: KovoArm
-    }
-  | {
-      oracle: 'tenancy_handle_squat'
-    }
-  | {
-      oracle: 'terminal'
-    }
-  | {
-      oracle: 'timing_dose'
-    }
-  | {
-      oracle: 'xff_ratelimit_bypass'
-    }
+export interface KovoProveSpec {
+  /** The owner's setup hops, sent first. */
+  setup?: KovoArm
+  /** The state read before the probe. */
+  before?: KovoArm
+  /** The one differential request under judgement. */
+  probe: KovoArm
+  /** The entitled counterpart of the probe. */
+  control?: KovoArm
+  /** The effect the probe caused, read back. */
+  observe?: KovoArm
+  /** The state read after the probe. */
+  after?: KovoArm
+}
 
 export interface KovoProveResult {
   readonly outcome: 'confirmed' | 'rejected'
@@ -281,7 +58,7 @@ export interface KovoSettleResult<R> {
   }>
 }
 
-/** The 8-member `kovo` global. */
+/** The 7-member `kovo` global. */
 export interface Kovo {
   /** The target origin; `new URL(path, kovo.origin)` builds absolute URLs. */
   readonly origin: string
@@ -295,8 +72,6 @@ export interface Kovo {
   prove(spec: KovoProveSpec): Promise<KovoProveResult>
   /** Release the thunks together (race arms); responses come back in index order. */
   sync(thunks: readonly (() => Promise<Response>)[]): Promise<Response[]>
-  /** Carry a value read at a JSON pointer of `res` into a later arm, recording its provenance. */
-  chain(res: Response, pointer: string, opts: { from: KovoUser }): Promise<string>
   /** Poll a read thunk until the target state settles (async jobs, eventual consistency). */
   readonly settle: <R>(
     read: () => R | Promise<R>,

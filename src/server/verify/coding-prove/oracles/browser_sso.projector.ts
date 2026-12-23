@@ -4,7 +4,8 @@
  * readbacks, so every field is sealed host custody. Settled by the untouched kernel and returned verbatim (no KIS
  * codec captures this family yet). Data only.
  */
-import { evaluateBrowserSso, type BrowserSsoInput } from '../../../kernel/oracles/browser-sso.ts'
+import { evaluateBrowserSso } from '../../../kernel/index.ts'
+import type { BrowserSsoInput } from '../../../kernel/oracles/browser-sso.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
 export const projector = defineGraphProjector<'browser_sso', BrowserSsoInput>({

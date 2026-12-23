@@ -5,10 +5,8 @@
  * carries that sub-oracle's host-recorded arms, batches and premises, so every field is sealed host custody. Settled
  * by the untouched kernel and returned verbatim (no KIS codec captures this family yet). Data only.
  */
-import {
-  evaluateProtocolStateOracle,
-  type ProtocolStateOracleRequest,
-} from '../../../kernel/oracles/protocol-state.ts'
+import { evaluateProtocolStateOracle } from '../../../kernel/index.ts'
+import type { ProtocolStateOracleRequest } from '../../../kernel/oracles/protocol-state.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
 export const projector = defineGraphProjector<'protocol_state', ProtocolStateOracleRequest>({

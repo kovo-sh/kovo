@@ -5,10 +5,8 @@
  * so every field is sealed host custody. Settled by the untouched kernel and returned verbatim (no KIS codec
  * captures this family yet). Data only.
  */
-import {
-  evaluateFileBoundaryOracle,
-  type FileBoundaryInput,
-} from '../../../kernel/oracles/file-boundary.ts'
+import { evaluateFileBoundaryOracle } from '../../../kernel/index.ts'
+import type { FileBoundaryInput } from '../../../kernel/oracles/file-boundary.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
 export const projector = defineGraphProjector<'file_boundary', FileBoundaryInput>({
