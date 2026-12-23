@@ -122,7 +122,8 @@ interface LoweredHeaders {
 function lowerHeaders(
   headers: Readonly<Record<string, string>> | null | undefined,
 ): LoweredHeaders {
-  const out: Record<string, string> = {}
+  // Null-prototype record: an own `__proto__` header stays an own data key instead of re-parenting `out`.
+  const out = Object.create(null) as Record<string, string>
   let repeats = false
   for (const [k, v] of Object.entries(headers ?? {})) {
     if (typeof v !== 'string') continue

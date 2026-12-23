@@ -763,7 +763,7 @@ export function queryPartOf(pathAndQuery: string | undefined): string {
 function canonicalRequestHeaderMap(
   headers: Record<string, string> | null | undefined,
 ): Record<string, string> {
-  const out: Record<string, string> = {}
+  const out = Object.create(null) as Record<string, string>
   if (!headers) return out
   for (const [k, v] of Object.entries(headers)) {
     const lower = k.trim().toLowerCase()
