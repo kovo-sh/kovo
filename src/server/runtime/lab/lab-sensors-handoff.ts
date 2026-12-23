@@ -65,7 +65,13 @@ export class LabSensorsHandoffError extends Error {
 const absolutePath = z.string().refine(isAbsolute, 'must be an absolute path')
 
 /** A full engine container id (`docker inspect .Id`): never a short id, a name, or a label value. */
-const containerId = z.string().regex(/^[0-9a-f]{64}$/, 'must be a full 64-hex container id')
+const HEX_DIGITS = '0123456789abcdef'
+const containerId = z
+  .string()
+  .refine(
+    id => id.length === 64 && [...id].every(c => HEX_DIGITS.includes(c)),
+    'must be a full 64-hex container id',
+  )
 
 const descriptorSchema = z
   .strictObject({
@@ -230,17 +236,17 @@ export async function openLabSensorsHandoff(input: {
     const opened = host
     const endpoints = await opened.start()
     const binding: LabRunExtServicesBinding = {
-        endpoints,
-        canonical: [{ service: 'oidc', origin: opened.oidc.issuer }],
-        planeCaptures: { smtp: opened.smtp, http: opened.http, sensors: opened.sensors },
-        attachSensors: targets =>
-          opened.attachEbpfSensors({
-            ...targets,
-            socketPath: KOVO_SENSOR_BPF_SOCKET_PATH,
-            signal: input.signal,
-          }),
-        close,
-      }
+      endpoints,
+      canonical: [{ service: 'oidc', origin: opened.oidc.issuer }],
+      planeCaptures: { smtp: opened.smtp, http: opened.http, sensors: opened.sensors },
+      attachSensors: targets =>
+        opened.attachEbpfSensors({
+          ...targets,
+          socketPath: KOVO_SENSOR_BPF_SOCKET_PATH,
+          signal: input.signal,
+        }),
+      close,
+    }
     return { kind: 'opened', origin, extHost: { kind: 'bound', binding }, bridgePeers, close }
   } catch (err) {
     await close()

@@ -18,7 +18,10 @@ import { after, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
-import { freezeServerS0, inspectClonedServerSpec } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import {
+  freezeServerS0,
+  inspectClonedServerSpec,
+} from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { admitPgFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
@@ -103,14 +106,23 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
       return engine.answer(argv) ?? assert.fail(argv.join(' '))
     },
   }
-  const io = { docker, exec, supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }) }
+  const io = {
+    docker,
+    exec,
+    supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
+  }
   const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, {
     live: LIVE,
     networkName: LIVE_NET,
     fronts: () => [],
     signal: signal(),
   })
-  const s0 = await freezeServerS0(PG_ADAPTER, io, { runId: RUN_ID, spec, identities: [LIVE], signal: signal() })
+  const s0 = await freezeServerS0(PG_ADAPTER, io, {
+    runId: RUN_ID,
+    spec,
+    identities: [LIVE],
+    signal: signal(),
+  })
   const attest = (externalBridgePeerIds: ReadonlySet<string>) =>
     attestPgForkPeers(exec, {
       runId: RUN_ID,
@@ -138,7 +150,12 @@ test('a peers-only 0600 descriptor opens with no ext host and the attested ids; 
   const path = writeDescriptor({ origin: `${ORIGIN}/`, bridgePeers: [id] })
   assert.deepEqual(readLabSensorsDescriptor(path).bridgePeers, [id])
   const env: NodeJS.ProcessEnv = { [LAB_SENSORS_FILE_ENV]: path }
-  const handoff = await openLabSensorsHandoff({ origins: [ORIGIN], env, workBaseDir: dir, signal: signal() })
+  const handoff = await openLabSensorsHandoff({
+    origins: [ORIGIN],
+    env,
+    workBaseDir: dir,
+    signal: signal(),
+  })
   assert.equal(env[LAB_SENSORS_FILE_ENV], undefined, 'the env entry is always consumed')
   assert.equal(handoff.kind, 'opened')
   if (handoff.kind !== 'opened') return
@@ -185,7 +202,10 @@ test('an attested external sidecar is admitted and dual-homed only onto the --in
   const stack = await liveStack(t, [SIDECAR])
   const id = idOf(SIDECAR.container)
   // Without the descriptor's attestation the sidecar is a live sibling: the fork is refused.
-  assert.deepEqual(await stack.admit(new Set()), { kind: 'unavailable', reason: 'fork_peers_unreachable' })
+  assert.deepEqual(await stack.admit(new Set()), {
+    kind: 'unavailable',
+    reason: 'fork_peers_unreachable',
+  })
   const admission = await stack.admit(new Set([id]))
   assert.deepEqual(admission, {
     kind: 'admitted',
@@ -208,20 +228,28 @@ test('an attested external sidecar is admitted and dual-homed only onto the --in
   assert.match(iso.network, /^kovo-lab-forknet-[0-9a-f]{12}$/)
   const create = stack.calls.find(a => a[0] === 'network' && a[1] === 'create')
   assert.ok(create?.includes('--internal'))
-  assert.deepEqual(stack.engine.connects, [['network', 'connect', '--alias', 'mailer', iso.network, id]])
+  assert.deepEqual(stack.engine.connects, [
+    ['network', 'connect', '--alias', 'mailer', iso.network, id],
+  ])
   assert.ok(
     !stack.calls.some(a => a[0] === 'network' && a.includes(LIVE_NET) && a[1] !== 'inspect'),
     'nothing is ever connected to the live network',
   )
   for (const argv of stack.calls.filter(a => a[0] === 'network')) assertSandboxRuleArgv(argv, 'lab')
   await stopForkPgIsolation(stack.io, ledger)
-  assert.deepEqual(stack.engine.disconnects, [['network', 'disconnect', '--force', iso.network, id]])
+  assert.deepEqual(stack.engine.disconnects, [
+    ['network', 'disconnect', '--force', iso.network, id],
+  ])
   assert.deepEqual(stack.engine.removedNetworks, [iso.network])
 })
 
 test('spoofed harness labels never attest; attested peers fronting a clone or labelled db-tap stay refused', async t => {
   const stack = await liveStack(t, [SIDECAR, SPOOF, POOLER, TAP])
-  const sidecar = { container: idOf(SIDECAR.container), name: SIDECAR.container, aliases: ['mailer'] }
+  const sidecar = {
+    container: idOf(SIDECAR.container),
+    name: SIDECAR.container,
+    aliases: ['mailer'],
+  }
   // Labels and names alone: only the attested sidecar bridges, the spoof is a live sibling.
   assert.deepEqual(await stack.attest(new Set([sidecar.container])), {
     bridgeable: [sidecar],
@@ -233,5 +261,8 @@ test('spoofed harness labels never attest; attested peers fronting a clone or la
     bridgeable: [sidecar],
     unreachable: [POOLER.container, SPOOF.container, TAP.container].sort(),
   })
-  assert.deepEqual(await stack.admit(listed), { kind: 'unavailable', reason: 'fork_peers_unreachable' })
+  assert.deepEqual(await stack.admit(listed), {
+    kind: 'unavailable',
+    reason: 'fork_peers_unreachable',
+  })
 })

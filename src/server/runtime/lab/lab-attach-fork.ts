@@ -461,7 +461,15 @@ export class LabAttachForkRouter {
       const { primaryContainer: primary, mounts: primaryMounts } = template
       // No descriptor attestation: the fork bridge carries only this run's own relays.
       const externalBridgePeerIds = this.#bridgePeers.get(runId) ?? new Set<string>()
-      const admit = { runId, networkName, primary, primaryMounts, servers, externalBridgePeerIds, signal }
+      const admit = {
+        runId,
+        networkName,
+        primary,
+        primaryMounts,
+        servers,
+        externalBridgePeerIds,
+        signal,
+      }
       const admission = await admitPgFork(this.#io, admit)
       if (admission.kind === 'unavailable') return admission
       const forkId = `kovo-pgfork-${randomBytes(8).toString('hex')}`
