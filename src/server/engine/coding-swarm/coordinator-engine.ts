@@ -7,7 +7,7 @@
  * seeded-session preflight (`personaAuthPreflight`) then fails the run `PERSONA_AUTH_UNHEALTHY_PREFLIGHT` before any
  * LLM turn when broker custody reports every authenticated persona `degraded` (or, Residual Heuristic (Debt), every
  * one was answered 401 on every floor send). Once it passes, the depth-0 landing browser / bundle seed
- * (`runDepthZeroBrowserBootstrap`) starts: concurrently with Root Turn 0 in agentic mode, awaited in `--no-llm` mode,
+ * (`depth-zero-seed.ts`) starts: on the Root's scratch beside Root Turn 0 in agentic mode, awaited in `--no-llm` mode,
  * and settled before any shared-plane / board teardown on every exit path. `--focus-report` (`cfg.focusReport`) swaps
  * the floor crawl for one GET per persona and skips the seed (`focus-report-boot.ts`). A bound model then runs on top:
  *   - ONE continuous Universal Root Agent from Turn 0 (`worker-loop.ts` role `root`, `root-session.ts`) owns the full
@@ -24,8 +24,7 @@
  * LLM turns are metered per role (`coding_swarm.role.*`); a soft Root provider outage is slept through within the run
  * horizon (`root-provider-outage.ts`); failures fail the run closed as ONE typed `SwarmRunFailedError`.
  */
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
 import { originBootFactsOf } from '../../boundary/transport/origin-recovery-probe.ts'
@@ -45,10 +44,11 @@ import type {
   KovoScanRuntime,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { renderRootBrief } from './coordinator-prompts.ts'
+import { launchDepthZeroSeed, runFloorOnlySeed, type DepthZeroSeedRun } from './depth-zero-seed.ts'
+import { openEngineScratch } from './engine-scratch.ts'
 import { boardFloorConfirmations, reconcileBoardLedger } from './host-confirmation-boarding.ts'
 import { runFocusReportAuthPreflight } from './focus-report-boot.ts'
 import { absorbRootProviderOutages } from './root-provider-outage.ts'
@@ -110,7 +110,6 @@ import { buildBoardVaultScrubber, SwarmBoard, WHOLE_TARGET_LEASE_AREA } from './
 import {
   floorSummaryFact,
   isSwarmNonAuthzOracle,
-  runDepthZeroBrowserBootstrap,
   runSwarmDeterministicFloor,
   swarmFloorPersonasOf,
 } from './swarm-floor.ts'
@@ -188,8 +187,8 @@ interface AgenticContext {
   readonly factMirror: SharedFactMirror
   /** The board's scrubbed `receipts/<id>.json` + `confirmed-findings.jsonl` writer, bound with the fact mirror. */
   readonly receiptCapsules: SharedReceiptCapsules
-  /** The depth-0 browser / bundle seed running beside Root Turn 0 (never rejects; settled before plane release). */
-  readonly seed: Promise<void>
+  /** The depth-0 browser / bundle seed to run beside Root Turn 0 on the Root's scratch (`null`: skipped). */
+  readonly seedRun: DepthZeroSeedRun | null
 }
 
 /** What the Root's brief needs beyond the run context. */
@@ -269,11 +268,16 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
   counter(`seam.horizon.${engineHorizonKind(cfg)}`)
   // Live read: on the live seam `cfg.deadlineMs` moves with every credited provider stall (one run clock).
   const deadlineMs = (): number | null => cfg.deadlineMs ?? null
-  const runRoot = srt.runScratchDir ? ensureRunScratchRoot(srt.runScratchDir) : null
-  const scratchRoot = await mkdtemp(join(runRoot ?? tmpdir(), `${CODING_SWARM_COORDINATOR_ID}-`))
+  const engineScratch = await openEngineScratch(
+    CODING_SWARM_COORDINATOR_ID,
+    srt.runScratchDir ?? null,
+  )
+  const { root: scratchRoot, hostPlane } = engineScratch
   let pool: SwarmWorkerPool | null = null
   let workspace: SwarmWorkspace | undefined
   let wireIndexFile: string | null = null
+  let seed: Promise<void> = Promise.resolve()
+  let spillFinalCoverage = (): void => {} // bound with the run plane
   try {
     const admitTurn = createTurnGate({
       ...(cfg.maxTurns !== undefined ? { maxTurns: cfg.maxTurns } : {}),
@@ -314,6 +318,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
           thrash.settle(disposition)
           rejectClasses.settle(outcome, { input, workerId })
         })
+        projections.run('route_coverage', undefined, () => orchestrator.spillRouteCoverage())
         return outcome
       },
       runExploreScript: async input => {
@@ -351,7 +356,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
             routeLedger.probeMountSpecs(mountSpecProbePortOf(srt, probeSignal), shared.dir),
           )
         }
-        // `/kovo-shared/route-coverage.json` after every round fold
+        // `/kovo-shared/route-coverage.json` after every round fold and settled prove
         projections.run('route_coverage', undefined, () => orchestrator.spillRouteCoverage())
         return projections.annotate(folded)
       },
@@ -429,11 +434,13 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     }
     const scratchDir = workspace?.scratchDir ?? join(scratchRoot, ROOT_ID)
     await mkdir(scratchDir, { recursive: true })
-    const scratch = new WorkerScratch(scratchDir, workspace)
+    const scratch = new WorkerScratch(scratchDir, workspace, hostPlane)
     wireIndexFile = sharedWireIndexFile(scratch.shared)
     ctx.factMirror.bindPlane(scratch.shared)
     ctx.receiptCapsules.bindPlane(scratch.shared)
     orchestrator.bindSharedPlane(scratch.shared) // `finish_scan` spills `/kovo-shared/finish-facts.json`
+    spillFinalCoverage = () => orchestrator.spillRouteCoverage()
+    if (ctx.seedRun !== null) seed = launchDepthZeroSeed(ctx.seedRun, scratch)
     routeLedger.seedDeclaredRoutes(planeOpenapiRoutesOf(scratch.shared.hostDir)) // raw coverage only
     // Turn 0 sees context-mounted served specs: probe the floor's + Phase-0 vault's live mount prefixes and the target
     // pathname before the brief renders (the run's stop signal cancels the walk; `route-coverage.json` then carries
@@ -476,7 +483,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         role: { kind: 'root', orchestrator, brief: waveBrief },
         sessionId: `${srt.runId ?? CODING_SWARM_COORDINATOR_ID}:${workerId}`,
         scratchDir: dir,
-        ...(ws ? { workspace: ws } : {}),
+        ...(ws ? { workspace: ws } : { hostPlane }),
         signal: gate.signal,
         admitTurn,
         budgetUsd: cfg.budgetUsd,
@@ -506,16 +513,21 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     throw err
   } finally {
     // Bounded once stopped: a wedged child is abandoned after the registered flush grace (`SwarmWorkerPool.drain`).
-    await pool?.drain()
-    pool?.dispose()
-    await ctx.seed // its browser rounds append to the wire index counted below
+    try {
+      await pool?.drain()
+      pool?.dispose()
+    } finally {
+      await seed // never rejects; its browser rounds append to the wire index counted below
+    }
+    // The run's last coverage totals: the drained proves and every seed visit are in.
+    new RoundProjections('prove', counter).run('route_coverage', undefined, spillFinalCoverage)
     try {
       // The run-shared wire index after every scout round (read before the scratch / workspace is released).
       if (wireIndexFile !== null)
         ctx.settlement.wireIndexFrames = await countWireIndexFrames([wireIndexFile])
     } finally {
       await workspace?.release()
-      if (runRoot === null) await rm(scratchRoot, { recursive: true, force: true })
+      await engineScratch.release()
     }
   }
 }
@@ -558,38 +570,6 @@ function bindBoardReceiptPlane(board: SwarmBoard, runId: string | undefined, cou
   const capsules = new SharedReceiptCapsules({ runId: runId ?? null, secrets: [], count: counter })
   board.bindReceiptPlane(capsules)
   return capsules
-}
-
-/** What the depth-0 seed needs from the run (the engine's runtime, board, ledger and stop gate). */
-interface DepthZeroSeedRun {
-  readonly srt: MinimalSwarmRuntime
-  readonly target: string
-  readonly board: SwarmBoard
-  readonly ledger: SwarmRunLedger
-  readonly gate: RunStopGate
-  readonly failures: unknown[]
-  readonly counter: Counter
-}
-
-/**
- * Start the depth-0 landing browser / bundle seed (c90 M5-B) once the custody preflight passed. The returned promise
- * never rejects: kernel-settled confirmations land on the board; an unrecognized throw fails the run closed.
- */
-function launchDepthZeroSeed(r: DepthZeroSeedRun): Promise<void> {
-  return runDepthZeroBrowserBootstrap({
-    rt: r.srt,
-    personas: swarmFloorPersonasOf(r.srt.personas),
-    target: r.target,
-    gate: r.gate,
-    counterPrefix: 'coding_swarm',
-  })
-    .then(seed =>
-      boardFloorConfirmations(r.board, r.ledger, FLOOR_ID, seed.confirmations, r.counter),
-    )
-    .catch((err: unknown) => {
-      r.failures.push(err)
-      r.gate.stop('engine_error')
-    })
 }
 
 async function runCodingSwarmCoordinator(
@@ -644,7 +624,7 @@ async function runCodingSwarmCoordinator(
   let bodyCompleted = false
   let summaryError: unknown = null
   let agentic: AgenticOutcome | null = null
-  let seed: Promise<void> = Promise.resolve()
+  let seedRun: DepthZeroSeedRun | null = null
   try {
     const boot = {
       rt: srt,
@@ -682,19 +662,14 @@ async function runCodingSwarmCoordinator(
       counter('focus_report.browser_seed_skipped')
     } else if (gate.open()) {
       // Dead sessions failed fast above; the seed's own rounds are admitted by the gate (deadline + USD).
-      seed = launchDepthZeroSeed({
-        srt,
-        target: cfg.target,
-        board,
-        ledger,
-        gate,
-        failures,
-        counter,
-      })
+      const { target } = cfg
+      seedRun = { srt, target, board, ledger, gate, failures, counter, floorId: FLOOR_ID }
     }
     if (llm === null) {
       counter('no_llm_floor_only')
-      await seed // `--no-llm` subset parity: the seed is part of the floor-only run
+      // `--no-llm` subset parity: the seed is part of the floor-only run
+      if (seedRun !== null)
+        settlement.wireIndexFrames = await runFloorOnlySeed(seedRun, CODING_SWARM_COORDINATOR_ID)
     }
     // Stopped before the Root (pre-aborted upstream, floor-exhausted budget / deadline): skip it cleanly.
     else if (!gate.open()) counter('agentic.skipped_stopped')
@@ -705,12 +680,11 @@ async function runCodingSwarmCoordinator(
         liveness: liveness.monitor,
         factMirror,
         receiptCapsules,
-        seed,
+        seedRun,
         refusedWrites,
       }
       agentic = await runAgentic({ ...shared, ...live, provesRun, coverageFacts, settlement })
     }
-    await seed
     failures.push(...reconcileBoardLedger(board, ledger))
     // `INFRA-GUARD: a`: zero / near-zero worker shell success fails the run closed (`infra_dead_shell`).
     const deadShell = deadShellAtRunEnd(ledger.shell)
@@ -726,7 +700,6 @@ async function runCodingSwarmCoordinator(
       throw new SwarmRunFailedError(failures, settlement, CODING_SWARM_COORDINATOR_ID)
     }
   } finally {
-    await seed // settled before any shared-plane / board teardown on every exit path (it never rejects)
     cfg.signal?.removeEventListener('abort', upstreamAbort)
     // ONE stop reason on every exit path: the gate's first trip, else how the body ended.
     const failed = !bodyCompleted || failures.length > 0

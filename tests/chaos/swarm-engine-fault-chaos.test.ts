@@ -731,7 +731,7 @@ test('a host builtin that throws on the Root is an exit-3 result: the sibling pr
       graphAsked = true
       // The plane says the graph is ready, but its database cannot be opened.
       const entries = readdirSync(runScratchDir, { recursive: true, encoding: 'utf8' })
-      const plane = entries.find(p => p.endsWith('/coordinator/shared')) ?? ''
+      const plane = entries.find(p => p.endsWith('/shared')) ?? ''
       mkdirSync(join(runScratchDir, plane, 'code-graph.sqlite'), { recursive: true })
       writeFileSync(join(runScratchDir, plane, 'code-graph.md'), '# code graph\n')
       return bashReply('graph', 'kovo-graph overview')

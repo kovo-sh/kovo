@@ -46,7 +46,7 @@ import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
 import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
-import { errorSummary, type SwarmWorkspace } from './run-artifacts.ts'
+import { errorSummary, hostOnlyPlaneOf, type SwarmWorkspace } from './run-artifacts.ts'
 import { renderRootWorkerBrief } from './coordinator-prompts.ts'
 import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
 import { messagesPast } from './board-read-cursors.ts'
@@ -283,7 +283,7 @@ export interface SwarmWorkerPoolOptions {
   readonly deadlineMs: () => number | null
   readonly contextWindow: number
   readonly toolOutputMaxBytes: number
-  /** Host scratch root: workspace-less workers keep their private dirs under it. */
+  /** Host scratch root: workspace-less workers keep their private dirs under it and share its one plane. */
   readonly scratchRoot: string
   readonly counter: (name: string, delta?: number) => void
   /** A non-isolatable typed provider failure of a child: the engine records it and aborts the run (fail closed). */
@@ -592,7 +592,7 @@ export class SwarmWorkerPool {
         role: { kind: 'child', brief: renderRootWorkerBrief(workerId, w.spec) },
         sessionId: `${o.sessionPrefix}:${workerId}`,
         scratchDir,
-        ...(workspace ? { workspace } : {}),
+        ...(workspace ? { workspace } : { hostPlane: hostOnlyPlaneOf(o.scratchRoot) }),
         signal: w.signal,
         admitTurn: o.admitTurn,
         budgetUsd: o.budgetUsd,

@@ -292,6 +292,7 @@ describe('(c) the signal-dense wait_for_workers surface', () => {
           ],
         },
       ],
+      observedReadOnlyIdRoutes: [],
     })
     const quiet = rootOver(ledgerOf().ledger, { active: 3, thrash: [] })
     await quiet.wait()
