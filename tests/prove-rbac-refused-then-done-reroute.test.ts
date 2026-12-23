@@ -119,7 +119,8 @@ async function settle(exchanges: RecordedProveExchange[]) {
     exchanges,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    markerMintForTest(CANARY), [],
+    markerMintForTest(CANARY),
+    [],
   )
   return { out, counters }
 }

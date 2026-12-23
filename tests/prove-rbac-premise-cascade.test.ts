@@ -133,7 +133,8 @@ async function settle(opts: {
     opts.exchanges,
     { oracle: 'intra_tenant_rbac', script: '', guardAnchor: STALE },
     undefined,
-    markerMintForTest(MARK), [],
+    markerMintForTest(MARK),
+    [],
   )
   return { out, premise: premise as IntraTenantRbacInput['premise'] | null, counters, kernelCalls }
 }

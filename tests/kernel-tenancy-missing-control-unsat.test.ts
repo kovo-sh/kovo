@@ -298,7 +298,10 @@ describe('W0C reject lattice + tactic engine consume the closed arms', () => {
     }) as AutoArmerPlan
   type Unresolved = 'no_denial_witnesses' | 'missing_member_active_exchange'
   /** The role premise gap facts the RBAC settlement attaches beside its UNSAT. */
-  const premiseGap = (probeMethod: string, unresolved: Unresolved): RoundExecutionResult['facts'] => ({
+  const premiseGap = (
+    probeMethod: string,
+    unresolved: Unresolved,
+  ): RoundExecutionResult['facts'] => ({
     kind: 'role_premise_gap',
     probeMethod,
     probePath: '/api/reports/:id',
@@ -342,15 +345,14 @@ describe('W0C reject lattice + tactic engine consume the closed arms', () => {
     })
   })
   it('an anonymous claim lacks a guard denial, never an anonymous replay of its own anonymous probe', () => {
-    assert.equal(tacticOf('anon_replay', plan('missing_authentication', 'read')), 'NeedUnauthPrivateWitness')
+    assert.equal(
+      tacticOf('anon_replay', plan('missing_authentication', 'read')),
+      'NeedUnauthPrivateWitness',
+    )
   })
   it('a role-denial miss opens only what the dominance broker can close (pmr-8755fbd08194)', () => {
     const role = (method: string, unresolved: Unresolved) =>
-      tacticOf(
-        'role_denial_witness',
-        plan('intra_tenant_rbac'),
-        premiseGap(method, unresolved),
-      )
+      tacticOf('role_denial_witness', plan('intra_tenant_rbac'), premiseGap(method, unresolved))
     assert.equal(role('GET', 'no_denial_witnesses'), 'NeedRoleDominanceWitness')
     // A write probe is never re-sent, and a liveness miss is no dominance pair.
     assert.equal(role('PUT', 'no_denial_witnesses'), 'llm_owned_move')

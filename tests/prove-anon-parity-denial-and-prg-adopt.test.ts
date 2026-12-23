@@ -112,7 +112,8 @@ async function settleRbac(
       ...(guard ? { guardAnchor: { anchor: guard.cli, scope: 'target' as const } } : {}),
     },
     undefined,
-    undefined, [],
+    undefined,
+    [],
   )
   return { out, calls }
 }

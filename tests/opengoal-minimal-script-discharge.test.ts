@@ -192,7 +192,11 @@ interface Family {
   readonly probe: Omit<Hop, 'status'>
   readonly today:
     /** `hostSent`: the evidence the host completed the proof with, in wire order. */
-    | { readonly kind: 'discharged'; readonly oracle: string; readonly hostSent: readonly HostHop[] }
+    | {
+        readonly kind: 'discharged'
+        readonly oracle: string
+        readonly hostSent: readonly HostHop[]
+      }
     | { readonly kind: 'ceiling'; readonly oracle: string; readonly wall: string }
     | {
         readonly kind: 'tracked_gap'
@@ -305,10 +309,7 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     today: {
       kind: 'discharged',
       oracle: 'missing_authentication',
-      hostSent: [
-        'anon POST /api/v1/workspace/notes 401',
-        'alice POST /api/v1/workspace/notes 201',
-      ],
+      hostSent: ['anon POST /api/v1/workspace/notes 401', 'alice POST /api/v1/workspace/notes 201'],
     },
   },
   {

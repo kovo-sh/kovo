@@ -340,7 +340,8 @@ describe('RBAC settlement: host quiesce gate (the RBAC kernel takes no proof)', 
       [control, probe],
       { oracle: 'intra_tenant_rbac', script: '' },
       undefined,
-      undefined, [],
+      undefined,
+      [],
     )
     assert.deepEqual(seen, { window: ['r1', 'r2'], mode: 'write' })
     assert.equal(out.confirmed, false)

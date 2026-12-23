@@ -93,7 +93,8 @@ describe('intra_tenant_rbac: a target-denied probe settles through the kernel (n
       exchanges,
       { oracle: 'intra_tenant_rbac', script: '' },
       undefined,
-      undefined, [],
+      undefined,
+      [],
     )
     return { out, calls }
   }

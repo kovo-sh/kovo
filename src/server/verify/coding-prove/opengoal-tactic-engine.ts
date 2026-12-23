@@ -291,7 +291,7 @@ function goalOfFacts(result: RoundExecutionResult): OpenGoal | null {
 /** The goal state of a settled candidate (pure): the kernel's own typed miss first, then the reject's host facts. */
 export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): GoalState {
   if (result.confirmed) return { kind: 'qed' }
-  if (result.obligationUnsat !== undefined) 
+  if (result.obligationUnsat !== undefined)
     return goalOfUnsat(result.obligationUnsat, result.facts, plan)
   const missed =
     result.primitiveMiss === undefined ? null : goalOfPrimitiveMiss(result.primitiveMiss, plan)

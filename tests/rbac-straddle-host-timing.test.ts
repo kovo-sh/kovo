@@ -194,7 +194,8 @@ async function settle(hops: readonly Hop[], opts: SettleOpts = {}) {
       ...(opts.roleWitnesses ? {} : { rolePremise: SIBLING_GUARD }),
     },
     undefined,
-    markerMintForTest(MARK), [],
+    markerMintForTest(MARK),
+    [],
   )
   return out
 }

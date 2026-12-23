@@ -251,7 +251,8 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
       exchanges(),
       { oracle: 'intra_tenant_rbac', script: '', ...(cliAnchor ? { guardAnchor: cliAnchor } : {}) },
       undefined,
-      undefined, [],
+      undefined,
+      [],
     )
     return { out, premise: seen?.premise ?? null, kernelCalled: seen !== undefined, counters }
   }
