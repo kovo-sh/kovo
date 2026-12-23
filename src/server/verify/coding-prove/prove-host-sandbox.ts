@@ -148,7 +148,6 @@ import {
   newRoundForkLedger,
   runInFork,
 } from './prove-fork-universe.ts'
-import { runTwinProve } from './prove-twin-race.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
 
@@ -579,7 +578,7 @@ export function openRoundSandbox(
     diff: diffDeps,
     exchanges: () => state.exchanges,
     record: call => state.proveCalls.push(call),
-    twins: opts => runTwinProve({ ...choreography, core, state, bind: bindRound }, opts),
+    twins: { ...choreography, core, state, bind: bindRound },
   })
   const bind = (raw: unknown) =>
     bindRound(resolveBindSetup(raw, state.exchanges, diffDeps.isOwnerCanary))

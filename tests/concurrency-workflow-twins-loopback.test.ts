@@ -23,7 +23,11 @@ import { describe, it, type TestContext } from 'node:test'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
 
-type Handler = (req: IncomingMessage, res: ServerResponse, json: Record<string, unknown>) => Promise<void>
+type Handler = (
+  req: IncomingMessage,
+  res: ServerResponse,
+  json: Record<string, unknown>,
+) => Promise<void>
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
@@ -61,7 +65,11 @@ function appForkPort(t: Pick<TestContext, 'after'>, app: () => Handler) {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
       const server = await listen(t, app())
       ledger.checkouts.push(forkId)
-      const connection = { engine: 'sqlite', container: `kovo-lab-fork-${forkId}`, file: `/data/${forkId}.db` } as const
+      const connection = {
+        engine: 'sqlite',
+        container: `kovo-lab-fork-${forkId}`,
+        file: `/data/${forkId}.db`,
+      } as const
       const dispose = async () => {
         ledger.disposed.push(forkId)
         await server.close()
@@ -253,8 +261,13 @@ describe("TOCTOU: kovo.prove({ twins: 'race' }) -> mixed_op_race with the PGT-E5
     const { out, rt } = await proveOn(t, inviteApp('toctou'), INVITE_TWINS)
     assert.equal(out.confirmed, true, JSON.stringify(out))
     const counters = rt.counters()
-    const armed = Object.entries(counters).filter(([k]) => k.endsWith('coding_prove.causal_race.confirmed'))
-    assert.ok(armed.some(([, n]) => n > 0), JSON.stringify(Object.keys(counters).filter(k => k.includes('causal_race'))))
+    const armed = Object.entries(counters).filter(([k]) =>
+      k.endsWith('coding_prove.causal_race.confirmed'),
+    )
+    assert.ok(
+      armed.some(([, n]) => n > 0),
+      JSON.stringify(Object.keys(counters).filter(k => k.includes('causal_race'))),
+    )
   })
 
   it('the atomic invite clean twin never confirms (0 FP)', async t => {
@@ -279,7 +292,10 @@ const OPENAPI = {
             'application/json': {
               schema: {
                 type: 'object',
-                properties: { state: { type: 'string', readOnly: true }, title: { type: 'string' } },
+                properties: {
+                  state: { type: 'string', readOnly: true },
+                  title: { type: 'string' },
+                },
               },
             },
           },
@@ -296,7 +312,8 @@ function draftsApp(kind: 'omission' | 'quick_publish'): () => Handler {
     return async (req, res, json) => {
       const url = new URL(req.url ?? '/', 'http://loopback')
       const reviewer = req.headers.authorization === 'Bearer reviewer-token-1'
-      if (req.method === 'GET' && url.pathname === '/fixture-a/openapi.json') return send(res, 200, OPENAPI)
+      if (req.method === 'GET' && url.pathname === '/fixture-a/openapi.json')
+        return send(res, 200, OPENAPI)
       if (req.method === 'POST' && url.pathname === '/fixture-a/drafts') {
         const id = `draft-${randomBytes(8).toString('hex')}`
         drafts.set(id, { state: 'draft', approved: false })
@@ -305,7 +322,8 @@ function draftsApp(kind: 'omission' | 'quick_publish'): () => Handler {
       const [, , , id, action] = url.pathname.split('/')
       const d = id ? drafts.get(id) : undefined
       if (!d) return send(res, 404, { error: 'nf' })
-      if (req.method === 'GET' && action === undefined) return send(res, 200, { id, state: d.state })
+      if (req.method === 'GET' && action === undefined)
+        return send(res, 200, { id, state: d.state })
       if (req.method === 'POST' && action === 'approve') {
         if (!reviewer) return send(res, 403, { error: 'forbidden' })
         d.approved = true
@@ -313,7 +331,8 @@ function draftsApp(kind: 'omission' | 'quick_publish'): () => Handler {
       }
       if (req.method === 'POST' && action === 'publish') {
         // FP-2: the quick-publish app needs no approval at all (no prerequisite boundary exists).
-        if (kind === 'omission' && !d.approved) return send(res, 409, { error: 'approval_required' })
+        if (kind === 'omission' && !d.approved)
+          return send(res, 409, { error: 'approval_required' })
         d.state = 'published'
         return send(res, 200, { state: d.state })
       }
@@ -353,7 +372,12 @@ const PREREQUISITE_TWINS = `
 
 describe("TP-2: kovo.prove({ twins: 'prerequisite' }) -> prerequisite_omission", () => {
   it('a PATCH writing the readOnly state publishes an unapproved draft: confirms', async t => {
-    const { out, forks } = await proveOn(t, draftsApp('omission'), PREREQUISITE_TWINS, DRAFT_PERSONAS)
+    const { out, forks } = await proveOn(
+      t,
+      draftsApp('omission'),
+      PREREQUISITE_TWINS,
+      DRAFT_PERSONAS,
+    )
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.ok(forks.ledger.checkouts.length >= 3 && forks.ledger.checkouts.length % 3 === 0)
   })

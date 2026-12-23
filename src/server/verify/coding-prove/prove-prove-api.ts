@@ -50,11 +50,7 @@ import {
   PROVE_WITNESS_KINDS,
   type ProveCallRecord,
 } from './prove-sealed-round-facts.ts'
-import {
-  twinProveOptionsOf,
-  type TwinProveOptions,
-  type TwinProveOutcome,
-} from './prove-twin-race.ts'
+import { runTwinProve, twinProveOptionsOf, type TwinProveDeps } from './prove-twin-race.ts'
 
 const PROVE_USAGE =
   'await kovo.prove({ probe: () => alice.fetch(url, init) | probeResponse, control?: () => owner.fetch(url, init) ' +
@@ -79,8 +75,8 @@ export interface KovoProveDeps {
   readonly exchanges: () => readonly RecordedProveExchange[]
   /** Receives every completed call (after its slots are bound). */
   readonly record: (call: ProveCallRecord) => void
-  /** Host twin custody of a `twins` call (`prove-twin-race.ts` `runTwinProve`). */
-  readonly twins: (opts: TwinProveOptions) => Promise<TwinProveOutcome>
+  /** The round's host twin custody ports (a `twins` call runs `prove-twin-race.ts` `runTwinProve` over them). */
+  readonly twins: TwinProveDeps
 }
 
 const NO_TWINS: ProveCallRecord['twins'] = Object.freeze({ kind: 'none' })
@@ -128,7 +124,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     if (opts['twins'] !== undefined) {
       const twinOpts = twinProveOptionsOf(opts)
       countPrimitiveCall(deps.diff, 'prove')
-      const ran = await deps.twins(twinOpts)
+      const ran = await runTwinProve(deps.twins, twinOpts)
       deps.record({
         probe: ran.probe.exchangeId,
         control: null,

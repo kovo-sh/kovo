@@ -641,7 +641,7 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
       diff: {} as never,
       exchanges: () => [],
       record: call => recorded.push(call),
-      twins: () => assert.fail('no twins call'),
+      twins: {} as never,
     })
     for (const witness of [
       { kind: 'handle_squat', handle: 'x' },
