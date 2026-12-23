@@ -207,7 +207,11 @@ describe('runRuntimeDeclaredSpecDiscovery under an observed mount', () => {
   })
 
   it('harvests the grouped spec an empty mounted OpenAPI stub defers to through its swagger-config', async () => {
-    const stub = JSON.stringify({ openapi: '3.0.1', info: { title: 'app-a', version: '1' }, paths: {} })
+    const stub = JSON.stringify({
+      openapi: '3.0.1',
+      info: { title: 'app-a', version: '1' },
+      paths: {},
+    })
     const { summary, probed, endpoints } = await discover(
       {
         '/app-ctx/v3/api-docs': stub,
@@ -333,7 +337,11 @@ describe('walkMountedSpecPlan link frontier', () => {
     assert.deepEqual(fetched, ['/app-ctx/api-docs', '/app-ctx/api-docs/main'])
   })
 
-  const STUB = JSON.stringify({ openapi: '3.0.1', info: { title: 'app-a', version: '1' }, paths: {} })
+  const STUB = JSON.stringify({
+    openapi: '3.0.1',
+    info: { title: 'app-a', version: '1' },
+    paths: {},
+  })
   const config = (body: Record<string, unknown>): readonly [string, string] => [
     JSON.stringify(body),
     '',

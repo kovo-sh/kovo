@@ -125,7 +125,11 @@ describe('probeMountSpecs (live-observed mount-prefix spec probing)', () => {
   })
 
   it('follows an empty mounted OpenAPI stub to its swagger-config and folds the urls[].url spec', async t => {
-    const stub = JSON.stringify({ openapi: '3.0.1', info: { title: 'app-a', version: '1' }, paths: {} })
+    const stub = JSON.stringify({
+      openapi: '3.0.1',
+      info: { title: 'app-a', version: '1' },
+      paths: {},
+    })
     const h = harness(['/app-ctx/api/v1/auth/login'], {
       '/app-ctx/v3/api-docs': stub,
       '/app-ctx/v3/api-docs/swagger-config': JSON.stringify({
@@ -152,11 +156,12 @@ describe('probeMountSpecs (live-observed mount-prefix spec probing)', () => {
   })
 
   it('sends zero swagger-config probes on a 404, an HTML body or a non-empty spec', async t => {
-    for (const served of [
+    const cases: readonly Readonly<Record<string, string>>[] = [
       {},
       { '/app-ctx/v3/api-docs': '<html>docs</html>' },
       { '/app-ctx/v3/api-docs': SPEC },
-    ]) {
+    ]
+    for (const served of cases) {
       const h = harness(['/app-ctx/api/v1/auth/login'], served)
       t.after(() => rmSync(h.plane, { recursive: true, force: true }))
       await h.ledger.probeMountSpecs(h.port, h.plane)
