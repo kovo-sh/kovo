@@ -29,7 +29,7 @@ import {
   SUBSTRATE_IDS,
   type TpScenario,
 } from './lib/tp-scenario.ts'
-import { loadBaseRecords, resolveScenarioBase, trailersSinceBase } from './lib/registry-base.mts'
+import { loadBaseRecords, resolveScenarioBase, trailersSinceBase, type TrailerKeys } from './lib/registry-base.mts'
 import {
   buildInventory,
   diffInventory,
@@ -250,7 +250,7 @@ function checkActiveFloor(
   if (base.kind === 'unresolvable') return { kind: 'fatal', code: 'unresolvable_base' }
   let baseItems: readonly InventoryItem<ScenarioRecord>[]
   let skippedBaseRecords: number
-  let trailers: ReadonlySet<string>
+  let trailers: TrailerKeys
   try {
     const loaded = loadBaseRecords(root, base, TP_SCENARIO_DIR, SCENARIO_CODEC)
     baseItems = loaded.kind === 'loaded' ? loaded.items : []

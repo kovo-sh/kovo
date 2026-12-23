@@ -236,3 +236,24 @@ test('the checkout holds the rule', () => {
   const report = runInvariants([invariant], createRepoContext(ROOT))
   assert.deepEqual(report.rules[0]!.violations, [])
 })
+
+test('a let / var / reassigned fold local, an import alias and a member-qualified fold call are caught', t => {
+  for (const body of [
+    "export const a = e => {\n  let o = foldTranscriptEntryOutcome(e)\n  return o.kind === 'not_found'\n}",
+    "export const a = e => {\n  var o = foldTranscriptEntryOutcome(e)\n  return o.kind === 'denied'\n}",
+    "export const a = e => {\n  let o\n  o = foldTranscriptEntryOutcome(e)\n  return o.kind === 'forbidden'\n}",
+    "import { foldTranscriptEntryOutcome as fold } from './x.ts'\nexport const a = e => fold(e).kind === 'not_found'",
+    "import { foldTranscriptEntryOutcome as fold } from './x.ts'\nexport const a = e => {\n  const o = fold(e)\n  return classOf(o.kind)\n}",
+    "import * as ns from './x.ts'\nexport const a = e => ns.foldTranscriptEntryOutcome(e).kind === 'unauthenticated'",
+  ]) {
+    assert.equal(check(t, { [ORACLE]: `${body}\n` }).length, 1, body)
+  }
+  assert.deepEqual(
+    check(t, {
+      [ORACLE]:
+        "import { foldTranscriptEntryOutcome as fold } from './x.ts'\n" +
+        "export const a = e => {\n  let o = classify(e)\n  o = other(e)\n  return fold(e).kind === 'redirect' || o.kind === 'denied'\n}\n",
+    }),
+    [],
+  )
+})

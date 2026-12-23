@@ -30,6 +30,8 @@ import {
   type RegistryRecordCodec,
 } from './registry-inventory.mts'
 import { childVerdict, closeExit, foldInfraVerdict } from './merge-infra-verdict.mts'
+import { COMMIT_BODY_LOG_ARGS } from './git-commit-trailers.mts'
+import { gitTrailerLines } from './kernel-post-review.ts'
 
 const GATE_BASE_REF_ENV = 'KOVO_GATE_BASE_REF'
 const DEFAULT_BASE_REF = 'main'
@@ -152,19 +154,28 @@ export function loadCurrentRecords<T>(
   return errors.length > 0 ? { kind: 'malformed', errors } : { kind: 'loaded', items }
 }
 
-/** Trailer keys present on any commit in `<base>..HEAD`. */
-export function trailersSinceBase(
-  root: string,
-  base: Extract<ScenarioBase, { kind: 'resolved' }>,
-): ReadonlySet<string> {
-  const log = git(root, ['log', '--format=%(trailers:only,unfold)', `${base.commit}..HEAD`])
+/** Case-insensitive git trailer key membership (`git interpret-trailers` keys compare case-insensitively). */
+export type TrailerKeys = { readonly has: (key: string) => boolean }
+
+/**
+ * Trailer keys present on any commit in `<base>..HEAD`, read with the one trailer grammar (`git-commit-trailers.mts`):
+ * commit bodies only (a trailer-shaped subject never counts), unindented `Key: value` lines of every trailer
+ * paragraph (not only git's last one), and a key counts only with a non-empty value.
+ */
+export function trailersSinceBase(root: string, base: Extract<ScenarioBase, { kind: 'resolved' }>): TrailerKeys {
+  const log = git(root, ['log', ...COMMIT_BODY_LOG_ARGS, `${base.commit}..HEAD`])
   if (!log.ok) throw new Error(`git log ${base.ref}..HEAD: ${log.stderr}`)
   const keys = new Set<string>()
-  for (const line of log.stdout.split('\n')) {
-    const colon = line.indexOf(':')
-    if (colon > 0 && line.slice(colon + 1).trim() !== '') keys.add(line.slice(0, colon).trim())
+  for (const record of log.stdout.split('\0')) {
+    const body = record.replace(/^\n+/, '')
+    const nl = body.indexOf('\n')
+    if (nl === -1) continue
+    for (const line of gitTrailerLines(body.slice(nl + 1))) {
+      const colon = line.indexOf(':')
+      if (line.slice(colon + 1).trim() !== '') keys.add(line.slice(0, colon).toLowerCase())
+    }
   }
-  return keys
+  return { has: key => keys.has(key.toLowerCase()) }
 }
 
 type JsonRecord = Readonly<Record<string, unknown>>

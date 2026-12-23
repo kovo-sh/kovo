@@ -22,10 +22,12 @@ import type { ParsedDiffHunk } from './check-contract-change.ts'
 import { KERNEL_TEST_RE } from './test-tiers.ts'
 import { GATE_GIT_READ_FAILED_EXIT, gateGitRead, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
 import { gateExits } from './lib/merge-infra-verdict.mts'
+import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './lib/git-commit-trailers.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const CORPUS_DIR = 'tests/parity/corpus/'
-const VERDICT_FLIP_TRAILER_RE = /^[ \t]*Verdict-flip:[ \t]*(\S{2,})[ \t]+(\S.{5,})$/gim
+/** A `Verdict-flip:` trailer VALUE: `<case>[,<case>...] <reason>` (the key is read by the one trailer grammar). */
+const VERDICT_FLIP_VALUE_RE = /^(\S{2,})[ \t]+(\S.{5,})$/
 const KERNEL_TAG_LINE_RE = /^\s*(?:\/\/|\/\*|\*)\s*@kernel\b/i
 const KERNEL_TAG_HEADER_LINES = 40
 const NO_PREFIX_CONFIG = ['-c', 'diff.mnemonicPrefix=false', '-c', 'diff.noprefix=false'] as const
@@ -167,10 +169,18 @@ function pinCaseId(file: string): string {
   return base.endsWith('.test.ts') ? base.slice(0, -'.test.ts'.length) : base.replace(/\.json$/, '')
 }
 
-/** Every case id named by a `Verdict-flip:` trailer in the commit messages (comma-separated lists split). */
-function trailerCaseIds(log: string): Set<string> {
+/**
+ * Every case id named by a `Verdict-flip:` git trailer over `range` (comma-separated lists split), read with the one
+ * trailer grammar (`git-commit-trailers.mts`): subject lines, indented lines and body prose never authorize, and every
+ * trailer paragraph counts (not only git's last one). An unreadable log names no case (fail closed: unauthorized).
+ */
+function trailerCaseIds(rootDir: string, range: string): Set<string> {
   const ids = new Set<string>()
-  for (const m of log.matchAll(VERDICT_FLIP_TRAILER_RE)) for (const id of m[1]!.split(',')) if (id) ids.add(id)
+  const commits = parseCommitTrailerLog(gateGitRead(rootDir, ['log', ...COMMIT_BODY_LOG_ARGS, range]), 'Verdict-flip')
+  for (const value of (commits ?? []).flatMap(c => c.values)) {
+    const m = VERDICT_FLIP_VALUE_RE.exec(value)
+    if (m) for (const id of m[1]!.split(',')) if (id) ids.add(id)
+  }
   return ids
 }
 
@@ -210,7 +220,7 @@ export function checkVerdictFlipRepo(opts: { rootDir: string; baseRef: string | 
   if (touchedCorpusFiles.length === 0 && kernelSuiteFlips.length === 0) {
     return { ok: true, range, touchedCorpusFiles, kernelSuiteFlips, authorized: false, unauthorizedPins: [] }
   }
-  const named = trailerCaseIds(gateGitRead(opts.rootDir, ['log', '--format=%B', range]))
+  const named = trailerCaseIds(opts.rootDir, range)
   const pins = [...new Set([...touchedCorpusFiles, ...kernelSuiteFlips.map(f => f.file)])]
   const unauthorizedPins = pins.filter(f => !named.has(pinCaseId(f)) && !named.has(f))
   const authorized = unauthorizedPins.length === 0

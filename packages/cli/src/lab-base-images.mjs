@@ -123,6 +123,55 @@ function dockerfileInstructions(text) {
 }
 
 /**
+ * The index of the `}` closing a `${` whose body starts at `from`, counting nested `${...}` (`${A:-${B}}`); -1 if none.
+ * @param {string} word @param {number} from @returns {number}
+ */
+function closingBrace(word, from) {
+  let depth = 0
+  for (let i = from; i < word.length; i++) {
+    if (word[i] === '\\' && word[i + 1] === '$') i++
+    else if (word[i] === '$' && word[i + 1] === '{') {
+      depth++
+      i++
+    } else if (word[i] === '}') {
+      if (depth === 0) return i
+      depth--
+    }
+  }
+  return -1
+}
+
+/**
+ * The words of an instruction's arguments: split on whitespace outside single / double quotes, quotes kept in the word
+ * (`ARG NAME="a b"` is one word; `unquote` strips them).
+ * @param {string} rest @returns {string[]}
+ */
+function instructionWords(rest) {
+  const words = []
+  let word = ''
+  /** @type {string | null} */
+  let quote = null
+  for (let i = 0; i < rest.length; i++) {
+    const c = rest[i]
+    if (quote === null && /\s/.test(c)) {
+      if (word !== '') words.push(word)
+      word = ''
+      continue
+    }
+    if (c === '\\' && quote !== "'" && i + 1 < rest.length) {
+      // An escaped character (`\ `, `\"`) never splits or closes the word.
+      word += c + rest[++i]
+      continue
+    }
+    if (quote === null && (c === '"' || c === "'")) quote = c
+    else if (c === quote) quote = null
+    word += c
+  }
+  if (word !== '') words.push(word)
+  return words
+}
+
+/**
  * Substitute `$NAME`, `${NAME}`, `${NAME:-word}` and `${NAME:+word}` (an escaped `$` stays literal).
  * @param {string} word @param {(name: string) => UsedArg | undefined} lookup
  * @returns {{ kind: 'ok', value: string, args: UsedArg[] } | { kind: 'unresolved', name: string }}
@@ -143,8 +192,9 @@ function expand(word, lookup) {
       continue
     }
     const braced = word[i + 1] === '{'
-    const body = braced ? word.slice(i + 2, word.indexOf('}', i + 2)) : (VARIABLE.exec(word.slice(i + 1))?.[0] ?? '')
-    if (body === '' || (braced && word.indexOf('}', i + 2) === -1)) return { kind: 'unresolved', name: word.slice(i) }
+    const close = braced ? closingBrace(word, i + 2) : -1
+    const body = braced ? word.slice(i + 2, close) : (VARIABLE.exec(word.slice(i + 1))?.[0] ?? '')
+    if (body === '' || (braced && close === -1)) return { kind: 'unresolved', name: word.slice(i) }
     const [, name = '', op = '', alt = ''] = /^([A-Za-z_][A-Za-z0-9_]*)(?:(:[-+])(.*))?$/.exec(body) ?? []
     if (name === '') return { kind: 'unresolved', name: body }
     const arg = lookup(name)
@@ -201,7 +251,7 @@ function dockerfileBaseImages(text, buildArgs) {
     return null
   }
   for (const { keyword, rest, line } of dockerfileInstructions(text)) {
-    const words = rest.split(/\s+/).filter(Boolean)
+    const words = instructionWords(rest)
     const flags = words.filter(w => w.startsWith('--'))
     if (keyword === 'ARG') {
       const scope = stage ?? globals
@@ -263,7 +313,11 @@ export function planBaseImages(model, { root, hostRoot, secrets }) {
   const built = Object.keys(services)
     .sort()
     .filter(name => services[name]?.build)
-  const labImages = new Set(built.map(name => services[name].image).filter(i => typeof i === 'string'))
+  // An image another lab service builds, by its normalized name (`app` is `docker.io/library/app:latest`), never pulled.
+  const labImageKey = (/** @type {string} */ ref) => parseImageRef(ref)?.key ?? ref
+  const labImages = new Set(
+    built.map(name => services[name].image).filter(i => typeof i === 'string').map(labImageKey),
+  )
   /** @type {Record<string, BaseImageUse[]>} */
   const uses = {}
   const registries = new Set()
@@ -311,7 +365,7 @@ export function planBaseImages(model, { root, hostRoot, secrets }) {
       const named = contexts[image.ref]
       const namedImage = typeof named === 'string' && named.startsWith(DOCKER_IMAGE_CONTEXT)
       const ref = namedImage ? named.slice(DOCKER_IMAGE_CONTEXT.length) : image.ref
-      if ((named !== undefined && !namedImage) || labImages.has(ref)) continue
+      if ((named !== undefined && !namedImage) || labImages.has(labImageKey(ref))) continue
       const parsed = parseImageRef(ref)
       if (parsed === null) return refuse(`${shown} line ${image.line}: ${ref} is not a valid image reference`)
       registries.add(parsed.registry)

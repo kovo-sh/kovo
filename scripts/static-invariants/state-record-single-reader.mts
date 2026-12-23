@@ -10,7 +10,8 @@
  * `try` block of its own function whose parsed value's `pid` that function reads. A file read is text from a `read*`
  * call (`readFileSync`, a local `readText` helper), passed directly or through a local binding of the same function
  * (`const text = readText(f)`); a pid read is `JSON.parse(t).pid`, `const { pid } = JSON.parse(t)`, or a binding
- * `r = JSON.parse(t)` read as `r.pid` / `r?.pid` / `r['pid']` / `const { pid } = r`. A parse inside a `try` already
+ * `r = JSON.parse(t)` read as `r.pid` / `r?.pid` / `r['pid']` / `'pid' in r` / `const { pid } = r`, followed through
+ * member chains (`r.owner.pid`), local aliases (`const s = r as S`) and call results (`decode(r).pid`). A parse inside a `try` already
  * handles the unreadable case itself; a parse of a token handed in (a parameter, an env value) reads no file.
  */
 import ts from 'typescript-v6'
@@ -72,24 +73,72 @@ function scopeOf(n: ts.Node): { scope: ts.Node; inTry: boolean } {
   return { scope: n.getSourceFile(), inTry }
 }
 
-/** Does `scope` read the `pid` of the local binding `name`? */
-function readsPidOf(scope: ts.Node, name: string): boolean {
+/**
+ * Does `scope` read the `pid` of the local binding `name`? Every expression use of `name` is followed as the record
+ * value itself (`valueReadsPid`), so a cast alias (`const r = raw as R`), a decoder (`decode(raw).pid`) or a nested
+ * read (`raw.owner.pid`) counts; `seen` stops alias cycles.
+ */
+function readsPidOf(scope: ts.Node, name: string, seen: Set<string>): boolean {
+  if (seen.has(name)) return false
+  seen.add(name)
   let found = false
   const visit = (n: ts.Node): void => {
     if (found) return
-    const base = pidReadOf(n)
-    if (base !== null) {
-      const e = unwrapExpression(base)
-      if (ts.isIdentifier(e) && e.text === name) found = true
-    }
-    if (ts.isVariableDeclaration(n) && n.initializer !== undefined && bindsPid(n.name)) {
-      const e = unwrapExpression(n.initializer)
-      if (ts.isIdentifier(e) && e.text === name) found = true
-    }
+    if (ts.isIdentifier(n) && n.text === name && isValueUse(n) && valueReadsPid(n, scope, seen)) found = true
     ts.forEachChild(n, visit)
   }
   visit(scope)
   return found
+}
+
+/** An identifier used as a value (not a declared name, a property name or a parameter). */
+function isValueUse(id: ts.Identifier): boolean {
+  const p = id.parent
+  if (ts.isPropertyAccessExpression(p) && p.name === id) return false
+  if ((ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isBindingElement(p)) && p.name === id) return false
+  if (ts.isBindingElement(p) && p.propertyName === id) return false
+  if ((ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p) || ts.isMethodDeclaration(p)) && p.name === id)
+    return false
+  return !ts.isFunctionLike(p) || (p as ts.SignatureDeclaration).name !== id
+}
+
+/**
+ * Is the record value `value` (a `JSON.parse` call or a use of a local holding it) read for its `pid` in `scope`:
+ * `.pid` / `['pid']` / `'pid' in v` on it or on a member chain of it, a `{ pid }` destructure, or the same on a binding
+ * or call result (`decode(v)`) it flows into?
+ */
+function valueReadsPid(value: ts.Node, scope: ts.Node, seen: Set<string>): boolean {
+  const top = outermost(value)
+  const parent = top.parent
+  if (parent === undefined) return false
+  if (pidReadOf(parent) !== null) return true
+  if (
+    ts.isBinaryExpression(parent) &&
+    parent.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+    parent.right === top &&
+    ts.isStringLiteralLike(parent.left) &&
+    parent.left.text === PID
+  )
+    return true
+  if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === top)
+    return valueReadsPid(parent, scope, seen)
+  if (ts.isCallExpression(parent) && parent.arguments.some(a => a === top)) return valueReadsPid(parent, scope, seen)
+  if (ts.isVariableDeclaration(parent) && parent.initializer === top) {
+    if (bindsPid(parent.name)) return true
+    return ts.isIdentifier(parent.name) && readsPidOf(scope, parent.name.text, seen)
+  }
+  if (
+    ts.isBinaryExpression(parent) &&
+    parent.right === top &&
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  ) {
+    if (ts.isObjectLiteralExpression(parent.left))
+      return parent.left.properties.some(
+        pr => (ts.isShorthandPropertyAssignment(pr) || ts.isPropertyAssignment(pr)) && pr.name.getText() === PID,
+      )
+    return ts.isIdentifier(parent.left) && readsPidOf(scope, parent.left.text, seen)
+  }
+  return false
 }
 
 /** A call of a `read*` function (`readFileSync(...)`, `fs.readFileSync(...)`, `readText(...)`). */
@@ -135,21 +184,7 @@ function isFileText(arg: ts.Expression, scope: ts.Node): boolean {
 
 /** Is the value of this `JSON.parse` call read for its `pid` in `scope`? */
 function parsesOwnerRecord(call: ts.CallExpression, scope: ts.Node): boolean {
-  const top = outermost(call)
-  const parent = top.parent
-  if (pidReadOf(parent) !== null) return true
-  if (ts.isVariableDeclaration(parent) && parent.initializer === top) {
-    if (bindsPid(parent.name)) return true
-    return ts.isIdentifier(parent.name) && readsPidOf(scope, parent.name.text)
-  }
-  if (
-    ts.isBinaryExpression(parent) &&
-    parent.right === top &&
-    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isIdentifier(parent.left)
-  )
-    return readsPidOf(scope, parent.left.text)
-  return false
+  return valueReadsPid(call, scope, new Set())
 }
 
 /** `line: rule` for every bare owner-record parse of one parsed source file. */
@@ -226,6 +261,12 @@ export const invariant: RepoInvariant = {
         "const { pid, owner } = JSON.parse(readFileSync(join(dir, name), 'utf8'))\n",
       'scripts/lib/wait.mts':
         "const text = readIfPresent(file)\nlet raw\nraw = JSON.parse(text)\nif (raw['pid'] > 0) use(raw)\n",
+      'scripts/lib/holder.mts':
+        'function holder(file) {\n' +
+        "  const raw = JSON.parse(readFileSync(file, 'utf8'))\n" +
+        '  const rec = decodeHolder(raw) as Holder\n' +
+        "  return 'pid' in raw ? rec.owner.pid : null\n" +
+        '}\n',
     },
   },
 }
