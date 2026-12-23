@@ -30,7 +30,9 @@ const isMissing = (err: unknown): boolean =>
 /** The per-host, per-analyser cache file: `${KOVO_CACHE_DIR:-$HOME/.cache/kovo}/test-impact-repo-guards/<id>.json`. */
 export function repoGuardCachePath(analyzer: string, env: ProcEnv = process.env): string {
   if (!/^[0-9a-f]{64}$/.test(analyzer))
-    throw new Error(`test-impact-repo-guards: analyser id ${JSON.stringify(analyzer)} is not a sha256`)
+    throw new Error(
+      `test-impact-repo-guards: analyser id ${JSON.stringify(analyzer)} is not a sha256`,
+    )
   const dir = env.KOVO_CACHE_DIR?.trim() || join(env.HOME?.trim() || homedir(), '.cache', 'kovo')
   return resolvePath(dir, CACHE_DIR, `${analyzer}.json`)
 }
@@ -46,7 +48,9 @@ export function readRepoGuardCache(path: string, analyzer: string): Entries {
   }
   const file = JSON.parse(text) as CacheFile
   if (file.analyzer !== analyzer)
-    throw new Error(`test-impact-repo-guards: ${path} holds analyser ${file.analyzer}, not ${analyzer}`)
+    throw new Error(
+      `test-impact-repo-guards: ${path} holds analyser ${file.analyzer}, not ${analyzer}`,
+    )
   try {
     const now = new Date()
     utimesSync(path, now, now)
@@ -78,6 +82,8 @@ export function writeRepoGuardCache(path: string, analyzer: string, derived: Ent
   }
   files.sort((a, b) => b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name))
   const own = `${analyzer}.json`
-  const kept = new Set([own, ...files.filter(f => f.name !== own).map(f => f.name)].slice(0, KEPT_ANALYZERS))
+  const kept = new Set(
+    [own, ...files.filter(f => f.name !== own).map(f => f.name)].slice(0, KEPT_ANALYZERS),
+  )
   for (const { name } of files) if (!kept.has(name)) rmSync(join(dir, name), { force: true })
 }
