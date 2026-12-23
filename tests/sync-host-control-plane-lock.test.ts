@@ -104,7 +104,11 @@ interface Report {
   applied: { stillPending: string[] }
 }
 
-async function apply(t: TestContext, h: Host, tag: string): Promise<{ code: number | null; report: Report }> {
+async function apply(
+  t: TestContext,
+  h: Host,
+  tag: string,
+): Promise<{ code: number | null; report: Report }> {
   const r = await spawnAsync(t, process.execPath, argv(h), {
     cwd: h.home,
     env: { ...h.env, SHIM_TAG: tag },
@@ -122,8 +126,7 @@ test('concurrent applies serialize: the second run plans from the first run’s 
   writeFileSync(h.failOnce, '')
   let aSettled = false
   const a = apply(t, h, 'A').finally(() => (aSettled = true))
-  while (!aSettled && !logLines(h).some(l => l.startsWith('A start --user enable')))
-    await delay(10)
+  while (!aSettled && !logLines(h).some(l => l.startsWith('A start --user enable'))) await delay(10)
   assert.equal(aSettled, false, 'run A must still be stalled inside its failing enable')
   const [ra, rb] = await Promise.all([a, apply(t, h, 'B')])
 
@@ -155,7 +158,10 @@ test('a lock left by a dead holder is reclaimed and the apply proceeds', t => {
   })
   mkdirSync(h.state, { recursive: true })
   writeFileSync(join(h.state, 'host-control-plane-sync.lock'), `${dead.stdout}:deadbeef`)
-  const r = spawnSync(process.execPath, argv(h), { env: { ...h.env, SHIM_TAG: 'C' }, encoding: 'utf8' })
+  const r = spawnSync(process.execPath, argv(h), {
+    env: { ...h.env, SHIM_TAG: 'C' },
+    encoding: 'utf8',
+  })
   assert.equal(r.status, 0, r.stderr)
   assert.equal(JSON.parse(r.stdout).status, 'applied')
   assert.equal(existsSync(join(h.state, 'host-control-plane-sync.lock')), false)
