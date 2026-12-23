@@ -9,6 +9,7 @@
  *   exits, stops + removes the standby container, and leaves no container or `S_0` behind.
  * - Pause / resume: a second session on the same run id prewarms and forks again.
  * - No wasted prewarm: a `--no-llm` session and a remote target trigger no freeze and no fork boot.
+ * - No false ready: a prewarm whose universe cannot fork emits `fork_prewarm.unavailable` with its reason.
  * - Round trip: the `fork_prewarm.*` events are read back from the run's SQLite store with their fields.
  */
 import assert from 'node:assert/strict'
@@ -40,7 +41,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 /**
- * The `docker` CLI shim: one attached compose container (non-root, no named volume, SQLite at `/data/app.db`)
+ * The `docker` CLI shim: one attached compose container (`cfg.user`, no named volume, SQLite at `/data/app.db`)
  * publishing `cfg.port`; every fork container publishes `cfg.forkPort`, and its staged DB is `cfg.dbFile`'s bytes.
  * Every argv is logged to `calls.jsonl`; while `gate-freeze` exists the `S_0` freeze (`VACUUM INTO` from the live
  * file) blocks, while `gate-run` exists a fork `run` blocks, and either logs `{exit}` when it leaves (SIGTERM
@@ -48,7 +49,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
  */
 function writeDockerShim(
   dir: string,
-  cfg: { port: number; forkPort: number; dbFile: string },
+  cfg: { port: number; forkPort: number; dbFile: string; user: string },
 ): void {
   const shim = `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path')
@@ -81,7 +82,7 @@ if (a[0] === 'inspect' && a.at(-1) === ID) {
   if (fmt === '{{json .}}')
     ok(JSON.stringify({
       Id: ID, Name: '/app-a-web-1', Image: 'sha256:' + 'a'.repeat(64),
-      Config: { Env: ENV, Entrypoint: null, Cmd: ['node', 'server.js'], WorkingDir: '/', User: '1000:1000' },
+      Config: { Env: ENV, Entrypoint: null, Cmd: ['node', 'server.js'], WorkingDir: '/', User: CFG.user },
       Mounts: [],
       NetworkSettings: { Ports: PORTS, Networks: { 'app-a_default': {} } },
     }) + '\\n')
@@ -166,7 +167,11 @@ interface Harness {
   readonly session: <R>(source: TurnSource<R>) => Promise<R>
 }
 
-async function harness(t: TestContext, target: 'attach' | 'remote'): Promise<Harness> {
+async function harness(
+  t: TestContext,
+  target: 'attach' | 'remote',
+  user = '1000:1000',
+): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-fork-prewarm-'))
   const shimDir = join(dir, 'bin')
   mkdirSync(shimDir)
@@ -179,7 +184,7 @@ async function harness(t: TestContext, target: 'attach' | 'remote'): Promise<Har
     "CREATE TABLE notes (id INTEGER PRIMARY KEY, owner TEXT); INSERT INTO notes (owner) VALUES ('a');",
   )
   db.close()
-  writeDockerShim(shimDir, { port, forkPort, dbFile })
+  writeDockerShim(shimDir, { port, forkPort, dbFile, user })
   const env = withEnv({
     KOVO_ALLOW_LOCAL_LAB: '1',
     PATH: `${shimDir}:${process.env.PATH ?? ''}`,
@@ -417,4 +422,32 @@ test('no wasted prewarm: a --no-llm session and a remote target never freeze nor
   const remote = await harness(t, 'remote')
   await remote.session(sourceOf('llm', async () => 'settled'))
   assert.deepEqual(remote.calls(), [], 'a remote target makes no engine call')
+})
+
+test('no false ready: a prewarm that lands on unavailable emits fork_prewarm.unavailable with its reason', async t => {
+  // A root primary's SQLite file is unshareable with a non-root fork: the universe start answers `unavailable`.
+  const h = await harness(t, 'attach', '0:0')
+  const turn = await h.session(
+    sourceOf('llm', async session => {
+      await until(
+        () => kindsOf(h, 'fork_prewarm.').includes('fork_prewarm.unavailable'),
+        'fork_prewarm.unavailable',
+      )
+      if (session.forkUniverse.kind !== 'bound') throw new Error('unbound fork universe')
+      return session.forkUniverse.port.fork(new AbortController().signal)
+    }),
+  )
+  assert.deepEqual(turn, { kind: 'unavailable', reason: 'sqlite_root_owned' })
+  const calls = h.calls()
+  assert.deepEqual(calls.filter(c => isFreeze(c) || isForkRun(c)), [], 'no S_0, no standby fork')
+  // Write -> read round trip through the run's SQLite event store: never `fork_prewarm.ready`.
+  const prewarm = h.events().filter(e => e.kind.startsWith('fork_prewarm.'))
+  assert.deepEqual(
+    prewarm.map(e => e.kind),
+    ['fork_prewarm.started', 'fork_prewarm.unavailable'],
+  )
+  const { detail } = prewarm[1]!
+  assert.equal(detail.runId, h.runId)
+  assert.equal(detail.reason, 'sqlite_root_owned')
+  assert.equal(typeof detail.elapsedMs, 'number')
 })

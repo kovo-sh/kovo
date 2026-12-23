@@ -2,9 +2,10 @@
  * Post-seed `t=0` fork prewarm for one run session (`runRunSession`): once preflight and the attach boot facts have
  * settled, the run's fork universe freezes its `S_0` and boots ONE hot standby fork in the background, so Turn 1's
  * `kovo.fork()` checks out a warm fork instead of paying the freeze + boot. The standby lives while the run signal is
- * live and until `stop()` (session close, before the Tier 2 Judged pass); a prewarm failure is an event, never a run
- * failure (an explicit `fork()` still surfaces the real error). Session teardown disposes attach + booted forks.
+ * live and until `stop()` (session close, before the Tier 2 Judged pass); a prewarm failure or `unavailable` outcome
+ * is an event, never a run failure (an explicit `fork()` still surfaces the real error). Session teardown disposes attach + booted forks.
  */
+import { assertNever } from '../../shared/run-status.ts'
 import type { RunScopeDrainReport } from '../core/ports/run-graph.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import type { LabRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
@@ -61,11 +62,21 @@ export function startRunForkPrewarm(input: {
   const startedAt = Date.now()
   event('fork_prewarm.started', 'Fork universe prewarm started (S_0 freeze + hot standby).', {})
   const done = forkUniverse.port.prewarm(signal).then(
-    () => {
+    outcome => {
       const elapsedMs = Date.now() - startedAt
-      if (signal.aborted)
-        event('fork_prewarm.aborted', 'Fork universe prewarm released.', { elapsedMs })
-      else event('fork_prewarm.ready', 'Fork universe prewarm ready.', { elapsedMs })
+      switch (outcome.kind) {
+        case 'ready':
+          return event('fork_prewarm.ready', 'Fork universe prewarm ready.', { elapsedMs })
+        case 'unavailable':
+          return event('fork_prewarm.unavailable', 'Fork universe prewarm unavailable.', {
+            elapsedMs,
+            reason: outcome.reason,
+          })
+        case 'aborted':
+          return event('fork_prewarm.aborted', 'Fork universe prewarm released.', { elapsedMs })
+        default:
+          return assertNever(outcome)
+      }
     },
     (err: unknown) => {
       const elapsedMs = Date.now() - startedAt
