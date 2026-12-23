@@ -205,7 +205,9 @@ export interface LoopbackProveHostPorts {
    * `unavailable` unless bound; built over the run's brokered send, so a visit driver seals each page load it makes as a
    * real brokered hop of the run fact log.
    */
-  readonly browserPort?: (send: CodingProveHostOptions['send']) => CodingProveHostOptions['browserPort']
+  readonly browserPort?: (
+    send: CodingProveHostOptions['send'],
+  ) => CodingProveHostOptions['browserPort']
   /** `loopback_broker`: `kovo.ws` rides {@link loopbackWsSend}; `unavailable` otherwise. */
   readonly sendWebsocket?: 'loopback_broker'
 }

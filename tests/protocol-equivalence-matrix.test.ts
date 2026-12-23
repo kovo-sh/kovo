@@ -83,7 +83,10 @@ function oobPort(origin: string): CodingProveHostOptions['oobCustody'] {
   return {
     ...port,
     drainOobEvents: (tokens, bound) =>
-      port.drainOobEvents(tokens, { ...bound, deadlineMs: Math.min(bound.deadlineMs, Date.now() + 150) }),
+      port.drainOobEvents(tokens, {
+        ...bound,
+        deadlineMs: Math.min(bound.deadlineMs, Date.now() + 150),
+      }),
   }
 }
 
@@ -102,7 +105,11 @@ function visitDriver(send: CodingProveHostOptions['send']): BrowserHandle {
   const visitPage = async (req: BrowserVisitRequest, grant: Grant, signal: AbortSignal) => {
     if (!grant.canRead(req.origin)) throw new Error('driver: grant denied origin')
     const url = `${req.origin}${req.pathAndQuery}`
-    const page = await send(req.persona ?? 'anonymous', { url, method: 'GET', headers: { accept: 'text/html' } }, signal)
+    const page = await send(
+      req.persona ?? 'anonymous',
+      { hopCustody: 'isolated_prove', url, method: 'GET', headers: { accept: 'text/html' } },
+      signal,
+    )
     const html = typeof page.body === 'string' ? page.body : ''
     const calls = req.attestationNonce ? bindingCalls(html) : []
     const okCalls = calls.filter(n => n === req.attestationNonce).length
@@ -174,7 +181,10 @@ interface VulnClass {
   readonly name: string
   readonly oracle: string
   /** The rest of the proof input (mode, premise) of the class over `protocol`. */
-  readonly input: (protocol: WireProtocol, origin: string) => Omit<ProofScriptInput, 'oracle' | 'script'>
+  readonly input: (
+    protocol: WireProtocol,
+    origin: string,
+  ) => Omit<ProofScriptInput, 'oracle' | 'script'>
   readonly script: string
   /** The kernel's typed refusal of the clean twin (strict 0.0% FP: never a confirmation). */
   readonly cleanReject: RegExp
@@ -278,7 +288,11 @@ async function proveCell(t: TestContext, protocol: WireProtocol, cls: VulnClass,
     sendWebsocket: 'loopback_broker',
   })
   const script = protocol.prelude + cls.script
-  const out = await host.runProofScript({ oracle: cls.oracle, ...cls.input(protocol, origin), script })
+  const out = await host.runProofScript({
+    oracle: cls.oracle,
+    ...cls.input(protocol, origin),
+    script,
+  })
   const custodies = kis.rows.flatMap(row => {
     const found = findKey(kis.read(row), 'sinkCustody')
     return found === undefined ? [] : [found as BrowserSinkCustody]
@@ -353,7 +367,10 @@ describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurre
             const loads = { frameLoad: c.probe.frameLoad, twinLoad: c.twin.frameLoad }
             const canonical = browserSinkCustody(frame.origin, frame.pathname, loads)
             const twinFrames = { ...canonical.twin.executingContexts, tuples: [] }
-            const silentTwin = { ...canonical, twin: { ...canonical.twin, executingContexts: twinFrames } }
+            const silentTwin = {
+              ...canonical,
+              twin: { ...canonical.twin, executingContexts: twinFrames },
+            }
             assert.deepEqual(judgedCustody(c), judgedCustody(silentTwin))
           }
         })
@@ -366,7 +383,8 @@ describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurre
       it(`${cell}: the clean twin rejects (0 FP)`, async t => {
         const { out, oobEvents } = await proveCell(t, protocol, cls, 'clean')
         assert.equal(out.confirmed, false, JSON.stringify(out))
-        const why = gap === undefined ? cls.cleanReject : new RegExp(`${cls.cleanReject.source}|${gap}`)
+        const why =
+          gap === undefined ? cls.cleanReject : new RegExp(`${cls.cleanReject.source}|${gap}`)
         assert.match(`${out.reasonCode} ${out.hint ?? ''}`, why, JSON.stringify(out))
         if (cls === SSRF) assert.equal(oobEvents, 0, 'the clean twin never calls back')
       })

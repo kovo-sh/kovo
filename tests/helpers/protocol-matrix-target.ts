@@ -59,8 +59,20 @@ const DENIALS: Readonly<
     ...{ status: 401, gql: 'UNAUTHENTICATED', trpc: 'UNAUTHORIZED' },
     ...{ rpc: -32001, message: 'Unauthorized' },
   },
-  forbidden: { status: 403, gql: 'FORBIDDEN', trpc: 'FORBIDDEN', rpc: -32003, message: 'Forbidden' },
-  not_found: { status: 404, gql: 'NOT_FOUND', trpc: 'NOT_FOUND', rpc: -32004, message: 'Not found' },
+  forbidden: {
+    status: 403,
+    gql: 'FORBIDDEN',
+    trpc: 'FORBIDDEN',
+    rpc: -32003,
+    message: 'Forbidden',
+  },
+  not_found: {
+    status: 404,
+    gql: 'NOT_FOUND',
+    trpc: 'NOT_FOUND',
+    rpc: -32004,
+    message: 'Not found',
+  },
 }
 const ok = (data: Data): Outcome => ({ kind: 'ok', data })
 
@@ -68,7 +80,11 @@ const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, c => `&#${c.char
 
 /** The target's own outbound egress, stamped with the lab egress preamble the host attests callbacks by. */
 function egressHeaders(): Record<string, string> {
-  const line = labEgressPreambleHeaderLine({ runId: LOOPBACK_RUN_ID, containerId: 'c-target', connId: 'k1' })
+  const line = labEgressPreambleHeaderLine({
+    runId: LOOPBACK_RUN_ID,
+    containerId: 'c-target',
+    connId: 'k1',
+  })
   const [name = '', value = ''] = line.trim().split(': ')
   return { [name]: value }
 }
@@ -102,7 +118,8 @@ function domainApp(twin: Twin) {
       }
       case 'record.get': {
         const rec = records.get(id)
-        if (rec === undefined || (twin === 'clean' && rec.tenant !== tenantOf(actor))) return NOT_FOUND
+        if (rec === undefined || (twin === 'clean' && rec.tenant !== tenantOf(actor)))
+          return NOT_FOUND
         return ok(rec)
       }
       case 'record.update': {
@@ -113,7 +130,9 @@ function domainApp(twin: Twin) {
         return ok(rec)
       }
       case 'audit.list':
-        return actor === 'admin' ? ok({ entries: [{ id: 'ev_1', action: 'role_change' }] }) : FORBIDDEN
+        return actor === 'admin'
+          ? ok({ entries: [{ id: 'ev_1', action: 'role_change' }] })
+          : FORBIDDEN
       case 'comment.create': {
         const cid = String(++next)
         comments.set(cid, String(args['text']))
@@ -192,7 +211,10 @@ function matchTemplate(template: string, path: string): string | null {
 type RouteTable = Readonly<Record<Op, readonly [string, string]>>
 
 function routeOf(table: RouteTable, req: HttpRequestView): { op: Op; id: string } | null {
-  for (const [op, [method, template]] of Object.entries(table) as [Op, readonly [string, string]][]) {
+  for (const [op, [method, template]] of Object.entries(table) as [
+    Op,
+    readonly [string, string],
+  ][]) {
     const id = method === req.method ? matchTemplate(template, req.url.pathname) : null
     if (id !== null) return { op, id }
   }
@@ -236,7 +258,12 @@ const REST: WireProtocol = {
           : json(DENIALS[out.code].status, { error: out.code }),
     }
   },
-  updateWire: { method: 'PATCH', path: '/api/records/101', headers: JSON_TYPE, body: { note: 'x' } },
+  updateWire: {
+    method: 'PATCH',
+    path: '/api/records/101',
+    headers: JSON_TYPE,
+    body: { note: 'x' },
+  },
 }
 
 /** Form writes answer `303 See Other` to the created / edited page (Post/Redirect/Get); reads are HTML pages. */
@@ -276,7 +303,8 @@ const FORM_PRG: WireProtocol = {
           return wantsJson
             ? json(DENIALS[out.code].status, { error: out.code })
             : htmlPage(DENIALS[out.code].status, `<h1>${DENIALS[out.code].message}</h1>`)
-        if (req.method === 'GET') return wantsJson ? json(200, out.data) : htmlPage(200, htmlData(out.data))
+        if (req.method === 'GET')
+          return wantsJson ? json(200, out.data) : htmlPage(200, htmlData(out.data))
         const location = route.id ? page : `${page}/${String(out.data['id'])}`
         return [303, { ...HTML_TYPE, location }, `<a href="${location}">See Other</a>`] as const
       },
@@ -314,7 +342,11 @@ const GQL_OPS: Readonly<Record<Op, readonly [string, string, string]>> = {
     'createPreview',
     'mutation CreatePreview($url: String!) { createPreview(url: $url) { id url } }',
   ],
-  'preview.get': ['Preview', 'preview', 'query Preview($id: ID!) { preview(id: $id) { id url body } }'],
+  'preview.get': [
+    'Preview',
+    'preview',
+    'query Preview($id: ID!) { preview(id: $id) { id url body } }',
+  ],
 }
 
 const GRAPHQL: WireProtocol = {
@@ -456,7 +488,14 @@ const WEBSOCKET: WireProtocol = {
   },
 }
 
-export const PROTOCOLS: readonly WireProtocol[] = [REST, FORM_PRG, GRAPHQL, TRPC_BATCH, JSON_RPC, WEBSOCKET]
+export const PROTOCOLS: readonly WireProtocol[] = [
+  REST,
+  FORM_PRG,
+  GRAPHQL,
+  TRPC_BATCH,
+  JSON_RPC,
+  WEBSOCKET,
+]
 
 // =====================================================================================================================
 // The live 127.0.0.1 target: HTTP (+ the shared comment page) and RFC 6455 upgrades
@@ -498,11 +537,19 @@ const actorOf = (headers: IncomingMessage['headers']): string | null =>
   MATRIX_PERSONAS.find(p => p.token === headers['x-fixture-session'])?.handle ?? null
 
 /** Serve `twin` of the app over `protocol` on a disposable 127.0.0.1 listener; returns its origin. */
-export async function serveTarget(t: TestContext, protocol: WireProtocol, twin: Twin): Promise<string> {
+export async function serveTarget(
+  t: TestContext,
+  protocol: WireProtocol,
+  twin: Twin,
+): Promise<string> {
   const app = domainApp(twin)
   const handle = async (req: IncomingMessage, res: ServerResponse, raw: string) => {
     const url = new URL(req.url ?? '/', 'http://loopback')
-    const send = ([status, headers, body]: readonly [number, Readonly<Record<string, string>>, string]) => {
+    const send = ([status, headers, body]: readonly [
+      number,
+      Readonly<Record<string, string>>,
+      string,
+    ]) => {
       res.writeHead(status, headers)
       res.end(body)
     }
@@ -539,7 +586,11 @@ export async function serveTarget(t: TestContext, protocol: WireProtocol, twin: 
     const accept = createHash('sha1')
       .update(String(req.headers['sec-websocket-key']) + GUID)
       .digest('base64')
-    const upgrade = ['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade']
+    const upgrade = [
+      'HTTP/1.1 101 Switching Protocols',
+      'Upgrade: websocket',
+      'Connection: Upgrade',
+    ]
     socket.write([...upgrade, `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'))
     const state = { buf: Buffer.alloc(0) }
     socket.on('data', (chunk: Buffer) => {
