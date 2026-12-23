@@ -9,7 +9,10 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
-import { disposeRunFactorSteps, dispatchFactorCode } from '../src/server/boundary/auth/factor-custody.ts'
+import {
+  disposeRunFactorSteps,
+  dispatchFactorCode,
+} from '../src/server/boundary/auth/factor-custody.ts'
 import { generateTotp } from '../src/server/boundary/auth/persona-auth.ts'
 import { personaVaultSlotValue } from '../src/server/boundary/custody/vault-persona-slots.ts'
 import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'

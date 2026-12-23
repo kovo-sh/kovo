@@ -35,20 +35,25 @@ export type FactorCode =
  * Run -> persona -> the last time step whose derived code was handed out. Run-wide, as every worker of a run holds its own
  * clone of the persona record; released with the run (`disposeRunFactorSteps`).
  */
-const spentStepsByRun = new Map<string, Map<string, number>>()
-
-/** Release a finished run's spent steps (registered in the composition root). */
-export function disposeRunFactorSteps(runId: string): void {
-  spentStepsByRun.delete(runId)
+class SpentFactorSteps {
+  private readonly byRun = new Map<string, Map<string, number>>()
+  /** Spend `step` of a run's persona; false when that step (or a later one) is already spent. */
+  spend(runId: string, personaId: string, step: number): boolean {
+    const spent = this.byRun.get(runId) ?? new Map<string, number>()
+    this.byRun.set(runId, spent)
+    if ((spent.get(personaId) ?? -1) >= step) return false
+    spent.set(personaId, step)
+    return true
+  }
+  disposeRun(runId: string): void {
+    this.byRun.delete(runId)
+  }
 }
+const spentFactorSteps = new SpentFactorSteps()
 
-/** Spend `step` of a run's persona; false when that step (or a later one) is already spent. */
-function spendStep(runId: string, personaId: string, step: number): boolean {
-  const spent = spentStepsByRun.get(runId) ?? new Map<string, number>()
-  spentStepsByRun.set(runId, spent)
-  if ((spent.get(personaId) ?? -1) >= step) return false
-  spent.set(personaId, step)
-  return true
+/** Run-scope disposer of the spent steps, registered by the run composition root. */
+export function disposeRunFactorSteps(runId: string): void {
+  spentFactorSteps.disposeRun(runId)
 }
 
 /** Every code of `seed` a drift-tolerant verifier could accept around `atMs`. */
@@ -75,7 +80,7 @@ export function dispatchFactorCode(
   const derived = generateTotp(seed, { atMs })
   if (validity === 'derived') {
     const step = Math.floor(atMs / TOTP_STEP_MS)
-    return spendStep(runId, persona.id, step)
+    return spentFactorSteps.spend(runId, persona.id, step)
       ? { kind: 'code', code: derived }
       : { kind: 'step_spent', retryAfterMs: (step + 1) * TOTP_STEP_MS - atMs }
   }
