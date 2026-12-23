@@ -20,11 +20,19 @@ import {
   type ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { setCookieLines } from '../../core/http/html-wire-codec.ts'
+import {
+  advertisedSessionEndRoutes,
+  sameSessionRoute,
+  sessionEndWireOf,
+} from '../../core/http/session-end-wire.ts'
+import { parseCookieHeaderPairs } from '../transport/broker-jar-cookies.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { credentialShape, traceCredentialProvenance } from './credential-provenance.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
-import { decodeJwtClaims } from './auth-credential-codec.ts'
+import { cookieCodec, decodeJwtClaims } from './auth-credential-codec.ts'
 import type {
   CustodyTuple,
   ExpRefreshPoint,
@@ -167,10 +175,18 @@ export function captureCustodyManifest(params: {
     ),
   )
   const schedule = deriveExpRefreshSchedule(sent, nowMs, params.onEvent)
+  const refreshTuples = [...tuples.values()]
+  const authCookies = new Set(
+    trace.links.flatMap(({ sink }) => (sink.kind === 'cookie' ? [sink.cookieName] : [])),
+  )
+  const loginEntryRoutes = loginEntryRoutesOf(params.exchanges, refreshTuples)
+  const loginRoutes = [...refreshTuples, ...loginEntryRoutes]
   return {
     v: 1,
     capturedAt: nowMs,
-    refreshTuples: [...tuples.values()],
+    refreshTuples,
+    loginEntryRoutes,
+    sessionEndRoutes: sessionEndRoutesOf(params.exchanges, authCookies, loginRoutes, nowMs),
     ...(schedule
       ? {
           expRefresh: {
@@ -182,6 +198,109 @@ export function captureCustodyManifest(params: {
       : {}),
     truncated: Boolean(params.truncated) || trace.truncated,
   }
+}
+
+const routeKey = (route: CustodyTuple): string =>
+  JSON.stringify([route.origin, route.method, route.path])
+
+/** A captured exchange's HTTP(S) URL and its origin-normalized `(origin, method, path)` route. */
+function capturedRoute(exchange: CapturedExchange): { url: URL; route: CustodyTuple } | null {
+  const url = URL.parse(exchange.url)
+  if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null
+  const origin = normalizeScopeOrigin(url.origin) ?? url.origin
+  return { url, route: { origin, method: canonicalMethod(exchange.method), path: url.pathname } }
+}
+
+/** A captured response's header plane as one value per field (multi-valued fields comma-joined, RFC 9110 §5.3). */
+function responseHeaderBag(exchange: CapturedExchange): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(exchange.responseHeaders).map(([name, value]) => [
+      name,
+      typeof value === 'string' ? value : value.join(', '),
+    ]),
+  )
+}
+
+/**
+ * Login form entry pages: the `Referer` of a request to a captured minter, when the capture holds that page as a
+ * `GET` answered `2xx` `text/html` (the document whose form or script issued the sign-in request).
+ */
+function loginEntryRoutesOf(
+  exchanges: readonly CapturedExchange[],
+  minters: readonly CustodyTuple[],
+): CustodyTuple[] {
+  const documents = new Set<string>()
+  for (const exchange of exchanges) {
+    const at = capturedRoute(exchange)
+    const status = exchange.status ?? 0
+    const mediaType = headerCI(responseHeaderBag(exchange), 'content-type').split(';')[0]
+    if (at === null || at.route.method !== 'GET' || status < 200 || status >= 300) continue
+    if (mediaType?.trim().toLowerCase() === 'text/html') documents.add(routeKey(at.route))
+  }
+  const entries = new Map<string, CustodyTuple>()
+  for (const exchange of exchanges) {
+    const at = capturedRoute(exchange)
+    if (at === null || !minters.some(minter => routeKey(minter) === routeKey(at.route))) continue
+    const referer = capturedRoute({
+      ...exchange,
+      method: 'GET',
+      url: headerCI(exchange.requestHeaders, 'referer'),
+    })
+    if (referer !== null && documents.has(routeKey(referer.route)))
+      entries.set(routeKey(referer.route), referer.route)
+  }
+  return [...entries.values()]
+}
+
+/** Cookies the response deleted (RFC 6265 §5.3) among `carried` auth cookies, unless it re-set them fresh (rotation). */
+function deletesCarriedAuthCookie(
+  exchange: CapturedExchange,
+  url: URL,
+  carried: ReadonlySet<string>,
+  nowMs: number,
+): boolean {
+  const deleted = new Set<string>()
+  const fresh = new Set<string>()
+  const lines = Object.entries(exchange.responseHeaders)
+    .filter(([name]) => name.toLowerCase() === 'set-cookie')
+    .flatMap(([, value]) => (typeof value === 'string' ? [value] : value).flatMap(setCookieLines))
+  for (const line of lines) {
+    const parsed = cookieCodec.parseSetCookie(line, url, nowMs)
+    if (!parsed || !carried.has(parsed.name)) continue
+    ;(parsed.expired || parsed.value === '' ? deleted : fresh).add(parsed.name)
+  }
+  return [...deleted].some(name => !fresh.has(name))
+}
+
+/**
+ * Routes the capture's wire attested to end a session (`session-end-wire.ts`): a response deleting an auth-lifecycle
+ * cookie (`authCookies`, the traced credential cookies) the request carried, or clearing cookies via
+ * `Clear-Site-Data` under one; and every endpoint authorization-server metadata advertised. A login route (minter or
+ * entry page) clearing a stale cookie before sign-in is login lifecycle, never a session end.
+ */
+function sessionEndRoutesOf(
+  exchanges: readonly CapturedExchange[],
+  authCookies: ReadonlySet<string>,
+  loginRoutes: readonly CustodyTuple[],
+  nowMs: number,
+): CustodyTuple[] {
+  const routes = new Map<string, CustodyTuple>()
+  const add = (route: CustodyTuple) => {
+    if (!loginRoutes.some(login => sameSessionRoute(login, route)))
+      routes.set(routeKey(route), route)
+  }
+  for (const exchange of exchanges) {
+    const at = capturedRoute(exchange)
+    if (at === null) continue
+    if (exchange.responseBody !== undefined)
+      for (const advertised of advertisedSessionEndRoutes(exchange.responseBody)) add(advertised)
+    const sent = parseCookieHeaderPairs(headerCI(exchange.requestHeaders, 'cookie'))
+    const carried = new Set([...sent.keys()].filter(name => authCookies.has(name)))
+    if (carried.size === 0) continue
+    const deleted = deletesCarriedAuthCookie(exchange, at.url, carried, nowMs)
+    if (sessionEndWireOf(responseHeaderBag(exchange), deleted) !== null) add(at.route)
+  }
+  return [...routes.values()]
 }
 
 /** Origins whose responses minted a credential the app sent during login (the observed IdP/auth origins). */

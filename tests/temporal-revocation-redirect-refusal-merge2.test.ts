@@ -1,14 +1,13 @@
 /**
  * R3-05 merge-2 review: after main moved temporal_revocation onto the shared positional auth-sink table, a grammar
  * OAuth2 / SAML protocol challenge on a session-end (logout / sign-out) target path is still refused at any position,
- * through the one shared session-end token table, alongside main's denial / non-challenge vetoes and clean twins.
+ * by the kernel's own protocol-challenge vetoes, alongside main's denial / non-challenge vetoes and clean twins.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { hasSessionEndToken } from '../src/server/core/http/session-end-token.ts'
 import {
   EFFECT_REDIRECT_REFUSED,
   settleLegacyTemporalPin,
@@ -57,30 +56,6 @@ describe('R3-05 merge-2: temporal_revocation protocol challenge never confirms o
       assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}`)
     })
   }
-})
-
-describe('shared session-end token table (kernel protocol veto + read-only privileged guard)', () => {
-  it('tokenizes decoded separators, camelCase edges and split log/sign + out/off pairs', () => {
-    for (const t of [
-      '/logout',
-      '/en/sign-out.html',
-      '/sign_out',
-      'doLogout',
-      'signOff',
-      '/x/log-out-all',
-      'SIGNOUT',
-    ])
-      assert.equal(hasSessionEndToken(t), true, t)
-    for (const t of [
-      '/login',
-      '/blog/outlet',
-      '/catalog',
-      '/signin',
-      '/oauth/authorize',
-      '/signal/output',
-    ])
-      assert.equal(hasSessionEndToken(t), false, t)
-  })
 })
 
 describe('R3-05 merge-2 delta: camelCase session-end targets read case-preserved (@kernel)', () => {

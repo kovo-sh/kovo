@@ -25,6 +25,7 @@ import {
   type AuthCustodyRoute,
   type ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
+import { sameSessionRoute } from '../../core/http/session-end-wire.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { basicAuthorizationUserId, bearerOf, decodeJwtClaims } from './auth-credential-codec.ts'
 import { staticPersonaFrame } from '../custody/persona-extra-headers.ts'
@@ -94,6 +95,29 @@ export function mergeAuthCustodyFacts(
     authLifecycleNamespaces: facts.flatMap(f => f.authLifecycleNamespaces),
     publicRoutes: facts.flatMap(f => f.publicRoutes),
   })
+}
+
+/** The run's session-lifecycle routes from the vault personas' persisted login-capture custody manifests. */
+export interface VaultSessionLifecycleRoutes {
+  /** Every persona capture's minters (`refreshTuples`) and login form entry pages (`loginEntryRoutes`). */
+  readonly loginRoutes: readonly AuthCustodyRoute[]
+  /** Every persona capture's wire-attested `sessionEndRoutes`, minus any route another capture proved a login route. */
+  readonly sessionEndRoutes: readonly AuthCustodyRoute[]
+}
+
+/**
+ * Session-lifecycle routes of the vault personas' login captures: one persona's sign-in route that cleared a stale
+ * cookie is never another persona's session end, so every capture's login routes mask every capture's session ends.
+ */
+export function deriveVaultSessionLifecycleRoutes(
+  personas: ReadonlyMap<string, ResolvedPersona>,
+): VaultSessionLifecycleRoutes {
+  const manifests = [...personas.values()].flatMap(p => p.custodyManifest ?? [])
+  const loginRoutes = manifests.flatMap(m => [...m.refreshTuples, ...m.loginEntryRoutes])
+  const sessionEndRoutes = manifests
+    .flatMap(m => m.sessionEndRoutes)
+    .filter(route => !loginRoutes.some(login => sameSessionRoute(login, route)))
+  return { loginRoutes, sessionEndRoutes }
 }
 
 /**

@@ -16,6 +16,8 @@ const manifest: ObservedCustodyManifest = {
   v: 1,
   capturedAt: 1_700_000_000_000,
   refreshTuples: [{ origin: 'http://app-a.test:3000', method: 'POST', path: '/api/sign-in' }],
+  loginEntryRoutes: [],
+  sessionEndRoutes: [],
   truncated: false,
 }
 

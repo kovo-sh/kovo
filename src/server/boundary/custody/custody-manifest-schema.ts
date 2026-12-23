@@ -7,16 +7,15 @@ import { z } from 'zod'
 const CUSTODY_ORIGIN = z
   .string()
   .refine(value => URL.canParse(value) && new URL(value).origin === value)
+const CUSTODY_TUPLE = z.strictObject({
+  origin: CUSTODY_ORIGIN,
+  method: z.string().regex(/^[A-Z]+$/),
+  path: z.string().startsWith('/'),
+})
 export const CUSTODY_MANIFEST = z.strictObject({
   v: z.literal(1),
   capturedAt: z.number().int().nonnegative(),
-  refreshTuples: z.array(
-    z.strictObject({
-      origin: CUSTODY_ORIGIN,
-      method: z.string().regex(/^[A-Z]+$/),
-      path: z.string().startsWith('/'),
-    }),
-  ),
+  refreshTuples: z.array(CUSTODY_TUPLE),
   expRefresh: z
     .strictObject({
       issuedAtMs: z.number().int().nonnegative(),
@@ -24,5 +23,8 @@ export const CUSTODY_MANIFEST = z.strictObject({
       refreshAtMs: z.number().int().nonnegative(),
     })
     .optional(),
+  // Manifests persisted before session-lifecycle capture recorded none: an absent list is an empty observation.
+  loginEntryRoutes: z.array(CUSTODY_TUPLE).default([]),
+  sessionEndRoutes: z.array(CUSTODY_TUPLE).default([]),
   truncated: z.boolean(),
 })

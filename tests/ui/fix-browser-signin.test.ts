@@ -210,6 +210,8 @@ test('classifyInteractiveCapturedOrigins separates verifyOrigin/verifyPath, same
       v: 1,
       capturedAt: 1_000,
       refreshTuples: [{ origin: 'https://clerk.dyad.sh', method: 'POST', path: '/v1/client/sessions/sess_1/tokens' }],
+      loginEntryRoutes: [],
+      sessionEndRoutes: [],
       truncated: false,
     },
   })

@@ -17,6 +17,17 @@ import { buildPersonaHeader } from '../custody/vault.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import { classifyTargetClass } from '../../target-load-policy.ts'
 import { classifyBrokerSession } from './broker-session-liveness.ts'
+import {
+  SESSION_END_TRIPPED,
+  SessionEndTripwire,
+  type SessionEndObservation,
+} from './broker-session-generations.ts'
+import type { CustodyExchange } from './persona-auth-custody-types.ts'
+import { sessionCookieEffect } from './persona-death-attribution.ts'
+import { deriveVaultSessionLifecycleRoutes } from '../auth/vault-auth-custody-facts.ts'
+import type { AuthCustodyRoute } from '../../core/http/auth-custody-facts.ts'
+import { sessionEndRouteOf, sessionEndWireOf } from '../../core/http/session-end-wire.ts'
+import type { SessionExpirySignal } from '../auth/session-liveness.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-auth-custody.ts'
 import { PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
 import { sharedPrincipalAddressedAmong } from './persona-principal-vetoes.ts'
@@ -79,6 +90,12 @@ export type {
   HopCookieBinding,
   VaultHeaderNames,
 } from './broker-exchange-hop-custody.ts'
+
+/** The expiry a dead jar generation reads as (`SessionEndTripwire`): the persona re-auths and the hop retries once. */
+const SESSION_END_EXPIRY: SessionExpirySignal = Object.freeze({
+  expired: true,
+  reason: 'session_end_wire',
+})
 
 /** Storage event: a persona exchange's session-jar lineage is unattested (its broker-stated `JarLineageGap`). */
 const JAR_LINEAGE_UNATTESTED_EVENT = 'broker.jar_lineage.unattested'
@@ -269,6 +286,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     return this.personaKeeper
   }
 
+  /** Run-scoped session-end tripwire: dead jar generations + wire-attested session-end routes. */
+  private readonly sessionEnds = new SessionEndTripwire()
+
   /** EXP-B3A: run-wide persona cookie re-issues (read by the vault `SameSite` attestation). */
   private readonly vaultCookieReissues = new VaultCookieReissueLedger()
 
@@ -278,6 +298,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     this.personaKeeper?.disposeRun(normalizeRunKey(runId))
     this.vaultCookieReissues.disposeRun(normalizeRunKey(runId))
     this.lineageRegistry.disposeRun(normalizeRunKey(runId))
+    this.sessionEnds.disposeRun(normalizeRunKey(runId))
   }
 
   /**
@@ -321,8 +342,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     const isolatedKey = s.effectivePersona.isolatedKey
     const persona = grant.personas?.get(personaHandle)
     const method = ctx.hop.method ?? req.method
-    const signal = classifyBrokerSession(wire, s.response, method, persona)
-    if (signal.blocked || signal.inconclusive) return null
+    const classified = classifyBrokerSession(wire, s.response, method, persona)
     const handler = isolatedKey ? this.mintIsolatedSessionHandler : this.reauthHandler
     const exchange = {
       ...{
@@ -344,7 +364,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       },
       callerAuthHeaders: s.wireCredentialProvenance.callerAuthHeaderNames,
     }
+    // Session-end tripwire: a dead / superseded jar is never evidence. A dead one re-auths when a re-login exists; the
+    // killing hop itself re-auths + retries only when its answer is an expiry too (never replays a 200 session end).
+    const jar = this.observeSessionEnd(s, req, grant, exchange)
+    if (classified.blocked || classified.inconclusive) return null
+    const forced = jar.kind === 'dead_jar' && !classified.expired && handler !== undefined
+    const signal = forced ? SESSION_END_EXPIRY : classified
     const shared = isolatedKey === null
+    if (jar.kind !== 'live') s.evidenceInvalid = 'stale_generation'
     if (signal.expired && shared && this.authCustody.supersedingGeneration(exchange) !== null)
       s.evidenceInvalid = 'stale_generation'
     const recovery = await runPersonaSessionSentinel({
@@ -357,7 +384,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       callerSignal: s.signal,
       callerRevocation: req.allowSessionDestructive === true,
       // A mutated credential's rejection is the probe's evidence: an auth-mutated hop never re-auths or retries.
-      autoReauth: req.disableAutoReauth !== true && !reauthAttempted && !req.authMutation,
+      autoReauth:
+        (jar.kind !== 'tripped' || classified.expired) &&
+        req.disableAutoReauth !== true &&
+        !reauthAttempted &&
+        !req.authMutation,
       livenessProbe: req.probeClass === PERSONA_LIVENESS_PROBE_CLASS,
       response: {
         // Session custody reads the captured text knowingly: a broker-cut prefix still names a login wall / 401 body.
@@ -371,19 +402,60 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       host: this.brokerCustodyHost(req, grant, personaHandle, s.signal, s.deadline),
       refresh: !handler
         ? null
-        : flightSignal =>
-            this.refreshPersonaHeadersForRetry({
+        : async flightSignal => {
+            const settled = await this.refreshPersonaHeadersForRetry({
               ...{ req, grant, personaHandle, isolatedKey, jar: s.jar, callerSignal: flightSignal },
               prepared: s.prepared, // request-time `personaServedGeneration` = the 401's re-auth dedup baseline
               urlOrigin: s.url.origin,
-            }),
+            })
+            // A re-login minted the next jar generation: a session end's dead generation is healed from now on.
+            if (settled.kind === 'recovered') this.sessionEnds.heal(runKey, exchange.personaKey, Date.now())
+            return settled
+          },
       initialOrigin: s.initialOrigin,
       clearJoinedJar: rebuilt => this.clearRefreshedJarCookies(s.jar, rebuilt),
     })
+    // A custody recovery (escrow adoption, re-mint) whose credential postdates the session end heals the dead jar too.
+    const deadSince = this.sessionEnds.deadSince(runKey, exchange.personaKey)
+    const supersedes = (since: number) =>
+      this.authCustody.supersedingGeneration({ personaKey: exchange.personaKey, startedAt: since })
+    if (recovery?.kind === 'recovered' && deadSince !== null && supersedes(deadSince) !== null)
+      this.sessionEnds.heal(runKey, exchange.personaKey, Date.now())
     // A recovery that kept the credential in the persona (stale generation, bundle carrier) retries on its current one.
     const current = recovery?.kind === 'recovered' && !recovery.rebuilt && shared && persona
     const rebuilt = current ? buildPersonaHeader(persona, s.initialOrigin) : null
     return rebuilt ? { kind: 'recovered' as const, rebuilt: { ...rebuilt } } : recovery
+  }
+
+  /**
+   * Session-end tripwire of one persona exchange (`SessionEndTripwire`): an undeclared response whose wire attests a
+   * session end (`sessionEndWireOf`: a carried session cookie cleared, or `Clear-Site-Data` cookies) kills the jar
+   * generation it rode and records its route; a declared revocation (`allowSessionDestructive`) is the caller's own.
+   */
+  private observeSessionEnd(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    x: CustodyExchange,
+  ): SessionEndObservation {
+    const jar = this.sessionEnds.classify(x.runKey, x.personaKey, x.startedAt)
+    if (jar.kind === 'dead_jar' || req.allowSessionDestructive === true) return jar
+    const headers = normalizeHeaders(s.response.headers)
+    const cleared = sessionCookieEffect(x.persona, s.url, headers, x.wireCookies) === 'cleared'
+    if (sessionEndWireOf(headers, cleared) === null) return jar
+    const { loginRoutes } = deriveVaultSessionLifecycleRoutes(grant.personas ?? new Map())
+    const route = sessionEndRouteOf(s.url, x.method)
+    this.sessionEnds.trip(x.runKey, x.personaKey, route, loginRoutes, Date.now())
+    return SESSION_END_TRIPPED
+  }
+
+  /**
+   * The run's wire-attested session-end routes: the vault personas' login-capture custody plus every route the
+   * session-end tripwire recorded (the read-only privileged guard refuses them).
+   */
+  sessionEndRoutes(runId: string | null | undefined, grant: Grant): readonly AuthCustodyRoute[] {
+    const captured = deriveVaultSessionLifecycleRoutes(grant.personas ?? new Map()).sessionEndRoutes
+    return [...captured, ...this.sessionEnds.routes(normalizeRunKey(runId))]
   }
 
   /** Capture response Set-Cookie / CSRF sources into the session jar (retired/transient values are redacted). */
