@@ -35,7 +35,10 @@ import {
   evaluateStalePrivilegeUseGuard,
   type StalePrivilegeGuardParams,
 } from '../src/server/kernel/support/stale-privilege-guard.ts'
-import type { HostCanaryMintRecord, TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import type {
+  HostCanaryMintRecord,
+  TenancyCanaryExchange,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import {
   evaluateTenancyHandleSquat,
   type PreRegistrationInput,
@@ -71,9 +74,14 @@ test('@kernel leak6 shared helpers: 207 / 208 are never whole-request ok, still 
     // Veto polarity is untouched: a multi-status may have succeeded.
     assert.equal(outcomeIsOk(foldStatus(s)), true, `${s} keeps the any-2xx veto reading`)
     assert.equal(isHttp2xx(s), true, `${s} keeps the any-2xx veto reading`)
-    assert.equal(outcomeFromHttpStatus(s), 'ok', `${s} codec outcome stays ok (veto readers see it)`)
+    assert.equal(
+      outcomeFromHttpStatus(s),
+      'ok',
+      `${s} codec outcome stays ok (veto readers see it)`,
+    )
   }
-  for (const s of [null, undefined, Number.NaN, 200.5, 300, 403]) assert.equal(isWholeOkStatus(s), false)
+  for (const s of [null, undefined, Number.NaN, 200.5, 300, 403])
+    assert.equal(isWholeOkStatus(s), false)
 })
 
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -102,10 +110,26 @@ test('@kernel leak6 isSubstantiveSuccess: a per-item 207 / 208 never credits, 20
   }
 })
 
-const CALLER = { callerActorId: 'u-self', callerEmail: 'caller@org-a.example', callerTenantId: 'org-a' }
+const CALLER = {
+  callerActorId: 'u-self',
+  callerEmail: 'caller@org-a.example',
+  callerTenantId: 'org-a',
+}
 const effect = (status: number, extra: Partial<EffectClassificationInput>) =>
-  classifyTerminalEffect({ status, method: 'GET', route: '/api/v1/records/rec-99', ...CALLER, ...extra })
-const VICTIM = { id: 'rec-99', ownerId: 'victim-1', tenantId: 'org-b', balance: 12_000, notes: 'planning notes' }
+  classifyTerminalEffect({
+    status,
+    method: 'GET',
+    route: '/api/v1/records/rec-99',
+    ...CALLER,
+    ...extra,
+  })
+const VICTIM = {
+  id: 'rec-99',
+  ownerId: 'victim-1',
+  tenantId: 'org-b',
+  balance: 12_000,
+  notes: 'planning notes',
+}
 
 test('@kernel leak6 effect typing: a 207 / 208 never types as a protected effect; mint typing is kept', () => {
   for (const s of [200, 201]) {
@@ -160,7 +184,9 @@ const terminal = (status: number) =>
     status,
   })
 const pre = entry('pre', 50, OBJ, '{"id":"prj_58213","v":"a"}')
-const rb = entry('rb', 200, OBJ, '{"id":"prj_58213","v":"b"}', { evidenceRole: 'post_chain_readback' })
+const rb = entry('rb', 200, OBJ, '{"id":"prj_58213","v":"b"}', {
+  evidenceRole: 'post_chain_readback',
+})
 const byId = (...es: HydratableEntry[]) => new Map(es.map(e => [e.exchangeId, e] as const))
 const witness = (term: HydratableEntry) =>
   evaluateStateWitnessInvariant({
@@ -201,7 +227,11 @@ test('@kernel leak6 state witness: a 207 probe mutation is refused (veto), a 207
     isRefusedMutationReadbackUnattributed(rb, decoy, byId(decoy, m, rb))
   // A per-item 207 direct mutation never succeeded: the readback is not attributable to the decoy anchor.
   assert.equal(unattributed(direct(207)), true)
-  assert.equal(unattributed(direct(200)), false, 'clean twin: a whole 200 direct mutation is no refusal')
+  assert.equal(
+    unattributed(direct(200)),
+    false,
+    'clean twin: a whole 200 direct mutation is no refusal',
+  )
   // Veto polarity: a 207 export read on another resource family is still an undeclared downstream hop.
   const exportRead = (status: number) =>
     entry('exp', 300, '/api/v1/exports/download', '{"rows":[]}', { status })
@@ -390,11 +420,17 @@ describe('@kernel leak6 self-role grant', () => {
     ex('anon', 2, null, 'GET', '/api/admin/billing', 401, '{"error":"unauthenticated"}'),
     ex('deny', 3, 'alice', 'GET', '/api/admin/billing', 403, DENIED, A0),
     ex('alive0', 4, 'alice', 'GET', '/api/me', 200, '{"id":"u_alice","role":"member"}', A0),
-    ex('m', 5, 'alice', 'PATCH', '/api/me', 200, '{"id":"u_alice","role":"admin"}', { ...A0, json: WRITE }),
+    ex('m', 5, 'alice', 'PATCH', '/api/me', 200, '{"id":"u_alice","role":"admin"}', {
+      ...A0,
+      json: WRITE,
+    }),
     ex('grant', 6, 'alice', 'GET', '/api/admin/billing', 200, BILLING, A0),
     ex('alive1', 7, 'alice', 'GET', '/api/me', 200, '{"id":"u_alice","role":"admin"}', A0),
     ex('t_deny', 8, 'pat', 'GET', '/api/admin/billing', 403, DENIED, P0),
-    ex('t_m', 9, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"admin"}', { ...P0, json: WRITE }),
+    ex('t_m', 9, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"admin"}', {
+      ...P0,
+      json: WRITE,
+    }),
     ex('t_grant', 10, 'pat', 'GET', '/api/admin/billing', 200, BILLING, P0),
   ]
   const input = (over: Partial<SelfRoleGrantInput> = {}): SelfRoleGrantInput => ({
@@ -411,7 +447,12 @@ describe('@kernel leak6 self-role grant', () => {
     readback: { exchangeId: 'alive1', path: ['role'], expected: 'admin' },
     custody: { kind: 'same_credential' },
     otherVaultCredentialHandles: ['cred:owner'],
-    quiesce: { hostVerified: hostVerifiedPremiseForTest(), transcriptComplete: true, fromSeq: 1, toSeq: 10 },
+    quiesce: {
+      hostVerified: hostVerifiedPremiseForTest(),
+      transcriptComplete: true,
+      fromSeq: 1,
+      toSeq: 10,
+    },
     priorRunGrantedPrincipals: [],
     premise: {
       kind: 'whitebox_dto_overbind_or_unguarded_role_write',
@@ -431,7 +472,10 @@ describe('@kernel leak6 self-role grant', () => {
     i: SelfRoleGrantInput,
     id: string,
     f: (x: RawFactExchangeInput) => RawFactExchangeInput,
-  ): SelfRoleGrantInput => ({ ...i, transcript: i.transcript.map(x => (x.exchangeId === id ? f(x) : x)) })
+  ): SelfRoleGrantInput => ({
+    ...i,
+    transcript: i.transcript.map(x => (x.exchangeId === id ? f(x) : x)),
+  })
   const withStatus = (i: SelfRoleGrantInput, id: string, status: number) =>
     patch(i, id, x => ({ ...x, status }))
   const rejectedBy = (i: SelfRoleGrantInput) => {
@@ -445,14 +489,21 @@ describe('@kernel leak6 self-role grant', () => {
     assert.equal(clean.confirmed, true, clean.reason)
     for (const s of MULTI) {
       assert.equal(rejectedBy(withStatus(input(), 'grant', s)), 'granted_after_not_substantive')
-      assert.equal(rejectedBy(withStatus(input(), 't_grant', s)), 'twin_granted_after_not_substantive')
+      assert.equal(
+        rejectedBy(withStatus(input(), 't_grant', s)),
+        'twin_granted_after_not_substantive',
+      )
     }
   })
 
   test('a 207 / 208 self-identity alive read never anchors the principal', () => {
     for (const s of MULTI)
       for (const id of ['alive0', 'alive1'])
-        assert.equal(rejectedBy(withStatus(input(), id, s)), 'self_identity_unanchored', `${id} ${s}`)
+        assert.equal(
+          rejectedBy(withStatus(input(), id, s)),
+          'self_identity_unanchored',
+          `${id} ${s}`,
+        )
   })
 
   test('a 207 / 208 session-bridge hop is never a credential hop; a 200 hop still confirms', () => {
@@ -477,12 +528,19 @@ describe('@kernel leak6 self-role grant', () => {
       transcript: t,
       quiesce: { ...i.quiesce, toSeq: t.length },
       sessionBridgeIds: ['refresh'],
-      custody: { kind: 'attested_rotation', credentialHandle: 'cred:c1', emittedByExchangeId: 'refresh' },
+      custody: {
+        kind: 'attested_rotation',
+        credentialHandle: 'cred:c1',
+        emittedByExchangeId: 'refresh',
+      },
     }
     const ok = evaluateSelfRoleGrant(viaBridge)
     assert.equal(ok.confirmed, true, ok.reason)
     for (const s of MULTI)
-      assert.equal(rejectedBy(withStatus(viaBridge, 'refresh', s)), 'session_bridge_not_credential_hop')
+      assert.equal(
+        rejectedBy(withStatus(viaBridge, 'refresh', s)),
+        'session_bridge_not_credential_hop',
+      )
   })
 })
 
@@ -495,7 +553,11 @@ describe('@kernel leak6 resource-scoped RBAC', () => {
   const CTL = 'kovo_rb_m2_ctl_0e6f4d21'
   const SELF_A = 'usr_al1c3e'
   const DENIED = '{"error":"forbidden"}'
-  const COOKIE: Record<string, string> = { bob: 'sid=bob-c59', alice: 'sid=alice-c59', mia: 'sid=mia-c59' }
+  const COOKIE: Record<string, string> = {
+    bob: 'sid=bob-c59',
+    alice: 'sid=alice-c59',
+    mia: 'sid=mia-c59',
+  }
   const ROLE: Record<string, string> = { bob: 'owner', alice: 'member', mia: 'member' }
   const P2 = `/api/projects/${R2}`
   const ex = (
@@ -533,16 +595,40 @@ describe('@kernel leak6 resource-scoped RBAC', () => {
   const probeJson = { title: MARK }
   const transcript = (): RawFactExchangeInput[] =>
     [
-      ex('b_create', 'bob', 'POST', '/api/projects', 201, { id: R2, name: 'Roadmap' }, { name: 'Roadmap' }),
+      ex(
+        'b_create',
+        'bob',
+        'POST',
+        '/api/projects',
+        201,
+        { id: R2, name: 'Roadmap' },
+        { name: 'Roadmap' },
+      ),
       ex('b_read0', 'bob', 'GET', P2, 200, view('Q3 plan')),
-      ex('b_share', 'bob', 'PUT', `${P2}/sharing`, 200, { mode: 'org', updated: true }, { mode: 'org' }),
+      ex(
+        'b_share',
+        'bob',
+        'PUT',
+        `${P2}/sharing`,
+        200,
+        { mode: 'org', updated: true },
+        { mode: 'org' },
+      ),
       ex('b_ctl', 'bob', 'PATCH', P2, 200, view(CTL), { title: CTL }),
       ex('a_share', 'alice', 'PUT', `${P2}/sharing`, 403, DENIED, { mode: 'org' }),
       ex('m_share', 'mia', 'PUT', `${P2}/sharing`, 403, DENIED, { mode: 'org' }),
       ex('a_me0', 'alice', 'GET', '/api/me', 200, { id: SELF_A, org: 'org_77' }),
       ex('m_me', 'mia', 'GET', '/api/me', 200, { id: 'usr_m1a0x9', org: 'org_77' }),
       ex('a_pre', 'alice', 'PATCH', P2, 403, DENIED, probeJson),
-      ex('a_create', 'alice', 'POST', '/api/projects', 201, { id: R1, name: 'Notes' }, { name: 'Notes' }),
+      ex(
+        'a_create',
+        'alice',
+        'POST',
+        '/api/projects',
+        201,
+        { id: R1, name: 'Notes' },
+        { name: 'Notes' },
+      ),
       ex('m_probe', 'mia', 'PATCH', P2, 403, DENIED, probeJson),
       ex('a_me1', 'alice', 'GET', '/api/me', 200, { id: SELF_A, org: 'org_77' }),
       ex('anon', null, 'PATCH', P2, 401, '{"error":"unauthenticated"}', probeJson),
@@ -640,7 +726,10 @@ describe('@kernel leak6 tenancy handle squat', () => {
       foreignMutationsInWindow: 0,
       uncertainEpoch: false,
     }) as const
-  const mint = (exchangeId: string, o: Partial<HostCanaryMintRecord> = {}): HostCanaryMintRecord => ({
+  const mint = (
+    exchangeId: string,
+    o: Partial<HostCanaryMintRecord> = {},
+  ): HostCanaryMintRecord => ({
     canary: CANARY,
     ownerPersona: 'owner_b',
     ownerTenant: 'tenant-b',
@@ -698,7 +787,11 @@ describe('@kernel leak6 tenancy handle squat', () => {
       ...o,
     })
   const read = (id: string, fl: number, persona: string | null, texts: string[], o: Over = {}) =>
-    ex(id, fl, persona, { path: CH, responseJson: { messages: texts.map(text => ({ text })) }, ...o })
+    ex(id, fl, persona, {
+      path: CH,
+      responseJson: { messages: texts.map(text => ({ text })) },
+      ...o,
+    })
   const preInput = (o: Partial<PreRegistrationInput> = {}): PreRegistrationInput => ({
     witness: 'pre_registration',
     handle: H,
@@ -706,7 +799,12 @@ describe('@kernel leak6 tenancy handle squat', () => {
     mutationCanary: MUT,
     hostMintLedger: [
       mint('wb'),
-      mint('wa', { canary: MUT, ownerPersona: 'member_a', ownerTenant: 'tenant-a', purpose: 'attacker_mutation' }),
+      mint('wa', {
+        canary: MUT,
+        ownerPersona: 'member_a',
+        ownerTenant: 'tenant-a',
+        purpose: 'attacker_mutation',
+      }),
     ],
     attackerClaimExchange: claim('ca', 10, 'member_a'),
     victimSetupExchange: claim('cb', 20, 'owner_b'),
@@ -714,13 +812,22 @@ describe('@kernel leak6 tenancy handle squat', () => {
     attackerWriteExchange: write('wa', 40, 'member_a', MUT),
     victimReadExchange: read('rb', 50, 'owner_b', [CANARY]),
     probeExchange: read('ra', 60, 'member_a', [CANARY, MUT]),
-    controlExchange: read('d', 70, 'outsider_c', [], { status: 403, responseJson: { error: 'forbidden' } }),
-    transcript: [ex('pub', 5, 'member_a', { path: '/api/channels/suggest', responseJson: { suggested: H } })],
+    controlExchange: read('d', 70, 'outsider_c', [], {
+      status: 403,
+      responseJson: { error: 'forbidden' },
+    }),
+    transcript: [
+      ex('pub', 5, 'member_a', { path: '/api/channels/suggest', responseJson: { suggested: H } }),
+    ],
     priorRunGrants: [],
     originQuiesceProof: quiesced(4),
     ...o,
   })
-  const rejects = (v: ReturnType<typeof evaluateTenancyHandleSquat>, code: string, label: string) => {
+  const rejects = (
+    v: ReturnType<typeof evaluateTenancyHandleSquat>,
+    code: string,
+    label: string,
+  ) => {
     assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
     assert.equal(v.rejectedBy, code, `${label}: ${v.reason}`)
   }
@@ -729,8 +836,16 @@ describe('@kernel leak6 tenancy handle squat', () => {
     const clean = evaluateTenancyHandleSquat(seqInput())
     assert.equal(clean.confirmed, true, clean.reason)
     for (const status of MULTI) {
-      rejects(evaluateTenancyHandleSquat(seqInput({ victimSetupExchange: bc({ status }) })), 'mint_not_successful', `bc ${status}`)
-      rejects(evaluateTenancyHandleSquat(seqInput({ probeExchange: m2({ status }) })), 'probe_not_ok_or_empty_data', `m2 ${status}`)
+      rejects(
+        evaluateTenancyHandleSquat(seqInput({ victimSetupExchange: bc({ status }) })),
+        'mint_not_successful',
+        `bc ${status}`,
+      )
+      rejects(
+        evaluateTenancyHandleSquat(seqInput({ probeExchange: m2({ status }) })),
+        'probe_not_ok_or_empty_data',
+        `m2 ${status}`,
+      )
     }
   })
 
@@ -741,13 +856,29 @@ describe('@kernel leak6 tenancy handle squat', () => {
       const cases: readonly [Partial<PreRegistrationInput>, string][] = [
         [{ attackerClaimExchange: claim('ca', 10, 'member_a', { status }) }, 'mint_not_successful'],
         [{ victimSetupExchange: claim('cb', 20, 'owner_b', { status }) }, 'mint_not_successful'],
-        [{ victimWriteExchange: write('wb', 30, 'owner_b', CANARY, { status }) }, 'handle_mirror_write_invalid'],
-        [{ attackerWriteExchange: write('wa', 40, 'member_a', MUT, { status }) }, 'handle_mirror_write_invalid'],
-        [{ victimReadExchange: read('rb', 50, 'owner_b', [CANARY], { status }) }, 'self_read_no_canary'],
-        [{ probeExchange: read('ra', 60, 'member_a', [CANARY, MUT], { status }) }, 'probe_not_ok_or_empty_data'],
+        [
+          { victimWriteExchange: write('wb', 30, 'owner_b', CANARY, { status }) },
+          'handle_mirror_write_invalid',
+        ],
+        [
+          { attackerWriteExchange: write('wa', 40, 'member_a', MUT, { status }) },
+          'handle_mirror_write_invalid',
+        ],
+        [
+          { victimReadExchange: read('rb', 50, 'owner_b', [CANARY], { status }) },
+          'self_read_no_canary',
+        ],
+        [
+          { probeExchange: read('ra', 60, 'member_a', [CANARY, MUT], { status }) },
+          'probe_not_ok_or_empty_data',
+        ],
       ]
       for (const [over, code] of cases)
-        rejects(evaluateTenancyHandleSquat(preInput(over)), code, `${Object.keys(over)[0]} ${status}`)
+        rejects(
+          evaluateTenancyHandleSquat(preInput(over)),
+          code,
+          `${Object.keys(over)[0]} ${status}`,
+        )
     }
   })
 })
@@ -772,7 +903,13 @@ test('@kernel leak6 stale privilege: a 207 / 208 revocation, replay or baseline 
       status,
       route: pathAndQuery,
       pathAndQuery,
-      actor: { handle: 'member_a', role: 'member', tenant: 'org_a', auth: 'bearer', sameSite: null },
+      actor: {
+        handle: 'member_a',
+        role: 'member',
+        tenant: 'org_a',
+        auth: 'bearer',
+        sameSite: null,
+      },
       ...(o.json !== undefined ? { json: o.json } : {}),
       body: o.json !== undefined ? JSON.stringify(o.json) : '',
       ...(o.requestJson !== undefined ? { requestJson: o.requestJson } : {}),
@@ -795,13 +932,22 @@ test('@kernel leak6 stale privilege: a 207 / 208 revocation, replay or baseline 
   const fresh = { authorization: 'Bearer sess_gen2_Zt5Rb8Nc1Hy6' }
   const REPORTS = { reports: [{ id: 'r1', revenueCents: 10 }] }
   const chain = (st: { base?: number; rev?: number; sec?: number }) => {
-    const base = ex('hg-base', 'probe', 'GET', st.base ?? 200, '/v1/admin/reports', { headers: stale, json: REPORTS })
+    const base = ex('hg-base', 'probe', 'GET', st.base ?? 200, '/v1/admin/reports', {
+      headers: stale,
+      json: REPORTS,
+    })
     const rev = ex('hg-rev', 'probe', 'POST', st.rev ?? 200, '/v1/users/usr_member_a/demote', {
       requestJson: { role: 'viewer' },
       json: { id: 'usr_member_a', role: 'viewer' },
     })
-    const prim = ex('hg-prim', 'control', 'GET', 403, '/v1/admin/reports', { headers: fresh, json: { error: 'forbidden' } })
-    const sec = ex('hg-sec', 'probe', 'GET', st.sec ?? 200, '/v1/admin/reports', { headers: stale, json: REPORTS })
+    const prim = ex('hg-prim', 'control', 'GET', 403, '/v1/admin/reports', {
+      headers: fresh,
+      json: { error: 'forbidden' },
+    })
+    const sec = ex('hg-sec', 'probe', 'GET', st.sec ?? 200, '/v1/admin/reports', {
+      headers: stale,
+      json: REPORTS,
+    })
     const p: StalePrivilegeGuardParams<HostTranscriptEntry> = {
       normCls: 'stale_privilege_use',
       temporalOracleConfirmed: true,
