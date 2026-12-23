@@ -233,7 +233,13 @@ export async function waitForContainerPort(
       case 'argv':
         return probe.argv
       case 'mysql_family': {
-        const admin = await resolveMysqlFamilyBin(exec, containerName, probe.engine, 'admin', signal)
+        const admin = await resolveMysqlFamilyBin(
+          exec,
+          containerName,
+          probe.engine,
+          'admin',
+          signal,
+        )
         return [admin, 'ping', '-h', '127.0.0.1', '-P', String(port), '--silent']
       }
       case 'tcp_connect':

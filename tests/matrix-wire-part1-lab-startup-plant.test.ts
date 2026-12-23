@@ -504,7 +504,13 @@ describe('lab DB detection over the image env contract (`<KEY>_FILE` secrets, ba
       const reads = engine !== 'postgres' && login[0] === '--user=root' ? 2 : 1
       assert.deepEqual(
         execsOf(argvLog, 'cat'),
-        Array.from({ length: reads }, () => ['exec', 'ctr-db', 'cat', '--', '/run/kovo-secrets/db_password']),
+        Array.from({ length: reads }, () => [
+          'exec',
+          'ctr-db',
+          'cat',
+          '--',
+          '/run/kovo-secrets/db_password',
+        ]),
       )
       const client = execsOf(argvLog, engine === 'postgres' ? 'psql' : engine).filter(
         a => a.at(-1) !== '--version',
