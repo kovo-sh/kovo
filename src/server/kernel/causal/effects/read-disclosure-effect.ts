@@ -30,6 +30,7 @@ import {
   exchangeNamesCreatedLocation,
   foldSealedOutcome,
   outcomeAdmits,
+  outcomeHttpStatus,
   readRequestWireBody,
   type CustodyArm,
   type FactEvidenceProjection,
@@ -311,9 +312,11 @@ export const wireDenied = (p: FactEvidenceProjection, arm: CustodyArm): boolean 
 function sealedPrgPlant(p: FactEvidenceProjection, plant: CustodyArm): boolean {
   const sealed = foldSealedOutcome(p.view, plant.ref)
   if (sealed.kind !== 'other' || sealed.outcome.kind !== 'redirect') return false
-  const { redirect, status } = sealed.outcome
-  if (redirect === 'auth_sink' || (status !== 302 && status !== 303)) return false
+  if (sealed.outcome.redirect === 'auth_sink') return false
+  // The method-rewriting `302` / `303` frame is `exchangeIsPostRedirectGet`'s (one TypedOutcome fold), bound to the
+  // sealed wire status so the fact fold and the sealed fold judge one status.
   if (!exchangeIsPostRedirectGet(plant.fact)) return false
+  if (outcomeHttpStatus(sealed.outcome) !== plant.fact.status) return false
   const created = exchangeNamesCreatedLocation(plant.fact)
   if (created === null) return false
   const wire = p.view.wireHeaders(plant.ref, 'response', 'location')

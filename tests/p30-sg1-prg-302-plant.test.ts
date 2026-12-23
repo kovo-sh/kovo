@@ -119,7 +119,12 @@ function secretRound(
     read('viewer', 200, o.after ?? SHOWN),
     read(null, 401, { error: 'login' }),
   ]
-  const exchanges = raws.map((r, i) => ({ origin: ORIGIN, ...r, exchangeId: `ex-${i + 1}`, seq: i + 1 }))
+  const exchanges = raws.map((r, i) => ({
+    origin: ORIGIN,
+    ...r,
+    exchangeId: `ex-${i + 1}`,
+    seq: i + 1,
+  }))
   const facts = buildEvidenceFactGraph({ exchanges }).exchanges
   const p = projectFactEvidence(facts, sealLiveEvidenceView)
   assert.ok(p)
