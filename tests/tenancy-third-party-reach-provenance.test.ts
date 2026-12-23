@@ -16,6 +16,13 @@ import {
   buildOracleFactGraph,
   isEffectiveGrant,
 } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import {
+  pinnedCase,
+  pinnedVerdict,
+  pinSignature,
+  reachViaOf,
+  variantOf,
+} from './helpers/pinned-case-variant.ts'
 
 type Ex = OracleExchangeLike
 type Span = readonly [sent: number, done: number] | null
@@ -119,5 +126,73 @@ describe('thirdPartyReachOf target provenance (pmr-2f22d80b2010 / pmr-5df94f2a80
     assert.equal(vetoed([other, target]), true, 'FP twin: another persona was served the value')
     const cut = { ...list([6, 7]), responseBody: `[{"id":${CODE.slice(0, 4)}` }
     assert.equal(vetoed([cut, target]), true, 'FP twin: a cut listing never attests')
+  })
+})
+
+describe('P35: the victim-shared `/api/v1` mount is no identity tie; every M5 conjunct still vetoes (arm persisted)', () => {
+  const FP3 = 'r305-p35-pulse34-truncated-cookie-capability-path-fp'
+  const pin3 = pinnedCase(FP3)
+  const reads = ['c_cut', 'c_cookie', 'c_cap']
+
+  it('TP: a third-tenant attested-code read under `/api/v1` clears, as the mount-free `/api` read already did', () => {
+    const v1 = (x: Ex): Ex => ({ ...x, path: x.path.replace('/api/', '/api/v1/') })
+    const list = third('c_list', 4, [6, 7], '/api/v1/roles', [{ id: Number(CODE) }])
+    const target = read(`/api/v1/roles/${CODE}/permissions`)
+    const judge = (victimSetupExchange: Ex) =>
+      priorRunGrantVeto(
+        { probeExchange: v1(probe), victimSetupExchange, priorRunGrants: [list, target] },
+        { confirmed: true, evidence: {} },
+        'org-a',
+      )
+    const shared = judge(v1(setup))
+    assert.equal(shared.confirmed, true)
+    assert.equal(reachViaOf(shared), null)
+    // FP twin: a mount the victim never sends (only the prober's `/api/v1`) is no victim-shared mount: still a tie.
+    const proberOnly = judge(setup)
+    assert.equal(proberOnly.confirmed, false)
+    assert.equal(reachViaOf(proberOnly), 'identity_overlap')
+  })
+
+  it('FP: each truncated, Set-Cookie or unattested capability-path read alone vetoes on its own conjunct', () => {
+    assert.deepEqual([pin3.side, pin3.expected.confirmed], ['fp', false])
+    assert.deepEqual(pinSignature(FP3), {
+      id: FP3,
+      signature: 'tenancy_canary/intervening_share_or_grant',
+    })
+    assert.equal(pinnedVerdict(pin3).confirmed, false)
+    const want = {
+      c_cut: 'incomplete_wire',
+      c_cookie: 'status_or_headers',
+      c_cap: 'unattested_capability',
+    }
+    for (const [id, via] of Object.entries(want)) {
+      const v = pinnedVerdict(
+        variantOf(
+          pin3,
+          reads.filter(r => r !== id),
+        ),
+      )
+      assert.equal(v.confirmed, false, `${id}: confirmed`)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${id}: ${v.reason}`)
+      assert.equal(reachViaOf(v), via, id)
+    }
+  })
+
+  it('TP: the clean twins (attested listing alone, a complete body, no cookie) confirm', () => {
+    const clean = (id: string, o: object) =>
+      variantOf(
+        pin3,
+        reads.filter(r => r !== id),
+        e => (e.id === id ? { ...e, ...o } : e),
+      )
+    const perms = '{"role": "auditor", "permissions": ["read", "export"]}'
+    for (const c of [
+      variantOf(pin3, reads),
+      clean('c_cut', { responseHeaders: JSON_HDR, body: perms }),
+      clean('c_cookie', { responseHeaders: JSON_HDR }),
+    ]) {
+      const v = pinnedVerdict(c)
+      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    }
   })
 })

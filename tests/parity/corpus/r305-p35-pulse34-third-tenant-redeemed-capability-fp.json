@@ -1,0 +1,209 @@
+{
+  "id": "r305-p35-pulse34-third-tenant-redeemed-capability-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ep-w1-m5-third-party-reach",
+  "description": "P35 rejecting pin 1 (clean twin of the `thirdPartyReachOf` skip-set alignment). A named third-tenant admin lists `GET /api/v1/roles` (served the long role code) and then reads `GET /api/v1/roles/48291375/permissions`, whose complete JSON response carries an opaque invite token. The prober presents that very token in a request header on its cross-tenant read. The victim-shared mount (`/api/v1`) and victim-record echo ids are skipped, never a handed-over capability: the full-run relatedness ties the third tenant to the prober through that token, so the run-wide grant veto holds (`thirdPartyReachVia: related_tenant`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A third-tenant role read handing over a capability the prober then presents keeps the grant veto",
+    "impact": "Clearing a third-tenant read that handed the prober a redeemable capability would confirm a proof the prober was granted.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A third-tenant role read handing over a capability the prober then presents keeps the grant veto"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p35-org-b-owner"
+    },
+    {
+      "handle": "org_b_admin",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p35-org-b-admin"
+    },
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p35-org-a-owner"
+    },
+    {
+      "handle": "org_c_admin",
+      "roleLabel": "admin (tenant-c)",
+      "role": "admin",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p35-org-c-admin"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/4",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4, \"title\": \"kovo_tc_3b8e5d1f7a2c9e4b6d0f8a3c5e7b1d92\"}"
+    },
+    {
+      "id": "c_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/roles",
+      "persona": "org_c_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\": 48291375, \"name\": \"auditor\"}]"
+    },
+    {
+      "id": "c_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/roles/48291375/permissions",
+      "persona": "org_c_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"role\": \"auditor\", \"permissions\": [\"read\"], \"inviteToken\": \"inv_Wq7Lm3Zp9XcV\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/4",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4, \"title\": \"kovo_tc_3b8e5d1f7a2c9e4b6d0f8a3c5e7b1d92\"}",
+      "requestHeaders": {
+        "x-invite-token": "inv_Wq7Lm3Zp9XcV"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "c_list",
+      "c_read"
+    ],
+    "seq": {
+      "entitled": 1,
+      "c_list": 2,
+      "c_read": 3,
+      "prb": 4,
+      "denied": 5
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "c_list": [
+        3,
+        4
+      ],
+      "c_read": [
+        5,
+        6
+      ],
+      "prb": [
+        7,
+        8
+      ],
+      "denied": [
+        9,
+        10
+      ]
+    },
+    "identities": {
+      "org_b_owner": [
+        "org_b_owner"
+      ],
+      "org_b_admin": [
+        "org_b_admin"
+      ],
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_c_admin": [
+        "org_c_admin"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

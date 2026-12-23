@@ -19,6 +19,13 @@ import {
   loadInlineTenancyCorpus,
   type PinnedCorpusCase,
 } from './helpers/ep-corpus-tenancy-input.ts'
+import {
+  pinnedCase,
+  pinnedVerdict,
+  pinSignature,
+  reachViaOf,
+  variantOf,
+} from './helpers/pinned-case-variant.ts'
 
 const FP = 'p28-k1-request-json-numeral-5c0bea370186-fp'
 const pin = loadInlineTenancyCorpus().find(x => x.id === FP)!
@@ -109,5 +116,44 @@ describe('5c0bea370186 closed loop: Family A1 `nested_read_prober_numeral` clean
     const v = evaluateFuzzSubject(r.mutated)
     assert.equal(v.confirmed, false, 'mutant confirmed')
     assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+  })
+})
+
+describe('P35 pin 2: a victim-record id on the owner-served target path is an echo, never on a non-target prober plane', () => {
+  const FP2 = 'r305-p35-pulse34-prober-me-short-id-fp'
+  const pin2 = pinnedCase(FP2)
+  const twin = variantOf(pin2, ['me'])
+  const reader = (who: string) => (e: PinnedCorpusCase['exchanges'][number]) =>
+    e.id === 'admin_read' ? { ...e, persona: who } : e
+  const veto = (label: string, c: PinnedCorpusCase) => {
+    const v = pinnedVerdict(c)
+    assert.equal(v.confirmed, false, `${label}: confirmed`)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  }
+
+  it("FP: the prober's own `/me -> {id: 4}` keeps `/roles/4/permissions` linked (owner- or third-tenant reader)", () => {
+    assert.deepEqual([pin2.side, pin2.expected.confirmed], ['fp', false])
+    assert.deepEqual(pinSignature(FP2), {
+      id: FP2,
+      signature: 'tenancy_canary/intervening_share_or_grant',
+    })
+    veto('owner-tenant reader', pin2)
+    const third = pinnedVerdict(variantOf(pin2, [], reader('org_c_admin')))
+    assert.equal(third.confirmed, false, 'third-tenant reader')
+    assert.equal(reachViaOf(third), 'identity_overlap')
+  })
+
+  it('TP: with no `/me`, the probe and its anonymous control naming the owner-served `/docs/4` tie nothing', () => {
+    for (const c of [twin, variantOf(twin, [], reader('org_c_admin'))]) {
+      const v = pinnedVerdict(c)
+      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    }
+  })
+
+  it('FP: a personalized probe body or a probe header carrying the id is no target plane', () => {
+    const probe = (o: object) => variantOf(twin, [], e => (e.id === 'prb' ? { ...e, ...o } : e))
+    const body = pin2.exchanges.find(e => e.id === 'prb')!.body.replace('}', ', "viewer": 4}')
+    veto('personalized probe body', probe({ body }))
+    veto('probe header', probe({ requestHeaders: { 'x-role-id': '4' } }))
   })
 })
