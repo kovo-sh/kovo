@@ -31,6 +31,8 @@ export type PersonaAuthErrorCode =
   | 'UNSUPPORTED_ADAPTER'
   /** Kovo's credential origin policy refused the destination before any credential left the host. */
   | 'ORIGIN_REFUSED'
+  /** The app or its identity provider throttled the sign-in ({@link PersonaRateLimitedError}). */
+  | 'RATE_LIMITED'
   | 'AUTH_FAILED'
 
 export class PersonaAuthError extends Error {
@@ -47,6 +49,21 @@ export class PersonaAuthError extends Error {
     this.name = 'PersonaAuthError'
     this.code = code
     this.observation = observation
+  }
+}
+
+/** A throttled sign-in: nothing was learned about the credentials; `retryAfterSec` is the wait the server asked for. */
+export class PersonaRateLimitedError extends PersonaAuthError {
+  /** Seconds the server asked to wait; null when it named no wait. */
+  readonly retryAfterSec: number | null
+
+  constructor(
+    message: string,
+    retryAfterSec: number | null,
+    observation: SignInObservation | null = null,
+  ) {
+    super('RATE_LIMITED', message, observation)
+    this.retryAfterSec = retryAfterSec
   }
 }
 

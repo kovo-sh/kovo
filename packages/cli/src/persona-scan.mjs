@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
  *   entitlement: PersonaEntitlement | null, authKind: string, adapter: string | null, originAllowlist: string[],
  *   accountKey: string | null, signIn: PersonaSignIn }} PersonaView
  *   `adapter` is the stored login adapter (`browser_session`, `json`, `imported`), null for cookie/bearer/header;
- *   `accountKey` is a SHA-256 digest of the account the persona signs in as (its stored sign-in email), null when the
+ *   `accountKey` is a SHA-256 digest of the account the persona signs in as (its normalized sign-in email), null when the
  *   server holds no sign-in identity for it (cookie, bearer, header and captured-session personas)
  * @typedef {{ state: 'untested' } | { state: 'working', path: string, accountKeys: string[] }
  *   | { state: 'failing', outcome: string, path: string }} PersonaSignIn the last `kovo persona test` the server
@@ -62,10 +62,15 @@ function signInOf(check) {
   return { state: 'working', path, accountKeys: Array.isArray(check.accountKeys) ? check.accountKeys.map(String) : [] }
 }
 
-/** Digest of the stored sign-in email of a login persona (exact, as the server stores it), else null. @param {any} p */
+/**
+ * Digest of a login persona's sign-in email, else null. Compared without case or surrounding whitespace: apps sign
+ * `ADA@x.test` in as `ada@x.test`, so the spelling never makes a second account.
+ * @param {any} p
+ */
 function accountKey(p) {
   const email = p?.authKind === 'login' ? p?.loginConfig?.email : undefined
-  return typeof email === 'string' && email ? createHash('sha256').update(email).digest('hex') : null
+  const identity = typeof email === 'string' ? email.trim().toLowerCase() : ''
+  return identity ? createHash('sha256').update(identity).digest('hex') : null
 }
 
 /** @param {any} detail `projectData()` result, or null for a project that does not exist yet @returns {PersonaView[]} */
@@ -222,7 +227,7 @@ function sharedIdentity(key) {
 }
 
 /**
- * Which personas are one account: two that share an identity key (the exact sign-in email, the credential Kovo sent or
+ * Which personas are one account: two that share an identity key (the normalized sign-in email, the credential Kovo sent or
  * the user id the checked page answered, never a name) are one account however many handles or tenants it is added
  * under; only one of them counts, a working one first. A persona with neither a sign-in email nor an attested user id
  * cannot be told apart, so a set holding one says so instead of claiming distinct accounts.

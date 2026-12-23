@@ -134,7 +134,7 @@ kovo persona list --json
 `covered`, or `thin` with `data.coverage.missing` (`cross_tenant`, `privilege`) and a one-line `data.coverage.hint`.
 Two accounts with different roles in one tenant are `covered` with `data.coverage.notApplicable: ["cross_tenant"]`:
 right for an app with roles but no tenants; an app with tenants still needs a member in another tenant. Each account
-must be a different user: two handles that sign in with the same email are listed in
+must be a different user: two handles that sign in with the same email (in any letter case) are listed in
 `data.coverage.accounts.duplicates` and count once. A subscribed account shows its plan in
 `data.personas[].entitlement`; a paid and a free account cover the `entitlement` pair, and when every account is paid
 that pair is in `data.coverage.missing`.
@@ -179,7 +179,10 @@ Without `--verify-path` it opens the path saved with `kovo persona add --verify-
 `inconclusive` (exit 7) asks for a page only signed-in users can open (`--verify-path /<path>`); ask the user for one
 if the app's code does not tell you. When `message` says Kovo blocked a request the sign-in page needs, the problem is
 in Kovo: do not change `--login-url` or the secret. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
-to that address, so the secret is fine: do not remove the account.
+to that address, so the secret is fine: do not remove the account. `rate_limited` means the app is throttling sign-ins,
+so the secret is fine too: wait `data.check.retryAfterSec` seconds, then test again. To test several accounts, name them all
+in one command (`kovo persona test ada alice bob --json`): Kovo waits as long as the app asks between them and answers one
+entry per account in `data.checks`.
 
 ## Scan signed in
 

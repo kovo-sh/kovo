@@ -12,5 +12,6 @@ shape of a real auth widget; none names or copies a vendor. Signing in sets a co
 - `stepped.html`: identifier, then password, then a one-time code, each a separate step.
 - `enter-only.html`: no form and no buttons; Enter in the password field signs in.
 - `provider-refusal.html`: the sign-in API answers 403 with a JSON error envelope (synthetic words).
+- `rate-limited.html`: the identifier step's API answers 429 with `Retry-After` and no next step renders.
 - `never-renders.html`: no sign-in inputs ever render.
 - `covered-submit.html`: the only submit control is covered by an overlay, so clicking it times out.

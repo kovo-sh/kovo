@@ -23,6 +23,7 @@ import {
   PersonaAuthError,
   PersonaAuthManager,
 } from '../../src/server/boundary/auth/persona-auth.ts'
+import { PersonaRateLimitedError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 
 const PAGES = resolve(import.meta.dirname, '../fixtures/sign-in-pages')
 const EMAIL = 'ada@app-a.test'
@@ -85,6 +86,8 @@ async function signInLab(): Promise<{ origin: string; close: () => Promise<void>
           : json(401, { error: 'invalid_code' })
       }
       if (path === '/api/refusing-sign-in') return json(403, REFUSAL)
+      if (path === '/api/limited-identify')
+        return json(429, { error: 'too_many_requests' }, { 'retry-after': '42' })
       return json(404, {})
     }
     if (path === '/home') {
@@ -92,6 +95,14 @@ async function signInLab(): Promise<{ origin: string; close: () => Promise<void>
       return res.end('<!doctype html><p>signed in</p>')
     }
     const file = join(PAGES, path.slice(1))
+    // An anonymous cookie, as a CSRF-protected app sets: it must never pass for a session.
+    if (path === '/rate-limited-csrf.html') {
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'set-cookie': 'csrftoken=anonymous_csrf_0123456789; Path=/',
+      })
+      return res.end(readFileSync(join(PAGES, 'rate-limited.html')))
+    }
     if (path.endsWith('.html') && existsSync(file)) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
       return res.end(readFileSync(file))
@@ -228,6 +239,21 @@ test("the sign-in API's 403 JSON error is recorded with its status, codes and me
     },
   ])
 })
+
+for (const page of ['rate-limited.html', 'rate-limited-csrf.html']) {
+  test(`a throttled email check on ${page} is rate limiting with the wait asked for, never bad credentials`, async t => {
+    if (chromiumMissing) return t.skip(chromiumMissing)
+    const error = await signInFailure(page)
+    assert.ok(error instanceof PersonaRateLimitedError, String(error))
+    assert.equal(error.code, 'RATE_LIMITED')
+    assert.equal(error.retryAfterSec, 42)
+    assert.match(
+      error.message,
+      /answered POST .*\/api\/limited-identify with HTTP 429 and asked to wait 42 s/,
+    )
+    assert.equal(error.observation?.errorResponses[0]?.status, 429)
+  })
+}
 
 test('a form that never renders fails opening the sign-in page with what the browser saw', async t => {
   if (chromiumMissing) return t.skip(chromiumMissing)

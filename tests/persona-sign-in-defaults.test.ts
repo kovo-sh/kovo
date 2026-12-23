@@ -124,6 +124,45 @@ test('persona test reports credentials the sign-in refused as rejected, with the
   )
 })
 
+test('persona test reports a throttled sign-in and a throttled page as rate_limited with the wait', async t => {
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => env[Symbol.dispose]())
+  const { origin } = await listenDisposable(t, (req, res) => {
+    res.writeHead(429, { 'retry-after': req.method === 'POST' ? '3600' : '2' })
+    res.end('slow down')
+  })
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-throttled-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(),
+    name: 'Throttled',
+    seeds: [origin],
+    environment: 'local-lab',
+  })
+  const check = async (handle: string, adapter: 'json' | 'imported') => {
+    const { id: personaId } = createProjectPersona(storage, {
+      requestId: randomUUID(),
+      projectId,
+      handle,
+      roleLabel: 'Member',
+      originAllowlist: [origin],
+      authKind: 'login',
+      loginConfig: { adapter, email: `${handle}@app-a.test`, loginUrl: `${origin}/login` },
+      secret: adapter === 'imported' ? 'sid=session_bob_77' : PASSWORD,
+      canaryMarkers: [],
+    })
+    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const result = await testPersonaAuth(storage, broker, { projectId, personaId })
+    const stored = listProjectPersonas(storage, projectId).find(p => p.id === personaId)
+    assert.equal(stored?.signInCheck?.outcome, 'rate_limited')
+    return [result.outcome, result.retryAfterSec]
+  }
+  assert.deepEqual(await check('ada', 'json'), ['rate_limited', 3_600])
+  assert.deepEqual(await check('bob', 'imported'), ['rate_limited', 2])
+})
+
 test('a header persona is checked on its stored verify path; one user behind two tokens shares an account key', async t => {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())

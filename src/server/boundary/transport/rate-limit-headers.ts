@@ -154,19 +154,30 @@ function quotaPolicy(headers: IncomingHttpHeaders | undefined): DeclaredQuotaPol
 }
 
 /**
- * Parse the server-declared rate-limit facts of one response. Reset precedence: `Retry-After` (the explicit retry
- * directive), then the `RateLimit` field, then `RateLimit-Reset`, then `X-RateLimit-Reset`. A declared reset is
- * clamped to the registered `maxRetryAfterSeconds` ceiling (reported via `resetClamped`).
+ * Seconds until the server says the throttled quota resets, exactly as declared (never clamped); null when undeclared.
+ * Precedence: `Retry-After` (the explicit retry directive), then the `RateLimit` field, then `RateLimit-Reset`, then
+ * `X-RateLimit-Reset`.
+ */
+export function declaredResetSec(
+  headers: IncomingHttpHeaders | undefined,
+  nowMs: number,
+): number | null {
+  return (
+    retryAfterSec(headers, nowMs) ??
+    structuredResetSec(headers, nowMs) ??
+    plainResetSec(headers, 'ratelimit-reset', nowMs) ??
+    plainResetSec(headers, 'x-ratelimit-reset', nowMs)
+  )
+}
+
+/**
+ * Parse the server-declared rate-limit facts of one response. A declared reset ({@link declaredResetSec}) is clamped to the registered `maxRetryAfterSeconds` ceiling (reported via `resetClamped`).
  */
 export function parseRateLimitHeaders(
   headers: IncomingHttpHeaders | undefined,
   nowMs: number,
 ): DeclaredRateLimit {
-  const raw =
-    retryAfterSec(headers, nowMs) ??
-    structuredResetSec(headers, nowMs) ??
-    plainResetSec(headers, 'ratelimit-reset', nowMs) ??
-    plainResetSec(headers, 'x-ratelimit-reset', nowMs)
+  const raw = declaredResetSec(headers, nowMs)
   const maxSec = TARGET_LOAD_POLICY_DEFAULTS.maxRetryAfterSeconds
   return {
     resetSec: raw === null ? null : Math.min(raw, maxSec),
