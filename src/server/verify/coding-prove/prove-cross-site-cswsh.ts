@@ -41,6 +41,7 @@ import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import type { CrossSitePageRecord, CrossSiteStateReadback } from './prove-cross-site-settlement.ts'
 import type { CrossSiteWindowBreach } from './prove-cross-site-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { relayKernelWitness, type KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserCswsh } from '../../kernel/index.ts'
 
 /** The settlement's host-order readers, passed in (this module never imports the settlement at runtime). */
@@ -88,9 +89,8 @@ export function cswshRoundTraffic(
 }
 
 /** The kernel's oracle / code / reason for one recording, relayed unchanged. */
-export interface CrossSiteCswshJudgement {
+export type CrossSiteCswshJudgement = KernelWitnessRelay & {
   readonly oracle: 'browser_cswsh'
-  readonly confirmed: boolean
   readonly reasonCode: string
   readonly reason: string
 }
@@ -280,9 +280,10 @@ export function judgeCrossSiteCswsh(
         evidence: ev,
         roundTraffic,
       })
-      const { oracle, confirmed, reasonCode, reason } = verdict
-      const judged = { judgement: { oracle, confirmed, reasonCode, reason }, mode: candidate.kind }
-      if (confirmed) {
+      const { oracle, reasonCode, reason } = verdict
+      const judgement = { oracle, ...relayKernelWitness(verdict), reasonCode, reason }
+      const judged = { judgement, mode: candidate.kind }
+      if (judgement.confirmed) {
         first = judged
         break
       }

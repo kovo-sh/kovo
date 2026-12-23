@@ -23,6 +23,7 @@ import type {
   TwinReplay,
 } from '../../kernel/oracles/self-role-grant.ts'
 import { assertNever } from '../../run-status.ts'
+import { relayKernelWitness, type KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import {
   resolveFieldRestrictionPremise,
   resolveSelfGrantAuthorityPremise,
@@ -183,15 +184,14 @@ export interface SelfGrantSettlementPorts {
 }
 
 export type SelfGrantSettlement =
-  | {
+  | (KernelWitnessRelay & {
       readonly kind: 'evaluated'
       /** The untouched kernel's verdict, relayed as-is (`rejectedBy` = its reject code, `null` when confirmed). */
-      readonly confirmed: boolean
       readonly rejectedBy: string | null
       readonly reason: string
       /** The principal's denial-ledger epoch was invalidated (confirmed grant). */
       readonly principalEpochInvalidated: boolean
-    }
+    })
   | { readonly kind: 'rejected'; readonly reason: string; readonly detail: string }
 
 const rejected = (reason: string, detail: string): SelfGrantSettlement => ({
@@ -350,10 +350,11 @@ export function settleSelfRoleGrant(
     priorRunGrantedPrincipals: obs.priorGrantEpochs,
     premise: resolved.premise,
   }
-  const { confirmed, rejectedBy, reason } = ports.kernel.evaluateSelfRoleGrant(input)
+  const verdict = ports.kernel.evaluateSelfRoleGrant(input)
   ports.onCounter(SELF_GRANT_KERNEL_EVALUATED)
-  const relayed = { kind: 'evaluated', confirmed, rejectedBy, reason } as const
-  if (!confirmed) return { ...relayed, principalEpochInvalidated: false }
+  const { rejectedBy, reason } = verdict
+  const relayed = { kind: 'evaluated', ...relayKernelWitness(verdict), rejectedBy, reason } as const
+  if (!relayed.confirmed) return { ...relayed, principalEpochInvalidated: false }
   if (obs.sessionBridge.hopExchangeIds.length > 0 || obs.sessionBridge.rotation !== null)
     ports.onCounter(SELF_GRANT_SESSION_BRIDGE_VERIFIED)
   const { path, value } = obs.principalSelfIdentity

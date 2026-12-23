@@ -11,9 +11,9 @@ import { fileURLToPath } from 'node:url'
 import {
   attestFileBoundaryDirSnapshot,
   attestFileBoundarySentinel,
-  evaluateFileBoundaryOracle,
   type FileBoundaryInput,
 } from '../src/server/kernel/oracles/file-boundary.ts'
+import { evaluateFileBoundaryOracle } from '../src/server/kernel/index.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
 import { relayFileBoundary } from '../src/server/verify/coding-prove/oracles/file-boundary/relay.obligation.ts'

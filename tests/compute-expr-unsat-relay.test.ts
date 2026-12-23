@@ -38,8 +38,12 @@ describe('P2-2D-4a1: compute_expr relays the algebraic_eval round verdict', () =
   it('a confirming round relays a confirmation witnessed by the round probe', () => {
     const b = buildAlgebraicRound()
     const out = dispatchBuilt(b)
+    assert.ok(out.confirmed)
+    const { witness, ...relayed } = out
+    assert.deepEqual({ ...witness }, { confirmed: true, reason: 'confirmed' })
+    assert.ok(Object.isFrozen(witness))
     assert.deepEqual(
-      { ...out },
+      relayed,
       {
         family: 'compute_expr',
         oracle: 'algebraic_eval',

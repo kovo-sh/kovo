@@ -21,6 +21,11 @@ import { type QueryDiffRound } from '../../kernel/causal/adapters/observational-
 import { type TimingDoseInput, type TimingDoseUnsat } from '../../kernel/oracles/timing-dose.ts'
 import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'
 import { raceArmRequestIdentity, type RaceTranscript } from './race-twin-request-identity.ts'
+import {
+  relayKernelWitness,
+  type KernelRelayInput,
+  type KernelWitnessRelay,
+} from './kernel-witness-relay.ts'
 import { stepUpFactorTwinAttested } from './step-up-factor-twin.ts'
 import {
   evaluateProtocolStateOracle,
@@ -53,13 +58,14 @@ export type NonAuthzObligationRelay =
   | { readonly obligationUnsat?: never }
 
 /** Normalized relay of one pure kernel verdict (the kernel's `confirmed` / reason code pass through verbatim). */
-export type NonAuthzCustodyOutcome = NonAuthzCustodyRelayFields & NonAuthzObligationRelay
+export type NonAuthzCustodyOutcome = NonAuthzCustodyRelayFields &
+  KernelWitnessRelay &
+  NonAuthzObligationRelay
 
 interface NonAuthzCustodyRelayFields {
   readonly family: NonAuthzOracleFamily
   /** Sub-oracle id (`jwt_oauth_bypass`, `serial_twin_race`, ...) or the family id itself. */
   readonly oracle: string
-  readonly confirmed: boolean
   readonly reasonCode: string
   readonly reason: string
   /** Offending / confirming exchange or navigation id when the oracle names one. */
@@ -75,8 +81,7 @@ interface NonAuthzCustodyRelayFields {
 const outcome = (
   family: NonAuthzCustodyOutcome['family'],
   oracle: string,
-  v: {
-    readonly confirmed: boolean
+  v: KernelRelayInput & {
     readonly reason: string
     readonly unsat?: NonAuthzObligationUnsat | undefined
   },
@@ -87,7 +92,7 @@ const outcome = (
   Object.freeze({
     family,
     oracle,
-    confirmed: v.confirmed,
+    ...relayKernelWitness(v),
     reasonCode,
     reason: v.reason,
     witnessId,
@@ -105,7 +110,7 @@ export function dispatchNonAuthzCustody(req: NonAuthzCustodyRequest): NonAuthzCu
       // witnesses the round's probe.
       const v = settleAlgebraicEvalRound(req.input)
       if (v.ok) return outcome(f, 'algebraic_eval', v.verdict, 'confirmed', req.input.probe)
-      const miss = { confirmed: false, reason: v.unsat.reason }
+      const miss = { confirmed: false, reason: v.unsat.reason } as const
       return outcome(f, 'algebraic_eval', miss, v.rejectCode, null, [v.unsat.nextMove])
     }
     case 'query_differential': {
@@ -121,7 +126,7 @@ export function dispatchNonAuthzCustody(req: NonAuthzCustodyRequest): NonAuthzCu
       return outcome(f, v.oracle, v, v.reasonCode, null, v.needs)
     }
     default: {
-      const unknown = { confirmed: false, reason: 'Unknown custody family.' }
+      const unknown = { confirmed: false, reason: 'Unknown custody family.' } as const
       return outcome(f, 'unknown', unknown, 'unknown_family', null, ['declared_custody_family'])
     }
   }

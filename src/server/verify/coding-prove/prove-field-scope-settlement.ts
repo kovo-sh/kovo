@@ -179,7 +179,7 @@ async function settleMembership(
       verdict.reason,
       ORACLE,
     )
-  return confirmedSettlement(verdict.confirmed, resolvedPath, 'confirmed', {
+  return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
     oracle: verdict.oracleId,
     mechanism: verdict.mechanism,
     vulnClass: resolveOracleRoute(ORACLE)?.kernelVulnClass,
@@ -294,7 +294,7 @@ export async function settleFieldScopeRls(
       ),
       binary,
     )
-  return confirmedSettlement(verdict.confirmed, resolvedPath, 'confirmed', {
+  return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
     oracle: verdict.oracleId,
     mechanism: verdict.mechanism,
     vulnClass: resolveOracleRoute(ORACLE)?.kernelVulnClass,

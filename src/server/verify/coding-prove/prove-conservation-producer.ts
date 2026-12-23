@@ -160,7 +160,7 @@ export function settleEconomicConservation(
       verdict.reason,
       'economic_conservation',
     )
-  return confirmedSettlement(verdict.confirmed, resolvedPath, 'confirmed', {
+  return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
     oracle: verdict.oracleId,
     mode: verdict.subRule,
     vulnClass: 'race_condition',

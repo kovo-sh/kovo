@@ -191,7 +191,7 @@ function settleIdentityBindingRound(
       'auth_state_machine',
     )
   }
-  return confirmedSettlement(verdict.confirmed, resolvedPath, 'confirmed', {
+  return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
     oracle: verdict.oracleId,
     mechanism: verdict.mechanism,
     vulnClass: 'auth_bypass',

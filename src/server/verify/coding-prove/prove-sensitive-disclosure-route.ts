@@ -216,7 +216,7 @@ export async function settleSensitiveDisclosureRound(
     )
   const { result, request } = settled
   if (!result.ok) return causalMissRejection(probePath, result)
-  return confirmedSettlement(result.verdict.confirmed, probePath, result.verdict.reason, {
+  return confirmedSettlement(result.verdict, probePath, result.verdict.reason, {
     oracle: ORACLE,
     mode,
     vulnClass: resolveOracleRoute(ORACLE)?.kernelVulnClass,

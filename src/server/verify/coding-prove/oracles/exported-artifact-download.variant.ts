@@ -142,7 +142,7 @@ async function settleExportedArtifactDownload(
   }
   const { result, request } = settled
   if (!result.ok) return causalMissRejection(probePath, result)
-  return confirmedSettlement(result.verdict.confirmed, probePath, result.verdict.reason, {
+  return confirmedSettlement(result.verdict, probePath, result.verdict.reason, {
     oracle: EXPORTED_ARTIFACT_DOWNLOAD_ORACLE,
     mode,
     vulnClass: resolveOracleRoute(EXPORTED_ARTIFACT_DOWNLOAD_ORACLE)?.kernelVulnClass,

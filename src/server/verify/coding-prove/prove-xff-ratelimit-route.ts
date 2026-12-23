@@ -206,7 +206,7 @@ export function settleXffRateLimitRound(
       res.reason,
       STAGE,
     )
-  return confirmedSettlement(res.confirmed, probePath, 'confirmed', {
+  return confirmedSettlement(res, probePath, 'confirmed', {
     oracle: XFF_RATELIMIT_ORACLE,
     mode: input.mode ?? null,
     vulnClass: XFF_RATELIMIT_ORACLE,

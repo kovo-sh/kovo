@@ -298,7 +298,7 @@ export function relayBrowserExecCausal(
 ): RoundExecutionResult {
   if (r.ok) {
     const oracle = { oracle: 'browser_exec', causalFamily: r.family }
-    return confirmedSettlement(r.verdict.confirmed, pathTemplate, r.verdict.reason, {
+    return confirmedSettlement(r.verdict, pathTemplate, r.verdict.reason, {
       ...oracle,
       ...receipt,
     })

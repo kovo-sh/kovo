@@ -181,7 +181,7 @@ function settleSignedUrlUploadPolicy(
       'signed_url_upload_policy',
     )
   }
-  return confirmedSettlement(verdict.confirmed, resolvedPath, 'confirmed', {
+  return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
     oracle: verdict.oracleId,
     vulnClass: 'signed_url_upload_policy',
     evidence: verdict.evidence,
