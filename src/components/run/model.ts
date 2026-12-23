@@ -4,8 +4,8 @@
 import type { RunDetail } from '../run-state.ts'
 import { isCurrentGoalRevisionFinding, normalizeFindingSeverity, projectRunFindings, runFindingsScopeContext } from '../../findings-view.ts'
 import type { CanonicalSeverity, FindingsView } from '../../findings-view.ts'
-import { openLeadCount, projectRunLeads } from '../../report-summary.ts'
-import type { RunLead } from '../../report-summary.ts'
+import { groupLeadsByTier, openLeadCount, projectRunLeads } from '../../report-summary.ts'
+import type { LeadsByTier, RunLead } from '../../report-summary.ts'
 import { isTerminalRunStatus } from '../../shared/run-status.ts'
 import { capF, firstSentence, host, sharedApex, words } from './format.ts'
 import { covCat, FSTAT_ORDER, PHASE_ORDER, SEV, SEV_ORDER } from './meta.ts'
@@ -57,6 +57,8 @@ export interface Verdict {
   confirmedBySeverity: Record<CanonicalSeverity, number>
   /** Every unverified lead (open first); never counted as findings, never given a severity. */
   leads: RunLead[]
+  /** `leads` split into Tier 2 Runtime-Evidenced and Tier 3 Unverified (both advisory, never confirmed). */
+  leadsByTier: LeadsByTier
   /** Open (non-dismissed) unverified leads. */
   openLeads: number
   hosts: number
@@ -158,7 +160,7 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
     }
   }
   return {
-    hed, dek, worst, conf, n, confirmedBySeverity: c.byConfirmedSeverity, leads, openLeads, hosts,
+    hed, dek, worst, conf, n, confirmedBySeverity: c.byConfirmedSeverity, leads, leadsByTier: groupLeadsByTier(leads), openLeads, hosts,
     confirmed: c.confirmed, reportable: c.reportable, suppressed: c.suppressed, followups, pendingApprovals,
   }
 }
@@ -205,7 +207,7 @@ export function isApprovalExpired(a: Pick<Approval, 'status' | 'expiresAt'>, now
 
 export const QSEC: [QueueSection, string, string][] = [
   ['decide', 'Decide', 'Needs your decision before work continues'],
-  ['review', 'Review', 'Unverified leads: observed, not confirmed by replay'],
+  ['review', 'Review', 'Leads: Tier 1.5 judged, Tier 2 runtime-evidenced, Tier 3 unverified; none confirmed by replay'],
   ['follow', 'Follow up', 'Coverage the coordinator flagged'],
   ['done', 'Done', 'Server-side decisions and approval audit log'],
 ]
