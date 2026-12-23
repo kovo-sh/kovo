@@ -25,11 +25,14 @@
  *     reach a live DB.
  *   - Isolation, ONE path for every engine (`admitIsolatedFork`; a SQLite / pool fork clones no server): a primary
  *     sharing a socket dir (by target or host source) or a writable mount source with a live server or any other
- *     running container is `db_env_unrewritable`, a live peer its bridge can never carry `fork_peers_unreachable`.
+ *     container is `db_env_unrewritable`, a live peer on any of its networks its bridge can never carry
+ *     `fork_peers_unreachable`; asked again right before `docker run` and before a standby is handed over.
  *   - Container: `--cap-drop ALL`, `no-new-privileges`, a non-root numeric `--user`, ONLY its own `--internal` bridge
  *     (never the stack's network or `host`; no live alias) behind a one-way ingress relay on the stack's network that
- *     publishes `127.0.0.1:0:<port>` (an ephemeral loopback host port), every bind / read-only primary mount
- *     `readonly`, every writable named volume its own per-fork clone, every tmpfs its own, zero compose labels, every argv admitted by `assertSandboxRuleArgv` (a primary's `docker.sock` bind is refused).
+ *     publishes `127.0.0.1:0:<port>` (an ephemeral loopback host port), every read-only primary mount shared
+ *     `readonly`, every writable one (named or anonymous volume, host bind) its own per-fork clone, the run's FS
+ *     sentinel write bind its own private dir, every tmpfs its own, zero compose labels, every argv admitted by
+ *     `assertSandboxRuleArgv` (a primary's `docker.sock` bind is already refused at admission: it is a live socket).
  *     A fork whose container stops while its health check runs fails at once (`waitForForkHealthOrExit`).
  *     Each fork container is named in a supervisor write-ahead record (network `''`: the operator network is never
  *     removed) before `docker run`, so `ContainerSupervisor.recoverAll` reaps it after a crash.
@@ -47,9 +50,9 @@ import {
   attachPrimaryData,
   attachTmpfsMounts,
   buildAttachForkRunArgs,
-  cloneAttachAppVolumes,
   cloneAttachForkVolume,
   forgetAttachForkArtifact,
+  isClonedLiveVolume,
   liveDirOf,
   waitForForkHealthOrExit,
   writeAheadAttachFork,
@@ -68,32 +71,37 @@ import {
   selectForkDbConnections,
 } from './lab-fork-db-env.ts'
 import type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
-import type {
-  LabForkOutcome,
-  LabForkPort,
-  LabForkUnavailableReason,
-  LabForkUniverse,
-} from './lab-fork-router.ts'
+import type { LabForkPort, LabForkUnavailableReason, LabForkUniverse } from './lab-fork-router.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import {
   admitIsolatedFork,
   dropClonedForkServers,
   freezeClonedForkServers,
+  readmitIsolatedFork,
 } from './lab-fork-pg-route.ts'
-import type { PgForkRunServers } from './lab-fork-pg-route.ts'
+import type { ForkReadmission, IsolatedForkInput, PgForkRunServers } from './lab-fork-pg-route.ts'
 import { startForkPgIsolation, stopForkPgIsolation } from './lab-fork-pg-server.ts'
 import type { ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
-import { withoutClonedVolume } from './lab-fork-shared-mounts.ts'
-import { startForkIngressRelay } from './lab-fork-cloned-server.ts'
+import { cloneForkAppMounts, reapForkClones } from './lab-fork-app-mounts.ts'
+import {
+  admissionMounts,
+  forkFsSentinelOf,
+  mintForkSentinelWriteDir,
+  removeForkSentinelWriteDir,
+} from './lab-fork-shared-mounts.ts'
+import type { ForkSentinelWriteDir } from './lab-fork-shared-mounts.ts'
+import { relayImageOf, startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
+import type { LabForkLaunchOutcome } from './lab-fork-run-state.ts'
 import { discoverLabForkLiveDbs, forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
-import { installForkSqliteSnapshot, removeForkVolume } from './lab-fork-volume-clone.ts'
+import { installForkSqliteSnapshot } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { LabPrimaryData, LabPrimaryVolume } from './lab-runner-base.ts'
 import type {
+  LabFsSentinelMount,
   LabUniverseForkHandle,
   LabUniverseMembers,
   LabUniversePort,
@@ -182,7 +190,10 @@ function attachForkHealthPath(origin: string): string {
  * One attach fork's DB (a warm-pool checkout, SQLite; or whole clones of every frozen live server) and the live peers
  * its own bridge carries under their live names (`attestPgForkPeers`: this run's relays, attested sidecars).
  */
-type AttachForkDb = { readonly peers: readonly PgForkBridgePeer[] } & (
+type AttachForkDb = {
+  readonly peers: readonly PgForkBridgePeer[]
+  readonly readmit: (signal: AbortSignal) => Promise<ForkReadmission>
+} & (
   | {
       readonly kind: 'pool'
       readonly handle: LabUniverseForkHandle
@@ -221,6 +232,8 @@ export interface LabAttachForkDeps {
   readonly healthTimeoutMs: number
   /** The image of a server-DB fork's one-way ingress relay. */
   readonly relayImage: LabForkRelayImage
+  /** The run's armed FS sentinel (live: `LabRunner.fsSentinelMountFor`): a fork swaps its write bind for its own. */
+  readonly fsSentinelFor: (runId: string) => LabFsSentinelMount | undefined
   /** Operator env: the `KOVO_LAB_MAX_*` ceilings every fork's memory / CPU / PIDs limits clamp to. */
   readonly env: NodeJS.ProcessEnv
 }
@@ -437,15 +450,20 @@ export class LabAttachForkRouter {
       : { kind: 'non_root', user: `${ids.uid}:${ids.gid}` }
   }
 
-  async #forkIn(runId: string, started: AttachReady, signal: AbortSignal): Promise<LabForkOutcome> {
+  async #forkIn(
+    runId: string,
+    started: AttachReady,
+    signal: AbortSignal,
+  ): Promise<LabForkLaunchOutcome> {
     const { template, pg } = started
     if (pg.kind === 'frozen') {
       const { servers } = pg
       const admission = await this.#admit(runId, started, servers, null, signal)
       if (admission.kind === 'unavailable') return admission
       const forkId = `kovo-pgfork-${randomBytes(8).toString('hex')}`
-      const db = { kind: 'cloned_server', forkId, servers, peers: admission.peers } as const
-      return { kind: 'forked', fork: await this.#launch(runId, started, db, signal) }
+      const { peers, readmit } = admission
+      const db = { kind: 'cloned_server', forkId, servers, peers, readmit } as const
+      return this.#launch(runId, started, db, signal)
     }
     const checkout = this.#deps.universe.checkout(runId)
     if (checkout.kind === 'unsupported') return { kind: 'unavailable', reason: checkout.reason }
@@ -508,24 +526,40 @@ export class LabAttachForkRouter {
       return admission
     }
     const { handle } = checkout
-    const db = { kind: 'pool', handle, rewrite, placement, peers: admission.peers } as const
-    return { kind: 'forked', fork: await this.#launch(runId, started, db, signal) }
+    const { peers, readmit } = admission
+    const db = { kind: 'pool', handle, rewrite, placement, peers, readmit } as const
+    return this.#launch(runId, started, db, signal)
   }
 
-  /** The ONE fork admission, any engine, over the live mounts the fork shares (its cloned data volume its own). */
-  #admit(
+  /** The ONE fork admission, any engine, over the live primary's mounts, env and networks, with its re-admission. */
+  async #admit(
     runId: string,
     started: AttachReady,
     servers: readonly ClonedServerS0[],
     cloned: LabPrimaryVolume | null,
     signal: AbortSignal,
-  ): ReturnType<typeof admitIsolatedFork> {
+  ): Promise<
+    | Extract<ForkReadmission, { kind: 'unavailable' }>
+    | ({ readonly kind: 'admitted' } & Pick<AttachForkDb, 'peers' | 'readmit'>)
+  > {
     const { template, network: networkName } = started
-    const primary = template.primaryContainer
-    const primaryMounts = withoutClonedVolume(template.mounts, cloned)
-    const peerIds = this.#bridgePeers.get(runId) ?? new Set<string>() // unattested: only this run's own relays
-    const admit = { runId, networkName, primary, primaryMounts, servers, signal }
-    return admitIsolatedFork(this.#io, { ...admit, externalBridgePeerIds: peerIds })
+    const sentinel = this.#deps.fsSentinelFor(runId)
+    const input: Omit<IsolatedForkInput, 'signal'> = {
+      runId,
+      networkName,
+      otherNetworks: template.networks.filter(n => n !== networkName),
+      primary: template.primaryContainer,
+      ...admissionMounts(template.mounts, { cloned, sentinel }),
+      env: template.env,
+      servers,
+      externalBridgePeerIds: this.#bridgePeers.get(runId) ?? new Set<string>(), // unattested: only this run's own relays
+    }
+    const admission = await admitIsolatedFork(this.#io, { ...input, signal })
+    if (admission.kind === 'unavailable') return admission
+    const { peers } = admission
+    const readmit = (s: AbortSignal): Promise<ForkReadmission> =>
+      readmitIsolatedFork(this.#io, { ...input, signal: s }, peers)
+    return { kind: 'admitted', peers, readmit }
   }
 
   async #launch(
@@ -533,7 +567,7 @@ export class LabAttachForkRouter {
     started: AttachReady,
     db: AttachForkDb,
     signal: AbortSignal,
-  ): Promise<LabForkUniverse> {
+  ): Promise<LabForkLaunchOutcome> {
     const { supervisor } = this.#deps
     const forkId = db.kind === 'pool' ? db.handle.forkId : db.forkId
     const placement: AttachDbPlacement = db.kind === 'pool' ? db.placement : { kind: 'in_place' }
@@ -541,8 +575,9 @@ export class LabAttachForkRouter {
     let named = false
     /** Isolation resources (bridge, cloned servers, relay): reaped once the fork container is gone. */
     const ledger: ForkPgLedger = { runId, created: [] }
-    /** Every per-fork clone volume (the SQLite data volume's and each writable app volume's), named write-ahead. */
+    /** Every per-fork clone volume (the SQLite data volume's and each writable app mount's), named write-ahead. */
     const clones: AttachForkVolumeClone[] = []
+    let sentinelDir: ForkSentinelWriteDir | null = null
     let teardown: Promise<void> | null = null
     const dispose = (): Promise<void> =>
       (teardown ??= (async () => {
@@ -565,11 +600,11 @@ export class LabAttachForkRouter {
           })
         // Isolation and the clone go only once their container is gone; retained ones stay named for `recoverAll`.
         if (containerGone) await step(() => stopForkPgIsolation(this.#io, ledger))
-        for (const { volume, created } of containerGone ? clones : [])
-          await step(async () => {
-            if (created) await removeForkVolume(this.#docker, volume, TEARDOWN_SIGNAL)
-            forgetAttachForkArtifact(supervisor, runId, { kind: 'volume', name: volume.volumeName })
-          })
+        if (containerGone) {
+          await reapForkClones(this.#io, runId, clones, step, TEARDOWN_SIGNAL)
+          const dir = sentinelDir
+          if (dir !== null) await step(() => removeForkSentinelWriteDir(dir))
+        }
         if (placement.kind === 'host_staged')
           await step(() => removeAttachSqliteFork(placement.hostDir))
         if (db.kind === 'pool') await step(() => db.handle.dispose())
@@ -627,19 +662,25 @@ export class LabAttachForkRouter {
         }
         const imageName = started.template.image
         const copy = { runId, imageName, fromVolume: live.volumeName, into }
-        await cloneAttachForkVolume(this.#volumeIo, copy, clones, signal)
+        await cloneAttachForkVolume(this.#io, copy, clones, signal)
         const { liveFile, forkFile } = rewrite
         const install = { runId, forkVolume: into, imageName, liveFile, forkFile }
         await installForkSqliteSnapshot(this.#docker, install, signal)
         volume = { kind: 'clone', live, cloneName: into.volumeName }
       }
       const { forkUser, template } = started
-      const appVolumes = await cloneAttachAppVolumes(
-        this.#volumeIo,
-        { runId, template, forkUser, volume },
-        clones,
-        signal,
-      )
+      const sentinel = this.#deps.fsSentinelFor(runId)
+      sentinelDir = mintForkSentinelWriteDir(sentinel, template.mounts)
+      const { primaryMounts } = admissionMounts(template.mounts, { cloned: null, sentinel })
+      const app = {
+        runId,
+        writable: primaryMounts.filter(m => !m.readOnly && !isClonedLiveVolume(m, volume)),
+        forkUser,
+        imageName: template.image,
+        bindImage: relayImageOf(this.#deps.relayImage),
+      }
+      const ownMounts = await cloneForkAppMounts(this.#io, app, clones, signal)
+      if (sentinelDir !== null) ownMounts.push(sentinelDir.own)
       const argv = buildAttachForkRunArgs({
         ...started,
         runId,
@@ -647,12 +688,17 @@ export class LabAttachForkRouter {
         rewrite,
         staged,
         volume,
-        appVolumes,
+        ownMounts,
         forkNetwork: { kind: 'isolated', name: isolation.network },
         owner: supervisor.ownerExtraLabels(),
         env: this.#deps.env,
       })
       assertSandboxRuleArgv(argv, 'lab')
+      const readmission = await db.readmit(signal)
+      if (readmission.kind === 'unavailable') {
+        await dispose()
+        return readmission
+      }
       writeAheadAttachFork(supervisor, runId, { kind: 'container', name: containerName })
       named = true
       await this.#deps.exec.run(argv, signal)
@@ -678,14 +724,16 @@ export class LabAttachForkRouter {
       const { healthPath } = started
       const health = { origin, healthPath, timeoutMs: this.#deps.healthTimeoutMs, containerName }
       await waitForForkHealthOrExit(this.#docker, health, signal)
-      return {
+      const fork: LabForkUniverse = {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',
         origin,
         containerName,
         connections,
+        fsSentinel: forkFsSentinelOf(sentinelDir),
         dispose,
       }
+      return { kind: 'forked', fork, readmit: db.readmit }
     } catch (err) {
       await dispose().catch((teardownErr: unknown) => {
         throw new AggregateError(
@@ -701,11 +749,6 @@ export class LabAttachForkRouter {
   readonly #docker: DockerRunner = (argv, signal, role) => {
     assertSandboxRuleArgv(argv, role ?? 'lab')
     return this.#deps.exec.run(argv, signal ?? TEARDOWN_SIGNAL)
-  }
-
-  /** The engine and run ledger every fork volume clone runs through. */
-  get #volumeIo() {
-    return { docker: this.#docker, supervisor: this.#deps.supervisor }
   }
 
   /** The ephemeral loopback host port the engine bound for the fork's `internalPort` (fail closed: exactly one). */

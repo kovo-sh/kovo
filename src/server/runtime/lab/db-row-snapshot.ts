@@ -11,6 +11,8 @@
  * `no_owner_fk` when the catalog declares no FK into or out of the row's table (a shared / public row). The rows' grant
  * frontier rides the capture as `links` (inbound FK rows, FK ancestors, party identity rows; never a bracket row), the
  * capture digest covers both, and the read names the plane's `ownershipDigest` (the bracket's TOCTOU pin).
+ * Every read of one capture rides ONE `REPEATABLE READ READ ONLY` transaction (`DbPlant.readSnapshot`), so a concurrent
+ * write is seen by all of its reads or by none.
  * `locateDbCanaries` names the ONE row holding each host canary across every reachable database (`CanaryLocation`).
  * The registered ceilings (`DB_ROW_SNAPSHOT_MAX_ROWS`, `DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW`) and every read / walk
  * error fail closed to a row-free `truncated` / `refused` capture; a partial read is never `complete`.
@@ -263,34 +265,48 @@ export async function captureDbRowSnapshot(
   })
   if (keyed.length > DB_ROW_SNAPSHOT_MAX_ROWS)
     return outcome('', { kind: 'truncated', cause: 'row_ceiling' })
-  let resolution: LiveOwnershipResolution
+  // The owner plane, the target rows and their grant frontier are several statements: one transaction, one instant.
+  const readKeyed = async (view: DbPlant): Promise<DbSnapshotReadOutcome> => {
+    let resolution: LiveOwnershipResolution
+    try {
+      resolution = await resolveLiveRowOwnership(
+        view,
+        ownershipContext.personas,
+        signal,
+        knownGraph,
+      )
+    } catch (err) {
+      if (signal.aborted) return outcome('', { kind: 'truncated', cause: 'read_aborted' })
+      return outcome('', { kind: 'refused', reason: `ownership_unresolved: ${errText(err)}` })
+    }
+    const graph = resolution.graph
+    const catalogDigest = catalogDigestOf(graph, tables)
+    const digest = resolution.ownershipDigest
+    try {
+      const read = await readTargets(view, graph, keyed, signal)
+      if (read.kind === 'failed') return outcome(catalogDigest, read.capture, digest)
+      const located = read.rows
+      const c = await classifyLocated(view, located, resolution, signal)
+      if (c.kind === 'truncated')
+        return outcome(catalogDigest, { kind: 'truncated', cause: c.cause }, digest)
+      const rows = observationsOf(graph, located, c.custody)
+      const complete = { kind: 'complete', rows, links: c.links } as const
+      return outcome(catalogDigest, complete, digest, c.ownerProofs, resolution.unresolvedParties)
+    } catch (err) {
+      if (signal.aborted)
+        return outcome(catalogDigest, { kind: 'truncated', cause: 'read_aborted' }, digest)
+      return outcome(
+        catalogDigest,
+        { kind: 'refused', reason: `read_failed: ${errText(err)}` },
+        digest,
+      )
+    }
+  }
   try {
-    resolution = await resolveLiveRowOwnership(plant, ownershipContext.personas, signal, knownGraph)
+    return await plant.readSnapshot(signal, readKeyed)
   } catch (err) {
     if (signal.aborted) return outcome('', { kind: 'truncated', cause: 'read_aborted' })
-    return outcome('', { kind: 'refused', reason: `ownership_unresolved: ${errText(err)}` })
-  }
-  const graph = resolution.graph
-  const catalogDigest = catalogDigestOf(graph, tables)
-  const digest = resolution.ownershipDigest
-  try {
-    const read = await readTargets(plant, graph, keyed, signal)
-    if (read.kind === 'failed') return outcome(catalogDigest, read.capture, digest)
-    const located = read.rows
-    const c = await classifyLocated(plant, located, resolution, signal)
-    if (c.kind === 'truncated')
-      return outcome(catalogDigest, { kind: 'truncated', cause: c.cause }, digest)
-    const rows = observationsOf(graph, located, c.custody)
-    const complete = { kind: 'complete', rows, links: c.links } as const
-    return outcome(catalogDigest, complete, digest, c.ownerProofs, resolution.unresolvedParties)
-  } catch (err) {
-    if (signal.aborted)
-      return outcome(catalogDigest, { kind: 'truncated', cause: 'read_aborted' }, digest)
-    return outcome(
-      catalogDigest,
-      { kind: 'refused', reason: `read_failed: ${errText(err)}` },
-      digest,
-    )
+    return outcome('', { kind: 'refused', reason: `snapshot_unopened: ${errText(err)}` })
   }
 }
 
@@ -327,7 +343,7 @@ export async function captureDbScopeSnapshot(
     scans.push({ table, key: singlePkOf(graph, table)!, columns: [first, ...rest] })
   }
   try {
-    const outs = await plant.scanRows(scans, signal)
+    const outs = await plant.readSnapshot(signal, view => view.scanRows(scans, signal))
     if (outs.length !== scans.length) return outcome({ kind: 'truncated', cause: 'count_mismatch' })
     const rows: DbRowObservation[] = []
     for (const [i, scan] of scans.entries()) {

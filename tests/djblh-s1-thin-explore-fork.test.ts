@@ -162,7 +162,15 @@ function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
                 if (mode === 'dispose_retained')
                   throw new Error('lab attach fork: container kovo-lab-fork-0a1b2c was not removed')
               }
-              return { kind: 'forked', fork: { forkId, origin: 'http://127.0.0.1:41001', dispose } }
+              return {
+                kind: 'forked',
+                fork: {
+                  forkId,
+                  origin: 'http://127.0.0.1:41001',
+                  fsSentinel: { kind: 'not_mounted' },
+                  dispose,
+                },
+              }
             },
           },
         }

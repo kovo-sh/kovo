@@ -121,6 +121,7 @@ describe('host seams', () => {
             origin: forkOrigin,
             connections: [{ engine: 'sqlite', container: 'c', file: '/d' }],
             containerName: 'c',
+            fsSentinel: { kind: 'not_mounted' },
             dispose: async () => void (seen.disposed += 1),
           },
         }),

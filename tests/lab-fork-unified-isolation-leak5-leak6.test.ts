@@ -1,20 +1,30 @@
 /**
- * Fork Isolation Leaks 5 + 6 (hermetic, no Docker, no internal mocks: the real routers over a scripted engine CLI
- * edge, `pgForkEngine` with zero live servers as a SQLite stack's engine).
+ * Fork Isolation Leaks 5 + 6 (hermetic, no Docker, no internal mocks: the real routers, the real universe pool and the
+ * real volume clone over a scripted engine CLI edge, `pgForkEngine` with zero live servers as a SQLite stack's engine;
+ * host binds and unix sockets are real inodes).
  *
  * - ONE engine-agnostic admission (`admitIsolatedFork`, `servers: []` for a SQLite / pool universe): a booted or
- *   attached SQLite fork runs only on its own `--internal` bridge behind a one-way ingress relay, carries this run's
- *   own relays, and is `fork_peers_unreachable` beside an unattested live compose sibling (never joining the live
- *   network with it).
- * - Primary mounts: every shared live mount rides `readonly` on both launch paths (only the cloned data volume stays
- *   writable); an in-primary socket dir (a writable volume at a packaged socket dir) and a host socket dir bound in by
- *   its HOST source are `db_env_unrewritable`, whatever the universe's engine.
- * - Booted FS sentinel: an armed run's shared `<hostDir>/write` bind (writable in every live service) is swapped for a
- *   private per-fork dir at the same `writeDir`, so the fork is admitted (it would be refused sharing the live bind)
- *   and never mounts the live write dir; the read file stays `readonly`; dispose removes the private dir.
+ *   attached SQLite fork runs only on its own `--internal`, IPv6-less bridge behind a one-way ingress relay, carries
+ *   this run's own relays, and is `fork_peers_unreachable` beside an unattested live peer on ANY network of the primary.
+ * - Primary mounts: every mount the live primary can write (volume, anonymous `VOLUME`, host bind) is the fork's own
+ *   clone on both launch paths, never a `readonly` share (a unix socket connects through one); a read-only mount is
+ *   shared only while nobody, the primary included, can write it and no live socket sits in it.
+ * - Refused `db_env_unrewritable`, whatever the universe's engine: a packaged or host socket dir, a host bind holding a
+ *   socket (at admission, or appearing before `docker run`), an engine on another host, a unix-socket env on a shared
+ *   mount, a mount shared with a stopped container (also when it appears under a pre-warmed standby).
+ * - FS sentinel: an armed run's shared `<hostDir>/write` bind (writable in every live service) is swapped for a private
+ *   per-fork dir at the same `writeDir`, named on the fork (`fsSentinel`) for the prove host; dispose removes it.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -34,17 +44,17 @@ import type { LabForkOutcome, LabForkTemplate } from '../src/server/runtime/lab/
 import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import { LAB_LABELS, LAB_RELAY_ROLES } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
-import type {
-  LabFsSentinelMount,
-  LabUniverseForkHandle,
-  LabUniversePort,
-} from '../src/server/runtime/lab/lab-runner-types.ts'
+import { cloneLabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-launch.ts'
+import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
+import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import {
   buildLabFsSentinelMountArgs,
   mintLabFsSentinel,
 } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
+import { labUniverseLedger } from './helpers/lab-universe-ledger.ts'
+import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 
@@ -59,17 +69,11 @@ const VOLUME: LabPrimaryVolume = {
   baselineVolume: null,
   user: '10001:10001',
 }
-const CLONE: LabPrimaryVolume = { ...VOLUME, volumeName: 'kovo-lab-data-runleak-app-bb22' }
 const LIVE_MOUNT = `type=volume,source=${VOLUME.volumeName},target=/app/data`
-const CLONE_MOUNT = `type=volume,source=${CLONE.volumeName},target=/app/data`
 const LIVE_SQLITE: DbConnection = {
   engine: 'sqlite',
   container: PRIMARY.id,
   file: '/app/data/app.db',
-}
-const FORK_SQLITE: DbConnection = {
-  ...LIVE_SQLITE,
-  file: '/app/data/kovo-fork-00112233aabbccdd.sqlite',
 }
 /** A live compose sibling the primary dials by service name (unlabelled, unattested): never on a fork's bridge. */
 const SIBLING: PgForkEngineHost = { container: 'app-a-worker-1', aliases: ['worker'] }
@@ -84,6 +88,8 @@ const PROXY: PgForkEngineHost = {
   },
 }
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
+const REFUSED = { kind: 'unavailable', reason: 'db_env_unrewritable' } as const
+const UNREACHABLE = { kind: 'unavailable', reason: 'fork_peers_unreachable' } as const
 
 function scratch(t: TestContext, prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -91,21 +97,23 @@ function scratch(t: TestContext, prefix: string): string {
   return dir
 }
 
-/** A fake warm-pool universe handing out one SQLite fork tuple; `drops` records each handle dispose. */
-function poolOf(fork: DbConnection) {
-  const drops: string[] = []
-  const handle: LabUniverseForkHandle = {
-    forkId: 'kovo-fork-00112233aabbccdd',
-    backend: 'sqlite_tmpfs',
-    connections: [fork],
-    dispose: async () => void drops.push(handle.forkId),
-  }
-  const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
-    disposeRun: async () => {},
-    start: async () => ({ kind: 'warm', backend: handle.backend, standby: 1 }),
-    checkout: () => ({ kind: 'forked', handle, checkoutMs: 0, backend: handle.backend }),
-  }
-  return { universe, drops }
+/** A real host dir holding one regular file, as a bind source. */
+function hostDir(t: TestContext): string {
+  const dir = realpathSync(scratch(t, 'kl56h-'))
+  mkdirSync(join(dir, 'sub'))
+  writeFileSync(join(dir, 'sub', 'app.conf'), 'x=1\n')
+  return dir
+}
+
+/** A live unix socket listening at `socketPath` until the test ends (or `close` runs). */
+const liveSocket = (t: TestContext, socketPath: string) =>
+  listenDisposableStream(fromTest(t), socket => socket.end(), { socketPath })
+
+/** Every checked-out (or standby) pool fork file was dropped again: nothing the run minted leaks. */
+function assertPoolDropped(calls: readonly string[][]): void {
+  const { forks, dropped } = labUniverseLedger(calls)
+  assert.ok(forks.length > 0, 'the pool minted a fork')
+  assert.ok(dropped.includes(forks[0] ?? ''), 'the checked-out pool fork is dropped')
 }
 
 /** The fork primary's own `docker run` (labelled `role=fork`; never a relay, a clone or a `--rm` volume helper). */
@@ -117,9 +125,14 @@ async function booted(
   t: TestContext,
   opts: {
     readonly mountArgs?: readonly string[]
+    readonly env?: Record<string, string>
     readonly sentinel?: LabFsSentinelMount
     readonly peers?: readonly PgForkEngineHost[]
     readonly others?: readonly PgForkEngineHost[]
+    readonly stopped?: readonly PgForkEngineHost[]
+    readonly engineHost?: string
+    /** Runs before the engine answers each argv. */
+    readonly before?: (argv: readonly string[]) => Promise<void>
   },
 ) {
   const stateDir = scratch(t, 'kl56s-')
@@ -129,13 +142,18 @@ async function booted(
     servers: [],
     peers: opts.peers,
     others: opts.others,
+    stopped: opts.stopped,
+    engineHost: opts.engineHost,
   })
   const calls: string[][] = []
+  // The pool's own `sqlite3` / `rm` execs in the primary answer nothing, like the real CLI.
   const docker: DockerRunner = async args => {
     calls.push([...args])
+    await opts.before?.(args)
     return engine.answer(args) ?? ''
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
+  supervisor.registerActiveRun(RUN, await activeState(t))
   const now = Date.now()
   writeLabRunRecord(stateDir, {
     ...{ version: 1, runId: RUN, networkName: NETWORK, containerNames: [PRIMARY.name] },
@@ -152,10 +170,9 @@ async function booted(
     (socket: Socket) => socket.once('data', () => socket.end('HTTP/1.0 200 OK\r\n\r\n')),
     { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) },
   )
-  const exec = {
-    run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
-  }
-  const pool = poolOf(FORK_SQLITE)
+  const exec = { run: (argv: readonly string[]) => docker([...argv]) }
+  const universe = createLabUniversePort({ standby: 1 })
+  t.after(() => universe.disposeAll())
   const mountArgs = ['--mount', LIVE_MOUNT, ...(opts.mountArgs ?? [])]
   const template: LabForkTemplate = {
     runArgs: {
@@ -164,7 +181,7 @@ async function booted(
       ...{
         internalPort: 8080,
         mountArgs,
-        env: { DATABASE_URL: 'file:/app/data/app.db' },
+        env: { DATABASE_URL: 'file:/app/data/app.db', ...opts.env },
         extraEnv: {},
       },
       ...{ memoryLimit: '512m', cpus: '1.0', pidsLimit: 128, user: '10001:10001', readOnly: true },
@@ -187,9 +204,15 @@ async function booted(
     docker,
     exec,
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
-    volumes: { clone: async () => CLONE },
+    volumes: {
+      clone: (runId, data, fromVolume, imageName, sig) =>
+        cloneLabPrimaryVolume(
+          { docker, supervisor },
+          { runId, data, fromVolume, imageName, signal: sig },
+        ),
+    },
     supervisor,
-    universe: pool.universe,
+    universe,
     templateFor: runId => (runId === RUN ? template : undefined),
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
@@ -197,25 +220,73 @@ async function booted(
     fsSentinelFor: runId => (runId === RUN ? opts.sentinel : undefined),
   })
   t.after(() => router.disposeAll())
-  const fork = (): Promise<LabForkOutcome> => router.portFor(RUN).fork(signal())
-  return { router, engine, calls, drops: pool.drops, io: { docker, exec, supervisor }, fork }
+  const port = router.portFor(RUN)
+  const fork = (): Promise<LabForkOutcome> => port.fork(signal())
+  return { router, engine, calls, io: { docker, exec, supervisor }, port, fork }
+}
+
+/** The booted run as the supervisor tracks it: the primary service the data volume clone is named after. */
+async function activeState(
+  t: TestContext,
+): Promise<Parameters<ContainerSupervisor['registerActiveRun']>[1]> {
+  const { server: forwarder } = await listenDisposable(t, (_req, res) => res.end())
+  return {
+    handle: {
+      ...{ targetId: 'target', runId: RUN, networkName: NETWORK, containerName: PRIMARY.name },
+      ...{ containerNames: [PRIMARY.name], containerIp: '127.0.0.1', imageName: '', origin: '' },
+      ...{ baseUrls: {}, hostPort: 1, internalPort: 3000, healthPath: '/health' },
+      ...{ sanitizedRepoDir: '', seededPersonas: [], startedAt: 1, stop: async () => undefined },
+    },
+    labConfig: {},
+    primaryService: { name: 'app' },
+    ...{ builtImages: [], containerNames: [PRIMARY.name], containerIds: [PRIMARY.id], volumes: [] },
+    forwarder,
+    proxyContainerName: '',
+    proxyDir: '',
+  }
 }
 
 const ATTACH_NETWORK = 'app-a_default'
 const ATTACH_ORIGIN = 'http://127.0.0.1:18080'
 const ATTACH_DATA = { Type: 'volume', Name: 'app-a_data', Destination: '/app/data', RW: true }
 
-/** An attached volume-SQLite stack (`app-a`): the resolver, the primary inspect and the relay's loopback port. */
-async function attached(
-  t: TestContext,
-  opts: {
-    readonly mounts?: readonly Record<string, unknown>[]
-    readonly peers?: readonly PgForkEngineHost[]
-  },
-) {
+interface AttachedOptions {
+  readonly mounts?: readonly Record<string, unknown>[]
+  readonly env?: readonly string[]
+  readonly peers?: readonly PgForkEngineHost[]
+  readonly stopped?: readonly PgForkEngineHost[]
+  readonly engineHost?: string
+  readonly sentinel?: LabFsSentinelMount
+  /** The stack's DB is this MySQL server instead of the primary's own SQLite file. */
+  readonly mysql?: boolean
+  /** Members of `app-a_edge`, a second network the primary joins. */
+  readonly edge?: readonly string[]
+}
+
+const MYSQL_SERVER: PgForkEngineHost = { container: 'app-a-db-1', aliases: ['db'] }
+const LIVE_MYSQL: DbConnection = {
+  engine: 'mysql',
+  container: MYSQL_SERVER.container,
+  user: 'app',
+  database: 'app',
+  auth: { kind: 'password_env', password: 'app_pw' },
+}
+const EDGE_NETWORK = 'app-a_edge'
+
+/** An attached stack (`app-a`, volume SQLite unless `mysql`): the resolver, the primary inspect, the relay's port. */
+async function attached(t: TestContext, opts: AttachedOptions) {
   const stateDir = scratch(t, 'kl56a-')
   const health = await listenDisposable(t, (_req, res) => res.end('ok'))
-  const engine = pgForkEngine({ network: ATTACH_NETWORK, servers: [], peers: opts.peers })
+  const shape = {
+    network: ATTACH_NETWORK,
+    peers: opts.peers,
+    stopped: opts.stopped,
+    engineHost: opts.engineHost,
+  }
+  const engine = opts.mysql
+    ? mysqlForkEngine({ ...shape, servers: [MYSQL_SERVER], flavor: 'mysql' })
+    : pgForkEngine({ ...shape, servers: [] })
+  const networks = opts.edge === undefined ? [ATTACH_NETWORK] : [ATTACH_NETWORK, EDGE_NETWORK]
   const calls: string[][] = []
   const ports = (port: string) => ({ '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: port }] })
   const run = async (args: readonly string[]): Promise<string> => {
@@ -223,39 +294,73 @@ async function attached(
     const answered = engine.answer(args)
     if (answered !== undefined) return answered
     const [verb] = args
+    const target = args.at(-1) ?? ''
     if (verb === 'ps') return `${PRIMARY.id}\n`
     if (verb === 'inspect' && args[2]?.startsWith('[{{json .Id}}'))
       return JSON.stringify([PRIMARY.id, ports('18080'), { 'com.docker.compose.project': 'app-a' }])
-    if (verb === 'inspect' && args[2] === '{{json .}}' && args.at(-1) === PRIMARY.id)
+    if (verb === 'inspect' && args[2] === '{{json .}}' && target === PRIMARY.id)
       return JSON.stringify({
         ...{ Id: PRIMARY.id, Name: `/${PRIMARY.name}`, Image: `sha256:${'c'.repeat(64)}` },
         Config: {
-          Env: ['DATABASE_URL=file:/app/data/app.db'],
+          Env: opts.env ?? ['DATABASE_URL=file:/app/data/app.db'],
           Cmd: ['node', 'server.js'],
           User: '1000:1000',
         },
-        Mounts: [ATTACH_DATA, ...(opts.mounts ?? [])],
-        NetworkSettings: { Ports: ports('18080'), Networks: { [ATTACH_NETWORK]: {} } },
+        Mounts: [...(opts.mysql ? [] : [ATTACH_DATA]), ...(opts.mounts ?? [])],
+        NetworkSettings: {
+          Ports: ports('18080'),
+          Networks: Object.fromEntries(networks.map(n => [n, {}])),
+        },
       })
+    // A second network's members: engine ids the primary dials there, each on that network only.
+    if (verb === 'network' && args[1] === 'inspect' && target === EDGE_NETWORK)
+      return JSON.stringify(
+        Object.fromEntries(
+          [PRIMARY.name, ...(opts.edge ?? [])].map(name => [idOf(name), { Name: name }]),
+        ),
+      )
+    const edge = (opts.edge ?? []).find(name => idOf(name) === target)
+    if (verb === 'inspect' && args[2] === '{{json .}}' && edge !== undefined)
+      return JSON.stringify({
+        ...{ Id: target, Name: `/${edge}`, Config: { Labels: {} }, Mounts: [] },
+        NetworkSettings: { Networks: { [EDGE_NETWORK]: { Aliases: ['edge'] } } },
+      })
+    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Networks}}')
+      return JSON.stringify({ [ATTACH_NETWORK]: {} })
     if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Ports}}')
       return JSON.stringify(ports(String(health.port)))
     return ''
   }
-  const docker = run as DockerRunner
+  const docker: DockerRunner = args => run(args)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  const pool = poolOf(FORK_SQLITE)
+  const universe = createLabUniversePort({ standby: 1 })
+  t.after(() => universe.disposeAll())
+  const conn = opts.mysql ? LIVE_MYSQL : LIVE_SQLITE
   const router = new LabAttachForkRouter({
     exec: { run },
-    discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
+    discover: async () => ({ kind: 'discovered', conns: [conn] }),
     supervisor,
-    universe: pool.universe,
+    universe,
     healthTimeoutMs: 3_000,
+    fsSentinelFor: () => opts.sentinel,
     relayImage: { kind: 'lab_proxy_default' },
     env: {},
   })
   t.after(() => router.disposeAll())
-  const fork = (): Promise<LabForkOutcome> => router.portFor(RUN, ATTACH_ORIGIN).fork(signal())
-  return { router, engine, calls, drops: pool.drops, fork }
+  const port = router.portFor(RUN, ATTACH_ORIGIN)
+  const fork = (): Promise<LabForkOutcome> => port.fork(signal())
+  return { router, engine, calls, port, fork }
+}
+
+/** Refused with `outcome` before anything launched: no fork primary, no bridge. */
+async function assertRefused(
+  h: Pick<Awaited<ReturnType<typeof attached>>, 'fork' | 'calls' | 'engine'>,
+  outcome: typeof REFUSED | typeof UNREACHABLE,
+  why: string,
+): Promise<void> {
+  assert.deepEqual(await h.fork(), outcome, why)
+  assert.equal(forkRunOf(h.calls), undefined, `${why}: no fork primary launched`)
+  assert.deepEqual(h.engine.networks, [], `${why}: no bridge created`)
 }
 
 /** The fork runs only on its own `--internal` bridge, unpublished, behind exactly one relay on the live network. */
@@ -277,6 +382,7 @@ function assertIsolated(
   assert.ok(!run.includes('--publish'), 'the fork publishes nothing itself')
   const create = calls.find(a => a[0] === 'network' && a[1] === 'create')
   assert.ok(create?.includes('--internal'), 'the fork bridge is --internal')
+  assert.ok(create?.includes('--ipv6=false'), 'and never IPv6-enabled by an engine default')
   assert.equal(engine.relays.length, 1, 'one ingress relay')
   assert.deepEqual(flagValues(engine.relays[0] ?? [], '--network'), [liveNetwork])
   assert.ok(
@@ -308,7 +414,7 @@ test('a booted SQLite fork runs on its own --internal bridge with an ingress rel
     h.engine.networks,
     'the bridge is reaped with the fork',
   )
-  assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'])
+  assertPoolDropped(h.calls)
 })
 
 test('an attached SQLite fork runs on its own --internal bridge behind a loopback-publishing relay', async t => {
@@ -319,7 +425,7 @@ test('an attached SQLite fork runs on its own --internal bridge behind a loopbac
   assertIsolated(h.calls, h.engine, ATTACH_NETWORK)
   assert.deepEqual(flagValues(h.engine.relays[0] ?? [], '--publish'), ['127.0.0.1:0:3000'])
   await outcome.fork.dispose()
-  assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'])
+  assertPoolDropped(h.calls)
 })
 
 test('a SQLite fork beside an unattested live compose sibling is refused on both paths, never launched', async t => {
@@ -331,34 +437,222 @@ test('a SQLite fork beside an unattested live compose sibling is refused on both
     assert.deepEqual(await h.fork(), { kind: 'unavailable', reason: 'fork_peers_unreachable' })
     assert.equal(forkRunOf(h.calls), undefined, 'no fork primary launched')
     assert.deepEqual(h.engine.networks, [], 'no bridge created')
-    assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'], 'the pool fork is dropped')
+    assertPoolDropped(h.calls)
   }
 })
 
-test('every shared primary mount rides readonly on both paths; only the cloned data volume stays writable', async t => {
-  const uploads = 'type=volume,source=kovo-lab-uploads-aa11,target=/app/uploads'
-  const b = await booted(t, { mountArgs: ['--mount', uploads, '--tmpfs', '/run/app:rw'] })
+/** The clone volume the `cp` helper seeded read-only from `source` (a `--mount` value's `type=...,source=...`). */
+function cloneOf(calls: readonly string[][], source: string): string {
+  const helper = calls.find(
+    a =>
+      a[a.indexOf('--entrypoint') + 1] === 'cp' &&
+      flagValues(a, '--mount').includes(`${source},target=/kovo-baseline,readonly`),
+  )
+  assert.ok(helper, `a clone helper copied ${source}`)
+  assertSandboxRuleArgv(helper, 'lab')
+  assert.deepEqual(flagValues(helper, '--network'), ['none'])
+  const [, into = ''] = flagValues(helper, '--mount')
+  return into.split(',')[1]?.slice('source='.length) ?? ''
+}
+
+test('every mount the primary can write is a clone on both paths; only a read-only one is shared', async t => {
+  const dir = hostDir(t)
+  const file = join(dir, 'sub', 'app.conf')
+  // `/app/run` holds the primary's own socket at a non-packaged path; a read-only share of it would still connect.
+  const socketVolume = 'type=volume,source=app-a_run'
+  const anonymous = `type=volume,source=${'e'.repeat(64)}`
+  const readOnly = `type=bind,source=${dir},target=/app/static,readonly`
+  const b = await booted(t, {
+    mountArgs: [
+      ...['--mount', `${socketVolume},target=/app/run`, '--mount', readOnly],
+      ...['--tmpfs', '/run/app:rw'],
+    ],
+  })
   const forked = await b.fork()
   assert.equal(forked.kind, 'forked', JSON.stringify(forked))
+  if (forked.kind !== 'forked') return
   const run = forkRunOf(b.calls) ?? []
-  assert.deepEqual(flagValues(run, '--mount'), [`${uploads},readonly`, CLONE_MOUNT])
-  assert.ok(!run.some(a => a.includes(VOLUME.volumeName)), 'the live data volume is never mounted')
+  assertSandboxRuleArgv(run, 'lab')
+  assert.deepEqual(flagValues(run, '--mount'), [
+    readOnly,
+    `type=volume,source=${cloneOf(b.calls, `type=volume,source=${VOLUME.volumeName}`)},target=/app/data`,
+    `type=volume,source=${cloneOf(b.calls, socketVolume)},target=/app/run`,
+  ])
+  await forked.fork.dispose()
+  assert.deepEqual(
+    [...b.engine.removedVolumes].sort(),
+    [...b.engine.volumes].sort(),
+    'every clone is reaped with the fork',
+  )
 
+  const other = hostDir(t)
   const a = await attached(t, {
-    mounts: [{ Type: 'bind', Source: '/srv/app-a/uploads', Destination: '/app/uploads', RW: true }],
+    mounts: [
+      { Type: 'volume', Name: 'app-a_run', Destination: '/app/run', RW: true },
+      { Type: 'volume', Name: 'e'.repeat(64), Destination: '/app/cache', RW: true },
+      { Type: 'bind', Source: other, Destination: '/app/uploads', RW: true },
+      {
+        Type: 'bind',
+        Source: join(other, 'sub', 'app.conf'),
+        Destination: '/etc/app.conf',
+        RW: true,
+      },
+      { Type: 'bind', Source: dir, Destination: '/app/static', RW: false },
+    ],
   })
   const attachedFork = await a.fork()
   assert.equal(attachedFork.kind, 'forked', JSON.stringify(attachedFork))
-  const mounts = flagValues(forkRunOf(a.calls) ?? [], '--mount')
-  assert.ok(mounts.includes('type=bind,source=/srv/app-a/uploads,target=/app/uploads,readonly'))
-  assert.ok(
-    mounts.some(m => m.startsWith('type=volume,source=kovo-lab-vol-') && !m.endsWith(',readonly')),
-    'the cloned data volume is the one writable mount',
-  )
-  assert.ok(
-    !mounts.some(m => m.includes('source=app-a_data,')),
-    'the live data volume is never mounted',
-  )
+  if (attachedFork.kind !== 'forked') return
+  const forkRun = forkRunOf(a.calls) ?? []
+  assertSandboxRuleArgv(forkRun, 'lab')
+  const volume = (source: string, target: string): string =>
+    `type=volume,source=${cloneOf(a.calls, source)},target=${target}`
+  assert.deepEqual(flagValues(forkRun, '--mount'), [
+    volume('type=volume,source=app-a_data', '/app/data'),
+    volume(socketVolume, '/app/run'),
+    volume(anonymous, '/app/cache'),
+    `${volume(`type=bind,source=${other}`, '/app/uploads')},volume-subpath=kovo-clone`,
+    `${volume(`type=bind,source=${join(other, 'sub', 'app.conf')}`, '/etc/app.conf')},volume-subpath=kovo-clone`,
+    readOnly,
+  ])
+  assert.ok(existsSync(file))
+  await attachedFork.fork.dispose()
+  assert.deepEqual([...a.engine.removedVolumes].sort(), [...a.engine.volumes].sort())
+})
+
+test('a read-only mount the primary itself can write elsewhere is refused on both paths', async t => {
+  const b = await booted(t, {
+    mountArgs: [
+      ...['--mount', 'type=volume,source=app-a_run,target=/app/run'],
+      ...['--mount', 'type=volume,source=app-a_run,target=/srv/peek,readonly'],
+    ],
+  })
+  await assertRefused(b, REFUSED, 'booted')
+  const dir = hostDir(t)
+  const a = await attached(t, {
+    mounts: [
+      { Type: 'bind', Source: join(dir, 'sub'), Destination: '/app/run', RW: true },
+      { Type: 'bind', Source: dir, Destination: '/srv/peek', RW: false },
+    ],
+  })
+  await assertRefused(a, REFUSED, 'attached')
+})
+
+test('a host bind holding a live socket is refused on both paths, read-only or not, until it is gone', async t => {
+  const dir = hostDir(t)
+  const pooler = await liveSocket(t, join(dir, 'sub', 'pooler.sock'))
+  for (const RW of [true, false]) {
+    const bind = { Type: 'bind', Source: dir, Destination: '/tmp/host', RW }
+    await assertRefused(await attached(t, { mounts: [bind] }), REFUSED, `attached RW=${RW}`)
+    const argv = `type=bind,source=${dir},target=/tmp/host${RW ? '' : ',readonly'}`
+    await assertRefused(await booted(t, { mountArgs: ['--mount', argv] }), REFUSED, `RW=${RW}`)
+  }
+  await pooler.close()
+  const clean = await attached(t, {
+    mounts: [{ Type: 'bind', Source: dir, Destination: '/tmp/host', RW: false }],
+  })
+  assert.equal((await clean.fork()).kind, 'forked')
+})
+
+test('a socket appearing in a shared bind after admission is refused right before docker run', async t => {
+  const dir = hostDir(t)
+  const h = await booted(t, {
+    mountArgs: ['--mount', `type=bind,source=${dir},target=/tmp/host,readonly`],
+    before: async argv => {
+      if (argv[0] === 'network' && argv[1] === 'create') await liveSocket(t, join(dir, 'late.sock'))
+    },
+  })
+  assert.deepEqual(await h.fork(), REFUSED)
+  assert.equal(h.engine.networks.length, 1, 'admitted once: its bridge was built')
+  assert.equal(forkRunOf(h.calls), undefined, 'the fork primary never ran')
+  assert.deepEqual(h.engine.removedNetworks, h.engine.networks, 'the bridge is reaped')
+  assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
+  assertPoolDropped(h.calls)
+})
+
+test('an engine on another host attests no bind: refused, while a volumes-only stack still forks', async t => {
+  const engineHost = 'some-other-host'
+  const bind = { Type: 'bind', Source: hostDir(t), Destination: '/app/static', RW: false }
+  await assertRefused(await attached(t, { engineHost, mounts: [bind] }), REFUSED, 'remote bind')
+  const volumes = await attached(t, {
+    engineHost,
+    mounts: [{ Type: 'volume', Name: 'app-a_run', Destination: '/app/run', RW: true }],
+  })
+  assert.equal((await volumes.fork()).kind, 'forked')
+})
+
+test('a SQLite fork whose env dials a unix socket on a shared mount is refused; a cloned or private one is not', async t => {
+  const db = 'DATABASE_URL=file:/app/data/app.db'
+  const run = (RW: boolean) => ({ Type: 'volume', Name: 'app-a_run', Destination: '/app/run', RW })
+  for (const url of [
+    'unix:///app/run/redis.sock',
+    'redis+socket:///app/run/redis.sock?db=1',
+    'http+unix://%2Fapp%2Frun%2Fapi.sock/v1',
+  ]) {
+    const env = [db, `SIDECAR_URL=${url}`]
+    await assertRefused(await attached(t, { env, mounts: [run(false)] }), REFUSED, url)
+    assert.equal((await (await attached(t, { env, mounts: [run(true)] })).fork()).kind, 'forked')
+    assert.equal((await (await attached(t, { env })).fork()).kind, 'forked', 'its own rootfs')
+  }
+  const b = await booted(t, {
+    env: { REDIS_URL: 'unix:///app/run/redis.sock' },
+    mountArgs: ['--mount', 'type=volume,source=app-a_run,target=/app/run,readonly'],
+  })
+  await assertRefused(b, REFUSED, 'booted')
+})
+
+test('a stopped container sharing a primary mount refuses the fork, also under a pre-warmed standby', async t => {
+  const run = { Type: 'volume', Name: 'app-a_run', Destination: '/app/run', RW: true }
+  const sidecar: PgForkEngineHost = { container: 'app-a-redis-1', aliases: [], mounts: [run] }
+  await assertRefused(await attached(t, { mounts: [run], stopped: [sidecar] }), REFUSED, 'cold')
+
+  for (const make of [
+    (stopped: PgForkEngineHost[]) => attached(t, { mounts: [run], stopped }),
+    (stopped: PgForkEngineHost[]) =>
+      booted(t, {
+        mountArgs: ['--mount', 'type=volume,source=app-a_run,target=/app/run'],
+        stopped,
+      }),
+  ]) {
+    const stopped: PgForkEngineHost[] = []
+    const h = await make(stopped)
+    const standby = new AbortController()
+    t.after(() => standby.abort())
+    assert.deepEqual(await h.port.prewarm(standby.signal), { kind: 'ready' })
+    const launched = nameOfRun(forkRunOf(h.calls) ?? [])
+    stopped.push(sidecar) // created, never started: it can start at any time
+    assert.deepEqual(await h.fork(), REFUSED, 'the standby is not handed over')
+    await h.router.disposeRun(RUN)
+    assert.ok(
+      h.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(launched)),
+      'the refused standby is reaped',
+    )
+    assert.equal(
+      h.calls.filter(
+        a => a[0] === 'run' && a.includes(`${LAB_LABELS.role}=fork`) && !a.includes('--rm'),
+      ).length,
+      1,
+      'nothing else launched',
+    )
+  }
+})
+
+test('an attached MySQL fork is refused by the router: socket dir, stopped sidecar volume, second-network peer', async t => {
+  const env = ['DATABASE_URL=mysql://app:app_pw@db:3306/app']
+  const run = { Type: 'volume', Name: 'app-a_run', Destination: '/app/run', RW: true }
+  const base = { mysql: true, env } as const
+  const packaged = { ...run, Destination: '/run/mysqld' }
+  await assertRefused(await attached(t, { ...base, mounts: [packaged] }), REFUSED, 'socket dir')
+  const stopped = [{ container: 'app-a-proxysql-1', aliases: [], mounts: [run] }]
+  await assertRefused(await attached(t, { ...base, mounts: [run], stopped }), REFUSED, 'sidecar')
+
+  const edge = ['app-a-edge-1']
+  await assertRefused(await attached(t, { ...base, edge }), UNREACHABLE, 'an unattested edge peer')
+  const alone = await attached(t, { ...base, edge: [] })
+  assert.equal((await alone.fork()).kind, 'forked', 'a second network holding only the primary')
+  const attested = await attached(t, { ...base, edge })
+  attested.router.attestBridgePeers(RUN, new Set(edge.map(idOf)))
+  assert.equal((await attested.fork()).kind, 'forked', 'a host-attested sidecar network is dropped')
 })
 
 test('an in-primary socket dir or a host socket dir bound by its source refuses a SQLite fork on both paths', async t => {
@@ -383,7 +677,7 @@ test('an in-primary socket dir or a host socket dir bound by its source refuses 
     const a = await attached(t, { mounts: [mount] })
     assert.deepEqual(await a.fork(), { kind: 'unavailable', reason: 'db_env_unrewritable' }, argv)
     assert.equal(forkRunOf(a.calls), undefined)
-    assert.deepEqual(a.drops, ['kovo-fork-00112233aabbccdd'])
+    assertPoolDropped(a.calls)
   }
 })
 
@@ -407,6 +701,9 @@ test('a booted fork with an armed FS sentinel gets its own write dir and is neve
   const verbatim = await admitIsolatedFork(h.io, {
     ...{ runId: RUN, networkName: NETWORK, primary: PRIMARY, servers: [], signal: signal() },
     primaryMounts: primaryMountsOfArgs(sentinelArgs),
+    otherNetworks: [],
+    replacedMounts: [],
+    env: {},
     externalBridgePeerIds: new Set<string>(),
   })
   assert.deepEqual(verbatim, { kind: 'unavailable', reason: 'db_env_unrewritable' })
@@ -422,6 +719,8 @@ test('a booted fork with an armed FS sentinel gets its own write dir and is neve
   assert.ok(!mounts.some(m => m.includes(`source=${liveWrite},`)))
   const own = mounts.find(m => m.includes(`target=${sentinel.writeDir}`)) ?? ''
   const forkDir = /source=([^,]+),/.exec(own)?.[1] ?? ''
+  assert.ok(outcome.fork.fsSentinel.kind === 'private_write_dir', 'the prove host is told where')
+  assert.equal(realpathSync(outcome.fork.fsSentinel.hostDir), forkDir)
   assert.ok(forkDir.startsWith(`${realpathSync(sentinel.hostDir)}/fork-`), own)
   assert.ok(!own.endsWith(',readonly'), 'the fork writes its own sentinel dir')
   assert.equal(
@@ -432,4 +731,32 @@ test('a booted fork with an armed FS sentinel gets its own write dir and is neve
   await outcome.fork.dispose()
   assert.ok(!existsSync(forkDir), 'dispose removes the private sentinel dir')
   assert.ok(existsSync(liveWrite), 'the live sentinel write dir is untouched')
+})
+
+test('an attached fork swaps the sentinel write bind for its own dir too; an unarmed one mounts none', async t => {
+  const sentinel = mintLabFsSentinel({ baseDir: scratch(t, 'kl56g-') })
+  t.after(() => rmSync(sentinel.hostDir, { recursive: true, force: true }))
+  const write = realpathSync(join(sentinel.hostDir, 'write'))
+  const read = realpathSync(join(sentinel.hostDir, 'read'))
+  const mounts = [
+    { Type: 'bind', Source: read, Destination: sentinel.readPath, RW: false },
+    { Type: 'bind', Source: write, Destination: sentinel.writeDir, RW: true },
+  ]
+  const h = await attached(t, { mounts, sentinel })
+  const outcome = await h.fork()
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  if (outcome.kind !== 'forked') return
+  const site = outcome.fork.fsSentinel
+  assert.ok(site.kind === 'private_write_dir')
+  const own = flagValues(forkRunOf(h.calls) ?? [], '--mount')
+  assert.ok(
+    own.includes(`type=bind,source=${realpathSync(site.hostDir)},target=${sentinel.writeDir}`),
+    own.join('\n'),
+  )
+  assert.ok(!own.some(m => m.includes(`source=${write},`)), 'the live write bind is never mounted')
+  await outcome.fork.dispose()
+  assert.ok(!existsSync(site.hostDir) && existsSync(write))
+
+  const unarmed = await (await attached(t, {})).fork()
+  assert.ok(unarmed.kind === 'forked' && unarmed.fork.fsSentinel.kind === 'not_mounted')
 })

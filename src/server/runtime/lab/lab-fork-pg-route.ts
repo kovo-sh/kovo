@@ -12,13 +12,18 @@
  *   - {@link admitIsolatedFork}: the ONE admission of every fork, whatever its engine (a SQLite / pool universe passes
  *     no servers): a primary mounting a socket dir (live server or packaged, by target or host source), or a writable
  *     mount source (as the host stores it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) of a live server
- *     or of ANY other running container (whatever its env or network; this run's own forks aside), is refused
- *     (`db_env_unrewritable`), as is one whose engine cannot attest every running container's mounts; and
- *     so is one whose live network holds a peer the fork bridge can never carry (`fork_peers_unreachable`,
- *     `lab-fork-pg-peers.ts`); otherwise the fork is admitted with the live peers its bridge carries.
+ *     or of ANY other container, running or stopped (whatever its env or network; this run's own forks aside), is refused
+ *     (`db_env_unrewritable`), as is one whose engine cannot attest every container's mounts, one whose uncloned
+ *     (read-only) mount the primary itself can write through another mount, one binding a host tree not attested free of
+ *     sockets, and one whose env dials a unix socket on an uncloned mount; and
+ *     so is one with a live peer, on any network of the primary, the fork bridge can never carry
+ *     (`fork_peers_unreachable`, `lab-fork-pg-peers.ts`); otherwise the fork is admitted with the live peers its bridge
+ *     carries. {@link readmitIsolatedFork} asks the same again right before a fork runs and before a standby is handed over.
  *   - {@link pgForkConnections}: the fork's DB connections, each live member's own database on its server's clone.
  */
+import { isDeepStrictEqual } from 'node:util'
 import { LAB_PROXY_IMAGE_ENV } from './lab-proxy-spec.ts'
+import { mountCovers } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import {
   clonedServerAdapterFor,
@@ -34,8 +39,13 @@ import type {
   ForkIsolation,
   LabForkRelayImage,
 } from './lab-fork-cloned-server.ts'
-import { hasSharedServerMount, otherContainerMounts } from './lab-fork-pg-mounts.ts'
-import { attestPgForkPeers } from './lab-fork-pg-peers.ts'
+import { unixSocketEnvPaths } from './lab-fork-host-paths.ts'
+import {
+  hasSharedServerMount,
+  otherContainerMounts,
+  unattestedHostMount,
+} from './lab-fork-pg-mounts.ts'
+import { attestPgForkPeers, unreachableOtherNetworkPeers } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import { MARIADB_ADAPTER, MYSQL_ADAPTER } from './lab-fork-mysql-server.ts'
 import { PG_ADAPTER } from './lab-fork-pg-server.ts'
@@ -139,33 +149,67 @@ export type IsolatedForkAdmission =
       readonly reason: 'db_env_unrewritable' | 'fork_peers_unreachable'
     }
 
+/** Everything one fork admission reads; a re-admission asks the engine the same again. */
+export interface IsolatedForkInput {
+  readonly runId: string
+  readonly networkName: string
+  /** The primary's networks the fork mirrors none of (booted mode: empty). */
+  readonly otherNetworks: readonly string[]
+  readonly primary: { readonly name: string; readonly id: string }
+  /**
+   * The primary's mounts, as it holds them, but the ones in `replacedMounts` and the host-minted FS sentinel: a writable
+   * one launches as the fork's own clone, a read-only one is shared.
+   */
+  readonly primaryMounts: readonly AttachMount[]
+  /** The primary's mounts the fork never shares because its DB fork replaces them (the cloned SQLite data volume). */
+  readonly replacedMounts: readonly AttachMount[]
+  /** The env the primary runs with (every value). */
+  readonly env: Readonly<Record<string, string>>
+  readonly servers: readonly ClonedServerS0[]
+  /** Engine ids the host-only sensors descriptor attests as bridgeable external sidecars (booted mode: empty). */
+  readonly externalBridgePeerIds: ReadonlySet<string>
+  readonly signal: AbortSignal
+}
+
 /**
- * Admit an isolated fork of `primary` (sharing `primaryMounts` with it, as the live primary holds them; the mounts a fork
- * replaces with its own, e.g. a cloned data volume, are not shared) over the frozen `servers` (`[]` for a SQLite / pool
- * universe: the same admission, engine-blind): refused when the primary shares a socket dir, a host socket dir or a
- * writable mount source with a live server or any other running container (or the engine cannot attest their
- * mounts), or when its live network `networkName` holds any peer the fork bridge can never carry; else admitted with
- * every bridgeable peer. Every fork, whatever its engine, then runs only on its own `--internal` bridge.
+ * Admit an isolated fork of `primary` over the frozen `servers` (`[]` for a SQLite / pool universe: the same admission,
+ * engine-blind): refused when a mount or an env socket could reach a live process ({@link forkReachesLiveMount}), or
+ * when any network of the primary holds a peer the fork bridge can never carry; else admitted with every bridgeable
+ * peer of `networkName`. Every fork, whatever its engine, then runs only on its own `--internal` bridge.
  */
 export async function admitIsolatedFork(
   io: ForkIo,
-  input: {
-    readonly runId: string
-    readonly networkName: string
-    readonly primary: { readonly name: string; readonly id: string }
-    readonly primaryMounts: readonly AttachMount[]
-    readonly servers: readonly ClonedServerS0[]
-    /** Engine ids the host-only sensors descriptor attests as bridgeable external sidecars (booted mode: empty). */
-    readonly externalBridgePeerIds: ReadonlySet<string>
-    readonly signal: AbortSignal
-  },
+  input: IsolatedForkInput,
 ): Promise<IsolatedForkAdmission> {
-  if (await forkSharesLiveMount(io, input))
+  const reach = await forkReachesLiveMount(io, input)
+  if (reach !== null) {
+    console.warn(`[lab] fork of ${input.primary.name} refused: ${reach}`)
     return { kind: 'unavailable', reason: 'db_env_unrewritable' }
+  }
   const { bridgeable, unreachable } = await attestPgForkPeers(io.exec, input)
-  return unreachable.length > 0
-    ? { kind: 'unavailable', reason: 'fork_peers_unreachable' }
-    : { kind: 'admitted', peers: bridgeable }
+  const elsewhere = await unreachableOtherNetworkPeers(io.exec, input)
+  if (unreachable.length + elsewhere.length === 0) return { kind: 'admitted', peers: bridgeable }
+  const lost = [...unreachable, ...elsewhere].join(', ')
+  console.warn(`[lab] fork of ${input.primary.name} refused: its bridge cannot carry ${lost}`)
+  return { kind: 'unavailable', reason: 'fork_peers_unreachable' }
+}
+
+/** Whether an admitted fork still holds: the same admission, with exactly the peers its bridge already carries. */
+export type ForkReadmission =
+  | { readonly kind: 'admitted' }
+  | Extract<IsolatedForkAdmission, { readonly kind: 'unavailable' }>
+
+/** Re-run {@link admitIsolatedFork} for a fork admitted with `peers`; a changed peer set refuses it. */
+export async function readmitIsolatedFork(
+  io: ForkIo,
+  input: IsolatedForkInput,
+  peers: readonly PgForkBridgePeer[],
+): Promise<ForkReadmission> {
+  const again = await admitIsolatedFork(io, input)
+  if (again.kind === 'unavailable') return again
+  return isDeepStrictEqual(again.peers, peers)
+    ? { kind: 'admitted' }
+    : { kind: 'unavailable', reason: 'fork_peers_unreachable' }
 }
 
 /** Every registered engine's packaged socket dirs: a fork of ANY universe refuses a mount at or from one of them. */
@@ -174,27 +218,16 @@ const PACKAGED_SOCKET_DIRS: readonly string[] = [
 ]
 
 /**
- * Whether a fork primary could reach a live server over a shared mount or socket dir: the frozen servers' mounts and
- * socket dirs unioned with every other running container's mounts; an unattestable container shares everything.
+ * How a fork could reach a live process over its mounts, or null when it cannot: the frozen servers' mounts and socket
+ * dirs unioned with every other container's mounts (an unattestable container shares everything); then, for the mounts
+ * the fork shares uncloned (read-only in the primary, yet a unix socket connects through a read-only mount), the
+ * primary's own writable mounts, any host bind not attested socket-free, and any env unix socket under one of them.
  */
-async function forkSharesLiveMount(
-  io: ForkIo,
-  input: {
-    readonly runId: string
-    readonly primary: { readonly name: string; readonly id: string }
-    readonly primaryMounts: readonly AttachMount[]
-    readonly servers: readonly ClonedServerS0[]
-    readonly signal: AbortSignal
-  },
-): Promise<boolean> {
-  const { primaryMounts, signal } = input
-  const { runId, primary } = input
+async function forkReachesLiveMount(io: ForkIo, input: IsolatedForkInput): Promise<string | null> {
+  const { runId, primary, primaryMounts, signal } = input
   const protectedIds = new Set([primary.id, ...input.servers.map(s0 => s0.spec.liveId)])
   const others = await otherContainerMounts(io.exec, { runId, primary, protectedIds, signal })
-  if (others.kind === 'unattested') {
-    console.warn(`[lab] fork of ${input.primary.name} refused: ${others.detail}`)
-    return true
-  }
+  if (others.kind === 'unattested') return others.detail
   const live = input.servers.map(s0 => s0.spec)
   const shared = {
     primaryMounts,
@@ -202,7 +235,25 @@ async function forkSharesLiveMount(
     unixSocketDirs: live.flatMap(spec => spec.socketDirs),
     signal,
   }
-  return hasSharedServerMount(io.exec, shared, PACKAGED_SOCKET_DIRS)
+  if (await hasSharedServerMount(io.exec, shared, PACKAGED_SOCKET_DIRS))
+    return 'it shares a socket dir or a writable mount with a live container'
+  const uncloned = primaryMounts.filter(m => m.readOnly)
+  const own = {
+    primaryMounts: uncloned,
+    livePgMounts: [...primaryMounts, ...input.replacedMounts].filter(m => !m.readOnly),
+    unixSocketDirs: [],
+    signal,
+  }
+  if (await hasSharedServerMount(io.exec, own, []))
+    return 'the primary can write a mount the fork would share read-only'
+  const host = await unattestedHostMount(io.exec, primaryMounts, signal)
+  if (host !== null) return host
+  const dialed = unixSocketEnvPaths(input.env).find(({ path }) =>
+    uncloned.some(m => mountCovers(m.target, path)),
+  )
+  return dialed === undefined
+    ? null
+    : `env ${dialed.key} dials a unix socket on a mount shared with the live primary`
 }
 
 /**
@@ -231,10 +282,11 @@ export function primaryMountsOfArgs(mountArgs: readonly string[]): AttachMount[]
         mounts.push({ kind: 'bind', source, target, readOnly })
       else if (type !== 'tmpfs') mounts.push(unreadable)
     } else if (flag === '--volume' || flag === '-v') {
-      const [source = '', target = ''] = value.split(':')
-      if (source.startsWith('/')) mounts.push({ kind: 'bind', source, target, readOnly: false })
+      const [source = '', target = '', opts = ''] = value.split(':')
+      const readOnly = opts.split(',').includes('ro')
+      if (source.startsWith('/')) mounts.push({ kind: 'bind', source, target, readOnly })
       else if (source !== '' && target !== '')
-        mounts.push({ kind: 'volume', name: source, target, readOnly: false })
+        mounts.push({ kind: 'volume', name: source, target, readOnly })
       else mounts.push(unreadable)
     }
   }

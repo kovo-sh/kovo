@@ -8,6 +8,13 @@
  */
 import type { ExploreScriptOutcome } from './kovo-scan-runtime-proof.ts'
 
+/**
+ * The run event sealing one attorney explore round (`{ phase: 'post_run', leadId, exchangeIds, sha256 }`,
+ * `verify/policy-corroboration/post-run-exchanges.ts`). The run store leaves the sealed ids out of the scan's recorded
+ * rows (`listRunBrokerOriginRows`): a response observed after the scan is never a probe-time fact.
+ */
+export const POST_RUN_SEALED_EVENT = 'policy.tier2_judged.post_run_sealed'
+
 /** One attorney `kovo-run` explore round: the script, its `--args`, the lead it argues, and its own bounds. */
 export interface AdjudicatorExploreRequest {
   readonly script: string

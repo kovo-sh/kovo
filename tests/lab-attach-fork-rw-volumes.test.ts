@@ -4,7 +4,8 @@
  *
  * - Every writable named volume of the primary (`/app/var`: cache / sessions) is cloned write-ahead into a per-fork
  *   labelled volume (copied read-only from the live volume, as the fork user) and mounted WRITABLE; the live volume is
- *   never mounted. A bind mount (`/app/config`, even a writable one) and a read-only volume stay `readonly`.
+ *   never mounted. A writable host bind (`/app/config`) is cloned likewise (a socket connects through a `readonly`
+ *   share); only a read-only volume or bind is shared, `readonly`.
  * - Every primary tmpfs (`HostConfig.Tmpfs` and a `Mounts` `Type: tmpfs` entry) is the fork's own `--tmpfs`, its
  *   `suid` / `dev` options stripped and `nosuid,nodev` set.
  * - `waitForForkHealthOrExit`: a fork container reporting `Running: false` fails the launch in well under its 30s
@@ -12,10 +13,10 @@
  *   `dispose()`, on that early exit and on a failed `docker run` (0 leaked volumes, write-ahead record cleared).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
@@ -38,6 +39,10 @@ const LIVE_PG: DbConnection = {
   database: 'appdb',
   auth: { kind: 'container_local' },
 }
+/** The primary's host config dir (a real one: admission scans every host bind for live sockets). */
+const CONFIG_DIR = realpathSync(mkdtempSync(join(tmpdir(), 'krw-config-')))
+writeFileSync(join(CONFIG_DIR, 'app.yaml'), 'a: 1\n')
+after(() => rmSync(CONFIG_DIR, { recursive: true, force: true }))
 const LOG_TAIL = 'boot: cannot write /app/var/cache/compiled.php'
 
 interface EngineOptions {
@@ -87,7 +92,7 @@ function fakeEngine(forkHostPort: number, opts: EngineOptions = {}) {
         Mounts: [
           { Type: 'volume', Name: 'app-a_var', Destination: '/app/var', RW: true },
           { Type: 'volume', Name: 'app-a_assets', Destination: '/app/public/assets', RW: false },
-          { Type: 'bind', Source: '/srv/app-a/config', Destination: '/app/config', RW: true },
+          { Type: 'bind', Source: CONFIG_DIR, Destination: '/app/config', RW: true },
           { Type: 'tmpfs', Source: '', Destination: '/run/app', RW: true },
         ],
         NetworkSettings: {
@@ -135,6 +140,7 @@ function harness(t: TestContext, engine: ReturnType<typeof fakeEngine>, healthTi
     supervisor,
     universe,
     healthTimeoutMs,
+    fsSentinelFor: () => undefined,
     relayImage: { kind: 'lab_proxy_default' },
     env: {},
   })
@@ -168,7 +174,7 @@ async function health(t: TestContext, status: number): Promise<number> {
   ).port
 }
 
-test('attach fork clones every writable app volume RW, keeps binds readonly and preserves every tmpfs', async t => {
+test('attach fork clones every writable app volume and bind RW, shares only read-only mounts, preserves every tmpfs', async t => {
   const engine = fakeEngine(await health(t, 200))
   const h = harness(t, engine, 3_000)
   const outcome = await h.router.portFor('run-rw', ORIGIN).fork(AbortSignal.timeout(4_000))
@@ -192,11 +198,23 @@ test('attach fork clones every writable app volume RW, keeps binds readonly and 
     a => a[0] === 'volume' && a[1] === 'create' && a.at(-1) === clone,
   )
   assert.ok(create?.includes('dev.kovo.role=fork'), 'the clone volume is labelled role=fork')
+  // The host bind is copied into its own volume by the relay image, which the fork mounts by subpath.
+  const bindHelper = engine.calls.find(a =>
+    flagValues(a, '--mount').includes(
+      `type=bind,source=${CONFIG_DIR},target=/kovo-baseline,readonly`,
+    ),
+  )
+  assert.ok(bindHelper)
+  assertSandboxRuleArgv(bindHelper, 'lab')
+  assert.deepEqual(flagValues(bindHelper, '--user'), ['1000:1000'])
+  const [, bindInto = ''] = flagValues(bindHelper, '--mount')
+  const bindClone = bindInto.split(',')[1]?.slice('source='.length) ?? ''
   assert.deepEqual(flagValues(run, '--mount'), [
     `type=volume,source=${clone},target=/app/var`,
     'type=volume,source=app-a_assets,target=/app/public/assets,readonly',
-    'type=bind,source=/srv/app-a/config,target=/app/config,readonly',
+    `type=volume,source=${bindClone},target=/app/config,volume-subpath=kovo-clone`,
   ])
+  assert.ok(engine.pg.volumes.includes(bindClone))
   assert.ok(
     !run.some(a => a.includes('source=app-a_var,')),
     'the live writable volume is never mounted',

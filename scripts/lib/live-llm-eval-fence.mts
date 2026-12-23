@@ -3,18 +3,19 @@
  * (scripts/static-invariants/no-live-llm-in-merge-gate.mts) and the Deliverable Check `exit_commands` lint
  * (cutover-manifest-check.mts `findDuplicateGateExitCommands`):
  *  - `flash-dx-eval.mts` always spends a live target-model call: never in a merge gate (Design Jam Gate A/B only);
- *  - `flash-gauntlet.mts` is `$0` only as `--mode smoke`: `--mode live`, a missing or unreadable mode fails closed;
+ *  - `flash-gauntlet.mts` and `flash-gauntlet-bisect.mts` are `$0` only as `--mode smoke`: `--mode live`, a missing or
+ *    unreadable mode fails closed;
  *  - everything else (`eval-tier2-judged-replay.mts`, targeted tests) is not this fence's business.
  */
 
 const DX_EVAL = 'flash-dx-eval.mts'
-const GAUNTLET = 'flash-gauntlet.mts'
+const GAUNTLETS: readonly string[] = ['flash-gauntlet.mts', 'flash-gauntlet-bisect.mts']
 const SMOKE = 'smoke'
 
 const baseName = (arg: string): string => arg.slice(arg.lastIndexOf('/') + 1)
 
 /**
- * The `--mode` a `flash-gauntlet.mts` invocation runs with, read exactly as its CLI (`parseGauntletArgs`) reads it:
+ * The `--mode` a gauntlet invocation runs with, read exactly as its CLI (`parseGauntletArgs`) reads it:
  * only the tokens after the script name, every `--mode` consumes the next token, and the LAST one wins.
  */
 function gauntletModeOf(args: readonly string[]): string | undefined {
@@ -31,11 +32,11 @@ export function liveLlmEvalWhy(argv: readonly string[]): string | null {
   const names = argv.map(baseName)
   if (names.includes(DX_EVAL))
     return `runs live-LLM scripts/${DX_EVAL} (Design Jam Gate A/B only, never a merge gate)`
-  const starts = names.flatMap((n, i) => (n === GAUNTLET ? [i] : []))
+  const starts = names.flatMap((n, i) => (GAUNTLETS.includes(n) ? [i] : []))
   for (const [k, at] of starts.entries()) {
     const mode = gauntletModeOf(argv.slice(at + 1, starts[k + 1]))
     if (mode !== SMOKE)
-      return `runs scripts/${GAUNTLET} --mode ${mode ?? '<missing>'} (only --mode ${SMOKE} is $0 in a merge gate)`
+      return `runs scripts/${names[at]} --mode ${mode ?? '<missing>'} (only --mode ${SMOKE} is $0 in a merge gate)`
   }
   return null
 }

@@ -9,6 +9,8 @@
  *     no other argument may name the live volume, else it throws (the fork must never reach the live volume).
  *   - The clone itself ({@link createLabVolumeClone} + {@link copyIntoLabVolumeClone}) is the one path both a booted
  *     lab's patch-swap / fork clone (`cloneLabPrimaryVolume`) and an attach-mode fork (`lab-attach-fork.ts`) use.
+ *   - A host bind ({@link copyBindIntoLabVolumeClone}) is copied under one fixed subpath of a fresh volume, which the fork
+ *     then mounts by `volume-subpath` ({@link bindCloneMount}): a file and a directory clone alike.
  *   - The in-volume steps run in unprivileged `--network none` `--read-only` helpers on the primary's own image and
  *     user, each argv admitted by `assertSandboxRuleArgv` (role `lab`).
  */
@@ -59,7 +61,59 @@ export async function copyIntoLabVolumeClone(
   },
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  const { into, fromVolume, imageName, labels } = input
+  const { into, fromVolume, ...helper } = input
+  const source = `type=volume,source=${fromVolume}`
+  const copy = { from: `${LAB_VOLUME_CLONE_SOURCE}/.`, to: `${into.dataDir}/` }
+  await runCloneHelper(docker, { ...helper, into, source, copy }, signal)
+}
+
+/** Where a bind clone's helper mounts the fresh volume: every image's `/tmp` seeds it world-writable (`1777`). */
+const LAB_BIND_CLONE_ROOT = '/tmp'
+/** The volume subpath holding a bind's copy, so whatever else the image's `/tmp` seeded never reaches the fork. */
+const LAB_BIND_CLONE_SUBPATH = 'kovo-clone'
+
+/** The `--mount` value of a bind's clone `volumeName` at `target`. */
+export const bindCloneMount = (volumeName: string, target: string): string =>
+  `${volumeMount(volumeName, target)},volume-subpath=${LAB_BIND_CLONE_SUBPATH}`
+
+/**
+ * Copies host bind `source` (a file or a directory, mounted read-only) into the fresh volume `volumeName` as `user`,
+ * who owns the copy. A copied socket inode has no listener: nothing live answers behind it.
+ */
+export async function copyBindIntoLabVolumeClone(
+  docker: DockerRunner,
+  input: {
+    readonly volumeName: string
+    readonly user: string
+    readonly source: string
+    readonly imageName: string
+    readonly labels: readonly string[]
+    readonly context: string
+  },
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const { volumeName, user, source: path, ...helper } = input
+  const into = { volumeName, user, dataDir: LAB_BIND_CLONE_ROOT }
+  const source = `type=bind,source=${path}`
+  const to = `${LAB_BIND_CLONE_ROOT}/${LAB_BIND_CLONE_SUBPATH}`
+  const copy = { from: LAB_VOLUME_CLONE_SOURCE, to }
+  await runCloneHelper(docker, { ...helper, into, source, copy }, signal)
+}
+
+/** The one unprivileged `cp -a` helper: `source` read-only at {@link LAB_VOLUME_CLONE_SOURCE}, the clone writable. */
+async function runCloneHelper(
+  docker: DockerRunner,
+  input: {
+    readonly into: Pick<LabPrimaryVolume, 'volumeName' | 'dataDir' | 'user'>
+    readonly source: string
+    readonly copy: { readonly from: string; readonly to: string }
+    readonly imageName: string
+    readonly labels: readonly string[]
+    readonly context: string
+  },
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const { into, source, copy, imageName, labels } = input
   const cloneSignal = AbortSignal.any([
     AbortSignal.timeout(LAB_VOLUME_CLONE_TIMEOUT_MS),
     ...(signal ? [signal] : []),
@@ -82,14 +136,14 @@ export async function copyIntoLabVolumeClone(
       '--entrypoint',
       'cp',
       '--mount',
-      `type=volume,source=${fromVolume},target=${LAB_VOLUME_CLONE_SOURCE},readonly`,
+      `${source},target=${LAB_VOLUME_CLONE_SOURCE},readonly`,
       '--mount',
       volumeMount(into.volumeName, into.dataDir),
       '--',
       assertSafeLabImageReference(imageName, input.context),
       '-a',
-      `${LAB_VOLUME_CLONE_SOURCE}/.`,
-      `${into.dataDir}/`,
+      copy.from,
+      copy.to,
     ],
     cloneSignal,
   )

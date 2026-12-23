@@ -369,6 +369,7 @@ export function labForkSource(
       const fork: ProveForkUniverse = {
         forkId,
         origin,
+        fsSentinel: { kind: 'not_mounted' },
         async dispose() {
           attempts.push(forkId)
           const fault = teardownFault(n, forkId)

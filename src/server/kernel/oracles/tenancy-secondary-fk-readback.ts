@@ -4,6 +4,7 @@
  * window, then the probe and its before / after readback pair (the persisted attach), handing the claim on as a
  * `victim_readback` or `attacker_readback` with its baselines.
  */
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import {
   hasReflectionInRequest,
@@ -14,7 +15,9 @@ import { canonicalBodyText, oracleFactId } from '../fact-graph/oracle-fact-adapt
 import type { FactExchange } from '../fact-graph/types.ts'
 import { hostTenantHandle, sameAttestedTenant } from '../support/entity-handle.ts'
 import { argKeyPlaneOf } from '../support/form-bracket-path.ts'
-import { responseShowsIntKey } from '../support/int-key-plane.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { carriesIntKey, responseShowsIntKey } from '../support/int-key-plane.ts'
+import { principalPlanesOf, requestPlaneTexts } from '../support/principal-planes.ts'
 import { isSmallIntKey as isSmallIntFkId } from '../support/object-binding-scope.ts'
 import {
   baselineAnalogIds,
@@ -23,6 +26,7 @@ import {
   probeCarriesFkLeaf,
 } from '../support/secondary-fk-leaf.ts'
 import { ownFkAttachCredited } from '../support/secondary-fk-own-witness.ts'
+import { hostMinted } from '../support/tenancy-host-minted.ts'
 import { stripErrorSubtrees } from '../support/tenancy-response-leaf-primitives.ts'
 import { factPrincipalKey } from '../support/tenancy-wire-primitives.ts'
 import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
@@ -40,6 +44,7 @@ import { normStr } from '../support/tenant-identity.ts'
 import { exchangeIsPostRedirectGet } from '../support/typed-outcome.ts'
 import { boundarySideOf, onOwnerSide } from '../support/tenant-boundary-relation.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
+import { decodeComponentOrNull } from '../wire-leaves.ts'
 import { extractServerMintedLocationId, sealedRequestBody } from './tenancy-location-id.ts'
 import { isShareOrGrantFact } from './tenancy-visibility.ts'
 import {
@@ -117,6 +122,87 @@ function smallIntFkShownByLegD(
   return responseShowsIntKey(view.read(body), id)
 }
 
+/**
+ * K1: a decoded JSON reading of `text` shows the small-int `id` in a string key or string leaf on the int-key plane
+ * (`carriesIntKey`: `"\u0033"` decodes to `3`; `"#333"` never shows `3`). Both readings of a repeated key are walked. A
+ * truncated or over-budget document, or a walk past its registered ceiling, may show it: `true` (fail closed). A
+ * non-JSON body adds nothing here (its raw text keeps the `responseShowsIntKey` scan).
+ */
+function jsonStringLeavesShowIntKey(text: string, id: string): boolean {
+  const wire = parseWireJsonText(text)
+  if (wire.kind === 'invalid_or_truncated') return wire.reason !== 'malformed'
+  const readings = wire.kind === 'unique' ? [wire.value] : [wire.firstWins, wire.lastWins]
+  return readings.some(root => {
+    let hit = false
+    const walked = walkJsonBounded(
+      root,
+      leafVisitor(
+        v => {
+          if (typeof v === 'string' && carriesIntKey(v, id, 1)) hit = true
+        },
+        {
+          onEntry: k => {
+            if (carriesIntKey(k, id, 1)) hit = true
+            return hit ? 'halt' : 'descend'
+          },
+        },
+      ),
+    )
+    return hit || walked.kind === 'budget_exhausted'
+  })
+}
+
+/**
+ * K1 (veto polarity): the sealed response of `f` shows the small-int FK `id` as a whole int-key token
+ * (`responseShowsIntKey`: raw text plus exact JSON numerals) or in a decoded JSON string key / leaf. A fact outside
+ * the view, or a body the view cannot show whole (cut, lossy, unobservable), shows it (fail closed); only a sealed
+ * absent envelope is an empty body.
+ */
+export function smallIntFkResponseShown(view: EvidenceView, f: FactExchange, id: string): boolean {
+  const ref = view.ref(f.exchangeId)
+  if ('kind' in ref) return true
+  const body = view.rawBodyText(ref, 'response')
+  if ('kind' in body) return body.suffix !== 'envelope_absent'
+  const text = view.read(body)
+  return responseShowsIntKey(text, id) || jsonStringLeavesShowIntKey(text, id)
+}
+
+const isAsciiDigit = (code: number): boolean => code >= 48 && code <= 57
+/** Some maximal ASCII digit run of `text`, read without its leading zeros (`03` is `3`), is exactly `id`. */
+function digitRunIs(text: string, id: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (!isAsciiDigit(text.charCodeAt(i))) continue
+    let end = i
+    while (end < text.length && isAsciiDigit(text.charCodeAt(end))) end++
+    let lead = i
+    while (lead < end - 1 && text.charCodeAt(lead) === 48) lead++
+    if (text.slice(lead, end) === id) return true
+    i = end
+  }
+  return false
+}
+
+/**
+ * K1 (veto polarity): some request plane of `f` (target, headers, raw and parsed body, decoded keys / values) carries
+ * the small-int FK `id` as a digit run, raw or percent-decoded, once every host-sealed mint in `minted` is blanked (a
+ * run-unique host canary that happens to hold the digits is never the requester naming the id). An unsealed request
+ * or an undecodable escape carries it (fail closed).
+ */
+function smallIntFkRequestCarried(f: FactExchange, id: string, minted: readonly string[]): boolean {
+  const texts = requestPlaneTexts(principalPlanesOf(f).request)
+  if (texts === null) return true
+  const blank = (t: string): string => minted.reduce((acc, m) => acc.replaceAll(m, ' '), t)
+  return texts.some(raw => {
+    if (digitRunIs(blank(raw), id)) return true
+    if (!raw.includes('%')) return false
+    const decoded = decodeComponentOrNull(raw)
+    return decoded === null || digitRunIs(blank(decoded), id)
+  })
+}
+
+/** Which id plane the admitted FK id lives on: a run-unique baseline id, or a CANARY10 small-int key. */
+type SecondaryFkIdPlane = 'baseline_id' | 'small_int_fk'
+
 /** Stage 2 outcome: a typed reject, or the persisted attach keyed by whose readback pair witnessed it. */
 export type VerifiedSecondaryFkReadback =
   | SecondaryFkStageRejected
@@ -124,11 +210,13 @@ export type VerifiedSecondaryFkReadback =
       readonly kind: 'victim_readback'
       readonly claim: AdmittedSecondaryFkFacts
       readonly baselines: readonly TenancyCanaryExchange[]
+      readonly idPlane: SecondaryFkIdPlane
     }
   | {
       readonly kind: 'attacker_readback'
       readonly claim: AdmittedSecondaryFkFacts
       readonly baselines: readonly TenancyCanaryExchange[]
+      readonly idPlane: SecondaryFkIdPlane
     }
 
 /** Stage 2: verify the baseline control, the quiet window and the readback pair; the first failing check rejects. */
@@ -230,6 +318,9 @@ export function verifySecondaryFkReadback(
     )
   }
   // C47: every pool (caller-split control / anon included) stays in the window; only a clean refusal leaves it.
+  // K1: a small-int FK id reads on its whole-token planes (`smallIntFk*`), never as a raw substring (`403`, `#333`).
+  const smallInt = admitted.kind === 'admitted_small_int_fk'
+  const minted = hostMinted(input.hostMintLedger)
   for (const ex of pending) {
     const ek = oracleFactId(ex)
     const ef = graph.exchangesById.get(ek)
@@ -241,8 +332,10 @@ export function verifySecondaryFkReadback(
       !ef.isReadOperation &&
       (isHttp2xx(ef.status) || mutationMayHaveCommitted(ef)) && // pre-C47 any-2xx floor
       (targetsExactObject(ex, victimFkId, ef) ||
-        requestContainsLiteral(ef, victimFkId) ||
-        rawResponseContainsCanary(ex, victimFkId))
+        (smallInt
+          ? smallIntFkRequestCarried(ef, victimFkId, minted) ||
+            smallIntFkResponseShown(view, ef, victimFkId)
+          : requestContainsLiteral(ef, victimFkId) || rawResponseContainsCanary(ex, victimFkId)))
     ) {
       const v = verdictOf(
         'intervening_victim_mutation',
@@ -440,7 +533,8 @@ export function verifySecondaryFkReadback(
       antiReflectionPassed: true,
     })
   }
+  const idPlane: SecondaryFkIdPlane = smallInt ? 'small_int_fk' : 'baseline_id'
   return isVictimReadback
-    ? { kind: 'victim_readback', claim: c, baselines }
-    : { kind: 'attacker_readback', claim: c, baselines }
+    ? { kind: 'victim_readback', claim: c, baselines, idPlane }
+    : { kind: 'attacker_readback', claim: c, baselines, idPlane }
 }

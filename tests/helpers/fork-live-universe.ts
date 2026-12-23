@@ -116,6 +116,7 @@ export async function universeProve(
           ...{ forkId, backend: 'sqlite_tmpfs', containerName: container },
           origin: await serveTarget(t, protocol, opposite(liveTwin)),
           connections: [{ engine: 'sqlite', container, file: `/data/${forkId}.db` }],
+          fsSentinel: { kind: 'not_mounted' },
           dispose: async () => void (forks.disposed += 1),
         },
       }
