@@ -199,7 +199,12 @@ describe('read probes and the write-ancestor tier', () => {
 
   it('Cycle2-L3 PR-2: a one-digit REST serial item listed by a gated collection resolves its entity id', () => {
     const LIST = '/api/tickets'
-    const listing = { items: [{ id: 3, title: 'seed' }, { id: 4, title: 'peer' }] }
+    const listing = {
+      items: [
+        { id: 3, title: 'seed' },
+        { id: 4, title: 'peer' },
+      ],
+    }
     const w = witness({
       pathAndQuery: LIST,
       ownerExchange: rec('w-owner', 'owner', { pathAndQuery: LIST, responseJson: listing }),
