@@ -18,6 +18,7 @@ import type {
   LabSignInProvider,
   LabVendorRoutes,
   PersonaAuthKind,
+  PersonaEntitlement,
   PersonaLoginConfig,
   PersonaPrivilege,
 } from '../../../domain.ts'
@@ -56,6 +57,8 @@ export interface PersonaRow {
   /** Operator-attested platform (cross-tenant) scope; host-configured only, never read off the wire. */
   platformScope: boolean
   privilege: PersonaPrivilege | null
+  /** Billing state `kovo persona subscribe` recorded (lab personas only); null for a free account. */
+  entitlement: PersonaEntitlement | null
   originAllowlist: string[]
   authKind: PersonaAuthKind
   headerName: string | null

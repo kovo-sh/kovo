@@ -496,6 +496,44 @@ export const updatePersona = z
     }
   })
 
+/**
+ * A lab persona's billing state, recorded by `kovo persona subscribe` after it subscribed the account in the lab's fake
+ * Stripe: the Stripe price, the subscription's own status, the ids, and what became of the webhooks that tell the app
+ * (`delivered`; `failed`: the app never accepted at least one, so it may not know; `pending`: still being retried;
+ * `none`: the fake has no endpoint to send them to). Only a coverage hint for picking accounts, never kernel evidence.
+ */
+export const personaEntitlementSchema = z.object({
+  price: shortText,
+  status: z.string().trim().min(1).max(64),
+  customer: shortText,
+  subscription: shortText,
+  webhooks: z.enum(['delivered', 'failed', 'pending', 'none']),
+})
+export type PersonaEntitlement = z.output<typeof personaEntitlementSchema>
+
+/** `kovo persona subscribe`: record (or replace) one persona's {@link PersonaEntitlement}. */
+export const recordPersonaEntitlementSchema = z.object({
+  requestId: id,
+  projectId: id,
+  personaId: id,
+  entitlement: personaEntitlementSchema,
+})
+
+/** `kovo persona subscribe --checkout-path`: sign in as the persona and pay in the lab's fake Stripe Checkout. */
+export const payPersonaCheckoutSchema = z.object({
+  projectId: id,
+  personaId: id,
+  /** The app's own path that starts Checkout (path and query on the persona's origin). */
+  path: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2048)
+    .refine(v => v.startsWith('/') && !v.startsWith('//') && !/[\t\r\n\\]/.test(v), {
+      message: 'The checkout path must start with one "/".',
+    }),
+})
+
 export interface PublicPersona {
   id: string
   projectId: string
@@ -510,6 +548,8 @@ export interface PublicPersona {
    */
   platformScope?: boolean
   privilege?: PersonaPrivilege | null
+  /** What `kovo persona subscribe` recorded for a lab account; `null` / absent = a free account as far as Kovo knows. */
+  entitlement?: PersonaEntitlement | null
   originAllowlist: string[]
   authKind: PersonaAuthKind
   headerName: string | null

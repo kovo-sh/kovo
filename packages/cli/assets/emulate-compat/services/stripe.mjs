@@ -583,7 +583,7 @@ export function fixes({ seed, tokens, env, log, fronted }) {
             ? { kind: 'forward' }
             : { kind: 'respond', response, note: 'served-billing-page' }
         }
-        if (!path.startsWith('/v1/')) return { kind: 'forward' }
+        if (!path.startsWith('/v1/') && !path.startsWith('/kovo/')) return { kind: 'forward' }
         const hit = matchRoute(routes, req.method, path)
         if (hit !== null) {
           // The credential gate checked any key the request carries; a request with none is refused as Stripe does.

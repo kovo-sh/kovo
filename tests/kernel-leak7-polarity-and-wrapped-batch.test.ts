@@ -8,8 +8,8 @@
  *   `tests/parity/corpus/r305-c60-aad491dbcf-shared-container-207-read-fp.json`.
  * - P1 c60-1dcbcc04cf: a whole-`200` failure envelope whose batch is wrapped (`{"errors":[...],"results":[null]}`) served
  *   a succeeded void item, so it is partial data (never a whole refusal / failed grace opener).
- * - P2 c60-1dcbcc04cf: protocol metadata members (`extensions`, `details`) and all-error nested batches beside a failure
- *   are no served data, so those whole refusals keep their true positives.
+ * - P2 c60-1dcbcc04cf: all-error and empty nested batches beside a failure are no served data, so those whole refusals
+ *   keep their true positives (P0 ada830ccc2: `extensions` / `details` members are read like any other member).
  * - P2 lateral: a `207` pre-delete readback (intra-tenant RBAC) and a `207` Location create (secondary FK) never credit.
  * - The `no-bare-ok-in-protocol-state` veto tier flags the pre-fix shared-container shape and holds on the live tree.
  */
@@ -88,14 +88,11 @@ describe('@kernel leak7 P1 / P2 c60-1dcbcc04cf: partial data beside a failure en
     test(`P1: ${JSON.stringify(body)} served data beside its failure`, () => {
       assert.equal(failureServesPartialData(body), true)
     })
+  // P0 ada830ccc2: `extensions` / `details` members and a wrapped failure item carrying a scalar beside its failure are
+  // partial data (tests/protocol-state-arms-view-envelope-member.test.ts); only all-failure / empty wrapped batches refuse.
   for (const body of [
-    { errors: [{ message: 'denied' }], extensions: { traceId: 't-1' } },
-    { error: 'bad_code', details: { field: 'code', reason: 'mismatch' } },
-    { error: 'bad_code', details: [{ field: 'code' }] },
     { errors: [{ index: 0 }], results: [{ error: { code: 'invalid' } }] },
     { ok: false, results: [] },
-    { errors: [{ index: 0 }], results: { ok: false, message: 'refused' } },
-    { errors: [{ index: 0 }], data: null, extensions: { cost: 3 } },
   ])
     test(`P2: ${JSON.stringify(body)} is a whole refusal (no served data)`, () => {
       assert.equal(failureServesPartialData(body), false)

@@ -55,6 +55,13 @@ Use when live recall drops and the broken link is unknown. Walk one missed findi
 - **Delete the cage first:** every lens opens with the Subsystem Deletion Check from [proactive reflex #23](../room-manager/rules/proactive-reflexes.md).
 - **Cross-family falsification before code:** a fresh Gemini Neon High pass re-checks every proposed fix against live `HEAD` and the strict `0.0%` FP bar before any coding DAG starts. Live-run discipline stays in [`benchmark-discipline/SKILL.md`](../../skills/benchmark-discipline/SKILL.md).
 
+## Pre-Dispatch Adversarial Falsification Loop (~5m, ~$0.40)
+
+Run before dispatching any multi-PR recall or architecture pivot, and on a 2-pulse flat-recall streak or a live flash-gauntlet drop below 50%. Skip it for small single-PR fixes.
+
+1. **Cheap live probe:** run `node scripts/flash-gauntlet.mts --mode live --preset nasty --json` to tell discovery misses apart from proving attrition (found but never confirmed).
+2. **Two independent critics:** one read-only `--model opus-cyber-56 --mode research --allow-proactive-cyber` call and one fresh Gemini Neon High pass each try to falsify every pillar of the plan: live `file:line` evidence, clean-twin FP counterexamples, half-wired existing subsystems and Bitter-Lesson violations. Code starts only after both answer; fold their surviving objections into the plan.
+
 ## Friction-Fix Contract
 
 Every factory-queued agent-friction fix follows three rules:

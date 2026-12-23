@@ -182,6 +182,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-35 [ref:external-services] Point the app's Stripe webhook secret at the lab. «`"webhookSecretEnv": "STRIPE_WEBHOOK_SECRET"`» «"secret_env": "STRIPE_WEBHOOK_SECRET"»
 - EX-36 [ref:external-services] Clerk test mode uses the app's own development keys first; how to choose otherwise. «Each boot takes the first keys it finds» «`"keysFrom": "apps/web"`» «`"keysFrom": "kovo"`»
 - EX-37 [ref:test-accounts] Accounts created in the user's own Clerk instance stay there. «in the user's own Clerk development instance and stays there until they delete it»
+- EX-38 [ref:external-services] Seed a recurring price; paid test accounts only through the fake. «`kovo persona subscribe`» «It works only with Kovo's fake»
 
 ## Lab boot
 
@@ -225,6 +226,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - PA-19 [cli:persona.mjs] `rejected`: fix, remove and add again. «The app refused these credentials: if the secret is wrong or expired, remove the persona and add it »
 - PA-20 [cli:persona.mjs] Other outcomes: check the sign-in page first. «--verify-path is a page only signed-in users can open before changing the secret.»
 - PA-21 [ref:test-accounts] Scan with personas; the scan envelope's persona fields. «`data.personas.approved`» «A scan without `--persona` runs signed out.»
+- PA-22 [ref:test-accounts] Apps with paid plans: subscribe one account, keep one free. «**Keep one account free**» «`data.personas[].entitlement`»
+- PA-23 [ref:test-accounts] Read how the app links a Stripe customer to a user, then pick api or checkout mode. «read the app's code first» «--customer-metadata userId=user_ada» «--checkout-path '/api/checkout?plan=pro'»
+- PA-24 [cli:persona-subscribe.mjs] A lab on the user's real Stripe test account is refused, with the reason. «only in its fake Stripe»
 
 ## Live app (reference)
 

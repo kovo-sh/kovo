@@ -330,9 +330,12 @@ function credentialPlane(ex: HeaderPlane): Map<string, string> | null {
  * credential header and cookie names with the same values (a repeated read, a twin, a readback, a benign write).
  * `control_subset`: a denied control carries every entry the probe carries with its value; it may add only a header
  * its own custody attests (`attestedAuthHeaders`: a token / factor carrier the probe omits), never a cookie or an
- * unattested header. An anonymous control (no credential header) sheds every carrier.
+ * unattested header. An anonymous control (no credential header) sheds every carrier. `principal_subset`
+ * (c60-81a80963da): `control_subset` without the anonymous shed: the probe's own principal denied (a pre-chain control
+ * proving that principal lacked the access the chain grants), so a credential-free control never pairs with a
+ * credentialed probe (its 401 proves only that the route needs some credential).
  */
-export type CredentialParity = 'identical' | 'control_subset'
+export type CredentialParity = 'identical' | 'control_subset' | 'principal_subset'
 
 /**
  * c60-fce987ea7f G1 / c60-96d53360f6: credential-plane parity of a paired arm and its probe. A non-session selector
@@ -352,6 +355,7 @@ export function credentialPlaneMatch(
   const [pe, ce] = [credentialHeaderEntries(probe), credentialHeaderEntries(control)]
   if (pe.length === 0 && ce.length === 0) return true
   if (ce.length === 0) return mode === 'control_subset'
+  // `principal_subset` / `identical`: a credentialed control whose probe carries none falls through to the plane check.
   const [p, c] = [credentialPlane(probe), credentialPlane(control)]
   if (p === null || c === null) return false
   if (![...p].every(([k, v]) => c.get(k) === v)) return false

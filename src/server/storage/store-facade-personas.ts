@@ -34,12 +34,14 @@ export function listStoredProjectPersonas(
         tenantRef,
         parentTenantRef,
         privilege,
+        entitlement,
         ...pub
       }) => ({
         ...pub,
         tenantRef: tenantRef ?? null,
         parentTenantRef: parentTenantRef ?? null,
         privilege: privilege ?? null,
+        entitlement: entitlement ?? null,
         loginConfig: loginConfig ?? null,
       }),
     )

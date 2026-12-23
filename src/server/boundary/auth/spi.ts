@@ -22,7 +22,7 @@ import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import type { AuthenticateResult } from './persona-auth.ts'
-import type { CredentialPlaintextGrant } from './persona-auth-types.ts'
+import type { AfterSignIn, CredentialPlaintextGrant } from './persona-auth-types.ts'
 
 /** Response evidence from the same protected route before expiry and without a session. */
 export interface AuthLivenessCalibration extends Partial<Omit<BrowserLivenessCalibration, 'url' | 'bodySource'>> {
@@ -44,6 +44,8 @@ export interface CredentialAuthRequest {
   readonly plaintext: CredentialPlaintextGrant
   /** The lab's registered sign-in identity providers for this persona (`lab-sign-in-providers.ts`). */
   readonly signIn: PersonaSignIn
+  /** Only a browser login has a page to use; the `json` adapter signs in without one. */
+  readonly afterSignIn: AfterSignIn
   readonly signal?: AbortSignal | undefined
   readonly tenantId: string | null
   readonly persist: boolean

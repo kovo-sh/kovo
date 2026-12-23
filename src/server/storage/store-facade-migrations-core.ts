@@ -82,6 +82,7 @@ const CORE_SCHEMA_DDL = `
           parent_tenant_ref TEXT,
           platform_scope INTEGER NOT NULL DEFAULT 0,
           privilege TEXT,
+          entitlement TEXT,
           origin_allowlist TEXT NOT NULL,
           auth_kind TEXT NOT NULL,
           header_name TEXT,

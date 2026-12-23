@@ -246,8 +246,25 @@ const redeem = (id: string, code: string, status: number, extra: Partial<HostTra
     },
     extra,
   )
-function modeB(replayCode: string) {
-  const entries: HostTranscriptEntry[] = [
+/** c60-81a80963da: per-exchange recorded request headers (`null` = unrecorded header plane). */
+type HeaderOverrides = Readonly<Record<string, Readonly<Record<string, string>> | null>>
+/** `capability`: the terminal probe and its Mode-A replay are persona-less, principal = the consumed capability. */
+function modeB(
+  replayCode: string,
+  headers: HeaderOverrides = {},
+  principal: 'persona' | 'capability' = 'persona',
+) {
+  const capabilityPrincipal = (e: HostTranscriptEntry): HostTranscriptEntry =>
+    principal === 'capability' && (e.exchangeId === 'ex_2' || e.exchangeId === 'mode_a')
+      ? { ...e, actorPersona: undefined, consumedCapabilities: [CAP] }
+      : e
+  const withHeaders = (e: HostTranscriptEntry): HostTranscriptEntry =>
+    capabilityPrincipal(
+      Object.hasOwn(headers, e.exchangeId)
+        ? { ...e, step: { ...e.step, requestHeaders: headers[e.exchangeId] } as ImpactStep }
+        : e,
+    )
+  const recorded: HostTranscriptEntry[] = [
     ex(
       {
         id: 'vault_ctl',
@@ -308,6 +325,7 @@ function modeB(replayCode: string) {
     ),
     redeem('mode_a', replayCode, 409, { timestampMs: 2200, replayAttempt: 'mode_a' }),
   ]
+  const entries = recorded.map(withHeaders)
   const receipt: CompositeProofReceipt = {
     chainId: 'c60-s9-mode-b',
     terminalVulnClass: 'privilege_escalation',
@@ -372,6 +390,65 @@ test('replay target FP: a Mode-A replay of the same operation on another body ob
   assert.equal(res.confirmed, false, res.reason)
   assert.equal(res.failedStage, 'replay_mode', res.reason)
   assert.match(res.reason, /not a bound clean Mode-A replay/)
+})
+
+// c60-81a80963da: the Mode-A replay repeats the probe's selector header / org cookie, and the pre-chain denied control
+// is the probe's own principal (an anonymous 401 proves only that the route needs some credential).
+const ORG_A = {
+  authorization: 'Bearer member-a',
+  'x-org-id': 'org-a',
+  cookie: 'sid=s1; current_org=org-a',
+}
+const allOrgA = (over: HeaderOverrides = {}): HeaderOverrides => ({
+  vault_ctl: ORG_A,
+  pre_ctl: ORG_A,
+  ex_1: ORG_A,
+  ex_2: ORG_A,
+  rb: ORG_A,
+  vault_rb: ORG_A,
+  mode_a: ORG_A,
+  ...over,
+})
+
+test('replay selector plane: a Mode-A replay repeating the probe selector header and cookies is bound (clean twin)', () => {
+  const { entries, res } = modeB('inv-7f3a91c2', allOrgA())
+  assert.equal(replayBound(entries), true)
+  assert.notEqual(res.failedStage, 'replay_mode', res.reason)
+  assert.doesNotMatch(res.reason ?? '', /pre-chain 401\/403 control/)
+})
+
+for (const [name, modeA] of [
+  ['swapped X-Org-Id', { ...ORG_A, 'x-org-id': 'org-b' }],
+  ['dropped X-Org-Id', { authorization: ORG_A.authorization, cookie: ORG_A.cookie }],
+  ['swapped org cookie', { ...ORG_A, cookie: 'sid=s1; current_org=org-b' }],
+  ['unrecorded header plane', null],
+] as const) {
+  test(`replay selector plane FP (c60-81a80963da): a 410-style Mode-A replay with ${name} never binds`, () => {
+    const { entries, res } = modeB('inv-7f3a91c2', allOrgA({ mode_a: modeA }))
+    assert.equal(replayBound(entries), false)
+    assert.equal(res.confirmed, false, res.reason)
+    assert.equal(res.failedStage, 'replay_mode', res.reason)
+    assert.match(res.reason, /not a bound clean Mode-A replay/)
+  })
+}
+
+test('pre-chain principal FP (c60-81a80963da P2): an anonymous denied control never stands in for the probe principal', () => {
+  const anon = { 'x-org-id': 'org-a' }
+  const { res } = modeB('inv-7f3a91c2', allOrgA({ pre_ctl: anon, vault_ctl: anon }))
+  assert.equal(res.confirmed, false, res.reason)
+  assert.match(res.reason, /pre-chain 401\/403 control on the terminal target/)
+})
+
+test('pre-chain principal: a capability-derived probe is denied without its capability by a credential-free control (clean twin)', () => {
+  const anon = { 'x-org-id': 'org-a' }
+  const { entries, res } = modeB(
+    'inv-7f3a91c2',
+    allOrgA({ pre_ctl: anon, vault_ctl: anon }),
+    'capability',
+  )
+  assert.equal(replayBound(entries), true)
+  assert.doesNotMatch(res.reason ?? '', /pre-chain 401\/403 control/)
+  assert.notEqual(res.failedStage, 'replay_mode', res.reason)
 })
 
 // --- 4. host-order window: derived-crypto terminal-hop control straddling the upstream mint -------------------------

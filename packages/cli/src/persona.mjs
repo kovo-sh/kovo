@@ -1,4 +1,5 @@
-// `kovo persona add|list|remove|test`: the project's test accounts ("personas") over the dashboard's server functions.
+// `kovo persona add|list|remove|test`: the project's test accounts ("personas") over the dashboard's server functions
+// (`subscribe` is in persona-subscribe.mjs).
 // Secrets come only from stdin (`--secret-stdin`) or a hidden TTY prompt (`--secret-prompt`): never argv, never echoed.
 import { randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, resolve } from 'node:path'
@@ -46,10 +47,10 @@ const PROCESS_IO = {
   fetch: (url, init) => fetch(url, init),
 }
 
-const usage = (message, hint) => new CliError(message, { exitCode: 8, hint })
+export const usage = (message, hint) => new CliError(message, { exitCode: 8, hint })
 
 /** Human-mode emit: the same statuses and exit codes as the envelope, as plain lines. */
-function textEmit(ctx) {
+export function textEmit(ctx) {
   return (status, message, _data, fixes = []) => {
     const print = status === 'ok' ? ctx.out : ctx.err
     print(message)
@@ -58,7 +59,7 @@ function textEmit(ctx) {
   }
 }
 
-function connect(ctx, flags) {
+export function connect(ctx, flags) {
   return resolveConnection(ctx, { url: flags.url, token: flags.token, home: resolveHome(ctx, flags.dir) })
 }
 
@@ -85,7 +86,7 @@ function noPositionals(positionals) {
   if (positionals.length) throw usage(`Unexpected argument "${positionals[0]}".`, 'kovo persona --help')
 }
 
-function personaRef(positionals, sub) {
+export function personaRef(positionals, sub) {
   const ref = positionals[0]
   if (!ref) throw usage(`Name the persona: kovo persona ${sub} <handle|id>.`, 'kovo persona list --json')
   return String(ref)
@@ -93,7 +94,12 @@ function personaRef(positionals, sub) {
 
 /** Look up one persona of the project by handle or id. */
 async function findPersona(ctx, conn, project, ref) {
-  const personas = personaViews(await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId }))
+  return pickPersona(await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId }), project, ref)
+}
+
+/** One persona of a `projectData()` result by handle or id. @returns {PersonaView} */
+export function pickPersona(detail, project, ref) {
+  const personas = personaViews(detail)
   const resolved = resolvePersonaRefs(personas, [ref])
   if (resolved.kind === 'unknown') {
     const known = personas.map(p => p.handle).join(', ') || 'none yet'
@@ -103,7 +109,10 @@ async function findPersona(ctx, conn, project, ref) {
   return resolved.personas[0]
 }
 
-const describe = p => `${p.handle} (${p.authKind}${p.tenantRef ? `, tenant ${p.tenantRef}` : ''})`
+const describe = p => {
+  const plan = p.entitlement === null ? '' : `, subscribed to ${p.entitlement.price} (${p.entitlement.status})`
+  return `${p.handle} (${p.authKind}${p.tenantRef ? `, tenant ${p.tenantRef}` : ''}${plan})`
+}
 
 /** `kovo persona list [--project <id>] [--json]`. */
 export function cmdPersonaList(ctx, flags, positionals) {
@@ -127,8 +136,8 @@ export function cmdPersonaList(ctx, flags, positionals) {
       ctx.out(`No test accounts yet in project ${project.projectId}. Add one with \`kovo persona add\`.`)
       return 0
     }
-    ctx.out(table(personas.map(p => [p.handle, p.authKind, p.tenantRef ?? '', p.privilege ?? '', p.roleLabel, p.id]),
-      ['HANDLE', 'KIND', 'TENANT', 'PRIVILEGE', 'ROLE', 'ID']))
+    ctx.out(table(personas.map(p => [p.handle, p.authKind, p.tenantRef ?? '', p.privilege ?? '', p.entitlement?.price ?? '', p.roleLabel,
+      p.id]), ['HANDLE', 'KIND', 'TENANT', 'PRIVILEGE', 'PLAN', 'ROLE', 'ID']))
     return 0
   })
 }
@@ -246,6 +255,20 @@ function checkLoginUrlOrigin(loginUrl, origins) {
 }
 
 /**
+ * The lab booted from the repo holding the cwd, when it is the persona's project (null otherwise).
+ * @param {string} home @param {string} cwd @param {PersonaProject} project
+ * @returns {{ repo: string, name: string } | null} `name`: the lab's compose project
+ */
+export function personaLab(home, cwd, project) {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    const name = labProjectName(dir)
+    const record = readLabRecord(home, name)
+    if (record !== null) return record.projectId === project.projectId ? { repo: dir, name } : null
+    if (dirname(dir) === dir) return null
+  }
+}
+
+/**
  * The lab's Clerk (`lab-clerk.mjs`) when the persona's project is the lab booted from the repo holding the cwd: its
  * Frontend API is (re)registered as the project's sign-in provider (the server attaches it to the persona as an
  * auth-only origin, never one of the persona's origins), and `--create-in-clerk` creates the user with the lab's
@@ -254,12 +277,8 @@ function checkLoginUrlOrigin(loginUrl, origins) {
  * @returns {import('./lab-clerk.mjs').PersonaClerk}
  */
 function labClerk(home, cwd, project) {
-  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-    const name = labProjectName(dir)
-    const record = readLabRecord(home, name)
-    if (record !== null) return record.projectId === project.projectId ? personaClerk(home, name, dir) : { kind: 'none' }
-    if (dirname(dir) === dir) return { kind: 'none' }
-  }
+  const lab = personaLab(home, cwd, project)
+  return lab === null ? { kind: 'none' } : personaClerk(home, lab.name, lab.repo)
 }
 
 /** A Playwright `storageState.json` export, sent as-is; its contents never reach an error message. */

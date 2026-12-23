@@ -7,8 +7,9 @@
  */
 
 import { createHmac } from 'node:crypto'
-import { PersonaAuthError } from './persona-auth-types.ts'
+import { CLOSE_AFTER_SIGN_IN, PersonaAuthError } from './persona-auth-types.ts'
 import type {
+  AfterSignIn,
   AuthenticateResult,
   CredentialPlaintextGrant,
   PersonaAuthStrategyDeps,
@@ -135,6 +136,7 @@ export async function browserLoginStrategy(
   signal?: AbortSignal,
   tenantId?: string | null,
   persist = true,
+  afterSignIn: AfterSignIn = CLOSE_AFTER_SIGN_IN,
 ): Promise<AuthenticateResult> {
   deps.killSwitch.assertAllowed(tenantId ?? null)
   if (signal?.aborted) {
@@ -480,6 +482,10 @@ export async function browserLoginStrategy(
     )
     session.custodyManifest = captureCustodyManifest(capture)
     deps.finishSession(persona.sessionPath, session, persist)
+    if (afterSignIn.kind === 'use_page') {
+      deps.killSwitch.assertAllowed(tenantId ?? null)
+      await afterSignIn.run(page)
+    }
     const claims = session.headerType === 'bearer' ? decodeJwtPayload(session.value) : null
     return {
       personaId: persona.id,

@@ -1,7 +1,9 @@
 // The Stripe API routes the layer answers itself (Emulate has none of them): subscriptions, subscription schedules,
 // invoices, invoice payments, payment methods, customer search, the account, billing portal sessions, test clocks,
 // webhook endpoints and events. Each route reads its decoded params and answers a Stripe object or list; the caller
-// (`services/stripe.mjs`) expands, publishes the queued events and sends it.
+// (`services/stripe.mjs`) expands, publishes the queued events and sends it. `/kovo/webhook_deliveries` is Kovo's own
+// (Stripe has no such API route): what the app's endpoint answered to each event about one customer, and sending those
+// events again, for `kovo persona subscribe`.
 import {
   StripeError,
   bool,
@@ -117,6 +119,20 @@ export function billingRoutes({ ledger, subs, webhooks, portalOrigin, now }) {
   /** @type {Map<string, StripeObject>} */
   const portals = new Map()
   const subscriptionOf = inv => inv.parent?.subscription_details?.subscription ?? null
+
+  /** One customer's webhook deliveries, and how many endpoints the lab has at all. @param {string} customer */
+  const deliveries = customer => ({
+    object: 'kovo.webhook_deliveries',
+    endpoints: webhooks.endpoints().length,
+    data: webhooks.deliveriesOf(customer),
+  })
+  /** @param {Params} params */
+  const customerParam = params => {
+    const customer = str(params.customer, 'customer')
+    if (customer === null)
+      throw new StripeError(400, 'Missing required param: customer.', { param: 'customer' })
+    return customer
+  }
 
   /** @param {Params} params @param {string} key */
   const filter = (params, key) => str(params[key], key)
@@ -529,6 +545,19 @@ export function billingRoutes({ ledger, subs, webhooks, portalOrigin, now }) {
         ({ params, path }) => listPage(webhooks.events(filter(params, 'type')), params, path),
       ],
       ['GET', '/v1/events/:id', ({ ids }) => webhooks.event(ids[0])],
+      ['GET', '/kovo/webhook_deliveries', ({ params }) => deliveries(customerParam(params))],
+      [
+        'POST',
+        '/kovo/webhook_deliveries/resend',
+        ({ params }) => {
+          const customer = customerParam(params)
+          const which = str(params.which, 'which')
+          if (which !== 'failed' && which !== 'all')
+            throw new StripeError(400, 'Invalid which: must be failed or all.', { param: 'which' })
+          webhooks.resend(customer, which)
+          return deliveries(customer)
+        },
+      ],
     ],
   }
   return {

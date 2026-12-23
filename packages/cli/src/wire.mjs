@@ -244,6 +244,8 @@ export const SERVER_FNS = Object.freeze({
   testPersonaAuthAction: fn('src/actions.ts', 'POST'),
   registerLabSignInProvider: fn('src/actions.ts', 'POST'),
   registerLabVendorRoutes: fn('src/actions.ts', 'POST'),
+  recordPersonaEntitlement: fn('src/actions.ts', 'POST'),
+  payPersonaCheckout: fn('src/actions.ts', 'POST'),
   registerBrowserSessionPersona: fn('src/actions-auth-capture.ts', 'POST'),
 })
 

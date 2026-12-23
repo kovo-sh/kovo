@@ -129,6 +129,7 @@ function applyKnownSchemaDriftRepairs(
     ctx.ensureColumn('personas', 'parent_tenant_ref', 'TEXT')
     ctx.ensureColumn('personas', 'platform_scope', 'INTEGER NOT NULL DEFAULT 0')
     ctx.ensureColumn('personas', 'privilege', 'TEXT')
+    ctx.ensureColumn('personas', 'entitlement', 'TEXT')
   }
   if (ctx.tableExists('runs'))
     ctx.ensureColumn('runs', 'allow_web_search', 'INTEGER NOT NULL DEFAULT 1')

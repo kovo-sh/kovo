@@ -125,6 +125,16 @@ export interface PlaywrightFormPage {
   close(): Promise<void>
 }
 
+/**
+ * What a completed browser sign-in does with its signed-in page before the browser closes: nothing, or one step on that
+ * page (`persona-checkout.ts`). The step reports its own outcome and never throws: the session is already captured.
+ */
+export type AfterSignIn =
+  | { readonly kind: 'close' }
+  | { readonly kind: 'use_page'; readonly run: (page: PlaywrightFormPage) => Promise<void> }
+
+export const CLOSE_AFTER_SIGN_IN: AfterSignIn = Object.freeze({ kind: 'close' })
+
 interface PlaywrightFormRoute {
   request(): {
     url(): string

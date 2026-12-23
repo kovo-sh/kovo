@@ -6,6 +6,8 @@ import {
 } from '../../boundary/custody/vault.ts'
 import { registerLabSignInProvider as registerProvider } from '../../boundary/custody/lab-sign-in-providers.ts'
 import { registerLabVendorRoutes as registerRoutes } from '../../boundary/custody/lab-vendor-routes.ts'
+import { recordPersonaEntitlement as recordEntitlement } from '../../boundary/custody/persona-entitlement.ts'
+import { payPersonaCheckout as payCheckout } from '../../boundary/auth/persona-checkout.ts'
 import { testPersonaAuth } from '../../worker-session-reader.ts'
 import type { ActionContext } from '../action-context.ts'
 
@@ -33,6 +35,14 @@ function checkPersonaAuth({ store, execution }: ActionContext, data: Parameters<
   return testPersonaAuth(store(), execution().broker, data, execution().personaAuth)
 }
 
+function recordPersonaEntitlement({ store }: ActionContext, data: Parameters<typeof recordEntitlement>[1]) {
+  return recordEntitlement(store(), data)
+}
+
+function payPersonaCheckout({ store, execution }: ActionContext, data: Parameters<typeof payCheckout>[2]) {
+  return payCheckout(store(), execution().personaAuth, data)
+}
+
 /** Handler table backing the server functions; each entry is `(ctx: ActionContext, data)` (or a subset). */
 export const personasRpc = Object.freeze({
   registerPersona,
@@ -41,4 +51,6 @@ export const personasRpc = Object.freeze({
   registerLabSignInProvider,
   registerLabVendorRoutes,
   checkPersonaAuth,
+  recordPersonaEntitlement,
+  payPersonaCheckout,
 })

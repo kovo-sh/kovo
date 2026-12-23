@@ -3,15 +3,19 @@
 import { createHash } from 'node:crypto'
 
 /**
+ * @typedef {{ price: string, status: string, customer: string, subscription: string,
+ *   webhooks: 'delivered' | 'failed' | 'pending' | 'none' }} PersonaEntitlement what `kovo persona subscribe` recorded:
+ *   the Stripe price and subscription status, their ids, and whether the app accepted the webhooks about it
  * @typedef {{ id: string, handle: string, roleLabel: string, tenantRef: string | null, privilege: string | null,
- *   authKind: string, adapter: string | null, originAllowlist: string[], accountKey: string | null }} PersonaView
+ *   entitlement: PersonaEntitlement | null, authKind: string, adapter: string | null, originAllowlist: string[],
+ *   accountKey: string | null }} PersonaView
  *   `adapter` is the stored login adapter (`browser_session`, `json`, `imported`), null for cookie/bearer/header;
  *   `accountKey` is a SHA-256 digest of the account the persona signs in as (its stored sign-in email), null when the
  *   server holds no sign-in identity for it (cookie, bearer, header and captured-session personas)
  * @typedef {{ duplicates: string[][], unconfirmed: string[] }} PersonaAccounts `duplicates`: handles that sign in as
  *   one account (counted once); `unconfirmed`: handles Kovo cannot tell apart from the others (no sign-in identity)
  * @typedef {{ kind: 'resolved', personas: PersonaView[] } | { kind: 'unknown', refs: string[] }} PersonaResolution
- * @typedef {'cross_tenant' | 'privilege'} PersonaPair
+ * @typedef {'cross_tenant' | 'privilege' | 'entitlement'} PersonaPair
  * @typedef {{ kind: 'covered', pairs: PersonaPair[], notApplicable: PersonaPair[], accounts: PersonaAccounts,
  *     hint: string }
  *   | { kind: 'thin', pairs: PersonaPair[], missing: PersonaPair[], accounts: PersonaAccounts, hint: string }
@@ -34,6 +38,7 @@ export function personaView(p) {
     roleLabel: String(p?.roleLabel ?? ''),
     tenantRef: typeof p?.tenantRef === 'string' ? p.tenantRef : null,
     privilege: typeof p?.privilege === 'string' ? p.privilege : null,
+    entitlement: p?.entitlement ?? null,
     authKind: String(p?.authKind ?? ''),
     adapter: typeof p?.loginConfig?.adapter === 'string' ? p.loginConfig.adapter : null,
     originAllowlist: Array.isArray(p?.originAllowlist) ? p.originAllowlist.map(String) : [],
@@ -75,18 +80,37 @@ const COVERAGE_HINT = Object.freeze({
     + 'same --tenant; without roles, give each user its own --tenant.',
   privilege: 'Add a test account with a different --privilege in the same --tenant as an existing one so Kovo can '
     + 'test access between roles.',
+  entitlement: 'Every account has a paid plan: add one you do not subscribe (in the same --tenant, or in another when a '
+    + 'plan belongs to the whole tenant) so Kovo can test that paid features are closed to free accounts.',
 })
 const SINGLE_TENANT_NOTE = 'Cross-tenant access is not applicable: every account is in one tenant, as in a single-tenant '
-  + 'app with roles. If the app has tenants, add a member in another tenant (kovo persona add --tenant <other-tenant> '
+  + 'app with roles or paid plans. If the app has tenants, add a member in another tenant (kovo persona add --tenant <other-tenant> '
   + '...).'
 
+/** The subscription statuses that give an account its paid plan. */
+const PAID_STATUSES = Object.freeze(['active', 'trialing'])
+
 /**
- * The comparison pairs a persona set covers, from the attested `tenantRef` and `privilege` fields only (the topology
- * the lab seeding reports): `cross_tenant` = two personas with different tenants; `privilege` = two personas in one
+ * Whether an account pays, from what `kovo persona subscribe` recorded: `unknown` when the subscription is not active or
+ * the app did not accept (or has not yet accepted) the webhooks about it, so the app may not have granted the plan.
+ * @param {PersonaView} p @returns {'paid' | 'free' | 'unknown'}
+ */
+function billingOf({ entitlement }) {
+  if (entitlement === null) return 'free'
+  const told = entitlement.webhooks !== 'failed' && entitlement.webhooks !== 'pending'
+  return told && PAID_STATUSES.includes(entitlement.status) ? 'paid' : 'unknown'
+}
+
+/**
+ * The comparison pairs a persona set covers, from the attested `tenantRef` and `privilege` fields (the topology
+ * the lab seeding reports) and the recorded `entitlement` only: `cross_tenant` = two personas with different tenants;
+ * `privilege` = two personas in one
  * tenant with different privileges. A persona without a tenant joins no pair, and one without a privilege joins no
  * privilege pair. `privilege` counts as missing only when the set itself shows roles (two different privileges) and
  * no tenant holds two of them. Two roles in one tenant with no second tenant is a single-tenant app with roles: it
- * covers `privilege`, and `cross_tenant` is not applicable. Advisory: it never blocks a scan.
+ * covers `privilege`, and `cross_tenant` is not applicable. `entitlement` = one paid and one free account, in one tenant
+ * (which, like two roles, makes a single-tenant set covered) or in two (an app that bills whole tenants has no other
+ * pair); it counts as missing only when the set shows a paid account and no free one. Advisory: it never blocks a scan.
  * @param {PersonaView[]} personas @returns {PersonaCoverage}
  */
 export function personaCoverage(personas) {
@@ -95,23 +119,38 @@ export function personaCoverage(personas) {
   const attributed = counted.filter(p => p.tenantRef !== null)
   let crossTenant = false
   let privilege = false
+  let plansInTenant = false
   attributed.forEach((a, i) => {
     for (const b of attributed.slice(i + 1)) {
-      if (a.tenantRef !== b.tenantRef) crossTenant = true
-      else if (a.privilege !== null && b.privilege !== null && a.privilege !== b.privilege) privilege = true
+      if (a.tenantRef !== b.tenantRef) {
+        crossTenant = true
+        continue
+      }
+      if (a.privilege !== null && b.privilege !== null && a.privilege !== b.privilege) privilege = true
+      const plans = [billingOf(a), billingOf(b)]
+      if (plans.includes('paid') && plans.includes('free')) plansInTenant = true
     }
   })
   const hasRoles = new Set(counted.map(p => p.privilege).filter(p => p !== null)).size > 1
+  const billing = new Set(counted.map(billingOf))
+  const hasPaid = billing.has('paid')
+  const entitlement = hasPaid && billing.has('free')
   /** @type {PersonaPair[]} */
-  const pairs = [...(crossTenant ? ['cross_tenant'] : []), ...(privilege ? ['privilege'] : [])]
+  const pairs = [
+    ...(crossTenant ? ['cross_tenant'] : []), ...(privilege ? ['privilege'] : []), ...(entitlement ? ['entitlement'] : []),
+  ]
   /** @type {PersonaPair[]} */
-  const missing = [...(crossTenant ? [] : ['cross_tenant']), ...(hasRoles && !privilege ? ['privilege'] : [])]
+  const missing = [
+    ...(crossTenant || privilege || plansInTenant ? [] : ['cross_tenant']),
+    ...(hasRoles && !privilege ? ['privilege'] : []),
+    ...(hasPaid && !entitlement ? ['entitlement'] : []),
+  ]
+  const singleTenant = !crossTenant && (privilege || plansInTenant)
   const { duplicates, unconfirmed, note } = accounts
   const said = notes => notes.filter(Boolean).join(' ')
-  if (!missing.length) return { kind: 'covered', pairs, notApplicable: [], accounts: { duplicates, unconfirmed }, hint: note }
-  if (privilege && !crossTenant) {
-    return { kind: 'covered', pairs, notApplicable: ['cross_tenant'], accounts: { duplicates, unconfirmed },
-      hint: said([SINGLE_TENANT_NOTE, note]) }
+  if (!missing.length) {
+    return { kind: 'covered', pairs, notApplicable: singleTenant ? ['cross_tenant'] : [], accounts: { duplicates, unconfirmed },
+      hint: said([singleTenant ? SINGLE_TENANT_NOTE : '', note]) }
   }
   const hint = personas.length ? said([...missing.map(m => COVERAGE_HINT[m]), note]) : COVERAGE_HINT.empty
   return { kind: 'thin', pairs, missing, accounts: { duplicates, unconfirmed }, hint }
