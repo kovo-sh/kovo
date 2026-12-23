@@ -29,6 +29,7 @@ import {
   calibratedConfirmedSeverity,
   confirmedCvssOf,
   kernelCustodyReceiptRow,
+  kernelCustodyTenancyOf,
   type ConfirmedSeverityInput,
   type KernelCustodyActor,
 } from '../../verify/confirmed-finding-copy.ts'
@@ -285,6 +286,8 @@ interface ResolvedReceiptTarget {
   readonly pathAndQuery: string
   readonly method: string
   readonly actor: KernelCustodyActor
+  /** Fact-log tenant of the host's decisive probe exchange; `null` for any other attribution (never a crossing). */
+  readonly probeTenant: string | null
   readonly operationKey: string | undefined
 }
 
@@ -299,22 +302,23 @@ function resolveReceiptTarget(
   recorded: readonly Readonly<HostExchangeFact>[],
 ): ResolvedReceiptTarget | null {
   const browserExec = resolveOracleRoute(r.oracle)?.settlement === 'browser_exec'
-  const ofExchange = (fact: Readonly<HostExchangeFact> | undefined) =>
+  const ofExchange = (fact: Readonly<HostExchangeFact> | undefined, decisiveProbe: boolean) =>
     fact && !browserExec
       ? {
           origin: fact.origin,
           pathAndQuery: fact.pathAndQuery,
           method: fact.method,
           actor: custodyActorOf(fact),
+          probeTenant: decisiveProbe ? fact.actorTenant : null,
           operationKey: fact.operation.operationKey,
         }
       : null
   const t = r.target
   switch (t.kind) {
     case 'probe_exchange':
-      return ofExchange(factLog.getExchange(t.exchangeId))
+      return ofExchange(factLog.getExchange(t.exchangeId), true)
     case 'last_cited_exchange':
-      return ofExchange(recorded.at(-1))
+      return ofExchange(recorded.at(-1), false)
     case 'executing_page':
       // The executing page is a GET navigation; its actor is the planting write's (the cited exchange), if any.
       return browserExec
@@ -323,6 +327,7 @@ function resolveReceiptTarget(
             pathAndQuery: t.page.path,
             method: 'GET',
             actor: custodyActorOf(recorded.at(-1)),
+            probeTenant: null,
             operationKey: undefined,
           }
         : null
@@ -341,6 +346,7 @@ function resolveReceiptTarget(
             pathAndQuery: fact.pathAndQuery,
             method: fact.method,
             actor: custodyActorOf(fact),
+            probeTenant: null,
             operationKey: fact.operation.operationKey,
           }
         : null
@@ -448,6 +454,11 @@ function persistHostConfirmedReceipt(
     exchangeIds,
     oobEventIds,
     actor: target.actor,
+    tenancy: kernelCustodyTenancyOf({
+      pairing: resolveOracleRoute(r.oracle)?.spec.personas ?? null,
+      probeTenant: target.probeTenant,
+      citedTenants: recorded.map(f => f.actorTenant),
+    }),
     confirmed: r.confirmed,
     rule: `coding_prove:${r.oracle}`,
     reason,
