@@ -77,40 +77,40 @@ const isFailureMember = (k: string, v: unknown): boolean => isStructuredFailure(
 const servesStructure = (v: unknown): boolean =>
   typeof v === 'object' && v !== null && Object.values(v).some(c => c !== null && c !== undefined)
 /**
- * c60-1dcbcc04cf P2: protocol-reserved response metadata members beside a failure, never served data: the GraphQL
- * response map's `extensions` (GraphQL spec, Response Format: reserved for protocol extensions such as a `traceId`) and
- * the error model's `details` (`google.rpc.Status` / AIP-193 error details).
+ * A nested (wrapped) failure item serves data unless it is nothing but its failure: any non-failure member, scalar or
+ * `null` included (`{"errors":[..],"result":"ok"}`, `{"ok":false,"message":"refused"}`), may be a succeeded item's
+ * result beside an item-level error list. Only the top-level envelope reads scalars as metadata.
  */
-const isEnvelopeMetadata = (k: string): boolean => k === 'extensions' || k === 'details'
+const nestedFailureServes = (v: unknown): boolean =>
+  typeof v === 'object' && v !== null && Object.entries(v).some(([k, c]) => !isFailureMember(k, c))
 /**
  * A member value beside a structured failure that served data. A batch array (top-level or wrapped, c60-1dcbcc04cf P1:
  * `{"errors":[{"index":1}],"results":[null]}`) serves when any slot is a non-failure (a `null` succeeded void item
- * included) or itself serves partial data; an all-error batch never does. A record serves when it is no failure and
- * holds a non-null child, or is a failure serving partial data. A scalar is envelope metadata (`id`, `message`, `code`).
+ * included) or a failure item carrying anything beside its failure. A non-failure record serves when it holds a non-null
+ * child; a failure record by {@link nestedFailureServes}. A scalar is envelope metadata (`id`, `message`, `code`).
+ * kernel-r305-qa-207-leak7-p0-ada830ccc2: no member name is reserved metadata (`extensions` / `details` beside a
+ * failure may carry a succeeded item's data), so every non-failure structured member is read (veto fail closed).
  */
 const servesData = (v: unknown): boolean => {
-  if (Array.isArray(v))
-    return v.some(it => !isStructuredFailure(it) || failureServesPartialData(it))
+  if (Array.isArray(v)) return v.some(it => !isStructuredFailure(it) || nestedFailureServes(it))
   if (!isRecord(v)) return false
-  return isStructuredFailure(v) ? failureServesPartialData(v) : servesStructure(v)
+  return isStructuredFailure(v) ? nestedFailureServes(v) : servesStructure(v)
 }
 /**
  * c60-ebbb1d7765: a whole-`2xx` structured failure that still served data beside it, a mixed / partial batch: a batch
  * array holding a non-failure slot (a succeeded tRPC / JSON-RPC / REST item, a `null` / scalar slot included, as in
  * the multiplexed reader: a non-record slot is never positively dataless) or an item serving data beside its own
- * failure, or an envelope with a non-failure, non-metadata member serving data ({@link servesData}:
+ * failure, or an envelope with a non-failure member serving data ({@link servesData}:
  * `{"ok":false,"results":[{...}]}`, `{"errors":[...],"results":[null]}`, GraphQL `data` holding a non-null root).
- * Scalar members (`id`, `jsonrpc`, `message`, `code`) and protocol metadata members ({@link isEnvelopeMetadata}) beside
- * a failure are envelope metadata. Never a whole refusal, a denial or a failed grace-opener; credit readers already
- * refuse it (`isStructuredFailure`). `false` for a body that carries no structured failure at all.
+ * Scalar members (`id`, `jsonrpc`, `message`, `code`) beside a top-level failure are envelope metadata. Never a whole
+ * refusal, a denial or a failed grace-opener; credit readers already refuse it (`isStructuredFailure`). `false` for a body that carries no structured failure at all.
  */
 export function failureServesPartialData(json: unknown): boolean {
   if (!isStructuredFailure(json)) return false
   // qa-207 P0 2a851ed4b0: every non-failure slot counts, `null` included (a succeeded void item serializes as `null`).
-  if (Array.isArray(json)) return servesData(json)
-  return Object.entries(json as Obj).some(
-    ([k, v]) => !isFailureMember(k, v) && !isEnvelopeMetadata(k) && servesData(v),
-  )
+  if (Array.isArray(json))
+    return json.some(it => !isStructuredFailure(it) || failureServesPartialData(it))
+  return Object.entries(json as Obj).some(([k, v]) => !isFailureMember(k, v) && servesData(v))
 }
 
 /** A sealed response: complete raw text (`''` = a recorded empty body), its JSON (`undefined` = not JSON), and `text/html`. */

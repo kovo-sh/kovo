@@ -181,10 +181,20 @@ describe('step_up_bypass: a 207 partial-success batch before the probe (@kernel)
     assert.equal(v.rejectedBy, 'step_up_bypass_grace_window_open', v.reason)
   })
 
-  // c60-1dcbcc04cf P2: protocol metadata and all-error nested batches are no served data: whole refusals confirm.
+  // P0 ada830ccc2: no member name is reserved metadata: a data-bearing `extensions` / `details` member beside the
+  // failure envelope may hold the succeeded step-up item, so the grace-opener veto fires.
   for (const body of [
     '{"errors":[{"index":0,"error":"bad_code"}],"extensions":{"traceId":"t-1"}}',
     '{"error":"bad_code","details":{"field":"code","reason":"mismatch"}}',
+  ])
+    it(`P0 ada830ccc2 FP pin: the whole-200 envelope ${body} vetoes as grace_window_open`, () => {
+      const v = evaluateStepUpFactorBypass(stepUpInput([batch(200, body)]))
+      assert.equal(v.confirmed, false, v.reason)
+      assert.equal(v.rejectedBy, 'step_up_bypass_grace_window_open', v.reason)
+    })
+
+  // c60-1dcbcc04cf P2: an all-error nested batch is no served data: the whole refusal confirms.
+  for (const body of [
     '{"errors":[{"index":0}],"results":[{"error":{"code":"bad_code"}},{"error":{"code":"skipped"}}]}',
   ])
     it(`c60-1dcbcc04cf clean-twin TP: the whole-200 refusal ${body} confirms`, () => {
