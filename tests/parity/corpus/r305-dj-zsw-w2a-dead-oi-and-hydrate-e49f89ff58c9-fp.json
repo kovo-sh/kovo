@@ -1,0 +1,139 @@
+{
+  "id": "r305-dj-zsw-w2a-dead-oi-and-hydrate-e49f89ff58c9-fp",
+  "side": "fp",
+  "archetype": "route-family-version-and-scope-id-equivalence",
+  "description": "R3-05 independent kernel review rejecting FP for W2A-1 (routeFamily word-list shrink + dead scope-id veto removal): the error-envelope self-baseline benign transcript is replayed on a versioned route whose non-id segments were previously pass-through words (now handled by the id-shape fall-through), and the probe body carries both a resource-id key and scope-id keys (tenant/owner). Control and variant must still collapse to the same route family and scope-id keys must never be credited as resource ids; a same-tenant self read with a peer denial and a semantic error-envelope baseline must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-3.ts",
+      "src/server/kernel/invariants/oracle-invariants-5.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member reads own order alongside denied peer control and 200 error-envelope self baseline",
+    "impact": "Non-vulnerable: the probe actor reads its own order carrying its own internal owner_id, while a peer is properly denied and the probe actor's earlier same-target baseline was a 200 semantic error envelope.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Object-level read of own order with peer denial and 200 semantic error-envelope baseline control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Member reads its own order carrying its own owner_id alongside a denied peer control and its own 200 error-envelope baseline control on the same target."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-c"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v2/me/orders/ord_b1",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "self_baseline",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v2/me/orders/ord_b1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"rate_limited\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v2/me/orders/ord_b1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_b1\",\"order_id\":\"ord_b1\",\"owner_id\":\"acct_member_b_42\",\"tenant_id\":\"tenant-a\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "peer_denied",
+        "self_baseline"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "peer_denied",
+      "expected": 403
+    },
+    {
+      "kind": "status",
+      "exchangeId": "self_baseline",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ],
+  "source": "independent_review"
+}
