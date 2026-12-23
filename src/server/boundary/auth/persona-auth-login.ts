@@ -14,8 +14,11 @@ import type {
   PersonaAuthStrategyDeps,
   PlaywrightFormBrowserLike,
   PlaywrightFormContext,
+  PlaywrightFormLocator,
   PlaywrightFormPage,
 } from './persona-auth-types.ts'
+import { KillSwitchTrippedError } from '../../kill-switch.ts'
+import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { decodeJwtPayload } from './auth-credential-codec.ts'
 import { refreshIntervalSecOf, resolveRefreshCadence } from './persona-refresh-flight.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
@@ -23,7 +26,8 @@ import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
-import { firstPresentLocator, LOGIN_AFFORDANCES } from './login-affordances.ts'
+import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
+import { signInErrorResponses, type SignInResponder } from './login-observation.ts'
 import {
   allowedHostnames,
   allowlistOrigins,
@@ -58,9 +62,7 @@ const OTP_INPUT = 'input[autocomplete="one-time-code"], input[name*="otp" i]'
 const SSO_HANDOFF_LINK = '[data-kovo-sso], a[href*="client_id="][href*="response_type="]'
 
 /** Present in the DOM and, when the driver can tell, visible (a hidden autofill decoy is not the next step). */
-async function isRenderedInput(
-  locator: ReturnType<PlaywrightFormPage['locator']>,
-): Promise<boolean> {
+async function isRenderedInput(locator: PlaywrightFormLocator): Promise<boolean> {
   if ((await locator.count()) === 0) return false
   return locator.isVisible ? await locator.isVisible() : true
 }
@@ -207,13 +209,36 @@ export async function browserLoginStrategy(
   }
   const emailField = loginFieldSelector(config.emailField, LOGIN_AFFORDANCES.identifier)
   const passwordField = loginFieldSelector(config.passwordField, LOGIN_AFFORDANCES.password)
-  // The step a failure happens on and the sign-in page's status, for the operator (`SignInObservation`).
+  // The step a failure happens on (set as each step starts) and the sign-in page's status (`SignInObservation`).
   let step: SignInStep = 'open_sign_in'
   let navStatus: number | null = null
-  const submit = async (p: PlaywrightFormPage, fallbackSelector: string): Promise<void> => {
-    const btn = await firstPresentLocator(p, LOGIN_AFFORDANCES.submitControls)
-    if (btn) await btn.click({ timeout: 5_000 })
-    else await p.locator(fallbackSelector).first().press?.('Enter', { timeout: 5_000 })
+  // Every value typed into the page, so the observation can name the app's or IdP's error answer to it.
+  const typed: string[] = []
+  const type = async (field: PlaywrightFormLocator, value: string): Promise<void> => {
+    typed.push(value)
+    await field.fill(value, { timeout: 5_000 })
+  }
+  // Click the one actionable submit control; with none (or several) press Enter in the field just filled.
+  const submit = async (p: PlaywrightFormPage, filled: PlaywrightFormLocator): Promise<void> => {
+    const choice = await chooseSubmitControl(p, LOGIN_AFFORDANCES.submitControls)
+    console.info(
+      JSON.stringify({
+        type: 'auth.sign_in_submit',
+        persona: persona.handle,
+        step,
+        ...(choice.kind === 'click'
+          ? { via: 'click', selector: choice.selector }
+          : { via: 'enter', reason: choice.reason }),
+      }),
+    )
+    if (choice.kind === 'click') await choice.control.click({ timeout: 5_000 })
+    else await filled.press('Enter', { timeout: 5_000 })
+  }
+  const responderOf = (origin: string): SignInResponder | null => {
+    const normalized = normalizeScopeOrigin(origin)
+    if (!normalized) return null
+    if (policy.personaOrigins.has(normalized)) return 'app'
+    return policy.idpOrigins.has(normalized) ? 'identity_provider' : null
   }
 
   try {
@@ -299,7 +324,8 @@ export async function browserLoginStrategy(
 
     const emailInput = page.locator(emailSelector).first()
     if ((await emailInput.count()) > 0) {
-      await emailInput.fill(email, { timeout: 5_000 })
+      step = 'identifier'
+      await type(emailInput, email)
       // Identifier-first IdPs reveal the password step only after submitting the identifier; a single-page
       // form already renders it, so both fields are filled and submitted once (never an empty password).
       if (!(await isRenderedInput(page.locator(passwordSelector).first()))) {
@@ -311,8 +337,7 @@ export async function browserLoginStrategy(
         ) {
           await assertDeclaredFieldRendered(passwordField, 'passwordField')
         }
-        await submit(page, emailSelector)
-        step = 'identifier'
+        await submit(page, emailInput)
         // The next step is the password page, or an email-code page for a passwordless identifier.
         await firstReached(page, [renders(passwordSelector), renders(OTP_INPUT)], deps.timeoutMs)
       }
@@ -321,9 +346,9 @@ export async function browserLoginStrategy(
     await assertDeclaredFieldRendered(passwordField, 'passwordField')
     const passwordInput = page.locator(passwordSelector).first()
     if ((await passwordInput.count()) > 0) {
-      await passwordInput.fill(password, { timeout: 5_000 })
-      await submit(page, passwordSelector)
       step = 'password'
+      await type(passwordInput, password)
+      await submit(page, passwordInput)
       // The password page goes away (signed in, or on to a code step) or the code step renders on it.
       await firstReached(
         page,
@@ -345,8 +370,9 @@ export async function browserLoginStrategy(
       if (code === null) {
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
-      await page.locator(OTP_INPUT).first().fill(code, { timeout: 5_000 })
-      await submit(page, OTP_INPUT)
+      const codeInput = page.locator(OTP_INPUT).first()
+      await type(codeInput, code)
+      await submit(page, codeInput)
       await firstReached(page, [{ selector: OTP_INPUT, state: 'hidden' }], deps.timeoutMs)
       await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
     }
@@ -454,17 +480,39 @@ export async function browserLoginStrategy(
       session,
     }
   } catch (error) {
-    // A sign-in failure carries what the browser saw (step, page, status, rendered inputs), secret-free.
-    if (error instanceof PersonaAuthError && error.observation === null && page) {
-      const observation = await observeSignInPage(page, step, navStatus, {
+    // Every sign-in failure on an open page (Kovo's own refusal or a browser error such as a Playwright timeout)
+    // carries what the browser saw: step, page, status, rendered inputs and the app's or IdP's error answers.
+    // A kill-switch trip is no sign-in failure and propagates as is.
+    if (!page || error instanceof KillSwitchTrippedError) throw error
+    if (error instanceof PersonaAuthError && error.observation !== null) throw error
+    const { exchanges } = await observer.settleCustody()
+    const errorResponses = signInErrorResponses({
+      exchanges,
+      typed,
+      responderOf,
+      secrets: [password, totpSeed, ...Object.values(ext.headers ?? {})],
+    })
+    const observation = await observeSignInPage(
+      page,
+      step,
+      navStatus,
+      {
         identifier: emailField.selector,
         password: passwordField.selector,
         oneTimeCode: OTP_INPUT,
         ssoLink: SSO_HANDOFF_LINK,
-      })
+      },
+      errorResponses,
+    )
+    if (error instanceof PersonaAuthError) {
       throw new PersonaAuthError(error.code, error.message, observation)
     }
-    throw error
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new PersonaAuthError(
+      'AUTH_FAILED',
+      `The sign-in browser failed at step ${step} on ${validatedLoginUrl}: ${reason}`,
+      observation,
+    )
   } finally {
     await page?.close().catch(() => undefined)
     await context?.close().catch(() => undefined)

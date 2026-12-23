@@ -10,7 +10,7 @@ import { describe, it } from 'node:test'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { sourceMassAssignPremise } from '../src/server/verify/coding-prove/prove-mass-assign-premise.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { proveHostTestPorts, sealedRoundEvidence } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const OPENAPI_DOC = {
@@ -100,8 +100,9 @@ const write = (seq: number, span: Spec['span']): Spec => ({
 /** Source the premise over `specs` (completion order = `seq`), each host span stamped on the round's host counter. */
 function source(specs: readonly Spec[]) {
   const spans = new Map(specs.map(s => [s.id, s.span]))
+  const exchanges = [...specs].sort((a, b) => a.seq - b.seq).map(exchangeOf)
   const core = buildProveHostCore({
-    ...proveHostTestPorts(),
+    ...proveHostTestPorts(sealedRoundEvidence(exchanges)),
     runId: 'nonkernel-host-order-custody',
     targetOrigin: ORIGIN,
     personas: [
@@ -109,7 +110,6 @@ function source(specs: readonly Spec[]) {
     ],
     send: async () => ({ status: 200, headers: {}, body: '{}' }),
   })
-  const exchanges = [...specs].sort((a, b) => a.seq - b.seq).map(exchangeOf)
   const probeEx = exchanges.find(e => e.exchangeId === 'probe')!
   return sourceMassAssignPremise({
     core,

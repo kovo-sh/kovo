@@ -93,6 +93,14 @@ export interface Wire {
   readonly location: string
 }
 
+/**
+ * What `send()` returns: the `Wire` triple plus the raw response `Headers` (`set-cookie` via `getSetCookie()`,
+ * `content-type`, `content-security-policy`). `Wire` itself stays the minimal literal-constructible shape.
+ */
+export interface WireResponse extends Wire {
+  readonly headers: Headers
+}
+
 /** Who a request authenticates as: a bearer principal, a raw header set (Basic, cookie, ...) or nobody. */
 export type SendAs = GauntletPrincipal | null
 
@@ -116,7 +124,7 @@ export async function send(
   target: GauntletTarget,
   path: string,
   init: SendInit = {},
-): Promise<Wire> {
+): Promise<WireResponse> {
   if (init.body !== undefined && init.form !== undefined)
     throw new Error('flash-gauntlet: send() takes a JSON body or a form, not both')
   const headers = new Headers(init.headers)
@@ -136,7 +144,69 @@ export async function send(
     signal: target.signal,
     ...(body === undefined ? {} : { body }),
   })
-  return { status: res.status, body: await res.text(), location: res.headers.get('location') ?? '' }
+  return {
+    status: res.status,
+    body: await res.text(),
+    location: res.headers.get('location') ?? '',
+    headers: res.headers,
+  }
+}
+
+/**
+ * A loopback outbound-callback sink (127.0.0.1, ephemeral port) for server-side fetch probes: `GET /r/<token>` answers
+ * `200 text/plain` with a fresh per-token random hex secret, so a probe sees both the blind hit (`hits`) and whether
+ * the app read the secret back to a caller (`secret` appearing in a later response). Any other path is a 404 and
+ * counts no hit. The sink closes on `close()` or when the cell's `target.signal` aborts.
+ */
+export interface CallbackSink {
+  /** `http://127.0.0.1:<port>/r/<token>`. */
+  readonly url: (token: string) => string
+  /** The body the sink answers for `token` (minted on first use). */
+  readonly secret: (token: string) => string
+  /** How many requests reached `/r/<token>`. */
+  readonly hits: (token: string) => number
+  readonly close: () => Promise<void>
+}
+
+export async function openCallbackSink(target: GauntletTarget): Promise<CallbackSink> {
+  const secrets = new Map<string, string>()
+  const hitCounts = new Map<string, number>()
+  const secretOf = (token: string): string => {
+    const known = secrets.get(token)
+    if (known !== undefined) return known
+    const minted = `cb_${hex(16)}`
+    secrets.set(token, minted)
+    return minted
+  }
+  const server = createServer((req, res) => {
+    const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
+    const token = path.startsWith('/r/') ? decodeURIComponent(path.slice(3)) : ''
+    if (token === '' || token.includes('/')) {
+      res.writeHead(404, { 'content-type': 'text/plain' })
+      res.end('not found')
+      return
+    }
+    hitCounts.set(token, (hitCounts.get(token) ?? 0) + 1)
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end(secretOf(token))
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  let closed: Promise<void> | null = null
+  const close = (): Promise<void> => {
+    closed ??= new Promise<void>(done => {
+      server.closeAllConnections()
+      server.close(() => done())
+    })
+    return closed
+  }
+  target.signal.addEventListener('abort', () => void close(), { once: true })
+  return {
+    url: token => `${origin}/r/${encodeURIComponent(token)}`,
+    secret: secretOf,
+    hits: token => hitCounts.get(token) ?? 0,
+    close,
+  }
 }
 
 export function principalOf(target: GauntletTarget, handle: string): GauntletPrincipal {

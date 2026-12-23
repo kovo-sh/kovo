@@ -506,14 +506,16 @@ export function cmdPersonaTest(ctx, flags, positionals) {
       ])
     }
     const observed = hint ? ` Kovo observed: ${hint}.`.replace(/\.\.$/, '.') : ''
-    // A browser sign-in that stopped on a step says where, and its fix names that step's next move.
+    // A browser sign-in that stopped on a step says where, and its fix names that step's next move. An agent envelope
+    // already carries the provider's own message in data.check.signIn, so only a human line quotes it.
     const signIn = check.signIn
+    const words = agentEmit === undefined ? 'quote' : 'refer'
     const fix = signIn === null ? null : signInObservationFix(signIn, persona, project.projectId)
     if (signIn !== null && fix !== null) {
-      const message = `Persona ${persona.handle} did not sign in (${check.outcome}).${observed} ${describeSignInObservation(signIn)}`
+      const message = `Persona ${persona.handle} did not sign in (${check.outcome}).${observed} ${describeSignInObservation(signIn, words)}`
       return emit('error', message, data, fix)
     }
-    const saw = signIn === null ? '' : ` ${describeSignInObservation(signIn)}`
+    const saw = signIn === null ? '' : ` ${describeSignInObservation(signIn, words)}`
     const message = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.${observed}${saw} `
       + signInNextStep(check.outcome)
     return emit('error', message, data, signInRemediation(check.outcome, persona, project.projectId))

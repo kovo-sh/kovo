@@ -79,6 +79,7 @@ import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
+import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -946,11 +947,15 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
                     count: async () => (present() ? 1 : 0),
                     waitFor: settledWaitFor(async () => (present() ? 1 : 0)),
                     first: () => loc,
+                    and: () => loc,
+                    filter: () => loc,
                     fill: async () => undefined,
                     click: async () => { submitted = true },
+                    press: async () => undefined,
                   }
                   return loc
                 },
+                getByRole: fakeRoleButtons,
                 evaluate: async () => ({ captcha: false, mfa: false }) as never,
                 close: async () => undefined,
               }),

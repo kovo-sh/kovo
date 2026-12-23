@@ -27,6 +27,9 @@
  * `control` jar strictly before the hop's send tick: `beforeRead < anon < probe` on the round's one causal axis. Every
  * unsafe page hop first warms that `control` jar (`acquireSurfaceCsrfPreWindow`, the very warm-up a `kovo.http` hop
  * runs), so an anonymous arm presents the anonymous principal's own anti-forgery pair, never the prober's.
+ *
+ * DB-BINDING S2: an owner's page create opens the round's DB create span in Hook 1 and its commit queues the post-create
+ * reads (`prove-page-create-span.ts`); every later page hop, a safe read included, drains them before its send tick.
  */
 import type {
   LiveRoundHop,
@@ -63,7 +66,12 @@ import { nextHostTick } from './prove-host-order.ts'
 import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
 import { brokerControlFirstWriteArms } from './prove-control-first-arms.ts'
 import { bracketDbRowPreWindow } from './prove-db-row-bracket.ts'
-import { UNPLANTED_HOP } from './prove-quiet-window.ts'
+import {
+  drainPageCreateLanding,
+  openPageCreateSpan,
+  queuePageCreateLanding,
+} from './prove-page-create-span.ts'
+import { hopPlantOf, UNPLANTED_HOP } from './prove-quiet-window.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
 import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
@@ -109,12 +117,33 @@ function losslessQueryOf(url: URL): Readonly<Record<string, string>> | null {
   return new Set(pairs.map(([k]) => k)).size === pairs.length ? Object.fromEntries(pairs) : null
 }
 
+/** A page hop's request with every mint plaintext masked back to its handle, and the handles it carries. */
+function maskedRequestOf(
+  state: RoundState,
+  hop: Pick<LiveRoundPendingHop, 'url' | 'headers'>,
+  body: string | undefined,
+) {
+  const mask = (text: string): string => scrubMintedSecretsFromBody(text, state)
+  const url = mask(hop.url.href)
+  const headers = Object.fromEntries(Object.entries(hop.headers).map(([k, v]) => [k, mask(v)]))
+  const maskedBody = body === undefined ? undefined : mask(body)
+  const urlHandles = new Set(extractHandles(url, state.mints))
+  const usedHandles = new Set([
+    ...urlHandles,
+    ...extractHandles(maskedBody, state.mints),
+    ...Object.values(headers).flatMap(v => extractHandles(v, state.mints)),
+  ])
+  return { url, headers, body: maskedBody, urlHandles, usedHandles }
+}
+
 /** Hook 1: the claimed state-changing page hop of a `kovo.diff` probe phase brokers the round's pre-probe arms first. */
 async function beforeProbePageHop(
   core: ProveHostCore,
   state: RoundState,
   hop: LiveRoundPendingHop,
 ): Promise<void> {
+  // Every page hop, a safe read included, waits for the page create it follows to land its DB reads.
+  await drainPageCreateLanding(state)
   if (isReplaySafeReadMethod(hop.method)) return
   const persona = hop.persona ?? ANONYMOUS_PERSONA
   // The round's isolated `control` jar holds the anonymous principal's own anti-forgery pair before any anonymous arm
@@ -129,20 +158,27 @@ async function beforeProbePageHop(
   const query = losslessQueryOf(hop.url)
   // A hop the ledger never commits fails its phase closed; it is never a probe (no arms are brokered for it).
   if (query === null || hop.body.kind === 'bytes') return
-  // The probe phase's first claimable hop (binds the staged slots); any other hop brokers nothing.
-  if (!claimDiffProbeHop()) return
-  core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)
-  const pre = {
+  const signal = effectiveRoundSignal(state.signal)
+  const body = hop.body.kind === 'text' ? hop.body.text : undefined
+  const request = {
     persona,
-    role: 'probe',
     method: hop.method,
     resolvedHref: hop.url.href,
     resolvedUrl: hop.url,
     query,
     resolvedHeaders: hop.headers,
-    resolvedBody: hop.body.kind === 'text' ? hop.body.text : undefined,
+    resolvedBody: body,
     resolvedWireBody: undefined,
   }
+  // The probe phase's first claimable hop (binds the staged slots); any other hop brokers no arm, and an owner's fresh
+  // plant write opens the round's create span last before its send tick.
+  if (!claimDiffProbeHop()) {
+    const { urlHandles, usedHandles } = maskedRequestOf(state, hop, body)
+    const plant = hopPlantOf(state.canaries, urlHandles, usedHandles)
+    return openPageCreateSpan(core, state, { ...request, role: undefined }, signal, plant)
+  }
+  core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)
+  const pre = { ...request, role: 'probe' }
   // DJ-DBDIFF: a bound lab DB brackets the pre-probe arms (`s2PostProbe` is read at settlement for a page probe).
   const control = hostPreProbeArmDispatch(core, state, 'control')
   // CONTROL_FIRST parity with a `kovo.http` probe hop: a canary-less tenancy write / delete page probe gets the same
@@ -153,13 +189,11 @@ async function beforeProbePageHop(
     await brokerPreProbeArms(core, state, pre, control)
     await brokerControlFirstWriteArms(core, state, pre, hostControlFirstDispatch(core, state))
   }
-  const signal = effectiveRoundSignal(state.signal)
   await bracketDbRowPreWindow(core, state, pre, signal, arms, control, UNPLANTED_HOP)
 }
 
 /** The round tap every live page of `state` binds (`jar: 'round'`). */
 export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundState): LiveRoundTap {
-  const mask = (text: string): string => scrubMintedSecretsFromBody(text, state)
   return Object.freeze({
     scopeRef: roundSessionBrokerHandle(state.session),
     assignment: roundJarAssignmentOf(core, state),
@@ -190,16 +224,8 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
       }
       // Every key is unique: the single-value record holds every wire pair (lossless).
       const body = request.body.kind === 'text' ? request.body.text : undefined
-      const rawUrl = mask(url.href)
-      const rawHeaders = Object.fromEntries(
-        Object.entries(request.headers).map(([k, v]) => [k, mask(v)]),
-      )
-      const rawBody = body === undefined ? undefined : mask(body)
-      const usedHandles = new Set([
-        ...extractHandles(rawUrl, state.mints),
-        ...extractHandles(rawBody, state.mints),
-        ...Object.values(rawHeaders).flatMap(v => extractHandles(v, state.mints)),
-      ])
+      const masked = maskedRequestOf(state, { url, headers: request.headers }, body)
+      const usedHandles = masked.usedHandles
       // The broker-attested principal of the hop (a hop the WireTap sent with no persona is anonymous on the wire).
       const persona = exchange.personaHandle ?? ANONYMOUS_PERSONA
       const responseText = capturedBodyText(readCompleteBrokerBody(exchange))
@@ -225,9 +251,9 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
           path: url.pathname,
           pathAndQuery: `${url.pathname}${url.search}`,
           query,
-          rawRequestUrl: rawUrl,
-          rawRequestHeaders: rawHeaders,
-          rawRequestBody: rawBody,
+          rawRequestUrl: masked.url,
+          rawRequestHeaders: masked.headers,
+          rawRequestBody: masked.body,
           requestHeaders: request.headers,
           requestBody: body,
           requestJson: tryParseJson(body),
@@ -245,6 +271,7 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
         }),
       })
       recordDiffArmPageHop(recorded, hop.redirectedFrom)
+      queuePageCreateLanding(core, state, recorded)
       core.onCounter?.(LIVE_ROUND_HOP_COMMITTED)
       return recorded.exchangeId
     },

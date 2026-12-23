@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sign in</title></head>
+<body>
+<form id="sign-in" novalidate>
+  <input name="identifier" autocomplete="username">
+  <input name="password" type="password">
+  <button type="submit">Continue</button>
+  <p id="error" role="alert"></p>
+</form>
+<script>
+  const form = document.getElementById('sign-in')
+  form.addEventListener('submit', async event => {
+    event.preventDefault()
+    const res = await fetch('/api/refusing-sign-in', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ identifier: form.elements.identifier.value, password: form.elements.password.value }),
+    })
+    if (!res.ok) document.getElementById('error').textContent = (await res.json()).errors[0].long_message
+  })
+</script>
+</body></html>

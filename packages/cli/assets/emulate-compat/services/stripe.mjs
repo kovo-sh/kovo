@@ -79,17 +79,33 @@ const EMULATE_PATH = new Map([
 
 /**
  * The seed with an explicit id on every price (`price_seed<N>` when the seed gave none), so the layer knows which
- * Emulate price each seeded `recurring` belongs to.
+ * Emulate price each seeded `recurring` belongs to. Emulate attaches a seeded price to the seeded product whose `name`
+ * equals its `product_name` and drops a price that names its product any other way without a word, so a price
+ * that names its product the Stripe way (`product`: a seeded product's id) gets that product's name, and a `product`
+ * that is no seeded product fails the seed (the layer does not start) instead of vanishing.
  * @param {Record<string, any>} seed
  */
 function withPriceIds(seed) {
   if (!Array.isArray(seed.prices)) return seed
-  return {
-    ...seed,
-    prices: seed.prices.map((p, i) =>
-      typeof p?.id === 'string' ? p : { ...p, id: `price_seed${i}` },
-    ),
+  const products = Array.isArray(seed.products) ? seed.products : []
+  return { ...seed, prices: seed.prices.map((p, i) => seededPrice(p, i, products)) }
+}
+
+/** @param {any} price @param {number} i @param {any[]} products */
+function seededPrice(price, i, products) {
+  const id = typeof price?.id === 'string' ? price.id : `price_seed${i}`
+  if (typeof price?.product_name === 'string' || price?.product === undefined) return { ...price, id }
+  const product = products.find(p => typeof price.product === 'string' && p?.id === price.product)
+  if (typeof product?.name !== 'string') {
+    const ids = products.map(p => p?.id).filter(x => typeof x === 'string')
+    throw new Error(
+      `stripe.prices[${i}] (${id}) names product ${JSON.stringify(price.product)}, which is not the id of a seeded ` +
+        `product with a name (seeded product ids: ${ids.length ? ids.join(', ') : 'none'}). Add it to stripe.products ` +
+        'with an id and a name, or give the price that product\'s `product_name`.',
+    )
   }
+  const { product: _stripeField, ...rest } = price
+  return { ...rest, id, product_name: product.name }
 }
 
 /**

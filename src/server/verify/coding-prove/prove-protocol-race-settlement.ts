@@ -25,6 +25,7 @@ import {
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { servedFreshStateValue } from './prove-race-fresh-state.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -58,21 +59,31 @@ const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex
 const headerOf = (headers: Readonly<Record<string, string>>, name: string): string | null =>
   Object.entries(headers).find(([k]) => k.toLowerCase() === name)?.[1] ?? null
 
-/** A scratch transcript of the round's host facts (start time + duration from the run fact log) for race custody. */
-function raceTranscriptOf(
+type RaceTranscriptInput = Parameters<TranscriptStore['record']>[0]
+
+/** One race-transcript entry in host `seq` order: a round exchange (`roundId`) or a run-wide fact-log write witness. */
+interface RaceTranscriptEntry {
+  readonly seq: number
+  readonly roundId: string | null
+  readonly input: RaceTranscriptInput
+}
+
+const spanOf = (fact: Readonly<HostExchangeFact> | undefined) => ({
+  startedAt: fact?.startedAt ?? Number.NaN,
+  durationMs: (fact?.endedAt ?? Number.NaN) - (fact?.startedAt ?? Number.NaN),
+})
+
+function roundEntryOf(
   core: ProveHostCore,
-  exchanges: readonly RecordedRoundExchange[],
-): { transcript: TranscriptStore; idOf: Map<string, string> } | null {
-  const factLog = evidenceFactLog(core.evidence)
-  if (!factLog) return null
-  const transcript = new TranscriptStore(undefined, { runId: core.runId })
-  const idOf = new Map<string, string>()
-  for (const ex of [...exchanges].sort((a, b) => a.seq - b.seq)) {
-    const fact = factLog.getExchange(ex.exchangeId)
-    const rec = transcript.record({
+  ex: RecordedRoundExchange,
+  fact: Readonly<HostExchangeFact> | undefined,
+) {
+  return {
+    seq: fact?.seq ?? ex.seq,
+    roundId: ex.exchangeId,
+    input: {
       op: 'http',
-      startedAt: fact?.startedAt ?? Number.NaN,
-      durationMs: (fact?.endedAt ?? Number.NaN) - (fact?.startedAt ?? Number.NaN),
+      ...spanOf(fact),
       request: {
         origin: ex.origin,
         method: ex.method,
@@ -92,8 +103,92 @@ function raceTranscriptOf(
       },
       body: ex.responseBody,
       rawRequestBody: ex.requestBody ?? '',
-    })
-    idOf.set(ex.exchangeId, rec.exchangeId)
+    },
+  } satisfies RaceTranscriptEntry
+}
+
+/** A run-wide sealed fact the round never cited: recorded verbatim so the readback-window veto sees its write. */
+function foreignEntryOf(fact: Readonly<HostExchangeFact>): RaceTranscriptEntry {
+  const requestBody = fact.rawRequestBody ?? ''
+  const responseBody = fact.rawResponseBody ?? ''
+  return {
+    seq: fact.seq,
+    roundId: null,
+    input: {
+      op: 'http',
+      ...spanOf(fact),
+      request: {
+        origin: fact.origin,
+        method: fact.method,
+        pathAndQuery: fact.pathAndQuery,
+        headers: { ...fact.requestHeaders },
+        bodyBytes: Buffer.byteLength(requestBody),
+        bodySha256: sha256(requestBody),
+        personaHandle: null,
+        nonce: '',
+      },
+      ...(fact.status === null
+        ? {}
+        : {
+            response: {
+              status: fact.status,
+              headers: { ...fact.responseHeaders },
+              bodyBytes: Buffer.byteLength(responseBody),
+              bodySha256: sha256(responseBody),
+              mediaType: headerOf(fact.responseHeaders, 'content-type') ?? '',
+            },
+          }),
+      body: responseBody,
+      rawRequestBody: requestBody,
+    },
+  }
+}
+
+/**
+ * A fact that completed (`seq`) and ended (host clock) strictly before the round's first exchange started can sit in no
+ * readback window of the round; every other run-wide fact (concurrent sibling rounds / workers, unstamped spans) stays.
+ */
+function precedesRound(
+  fact: Readonly<HostExchangeFact>,
+  firstSeq: number,
+  firstStart: number,
+): boolean {
+  const ended = fact.endedAt ?? Number.NaN
+  return (
+    fact.seq < firstSeq &&
+    Number.isFinite(ended) &&
+    Number.isFinite(firstStart) &&
+    ended < firstStart
+  )
+}
+
+/**
+ * A scratch transcript for race custody: the round's host facts (start time + duration from the run fact log) merged
+ * in host `seq` order with every run-wide sealed exchange the round did not record (sibling rounds / workers), so the
+ * readback-window write-quiescence veto (`readbackWindowQuiescent`) inspects every write inside a twin's window.
+ */
+function raceTranscriptOf(
+  core: ProveHostCore,
+  exchanges: readonly RecordedRoundExchange[],
+): { transcript: TranscriptStore; idOf: Map<string, string> } | null {
+  const factLog = evidenceFactLog(core.evidence)
+  if (!factLog) return null
+  const round = exchanges.map(ex => roundEntryOf(core, ex, factLog.getExchange(ex.exchangeId)))
+  const roundIds = new Set(exchanges.map(ex => ex.exchangeId))
+  const first = round.reduce<RaceTranscriptEntry | null>(
+    (a, e) => (a && a.seq <= e.seq ? a : e),
+    null,
+  )
+  const foreign = factLog
+    .orderedExchanges()
+    .filter(f => !roundIds.has(f.exchangeId))
+    .filter(f => !first || !precedesRound(f, first.seq, first.input.startedAt))
+    .map(foreignEntryOf)
+  const transcript = new TranscriptStore(undefined, { runId: core.runId })
+  const idOf = new Map<string, string>()
+  for (const entry of [...round, ...foreign].sort((a, b) => a.seq - b.seq)) {
+    const rec = transcript.record(entry.input)
+    if (entry.roundId !== null) idOf.set(entry.roundId, rec.exchangeId)
   }
   return { transcript, idOf }
 }

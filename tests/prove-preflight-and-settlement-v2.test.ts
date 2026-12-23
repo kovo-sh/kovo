@@ -176,6 +176,14 @@ before(async () => {
     // process's one-time cold `kovo.d.ts` SDK-surface `tsc` start (`prove-ts-preflight.ts`).
     maxDurationMs: 180_000,
   })
+  // One run hosts every proof of this file: it reads the schema documents before any proof writes a body.
+  await rt.kernel.runExploreScript({
+    autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
+    script: [
+      `await kovo.http('member', '/vuln/openapi.json')`,
+      `await kovo.http('member', '/clean/openapi.json')`,
+    ].join('\n'),
+  })
 })
 
 after(async () => {

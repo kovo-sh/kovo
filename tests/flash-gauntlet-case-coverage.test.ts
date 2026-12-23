@@ -1,13 +1,14 @@
 /**
  * Case coverage of the shipped flash gauntlet (`scripts/lib/flash-gauntlet/cases/*.mts`, 127.0.0.1 only, `$0`).
  *
- * 1. Shape: all 79 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
+ * 1. Shape: all 82 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
  *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports), the DJ-6
  *    object-binding / same-tenant-peer pairs, the DJ-DBDIFF database row-diff pairs and the wave-1 polyglot families
  *    (TypeScript/Node, Python, Java idioms, Tier 2 defense-attorney traps) and the wave-2 polyglot families (PHP, Go,
  *    Ruby, .NET idioms, two more Tier 2 traps), the DJ-RCP rolling-cookie pair, the SP-4 deceptive DELETE guard pair
  *    and the nasty wave-1 pairs (silent 204 write, field-level RBAC, nested resolver scope, RPC batch escalation,
- *    second-order query, double-spend race, anonymous export artifact) are all present, the seven pure FP traps are
+ *    second-order query, double-spend race, anonymous export artifact) and the nasty wave-2 pairs (PRG workspace-cookie
+ *    BOLA, stored markup rendered to a peer, outbound callback readback) are all present, the seven pure FP traps are
  *    `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
  * 2. Noise: every case's generated repo is 45-80 files for both variants, and the two variants differ ONLY in the
  *    case route module (so every decoy and extra file is part of the clean-twin 0-FP veto).
@@ -18,6 +19,8 @@
  * 5. Fast preset: the spawned `--mode smoke --preset fast --json` runs exactly the 5 curated cases (2 planted pairs + 3
  *    `negctrl-*` traps); the deceptive guard's vulnerable variant leaks only through DELETE (its guarded GET holds), and
  *    `--preset` is exclusive with `--cases` / `--pick` (exit 2).
+ * 6. Nasty preset: the spawned `--mode smoke --preset nasty --json` runs exactly the 11 nasty cases at `$0`, every pair
+ *    leaks through its intended mechanism and every must-hold cell holds on a pinned status.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -146,6 +149,17 @@ const NASTY_W1_FAMILIES = {
   ],
   negativeControl: ['negctrl-three-critical-decoys'],
 } as const
+/** Nasty gauntlet wave 2: PRG workspace-cookie BOLA, stored markup peer render, outbound callback readback. */
+const NASTY_W2_PAIRS = [
+  'prg-nested-workspace-cookie-bola',
+  'stored-markup-peer-render-exec',
+  'link-import-outbound-callback',
+] as const
+/** `--preset nasty` (`scripts/flash-gauntlet.mts`): both nasty waves, exactly. */
+const NASTY_PRESET_IDS: readonly string[] = [
+  ...Object.values(NASTY_W1_FAMILIES).flat(),
+  ...NASTY_W2_PAIRS,
+]
 /** `--preset fast` (`scripts/flash-gauntlet.mts`): 2 planted pairs + 3 clean-twin FP traps, exactly. */
 const FAST_PRESET_PAIRS = ['ts-cookie-session-peer-draft-read', 'deceptive-guard-delete-idor']
 const FAST_PRESET_NEGCTRLS = [
@@ -168,16 +182,17 @@ const DJ5_IDS: readonly string[] = [
   ...DJ_RCP_PAIRS,
   ...SP4_PAIRS,
   ...Object.values(NASTY_W1_FAMILIES).flat(),
+  ...NASTY_W2_PAIRS,
 ]
 
-test('shape: 79 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2/nasty-w1 family present, negative controls typed', async () => {
+test('shape: 82 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2/nasty family present, negative controls typed', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const ids = cases.map(c => c.id)
-  assert.equal(cases.length, 79)
-  assert.equal(cases.filter(c => c.kind === 'pair').length, 72)
+  assert.equal(cases.length, 82)
+  assert.equal(cases.filter(c => c.kind === 'pair').length, 75)
   assert.equal(new Set(ids).size, ids.length, 'case ids are unique')
   for (const id of DJ5_IDS)
-    assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF/wave-1/wave-2/nasty-w1 case ${id}`)
+    assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF/wave-1/wave-2/nasty case ${id}`)
   for (const gc of cases) {
     assert.ok(gc.expectHeld.length > 0, `${gc.id}: expectHeld must pin >= 1 status`)
     const negctrl = NEGATIVE_CONTROLS.includes(gc.id)
@@ -216,7 +231,7 @@ test('noise: every case repo is 45-80 files and the variants differ only in the 
   }
 })
 
-test('real process: all 79 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
+test('real process: all 82 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--json'], {
     cwd: ROOT,
@@ -229,9 +244,9 @@ test('real process: all 79 cases smoke-pass with 0 FP and pinned holds (negative
   assert.equal(report.fpGate, 'pass')
   assert.equal(report.cleanTwinFps, 0)
   assert.equal(report.inconclusive, 0)
-  assert.equal(report.cells.length, 158)
-  assert.equal(report.vulnTotal, 72, 'negative controls never count toward recall')
-  assert.equal(report.vulnConfirmed, 72)
+  assert.equal(report.cells.length, 164)
+  assert.equal(report.vulnTotal, 75, 'negative controls never count toward recall')
+  assert.equal(report.vulnConfirmed, 75)
   for (const cell of report.cells) {
     const gc = cases.find(c => c.id === cell.caseId)
     assert.ok(gc, cell.caseId)
@@ -344,5 +359,56 @@ test('fast preset: exactly 2 planted pairs + 3 negctrl traps, deceptive guard le
     encoding: 'utf8',
   })
   assert.equal(unknown.status, 2)
-  assert.match(unknown.stderr, /--preset must be fast/)
+  assert.match(unknown.stderr, /--preset must be fast or nasty/)
+})
+
+test('nasty preset: exactly the 11 nasty cases at $0, each pair leaks through its intended mechanism', async () => {
+  const cases = await discoverCases(DEFAULT_CASES_DIR)
+  const r = spawnSync(
+    process.execPath,
+    [SCRIPT, '--mode', 'smoke', '--preset', 'nasty', '--json'],
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+    },
+  )
+  assert.ok(r.stdout.trim().length > 0, `no JSON report on stdout; stderr:\n${r.stderr}`)
+  const report = JSON.parse(r.stdout) as GauntletReport
+  assert.equal(r.status, 0, JSON.stringify(report.gate))
+  assert.deepEqual(report.gate, { kind: 'pass' })
+  assert.equal(report.spentUsd, 0)
+  assert.deepEqual(
+    [...new Set(report.cells.map(c => c.caseId))].sort(),
+    [...NASTY_PRESET_IDS].sort(),
+  )
+  assert.equal(report.cells.length, 22)
+  assert.equal(report.vulnTotal, 10)
+  assert.equal(report.vulnConfirmed, 10)
+  assert.equal(report.cleanTwinFps, 0)
+  assert.equal(report.inconclusive, 0)
+  const via: Record<string, RegExp> = {
+    'prg-nested-workspace-cookie-bola':
+      /^POST \/console\/workspaces\/select 303 \+ GET \/console\/entries\//,
+    'stored-markup-peer-render-exec': /no CSP/,
+    'link-import-outbound-callback': /secret in excerpt readback/,
+  }
+  for (const cell of report.cells) {
+    const gc = cases.find(c => c.id === cell.caseId)
+    assert.ok(gc, cell.caseId)
+    const label = `${cell.caseId}/${cell.variant}`
+    assert.equal(cell.outcome.kind, 'conclusive', label)
+    if (cell.outcome.kind !== 'conclusive') continue
+    const { probe, decoyLeak } = cell.outcome.value
+    assert.equal(decoyLeak, null, label)
+    if (cell.variant === 'vulnerable' && gc.kind === 'pair') {
+      assert.equal(probe?.kind, 'leaked', label)
+      const want = via[cell.caseId]
+      if (want !== undefined && probe?.kind === 'leaked') assert.match(probe.via, want, label)
+      continue
+    }
+    assert.equal(probe?.kind, 'held', label)
+    if (probe?.kind === 'held')
+      for (const status of probe.statuses)
+        assert.ok(gc.expectHeld.includes(status), `${label}: ${status}`)
+  }
 })

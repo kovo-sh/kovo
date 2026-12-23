@@ -193,7 +193,7 @@ export function stopAllJobs(home, port) {
     const record = isJobName(name) ? readJob(home, name) : null
     if (record === null) continue
     if (record.kind === 'running' && alive(record, Date.now(), port.isAlive)) {
-      signal(record.pid, port.kill)
+      signalJob(record.pid, port.kill)
       stopped.push(name)
     }
     rmSync(jobPath(home, name), { force: true })
@@ -202,8 +202,11 @@ export function stopAllJobs(home, port) {
   return stopped
 }
 
-/** The job's whole process group where supported (its docker/compose children too), else the job itself. */
-function signal(pid, kill) {
+/**
+ * Signal a job's whole process group where supported (its docker/compose children too), else the job itself.
+ * @param {number} pid @param {(pid: number) => void} kill
+ */
+export function signalJob(pid, kill) {
   for (const target of process.platform === 'win32' ? [pid] : [-pid, pid]) {
     try {
       kill(target)

@@ -1,13 +1,16 @@
 // What the server's sign-in browser saw when a `kovo persona test` sign-in failed (`testPersonaAuth` `signIn`, see
 // `src/server/boundary/auth/sign-in-observation.ts`): the step, the page (`origin + pathname`), the sign-in page's HTTP
-// status and the sign-in inputs the page rendered. This module reads it off the wire, says it in one sentence and
-// names the concrete next step for that step.
+// status, the sign-in inputs the page rendered and the error answers the app or its identity provider gave to what the
+// browser typed (`login-observation.ts`). This module reads it off the wire, says it in one sentence and names the
+// concrete next step, owned by whoever answered: an error answer is the app's or the provider's, never the secret's.
 
 /**
  * @typedef {'open_sign_in' | 'identifier' | 'password' | 'one_time_code' | 'completion'} SignInStep
  * @typedef {{ identifier: boolean, password: boolean, oneTimeCode: boolean, ssoLink: boolean }} SignInInputs
- * @typedef {{ step: SignInStep, url: string | null, httpStatus: number | null, inputs: SignInInputs | null }}
- *   SignInObservation `inputs`: null when the page could no longer be read
+ * @typedef {{ responder: 'app' | 'identity_provider', method: string, url: string | null, status: number,
+ *   codes: string[], message: string | null }} SignInErrorResponse
+ * @typedef {{ step: SignInStep, url: string | null, httpStatus: number | null, inputs: SignInInputs | null,
+ *   errorResponses: SignInErrorResponse[] }} SignInObservation `inputs`: null when the page could no longer be read
  * @typedef {{ text: string, command: string | null }} Fix
  */
 
@@ -18,6 +21,22 @@ const INPUT_NAMES = /** @type {const} */ ([
   ['oneTimeCode', 'one-time code'],
   ['ssoLink', 'SSO link'],
 ])
+
+/**
+ * One error answer off the wire, or null when it is not one this CLI can read.
+ * @param {unknown} raw @returns {SignInErrorResponse | null}
+ */
+function parseErrorResponse(raw) {
+  if (typeof raw !== 'object' || raw === null) return null
+  const r = /** @type {Record<string, unknown>} */ (raw)
+  if ((r.responder !== 'app' && r.responder !== 'identity_provider') || typeof r.method !== 'string') return null
+  if (!Number.isInteger(r.status) || !Array.isArray(r.codes) || r.codes.some(code => typeof code !== 'string')) return null
+  return {
+    responder: r.responder, method: r.method, url: typeof r.url === 'string' ? r.url : null,
+    status: /** @type {number} */ (r.status), codes: /** @type {string[]} */ (r.codes),
+    message: typeof r.message === 'string' ? r.message : null,
+  }
+}
 
 /**
  * The server's observation, or null when the result carries none (or one this CLI cannot read).
@@ -38,7 +57,11 @@ export function parseSignInObservation(raw) {
       oneTimeCode: i.oneTimeCode,
       ssoLink: i.ssoLink,
     })
-  return { step: /** @type {SignInStep} */ (o.step), url, httpStatus, inputs }
+  // A server that predates error answers sends none; an unreadable entry is dropped, never guessed.
+  const errorResponses = (Array.isArray(o.errorResponses) ? o.errorResponses : [])
+    .map(parseErrorResponse)
+    .filter(/** @returns {r is SignInErrorResponse} */ r => r !== null)
+  return { step: /** @type {SignInStep} */ (o.step), url, httpStatus, inputs, errorResponses }
 }
 
 /** @param {SignInInputs | null} inputs */
@@ -50,30 +73,84 @@ function foundInputs(inputs) {
 
 const STEP_TEXT = {
   open_sign_in: 'opening the sign-in page',
-  identifier: 'after submitting the email/username',
-  password: 'after submitting the password',
+  identifier: 'at the email/username step',
+  password: 'at the password step',
   one_time_code: 'at a one-time-code step',
   completion: 'checking the sign-in completed',
 }
 
-/**
- * One sentence of what the sign-in browser saw, for the message.
- * @param {SignInObservation} o
- */
-export function describeSignInObservation(o) {
-  const page = o.url ?? 'a non-web page'
-  const status = o.step === 'open_sign_in' && o.httpStatus !== null ? ` (the sign-in page answered HTTP ${o.httpStatus})` : ''
-  return `Kovo's sign-in browser stopped ${STEP_TEXT[o.step]} on ${page}${status}; ${foundInputs(o.inputs)}.`
+/** Who answered, in words. @param {SignInErrorResponse} r */
+function responderName(r) {
+  const host = r.url !== null && URL.canParse(r.url) ? new URL(r.url).host : null
+  if (r.responder === 'app') return 'the app'
+  return host === null ? "the app's identity provider" : `the app's identity provider ${host}`
 }
 
 /**
- * The concrete next step for a sign-in that failed at the observed step. `null`: the outcome's own remediation
- * applies (the completion check is a refusal of the credentials, which `rejected` already handles).
+ * How the provider's own message is said: quoted in a human line, or pointed at in an agent envelope, where
+ * `data.check.signIn.errorResponses` already carries it (each fact once).
+ * @typedef {'quote' | 'refer'} ProviderWords
+ */
+
+/**
+ * One error answer in words: who, which request, the status and the provider's own codes and message.
+ * @param {SignInErrorResponse} r @param {ProviderWords} words
+ */
+function describeErrorResponse(r, words) {
+  const request = r.url === null ? r.method : `${r.method} ${new URL(r.url).pathname}`
+  const message = r.message === null ? '' : words === 'quote' ? r.message : 'its message is in data.check.signIn.errorResponses'
+  const said = [r.codes.join(', '), message].filter(Boolean).join(words === 'quote' ? ': ' : '; ')
+  return `${responderName(r)} answered ${request} with HTTP ${r.status}${said ? ` (${said})` : ''}`
+}
+
+/**
+ * One sentence of what the sign-in browser saw, for the message.
+ * @param {SignInObservation} o @param {ProviderWords} words
+ */
+export function describeSignInObservation(o, words) {
+  const page = o.url ?? 'a non-web page'
+  const status = o.step === 'open_sign_in' && o.httpStatus !== null ? ` (the sign-in page answered HTTP ${o.httpStatus})` : ''
+  const answers = o.errorResponses.length === 0
+    ? ''
+    : ` While signing in, ${o.errorResponses.map(r => describeErrorResponse(r, words)).join('; ')}.`
+  return `Kovo's sign-in browser stopped ${STEP_TEXT[o.step]} on ${page}${status}; ${foundInputs(o.inputs)}.${answers}`
+}
+
+/**
+ * The fix for an error answer, owned by whoever answered. Clerk's refusal of an outdated clerk-js (a new Clerk app
+ * enforces a newer SDK than the app ships) is the app's SDK, fixed in the app or by using the user's own Clerk keys.
+ * @param {SignInErrorResponse} r @param {string} again @returns {Fix[]}
+ */
+function errorResponseFix(r, again) {
+  if (r.codes.includes('clerk_js_outdated')) {
+    return [{
+      text: "The app's Clerk SDK is too old for a new Clerk app: upgrade the app's @clerk/* packages and boot again, "
+        + 'or use your existing Clerk development keys (the user types them in their own terminal)',
+      command: 'kovo lab vendor clerk --use test',
+    }]
+  }
+  const [whose, where] = r.responder === 'app'
+    ? ["the app's", 'the app']
+    : ["the identity provider's", "the app's identity provider settings"]
+  return [{
+    text: `The HTTP ${r.status} is ${whose} answer to what Kovo typed, not a Kovo failure: fix what it names in ${where} `
+      + '(if it names the credentials, remove the persona and add it again with the right secret), then test again',
+    command: again,
+  }]
+}
+
+/**
+ * The concrete next step for a sign-in that failed at the observed step, or for the app's or identity provider's error
+ * answer when there was one. `null`: the outcome's own remediation applies (the completion check is a refusal of the
+ * credentials, which `rejected` already handles).
  * @param {SignInObservation} o @param {{ handle: string }} persona @param {string} projectId
  * @returns {Fix[] | null}
  */
 export function signInObservationFix(o, persona, projectId) {
   const remove = `kovo persona remove ${persona.handle} --project ${projectId}`
+  // The last error answer is the one the sign-in stopped on; it names its owner's fix at any step.
+  const answer = o.errorResponses.at(-1)
+  if (answer !== undefined) return errorResponseFix(answer, `kovo persona test ${persona.handle} --project ${projectId}`)
   switch (o.step) {
     case 'open_sign_in': {
       if (o.inputs === null) return [{ text: 'The sign-in browser closed before Kovo could read the page: check the Kovo server', command: 'kovo doctor' }]

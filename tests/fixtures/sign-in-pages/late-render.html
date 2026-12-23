@@ -1,0 +1,16 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sign in</title></head>
+<body>
+<main id="root">Loading…</main>
+<script>
+  // A client-rendered sign-in form: it appears well after the document loaded.
+  setTimeout(() => {
+    document.getElementById('root').innerHTML = `
+      <form method="post" action="/form-login">
+        <input name="username" autocomplete="username">
+        <input name="password" type="password">
+        <button type="submit">Sign in</button>
+      </form>`
+  }, 1200)
+</script>
+</body></html>

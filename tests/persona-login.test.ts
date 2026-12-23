@@ -20,6 +20,7 @@ import { redact } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
 import { testPersonaAuth } from '../src/server/worker-session-reader.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
+import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
 const targetOrigin = 'https://app.northstar.example'
 const secondaryOrigin = 'https://docs.northstar.example'
@@ -453,6 +454,7 @@ test('browser_session login succeeds on clean login forms', async t => {
         url: () => (submitted ? `${targetOrigin}/dashboard` : `${targetOrigin}/login`),
         frames: () => [{ url: () => `${targetOrigin}/login` }],
         evaluate: async () => ({ captcha: false, mfa: false }) as never,
+        getByRole: fakeRoleButtons,
         locator: (selector: string) => {
           const kind = selectorKind(selector)
           const present = !submitted && (kind === 'identifier' || kind === 'password' || kind === 'submit')
@@ -460,6 +462,9 @@ test('browser_session login succeeds on clean login forms', async t => {
             count: async () => (present ? 1 : 0),
             waitFor: settledWaitFor(async () => (present ? 1 : 0)),
             first() { return this },
+            and() { return this },
+            filter() { return this },
+            press: async () => undefined,
             fill: async (v: string) => { filledValues.push(`${kind}:${v}`) },
             click: async () => { if (kind === 'submit') submitted = true },
           }
@@ -522,10 +527,14 @@ test('browser_session login fails closed when the login page renders no credenti
         url: () => `${targetOrigin}/login`,
         frames: () => [],
         evaluate: async () => ({ captcha: false }) as never,
+        getByRole: fakeRoleButtons,
         locator: (selector: string) => ({
           count: async () => 0,
           waitFor: settledWaitFor(async () => 0),
           first() { return this },
+          and() { return this },
+          filter() { return this },
+          press: async () => undefined,
           fill: async () => { throw new Error('nothing to fill') },
           click: async () => { clicked.push(selectorKind(selector)) },
         }),
@@ -567,12 +576,16 @@ function declaredFieldBrowser(rendered: ReadonlySet<string>) {
         url: () => (submitted ? `${targetOrigin}/dashboard` : `${targetOrigin}/login`),
         frames: () => [{ url: () => `${targetOrigin}/login` }],
         evaluate: async () => ({ captcha: false, mfa: false }) as never,
+        getByRole: fakeRoleButtons,
         locator: (selector: string) => {
           const present = !submitted && rendered.has(selector)
           return {
             count: async () => (present ? 1 : 0),
             waitFor: settledWaitFor(async () => (present ? 1 : 0)),
             first() { return this },
+            and() { return this },
+            filter() { return this },
+            press: async () => undefined,
             fill: async (v: string) => { filled.push(`${selector}=${v}`) },
             click: async () => { if (selector === 'button[type="submit"]') submitted = true },
           }

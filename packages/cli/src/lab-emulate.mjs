@@ -14,7 +14,7 @@
 // mounted read-only at the `--seed` path, is the one file Kovo checks and the one file Emulate reads. The command must
 // name its services (`--service`: without it Emulate starts every service, unseeded) and listen on 0.0.0.0.
 // Everything is read from the engine's normalized compose model, never from raw YAML.
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
 import { locateLine } from './lab-compose-policy.mjs'
@@ -236,6 +236,30 @@ export function checkEmulateLab(model, { root, hostRoot, text }) {
 export function prepareEmulateBuild(repo) {
   if (!existsSync(join(repo, ...SEED_FILE))) return { kind: 'no_seed' }
   return writeEmulateBuildContext(join(repo, ...EMULATE_DIR))
+}
+
+/** Label carrying the seed's SHA-256 on every Emulate sidecar in Kovo's `up` override. */
+export const SEED_HASH_LABEL = 'sh.kovo.emulate-seed'
+
+/**
+ * Stamp the seed's content hash on each Emulate sidecar of the `up` override (`aliasesOverride` JSON). Emulate reads
+ * its bind-mounted seed only when it starts, and compose recreates a container only when its config changes: the label
+ * makes an edited seed a config change, so the next `kovo lab boot` restarts the sidecar on the new seed (an unchanged
+ * seed leaves it running).
+ * @param {string} override `{ services }` JSON @param {string} hostRoot the repo on the host
+ * @param {string[]} sidecars the lab services running Emulate (`EmulateProbe.composeService`)
+ * @returns {string}
+ */
+export function withSeedHash(override, hostRoot, sidecars) {
+  if (sidecars.length === 0) return override
+  const hash = `sha256:${createHash('sha256').update(readFileSync(join(hostRoot, ...SEED_FILE))).digest('hex')}`
+  const parsed = JSON.parse(override)
+  const services = (parsed.services ??= {})
+  for (const name of sidecars) {
+    const svc = (services[name] ??= {})
+    svc.labels = { ...svc.labels, [SEED_HASH_LABEL]: hash }
+  }
+  return JSON.stringify(parsed)
 }
 
 const validPort = port => Number.isInteger(port) && port > 0 && port < 65536

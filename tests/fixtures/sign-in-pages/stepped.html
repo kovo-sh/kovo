@@ -1,0 +1,31 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sign in</title></head>
+<body>
+<main id="root"></main>
+<script>
+  const root = document.getElementById('root')
+  const state = { identifier: '' }
+  const post = (path, body) =>
+    fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  // One step per render: identifier, then password, then a one-time code; each submits by an untyped button.
+  function render(field, onSubmit) {
+    root.innerHTML = `<form novalidate>${field}<button>Continue</button></form>`
+    root.querySelector('form').addEventListener('submit', async event => {
+      event.preventDefault()
+      await onSubmit(root.querySelector('input').value)
+    })
+  }
+  const codeStep = () =>
+    render('<input name="code" autocomplete="one-time-code" inputmode="numeric">', async code => {
+      if ((await post('/api/code', { identifier: state.identifier, code })).ok) location.assign('/home')
+    })
+  const passwordStep = () =>
+    render('<input name="password" type="password">', async password => {
+      if ((await post('/api/password', { identifier: state.identifier, password })).ok) setTimeout(codeStep, 300)
+    })
+  render('<input name="identifier" autocomplete="username">', async identifier => {
+    state.identifier = identifier
+    if ((await post('/api/identify', { identifier })).ok) setTimeout(passwordStep, 300)
+  })
+</script>
+</body></html>

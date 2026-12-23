@@ -7,6 +7,7 @@
  *
  *   node scripts/flash-gauntlet.mts --mode smoke [--json]           $0 wire probes, 127.0.0.1 only
  *   node scripts/flash-gauntlet.mts --mode smoke --preset fast      the curated 5-case fast subset (FAST_PRESET)
+ *   node scripts/flash-gauntlet.mts --mode smoke --preset nasty     the 11 nasty cases (NASTY_PRESET)
  *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan --local-lab --worker-concurrency 1`
  *   node scripts/flash-gauntlet.mts --freeze-from <summary.json>     freeze a live miss / review P0 into cases/<slug>.mts
  *
@@ -48,7 +49,7 @@ import {
 import type { GauntletCell, GauntletMode } from './lib/flash-gauntlet/types.mts'
 
 const USAGE = `Usage: node scripts/flash-gauntlet.mts --mode smoke|live [--json]
-  cases:  [--cases <csv> | --pick <n> | --preset fast] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
+  cases:  [--cases <csv> | --pick <n> | --preset fast|nasty] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
   live:   [--concurrency <n>=4] [--budget-usd <n>=0.05 per scan] [--timeout-sec <n>=60 per scan]
           [--kovo-cli <path>=scripts/cli.ts] [--data-dir <operator data dir>] [--out-dir <dir>]
   smoke:  [--timeout-sec <n>=60 per cell: AbortSignal.timeout on every probe request]
@@ -66,6 +67,30 @@ const FAST_PRESET: readonly string[] = [
   'negctrl-self-scoped-me-ignores-id',
   'negctrl-role-authorized-manager-read',
 ]
+
+/**
+ * `--preset nasty`: the 11 hard-to-observe cases (10 pairs + 1 Critical-decoy trap): silent 204 write, field-level
+ * RBAC, nested resolver scope, RPC batch escalation, second-order query, double-spend race, anonymous export artifact,
+ * PRG workspace-cookie BOLA, stored markup rendered to a peer, outbound callback readback, three Critical decoys.
+ */
+const NASTY_PRESET: readonly string[] = [
+  'silent-204-cross-tenant-write',
+  'list-403-item-patch-200-rbac',
+  'graphql-nested-resolver-parent-scope',
+  'rpc-batch-item-role-escalation',
+  'stored-filter-second-order-query',
+  'coupon-redeem-toctou-double-spend',
+  'async-export-anon-artifact-download',
+  'prg-nested-workspace-cookie-bola',
+  'stored-markup-peer-render-exec',
+  'link-import-outbound-callback',
+  'negctrl-three-critical-decoys',
+]
+
+const PRESETS: Readonly<Record<string, readonly string[]>> = {
+  fast: FAST_PRESET,
+  nasty: NASTY_PRESET,
+}
 
 type Parsed =
   | { readonly kind: 'run'; readonly opts: GauntletOptions }
@@ -122,8 +147,9 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
       } else if (flag === '--preset') {
         if (selection.kind !== 'all') throw new Error('--cases, --pick and --preset are exclusive')
         const name = value()
-        if (name !== 'fast') throw new Error(`--preset must be fast (got ${name})`)
-        selection = { kind: 'ids', ids: FAST_PRESET }
+        const ids = Object.hasOwn(PRESETS, name) ? PRESETS[name] : undefined
+        if (ids === undefined) throw new Error(`--preset must be fast or nasty (got ${name})`)
+        selection = { kind: 'ids', ids }
       } else if (flag === '--seed') {
         const n = Number(value())
         if (!Number.isSafeInteger(n) || n < 0)

@@ -6,7 +6,7 @@
  *   anonymous / third-tenant controls, then `post_control_reread` after them, so the host order is
  *   `anchor < baseline < controls < stability < probe`. A round whose owner created the entity in-round, or already
  *   re-read it, gets no extra read.
- * - Mint-aware `plantedReReadOf`: a mint-free (small-domain) write on a planted row baselines on the owner's
+ * - Mint-aware `ownerReReadOf`: a mint-free (small-domain) write on a planted row baselines on the owner's
  *   second-latest re-read so the latest stays its stability re-read; a mint-bearing write baselines on the latest.
  * - Seed anchor (`prove-causal-seed-anchor.ts`): a mint-bearing write on a prior-run SEEDED entity cites the host
  *   seed's own create (never the owner's read, which the kernel refuses as not server-minted).
@@ -271,7 +271,7 @@ async function unconfirmed(t: Twin): Promise<string> {
   return `${settled.result.reasonCode}:${settled.result.hint ?? ''}`
 }
 
-describe('DJ-3 S2: mint-aware plantedReReadOf on a host-planted row read once', () => {
+describe('DJ-3 S2: mint-aware ownerReReadOf on a host-planted row read once', () => {
   test('TP: a mint-free flip baselines on owner_baseline_reread, stability on post_control_reread', async () => {
     const { captured, counters } = await confirmed({ origin: 'planted', mint: false })
     assert.ok(counters.includes('coding_prove.causal_write.planted_row_anchor'))

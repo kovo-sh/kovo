@@ -94,7 +94,7 @@ export const PRIOR_RUN_GRANTS_CUSTODY_UNRECORDED =
 const PRIOR_RUN_GRANTS_TOKEN_LINKED = 'coding_prove.prior_run.token_linked'
 
 /** The run-log fact of a round exchange, `undefined` when absent or disagreeing on method / origin / path (forged id). */
-function matchedFact(
+export function matchedFact(
   factLog: HostFactLog,
   ex: Pick<RecordedProveExchange, 'exchangeId' | 'method' | 'origin' | 'path'>,
 ): Readonly<HostExchangeFact> | undefined {

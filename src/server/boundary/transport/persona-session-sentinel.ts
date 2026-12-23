@@ -17,6 +17,7 @@ import {
   exchangeSessionEnd,
   sessionExpiryTrigger,
 } from './persona-custody-host.ts'
+import { personaLoginKey } from './broker-session-generations.ts'
 import { callerCarrierRejected } from './persona-caller-carrier.ts'
 import type { PersonaRoundLease } from './persona-round-lease.ts'
 
@@ -76,9 +77,10 @@ export async function runPersonaSessionSentinel(
 ): Promise<PersonaRecoveryOutcome | null> {
   const { keeper, custody, exchange, signal, host } = x
   const isolated = x.lease !== null
-  const { personaKey, template, handle } = exchange
+  const { template, handle } = exchange
+  const loginKey = keeperLoginKey(x)
   if (!signal.expired) {
-    if (!keeper.noteSuccess(personaKey, template))
+    if (!keeper.noteSuccess(loginKey, template))
       host.event(
         'broker.session_keeper_budget_truncated',
         'Session keeper template budget reached.',
@@ -102,7 +104,7 @@ export async function runPersonaSessionSentinel(
   // One custody generation for every shared-session recovery path (broker-wide re-auth included).
   const stale = isolated ? null : custody.retryStaleGeneration(exchange, x.personaHeaders, host)
   if (stale) return stale
-  const decision = keeper.gate(personaKey, template, trigger)
+  const decision = keeper.gate(loginKey, template, trigger)
   if (trigger === 'soft200')
     host.event(
       SOFT200_RPC_REAUTH_CHECKED_EVENT,
@@ -153,17 +155,22 @@ interface SharedRecoveryFlightResult {
   readonly origin: string
 }
 
+/** The keeper key (health + refresh flight) of the login `x` rode: an isolated one is per origin, never cross-joined. */
+const keeperLoginKey = (x: PersonaSessionSentinel): string =>
+  personaLoginKey(x.exchange.personaKey, x.lease === null ? null : x.initialOrigin)
+
 /**
  * Both shared-session recovery paths single-flight on ONE keeper key, so a caller of either path may join a flight the
  * other started: every task resolves the same {@link SharedRecoveryFlightResult}, and a joiner's recovered outcome is
- * adapted for its own exchange here (jar cleared; another origin's headers rebuilt for its own) on either path.
+ * adapted for its own exchange here (jar cleared; another origin's headers rebuilt for its own) on either path. An
+ * isolated re-mint flight is keyed per origin, so its joiners always share the leader's origin.
  */
 async function sharedRecoveryFlight(
   x: PersonaSessionSentinel,
   run: (flightSignal: AbortSignal) => Promise<PersonaRecoveryOutcome>,
 ): Promise<KeeperRefreshResult<PersonaRecoveryOutcome>> {
   const flight = await x.keeper.refresh<SharedRecoveryFlightResult>(
-    x.exchange.personaKey,
+    keeperLoginKey(x),
     async flightSignal => ({ settled: await run(flightSignal), origin: x.initialOrigin }),
     x.callerSignal,
   )

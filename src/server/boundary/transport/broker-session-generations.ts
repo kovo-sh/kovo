@@ -15,8 +15,9 @@
  * (`core/http/session-end-wire.ts`: an auth-cookie deletion or a `Clear-Site-Data` cookie clear) the caller did not
  * declare kills the jar generation it rode. Until a re-login heals it, every exchange of that persona session rode a dead
  * jar (`dead_jar`: never control evidence, it re-auths and retries); after the heal, an exchange sent before it is
- * `superseded_jar`. The response's route joins the run's wire-attested session-end routes (never a login route), which
- * the read-only privileged guard refuses: no path vocabulary decides it.
+ * `superseded_jar` and kills nothing. The response's route joins the run's wire-attested session-end routes (never a
+ * login route, never an expired / refused answer's), which the read-only privileged guard refuses: no path vocabulary
+ * decides it. Jars are keyed per upstream login (`personaLoginKey`).
  */
 import type { AuthCustodyRoute } from '../../core/http/auth-custody-facts.ts'
 import { sameSessionRoute } from '../../core/http/session-end-wire.ts'
@@ -127,6 +128,15 @@ export function mintSessionGeneration(input: {
   })
 }
 
+/**
+ * Key of ONE upstream login of a persona session. An isolated session logs in per origin (`IsolatedSessionCache`), so
+ * its key carries that `isolatedOrigin`: a re-mint, jar death or heal of origin A never touches origin B's login. The
+ * shared session (`null`) is one login on every origin. The run-scoped `personaKey` prefix is kept for run disposal.
+ */
+export function personaLoginKey(personaKey: string, isolatedOrigin: string | null): string {
+  return isolatedOrigin === null ? personaKey : `${personaKey}\0${isolatedOrigin}`
+}
+
 /** Jar-generation liveness of one persona session after a wire-attested session end. */
 type JarGenerationLiveness =
   | { readonly kind: 'dead'; readonly since: number }
@@ -145,11 +155,11 @@ export const SESSION_END_TRIPPED: SessionEndObservation = Object.freeze({ kind: 
 
 const LIVE_JAR: JarGenerationStanding = Object.freeze({ kind: 'live' })
 const DEAD_JAR: JarGenerationStanding = Object.freeze({ kind: 'dead_jar' })
-const SUPERSEDED_JAR: JarGenerationStanding = Object.freeze({ kind: 'superseded_jar' })
+export const SUPERSEDED_JAR: JarGenerationStanding = Object.freeze({ kind: 'superseded_jar' })
 
 interface RunSessionEnds {
   readonly routes: AuthCustodyRoute[]
-  /** `personaSessionKeeperKey` -> liveness of the jar generation a session end killed. */
+  /** `personaLoginKey` -> liveness of the jar generation a session end killed. */
   readonly jars: Map<string, JarGenerationLiveness>
 }
 
@@ -163,42 +173,43 @@ export class SessionEndTripwire {
     return run
   }
 
+  /** A persona exchange's response attested a session end at `at`: the jar generation of `loginKey` is dead. */
+  trip(runKey: string, loginKey: string, at: number): void {
+    this.run(runKey).jars.set(loginKey, { kind: 'dead', since: at })
+  }
+
   /**
-   * A persona exchange's response attested a session end at `at`: the jar generation of `personaKey` is dead, and
-   * `route` joins the run's session-end routes unless it is one of `loginRoutes` (a sign-in page clearing a cookie is
-   * login).
+   * `route` ended a live session: it joins the run's session-end routes unless it is one of `loginRoutes` (a sign-in
+   * page clearing a cookie is login).
    */
-  trip(
+  recordRoute(
     runKey: string,
-    personaKey: string,
     route: AuthCustodyRoute,
     loginRoutes: readonly AuthCustodyRoute[],
-    at: number,
   ): void {
     const run = this.run(runKey)
-    run.jars.set(personaKey, { kind: 'dead', since: at })
     const known = [...run.routes, ...loginRoutes].some(other => sameSessionRoute(other, route))
     if (!known) run.routes.push(Object.freeze({ ...route }))
   }
 
   /** The jar generation a persona exchange sent at `startedAt` rode. */
-  classify(runKey: string, personaKey: string, startedAt: number): JarGenerationStanding {
-    const jar = this.runs.get(runKey)?.jars.get(personaKey)
+  classify(runKey: string, loginKey: string, startedAt: number): JarGenerationStanding {
+    const jar = this.runs.get(runKey)?.jars.get(loginKey)
     if (jar === undefined) return LIVE_JAR
     if (jar.kind === 'dead') return DEAD_JAR
     return startedAt < jar.healedAt ? SUPERSEDED_JAR : LIVE_JAR
   }
 
   /** When the persona session's jar generation died (`null` = not dead: never tripped, or healed). */
-  deadSince(runKey: string, personaKey: string): number | null {
-    const jar = this.runs.get(runKey)?.jars.get(personaKey)
+  deadSince(runKey: string, loginKey: string): number | null {
+    const jar = this.runs.get(runKey)?.jars.get(loginKey)
     return jar?.kind === 'dead' ? jar.since : null
   }
 
   /** A re-login minted the persona session's next generation at `healedAt`: a dead generation is healed. */
-  heal(runKey: string, personaKey: string, healedAt: number): void {
+  heal(runKey: string, loginKey: string, healedAt: number): void {
     const jars = this.runs.get(runKey)?.jars
-    if (jars?.get(personaKey)?.kind === 'dead') jars.set(personaKey, { kind: 'healed', healedAt })
+    if (jars?.get(loginKey)?.kind === 'dead') jars.set(loginKey, { kind: 'healed', healedAt })
   }
 
   /** The run's session-end routes the tripwire recorded (first-seen order). */

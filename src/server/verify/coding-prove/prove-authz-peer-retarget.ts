@@ -89,7 +89,7 @@ export async function settleTenantWideRbac(
 }
 
 /** The round-independent `intra_tenant_rbac` settlement inputs (the zero-send premise query reads exactly these). */
-function rbacRunScopedDeps(core: ProveHostCore): RbacPremiseQueryDeps {
+export function rbacRunScopedDeps(core: ProveHostCore): RbacPremiseQueryDeps {
   return {
     personas: [...core.personaMap.values()],
     personaInfoOf: (p: string) => personaInfoOf(core, p),

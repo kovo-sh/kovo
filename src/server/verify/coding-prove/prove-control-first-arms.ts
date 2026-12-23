@@ -9,6 +9,8 @@
  *    when the owner created nothing in-round (no `victimSetup`: an adopted / planted / seeded entity whose anchor is
  *    that read) and has no other recorded read of that exact request. Its anchor then needs a baseline AND a stability
  *    re-read, so the host order becomes `anchor < baseline < controls < stability < probe` without a hand-written GET;
+ *    `owner_baseline_read` (W2): an in-round owner create with no scripted `beforeRead` has the host read the owner's
+ *    baseline itself (`readMissingBaseline`: the probe's own URL, else the create's same-origin `Location`);
  * 1. `control_first_anon`: the probe's exact request, credential-free (`role: 'anon'`), on the round's isolated
  *    `control` jar (its own anti-forgery pair warmed pre-window; the `control` dispatch strips the probe's foreign
  *    carriers exactly as the post-probe isolated control does, `withoutForeignAntiForgery`), so a token refusal is
@@ -39,6 +41,7 @@
  * Settlement cites these controls (`anonControlOf`, the peer replay port's adoption); only the kernel judges them.
  */
 import type { RawCallerHeaders } from '../../core/http/header-planes.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { assertNever } from '../../run-status.ts'
@@ -48,12 +51,20 @@ import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { anonDeleteControlArm, anonReplayBodyOf, type PreProbeHop } from './prove-pre-probe-arms.ts'
+import { custodiedCreatedLocation } from './prove-redirect-create.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
+import {
+  anonDeleteControlArm,
+  anonReplayBodyOf,
+  controlDemandKeyOf,
+  type PreProbeHop,
+} from './prove-pre-probe-arms.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
 import {
   liveTenantOf,
   ownerReadAnchorOf,
+  type OwnerReadAnchor,
   thirdTenantPeerOf,
 } from './support/prove-armer-helpers.ts'
 import {
@@ -121,7 +132,11 @@ export async function brokerControlFirstWriteArms(
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   if (state.canaries.some(c => c.kind === 'victimCanary') && ownerSetupRecorded(state, hop.persona))
     return onCounter('coding_prove.control_first.unarmed.victim_canary_round')
-  const anchor = ownerReadAnchorOf(state.exchanges, hop.persona)
+  const scripted = ownerReadAnchorOf(state.exchanges, hop.persona)
+  const anchor =
+    scripted.kind === 'none' && scripted.reason === 'baseline_missing'
+      ? await readMissingBaseline(core, state, hop, scripted, dispatch.round, onCounter)
+      : scripted
   if (anchor.kind === 'none')
     return onCounter(`coding_prove.control_first.unarmed.${anchor.reason}`)
   const { owner, baseline } = anchor
@@ -133,7 +148,7 @@ export async function brokerControlFirstWriteArms(
     headers: hop.resolvedHeaders,
     body: hop.resolvedBody,
   })
-  const demandKey = `${decoded.operationKey}\0${hop.resolvedHref}`
+  const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
   const method = hop.method.toUpperCase()
   const blank = (t: string): string => blankSecretsExcept(t, state, []) ?? t
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
@@ -205,6 +220,61 @@ export async function brokerControlFirstWriteArms(
   const arms: CausalArm[] = peerArm === null ? [reRead] : [peerArm, reRead]
   await runArmSandwich(state.exchanges, { intent, arms, onCounter }, dispatch.round)
 }
+
+/**
+ * W2: the baseline of a round whose owner created the entity in-round but never read it: one owner `GET` of the probe's
+ * own URL, then (not served) of the ONE URL the create's broker-attested same-origin `Location` names. The first `2xx`
+ * is the baseline; no other URL is ever derived, and none served keeps `baseline_missing`. The reads are untagged, so a
+ * refused one is never the round's `beforeRead`. Nothing is sent when:
+ *  - the round holds no single create of the owner that was served or names a created `Location`;
+ *  - a `mutationCanary` was minted: that round is the legacy canary-write lane's, where a served pre-probe peer control
+ *    would land the probe's canary first;
+ *  - the DB write bracket is open on this hop: a served owner read inside its window vetoes the DB row diff, which
+ *    carries its own controls.
+ */
+async function readMissingBaseline(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: PreProbeHop,
+  missing: Extract<OwnerReadAnchor, { readonly reason: 'baseline_missing' }>,
+  dispatch: ArmDispatch<CausalArm>,
+  onCounter: CounterSink,
+): Promise<OwnerReadAnchor> {
+  const { owner } = missing
+  const creates = state.exchanges.filter(
+    e =>
+      e.roleTag === 'victimSetup' && e.actorPersona === owner && !isReplaySafeReadMethod(e.method),
+  )
+  const [create] = creates
+  if (create === undefined || creates.length > 1) return missing
+  if (state.canaries.some(c => c.kind === 'mutationCanary')) return missing
+  if (core.dbSnapshots.kind === 'bound' && dbBracketWindowOpen(state)) return missing
+  const location = custodiedCreatedLocation(create)?.target.href ?? null
+  if (!isHttp2xx(create.status) && location === null) return missing
+  const accept = headerCI(create.requestHeaders, 'accept')
+  const urls = new Set([hop.resolvedHref, ...(location === null ? [] : [location])])
+  for (const url of urls) {
+    const arm: CausalArm = {
+      code: 'owner_baseline_read',
+      placement: 'pre_probe',
+      persona: owner,
+      role: null,
+      request: { method: 'GET', url, headers: accept === '' ? {} : { accept } },
+      demandKey: `${owner}\0GET\0${url}`,
+    }
+    const plan = { intent: state.settlementIntent, arms: [arm], onCounter }
+    const [sent] = await runArmSandwich(state.exchanges, plan, dispatch)
+    if (sent !== undefined && sent.kind !== 'failed' && isHttp2xx(sent.exchange.status)) {
+      onCounter('coding_prove.control_first.baseline_read')
+      return { kind: 'held', owner, baseline: sent.exchange }
+    }
+  }
+  return missing
+}
+
+/** The round's DB write bracket sits between its `s0PreControl` and `s1PreProbe` reads (this hop's own pre-window). */
+const dbBracketWindowOpen = ({ dbRowSnapshots: { scope, snapshots } }: RoundState): boolean =>
+  scope !== null && !snapshots.some(s => s.phase === 's1PreProbe')
 
 /**
  * F2: the round recorded an in-round owner create (a `victimSetup` another persona than the prober sent). Without one,

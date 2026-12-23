@@ -26,6 +26,7 @@ import {
 } from '../../host-db-snapshot-log.ts'
 import type { DbRowDiffOriginQuiesce, HostCanary } from '../../kernel/causal/db-row-diff-types.ts'
 import type { PersonaTenancy } from '../../kernel/causal/neg-control.ts'
+import { hostDraw } from '../../kernel/causal/db-row-create-binding.ts'
 import { smallIntAddressSlot } from '../../kernel/causal/db-row-ownership.ts'
 import {
   probeRequestValues,
@@ -293,11 +294,24 @@ interface RoundCanary {
   readonly planted: { readonly table: string; readonly pk: string } | null
 }
 
+/**
+ * Whether a request (target, body) carries the canary `plaintext`: by its ONE host draw (`hostDraw`, what the kernel
+ * compares), so a form-encoded email or URL layout (`%40`) is the same send; a plaintext with no draw matches verbatim.
+ */
+export function requestCarriesCanary(
+  plaintext: string,
+  target: string,
+  body: string | undefined,
+): boolean {
+  const spelled = hostDraw(plaintext) ?? plaintext
+  return target.includes(spelled) || (body ?? '').includes(spelled)
+}
+
 /** The persona ids whose recorded round request carries `plaintext` (target or body). */
 function carriersOf(state: RoundState, plaintext: string): Set<string> {
   return new Set(
     state.exchanges
-      .filter(e => e.pathAndQuery.includes(plaintext) || (e.requestBody ?? '').includes(plaintext))
+      .filter(e => requestCarriesCanary(plaintext, e.pathAndQuery, e.requestBody))
       .map(e => e.actorPersona),
   )
 }
@@ -429,7 +443,7 @@ export function buildLiveDbBracketScope(
   core: ProveHostCore,
   round: RoundState,
   located: readonly DbRowTarget[],
-): Omit<DbBracketScope, 'target' | 'cursor' | 'opener'> | null {
+): Pick<DbBracketScope, 'targets' | 'ownership'> | null {
   if (boundSnapshotPort(core) === null || round.explore) return null
   const targets = claimedTargets([...plantedTargetsOf(core), ...located])
   return { targets, ownership: { personas: roundLabPersonasOf(core) } }
