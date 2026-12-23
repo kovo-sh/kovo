@@ -5,38 +5,27 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { rowOf, rowsOf } from './schema.ts'
 
-const REASON_COUNT = { reason: 'str', c: 'int' } as const
-
 /** One-line summary of the graph's gaps, or `null` when every in-scope source file was fully extracted. */
 export function codeGraphGaps(db: DatabaseSync): string | null {
   const reasons = rowsOf(
     db
       .prepare(
-        'SELECT reason, count(*) AS c FROM skipped_files GROUP BY reason ORDER BY c DESC, reason',
+        'SELECT reason, count(*) AS c FROM coverage_gaps GROUP BY reason ORDER BY c DESC, reason',
       )
       .all(),
-    REASON_COUNT,
+    { reason: 'str', c: 'int' },
   )
-  const [errors] = rowsOf(
-    db.prepare('SELECT count(*) AS c FROM files WHERE parse_errors > 0').all(),
-    { c: 'int' },
-  )
-  const parts: string[] = []
-  if (reasons.length > 0) {
-    const total = reasons.reduce((n, r) => n + r.c, 0)
-    parts.push(
-      `${total} path(s) not indexed (${reasons.map(r => `${r.reason} ${r.c}`).join(' · ')})`,
-    )
-  }
-  if (errors && errors.c > 0) parts.push(`${errors.c} file(s) with unparsed syntax-error regions`)
-  return parts.length > 0 ? parts.join('; ') : null
+  if (reasons.length === 0) return null
+  const total = reasons.reduce((n, r) => n + r.c, 0)
+  const byReason = reasons.map(r => `${r.reason} ${r.c}`).join(' · ')
+  return `${total} path(s) missing or partly extracted (${byReason})`
 }
 
-/** The recorded gaps at or above `rel`: the file itself, or a skipped directory containing it. */
+/** The recorded gap that hides unindexed `rel`: the file itself, or a skipped directory containing it. */
 export function codeGraphSkipOf(db: DatabaseSync, rel: string): string | null {
   const row = db
     .prepare(
-      `SELECT path, reason, detail FROM skipped_files
+      `SELECT path, reason, detail FROM coverage_gaps
        WHERE reason <> 'walk_budget' AND (path = ?1 OR substr(?1, 1, length(path) + 1) = path || '/')
        ORDER BY length(path) DESC LIMIT 1`,
     )

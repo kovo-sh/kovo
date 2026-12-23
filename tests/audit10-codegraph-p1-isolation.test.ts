@@ -1,7 +1,7 @@
 /**
  * Code-graph fault isolation and gap telemetry, on real repositories, parser threads and SQLite files:
  *   - a file whose extraction throws costs that file, not the graph; deep syntax alone does not throw at all;
- *   - every coverage gap of the repo walk and the parser is a `skipped_files` row;
+ *   - every coverage gap of the repo walk and the parser is a `coverage_gaps` row;
  *   - an answer that rests on absence (`no symbols`, `--without`) names the gaps of a partial graph, and only then;
  *   - the plane tells workers whether the graph is pending, failed (why) or absent.
  */
@@ -73,7 +73,7 @@ describe('one bad file never removes the graph', () => {
     const g = await graph({ ...good, 'src/a-poison.ts': POISON })
     assert.equal(g.stats.files, 200, 'the rest of the poisoned shard was resumed')
     assert.deepEqual(g.stats.skipped, { parse_failed: 1 })
-    assert.deepEqual(g.ask(['sql', 'SELECT path, reason, detail FROM skipped_files']).stdout, [
+    assert.deepEqual(g.ask(['sql', 'SELECT path, reason, detail FROM coverage_gaps']).stdout, [
       'src/a-poison.ts\tparse_failed\tRangeError: Maximum call stack size exceeded',
     ])
     assert.match(g.stderr(['file', 'src/a-poison.ts']), /not indexed: .* \(parse_failed: RangeErr/)
@@ -157,13 +157,17 @@ describe('the repo walk records every gap', () => {
 describe('a partial graph never gives a confident negative', () => {
   it('names its gaps on empty and --without answers, and in the overview', async () => {
     const g = await graph({ 'a.ts': GUARDED, 'huge.ts': OVERSIZE })
-    const partial = /PARTIAL graph, so this is not proof of absence: 1 path\(s\) not indexed \(oversize 1\)/
+    const partial =
+      /PARTIAL graph, so this is not proof of absence: 1 path\(s\) missing or partly extracted \(oversize 1\)/
     assert.match(g.stderr(['symbols', 'hugeOnly']), partial)
     assert.match(g.stderr(['callers', 'hugeOnly']), partial)
     assert.match(g.stderr(['sql', "SELECT id FROM defs WHERE name = 'hugeOnly'"]), partial)
     const without = g.ask(['decorated', 'Route'], 'Guard')
     assert.match(without.stderr.join('\n'), partial)
-    assert.match(g.stderr(['file', 'huge.ts']), /not indexed: huge\.ts \(oversize: \d+ bytes > \d+\)/)
+    assert.match(
+      g.stderr(['file', 'huge.ts']),
+      /not indexed: huge\.ts \(oversize: \d+ bytes > \d+\)/,
+    )
     assert.match(g.ask(['overview']).stdout.join('\n'), /^coverage {4}PARTIAL: 1 path\(s\)/m)
     // A positive answer, a usage error and a failed query are not claims of absence.
     for (const argv of [['symbols', 'A'], ['symbols'], ['sql', 'SELECT nope']])
@@ -173,7 +177,7 @@ describe('a partial graph never gives a confident negative', () => {
   it('counts syntax-error regions as gaps', async () => {
     const g = await graph({ 'a.ts': 'export function ok() {}\nclass { ) ( broken\n' })
     assert.equal(g.stats.parseErrorFiles, 1)
-    assert.match(g.stderr(['symbols', 'broken']), /1 file\(s\) with unparsed syntax-error regions/)
+    assert.match(g.stderr(['symbols', 'broken']), /PARTIAL graph.*\(syntax_errors 1\)/)
     assert.match(g.stderr(['file', 'a.ts']), /syntax-error region\(s\) in a\.ts were not extracted/)
   })
 
@@ -192,9 +196,13 @@ describe('the plane states whether the graph is pending, failed or absent', () =
   it('pending while the build runs, then ready with its gaps counted', async () => {
     const shared = tmp()
     const counters: Record<string, number> = {}
-    const build = stageCodeGraph(repo({ 'a.ts': GUARDED, 'huge.ts': OVERSIZE }), shared, (n, d = 1) => {
-      counters[n] = (counters[n] ?? 0) + d
-    })
+    const build = stageCodeGraph(
+      repo({ 'a.ts': GUARDED, 'huge.ts': OVERSIZE }),
+      shared,
+      (n, d = 1) => {
+        counters[n] = (counters[n] ?? 0) + d
+      },
+    )
     assert.match(ask(shared).text, /still building; use rg now and retry on a later turn/)
     assert.match(codeGraphOpeningLine(planeOf(shared), 'root'), /^Code graph: still building/)
     await build

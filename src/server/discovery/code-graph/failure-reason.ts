@@ -1,16 +1,12 @@
 /**
- * One-line, host-path-free cause of a code-graph failure. The text reaches sandboxed workers (`skipped_files`, the
+ * One-line, host-path-free cause of a code-graph failure. The text reaches sandboxed workers (`coverage_gaps`, the
  * plane's build status), so a filesystem error is reduced to its errno + syscall and absolute paths are dropped.
  */
 import { isAbsolute } from 'node:path'
 
-const PATH_OPENERS = new Set(['"', "'", '`', '('])
-
 function namesHostPath(word: string): boolean {
-  let i = 0
-  while (PATH_OPENERS.has(word.charAt(i))) i++
-  const bare = word.slice(i)
-  return bare.startsWith('file:') || isAbsolute(bare)
+  // Error texts quote or parenthesize paths (`'/a/b'`, `(/a/b:1:2)`), so one leading punctuation mark is ignored.
+  return [word, word.slice(1)].some(w => w.startsWith('file:') || isAbsolute(w))
 }
 
 export function codeGraphFailureReason(err: unknown): string {

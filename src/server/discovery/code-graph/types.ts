@@ -138,7 +138,7 @@ export type ShardMessage =
 /** Why a path is missing from the graph: a repo-walk gap, or a file whose parse / extraction threw. */
 export type SkipReason = RepoWalkSkipReason | 'parse_failed'
 
-/** One `skipped_files` row (`max_depth`, `walk_budget` and unreadable directories stand for whole subtrees). */
+/** One skipped row of the `coverage_gaps` view (`max_depth`, `walk_budget` and unreadable directories stand for whole subtrees). */
 export interface SkippedPath {
   readonly path: string
   readonly reason: SkipReason
@@ -153,7 +153,7 @@ export interface BuildStats {
   readonly callEdges: number
   readonly walkTruncated: boolean
   readonly oversizeSkipped: number
-  /** `skipped_files` rows per reason (absent reason = none). */
+  /** Skipped paths per reason (absent reason = none). */
   readonly skipped: Readonly<Partial<Record<SkipReason, number>>>
   /** Indexed files holding at least one syntax-error region (the region itself is not extracted). */
   readonly parseErrorFiles: number

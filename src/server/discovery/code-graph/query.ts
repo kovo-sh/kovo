@@ -500,7 +500,7 @@ function reportGaps(s: QuerySession): void {
   if (gaps === null) return
   s.err.push(
     `kovo-graph: PARTIAL graph, so this is not proof of absence: ${gaps}. Confirm with rg; list the gaps: ` +
-      'kovo-graph sql "SELECT path, reason, detail FROM skipped_files"',
+      'kovo-graph sql "SELECT path, reason, detail FROM coverage_gaps"',
   )
 }
 

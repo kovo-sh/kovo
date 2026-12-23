@@ -2,7 +2,7 @@
  * Code-graph builder: shared bounded repo walk (`buildRepoSourceIndex`: gitignore-aware, symlink-free, secret paths
  * dropped) -> parallel `worker_threads` Tree-sitter extraction -> one SQLite transaction (files, defs, calls,
  * header refs, typed bindings, imports, `name_counts`, resolved `call_edges`) -> indexes / views ->
- * `journal_mode=DELETE` -> atomic rename onto `dbPath`. Every path the walk or the parser left out is a `skipped_files` row, never silent:
+ * `journal_mode=DELETE` -> atomic rename onto `dbPath`. Every path the walk or the parser left out is recorded (`coverage_gaps` view), never silent:
  * one bad file costs that file, not the graph.
  */
 import { mkdirSync, renameSync, rmSync } from 'node:fs'
@@ -270,8 +270,8 @@ export async function buildCodeGraph(repoRoot: string, dbPath: string): Promise<
     ...index.skipped.map(({ rel, reason, detail }) => ({ path: rel, reason, detail })),
     ...parse.skipped,
   ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-  const skipCounts: Partial<Record<SkipReason, number>> = {}
-  for (const s of skipped) skipCounts[s.reason] = (skipCounts[s.reason] ?? 0) + 1
+  const skipCounts = new Map<SkipReason, number>()
+  for (const s of skipped) skipCounts.set(s.reason, (skipCounts.get(s.reason) ?? 0) + 1)
   const tParse = performance.now()
 
   const absDb = resolve(dbPath)
@@ -286,8 +286,7 @@ export async function buildCodeGraph(repoRoot: string, dbPath: string): Promise<
     const insMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)')
     insMeta.run('root', absRoot)
     insMeta.run('built_at', new Date().toISOString())
-    const insSkip = db.prepare('INSERT INTO skipped_files (path, reason, detail) VALUES (?, ?, ?)')
-    for (const s of skipped) insSkip.run(s.path, s.reason, s.detail)
+    insMeta.run('skipped', JSON.stringify(skipped))
     insertAll(db, parsed, counts)
     db.exec('COMMIT')
     db.exec(CODE_GRAPH_INDEX_SQL)
@@ -304,7 +303,7 @@ export async function buildCodeGraph(repoRoot: string, dbPath: string): Promise<
     ...counts,
     walkTruncated: index.truncated,
     oversizeSkipped: index.oversizeSkipped,
-    skipped: skipCounts,
+    skipped: Object.fromEntries(skipCounts),
     parseErrorFiles: parsed.filter(f => f.parseErrors > 0).length,
     walkMs: Math.round(tWalk - t0),
     parseMs: Math.round(tParse - tWalk),
