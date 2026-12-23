@@ -9,14 +9,15 @@ chat or any other vendor API. The core guide is https://raw.githubusercontent.co
 Never let the lab call a real third-party service when a fake can answer. Try these in order, per service:
 
 1. **Sign-in and email: Kovo's own fakes.** Kovo runs its own OpenID Connect sign-in provider (issuer
-   `http://mock-idp:8080`) and mail catcher (SMTP `mock-smtp:2525`), and its proofs rely on their records. Point the
-   app's OIDC sign-in (for example a Google, Microsoft or Okta login through an OIDC library) and its outgoing email
-   at those names. Never add Emulate, Mailpit or any other fake for sign-in or email: one fake per service. These two
-   names answer only while a Kovo scan runs: Kovo starts them for each scan and stops them after it. During
-   `kovo lab boot` they do not exist (`mock-idp` does not resolve, and `mock-smtp:2525` gives no banner), so the app
-   must start without contacting them. Use the app's own settings to fetch OIDC discovery on first sign-in instead of
-   at startup, and to skip any SMTP check at startup. If the app cannot start without reaching them, leave OIDC
-   sign-in or email unset in the lab, boot without it, and tell the user which feature the scan cannot cover.
+   `http://mock-idp:8080`) and mail catcher (SMTP `mock-smtp:2525`), and its proofs rely on their records. Never add
+   Emulate, Mailpit or any other fake for sign-in or email: one fake per service. When the app signs in with Google,
+   Microsoft or OpenID Connect, turn on `signIn` in the lab file (see "Sign-in with Google, Microsoft or OpenID
+   Connect" below): the provider then runs inside the lab from `kovo lab boot` on. Point outgoing email at the mail
+   catcher. These two names answer only while a Kovo scan runs: Kovo starts them for each scan and stops them after it.
+   During `kovo lab boot` they do not exist (`mock-idp` does not resolve, and `mock-smtp:2525` gives no banner), so the
+   app must start without contacting them. Use the app's own settings to skip any SMTP check at startup. If the app
+   cannot start without reaching them, leave email unset in the lab, boot without it, and tell the user which feature
+   the scan cannot cover.
 2. **Other vendor APIs: Emulate.** [Emulate](https://github.com/vercel-labs/emulate) fakes vendor APIs offline,
    inside the lab. Kovo allows only the Emulate services it can check for accepting bogus credentials: `github` (REST
    API and OAuth apps), `stripe`, `slack` and `clerk`. For any other vendor, use step 4. Use Emulate only when the
@@ -29,6 +30,52 @@ Never let the lab call a real third-party service when a fake can answer. Try th
 Point the build at the fakes too. Values the framework inlines into client code (Next.js `NEXT_PUBLIC_*`) are fixed
 at build time: pass those fake URLs and keys as `build.args` in the lab file (the Dockerfile reads them with `ARG`),
 not only as runtime `environment`. The fakes do not run while images build; see "Build-time vendor calls" below.
+
+## Sign-in with Google, Microsoft or OpenID Connect
+
+List each provider the app signs in with under `signIn` in `.kovo/lab.json`, with the app's callback paths (or full
+URLs) and the test accounts. Google:
+
+```json
+{
+  "signIn": {
+    "google": { "redirectUris": ["/auth/google/callback"] },
+    "accounts": [
+      { "email": "ada@app-a.test", "password": "lab-ada", "hd": "app-a.test" },
+      { "email": "bob@app-b.test", "password": "lab-bob" }
+    ]
+  }
+}
+```
+
+Microsoft, with roles and groups:
+
+```json
+{
+  "signIn": {
+    "microsoft": { "redirectUris": ["/signin-oidc"] },
+    "accounts": [
+      { "email": "ada@app-a.test", "password": "lab-ada", "roles": ["admin"], "groups": ["eng"] }
+    ]
+  }
+}
+```
+
+For any other OpenID Connect provider (Okta, Auth0, Keycloak), use `"oidc"` the same way and set the app's issuer to
+`https://mock-idp.test`. `"claimNames": { "roles": "roles", "groups": "https://app-a.test/groups" }` renames the role and
+group claims; Google sends neither.
+
+`kovo lab boot` makes up a client id and secret per provider in `.kovo/.env`. Give the app those, under the names it
+reads: `GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}` in the lab file's `environment`. They are
+`KOVO_GOOGLE_CLIENT_ID` / `_SECRET`, `KOVO_MICROSOFT_CLIENT_ID` / `_SECRET` / `_TENANT_ID` and `KOVO_OIDC_CLIENT_ID` /
+`_SECRET`. Change nothing else for Google and Microsoft: inside the lab their real sign-in hosts lead to Kovo's fake (see
+"Faked vendor hosts" below, also for the certificate a Java app needs), never to Google or Microsoft. A callback path is
+taken on the lab app's origin (`data.origin`), so the app must build its callback URL from that origin too.
+
+The fake covers the code flow: authorize, token, keys, and userinfo or Graph `/v1.0/me`. It does not cover Google One Tap,
+`response_mode=form_post`, or other Google and Graph APIs (those paths answer 404). The boot fails if the fake
+accepts a forged token, code or client. Do not name a service `kovo-idp`. To add the accounts to Kovo, see
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md.
 
 ## Emulate
 

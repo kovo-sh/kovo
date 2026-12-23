@@ -1,0 +1,192 @@
+/**
+ * UI tier (real Chromium): the production sign-in browser signs personas in to a loopback app whose only sign-in is
+ * Google or Microsoft. The app sends the browser to the real host name, the lab gate and the vendor relay bring it to
+ * Kovo's fake provider, the browser proves the persona there without sending its password, and the app's own server
+ * exchanges the code through the same gate and links the account by email.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { chromium } from 'playwright-core'
+import { registerLabVendorRoutesSchema } from '../../src/domain.ts'
+import {
+  launchDefaultChromium,
+  PersonaAuthManager,
+} from '../../src/server/boundary/auth/persona-auth.ts'
+import type { PlaywrightFormBrowserLike } from '../../src/server/boundary/auth/persona-auth.ts'
+import { registerLabVendorRoutes } from '../../src/server/boundary/custody/lab-vendor-routes.ts'
+import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
+import { Store } from '../../src/server/store.ts'
+import { postForm, startIdpLab } from '../helpers/lab-idp-lab.ts'
+import type { IdpLab } from '../helpers/lab-idp-lab.ts'
+import { withEnv } from '../helpers/with-env.ts'
+
+const ADA = { email: 'ada@app-a.test', password: 'real-idp-pass-ada-7c1' }
+const MALLORY = { email: 'mallory@app-b.test', password: 'real-idp-pass-mal-9d2' }
+const chromiumGap = await launchDefaultChromium(undefined, {
+  launch: async options => (await chromium.launch(options)) as unknown as PlaywrightFormBrowserLike,
+}).then(
+  async browser => {
+    await browser.close()
+    return null
+  },
+  (error: unknown) => `no Playwright Chromium on this node: ${String(error)}`,
+)
+
+const PROVIDERS = {
+  google: {
+    authorize: 'https://accounts.google.com/o/oauth2/v2/auth',
+    token: 'https://oauth2.googleapis.com/token',
+    profile: 'https://www.googleapis.com/oauth2/v3/userinfo',
+    email: 'email',
+  },
+  microsoft: {
+    authorize: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+    token: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
+    profile: 'https://graph.microsoft.com/v1.0/me',
+    email: 'mail',
+  },
+} as const
+type Provider = keyof typeof PROVIDERS
+
+/** The app: a page with one "continue" button per provider path, the provider redirect, and the callback. */
+async function startApp(t: TestContext) {
+  let lab: IdpLab | null = null
+  const signedIn: string[] = []
+  const clientOf = (kind: Provider) => lab!.config.providers.find(p => p.kind === kind)!.client
+  const answer = async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    const url = new URL(req.url ?? '/', origin)
+    const [, area, name] = url.pathname.split('/')
+    const html = (status: number, text: string, headers: Record<string, string> = {}) =>
+      res
+        .writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers })
+        .end(`<!doctype html>${text}`)
+    if (url.pathname === '/me') {
+      const user = /sid=user-([^;]+)-0123456789abcdef/.exec(String(req.headers.cookie ?? ''))?.[1]
+      return html(user === undefined ? 401 : 200, `<p>${user ?? 'signed out'}</p>`)
+    }
+    if (name !== 'google' && name !== 'microsoft') return html(404, '<p>not found</p>')
+    const provider = PROVIDERS[name]
+    const redirectUri = `${origin}/callback/${name}`
+    const client = clientOf(name)
+    // The app's own sign-in page: one form button, no link and no password field.
+    if (area === 'login')
+      return html(
+        200,
+        `<form method="post" action="/start/${name}"><button type="submit">Weiter</button></form>`,
+      )
+    if (area === 'start') {
+      const query = new URLSearchParams({
+        client_id: client.clientId,
+        redirect_uri: redirectUri,
+        response_type: 'code',
+        scope: 'openid email profile',
+        state: 'st-1',
+      })
+      return res.writeHead(302, { location: `${provider.authorize}?${query}` }).end()
+    }
+    const tokens = await postForm(lab!, provider.token, {
+      grant_type: 'authorization_code',
+      code: url.searchParams.get('code') ?? '',
+      redirect_uri: redirectUri,
+      client_id: client.clientId,
+      client_secret: client.clientSecret,
+    })
+    if (tokens.status !== 200) return html(502, '<p>sign-in failed</p>')
+    const { access_token: bearer } = JSON.parse(tokens.body) as { access_token: string }
+    const profile = await lab!.ask(provider.profile, {
+      headers: { authorization: `Bearer ${bearer}` },
+    })
+    const email = (JSON.parse(profile.body) as Record<string, string>)[provider.email] ?? ''
+    signedIn.push(`${name} ${email}`)
+    return res
+      .writeHead(302, {
+        location: '/me',
+        'set-cookie': `sid=user-${encodeURIComponent(email)}-0123456789abcdef; Path=/; HttpOnly`,
+      })
+      .end()
+  }
+  const server = http.createServer((req, res) => {
+    answer(req, res).catch((error: unknown) => res.writeHead(500).end(String(error)))
+  })
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  t.after(async () => {
+    server.closeAllConnections()
+    await new Promise(r => server.close(r))
+  })
+  return { origin, signedIn, serve: (started: IdpLab) => (lab = started) }
+}
+
+test('personas sign in to the app through Google and Microsoft on the lab fake', async t => {
+  if (chromiumGap !== null) return t.skip(chromiumGap)
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => env[Symbol.dispose]())
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-lab-idp-ui-'))
+  const store = new Store(dir)
+  t.after(() => {
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const app = await startApp(t)
+  const lab = await startIdpLab(
+    t,
+    {
+      google: { redirectUris: ['/callback/google'] },
+      microsoft: { redirectUris: ['/callback/microsoft'] },
+      accounts: [ADA, MALLORY],
+    },
+    [app.origin],
+  )
+  app.serve(lab)
+  const { id: projectId } = store.createProject({
+    requestId: randomUUID(),
+    name: 'Lab sign-in UI',
+    seeds: [app.origin],
+    environment: 'local-lab',
+  })
+  registerLabVendorRoutes(
+    store,
+    registerLabVendorRoutesSchema.parse({
+      requestId: randomUUID(),
+      projectId,
+      routes: lab.routes,
+    }),
+  )
+  const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
+  const signIn = (handle: string, path: string, account: { email: string; password: string }) => {
+    const { id: personaId } = createProjectPersona(store, {
+      requestId: randomUUID(),
+      projectId,
+      handle,
+      roleLabel: handle,
+      originAllowlist: [app.origin],
+      authKind: 'login',
+      loginConfig: {
+        adapter: 'browser_session',
+        email: account.email,
+        loginUrl: `${app.origin}${path}`,
+      },
+      secret: account.password,
+      canaryMarkers: [],
+    })
+    return manager.authenticatePersona(store, projectId, personaId)
+  }
+
+  // A sign-in URL that redirects straight to the provider, and a page with one "continue" button.
+  await signIn('ada', '/start/google', ADA)
+  await signIn('mallory', '/login/microsoft', MALLORY)
+  assert.deepEqual(app.signedIn, [`google ${ADA.email}`, `microsoft ${MALLORY.email}`])
+
+  await assert.rejects(
+    signIn('impostor', '/start/google', { email: ADA.email, password: MALLORY.password }),
+    /no account ada@app-a\.test with this password/,
+  )
+  assert.equal(app.signedIn.length, 2, 'nobody else was signed in')
+})

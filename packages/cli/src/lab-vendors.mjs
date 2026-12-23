@@ -130,7 +130,7 @@ function featureOk(f) {
 const manifestPath = repo => join(repo, LAB_MANIFEST)
 
 /** `.kovo/lab.json` as an object ({} when absent). @param {string} repo */
-function readManifestObject(repo) {
+export function readManifestObject(repo) {
   const file = manifestPath(repo)
   if (!existsSync(file) || !statSync(file).isFile()) return { kind: 'object', value: {} }
   try {
@@ -160,7 +160,7 @@ function parseLabVendors(manifest, catalog) {
     if (spec === undefined)
       return invalid(
         `${at}: Kovo has no fake for "${name}" (it fakes ${[...catalog.keys()].join(', ')}); list a real host it calls ` +
-          'under externalServices instead',
+          'under externalServices instead; sign-in with Google, Microsoft or OpenID Connect goes under signIn',
       )
     const known = spec.features.map(f => f.id)
     const uses = entry?.uses
@@ -575,7 +575,7 @@ function mintWebhookSecret(repo, v) {
 }
 
 /** Set `NAME=value` in `.kovo/.env` (replacing an earlier line), mode 0600, with `.kovo/.env` git-ignored. */
-function saveLabSecret(repo, name, value) {
+export function saveLabSecret(repo, name, value) {
   ensureLabGitignore(repo)
   const file = join(repo, ...LAB_ENV_FILE.split('/'))
   const lines = existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/).filter(l => l !== '') : []

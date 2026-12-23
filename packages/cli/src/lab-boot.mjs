@@ -49,6 +49,7 @@ import {
   diagnoseBuildBlocks,
   egressOverride,
   groupBlockedHosts,
+  IDP_SERVICE,
   mergeEgressReports,
   runtimeEgressReport,
 } from './lab-egress.mjs'
@@ -71,6 +72,7 @@ import {
   kovoContainer,
   lastLine,
   LAB_BOOT_LOG_TAIL_LINES,
+  LAB_PROBE_ATTEMPT_TIMEOUT_MS,
   output,
   probeOrigin,
   PROJECT_LABEL,
@@ -93,6 +95,9 @@ import {
 } from './lab-oneshot.mjs'
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
+import {
+  mintSignInClients, planLabIdp, probeLabIdp, readLabSignIn, signInReports, signInRoutes, withLabIdp,
+} from './lab-idp.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
@@ -460,6 +465,10 @@ async function bootLab(ctx, input, secrets, egress) {
     )
   }
   const git = args => ctx.runner('git', args, {})
+  // Before the lab file and `.kovo/.env` are read: the app's sign-in client id and secret must be in there.
+  const signInFile = readLabSignIn(repoDir)
+  if (signInFile.kind === 'invalid') return failed('validate', 'compose_file', [], signInFile.reason)
+  mintSignInClients(repoDir, signInFile)
   const prepared = await prepareLabRepo(repoDir, git)
   if (prepared.kind === 'refused') return failed('validate', 'compose_file', [], redactText(prepared.hint))
   secrets.lab.push(...prepared.secrets)
@@ -535,7 +544,7 @@ async function bootLab(ctx, input, secrets, egress) {
     .sort()
     .filter(name => model.services[name]?.build)
   const pulls = baseImages.refs.length > 0 ? 1 : 0
-  const total = builds.length + pulls + 5 + (emulate.probes.length > 0 ? 1 : 0)
+  const total = builds.length + pulls + 5 + (emulate.probes.length > 0 ? 1 : 0) + (signInFile.kind === 'on' ? 1 : 0)
   let step = 1
   const stage = label => {
     const progress = { label, step: ++step, total }
@@ -543,7 +552,8 @@ async function bootLab(ctx, input, secrets, egress) {
     return progress
   }
   // A faked vendor's hosts route to its sidecar, never out: settle them first, then the hosts the lab may reach.
-  const fakedHosts = await fakedVendorHosts(vendors.vendors)
+  const idpRoutes = signInRoutes(signInFile)
+  const fakedHosts = [...(await fakedVendorHosts(vendors.vendors)), ...idpRoutes]
   const faked = new Set(fakedHosts.map(f => f.host))
   const externalServices = clerked.externalServices.filter(s => !faked.has(s.host))
   const labNetworks = Object.keys(model.networks ?? {})
@@ -611,8 +621,11 @@ async function bootLab(ctx, input, secrets, egress) {
 
   stage('starting the lab')
   // Transparent mode: faked vendor hosts resolve inside the lab to the sidecar faking them, over lab-CA HTTPS.
-  const transparent = planTransparentMode(input.home, project, await fakeVendorRoutes(vendors.vendors, emulate.probes), ctx.now())
-  const aliases = withSeedHash(aliasesOverride(targets), repoDir, sidecars)
+  const idp = await planLabIdp(engine, repoDir, signInFile, targets.map(t => t.origin))
+  if (idp.kind === 'failed') return failed('start', 'kovo', [], idp.reason)
+  const routes = [...(await fakeVendorRoutes(vendors.vendors, emulate.probes)), ...idpRoutes]
+  const transparent = planTransparentMode(input.home, project, routes, ctx.now())
+  const aliases = withLabIdp(withSeedHash(aliasesOverride(targets), repoDir, sidecars), model, idp)
   const override = egressOverride(aliases, model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
@@ -631,6 +644,14 @@ async function bootLab(ctx, input, secrets, egress) {
   if (up.code !== 0) {
     const states = await serviceStates(lab)
     const services = await failedServices(lab, model, states, up, oneShots)
+    if (idp.kind === 'on' && states.some(s => s.service === IDP_SERVICE && !(s.state === 'running' && s.health === 'healthy'))) {
+      const logs = await lab(['-f', '-', 'logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', IDP_SERVICE], {
+        input: Buffer.from(override),
+      })
+      const hint = "Kovo's fake sign-in provider did not start. If its log tail names a value of `signIn` in .kovo/lab.json, " +
+        'fix that, then retry; if not, update Kovo with `kovo setup --json`.'
+      return failed('start', 'compose_file', [{ name: IDP_SERVICE, healthy: false, logTail: boundedLogTail(output(logs)) }], hint)
+    }
     const unhealthy = states.some(s => s.health === 'unhealthy')
     const oom = await outOfMemory('The lab', [output(up), ...services.map(s => s.logTail.join('\n'))], true)
     if (oom.kind === 'out_of_memory') return failed(unhealthy ? 'health' : 'start', oom.fixBy, services, oom.hint)
@@ -718,6 +739,15 @@ async function bootLab(ctx, input, secrets, egress) {
     }
   }
 
+  const entryGate = plan.subnets.lab[network.key].gate
+  if (transparent.kind === 'on' && idp.kind === 'on') {
+    stage('checking that the fake sign-in provider refuses bogus credentials')
+    const proof = await probeLabIdp(engine, {
+      kovoId: kovo.id, plan: idp, gateAddress: entryGate, caPem: transparent.caPem, timeoutMs: LAB_PROBE_ATTEMPT_TIMEOUT_MS,
+    })
+    if (proof.kind === 'failed') return failed('health', 'kovo', [], redactText(proof.reason))
+  }
+
   stage('registering the lab with Kovo')
   // The lab record, else the project setup registered (the record is gone after `kovo lab down` or a lost write), else
   // the server's project already seeded with this origin.
@@ -731,8 +761,7 @@ async function bootLab(ctx, input, secrets, egress) {
     if (provider.kind === 'failed') return failed('register', 'kovo', [], redactText(provider.reason))
   }
   // Kovo's browsers reach the faked vendor hosts through this gate, as the app does (`lab-vendor-routes.mjs`).
-  const gateAddress = plan.subnets.lab[network.key].gate
-  const routed = await registerLabVendorRoutes(input.rpc, vendorRoutesRequest(registered.projectId, transparent, gateAddress))
+  const routed = await registerLabVendorRoutes(input.rpc, vendorRoutesRequest(registered.projectId, transparent, entryGate))
   if (routed.kind === 'failed') return failed('register', 'kovo', [], redactText(routed.reason))
   const restore = { args: base, override, service, network: network.name, alias, root: input.labRoot, composeFile: shown }
   writeLabRecord(input.home, project, { projectId: registered.projectId, origin, restore, hostPorts: [] })
@@ -743,7 +772,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const warnings = withoutOverriddenVendorKeys(prepared.warnings, model)
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
-    baseImageRegistries: [], vendors: clerked.vendors,
+    baseImageRegistries: [], vendors: [...clerked.vendors, ...signInReports(signInFile)],
   }
 }
 
