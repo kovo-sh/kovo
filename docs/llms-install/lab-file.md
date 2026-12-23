@@ -13,6 +13,16 @@ Read the repo's README, Dockerfile and existing compose files to write it. Relat
 
 The lab always runs inside Kovo's sandbox, never directly on the host. Do not run the app's code on the host yourself.
 
+## List every environment variable first
+
+Many apps refuse to build or start when a variable is missing, and each boot shows only the first one. Before the first
+boot, list every environment variable the app reads (search the code for `process.env`, `import.meta.env`, `os.environ`
+and the like, plus `.env.example` and the framework's config files), at build time and at run time. Then set them all in
+the lab file in one pass: lab values for the database and other lab services, the vendor variables Kovo's vendor choice
+gives (`.kovo/.env`, or the Clerk keys a boot names), and a made-up placeholder (such as `lab-placeholder`) for every
+variable of a vendor set to `off` and every other service the lab does not run. Pass the build-time ones as `build.args`
+too. One complete list saves a boot per missing variable.
+
 ## Seed test data with a one-shot service
 
 When the app has its own seed or migration command, run it in a service that waits for a healthy database, runs once

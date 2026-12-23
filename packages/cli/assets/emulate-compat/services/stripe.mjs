@@ -56,7 +56,7 @@ export const vendor = {
     { id: 'billing_portal', fake: 'works' },
     { id: 'webhooks', fake: 'works' },
     { id: 'test_clocks', fake: 'works' },
-    { id: 'other', fake: 'lacks', gap: 'not checked against the fake' },
+    { id: 'other', fake: 'lacks', gap: 'not checked against the fake', signIn: false },
   ],
 }
 

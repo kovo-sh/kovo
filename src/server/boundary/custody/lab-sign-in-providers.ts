@@ -1,0 +1,174 @@
+/**
+ * Lab sign-in identity providers (`domain/lab-sign-in.ts`): the outside origin a lab app's own sign-in widget signs
+ * users in at (a lab running Clerk in test mode signs in at its development app's Frontend API).
+ *
+ * - Registration (`registerLabSignInProvider`, called by `kovo lab boot`): only for a local-lab project, and the
+ *   origin is derived here from the vendor's publishable key, so no hand-typed origin ever becomes a provider.
+ * - Persona admission (`admitPersonaSignInOrigins`): a credential-login persona's `loginConfig.idpOrigins` holds only
+ *   registered providers; a persona that names none gets every provider the project's lab registered. R4-H-3 scope
+ *   admission of `originAllowlist` (`vault-scope-anchors.ts`) is untouched: a provider is never a credential origin.
+ * - Sign-in (`personaSignIn`): the persona's providers that are still registered, as auth-only origins the sign-in
+ *   browser may navigate and submit to, plus the vendor's documented development email code when it applies.
+ */
+import type {
+  LabSignInProvider,
+  PersonaLoginConfig,
+  registerLabSignInProviderSchema,
+} from '../../../domain.ts'
+import type { z } from 'zod'
+import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
+import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
+import { normalizeHostname } from '../../public-suffix.ts'
+
+/** Clerk development publishable keys: `pk_test_` + base64 of `<frontend-api-host>$`. */
+const CLERK_DEV_KEY_PREFIX = 'pk_test_'
+/** The host suffix of every Clerk development instance's Frontend API. */
+const CLERK_DEV_FRONTEND_SUFFIX = '.clerk.accounts.dev'
+/** The subaddress Clerk development instances treat as a test email address. */
+const CLERK_TEST_EMAIL_TAG = '+clerk_test'
+/** Clerk's documented fixed verification code for test email addresses on a development instance. */
+const CLERK_TEST_EMAIL_CODE = '424242'
+
+/** The one-time code a sign-in may answer an email-code step with. */
+export type SignInEmailCode =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'vendor_test_code'; readonly code: string }
+
+/** What a persona's credential sign-in may use beyond its own origins. */
+export interface PersonaSignIn {
+  /** Registered lab sign-in provider origins (https): navigate and submit only, never a credential origin. */
+  readonly idpOrigins: readonly string[]
+  readonly emailCode: SignInEmailCode
+}
+
+const NO_PERSONA_SIGN_IN: PersonaSignIn = Object.freeze({
+  idpOrigins: Object.freeze([]),
+  emailCode: Object.freeze({ kind: 'none' }),
+})
+
+/**
+ * The Frontend API origin a Clerk development publishable key encodes, or null for anything else (a production key,
+ * a malformed key, or a host outside Clerk's development Frontend API domain).
+ */
+function clerkDevFrontendOrigin(publishableKey: string): string | null {
+  if (!publishableKey.startsWith(CLERK_DEV_KEY_PREFIX)) return null
+  const body = publishableKey.slice(CLERK_DEV_KEY_PREFIX.length)
+  // @syntactic-regex: RFC 4648 base64 alphabet of the publishable key body (wire codec, never a classifier)
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return null
+  const decoded = Buffer.from(body, 'base64').toString('utf8')
+  if (!decoded.endsWith('$')) return null
+  const host = normalizeHostname(decoded.slice(0, -1))
+  if (!host.endsWith(CLERK_DEV_FRONTEND_SUFFIX)) return null
+  const instance = host.slice(0, -CLERK_DEV_FRONTEND_SUFFIX.length)
+  // @syntactic-regex: one RFC 1123 DNS label (the development instance name), structural host syntax only
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(instance)) return null
+  return `https://${host}`
+}
+
+/** `kovo lab boot`: register (or replace) the lab's sign-in provider for one vendor of a local-lab project. */
+export function registerLabSignInProvider(
+  storage: Store,
+  input: z.output<typeof registerLabSignInProviderSchema>,
+): { id: string; origin: string } {
+  return storage.operate(input, () => {
+    const project = storage.project(input.projectId)
+    if (project.environment !== 'local-lab') {
+      throw new Error(
+        'Only a local-lab project (the project kovo lab boot registers) has lab sign-in providers.',
+      )
+    }
+    const origin = clerkDevFrontendOrigin(input.publishableKey)
+    if (origin === null) {
+      throw new Error(
+        'The publishable key is not a Clerk development key (pk_test_...) for a Clerk development Frontend API ' +
+          `(*${CLERK_DEV_FRONTEND_SUFFIX}).`,
+      )
+    }
+    const others = storage.boundaryRows
+      .projectLabSignInProviders(project.id)
+      .filter(p => p.vendor !== input.vendor)
+    const provider: LabSignInProvider = { vendor: input.vendor, origin, devApp: input.devApp }
+    storage.boundaryRows.setProjectLabSignInProviders(project.id, [...others, provider])
+    storage.event(
+      null,
+      'project.lab_sign_in_provider_registered',
+      'Lab sign-in provider registered.',
+      {
+        projectId: project.id,
+        vendor: input.vendor,
+        devApp: input.devApp,
+      },
+    )
+    return { id: project.id, origin }
+  })
+}
+
+/**
+ * The `loginConfig.idpOrigins` a credential-login persona stores: each requested origin must be a provider the
+ * project's lab registered (a hand-typed identity-provider origin is refused); none requested means every registered
+ * provider, so a persona registered from outside the lab's repo still signs in through its lab's provider.
+ */
+function admitPersonaSignInOrigins(
+  storage: Store,
+  projectId: string,
+  requested: readonly string[] | undefined,
+): string[] {
+  const registered = storage.boundaryRows.projectLabSignInProviders(projectId).map(p => p.origin)
+  if (requested === undefined) return registered
+  const admitted: string[] = []
+  for (const raw of requested) {
+    const origin = normalizeScopeOrigin(raw)
+    if (origin === null || !registered.includes(origin)) {
+      const known =
+        registered.length > 0 ? `its lab's provider is ${registered.join(', ')}` : 'it has none'
+      throw new Error(
+        `Sign-in provider "${raw}" is not one Kovo registered for this project (${known}). A sign-in provider comes ` +
+          "only from the lab's vendor state: kovo lab boot registers it for a lab running Clerk in test mode.",
+      )
+    }
+    if (!admitted.includes(origin)) admitted.push(origin)
+  }
+  return admitted
+}
+
+/** A credential-login config with its admitted sign-in providers (the key is dropped when there are none). */
+export function withAdmittedSignInOrigins<Config extends Pick<PersonaLoginConfig, 'idpOrigins'>>(
+  storage: Store,
+  projectId: string,
+  config: Config,
+  requested: readonly string[] | undefined,
+): Config {
+  const { idpOrigins: _requested, ...rest } = config
+  const admitted = admitPersonaSignInOrigins(storage, projectId, requested)
+  return (admitted.length > 0 ? { ...rest, idpOrigins: admitted } : rest) as Config
+}
+
+const isClerkTestAddress = (email: string): boolean => {
+  const at = email.lastIndexOf('@')
+  return at > 0 && email.slice(0, at).toLowerCase().endsWith(CLERK_TEST_EMAIL_TAG)
+}
+
+/**
+ * The persona's sign-in providers that the project's lab still registers (a stale one is dropped, never widened), and
+ * Clerk's fixed development email code only for a `+clerk_test` address on a development app Kovo created.
+ */
+export function personaSignIn(
+  storage: Store,
+  projectId: string,
+  config: PersonaLoginConfig,
+  email: string,
+): PersonaSignIn {
+  if (storage.project(projectId).environment !== 'local-lab') return NO_PERSONA_SIGN_IN
+  const wanted = new Set(config.idpOrigins ?? [])
+  const providers = storage.boundaryRows
+    .projectLabSignInProviders(projectId)
+    .filter(p => wanted.has(p.origin))
+  const testCode =
+    isClerkTestAddress(email) && providers.some(p => p.vendor === 'clerk' && p.devApp === 'kovo')
+  return {
+    idpOrigins: providers.map(p => p.origin),
+    emailCode: testCode
+      ? { kind: 'vendor_test_code', code: CLERK_TEST_EMAIL_CODE }
+      : { kind: 'none' },
+  }
+}

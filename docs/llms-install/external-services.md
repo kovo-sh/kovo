@@ -208,6 +208,8 @@ services:
 
 Map them to other names the same way (`VITE_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}`). The lab may
 reach `api.clerk.com` and the app's Frontend API host, which Kovo reads from the publishable key; list neither yourself.
+Each boot also registers that Frontend API with Kovo as the lab's sign-in provider: test accounts sign in there, and
+Kovo never scans it or sends it any other credential.
 Kovo turns on organizations when `uses` lists `organizations`. The ready message's Clerk line says what Kovo created,
 where the keys live, and what needs the app claimed (Clerk changes sign-in methods such as email + password only on a
 claimed app). Clerk cannot deliver webhooks into the lab, so a Clerk webhook handler is not tested. A user who has their

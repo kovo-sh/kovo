@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { labProjectName, readLabRecord } from './lab-boot.mjs'
-import { createClerkUser, personaClerk } from './lab-clerk.mjs'
+import { clerkTestAddress, createClerkUser, newClerkPassword, personaClerk, registerLabSignIn } from './lab-clerk.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import { personaCoverage, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
@@ -188,6 +188,9 @@ function checkAddFlags(flags) {
   if (flags['create-in-clerk'] && (flags.kind !== 'login' || !flags.email || flags['secret-stdin'] || flags['secret-prompt']))
     throw usage('--create-in-clerk creates the user with a password Kovo makes up: use it with --kind login --email '
       + '<email> and without --secret-stdin/--secret-prompt.', `${example.replace(' --secret-prompt', '')} --create-in-clerk`)
+  if (flags['create-in-clerk'] && /\.test$/i.test(flags.email))
+    throw usage(`Clerk refuses ${flags.email} (a .test address): pass --email with a domain such as example.com.`,
+      `${example.replace(' --secret-prompt', '')} --create-in-clerk`)
   if (flags['storage-state'] !== undefined) {
     if (flags.kind !== undefined) throw usage('--storage-state is its own kind of persona: drop --kind.', example)
     if (flags['secret-stdin'] || flags['secret-prompt']) {
@@ -243,8 +246,9 @@ function checkLoginUrlOrigin(loginUrl, origins) {
 
 /**
  * The lab's Clerk (`lab-clerk.mjs`) when the persona's project is the lab booted from the repo holding the cwd: its
- * Frontend API origin joins the persona's origins (the Clerk widgets sign in there), and `--create-in-clerk` creates the
- * user with the lab's secret key.
+ * Frontend API is (re)registered as the project's sign-in provider (the server attaches it to the persona as an
+ * auth-only origin, never one of the persona's origins), and `--create-in-clerk` creates the user with the lab's
+ * secret key.
  * @param {string} home @param {string} cwd @param {PersonaProject} project
  * @returns {import('./lab-clerk.mjs').PersonaClerk}
  */
@@ -281,13 +285,19 @@ function readStorageState(ctx, path) {
 }
 
 /**
- * `--create-in-clerk`: create the user in the lab's Clerk app with a password Kovo makes up and never shows.
- * @param {SecretIo} io @param {string} secretKey @param {string} email @returns {Promise<SecretRead>}
+ * `--create-in-clerk`, after the persona is registered: create the user in the lab's Clerk app with the persona's
+ * password. When Clerk refuses, the persona is removed again, so no persona is left without a Clerk user (and no Clerk
+ * user is ever left with a password nobody knows).
+ * @param {SecretIo} io @param {string} secretKey @param {string} email @param {string} password
+ * @param {() => Promise<unknown>} removePersona
  */
-async function clerkUserSecret(io, secretKey, email) {
-  const user = await createClerkUser(io.fetch, secretKey, email)
-  if (user.kind === 'failed') throw new CliError(`${user.reason}.`, { hint: 'kovo persona add --help' })
-  return { kind: 'secret', value: user.password }
+async function createClerkUserForPersona(io, secretKey, email, password, removePersona) {
+  const user = await createClerkUser(io.fetch, secretKey, email, password)
+  if (user.kind === 'ready') return
+  const undone = await removePersona().then(() => 'Kovo removed the persona it had just added',
+    error => `Kovo could not remove the persona it had just added (${scrub(error?.message ?? error, password)}): remove it `
+      + 'with kovo persona remove')
+  throw new CliError(`${user.reason}. ${undone}.`, { hint: 'kovo persona add --help' })
 }
 
 /** Replace every occurrence of the secret in a server message before it is shown. */
@@ -312,12 +322,17 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     if (!origins.length) throw usage(`Project ${project.projectId} has no origins yet: pass --origin <url>.`, 'kovo persona add --help')
     checkLoginUrlOrigin(flags['login-url'], origins)
     const clerk = labClerk(resolveHome(ctx, flags.dir), ctx.cwd, project)
-    if (clerk.kind === 'clerk' && clerk.frontendOrigin !== null && !origins.includes(clerk.frontendOrigin))
-      origins.push(clerk.frontendOrigin)
     if (flags['create-in-clerk'] && clerk.kind === 'none') {
       throw usage('--create-in-clerk needs a lab that runs Clerk in test mode (`kovo lab vendor clerk --use test`, then '
         + '`kovo lab boot --json`): run it in that lab\'s repo.', 'kovo lab boot --json')
     }
+    // `kovo lab boot` registers it too; again here for a lab booted by an older Kovo (idempotent).
+    if (clerk.kind === 'clerk' && clerk.signIn !== null) {
+      const signIn = await registerLabSignIn((name, data) => rpcCall(ctx, conn, name, data), project.projectId, clerk.signIn)
+      if (signIn.kind === 'failed') throw new CliError(signIn.reason, { hint: 'kovo lab boot --json' })
+    }
+    // A Clerk test address: Kovo's sign-in answers its email-code step with Clerk's fixed development code.
+    const email = flags['create-in-clerk'] ? clerkTestAddress(flags.email) : flags.email
     const base = {
       requestId: randomUUID(), projectId: project.projectId, handle: flags.handle, roleLabel: flags.role ?? flags.handle,
       tenantRef: flags.tenant ?? null, privilege: flags.privilege ?? null, originAllowlist: origins, canaryMarkers: [],
@@ -329,7 +344,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       created = await rpcCall(ctx, conn, 'registerBrowserSessionPersona', { ...base, storageState, ...verifyPath })
     } else {
       const secret = clerk.kind === 'clerk' && flags['create-in-clerk']
-        ? await clerkUserSecret(io, clerk.secretKey, flags.email)
+        ? { kind: /** @type {const} */ ('secret'), value: newClerkPassword() }
         : await readSecret(flags, io)
       if (secret.kind === 'missing') {
         const command = userPromptCommand(ctx, flags, project)
@@ -341,7 +356,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
           [{ text: 'The user runs this in their own terminal', command }])
       }
       const loginConfig = {
-        adapter: flags.adapter ?? 'browser_session', email: flags.email,
+        adapter: flags.adapter ?? 'browser_session', email,
         ...(flags['login-url'] === undefined ? {} : { loginUrl: flags['login-url'] }), ...verifyPath,
       }
       const input = {
@@ -353,12 +368,18 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       } catch (error) {
         throw new CliError(scrub(error?.message ?? error, secret.value), { exitCode: error?.exitCode ?? 1, hint: error?.hint })
       }
+      if (clerk.kind === 'clerk' && flags['create-in-clerk'] && typeof created?.id === 'string') {
+        const personaId = created.id
+        await createClerkUserForPersona(io, clerk.secretKey, email, secret.value, () =>
+          rpcCall(ctx, conn, 'removePersona', { requestId: randomUUID(), projectId: project.projectId, personaId }))
+      }
     }
     if (typeof created?.id !== 'string') throw new CliError('The Kovo server returned no persona id.')
     // The register RPCs return only { id, handle }: read the stored persona back so the envelope is complete.
     const persona = await findPersona(ctx, conn, project, created.id)
     const test = `kovo persona test ${persona.handle} --project ${project.projectId}`
-    return emit('ok', `Added persona ${describe(persona)} to project ${project.projectId}. Check that it signs in: ${test}`,
+    const clerkUser = flags['create-in-clerk'] ? ` Kovo created the Clerk user ${email} (a Clerk test address).` : ''
+    return emit('ok', `Added persona ${describe(persona)} to project ${project.projectId}.${clerkUser} Check that it signs in: ${test}`,
       { projectId: project.projectId, persona }, [{ text: 'Check that the persona signs in', command: test }])
   })
 }

@@ -33,7 +33,7 @@ export const vendor = {
     { id: 'orgs', fake: 'works' },
     { id: 'webhooks', fake: 'works' },
     { id: 'oauth', fake: 'works' },
-    { id: 'other', fake: 'lacks', gap: 'not checked against the fake' },
+    { id: 'other', fake: 'lacks', gap: 'not checked against the fake', signIn: false },
   ],
 }
 

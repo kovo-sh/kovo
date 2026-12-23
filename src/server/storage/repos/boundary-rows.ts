@@ -12,6 +12,7 @@ import type {
   PersonaRowInsert,
   RunWriteExchangeColumns,
 } from '../../core/ports/storage-boundary-ports.ts'
+import type { LabSignInProvider } from '../../../domain.ts'
 import { isTerminalRunStatus } from '../../../shared/run-status.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
@@ -19,6 +20,7 @@ import {
   canaries,
   personas,
   projectAssets,
+  projects,
   runPersonaKeyring,
   runs,
 } from '../schema.ts'
@@ -78,6 +80,23 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
       .from(personas)
       .where(and(eq(personas.projectId, projectId), eq(personas.workspaceId, this.workspaceId)))
       .all()
+  }
+
+  projectLabSignInProviders(projectId: string): LabSignInProvider[] {
+    const row = this.db
+      .select({ providers: projects.labSignInProviders })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
+      .get()
+    return row?.providers ?? []
+  }
+
+  setProjectLabSignInProviders(projectId: string, providers: readonly LabSignInProvider[]): void {
+    this.db
+      .update(projects)
+      .set({ labSignInProviders: [...providers] })
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
+      .run()
   }
 
   projectAssetOrigins(projectId: string): Array<{ origin: string; thirdParty: boolean }> {

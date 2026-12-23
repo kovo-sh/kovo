@@ -18,6 +18,7 @@ import type {
 } from './persona-auth-types.ts'
 import type { BrowserSessionChromiumLaunchOptions, PlaywrightBrowserLike } from './browser-session-auth.ts'
 import { isBrowserSessionConfig } from '../custody/vault.ts'
+import { personaSignIn } from '../custody/lab-sign-in-providers.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import type { CustodyVault } from '../custody/spi.ts'
 import { createEgressBoundary, defaultEgressBoundary } from '../egress/spi.ts'
@@ -287,7 +288,8 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
     const secretPath = persona.secretPath
     const credentialRequest = (): CredentialAuthRequest => {
       const { email, password } = this.custody.readLoginCredentials(secretPath)
-      return { kind: 'credential', persona, config, email, password, targetOrigin, plaintext, signal, tenantId, persist }
+      const signIn = personaSignIn(storage, projectId, config, email)
+      return { kind: 'credential', persona, config, email, password, targetOrigin, plaintext, signIn, signal, tenantId, persist }
     }
     switch (adapter.requestKind) {
       case 'browser_session':
@@ -311,7 +313,7 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
     const host: AuthStrategyHost = {
       authenticateBrowserLogin: r =>
         this.authenticateBrowserLogin(
-          r.persona, r.config, r.email, r.password, r.targetOrigin, r.plaintext, r.signal, r.tenantId, r.persist,
+          r.persona, r.config, r.email, r.password, r.targetOrigin, r.plaintext, r.signIn, r.signal, r.tenantId, r.persist,
         ),
       authenticateJson: r =>
         this.authenticateJson(

@@ -40,7 +40,9 @@ import { CliError } from './util.mjs'
 
 /**
  * @typedef {'fake' | 'test' | 'off'} VendorUse
- * @typedef {{ id: string, fake: 'works' } | { id: string, fake: 'lacks', gap: string }} VendorFeature
+ * @typedef {{ id: string, fake: 'works' } | { id: string, fake: 'lacks', gap: string, signIn: boolean }} VendorFeature
+ *   `signIn`: the feature is part of the app's browser sign-in, which Kovo's persona sign-in needs (a vendor question
+ *   recommends test mode when the app uses such a feature the fake lacks)
  * @typedef {{ env: string, prefixes: string[] }} VendorTestKey the `.kovo/.env` variable and the documented test-key
  *   prefixes
  * @typedef {{ label: string, hosts: string[], testKey: VendorTestKey | null, accountless: boolean,
@@ -61,8 +63,8 @@ import { CliError } from './util.mjs'
  * @typedef {{ host: string, vendor: string, label: string, composeService: string }} FakeRoute one faked vendor host
  *   and the Emulate sidecar (compose service) whose compatibility layer serves it over HTTPS
  * @typedef {{ use: VendorUse, text: string, command: string }} VendorOption
- * @typedef {{ vendor: string, question: string, lacks: string[], recommended: 'fake', options: VendorOption[] }}
- *   VendorQuestion
+ * @typedef {{ vendor: string, question: string, lacks: string[], recommended: 'fake' | 'test', options: VendorOption[] }}
+ *   VendorQuestion `recommended`: `test` when the fake lacks a used sign-in feature and the vendor has a test mode
  * @typedef {{ kind: 'settled', vendors: VendorReport[] } | { kind: 'ask', reason: string, questions: VendorQuestion[] }
  *   | { kind: 'invalid', reason: string }} VendorSettlement
  * @typedef {{ kind: 'recorded', message: string } | { kind: 'needs_human', reason: string } | { kind: 'refused',
@@ -93,13 +95,22 @@ export async function vendorCatalog() {
     const hostsOk = Array.isArray(hosts) && hosts.length > 0 && hosts.every(h => typeof h === 'string' && h === h.toLowerCase())
     const webhookOk = spec?.webhookSecret === null || typeof spec?.webhookSecret?.prefix === 'string'
     const accountlessOk = typeof spec?.accountless === 'boolean' && (!spec.accountless || spec.testKey !== null)
-    if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !Array.isArray(spec.features) || !hostsOk || !webhookOk || !accountlessOk)
+    const featuresOk = Array.isArray(spec?.features) && spec.features.every(featureOk)
+    if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !featuresOk || !hostsOk || !webhookOk || !accountlessOk)
       throw new Error(
-        `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, accountless, webhookSecret, features)`,
+        `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, accountless, webhookSecret, ` +
+          'features: { id, fake: works } or { id, fake: lacks, gap, signIn })',
       )
     out.set(mod.service, spec)
   }
   return out
+}
+
+/** One `vendor.features` entry as {@link VendorFeature} types it. @param {any} f */
+function featureOk(f) {
+  if (typeof f?.id !== 'string') return false
+  if (f.fake === 'works') return true
+  return f.fake === 'lacks' && typeof f.gap === 'string' && typeof f.signIn === 'boolean'
 }
 
 /** @param {string} repo */
@@ -176,6 +187,26 @@ function parseLabVendors(manifest, catalog) {
 /** The used features the fake lacks. @param {VendorSpec} spec @param {string[]} uses */
 const lacking = (spec, uses) => uses.filter(id => spec.features.find(f => f.id === id)?.fake !== 'works')
 
+/**
+ * The option a vendor question recommends, from the fake's declared features alone: the vendor's test mode when the
+ * fake lacks a used feature of the app's browser sign-in (Kovo's personas could not sign in through it), else the fake.
+ * @param {LabVendor} v @returns {'fake' | 'test'}
+ */
+function recommendedUse(v) {
+  if (v.spec.testKey === null) return 'fake'
+  const lacks = lacking(v.spec, v.uses)
+  return v.spec.features.some(f => f.fake === 'lacks' && f.signIn && lacks.includes(f.id)) ? 'test' : 'fake'
+}
+
+/** The question's closing recommendation. @param {LabVendor} v @param {'fake' | 'test'} use */
+function recommendation(v, use) {
+  const { label } = v.spec
+  if (use === 'fake') return `Recommended: the fake, which makes no real ${label} calls.`
+  const setup = v.spec.accountless ? ` (no ${label} account or user setup needed now: Kovo creates a development app)` : ''
+  return `Recommended: ${label} test mode${setup}, because Kovo's test accounts sign in through ${label} and the fake ` +
+    'has no browser sign-in.'
+}
+
 /** @param {string} name @param {VendorSpec} spec @param {string[]} uses @param {VendorUse} use @param {'kovo' | 'user'} by
  * @returns {VendorReport} */
 function vendorReport(name, spec, uses, use, by) {
@@ -235,11 +266,11 @@ function vendorQuestion(v, why) {
   })
   const options = vendorOptions(v, `Kovo's ${label} fake: ${lacks.join(', ')} not tested`)
   const test = testKey === null ? '' : ` your ${label} test account,`
+  const recommended = recommendedUse(v)
   const question =
     `${why}The app uses ${label} (${v.uses.join(', ')}), and Kovo's ${label} fake lacks ${gaps.join('; ')}. Use the ` +
-    `fake (${lacks.join(', ')} not tested),${test} or turn ${label} off? Recommended: the fake, which makes no real ` +
-    `${label} calls.`
-  return { vendor: v.name, question, lacks, recommended: 'fake', options }
+    `fake (${lacks.join(', ')} not tested),${test} or turn ${label} off? ${recommendation(v, recommended)}`
+  return { vendor: v.name, question, lacks, recommended, options }
 }
 
 /**
@@ -391,12 +422,13 @@ export async function checkVendorFakes(repo, reports, emulated) {
       `add ${v.name} to the \`--service\` list of the lab's \`emulate\` service and seed it in .kovo/emulate.config.json ` +
       '(the Emulate layout in the install guide), then run `kovo lab boot` again'
     const test = testKey === null ? '' : ` your ${label} test account,`
+    const recommended = recommendedUse(v)
     const question =
       `The lab runs no Emulate ${v.name} service, so Kovo's ${label} fake is not there for the app's ${label} calls ` +
-      `(${v.uses.join(', ')}). Keep the fake (the agent will ${fix}),${test} or turn ${label} off? Recommended: the ` +
-      `fake, which makes no real ${label} calls.`
+      `(${v.uses.join(', ')}). Keep the fake (the agent will ${fix}),${test} or turn ${label} off? ` +
+      recommendation(v, recommended)
     const options = vendorOptions(v, `Kovo's ${label} fake: the agent will ${fix}`)
-    return { vendor: v.name, question, lacks: lacking(v.spec, v.uses), recommended: /** @type {const} */ ('fake'), options }
+    return { vendor: v.name, question, lacks: lacking(v.spec, v.uses), recommended, options }
   })
   return askVendors(questions)
 }
