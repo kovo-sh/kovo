@@ -42,17 +42,35 @@ export function subsystemLockSkip(item: BacklogItem, locks: DrainerLocks): Brief
   }
 }
 
+type Held = Extract<SubsystemLockResult, { ok: true }>
+/** A wave's locks: `releaseItem` frees one finished stream early, `release` whatever is left. Both are idempotent. */
+export type WaveSubsystemLock =
+  | (Held & {
+      /** Drop `itemId`'s claim; returns how many keys that freed (a key another held item shares stays locked). */
+      releaseItem(itemId: string): number
+    })
+  | Exclude<SubsystemLockResult, Held>
+
 /**
- * Take every wave stream's subsystem lock (PID liveness only: the drainer holds them until that wave's dispatch child
- * closes), all or none. A foreign holder that won a key since planning refuses the whole wave for this tick.
+ * Take every wave stream's subsystem lock (PID liveness only: the drainer holds each until its DAG node finishes, at
+ * the latest until the wave's dispatch child closes), all or none. A foreign holder that won a key since planning
+ * refuses the whole wave for this tick. Each item holds its own ticket on every key, so the lock dir itself counts the
+ * holders of a shared key; a released item is forgotten here, so a later release never touches a re-acquired lock.
  */
 export function lockWaveItems(
   items: readonly BacklogItem[],
   locks: DrainerLocks,
-): SubsystemLockResult {
-  const held: (() => void)[] = []
-  const keys: string[] = []
-  const release = () => held.splice(0).forEach(drop => drop())
+): WaveSubsystemLock {
+  const held = new Map<string, Held>()
+  const releaseItem = (itemId: string): number => {
+    const lock = held.get(itemId)
+    if (lock === undefined) return 0
+    held.delete(itemId)
+    lock.release()
+    const shared = new Set([...held.values()].flatMap(other => other.keys))
+    return lock.keys.filter(key => !shared.has(key)).length
+  }
+  const release = () => [...held.keys()].forEach(releaseItem)
   for (const item of items) {
     const lock = acquireSubsystemLock({
       owner: locks.owner,
@@ -67,8 +85,8 @@ export function lockWaveItems(
       release()
       return lock
     }
-    held.push(lock.release)
-    keys.push(...lock.keys)
+    held.set(item.id, lock)
   }
-  return { ok: true, keys: [...new Set(keys)].sort(), release }
+  const keys = [...new Set([...held.values()].flatMap(lock => lock.keys))].sort()
+  return { ok: true, keys, release, releaseItem }
 }
