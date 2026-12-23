@@ -4,7 +4,8 @@
  * per-plan executor of the kovo-dispatch CLI, so a single job and every `--dag` node escalate identically (a DAG
  * node reports `exit=0` the moment any tier lands, so its dependents run; only an exhausted ladder fails it).
  *
- * Ladder: opus -> sol-fast -> sol-6 -> neon -> opencode. A job starts at its own model's rung; an off-ladder model
+ * Ladder: opus-56 -> opus -> sol-fast -> sol-6 -> neon -> opencode. A job starts at its own model's rung (a non-kernel
+ * implement job with no model starts at opus-56, claude-opus-5-6; OPUS56-NONCYBER-PHASE-IN); an off-ladder model
  * (fable, sol, carbon, ...) never escalates (bar fable's Tier-1.5 cyber hop below). Each retry reuses the same
  * `--stream` (the preserved agents/<stream> worktree + `.kovo-handoff.json`). Every failed sol-fast / sol-6 rung is
  * appended to that handoff's `codexAttempts` ({ model, exit, reason, ts }); `neon` is admitted only by that proof
@@ -105,8 +106,14 @@ export const OPENCODE_WORKER_TIER_ARGS = Object.freeze([
   '--fallback',
   'opencode',
 ])
-/** The default 5-tier implement ladder, in escalation order. */
+/**
+ * OPUS56-NONCYBER-PHASE-IN: the plain (non-cyber) claude-opus-5-6 alias, the default of a non-kernel implement job.
+ * It has no cyber tier (`cyberTierFor` is null), so any trigger on it (exit 42, quota) falls straight to `opus`.
+ */
+export const OPUS56_MODEL = 'opus-56'
+/** The default implement ladder, in escalation order. */
 export const AUTO_ESCALATE_LADDER: readonly string[] = Object.freeze([
+  OPUS56_MODEL,
   'opus',
   ...GEMINI_PREREQ_CODEX_RUNGS,
   'neon',
