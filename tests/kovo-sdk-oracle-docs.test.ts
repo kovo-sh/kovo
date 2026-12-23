@@ -38,7 +38,7 @@ import {
 } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { ROOT_SESSION_TOOLS } from '../src/server/engine/coding-swarm/root-session.ts'
 import { renderSharedPlaneReadme } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
-import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import {
   buildWorkerSystemPrompt,
   type SwarmSessionKind,
@@ -69,7 +69,7 @@ function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {
           `${t.function.description}\n${JSON.stringify(t.function.parameters)}`,
         ] as const,
     ),
-    ['preamble', codingSwarmProofApiPreamble('bash')],
+    ['preamble', CODING_SWARM_PROOF_API_PREAMBLE],
     ['kovo-run --help', renderKovoRunHelp()],
     ['discovery line', renderKovoRunDiscoveryLine()],
   ]

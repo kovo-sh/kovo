@@ -22,7 +22,7 @@ import {
   renderKovoRunHelp,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { renderSharedPlaneReadme } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
-import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
@@ -123,7 +123,7 @@ describe('SDK v2: deleted SDK v1 aliases stay deleted', () => {
             `${t.function.description}\n${JSON.stringify(t.function.parameters)}`,
           ] as const,
       ),
-      ['preamble', codingSwarmProofApiPreamble('bash')],
+      ['preamble', CODING_SWARM_PROOF_API_PREAMBLE],
       ['kovo-run --help', renderKovoRunHelp()],
     ]
     assert.ok(

@@ -64,7 +64,7 @@ import { mountSpecProbePortOf } from './served-openapi-ops.ts'
 import { bootMountEvidenceOf } from './boot-mount-evidence.ts'
 import { exploreExchangesHostDir } from '../../verify/coding-prove/prove-explore.ts'
 import { postWireFactLead } from './source-leads.ts'
-import { proveDispositionOf } from './prove-rejection-disposition.ts'
+import { proveDispositionOf, settledOracleOf } from './prove-rejection-disposition.ts'
 import {
   coverageFactsOf,
   UNTRACKED_COVERAGE_FACTS,
@@ -292,9 +292,10 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       runProofScript: async input => {
         // a static dry run proves nothing
         if (input.dryRun === true) return srt.kernel.runProofScript(input)
-        if (isSwarmNonAuthzOracle(input.oracle)) provesRun.nonAuthz += 1
-        else provesRun.authz += 1
         const outcome = ctx.liveness.classifyProve(await srt.kernel.runProofScript(input))
+        // A universal (flagless `kovo.prove`) proof tallies under the oracle it settled through (unsettled: AuthZ).
+        if (isSwarmNonAuthzOracle(settledOracleOf(input.oracle, outcome))) provesRun.nonAuthz += 1
+        else provesRun.authz += 1
         transportErrors.settle(input, outcome)
         const disposition = proveDispositionOf(input, outcome)
         const workerId = callerWorkerIdOf(input.caller, ROOT_ID)

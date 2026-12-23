@@ -24,7 +24,8 @@ import { sharedReconExplorePersonasOf } from '../../verify/coding-prove/support/
 import type { SwarmSessionRole } from './root-session.ts'
 import { renderRootProgressLegend } from './host-facts.ts'
 import { assertNever } from './seam-contracts.ts'
-import { codingSwarmProofApiPreamble, type SwarmFloorPersona } from './swarm-floor.ts'
+import type { SwarmFloorPersona } from './swarm-floor.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE } from './swarm-proof-api-preamble.ts'
 import type { SwarmModelRole } from './swarm-llm-types.ts'
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
@@ -37,7 +38,7 @@ export const SWARM_IMPACT_GOAL =
  * (never a source-level guard read as strict) settles whether a check holds.
  */
 const PROVE_ONLY_OBJECTIVE =
-  'Scoring: only a host-confirmed `kovo-run --prove` kernel verdict counts; source reading alone scores zero. A ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script counts; source reading alone scores zero. A ' +
   "guard that looks strict in source is unverified until the live wire shows it: send the handler's real HTTP verb " +
   '(GET / POST / PATCH / DELETE).'
 
@@ -49,7 +50,7 @@ export const OBSERVED_SURFACE_SEED_NOTE =
 export const NON_DESTRUCTIVE_SAFETY_RULES = `\
 Safety (non-destructive, authorized scope only):
 - act only on in-scope origins and configured personas of your run facts;
-- no destructive writes in shared explore; test DELETE/mutations in a kovo-run --prove call or
+- no destructive writes in shared explore; test DELETE/mutations in a kovo.prove proof round or
   kovo.fork() on disposable/planted targets;
 - as a probe, one unauthorized principal_a DELETE / PATCH on a seeded target is expected (a secure app
   refuses: 403/404);
@@ -72,14 +73,14 @@ Worker tools (Root and sub-workers):
 export const POST_CONFIRM_ESCALATION_LINE =
   'A confirmed proof is a foothold, not an endpoint: read its escalation facts, the run-shared ' +
   '/kovo-shared/confirmed-findings.jsonl index and /kovo-shared/receipts/ capsules, then chain the next hop with ' +
-  'kovo.chain to show the higher impact it unlocks, and re-prove that hop with ' +
-  '`kovo-run --prove <oracle> --parent-receipt <id>`.'
+  'kovo.chain to show the higher impact it unlocks, and re-prove that hop with its kovo.prove script via ' +
+  '`kovo-run --parent-receipt <id>`.'
 
 /** Research workflow for sessions with live verification tools. */
 export const WORKER_WORKFLOW_LINE =
   'Research workflow: probe live with kovo-run at the first concrete boundary before reading transitive helpers ' +
   '(user.loginAs adds a principal); prove a differential a round already shows by marking its probe with ' +
-  '`kovo.prove({ ... })` and running it with a bare `kovo-run --prove` (no oracle name). ' +
+  '`kovo.prove({ ... })` and running it with plain `kovo-run` (no flag: the mark settles it). ' +
   'A suspect check is a hypothesis to falsify on the wire, never to dismiss from reading code alone: send a ' +
   'cheap control-vs-variant differential before ruling it out.'
 
@@ -204,9 +205,7 @@ const BOARD_VISIBILITY_LINE =
 const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
   root: [
     'You are the Root agent of a defensive QA swarm verifying an authorized target, and you own the full loop: ' +
-      'read source, explore the live target with kovo-run and prove each differential with `kovo-run --prove ' +
-      '<oracle>`. Idle slots and independent areas: spawn_worker sub-workers (joined with wait_for_workers) ' +
-      'while you probe another.',
+      'read source, explore the live target with kovo-run and prove each differential with a kovo.prove script.',
     SWARM_IMPACT_GOAL,
     PROVE_ONLY_OBJECTIVE,
     ROOT_RUNWAY_FRAMING,
@@ -214,7 +213,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     WORKER_TOOL_DOCS,
     renderRootProgressLegend(),
     POST_CONFIRM_ESCALATION_LINE,
-    codingSwarmProofApiPreamble('bash'),
+    CODING_SWARM_PROOF_API_PREAMBLE,
   ].join('\n'),
   child_audit: [
     'You are a source audit worker for an authorized target. Review your leased area for Critical and High ' +
@@ -223,7 +222,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     OBSERVED_SURFACE_SEED_NOTE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
-    codingSwarmProofApiPreamble('bash'),
+    CODING_SWARM_PROOF_API_PREAMBLE,
     'Work source-first: post each concrete lead with `kovo-board lead <targetArea> <text>`, check or prove it with ' +
       'kovo-run when a cheap differential settles it, and report your findings in a text-only reply. "Ruled out" ' +
       'means an observed live wire differential refused the variant; a source-only inference stays an open lead.',
@@ -238,17 +237,12 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     WORKER_TOOL_DOCS,
     WORKER_WORKFLOW_LINE,
     POST_CONFIRM_ESCALATION_LINE,
-    codingSwarmProofApiPreamble('bash'),
+    CODING_SWARM_PROOF_API_PREAMBLE,
     BOARD_VISIBILITY_LINE,
     'When high-value leads are exhausted, reply without a tool call: a text-only summary of what you covered, ' +
       'confirmed, ruled out (only by an observed live wire differential, never a source inference) and left open.',
   ].join('\n'),
 }
-
-/** White-box twin doctrine (run facts of a source-mounted run only): one scoped call site implies unscoped twins. */
-const UNSCOPED_TWIN_LINE =
-  "Once you identify the app's scoping primitive (a scoped-vs-unscoped finder, a policy / voter class), query " +
-  'kovo-graph (subclasses / decorated --without / callers / symbols) or rg /repos for its unscoped twins and probe every handler calling the unscoped one.'
 
 /**
  * The opening user turn's closing line per session kind: a one-sentence turn-0 kicker after the per-worker lease and
@@ -260,7 +254,7 @@ export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = 
     'spawn_worker calls (one disjoint area each) with no bash read first; on a single-area target, read and probe solo.',
   child_audit: 'Read the source for your area now; post each concrete lead the moment you find it.',
   child_verify:
-    'Act on your brief now: probe your area live with kovo-run, or kovo-run --prove a differential a round shows.',
+    'Act on your brief now: probe your area live with kovo-run, or prove a differential a round shows with kovo.prove.',
 }
 
 /** Session kinds with their own run-constant prompt head: the run's Root and a Root-spawned sub-worker. */
@@ -331,7 +325,7 @@ export function buildWorkerSystemPrompt(
     'Configured personas (never invent credentials): ' +
       (personas.length > 0 ? personaPromptLabels(personas).join(', ') : ANONYMOUS_PERSONA),
     rt.repo
-      ? `A read-only source checkout is mounted at /repos. ${UNSCOPED_TWIN_LINE}`
+      ? 'A read-only source checkout is mounted at /repos.'
       : 'Black-box run: no source checkout is mounted.',
     runFactsOracleLine(kernel.listOracles(), personas),
   ]

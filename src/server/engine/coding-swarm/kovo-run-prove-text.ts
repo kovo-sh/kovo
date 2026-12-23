@@ -10,9 +10,10 @@
  *   - `why:` the stage / reason line, then the rejection's typed `RoundRejectFacts` projected verbatim as one
  *     `fact <kind> key=value ...` line (no per-family prose); `fix:` only the preflight's own compile fix lines; both
  *     front-loaded from line 2 (ahead of every evidence block) so a `head` preview carries the diagnosis;
- *   - `kernel:` the raw obligation fields (`code`, `cause.kind`, `unmet`) the host attached, verbatim;
+ *   - `kernel:` the raw obligation fields (`code`, `cause.kind` + its `cause.<operand>=` fields, `unmet`) the host
+ *     attached, verbatim; one `candidate:` line per non-first universal candidate's own rejection facts;
  *   - `timeline:` one row per recorded exchange (`#<step> <exchangeId> <status> <METHOD> <path>`), the Round-2 diverged
- *     step marked with its raw `r1=` / `r2=` statuses;
+ *     step marked with its raw `r1=` / `r2=` statuses; `trace:` the rejecting round's computed per-exchange wire trace;
  *   - `frame:` the untrimmed, token-wide caret code frame (`scriptCodeFrameOf`; no caret on a sanitized line);
  *   - `roles:` / `lint:` / `sweep:` the rejection's settlement diagnostics ({@link proveDiagnosticsOf}: missing role
  *     tags, literal-id lint, auto-matrix sweep), on EVERY miss (never only the first) and persisted in `p<N>.json`;
@@ -28,6 +29,7 @@ import type {
   ProofScriptOutcome,
   ProofScriptTimelineExchange,
   ProveAutoMatrixReading,
+  ProveCandidateRejectWire,
   ProveRejectionFactsWire,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { MOUNTS } from '../../runtime/sandbox/mount-manifest.ts'
@@ -40,7 +42,11 @@ import {
   type TruncationState,
 } from '../../verify/coding-prove/unsat-diagnostic-ir.ts'
 import { renderCleanupWarningLine } from './kovo-run-cleanup-warnings.ts'
-import type { ProveDisposition, ProveDispositionKind } from './prove-rejection-disposition.ts'
+import type {
+  ProveDisposition,
+  ProveDispositionKind,
+  ProveDispositionScope,
+} from './prove-rejection-disposition.ts'
 import {
   renderProveTimelineLines,
   type ProveTimelineRow,
@@ -145,6 +151,8 @@ export interface ProveKernelFields {
   readonly witness: string
   readonly code: string | null
   readonly cause: string | null
+  /** The cause's own operands (`relation`, `miss`, `expected` / `observed`, ...) as `key=value`, verbatim. */
+  readonly causeOperands: readonly string[]
   readonly unmet: readonly string[] | null
   readonly gaps: readonly string[]
 }
@@ -176,6 +184,10 @@ export interface ProveDiagnostics {
   readonly literalIdLint: readonly ProofScriptLiteralIdLint[]
   /** `null`: no host auto-matrix sweep ran. */
   readonly autoMatrixSweep: ProveAutoMatrixReading | null
+  /** The rejecting round's computed per-exchange wire trace (role tag, sent keys, seen shape); `[]` on a confirm. */
+  readonly trace: readonly string[]
+  /** Every non-first universal candidate's own rejection facts (`[]`: a declared oracle or one candidate). */
+  readonly candidateRejects: readonly ProveCandidateRejectWire[]
 }
 
 /** {@link ProveDiagnostics} of one outcome; `text` maps every script- or target-derived string (a privacy boundary). */
@@ -193,6 +205,8 @@ export function proveDiagnosticsOf(
       path: text(l.path),
     })),
     autoMatrixSweep: sweep === undefined ? null : { ...sweep, summary: text(sweep.summary) },
+    trace: (o.trace ?? []).map(text),
+    candidateRejects: o.candidateRejects ?? [],
   }
 }
 
@@ -219,6 +233,8 @@ export interface ProveJsonV2 {
   readonly version: 2
   readonly header: string
   readonly disposition: ProveDispositionKind
+  /** Whom the verdict settles its operation for (`actor`: one refused persona; the route stays open for the rest). */
+  readonly scope: ProveDispositionScope
   readonly reasonCode: string | null
   readonly operationKey: string | null
   readonly receiptId: string | null
@@ -247,6 +263,16 @@ const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
 const stringsOf = (v: unknown): readonly string[] | null =>
   Array.isArray(v) && v.every(x => typeof x === 'string') ? v : null
 
+/** One typed-fact field as `key=value`: a scalar verbatim, an array / object as compact JSON. */
+const factFieldOf = (key: string, v: unknown): string =>
+  `${key}=${v === null || typeof v !== 'object' ? String(v) : JSON.stringify(v)}`
+
+/** Every field of a tagged record but its `kind` tag, as `key=value` (verbatim, absent fields skipped). */
+const operandsOf = (r: Readonly<Record<string, unknown>>): string[] =>
+  Object.entries(r).flatMap(([k, v]) =>
+    k === 'kind' || v === undefined ? [] : [factFieldOf(k, v)],
+  )
+
 /** The raw obligation fields of the wire witness (structural read; a field of another shape renders as absent). */
 function kernelFieldsOf(facts: ProveRejectionFactsWire | undefined): ProveKernelFields | null {
   if (facts === undefined) return null
@@ -255,20 +281,18 @@ function kernelFieldsOf(facts: ProveRejectionFactsWire | undefined): ProveKernel
   if (w === null)
     return gaps.length === 0
       ? null
-      : { witness: 'none', code: null, cause: null, unmet: null, gaps }
+      : { witness: 'none', code: null, cause: null, causeOperands: [], unmet: null, gaps }
   const cause = w['cause']
+  const tagged = isRecord(cause) && typeof cause['kind'] === 'string' ? cause : null
   return {
     witness: String(w['kind']),
     code: typeof w['code'] === 'string' ? w['code'] : null,
-    cause: isRecord(cause) && typeof cause['kind'] === 'string' ? cause['kind'] : null,
+    cause: tagged === null ? null : String(tagged['kind']),
+    causeOperands: tagged === null ? [] : operandsOf(tagged),
     unmet: stringsOf(w['unmet']),
     gaps,
   }
 }
-
-/** One typed-fact field as `key=value`: a scalar verbatim, an array / object as compact JSON. */
-const factFieldOf = (key: string, v: unknown): string =>
-  `${key}=${v === null || typeof v !== 'object' ? String(v) : JSON.stringify(v)}`
 
 /**
  * The rejection's typed `RoundRejectFacts` (a `typed_fact` witness, or the settlement fact an `obligation` witness
@@ -279,10 +303,7 @@ function factLinesOf(facts: ProveRejectionFactsWire | undefined): string[] {
   const w: unknown = facts?.witness
   const fact = isRecord(w) ? w['fact'] : null
   if (!isRecord(fact) || typeof fact['kind'] !== 'string') return []
-  const fields = Object.entries(fact).flatMap(([k, v]) =>
-    k === 'kind' || v === undefined ? [] : [factFieldOf(k, v)],
-  )
-  return [[`fact ${fact['kind']}`, ...fields].join(' ')]
+  return [[`fact ${fact['kind']}`, ...operandsOf(fact)].join(' ')]
 }
 
 function timelineOf(view: ProveTextView, s: DiagTextSanitizer): ProveTimelineRow[] {
@@ -314,13 +335,18 @@ function codeFrameOf(view: ProveTextView, s: DiagTextSanitizer): readonly string
   return at === null ? [] : scriptCodeFrameOf(view.script, at, s.text)
 }
 
+/** ` scope=actor persona=<p|->` on an actor-scoped verdict (one refused persona settles nothing for the rest). */
+const scopeTokenOf = (scope: ProveDispositionScope): string =>
+  scope.kind === 'actor' ? ` scope=actor persona=${scope.persona ?? '-'}` : ''
+
 function whyOf(view: ProveTextView, factWhy: readonly string[]): string[] {
   const o = view.outcome
   if (view.disposition.kind === 'confirmed') return []
   const thrown = o.errorClass === undefined ? '' : ` ${o.errorClass}`
   const line = o.errorLine === undefined ? '' : ` at line ${o.errorLine}`
+  const scope = scopeTokenOf(view.disposition.scope)
   return [
-    `stage ${o.failedStage ?? 'settlement'} reason ${proveReasonTokenOf(view.disposition.reasonCode)}${thrown}${line}`,
+    `stage ${o.failedStage ?? 'settlement'} reason ${proveReasonTokenOf(view.disposition.reasonCode)}${thrown}${line}${scope}`,
     ...(o.typeError === undefined ? [] : [o.typeError.headline]),
     ...factWhy,
   ]
@@ -347,6 +373,7 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
     version: 2,
     header: formatProveHeader(header),
     disposition: d.kind,
+    scope: d.scope,
     reasonCode: d.reasonCode,
     operationKey: d.operationKey,
     receiptId: d.kind === 'confirmed' ? (o.receiptId ?? null) : null,
@@ -373,10 +400,21 @@ function kernelLine(k: ProveKernelFields): string {
     `witness=${k.witness}`,
     ...(k.code === null ? [] : [`code=${k.code}`]),
     ...(k.cause === null ? [] : [`cause=${k.cause}`]),
+    ...k.causeOperands.map(op => `cause.${op}`),
     ...(k.unmet === null ? [] : [`unmet=${k.unmet.join(',') || '[]'}`]),
     ...(k.gaps.length === 0 ? [] : [`gaps=${k.gaps.join(',')}`]),
   ]
   return `kernel: ${fields.join(' ')}`
+}
+
+/** One non-first universal candidate's rejection: `candidate: <oracle> reason=<code> stage=<s> [kernel ...] [fact ...]`. */
+function candidateLineOf(c: ProveCandidateRejectWire, text: (raw: string) => string): string {
+  const k = kernelFieldsOf(c.facts)
+  return [
+    `candidate: ${c.oracle} reason=${proveReasonTokenOf(c.reasonCode)} stage=${c.failedStage ?? 'settlement'}`,
+    ...(k === null ? [] : [kernelLine(k).slice('kernel: '.length)]),
+    ...factLinesOf(c.facts).map(text),
+  ].join(' ')
 }
 
 /** `repeat: sameRoute=<n|-> crossRoute=<n> distinctRoutes=<n>`: printed once a rejection repeats run-wide. */
@@ -386,6 +424,7 @@ const repeatLine = (r: RejectRepeatCount): string =>
 /** The compact plain-text verdict: a line-for-line projection of {@link buildProveJsonV2}. */
 export function renderProveRunPlainText(view: ProveTextView): string {
   const doc = buildProveJsonV2(view)
+  const s = diagTextSanitizerOf([], undefined)
   return [
     doc.header,
     // Front-loaded diagnosis: `why:` / `fix:` start on line 2, ahead of every evidence block (`head` previews).
@@ -395,7 +434,11 @@ export function renderProveRunPlainText(view: ProveTextView): string {
     ...(doc.receiptId === null ? [] : [`receipt: ${doc.receiptId}`]),
     ...doc.cleanup,
     ...(doc.kernel === null ? [] : [kernelLine(doc.kernel)]),
+    ...doc.diagnostics.candidateRejects.map(c => candidateLineOf(c, s.text)),
     ...renderProveTimelineLines(doc.timeline),
+    ...(doc.diagnostics.trace.length === 0
+      ? []
+      : ['trace:', ...doc.diagnostics.trace.map(l => `  ${l}`)]),
     ...(doc.codeFrame.length === 0 ? [] : ['frame:', ...doc.codeFrame.map(l => `  ${l}`)]),
     ...doc.hint.map(l => `hint: ${l}`),
     ...(doc.console.length === 0 ? [] : ['console:', ...doc.console.map(l => `  ${l}`)]),

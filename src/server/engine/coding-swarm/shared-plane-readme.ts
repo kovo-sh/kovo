@@ -134,11 +134,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     oneLiner: `wc -lc ${S('external-report')}*`,
   },
   {
-    path: S('kovo-sdk/{kovo.d.ts,oracles/,examples/,errors/}'),
+    path: S('kovo-sdk/{kovo.d.ts,oracles/,examples/}'),
     writer:
       'plane preparation: exact kovo.* types + one contract per oracle (oracles/<oracle>.md: modes, roles, ' +
-      'mints, params, example) + runnable proof scripts per OWASP class (examples/index.md) + rejection cards ' +
-      '(errors/index.md); also at /kovo-sdk',
+      'mints, params, example) + runnable proof scripts per OWASP class (examples/index.md); also at /kovo-sdk',
     schema: 'TypeScript declarations / markdown / proof-script bodies',
     oneLiner: `rg -n 'recipe:' ${S('kovo-sdk/oracles/cross_tenant_read.md')}`,
   },

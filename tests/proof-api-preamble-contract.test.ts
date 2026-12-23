@@ -10,10 +10,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import {
-  CODING_SWARM_PROOF_API_PREAMBLE as CORE,
-  codingSwarmProofApiPreamble,
-} from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE as CORE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import {
   KOVO_SDK_DIR,
   KOVO_SDK_DOCS,
@@ -92,12 +89,9 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.doesNotMatch(CORE, /curl|wget/)
   })
 
-  test('live-read discovery points at explore rounds and the bash command grammar', () => {
+  test('live-read discovery points at explore rounds; no empty verdict-channel section rides the core', () => {
     assert.match(CORE, /in an explore round/)
-    assert.match(
-      codingSwarmProofApiPreamble('bash'),
-      /command grammar in the bash tool description/,
-    )
+    assert.doesNotMatch(CORE, /Verdict channel|command grammar in the bash tool description/)
   })
 
   test('core is engine-neutral: it names no verdict tool or shell command', () => {
@@ -115,18 +109,16 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.equal(/(?<![\w-])prove(?![\w-])/.test(sdkProve), false, 'bare prove tool name')
   })
 
-  test('the preamble points to the verdict channel and the bash schema supplies its grammar', () => {
-    const full = codingSwarmProofApiPreamble('bash')
-    assert.ok(full.startsWith(`${CORE}\n`))
+  test('the bash schema supplies the kovo-run grammar the core never repeats', () => {
     // The discovery forms (`kovo-run --help`, `/kovo-sdk/oracles/<oracle>.md`) live once, in the generated bash schema.
-    assert.equal(full.includes('--oracle'), false)
+    assert.equal(CORE.includes('--oracle'), false)
     const bash = CODING_SWARM_TOOLS.find(tool => tool.function.name === 'bash')
     assert.ok(bash)
     assert.ok(bash.function.description.split('\n').includes(renderKovoRunDiscoveryLine()))
     // ONE unified script command (a kovo.prove script / --oracle proves), plus the legacy `--prove` alias line.
     assert.match(bash.function.description, /^  kovo-run \[--oracle <o>\] \[--mode <mode>\]/m)
     assert.match(bash.function.description, /Legacy alias: kovo-run --prove \[<oracle>\]$/m)
-    assert.doesNotMatch(full, /kovo-run --prove/)
-    assert.doesNotMatch(full, /run_proof_script|prove_kernel|http_request|Briefing channel/)
+    assert.doesNotMatch(CORE, /kovo-run --prove/)
+    assert.doesNotMatch(CORE, /run_proof_script|prove_kernel|http_request|Briefing channel/)
   })
 })

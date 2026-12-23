@@ -137,6 +137,8 @@ describe('prove diagnostics: structural completeness across repeated misses', ()
               expectedRoles: subset.roles ? ROLES : null,
               literalIdLint: subset.lint ? LINT : [],
               autoMatrixSweep: subset.sweep ? SWEEP : null,
+              trace: [],
+              candidateRejects: [],
             })
           }
           scratch.stageProveRun(
@@ -162,6 +164,8 @@ describe('prove diagnostics: structural completeness across repeated misses', ()
               expectedRoles: subset.roles ? ROLES : null,
               literalIdLint: subset.lint ? LINT : [],
               autoMatrixSweep: subset.sweep ? SWEEP : null,
+              trace: [],
+              candidateRejects: [],
             },
             `${label}: p${seq}.json`,
           )

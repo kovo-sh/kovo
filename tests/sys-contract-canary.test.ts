@@ -111,7 +111,7 @@ import {
   renderRootWorkerBrief,
 } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { ROOT_SESSION_TOOLS, sessionTools } from '../src/server/engine/coding-swarm/root-session.ts'
-import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import {
   buildWorkerSystemPrompt,
   NON_DESTRUCTIVE_SAFETY_RULES,
@@ -225,7 +225,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     const hasSection = (section: string) => head.includes(section)
     // Every session, audit included, runs the full Script API (FCJ-DISPATCH-3: no audit egress block).
     assert.equal(head.includes('kovo-run calls are refused'), false, kind)
-    assert.equal(hasSection(codingSwarmProofApiPreamble('bash')), true, kind)
+    assert.equal(hasSection(CODING_SWARM_PROOF_API_PREAMBLE), true, kind)
     // The probe-first workflow line is a verify worker's; the Root fans leased areas out to workers instead.
     assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_verify', kind)
     // Capability facts are typed Tier-2 run facts: no premise-gap / peer-tier pivot prose rides any static head.
@@ -420,9 +420,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '158bb75f01fcd64aa60d7b7f3cae085cfa75fce3e4a236f86527d553d4a383cc',
-    child_audit: '8d1212b0100f54772640b47cf0eaefb1a44c867b369bc320e5037988555f949c',
-    child_verify: '029bf85cddf8ec91d1d1da1c65cc05aefd44a872f1c594ebc0bc2f48529eb3bf',
+    root: 'd29c6b712b346d84237fd872f75227362679535be44b9dc19f50685c1529b422',
+    child_audit: '9b39d3f8940572b13d201b5845042adbf35446ecd6b3448c71a0ec859e5c2013',
+    child_verify: 'c197ef7045c4803ec35db0815dee0c341c844b238f007e2073c8b71979c114ef',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
