@@ -4,7 +4,8 @@
  * `rsc_auth_denial`; conflicting headers, cross-origin redirects, in-band error rows, and cut, cyclic, over-deep,
  * ref-amplified, or dangling-ref streams never read as `success` data.
  */
-import { matchAuthWireSink } from './auth-custody-facts.ts'
+import { type AuthSinkCustody, authWireGrammarSink, custodyAuthSinkBasis } from './auth-sink-custody.ts'
+import { bareNavigationDirective } from './flight-row-classify.ts'
 import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
 import { type HeaderBag, hasMediaType, headerCI, isVolatileTransportHeader } from './header-read.ts'
 import {
@@ -34,6 +35,8 @@ export interface NextActionResponseInput {
   requestHeaders?: Readonly<Record<string, string>> | null
   /** Request origin; rejects cross-origin `x-action-redirect` URLs. */
   requestOrigin?: string | null
+  /** Host-custodied auth sinks of this operation ({@link custodyAuthSinkBasis}); absent = positional floor only. */
+  authSinks?: AuthSinkCustody | null
 }
 
 interface NextActionHeaderState {
@@ -52,14 +55,6 @@ const LOCALE_SEG_RE = /^[a-z]{2}(?:-[a-z]{2})?$/
 const REDIRECT_ELIGIBLE_STATUSES: ReadonlySet<number> = new Set([200, 301, 302, 303, 307, 308])
 const AUTH_DENIAL_ELIGIBLE_STATUSES: ReadonlySet<number> = new Set([
   200, 201, 202, 203, 204, 206, 401, 403,
-])
-const REDIRECT_PAYLOAD_KEYS: readonly string[] = Object.freeze([
-  'redirect',
-  'redirectTo',
-  'redirect_to',
-  'redirectUrl',
-  'redirect_url',
-  'location',
 ])
 const HTTP_UNAUTHORIZED = 401
 const HTTP_FORBIDDEN = 403
@@ -158,14 +153,6 @@ function normalizeOriginStrict(rawOrigin: string | null | undefined): string | n
 /** A whole-string {@link AUTH_DENIAL_CODE_KINDS} key (code slot, status, or message): never a phrase inside prose. */
 const isAuthDenialCode = (raw: unknown): boolean => authDenialCodeKindOf(raw) !== null
 
-/** OAuth 2.0 authorization request / SAML 2.0 message by protocol grammar alone (any origin, e.g. an external IdP). */
-function isAuthProtocolRedirect(target: string, base: string): boolean {
-  const url = URL.parse(target, base)?.href
-  if (url === undefined) return false
-  const kind = matchAuthWireSink({ method: 'GET', url, body: null })?.kind
-  return kind === 'oauth2_authorization_request' || kind === 'saml2_message'
-}
-
 function authPathSegment(raw: string): string {
   let s = raw
   try {
@@ -205,17 +192,20 @@ export function authSinkPathKind(pathname: string): AuthSinkPathKind | null {
  * Canonical auth-redirect target (Next `x-action-redirect` / `Location`, REST / WS 3xx `Location`): an OAuth 2.0
  * authorization request or SAML message by grammar (any origin), else a same-origin positional auth page (path or SPA
  * `#/login` fragment). Absolute URLs need `requestOrigin`; without it only path-absolute and relative references are
- * read (resolved from the root). Fail-closed.
+ * read (resolved from the root). Host-custodied `authSinks` add custody-attested sinks ({@link custodyAuthSinkBasis}).
+ * Fail-closed.
  */
 export function isAuthRedirectTarget(
   rawTarget: string | null | undefined,
   requestOrigin?: string | null,
+  authSinks?: AuthSinkCustody | null,
 ): boolean {
   if (typeof rawTarget !== 'string') return false
   const stripped = rawTarget.trim().replace(ACTION_REDIRECT_MODE_SUFFIX_RE, '').trim()
   if (!stripped || CONTROL_CHAR_RE.test(stripped)) return false
+  if (authSinks && custodyAuthSinkBasis(stripped, authSinks) !== null) return true
   const expectedOrigin = normalizeOriginStrict(requestOrigin)
-  if (isAuthProtocolRedirect(stripped, `${expectedOrigin ?? RELATIVE_REF_ORIGIN}/`)) return true
+  if (authWireGrammarSink(stripped, `${expectedOrigin ?? RELATIVE_REF_ORIGIN}/`)) return true
   if (stripped.startsWith('//')) return false
   // One WHATWG resolution for every path-absolute / RFC 9110 relative reference (`login`, `../login`, `/x/%2e%2e/login`,
   // `#/login`): same-origin by construction, read from the root (the request path is unknown) so dot segments, `\`
@@ -260,14 +250,22 @@ function parseHttpErrorStatusValue(raw: unknown): number | null {
   return null
 }
 
+/** Where a Flight stream's redirect targets are read: the request origin plus the operation's custodied auth sinks. */
+interface AuthSinkScope {
+  readonly requestOrigin?: string | null | undefined
+  readonly authSinks?: AuthSinkCustody | null | undefined
+}
+
+const isScopedAuthRedirect = (target: string, scope: AuthSinkScope): boolean =>
+  isAuthRedirectTarget(target, scope.requestOrigin, scope.authSinks)
+
 function classifyFlightObjectRow(
   obj: Record<string, unknown>,
-  requestOrigin?: string | null,
+  scope: AuthSinkScope,
 ): 'auth_redirect' | 'auth_denial' | 'error' | 'data' {
-  for (const rk of REDIRECT_PAYLOAD_KEYS) {
-    const rv = obj[rk]
-    if (typeof rv === 'string' && isAuthRedirectTarget(rv, requestOrigin)) return 'auth_redirect'
-  }
+  // Structural bare navigation directive (`{"to":"/login"}`): never a redirect-key vocabulary, never a bare word.
+  const directive = bareNavigationDirective(obj)
+  if (directive !== null && isScopedAuthRedirect(directive, scope)) return 'auth_redirect'
 
   const explicitlySucceeded = obj.ok === true || obj.success === true
   const explicitlyFailed =
@@ -397,11 +395,7 @@ interface FlightScanResult {
   firstDataValue: unknown
 }
 
-function scanFlightErrorFrame(
-  payload: string,
-  res: FlightScanResult,
-  requestOrigin?: string | null,
-): void {
+function scanFlightErrorFrame(payload: string, res: FlightScanResult, scope: AuthSinkScope): void {
   if (payload === 'E') {
     res.sawRscError = true
     return
@@ -413,7 +407,7 @@ function scanFlightErrorFrame(
       const digest = typeof eo.digest === 'string' ? eo.digest.trim() : ''
       if (digest.startsWith('NEXT_REDIRECT;')) {
         const target = digest.split(';')[2] ?? ''
-        if (isAuthRedirectTarget(target, requestOrigin)) res.sawAuthRedirect = true
+        if (isScopedAuthRedirect(target, scope)) res.sawAuthRedirect = true
         else res.sawRscError = true
       } else if (FLIGHT_AUTH_FALLBACK_DIGEST_RE.test(digest)) {
         res.sawRscAuthDenial = true
@@ -438,7 +432,7 @@ function classifyFlightJsonRow(
   rowId: string,
   parsed: unknown,
   res: FlightScanResult,
-  requestOrigin?: string | null,
+  scope: AuthSinkScope,
 ): void {
   if (isFlightRootEnvelope(rowId, parsed)) return
   const isObj = Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed))
@@ -450,7 +444,7 @@ function classifyFlightJsonRow(
           ? 'error'
           : 'data'
       : isObj
-        ? classifyFlightObjectRow(parsed as Record<string, unknown>, requestOrigin)
+        ? classifyFlightObjectRow(parsed as Record<string, unknown>, scope)
         : 'data'
   if (rowCls === 'auth_redirect') res.sawAuthRedirect = true
   else if (rowCls === 'auth_denial') res.sawRscAuthDenial = true
@@ -465,7 +459,7 @@ function classifyFlightJsonRow(
 
 function scanFlightBody(
   rawBody: string | null | undefined,
-  requestOrigin?: string | null,
+  scope: AuthSinkScope,
   strict = false,
 ): FlightScanResult {
   const res: FlightScanResult = {
@@ -510,7 +504,7 @@ function scanFlightBody(
     }
 
     if (payload === 'E' || payload.startsWith('E{')) {
-      scanFlightErrorFrame(payload, res, requestOrigin)
+      scanFlightErrorFrame(payload, res, scope)
       continue
     }
 
@@ -529,7 +523,7 @@ function scanFlightBody(
         const parsed = JSON.parse(payload) as unknown
         dup = values.has(rowId) || dup
         values.set(rowId, parsed)
-        classifyFlightJsonRow(rowId, parsed, res, requestOrigin)
+        classifyFlightJsonRow(rowId, parsed, res, scope)
       } catch {
         // Unparseable auxiliary framing line.
       }
@@ -562,7 +556,7 @@ export function decodeNextFlightPayload(
 ): unknown {
   if (contentType !== undefined && !isFlightMediaType({ 'content-type': contentType }))
     return undefined
-  const scan = scanFlightBody(rawBody, requestOrigin, strict)
+  const scan = scanFlightBody(rawBody, { requestOrigin }, strict)
   return scan.failClosed || scan.sawAuthRedirect || scan.sawRscAuthDenial || scan.sawRscError
     ? undefined
     : scan.firstDataValue
@@ -720,7 +714,7 @@ export function classifyNextActionResponse(
     if (
       status !== null &&
       REDIRECT_ELIGIBLE_STATUSES.has(status) &&
-      isAuthRedirectTarget(actionRedirect, input.requestOrigin)
+      isAuthRedirectTarget(actionRedirect, input.requestOrigin, input.authSinks)
     ) {
       return 'auth_redirect'
     }
@@ -728,7 +722,7 @@ export function classifyNextActionResponse(
   }
 
   if (flightCt) {
-    const scan = scanFlightBody(input.body, input.requestOrigin)
+    const scan = scanFlightBody(input.body, input)
     // Truncated / malformed: never a denial (FP-unsafe for controls) nor success.
     if (scan.failClosed) return 'rsc_error'
     if (scan.sawAuthRedirect) {
@@ -754,7 +748,7 @@ export function classifyNextActionResponse(
   if (hasReqAction && status !== null && status >= 300 && status < 400) {
     const location = headerCI(input.headers, 'location')
     return REDIRECT_ELIGIBLE_STATUSES.has(status) &&
-      isAuthRedirectTarget(location, input.requestOrigin)
+      isAuthRedirectTarget(location, input.requestOrigin, input.authSinks)
       ? 'auth_redirect'
       : 'rsc_error'
   }

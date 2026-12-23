@@ -119,6 +119,7 @@ export function decodeNextActionResponse(
     body: res.bodyText ?? null,
     requestHeaders: req.headers,
     ...(req.origin ? { requestOrigin: req.origin } : {}),
+    authSinks: res.authSinks ?? null,
   })
   if (cls === 'auth_redirect' || cls === 'rsc_auth_denial')
     return { outcome: 'denied', denialReason: cls, hasSubstantiveData: false }
