@@ -7,7 +7,11 @@
  */
 
 import { createHmac } from 'node:crypto'
-import { CLOSE_AFTER_SIGN_IN, PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
+import {
+  CLOSE_AFTER_SIGN_IN,
+  PersonaAuthError,
+  PersonaRateLimitedError,
+} from './persona-auth-types.ts'
 import type {
   AfterSignIn,
   AuthenticateResult,

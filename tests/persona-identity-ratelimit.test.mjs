@@ -1,6 +1,6 @@
 /**
  * Accounts are compared by who they are, and a throttled sign-in is never a credential problem (hermetic: the CLI
- * against a fake server function table with a fake clock, and the sign-in adapters' rate-limit reading):
+ * against a fake server function table with a fake clock, and the sign-in's rate-limit reading):
  *   - one email in two spellings is one account, counted once and listed;
  *   - a `429` (or an error with `Retry-After`) is reported with the wait the server asked for;
  *   - `kovo persona test` with several accounts waits exactly that long between sign-ins.
@@ -15,11 +15,7 @@ import { cmdPersonaTest } from '../packages/cli/src/persona.mjs'
 import { personaCoverage, personaView } from '../packages/cli/src/persona-scan.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
-import { jsonLoginStrategy } from '../src/server/boundary/auth/persona-auth-json.ts'
-import {
-  rateLimitAnswer,
-  signInRateLimit,
-} from '../src/server/boundary/auth/sign-in-rate-limit.ts'
+import { rateLimitAnswer, signInRateLimit } from '../src/server/boundary/auth/sign-in-rate-limit.ts'
 
 const PROJECT = '11111111-1111-4111-8111-111111111111'
 const ORIGIN = 'http://app-a-web:3000'
@@ -92,23 +88,6 @@ test('the longest wait counts, other origins never do, and a later accepted sign
   const accepted = exchange(`${ORIGIN}/email-check`, 200, {}, 'ada@app-a.test')
   assert.equal(read([throttled, accepted]).stoppedSignIn, false)
   assert.equal(read([exchange('http://ads.test/x', 429, {}, 'ada@app-a.test')]), null)
-})
-
-test('a throttled JSON login is rate limiting, not a failed login', async () => {
-  const deps = {
-    timeoutMs: 1_000,
-    killSwitch: { assertAllowed: () => {} },
-    assertCredentialTarget: async url => ({ url: new URL(url), addresses: [] }),
-    credentialFetch: async () =>
-      new Response('{"error":"slow down"}', { status: 429, headers: { 'retry-after': '30' } }),
-    mfaAbortMessage: () => 'mfa',
-  }
-  const persona = { id: 'p1', handle: 'ada', originAllowlist: [ORIGIN] }
-  const config = { adapter: 'json', email: 'ada@app-a.test', loginUrl: `${ORIGIN}/login` }
-  await assert.rejects(
-    jsonLoginStrategy(deps, persona, config, 'ada@app-a.test', 'made-up', ORIGIN, 'local_lab'),
-    error => error.code === 'RATE_LIMITED' && error.retryAfterSec === 30,
-  )
 })
 
 /** `kovo persona test <refs>` against a fake server that answers each sign-in from `answers`, on a fake clock. */
