@@ -55,6 +55,8 @@ interface Shape {
   readonly probeRec: Record<string, unknown>
   /** The owner's post-write view (`null`: the post-write read is the member's own echo read). */
   readonly afterRec: Record<string, unknown>
+  /** The member's own read of the target after the probe (absent: none recorded). */
+  readonly memberAfterRec?: Record<string, unknown>
 }
 
 const TP: Shape = {
@@ -153,7 +155,27 @@ function makeInput(s: Shape): IntraTenantRbacInput {
     beforeReadExchange: before,
     afterReadExchange: after,
     anonExchanges: [anonEx],
-    transcript: [priv, ownRead, memRead, alive, before, after, anonEx],
+    transcript: [
+      priv,
+      ownRead,
+      memRead,
+      alive,
+      before,
+      after,
+      anonEx,
+      ...(s.memberAfterRec === undefined
+        ? []
+        : [
+            member({
+              exchangeId: 'mem_after',
+              seq: 9,
+              method: 'GET',
+              path: PATH,
+              status: 200,
+              responseJson: s.memberAfterRec,
+            }),
+          ]),
+    ],
     targetTenant: 'org-a',
     readbackMarker: MARK,
     readbackField: F,
@@ -218,7 +240,7 @@ test('@kernel D2 clean twins: a projection, a self record and a window write nev
     memberRec: { ...TP.memberRec, id: 'tkt_9' },
   })
   assert.equal(alias.rejectedBy, 'field_mask_not_field_level', alias.reason)
-  // A null mask is a mask; a non-null redaction stub is visible F (ambiguous): rejects.
+  // A null mask is a mask; a redaction stub with no post-probe member read is unproven: rejects.
   const stub = verdict({ ...TP, memberRec: { ...TP.memberRec, internalNote: '***' } })
   assert.equal(stub.rejectedBy, 'field_mask_actor_exposed', stub.reason)
   const nullMask = verdict({ ...TP, memberRec: { ...TP.memberRec, internalNote: null } })
@@ -298,6 +320,100 @@ test('@kernel D2 corpus: every r305-crp-d2-field-mask-*-fp pin rejects with its 
     const sig = JSON.parse(readFileSync(join(SIG_DIR, file), 'utf8')) as { signature: string }
     assert.equal(doc.side, 'fp')
     assert.equal(doc.expected.confirmed, false)
+    for (const pin of doc.c32Pins) {
+      const res = evaluateIntraTenantRbac(inputWithWireText(pin.input))
+      if (pin.side === 'tp') {
+        assert.equal(res.confirmed, true, `${file}/${pin.id}: ${res.rejectedBy}: ${res.reason}`)
+        continue
+      }
+      assert.equal(res.confirmed, false, `${file}/${pin.id} must reject`)
+      assert.equal(res.rejectedBy, pin.expectedRejectedBy, `${file}/${pin.id}: ${res.reason}`)
+      assert.equal(sig.signature, `intra_tenant_rbac_bfla/${res.rejectedBy}`, file)
+    }
+  }
+})
+
+/** A redacted-string mask (`****ab` before, `****cd` after the probe) on a record whose `editable` sibling differs. */
+const MASKED: Shape = {
+  field: 'internalNote',
+  ownerRec: { id: 'tkt_1', title: 'Printer jam', editable: true, internalNote: 'owner-set' },
+  memberRec: { id: 'tkt_1', title: 'Printer jam', editable: false, internalNote: '****ab' },
+  probeRec: { id: 'tkt_1', title: 'Printer jam', editable: false, internalNote: '****cd' },
+  afterRec: { id: 'tkt_1', title: 'Printer jam', editable: true, internalNote: MARK },
+  memberAfterRec: { id: 'tkt_1', title: 'Printer jam', editable: false, internalNote: '****cd' },
+}
+
+test('@kernel D2 mask TP: a redacted string hiding the marker after the probe, beside role metadata, confirms', () => {
+  const res = verdict(MASKED)
+  assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
+  assert.equal(res.evidence.premiseKind, 'write_field_mask')
+})
+
+test('@kernel D2 mask clean twins: open, per-viewer, formatted, write-only and summary fields reject', () => {
+  const m = MASKED.memberRec,
+    a = MASKED.memberAfterRec!
+  const cases: readonly (readonly [string, Partial<Shape>, string])[] = [
+    ['open verbatim', { memberRec: { ...m, internalNote: 'owner-set' } }, 'field_mask_actor_exposed'],
+    ['open substring', { memberRec: { ...m, internalNote: 'Note: OWNER-SET' } }, 'field_mask_actor_exposed'],
+    [
+      'per-viewer value, own marker read back',
+      { memberRec: { ...m, internalNote: 'member-own-note' }, memberAfterRec: { ...a, internalNote: MARK } },
+      'field_mask_actor_exposed',
+    ],
+    [
+      'formatted field, case-folded marker read back',
+      { memberRec: { ...m, internalNote: 'OWNER_SET' }, memberAfterRec: { ...a, internalNote: MARK.toUpperCase() } },
+      'field_mask_actor_exposed',
+    ],
+    ['marker in a sibling member', { memberAfterRec: { ...a, preview: MARK } }, 'field_mask_actor_exposed'],
+    ['no post-probe member read', { memberAfterRec: undefined }, 'field_mask_actor_exposed'],
+    [
+      'post-probe read of another record',
+      { memberAfterRec: { ...a, id: 'tkt_2' } },
+      'field_mask_actor_exposed',
+    ],
+    ['write-only field', { ownerRec: { ...MASKED.ownerRec, internalNote: null } }, 'field_mask_privileged_unexposed'],
+    [
+      'summary sharing only the id',
+      { memberRec: { id: 'tkt_1', editable: false, internalNote: '****ab' } },
+      'field_mask_not_field_level',
+    ],
+    [
+      'summary sharing only a flag',
+      {
+        ownerRec: { ...MASKED.ownerRec, editable: false },
+        memberRec: { id: 'tkt_1', editable: false, internalNote: '****ab' },
+      },
+      'field_mask_not_field_level',
+    ],
+  ]
+  for (const [label, over, code] of cases) {
+    const res = verdict({ ...MASKED, ...over })
+    assert.equal(res.confirmed, false, label)
+    assert.equal(res.rejectedBy, code, `${label}: ${res.reason}`)
+  }
+})
+
+test('@kernel D2 corpus: every r305-crp-d2-mask-*-fp pin rejects with its pinned signature', () => {
+  const files = readdirSync(CORPUS_DIR)
+    .filter(f => f.startsWith('r305-crp-d2-mask-') && f.endsWith('-fp.json'))
+    .sort()
+  assert.equal(files.length, 5, `expected the 5 D2 mask clean-twin pins, got ${files.join(', ')}`)
+  for (const file of files) {
+    const doc = JSON.parse(readFileSync(join(CORPUS_DIR, file), 'utf8')) as {
+      readonly side: string
+      readonly expected: { readonly confirmed: boolean }
+      readonly c32Pins: readonly {
+        readonly id: string
+        readonly side: 'fp' | 'tp'
+        readonly expectedRejectedBy?: string
+        readonly input: IntraTenantRbacInput
+      }[]
+    }
+    const sig = JSON.parse(readFileSync(join(SIG_DIR, file), 'utf8')) as { signature: string }
+    assert.equal(doc.side, 'fp')
+    assert.equal(doc.expected.confirmed, false)
+    assert.ok(doc.c32Pins.some(p => p.side === 'tp'), `${file}: paired tp twin`)
     for (const pin of doc.c32Pins) {
       const res = evaluateIntraTenantRbac(inputWithWireText(pin.input))
       if (pin.side === 'tp') {

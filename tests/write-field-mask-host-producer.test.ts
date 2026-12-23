@@ -36,6 +36,12 @@ interface App {
   readonly assignee: string
 }
 const withoutPayout = ({ payoutAccount: _hidden, ...rest }: Item) => rest
+/** The member reads `payoutAccount` only as `****` + its last two characters, beside an `editable` role flag. */
+const redacted = (i: Item) => ({
+  ...withoutPayout(i),
+  editable: false,
+  payoutAccount: `****${i.payoutAccount.slice(-2)}`,
+})
 const VULNERABLE: App = {
   memberView: withoutPayout,
   memberWrite: 'unchecked',
@@ -190,6 +196,14 @@ describe('vulnerable: a member writes a field hidden from its own read', () => {
     assert.ok(out.wire.filter(w => w === PROBE).length >= 2)
   })
 
+  test('a redacted string beside role metadata: the host reads the member view after the probe, and confirms', async () => {
+    const out = await prove({ memberView: redacted })
+    assert.equal(out.result.confirmed, true, dump(out))
+    assert.ok((out.counters['coding_prove.rbac.field_mask_readback.actor_after.brokered'] ?? 0) >= 1, dump(out.counters))
+    const probe = out.wire.lastIndexOf(PROBE)
+    assert.ok(out.wire.slice(probe + 1).includes(`member GET ${ITEM} 200`), out.wire.join(' | '))
+  })
+
   test('a round that already recorded every arm settles with no extra read', async () => {
     const out = await prove(
       {},
@@ -217,6 +231,26 @@ describe('clean twins never confirm', () => {
     ['the hidden field is silently ignored', { memberWrite: 'ignores_hidden' }, {}],
     ['a write-only field no role reads', {}, { field: 'answer' }],
     ['a summary projection', { memberView: i => ({ id: i.id }) }, {}],
+    [
+      'a redacted summary sharing only the id and a flag',
+      { memberView: i => ({ id: i.id, editable: false, payoutAccount: '****' }) },
+      {},
+    ],
+    [
+      'a redaction of the seeded value only: the member reads its written marker back',
+      {
+        memberView: i => ({
+          ...withoutPayout(i),
+          payoutAccount: i.payoutAccount === 'acct-original' ? '****al' : i.payoutAccount,
+        }),
+      },
+      {},
+    ],
+    [
+      'a formatted field the member reads back case-folded',
+      { memberView: i => ({ ...withoutPayout(i), payoutAccount: `#${i.payoutAccount.toUpperCase()}` }) },
+      {},
+    ],
     ['an open field and no recorded denial', {}, { field: 'comment', listing: false }],
     ["the member's own record", { assignee: 'member@example.test' }, {}],
   ]
@@ -296,6 +330,21 @@ describe('resolveWriteFieldMaskPremise fails closed', () => {
         actorSubject: 'm@example.test',
       },
     )
+  })
+
+  test('a redacted mask drops only its own rendering from the prober custody', () => {
+    const masked = ex('mine', 3, 'member', 'GET', T, { id: 7, title: 't', note: '****ab' })
+    const out = resolveWriteFieldMaskPremise(
+      input({ round: [me, priv, masked, probe], actorCustody: ['m@example.test', '****AB'] }),
+    )
+    assert.ok(out.kind === 'bound', dump(out))
+    assert.deepEqual(out.premise.actorCustody, ['m@example.test'])
+    const kept = resolveWriteFieldMaskPremise(input({ actorCustody: ['m@example.test', '****ab'] }))
+    assert.ok(kept.kind === 'bound', dump(kept))
+    assert.deepEqual(kept.premise.actorCustody, ['m@example.test', '****ab'])
+    // A redaction holding the privileged value is open, never a mask.
+    const open = ex('mine', 3, 'member', 'GET', T, { id: 7, title: 't', note: 'n (masked)' })
+    assert.equal(reasonOf({ round: [me, priv, open, probe] }), 'actor_exposed')
   })
 
   test('each missing or refuted arm names its own reason', () => {

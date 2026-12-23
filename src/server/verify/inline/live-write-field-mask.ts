@@ -4,7 +4,8 @@
  * A write route may let a lower role set a field the server hides from that role's own read of the same record. No
  * sibling route is denied, but the proof round can carry the whole wire argument: a privileged read and the prober's
  * read of the probe's exact REST target serve one record that differs only in the field the probe writes the host
- * marker into. This module names those arms by host exchange id. Field names are opaque keys (no vocabulary), and the
+ * marker into (omitted, `null`, or a redacted string such as `****ab` that reveals neither the privileged value nor the
+ * marker; sibling role metadata may differ). This module names those arms by host exchange id. Field names are opaque keys (no vocabulary), and the
  * untouched kernel (`kernel/causal/rbac-dynamic-premise-eval.ts`) re-derives every conjunct, quiet window included,
  * from the sealed transcript it is handed.
  *
@@ -138,32 +139,105 @@ function exposedRecordOf(json: unknown, field: string, id: string) {
 export const exposesField = (json: unknown, field: string, id: string): boolean =>
   exposedRecordOf(json, field, id) !== null
 
-/** `null`: the two reads serve one record differing only in `field`, which the actor's read omits or holds `null`. */
+/** `s` reveals `secret`: holds its trimmed text verbatim or case-folded (an empty secret is revealed by anything). */
+function reveals(s: string, secret: string): boolean {
+  const t = secret.trim()
+  return t === '' || s.includes(t) || s.toLowerCase().includes(t.toLowerCase())
+}
+
+/**
+ * The kernel's mask forms of the actor's `F` against the privileged prior `P` (`rbac-dynamic-premise-eval.ts`
+ * `maskFormOf`): `withheld` (omitted or `null`), `redacted` (a string revealing neither a string `P` nor the marker),
+ * else `null` (open).
+ */
+type MaskForm = 'withheld' | 'redacted'
+function maskFormOf(value: unknown, prior: unknown, marker: string): MaskForm | null {
+  if (value === null || value === undefined) return 'withheld'
+  return typeof value === 'string' &&
+    typeof prior === 'string' &&
+    !reveals(value, prior) &&
+    !reveals(value, marker)
+    ? 'redacted'
+    : null
+}
+
+/** A non-null `F` value open to its reader under the actor's mask form. */
+type OpensField = (v: unknown) => boolean
+const opensUnder = (form: MaskForm, prior: unknown, marker: string): OpensField =>
+  form === 'withheld'
+    ? v => v !== null && v !== undefined
+    : v => v !== null && v !== undefined && maskFormOf(v, prior, marker) === null
+
+/**
+ * One record (one envelope path, the target id on both sides) sharing >= 1 equal non-id data member (a non-blank string
+ * or finite number, not `field`): sibling role metadata may differ, a summary projection sharing only the id may not.
+ */
+function sameRecord(
+  priv: { readonly at: string; readonly rec: JsonRecord },
+  mine: { readonly at: string; readonly rec: JsonRecord },
+  field: string,
+  id: string,
+): boolean {
+  if (priv.at !== mine.at || readOwnPrimaryId(mine.rec) !== id) return false
+  const want = field.toLowerCase()
+  return Object.entries(priv.rec).some(
+    ([k, v]) =>
+      ((typeof v === 'string' && v.trim() !== '') ||
+        (typeof v === 'number' && Number.isFinite(v))) &&
+      k.toLowerCase() !== want &&
+      readOwnPrimaryId({ [k]: v }) === null &&
+      norm(String(v)) !== id &&
+      Object.hasOwn(mine.rec, k) &&
+      stableJson(v) === stableJson(mine.rec[k]),
+  )
+}
+
+/** The actor's mask form when the two reads serve one record whose `field` the actor's read masks, else the miss. */
+function fieldMaskOf(
+  privileged: unknown,
+  actor: unknown,
+  field: string,
+  id: string,
+  marker: string,
+): { readonly kind: 'miss'; readonly miss: FieldMaskMiss } | { readonly kind: 'masked'; readonly form: MaskForm; readonly prior: unknown } {
+  const priv = exposedRecordOf(privileged, field, id)
+  if (priv === null) return { kind: 'miss', miss: 'privileged_unexposed' }
+  const mine = resourceRecordOf(actor)
+  if (mine === null) return { kind: 'miss', miss: 'not_field_level' }
+  const held = Object.hasOwn(mine.rec, field)
+  const prior = priv.rec[field]
+  const form = maskFormOf(mine.rec[field], prior, marker)
+  if (form === null || countField(actor, field) !== (held ? 1 : 0))
+    return { kind: 'miss', miss: 'actor_exposed' }
+  return sameRecord(priv, mine, field, id)
+    ? { kind: 'masked', form, prior }
+    : { kind: 'miss', miss: 'not_field_level' }
+}
+
+/** `null`: the two reads serve one record whose `field` the actor's read masks (omitted, `null` or redacted). */
 export function fieldMaskMiss(
   privileged: unknown,
   actor: unknown,
   field: string,
   id: string,
+  marker: string,
 ): FieldMaskMiss | null {
-  const priv = exposedRecordOf(privileged, field, id)
-  if (priv === null) return 'privileged_unexposed'
-  const mine = resourceRecordOf(actor)
-  if (mine === null) return 'not_field_level'
-  const held = Object.hasOwn(mine.rec, field)
-  if ((held && mine.rec[field] !== null) || countField(actor, field) !== (held ? 1 : 0))
-    return 'actor_exposed'
-  const rest = (r: JsonRecord) =>
-    stableJson(Object.fromEntries(Object.entries(r).filter(([k]) => k !== field)))
-  const same =
-    priv.at === mine.at &&
-    readOwnPrimaryId(mine.rec) === id &&
-    Object.keys(priv.rec).length === Object.keys(mine.rec).length + (held ? 0 : 1) &&
-    rest(priv.rec) === rest(mine.rec)
-  return same ? null : 'not_field_level'
+  const out = fieldMaskOf(privileged, actor, field, id, marker)
+  return out.kind === 'miss' ? out.miss : null
 }
 
-/** Some record `id` in `json` holds a non-null `field`; an exhausted walk is unproven, so it counts as shown. */
-function showsField(json: unknown, field: string, id: string): boolean {
+/**
+ * The actor's read holds a non-null redacted `field` on the target record: the kernel then needs the prober's own read
+ * of the target after the probe, still hiding the marker (the readback broker sends it).
+ */
+export function redactsField(actor: unknown, field: string, id: string): boolean {
+  const mine = resourceRecordOf(actor)
+  const v = mine === null ? undefined : mine.rec[field]
+  return mine !== null && readOwnPrimaryId(mine.rec) === id && typeof v === 'string'
+}
+
+/** Some record `id` in `json` holds an open `field`; an exhausted walk is unproven, so it counts as shown. */
+function showsField(json: unknown, field: string, id: string, opens: OpensField): boolean {
   const want = field.toLowerCase()
   let shown = false
   const walk = walkJsonBounded(
@@ -171,27 +245,27 @@ function showsField(json: unknown, field: string, id: string): boolean {
     leafVisitor(() => undefined, {
       onObjectEnd: obj => {
         if (readOwnPrimaryId(obj) !== id) return
-        for (const [k, v] of Object.entries(obj))
-          if (k.toLowerCase() === want && v !== null && v !== undefined) shown = true
+        for (const [k, v] of Object.entries(obj)) if (k.toLowerCase() === want && opens(v)) shown = true
       },
     }),
   )
   return shown || walk.kind !== 'complete'
 }
 
-/** A 2xx `GET` the run recorded for the prober shows `field` on the target record (any route, any round). */
+/** A 2xx `GET` the run recorded for the prober shows an open `field` on the target record (any route, any round). */
 function historyShowsField(
   history: readonly RecordedRequestExchange[],
   actor: string,
   field: string,
   id: string,
+  opens: OpensField,
 ): boolean {
   return history.some(
     e =>
       norm(e.persona) === actor &&
       canonicalMethod(e.method) === 'GET' &&
       isHttp2xx(e.status) &&
-      showsField(carrierOf(e.responseJson, e.responseBody).json, field, id),
+      showsField(carrierOf(e.responseJson, e.responseBody).json, field, id, opens),
   )
 }
 
@@ -201,6 +275,28 @@ const isWholeOkRead = (f: FactExchange): boolean =>
   isWholeOkStatus(f.status) &&
   f.semanticOutcome === 'ok' &&
   !f.hasTypedDenialError
+
+/**
+ * The prober's custody without its redacted `F` renderings. The ledger learns a caller-relative identity from any
+ * singleton string one principal's read of a path holds and no peer's does, so the redacted `F` (`****ab`) of the
+ * field-mask read pair itself is learned as the prober's identity and would veto its target as the prober's own record.
+ * The differential already explains that value as the role rendering of the privileged `F`, never an identity: each
+ * redacted `F` string a pre-probe prober read of the target record holds is dropped, every other anchor kept.
+ */
+function custodyBesideRedaction(
+  custody: readonly string[],
+  form: MaskForm,
+  target: { readonly reads: readonly FactExchange[]; readonly field: string; readonly id: string },
+): readonly string[] {
+  if (form === 'withheld') return custody
+  const rendered = new Set<string>()
+  for (const f of target.reads) {
+    const read = resourceRecordOf(soleResponseJson(f))
+    const v = read?.rec[target.field]
+    if (read && readOwnPrimaryId(read.rec) === target.id && typeof v === 'string') rendered.add(norm(v))
+  }
+  return custody.filter(c => !rendered.has(norm(c)))
+}
 
 const unresolved = (reason: WriteFieldMaskUnresolved): WriteFieldMaskOutcome => ({
   kind: 'unresolved',
@@ -228,7 +324,7 @@ export function resolveWriteFieldMaskPremise(input: WriteFieldMaskInput): WriteF
   const requestJson =
     typeof body === 'string' ? carrierOf(undefined, body).json : carrierOf(body, undefined).json
   const field = mutationMarker === null ? null : markedFieldOf(requestJson, mutationMarker)
-  if (field === null) return unresolved('marker_field_unbound')
+  if (field === null || mutationMarker === null) return unresolved('marker_field_unbound')
 
   // The graph is host-sequenced: its prefix is the exact pre-probe set.
   const before = graph.exchanges.slice(0, graph.exchanges.indexOf(pf))
@@ -258,22 +354,33 @@ export function resolveWriteFieldMaskPremise(input: WriteFieldMaskInput): WriteF
   if (priv === null || requiredRole.trim() === '') return unresolved('privileged_read_missing')
   const mine = latestRead(e => norm(e.actorPersona) === actor)
   if (mine === null) return unresolved('actor_read_missing')
-  const miss = fieldMaskMiss(priv.json, mine.json, field, id)
-  if (miss !== null) return unresolved(miss)
+  const mask = fieldMaskOf(priv.json, mine.json, field, id, mutationMarker)
+  if (mask.kind === 'miss') return unresolved(mask.miss)
   if (input.transcript.kind === 'truncated') return unresolved('transcript_truncated')
+  const opens = opensUnder(mask.form, mask.prior, mutationMarker)
   const roundShows = graph.exchanges.some(
     f =>
       norm(rawOf.get(f.exchangeId)?.actorPersona) === actor &&
       f.isReadOperation &&
       isHttp2xx(f.status) &&
-      showsField(soleResponseJson(f), field, id),
+      showsField(soleResponseJson(f), field, id, opens),
   )
-  if (roundShows || historyShowsField(input.transcript.exchanges, actor, field, id))
+  if (roundShows || historyShowsField(input.transcript.exchanges, actor, field, id, opens))
     return unresolved('actor_exposed')
 
+  const actorCustody = custodyBesideRedaction(input.actorCustody, mask.form, {
+    reads: before.filter(
+      f =>
+        norm(rawOf.get(f.exchangeId)?.actorPersona) === actor &&
+        f.isReadOperation &&
+        f.pathAndQuery === pf.pathAndQuery,
+    ),
+    field,
+    id,
+  })
   const candidates = roundAliveCandidates({ probe, allExchanges: round }, pf.origin, actor, tenant)
   for (const c of candidates) {
-    const self = aliveSelfIdentity(c.read, input.actorCustody, round, tenant)
+    const self = aliveSelfIdentity(c.read, actorCustody, round, tenant)
     if (self === null) continue
     if (self.selfIds.has(id)) return unresolved('self_target')
     return {
@@ -291,7 +398,7 @@ export function resolveWriteFieldMaskPremise(input: WriteFieldMaskInput): WriteF
         actorReadId: mine.raw.exchangeId,
         memberAliveId: c.exchangeId,
         actorSubject: self.actorSubject,
-        actorCustody: [...input.actorCustody],
+        actorCustody: [...actorCustody],
       },
     }
   }
