@@ -146,7 +146,12 @@ export const invariant: RepoInvariant = {
       for (const re of patterns) if (re.test(text)) out.push(`${file} must not match ${re}`)
     }
     // Whole-line match: a longer entry (`.github`, `build-cache`) or a comment never stands in for a required one.
-    const ignore = new Set(ctx.read(DOCKERIGNORE).split(/\r?\n/).map(line => line.trim()))
+    const ignore = new Set(
+      ctx
+        .read(DOCKERIGNORE)
+        .split(/\r?\n/)
+        .map(line => line.trim()),
+    )
     for (const entry of IGNORED)
       if (!ignore.has(entry)) out.push(`${DOCKERIGNORE} is missing ${entry}`)
     // Least privilege: the socket proxy refuses `docker exec` (HTTP 403), and the worker backend never needs it
