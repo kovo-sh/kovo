@@ -31,7 +31,14 @@ const GIT_ENV = {
 }
 const REFUSAL = 'Corpus case "case-a" is cited by an accepted post-review closure'
 
-type Row = { branch: string; status: string; sha?: string; note?: string; outcome?: string; fault?: string }
+type Row = {
+  branch: string
+  status: string
+  sha?: string
+  note?: string
+  outcome?: string
+  fault?: string
+}
 type ReviewReq = { base: string; branch: string }
 
 /**
@@ -144,8 +151,14 @@ test('solo review pass: a member refused only on top of its siblings re-queues w
   const { row, reviews, stderr } = await runBatch(repo, stateDir, mainSha)
   assertUncharged(row)
   assert.match(row.note ?? '', /solo review passes/)
-  assert.ok(reviews.some(r => r.branch === 'branch-b' && r.base === mainSha), 'solo re-review ran')
-  assert.match(stderr, /MERGE_INFRA_FAULT site=preflight_review fault=no_verdict branches=branch-b /)
+  assert.ok(
+    reviews.some(r => r.branch === 'branch-b' && r.base === mainSha),
+    'solo re-review ran',
+  )
+  assert.match(
+    stderr,
+    /MERGE_INFRA_FAULT site=preflight_review fault=no_verdict branches=branch-b /,
+  )
 })
 
 test('a solo re-merge fault stays charged to the head', async t => {
