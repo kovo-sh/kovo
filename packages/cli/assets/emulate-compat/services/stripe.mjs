@@ -38,6 +38,7 @@ export const vendor = {
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor. `checkout.stripe.com` and
   // `billing.stripe.com` serve the hosted Checkout and portal pages a session's `url` opens in the app's browser.
   hosts: ['api.stripe.com', 'checkout.stripe.com', 'billing.stripe.com'],
+  assetHosts: [],
   testKey: { env: 'STRIPE_SECRET_KEY', prefixes: ['sk_test_', 'rk_test_'] },
   accountless: false,
   webhookSecret: { prefix: 'whsec_' },
@@ -52,12 +53,16 @@ export const vendor = {
     { id: 'subscriptions', fake: 'works' },
     { id: 'subscription_schedules', fake: 'works' },
     { id: 'invoices', fake: 'works' },
+    { id: 'invoice_payments', fake: 'works' },
     { id: 'payment_methods', fake: 'works' },
     { id: 'billing_portal', fake: 'works' },
     { id: 'webhooks', fake: 'works' },
     { id: 'test_clocks', fake: 'works' },
+    { id: 'account', fake: 'works' },
     { id: 'other', fake: 'lacks', gap: 'not checked against the fake', signIn: false },
   ],
+  // Used features the vendor's test mode cannot exercise in the lab (`kovo lab boot` reports them untested).
+  testGaps: [],
 }
 
 /** Seconds a Checkout Session stays open when the request sets no `expires_at` (Stripe's default: 24 hours). */

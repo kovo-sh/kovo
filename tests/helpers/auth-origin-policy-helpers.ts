@@ -32,6 +32,7 @@ export function refreshPolicy(p: RefreshPolicyInput): AuthOriginPolicy {
     allowLocalLab: p.allowLocalLab,
     allowlist: p.allowedOrigins ?? [],
     idpOrigins: p.idpOrigins,
+    assetOrigins: undefined,
     scopePolicy: p.scopePolicy,
     custodyManifest: p.custodyManifest,
   })
@@ -51,6 +52,7 @@ export function interactivePolicy(p: {
     allowLocalLab: p.allowLocalLab,
     allowlist: rest,
     idpOrigins: undefined,
+    assetOrigins: undefined,
     scopePolicy: p.scopePolicy,
     custodyManifest: undefined,
   })

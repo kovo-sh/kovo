@@ -43,6 +43,7 @@ function policyFor(profile: AuthEgressProfile): AuthOriginPolicy {
     allowlist: browser ? [API] : [APP, API],
     allowLocalLab: false,
     idpOrigins: browser ? [IDP] : undefined,
+    assetOrigins: undefined,
     scopePolicy: browser ? SCOPE : undefined,
     custodyManifest: undefined,
   })
@@ -351,6 +352,7 @@ describe('local-lab plaintext credentials (form_login + credential_fetch)', () =
       allowlist,
       allowLocalLab,
       idpOrigins: undefined,
+      assetOrigins: undefined,
       scopePolicy: undefined,
       custodyManifest: undefined,
     })

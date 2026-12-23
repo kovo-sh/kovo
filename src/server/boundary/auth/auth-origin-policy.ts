@@ -112,6 +112,11 @@ export interface ResolveAuthOriginPolicyParams {
   readonly allowlist: readonly string[]
   readonly allowLocalLab: boolean
   readonly idpOrigins: readonly string[] | undefined
+  /**
+   * `form_login` only: the registered sign-in providers' declared asset origins (`PersonaSignIn.assetOrigins`), HTTPS
+   * subresource reads only (other profiles ignore it).
+   */
+  readonly assetOrigins: readonly string[] | undefined
   readonly scopePolicy: ScopePolicy | undefined
   readonly custodyManifest: ObservedCustodyManifest | undefined
 }
@@ -492,7 +497,7 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
  * origins (the allowlist + login origin scope) only read-only; plaintext only exactly. `idpOrigins` are the lab sign-in
  * identity providers the host registered for the persona (`lab-sign-in-providers.ts`): HTTPS only, any method (the
  * sign-in widget navigates and submits there), and never an exact credential origin (no cookie, storage or bearer
- * capture, no lab plaintext grant).
+ * capture, no lab plaintext grant). `assetOrigins` are those providers' declared asset hosts: HTTPS reads only.
  */
 function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
   const { allowlist } = p
@@ -502,6 +507,15 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
   for (const entry of p.idpOrigins ?? []) {
     const normalized = validateAndNormalizeOriginEntry(entry, false, 'idpOrigins', true)
     if (normalized && !exact.has(normalized)) signInProviders.add(normalized)
+  }
+  // Declared sign-in asset origins: CONNECT and GET/HEAD over HTTPS only (the route guard refuses a document there),
+  // never an exact origin, so no navigation, submit, cookie, storage or bearer capture.
+  const signInAssets = new Set<string>()
+  for (const entry of p.assetOrigins ?? []) {
+    const normalized = validateAndNormalizeOriginEntry(entry, false, 'assetOrigins', true)
+    if (normalized && !exact.has(normalized) && !signInProviders.has(normalized)) {
+      signInAssets.add(normalized)
+    }
   }
   const lab = { allowLocalLab: p.allowLocalLab, isExactAllowlisted: (o: string) => exact.has(o) }
   const subresourceScope = Object.freeze([...allowlist, loginOrigin])
@@ -517,6 +531,8 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
   }
   const evaluateEgress = ({ origin, method, url }: AuthEgressRequest): EgressVerdict => {
     if (signInProviders.has(origin) && url.protocol === 'https:') return ALLOWED
+    const assetRead = method === 'CONNECT' || method === 'GET' || method === 'HEAD'
+    if (signInAssets.has(origin) && url.protocol === 'https:' && assetRead) return ALLOWED
     const exactAllowed = exact.has(origin)
     if (method === 'CONNECT') {
       if (exactAllowed || isOriginInScope(origin, subresourceScope)) return ALLOWED

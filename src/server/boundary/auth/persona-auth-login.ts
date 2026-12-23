@@ -49,6 +49,7 @@ import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
+import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
 
 /** One-time-code input by its HTML autofill token / OTP field name (never by label copy). */
 const OTP_INPUT = 'input[autocomplete="one-time-code"], input[name*="otp" i]'
@@ -61,6 +62,31 @@ async function isRenderedInput(
 ): Promise<boolean> {
   if ((await locator.count()) === 0) return false
   return locator.isVisible ? await locator.isVisible() : true
+}
+
+/** One state a sign-in step waits for: Playwright `locator.waitFor` on the selector's first match. */
+interface StepWait {
+  readonly selector: string
+  readonly state: 'visible' | 'hidden'
+}
+
+/**
+ * Wait until the first of `waits` holds (Playwright `locator.waitFor`), within `timeoutMs`; false when none does.
+ * Not reaching any of them is no error here: the step's own structural check right after names the failure.
+ */
+async function firstReached(
+  page: PlaywrightFormPage,
+  waits: readonly StepWait[],
+  timeoutMs: number,
+): Promise<boolean> {
+  return await Promise.any(
+    waits.map(w =>
+      page.locator(w.selector).first().waitFor({ state: w.state, timeout: timeoutMs }),
+    ),
+  ).then(
+    () => true,
+    () => false,
+  )
 }
 
 /**
@@ -130,6 +156,7 @@ export async function browserLoginStrategy(
     allowlist: persona.originAllowlist,
     allowLocalLab: plaintext === 'local_lab',
     idpOrigins: labSignIn.idpOrigins,
+    assetOrigins: labSignIn.assetOrigins,
     scopePolicy: undefined,
     custodyManifest: undefined,
   })
@@ -145,7 +172,7 @@ export async function browserLoginStrategy(
       normalizeHostname(loginTarget.url.hostname),
       normalizeHostname(new URL(targetOrigin).hostname),
       ...allowedHostnames(persona.originAllowlist),
-      ...[...policy.personaOrigins, ...policy.idpOrigins].map(origin => {
+      ...[...policy.personaOrigins, ...policy.idpOrigins, ...labSignIn.assetOrigins].map(origin => {
         try {
           return normalizeHostname(new URL(origin).hostname)
         } catch {
@@ -177,6 +204,11 @@ export async function browserLoginStrategy(
     )
     if (reason) throw new PersonaAuthError('AUTH_FAILED', reason)
   }
+  const emailField = loginFieldSelector(config.emailField, LOGIN_AFFORDANCES.identifier)
+  const passwordField = loginFieldSelector(config.passwordField, LOGIN_AFFORDANCES.password)
+  // The step a failure happens on and the sign-in page's status, for the operator (`SignInObservation`).
+  let step: SignInStep = 'open_sign_in'
+  let navStatus: number | null = null
   const submit = async (p: PlaywrightFormPage, fallbackSelector: string): Promise<void> => {
     const btn = await firstPresentLocator(p, LOGIN_AFFORDANCES.submitControls)
     if (btn) await btn.click({ timeout: 5_000 })
@@ -202,15 +234,16 @@ export async function browserLoginStrategy(
       waitUntil: 'domcontentloaded',
       timeout: deps.timeoutMs,
     })
+    navStatus = navigationStatus(navRes)
     // An egress-gateway denial (`x-kovo-egress-denied`) is the login failure itself, never a page without inputs.
     const egressDenial = await detectInteractiveProxyResponseError(navRes, validatedLoginUrl)
     if (egressDenial) throw new PersonaAuthError('AUTH_FAILED', egressDenial)
-    await page.waitForTimeout(400)
 
-    const emailField = loginFieldSelector(config.emailField, LOGIN_AFFORDANCES.identifier)
-    const passwordField = loginFieldSelector(config.passwordField, LOGIN_AFFORDANCES.password)
     const emailSelector = emailField.selector
     const passwordSelector = passwordField.selector
+    // Each step waits for what the page renders next (a client-rendered sign-in form appears after load), bounded by
+    // the sign-in step budget (`deps.timeoutMs`); a page that never renders it fails at that step.
+    const renders = (selector: string) => ({ selector, state: 'visible' as const })
     // A declared field the page does not render fails closed (never a fallback guess or an empty credential).
     const assertDeclaredFieldRendered = async (
       field: LoginFieldSelector,
@@ -226,14 +259,22 @@ export async function browserLoginStrategy(
     const hasCredentialInput = async (): Promise<boolean> =>
       (await page!.locator(emailSelector).first().count()) > 0 ||
       (await page!.locator(passwordSelector).first().count()) > 0
+    await firstReached(
+      page,
+      [renders(emailSelector), renders(passwordSelector), renders(SSO_HANDOFF_LINK)],
+      deps.timeoutMs,
+    )
     // A page with no credential inputs that links into an authorization endpoint is an SSO hand-off; a page
     // that already renders a login form is never derailed into a side IdP link (e.g. a social sign-in button).
     if (!(await hasCredentialInput())) {
       const ssoLink = page.locator(SSO_HANDOFF_LINK).first()
       if ((await ssoLink.count()) > 0) {
         await ssoLink.click({ timeout: 5_000 })
-        await page.waitForLoadState?.('domcontentloaded', { timeout: 5_000 }).catch(() => undefined)
-        await page.waitForTimeout(600)
+        await firstReached(
+          page,
+          [renders(emailSelector), renders(passwordSelector)],
+          deps.timeoutMs,
+        )
       }
     }
     await assertDeclaredFieldRendered(emailField, 'emailField')
@@ -259,7 +300,9 @@ export async function browserLoginStrategy(
           await assertDeclaredFieldRendered(passwordField, 'passwordField')
         }
         await submit(page, emailSelector)
-        await page.waitForTimeout(800)
+        step = 'identifier'
+        // The next step is the password page, or an email-code page for a passwordless identifier.
+        await firstReached(page, [renders(passwordSelector), renders(OTP_INPUT)], deps.timeoutMs)
       }
     }
 
@@ -268,12 +311,20 @@ export async function browserLoginStrategy(
     if ((await passwordInput.count()) > 0) {
       await passwordInput.fill(password, { timeout: 5_000 })
       await submit(page, passwordSelector)
+      step = 'password'
+      // The password page goes away (signed in, or on to a code step) or the code step renders on it.
+      await firstReached(
+        page,
+        [renders(OTP_INPUT), { selector: passwordSelector, state: 'hidden' }],
+        deps.timeoutMs,
+      )
     }
 
-    await page.waitForTimeout(800)
+    await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
     // One-time-code challenge (only when the IdP actually presents a code field): the persona's TOTP seed, else the
     // development test code a registered lab sign-in provider accepts for this persona's test address.
     if (await otpVisible(page)) {
+      step = 'one_time_code'
       const code = totpSeed
         ? generateTotp(totpSeed)
         : labSignIn.emailCode.kind === 'vendor_test_code'
@@ -284,15 +335,15 @@ export async function browserLoginStrategy(
       }
       await page.locator(OTP_INPUT).first().fill(code, { timeout: 5_000 })
       await submit(page, OTP_INPUT)
-      await page.waitForTimeout(800)
+      await firstReached(page, [{ selector: OTP_INPUT, state: 'hidden' }], deps.timeoutMs)
+      await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
     }
-
-    await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
     await page.waitForTimeout(500)
 
     if (await otpVisible(page)) {
       throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
     }
+    step = 'completion'
     // Structural completion check (vendor-agnostic): still on the login origin with a password field rendered means
     // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
     const finalUrl = page.url()
@@ -390,6 +441,18 @@ export async function browserLoginStrategy(
       ]),
       session,
     }
+  } catch (error) {
+    // A sign-in failure carries what the browser saw (step, page, status, rendered inputs), secret-free.
+    if (error instanceof PersonaAuthError && error.observation === null && page) {
+      const observation = await observeSignInPage(page, step, navStatus, {
+        identifier: emailField.selector,
+        password: passwordField.selector,
+        oneTimeCode: OTP_INPUT,
+        ssoLink: SSO_HANDOFF_LINK,
+      })
+      throw new PersonaAuthError(error.code, error.message, observation)
+    }
+    throw error
   } finally {
     await page?.close().catch(() => undefined)
     await context?.close().catch(() => undefined)

@@ -21,6 +21,7 @@ import type {
 } from '../custody/vault.ts'
 import type { PersonaLoginAdapter } from '../../../domain.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
+import type { SignInObservation } from './sign-in-observation.ts'
 
 export type PersonaAuthErrorCode =
   | 'CAPTCHA_DETECTED'
@@ -33,11 +34,18 @@ export type PersonaAuthErrorCode =
 
 export class PersonaAuthError extends Error {
   readonly code: PersonaAuthErrorCode
+  /** What a browser sign-in saw when it failed (`sign-in-observation.ts`); null for every other sign-in. */
+  readonly observation: SignInObservation | null
 
-  constructor(code: PersonaAuthErrorCode, message: string) {
+  constructor(
+    code: PersonaAuthErrorCode,
+    message: string,
+    observation: SignInObservation | null = null,
+  ) {
     super(message)
     this.name = 'PersonaAuthError'
     this.code = code
+    this.observation = observation
   }
 }
 
@@ -80,6 +88,11 @@ interface PlaywrightFormLocator {
   count(): Promise<number>
   first(): PlaywrightFormLocator
   isVisible?(options?: { timeout?: number }): Promise<boolean>
+  /** Playwright `locator.waitFor`: resolves once the first match reaches `state`, rejects on `timeout`. */
+  waitFor(options: {
+    state: 'attached' | 'detached' | 'visible' | 'hidden'
+    timeout: number
+  }): Promise<void>
   fill(value: string, options?: { timeout?: number }): Promise<void>
   click(options?: { timeout?: number }): Promise<void>
   press?(key: string, options?: { timeout?: number }): Promise<void>

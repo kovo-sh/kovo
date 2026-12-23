@@ -19,6 +19,7 @@ import {
 import { redact } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
 import { testPersonaAuth } from '../src/server/worker-session-reader.ts'
+import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 
 const targetOrigin = 'https://app.northstar.example'
 const secondaryOrigin = 'https://docs.northstar.example'
@@ -457,6 +458,7 @@ test('browser_session login succeeds on clean login forms', async t => {
           const present = !submitted && (kind === 'identifier' || kind === 'password' || kind === 'submit')
           return {
             count: async () => (present ? 1 : 0),
+            waitFor: settledWaitFor(async () => (present ? 1 : 0)),
             first() { return this },
             fill: async (v: string) => { filledValues.push(`${kind}:${v}`) },
             click: async () => { if (kind === 'submit') submitted = true },
@@ -522,6 +524,7 @@ test('browser_session login fails closed when the login page renders no credenti
         evaluate: async () => ({ captcha: false }) as never,
         locator: (selector: string) => ({
           count: async () => 0,
+          waitFor: settledWaitFor(async () => 0),
           first() { return this },
           fill: async () => { throw new Error('nothing to fill') },
           click: async () => { clicked.push(selectorKind(selector)) },
@@ -568,6 +571,7 @@ function declaredFieldBrowser(rendered: ReadonlySet<string>) {
           const present = !submitted && rendered.has(selector)
           return {
             count: async () => (present ? 1 : 0),
+            waitFor: settledWaitFor(async () => (present ? 1 : 0)),
             first() { return this },
             fill: async (v: string) => { filled.push(`${selector}=${v}`) },
             click: async () => { if (selector === 'button[type="submit"]') submitted = true },

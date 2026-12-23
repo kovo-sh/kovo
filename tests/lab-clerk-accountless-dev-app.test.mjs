@@ -546,6 +546,7 @@ test('kovo persona add --create-in-clerk registers the lab sign-in provider and 
       vendor: 'clerk',
       publishableKey: PK,
       devApp: 'kovo',
+      assetHosts: ['cdn.protect.clerk.com'],
     },
   )
   const registered = fake.calls.find(c => c.name === 'registerPersona')?.data
