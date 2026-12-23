@@ -180,8 +180,9 @@ function readView(ex: ProtocolReadArm, t: H.Target): ReadView | null {
 
 /**
  * Every sealed request plane of one arm: its sealed raw request body (`''` = none on the wire, `null` = cut / lossy /
- * unsealable) and its header plane. pmr-6e0df3405a6e: an arm recording no header record carries an empty header plane
- * on its own side; it never borrows another arm's, so it binds only an arm that carries no target-selecting header.
+ * unsealable) and its header plane (c60-fce987ea7f G5: a `null` header record is unobserved, `null`). pmr-6e0df3405a6e:
+ * an arm recording no header record carries an empty header plane on its own side; it never borrows another arm's, so
+ * it binds only an arm that carries no target-selecting header.
  */
 function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
   const s = sealArm(ex)
@@ -198,7 +199,11 @@ function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
     origin: ex.origin,
     method: ex.method,
     pathAndQuery: ex.pathAndQuery,
-    headers: { requestHeaders: ex.requestHeaders ?? {}, attestedAuthHeaders: [] },
+    // r305-pmr-6e0df3405a6e review: a `null` header record is an unobserved plane (fails closed), never an empty one.
+    headers:
+      ex.requestHeaders === null
+        ? null
+        : { requestHeaders: ex.requestHeaders ?? {}, attestedAuthHeaders: [] },
     body,
   }
 }

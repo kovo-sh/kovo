@@ -29,7 +29,8 @@ const arm = (exchangeId: string, seq: number, method: string, extra: Record<stri
   ...who,
   ...extra,
 })
-const withHeaders = (h: Headers) => (h === undefined ? {} : { requestHeaders: { ...h } })
+const withHeaders = (h: Headers) =>
+  h === undefined ? {} : { requestHeaders: h === null ? h : { ...h } }
 
 function input(before: Headers, twin: Headers, after: Headers): AuthorityTwinMassAssignInput {
   return {
@@ -83,6 +84,18 @@ describe('protocol-state readback header-record binding (pmr-6e0df3405a6e, @kern
       evaluateAuthorityTwinMassAssign(input(undefined, undefined, SELECTOR)).rejectedBy,
       ECHO,
     )
+  })
+
+  it('rejects a readback whose header record is null (an unobserved plane, never an empty one)', () => {
+    const unobserved = null as unknown as Headers
+    for (const [b, t, a] of [
+      [undefined, undefined, unobserved],
+      [unobserved, {}, {}],
+      [unobserved, unobserved, unobserved],
+    ] as const) {
+      const v = evaluateAuthorityTwinMassAssign(input(b, t, a))
+      assert.equal(v.rejectedBy, ECHO, `${JSON.stringify([b, t, a])}: ${v.reason}`)
+    }
   })
 
   it('clean twins: the same selector header on every readback, or no header record on any, still confirm', () => {
