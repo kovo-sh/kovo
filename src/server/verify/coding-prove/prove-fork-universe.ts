@@ -35,6 +35,7 @@ import {
   newForkSentinelLedger,
 } from './prove-fork-sentinel.ts'
 import type { ForkSentinelLedger } from './prove-fork-sentinel.ts'
+import { disposeExploreFork, forkErrorText } from './prove-explore-fork-warm.ts'
 import { countPrimitiveCall } from './prove-exchange-scope.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { PreparedExchange, SentExchange } from './prove-host-dispatch.ts'
@@ -79,7 +80,7 @@ export const ROUND_DIAL: HopDialSource = Object.freeze({ kind: 'round' })
  * DJBLH W0-B: the custody an explore (round-0) hop rides, read only off its host-prepared dial. A canonical dial reaches
  * the shared seeded `S_0` state every later proof rides (`shared_recon_readonly`: local-lab state changes stay
  * host-classified non-destructive); a fork dial reaches only a disposable universe cloned from the frozen zero-client
- * `S_0` template (`isolated_fork_explore`: destructive writes admitted, the fork is disposed after the callback).
+ * `S_0` template (`isolated_fork_explore`: destructive writes admitted, a written fork is disposed with its round).
  */
 export type ExploreCustody =
   | { readonly kind: 'shared_recon_readonly' }
@@ -134,9 +135,9 @@ export type ExploreRoundCustody =
 /**
  * The explore round's fork lifecycle (`RoundForkLedger.explore`). `shared_recon_readonly`: no fork universe (and every
  * proof round, which never reads it). `fork_on_first_hop`: the round's first canonical-origin `kovo.http` hop checks
- * one fork out (memoized, so concurrent hops share it; `null` until then; a failed checkout turns the round
- * `shared_recon_readonly`); `fork_released`: the round drained and its
- * fork was disposed, so a straggling hop fails closed instead of reaching the shared target as a reserved persona.
+ * one fork out, or takes its worker's idle one (memoized, so concurrent hops share it; `null` until then; a failed checkout turns the round
+ * `shared_recon_readonly`); `fork_released`: the round drained and
+ * gave its fork up, so a straggling hop fails closed instead of reaching the shared target as a reserved persona.
  */
 export type ExploreForkState =
   | { readonly kind: 'shared_recon_readonly' }
@@ -264,10 +265,32 @@ function servedDialOf(dial: HopDial, origin: string): HopDial {
   throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
 
-/** The dial of a hop to `origin` under its {@link HopDialSource}. */
+/** The dial of a `method` hop to `origin` under its {@link HopDialSource} (an explore-fork hop is noted on its lease). */
 export async function hopDialOf(
-  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>,
+  core: ExploreForkCore,
+  state: ExploreForkRound,
+  origin: string,
+  source: HopDialSource,
+  method: string,
+): Promise<HopDial> {
+  const dial = await sourcedDialOf(core, state, origin, source)
+  if (dial.kind === 'fork' && dial.role === 'explore')
+    core.warmExploreForks.noteHop(dial.fork.forkId, method)
+  return dial
+}
+
+type ExploreForkCore = Pick<
+  ProveHostCore,
+  'forkUniverse' | 'onCounter' | 'targetOrigin' | 'warmExploreForks'
+>
+type ExploreForkRound = Pick<
+  RoundState,
+  'fork' | 'signal' | 'clock' | 'explore' | 'caller' | 'mints'
+>
+
+async function sourcedDialOf(
+  core: ExploreForkCore,
+  state: ExploreForkRound,
   origin: string,
   source: HopDialSource,
 ): Promise<HopDial> {
@@ -300,8 +323,8 @@ const EXPLORE_FORK_USAGE =
  * `fork_unavailable`.
  */
 async function exploreHopDialOf(
-  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>,
+  core: ExploreForkCore,
+  state: ExploreForkRound,
   origin: string,
 ): Promise<HopDial> {
   const ledger = state.fork
@@ -325,7 +348,7 @@ async function exploreHopDialOf(
     default:
       return assertNever(explore, 'ExploreForkState')
   }
-  const checkout = explore.checkout ?? checkoutFork(core, state)
+  const checkout = explore.checkout ?? checkoutExploreFork(core, state)
   if (explore.checkout === null) ledger.explore = { kind: 'fork_on_first_hop', checkout }
   const out = await checkout
   if (ledger.explore.kind === 'fork_released')
@@ -357,6 +380,18 @@ async function exploreHopDialOf(
   return roundHopDialOf(state, origin)
 }
 
+/** The round's explore fork: its worker's idle one, else a fresh checkout; the round's release settles the lease. */
+async function checkoutExploreFork(
+  core: ExploreForkCore,
+  state: ExploreForkRound,
+): Promise<ForkCheckout> {
+  const idle = core.warmExploreForks.take(state.caller)
+  const out =
+    idle === null ? await checkoutFork(core, state) : ({ kind: 'forked', fork: idle } as const)
+  if (out.kind === 'unavailable') return out
+  return { kind: 'forked', fork: core.warmExploreForks.leaseTo(state, out.fork) }
+}
+
 /**
  * A refusal reason as one counter-safe enum token: the typed head before any `:` detail (a failed launch's
  * `checkout failed: <message>` -> `checkout_failed`, a cancelled one's `aborted: <message>` -> `aborted`), lowercased, every char outside `[a-z0-9_]` -> `_`.
@@ -372,12 +407,9 @@ function forkReasonToken(reason: string): string {
 
 /**
  * Release an explore round's auto-fork once the round fully drained (cleanups included): the state turns
- * `fork_released` first (a straggling hop then fails closed), then a checked-out fork is disposed. A round that never
- * checked one out, or rides shared recon custody, releases nothing.
- *
- * A teardown failure never voids the drained round (its wire exchanges are already recorded): the lab keeps the
- * artifact it could not remove tracked for `disposeRun` / `recoverAll()` orphan reaping, so the release surfaces it as
- * the `coding_prove.fork.dispose_retained` counter plus a warning naming the fork and the teardown error.
+ * `fork_released` first (a straggling hop then fails closed), then a checked-out fork's lease settles: a read-only round
+ * hands it back to its worker's slot, any other disposes it (`prove-explore-fork-warm.ts`). A round that never checked
+ * one out, or rides shared recon custody, releases nothing.
  */
 export async function releaseExploreFork(
   state: Pick<RoundState, 'fork'>,
@@ -391,36 +423,7 @@ export async function releaseExploreFork(
   if (state.fork.sentinels.universe.kind === 'fork') leaveForkSentinels(state.fork.sentinels)
   if (explore.checkout === null) return
   const out = await explore.checkout
-  if (out.kind !== 'forked') return
-  try {
-    await out.fork.dispose()
-  } catch (error) {
-    core.onCounter?.(`${FORK_COUNTER}.dispose_retained`)
-    console.warn(
-      `[coding-prove] explore fork ${out.fork.forkId}: teardown left artifacts retained for orphan reaping: ` +
-        forkErrorText(error),
-    )
-  }
-}
-
-/**
- * A fork error's full text: every member of an `AggregateError` (each names its container / volume) and its whole
- * `cause` chain (a drained standby's refill error wraps the engine's own error); a cyclic chain ends at its first repeat.
- */
-function forkErrorText(error: unknown, seen: ReadonlySet<unknown> = new Set()): string {
-  if (!(error instanceof Error)) return String(error)
-  const chain = new Set([...seen, error])
-  const textOf = (inner: unknown): string => forkErrorText(inner, chain)
-  const members =
-    error instanceof AggregateError
-      ? ` [${error.errors
-          .filter(e => !chain.has(e))
-          .map(textOf)
-          .join('; ')}]`
-      : ''
-  const { cause } = error
-  const caused = cause === undefined || chain.has(cause) ? '' : ` (cause: ${textOf(cause)})`
-  return `${error.message}${members}${caused}`
+  if (out.kind === 'forked') await disposeExploreFork(out.fork, core.onCounter)
 }
 
 /**

@@ -19,6 +19,7 @@ import type { WorkerShellHealth } from './shell-health.ts'
 import { spillOversizedOutput } from './spill-output.ts'
 import {
   renderSandboxResult,
+  shellHostWaitMsOf,
   shellTimeoutMsOf,
   usageError,
   type CodingSwarmToolOutput,
@@ -74,9 +75,16 @@ export class SessionShell {
     const begun = this.o.health.begin()
     let r: Awaited<ReturnType<typeof sandbox.execBash>>
     try {
-      const timeoutMs = shellTimeoutMsOf(timeout, this.o.deadlineMs, this.o.now())
+      const now = this.o.now()
+      const timeoutMs = shellTimeoutMsOf(timeout, this.o.deadlineMs, now)
+      const hostWaitMs = shellHostWaitMsOf(timeout, timeoutMs, this.o.deadlineMs, now)
       const env = { KOVO_SCRATCH: this.o.scratch.shownRoot }
-      r = await sandbox.execBash({ command, env, timeoutMs })
+      r = await sandbox.execBash({
+        command,
+        env,
+        timeoutMs,
+        ...(hostWaitMs > 0 ? { hostWaitMs } : {}),
+      })
     } catch (err) {
       return { kind: 'sandbox_fault', output: this.sandboxError(err, begun) }
     }

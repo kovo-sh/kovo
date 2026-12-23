@@ -119,6 +119,7 @@ const worker = (workerId: string): RuntimeRoundCaller => ({
   kind: 'swarm_worker',
   workerId,
   signal: new AbortController().signal,
+  sessionEnd: new AbortController().signal,
   refusedWrites: { refusedWrite: () => {} },
 })
 

@@ -15,6 +15,8 @@
  *     with a JSON body `{"v":1,"token","builtin","argv","stdin"?}` answered by `{"exitCode","text"}`. A body over the
  *     registered command ceiling (`MAX_SHELL_COMMAND_BYTES`) is refused with `workspace.relay.frame_over_ceiling`,
  *     never sliced.
+ *   - Host wait: `.kovo-relay/waiting` exists while the host serves at least one accepted frame; the worker shell does
+ *     not bill that time to the command's timeout. A marker that cannot be written is counted and the time is billed.
  *   - Telemetry at execution time: each served frame bumps `workspace.relay.dispatch.<DispatchOutcome>`, persisted in
  *     the run's `engineCounters` and read back by `scripts/lib/bench-trajectory-dispatch.mts`.
  *
@@ -33,6 +35,7 @@ import {
   openSync,
   renameSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -66,6 +69,7 @@ export const RELAY_DISPATCH_COUNTER_PREFIX = 'workspace.relay.dispatch.'
 export const RELAY_SOCKET_NAME = '.kovo-relay.sock'
 /** Host-written relay dir under the scratch: the capability `token` and the `bin/` shims. */
 export const RELAY_DIRNAME = '.kovo-relay'
+const RELAY_WAIT_MARKER = 'waiting'
 
 // kovo-cap: physical: Linux `sockaddr_un.sun_path` is 108 bytes including the trailing NUL.
 const UNIX_SOCKET_PATH_MAX_BYTES = 107
@@ -121,6 +125,8 @@ export interface BuiltinSandboxRelayOptions {
 export interface BuiltinSandboxRelay {
   /** Container `PATH` with the builtin shims first, then the worker image's own `PATH`. */
   readonly shellPath: string
+  /** Container path of the marker present while the host serves a frame (`shell_exec` `hostWait.markerPath`). */
+  readonly waitMarkerPath: string
   /** Mint a fresh capability token for a newly opened lease; every earlier token is refused from now on. */
   rotateToken(): void
   /** Destroy open connections, close the server, remove socket + token + shims; idempotent. */
@@ -282,6 +288,22 @@ export async function openBuiltinSandboxRelay(
     const got = Buffer.from(presented, 'utf8')
     return token.length > 0 && got.length === token.length && timingSafeEqual(got, token)
   }
+  let serving = 0
+  const markWait = (write: (marker: string) => void): void => {
+    try {
+      withAnchoredDir(relayDir, dir => write(join(dir, RELAY_WAIT_MARKER)))
+    } catch {
+      bump('workspace.relay.wait_marker_failed')
+    }
+  }
+  const beginWait = (): void => {
+    serving += 1
+    if (serving === 1) markWait(marker => writeWorkerFile(marker, '', 0o640))
+  }
+  const endWait = (): void => {
+    serving -= 1
+    if (serving === 0 && !controller.signal.aborted) markWait(unlinkSync)
+  }
   const serve = async (body: Buffer): Promise<RelayReply> => {
     const frame = parseFrame(body)
     if (frame.kind === 'malformed') {
@@ -296,12 +318,15 @@ export async function openBuiltinSandboxRelay(
       }
     }
     let r: RelayDispatchResult
+    beginWait()
     try {
       r = await o.dispatch(frame.call, controller.signal)
     } catch (err) {
       bump('workspace.relay.dispatch_error')
       const detail = err instanceof Error ? err.message : String(err)
       return { exitCode: 1, text: `${frame.call.builtin}: kovo relay dispatch failed: ${detail}` }
+    } finally {
+      endWait()
     }
     bump(`${RELAY_DISPATCH_COUNTER_PREFIX}${r.outcome}`)
     return { exitCode: r.exitCode, text: r.text }
@@ -372,6 +397,7 @@ export async function openBuiltinSandboxRelay(
   let closing: Promise<void> | null = null
   return {
     shellPath: `${shown}/bin:${WORKER_IMAGE_SHELL_PATH}`,
+    waitMarkerPath: `${shown}/${RELAY_WAIT_MARKER}`,
     rotateToken() {
       if (controller.signal.aborted) throw new Error('kovo relay is closed.')
       // Revoke first: a rotation that fails (hostile leftovers in the scratch) leaves no live token behind.

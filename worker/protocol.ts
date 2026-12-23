@@ -80,6 +80,14 @@ export interface ShellExecRequest {
   env?: Record<string, string>
   /** Inline combined stdout+stderr budget before the full output spills to `<scratch>/outputs/turn-<seq>.txt`. */
   maxInlineBytes?: number
+  /** Time the command spends waiting on the host is not billed to `timeoutMs`. */
+  hostWait?: ShellHostWait
+}
+
+/** The host marks the wait: while `markerPath` exists the clock of `timeoutMs` is paused, for at most `maxMs` in all. */
+export interface ShellHostWait {
+  markerPath: string
+  maxMs: number
 }
 
 interface ShellExecResultBase {

@@ -169,6 +169,8 @@ export type RuntimeRoundCaller =
       readonly kind: 'swarm_worker'
       readonly workerId: string
       readonly signal: AbortSignal
+      /** Aborted once the worker's session ended: frees host state it held between rounds, never cancels a round. */
+      readonly sessionEnd: AbortSignal
       /** The host sink for this worker's typed shared-explore write refusals (one open board obligation each). */
       readonly refusedWrites: RefusedWriteSink
     }

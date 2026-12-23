@@ -72,6 +72,7 @@ async function harness(t: TestContext, run: AbortController) {
       { broker: {}, kernel } as unknown as MinimalSwarmRuntime,
       workerId,
       signal,
+      new AbortController().signal,
       { refusedWrite: () => {} },
     )
     const prove = (path: string) =>
@@ -173,6 +174,7 @@ test('roundCancelOf: run-session rounds ride the run signal; a worker composes i
     kind: 'swarm_worker',
     workerId: 'w',
     signal: child.signal,
+    sessionEnd: new AbortController().signal,
     refusedWrites: { refusedWrite: () => {} },
   }
   assert.equal(roundCancelOf(run.signal, undefined), run.signal)

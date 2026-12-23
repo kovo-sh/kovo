@@ -62,6 +62,7 @@ describe('P1-8: explore-round mount-spec probe vs. a stopped worker', () => {
       kind: 'swarm_worker',
       workerId: 'w1',
       signal: worker.signal,
+      sessionEnd: new AbortController().signal,
       refusedWrites: { refusedWrite: () => {} },
     })
     assert.ok(probeSignal !== null)

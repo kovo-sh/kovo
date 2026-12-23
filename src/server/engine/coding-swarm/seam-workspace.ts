@@ -124,6 +124,7 @@ async function execOnLease(
   req: RuntimeSandboxExecRequest,
   signal: AbortSignal,
   bump: SeamSandboxDeps['bump'],
+  relay: BuiltinSandboxRelay | null,
 ): Promise<LeaseExec> {
   let res: RuntimeSandboxExecOutcome
   try {
@@ -133,6 +134,10 @@ async function execOnLease(
         ...(req.cwd !== undefined ? { cwd: req.cwd } : {}),
         ...(req.env !== undefined ? { env: { ...req.env } } : {}),
         ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+        // Only a relay serves host builtins, so only its marker can pause the shell's clock.
+        ...(req.hostWaitMs !== undefined && relay !== null
+          ? { hostWait: { markerPath: relay.waitMarkerPath, maxMs: req.hostWaitMs } }
+          : {}),
       },
       signal,
     )
@@ -224,7 +229,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       assertOpen()
       bump('sandbox.shell_exec.calls')
       const lease = await pool.acquire(closed)
-      const out = await execOnLease(lease, req, closed, bump)
+      const out = await execOnLease(lease, req, closed, bump, null)
       await lease.release(out.kind === 'broken')
       if (out.kind === 'broken') throw out.err
       return out.res
@@ -309,6 +314,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
         { command: SCRATCH_HOST_FLUSH_COMMAND, timeoutMs: SWARM_DRAIN_FLUSH_GRACE_MS },
         new AbortController().signal, // never the (possibly aborted) lane signal; bounded by the shell deadline
         bump,
+        null,
       )
       if (out.kind === 'broken' || out.res.exitCode !== 0) bump('workspace.scratch_chmod_failed')
       return out.kind === 'broken'
@@ -336,10 +342,11 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
             bump('workspace.lease_open_failed')
             throw err
           }
-          const shellPath = (await relayOf())?.shellPath
+          const served = await relayOf()
+          const shellPath = served?.shellPath
           const env =
             shellPath && req.env?.PATH === undefined ? { ...req.env, PATH: shellPath } : req.env
-          const out = await execOnLease(held, { ...req, env }, laneSignal, bump)
+          const out = await execOnLease(held, { ...req, env }, laneSignal, bump, served)
           if (relayInFlight > 0) bump('workspace.relay.dispatch_outlived_shell')
           // A broken sticky container is replaced on the next command; the scratch (and its files) survive.
           if (out.kind === 'broken') {

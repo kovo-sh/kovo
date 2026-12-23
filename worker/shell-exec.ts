@@ -13,7 +13,7 @@
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, statSync, writeSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import type { ShellExecRequest, ShellExecResult } from './protocol.ts'
+import type { ShellExecRequest, ShellExecResult, ShellHostWait } from './protocol.ts'
 
 export type { ShellExecRequest, ShellExecResult } from './protocol.ts'
 
@@ -181,6 +181,37 @@ class OutputCapture {
   }
 }
 
+/** How often a command with a `hostWait` samples the host's marker. */
+const HOST_WAIT_POLL_MS = 100
+
+/**
+ * Call `expire` once the command used up `timeoutMs`; returns the cancel. With a `hostWait`, time under the host's
+ * marker is not billed, up to `maxMs` in all: the run's own deadline still bounds a wait that never ends.
+ */
+function armShellDeadline(
+  timeoutMs: number,
+  hostWait: ShellHostWait | undefined,
+  expire: () => void,
+): () => void {
+  if (hostWait === undefined) {
+    const timer = setTimeout(expire, timeoutMs)
+    return () => clearTimeout(timer)
+  }
+  let last = performance.now()
+  let billedMs = 0
+  let waitedMs = 0
+  const timer = setInterval(() => {
+    const now = performance.now()
+    if (waitedMs < hostWait.maxMs && existsSync(hostWait.markerPath)) waitedMs += now - last
+    else billedMs += now - last
+    last = now
+    if (billedMs < timeoutMs) return
+    clearInterval(timer)
+    expire()
+  }, HOST_WAIT_POLL_MS)
+  return () => clearInterval(timer)
+}
+
 export interface ShellExecRunnerOptions {
   /** Scratch root (default `$KOVO_SCRATCH` or `/tmp/kovo-scratch`); spills land in `<scratch>/outputs/`. */
   scratchDir?: string
@@ -228,18 +259,18 @@ export function createShellExecRunner(options: ShellExecRunnerOptions = {}) {
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       })
-      const timer = setTimeout(() => {
+      const disarm = armShellDeadline(timeoutMs, req.hostWait, () => {
         timedOut = true
         killProcessGroup(child.pid)
         // A setsid()/daemonized descendant escapes the group yet still holds stdout/stderr, so 'close' would
         // never fire: release our pipe ends so the deadline always settles the turn.
         child.stdout.destroy()
         child.stderr.destroy()
-      }, timeoutMs)
+      })
       const fail = (error: unknown) => {
         if (settled) return
         settled = true
-        clearTimeout(timer)
+        disarm()
         capture.close()
         reject(error instanceof Error ? error : new Error('shell_exec failed.'))
       }
@@ -261,14 +292,14 @@ export function createShellExecRunner(options: ShellExecRunnerOptions = {}) {
         if (settled || (error as NodeJS.ErrnoException).code !== 'ENOENT' || isDirectory(cwd.path))
           return fail(error)
         settled = true
-        clearTimeout(timer)
+        disarm()
         capture.close()
         resolve(missingCwdResult(cwd.path))
       })
       child.once('close', (code, signal) => {
         if (settled) return
         settled = true
-        clearTimeout(timer)
+        disarm()
         capture.close()
         const base = {
           exitCode: timedOut ? 124 : (code ?? 1),

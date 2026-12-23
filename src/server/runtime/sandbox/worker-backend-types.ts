@@ -10,6 +10,7 @@ import type { WarmWorkerPoolCore } from './worker-backend-helpers.ts'
 import {
   MAX_SHELL_COMMAND_BYTES,
   MAX_SHELL_ENV_VALUE_BYTES,
+  MAX_SHELL_HOST_WAIT_MS,
   MAX_SHELL_INLINE_BYTES,
   MAX_SHELL_TIMEOUT_MS,
   MIN_SHELL_INLINE_BYTES,
@@ -96,6 +97,14 @@ export const shellExecRequestSchema = z
       .int()
       .min(MIN_SHELL_INLINE_BYTES)
       .max(MAX_SHELL_INLINE_BYTES)
+      .optional(),
+    // Host-served time (a relayed `kovo-run`, its cold fork checkout included) is paused out of `timeoutMs`.
+    hostWait: z
+      .object({
+        markerPath: z.string().startsWith('/'),
+        maxMs: z.number().int().min(0).max(MAX_SHELL_HOST_WAIT_MS),
+      })
+      .strict()
       .optional(),
   })
   .strict()

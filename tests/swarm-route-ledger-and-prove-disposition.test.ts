@@ -230,6 +230,7 @@ describe('(b) foldExploreRound host notes', () => {
           kind: 'swarm_worker',
           workerId: 'w3',
           signal: new AbortController().signal,
+          sessionEnd: new AbortController().signal,
           refusedWrites: { refusedWrite: () => {} },
         },
       },

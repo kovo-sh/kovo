@@ -65,6 +65,7 @@ export async function loopbackKernel(o: { readonly store: 'ok' | 'dead' }) {
     { broker: {}, kernel } as unknown as MinimalSwarmRuntime,
     'w1',
     AbortSignal.any([run.signal, child.signal]),
+    new AbortController().signal,
     { refusedWrite: () => {} },
   )
   return {

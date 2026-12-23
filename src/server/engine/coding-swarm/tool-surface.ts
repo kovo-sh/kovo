@@ -18,6 +18,7 @@
 import type { Tool } from '@earendil-works/pi-ai'
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
+  MAX_SHELL_HOST_WAIT_MS,
   MAX_SHELL_TIMEOUT_MS,
   MIN_SHELL_TIMEOUT_MS,
 } from '../../core/budgets/run-safety-budgets-shell.ts'
@@ -66,8 +67,8 @@ export type ShellTimeoutClass = 'default' | 'relayed_kovo_run'
 /**
  * The explicit `timeoutMs` of one sandbox shell call. A `relayed_kovo_run` command gets the registered shell ceiling
  * (`MAX_SHELL_TIMEOUT_MS`) capped by the run's remaining wall time (`deadlineMs`, epoch ms; absent = unbounded) and
- * floored at `MIN_SHELL_TIMEOUT_MS`, so the shell is not killed at the plain default while its relayed round still
- * runs host-side; every other command keeps `DEFAULT_SHELL_TIMEOUT_MS`.
+ * floored at `MIN_SHELL_TIMEOUT_MS`; the time its relayed rounds run host-side is not billed to it
+ * ({@link shellHostWaitMsOf}). Every other command keeps `DEFAULT_SHELL_TIMEOUT_MS`.
  */
 export function shellTimeoutMsOf(
   timeout: ShellTimeoutClass,
@@ -85,6 +86,29 @@ export function shellTimeoutMsOf(
       const unhandled: never = timeout
       throw new Error(`unhandled shell timeout class: ${String(unhandled)}`)
     }
+  }
+}
+
+/**
+ * The most host-served time one sandbox shell call may spend unbilled: for a `relayed_kovo_run`, whatever run time is left
+ * past its own `timeoutMs` (a cold fork checkout may outlast any shell ceiling); no other command waits on a round.
+ */
+export function shellHostWaitMsOf(
+  timeout: ShellTimeoutClass,
+  timeoutMs: number,
+  deadlineMs: number | undefined,
+  nowMs: number,
+): number {
+  switch (timeout) {
+    case 'default':
+      return 0
+    case 'relayed_kovo_run': {
+      if (deadlineMs === undefined) return MAX_SHELL_HOST_WAIT_MS
+      const leftMs = Math.floor(deadlineMs - nowMs) - timeoutMs
+      return Math.max(0, Math.min(MAX_SHELL_HOST_WAIT_MS, leftMs))
+    }
+    default:
+      return assertNever(timeout, 'ShellTimeoutClass')
   }
 }
 

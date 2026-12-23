@@ -557,6 +557,7 @@ export class SwarmWorkerPool {
     const o = this.o
     const { workerId, area } = w.spec
     let workspace: SwarmWorkspace | undefined
+    const session = new AbortController() // aborted once the child's session ended, however it ended
     // A clean deadline / budget stop raced this launch: never open a workspace or start a child after the abort.
     const abortedAtLaunch = (): boolean => {
       if (!w.signal.aborted) return false
@@ -579,6 +580,7 @@ export class SwarmWorkerPool {
               o.rt,
               workerId,
               w.signal,
+              session.signal,
               refusedWriteLeadSink(o.board, o.refusedWrites, workerId, o.counter),
             ),
           ),
@@ -639,6 +641,7 @@ export class SwarmWorkerPool {
           assertNever(disposition, 'ChildFailureDisposition')
       }
     } finally {
+      session.abort(new Error('worker session ended'))
       w.grace.dispose()
       try {
         await workspace?.release()

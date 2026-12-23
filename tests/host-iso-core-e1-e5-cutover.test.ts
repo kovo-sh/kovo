@@ -334,9 +334,15 @@ describe('M3: worker identity across Rounds 0-2 on the real seam send', () => {
         },
       },
     } as unknown as MinimalSwarmRuntime
-    const worker = withWorkerIdentity(rt, 'w1', new AbortController().signal, {
-      refusedWrite: () => {},
-    })
+    const worker = withWorkerIdentity(
+      rt,
+      'w1',
+      new AbortController().signal,
+      new AbortController().signal,
+      {
+        refusedWrite: () => {},
+      },
+    )
     await worker.kernel.runExploreScript!({} as KernelExploreInput)
     await worker.kernel.runProofScript({} as ProofScriptInput)
     await worker.broker.send('a-user', { method: 'GET', url: `${B}/rows` })

@@ -440,6 +440,7 @@ export function createSeamKernelPort(
       const startedMs = st.seam.hostRuntime.monotonicNow() // monotonic: the bridge's `transcript.close()` awaits this drain (no timer)
       if (inFlight.size > 0) st.bump('kernel.proof_drain_awaited', inFlight.size)
       await Promise.allSettled([...inFlight])
+      await proveHost.closeExploreForks()
       if (first)
         st.bump('kernel.proof_drain_ms', Math.round(st.seam.hostRuntime.monotonicNow() - startedMs))
       if (first) rounds.reportQuiesceTelemetry()
