@@ -106,18 +106,19 @@ function countedPlant(file: string): {
 } {
   const inner = createDbPlant({ engine: 'sqlite', container: 'lab-db', file }, exec)
   const calls = { introspect: 0, select: 0 }
-  const plant: DbPlant = {
-    ...inner,
+  const counted = (port: DbPlant): DbPlant => ({
+    ...port,
     introspect: s => {
       calls.introspect++
-      return inner.introspect(s)
+      return port.introspect(s)
     },
     selectRows: (reqs, s) => {
       calls.select++
-      return inner.selectRows(reqs, s)
+      return port.selectRows(reqs, s)
     },
-  }
-  return { plant, calls }
+    readSnapshot: (s, body) => port.readSnapshot(s, view => body(counted(view))),
+  })
+  return { plant: counted(inner), calls }
 }
 
 const TARGETS: readonly DbRowTarget[] = [
@@ -206,7 +207,7 @@ describe('W2-3 (a)+(d): batched capture parity with the sequential unbatched wal
     // The batched capture (owner plane + one target read + level-batched walks) beats the sequential walk's selects.
     const sequentialSelects = ref.calls.select
     assert.ok(
-      calls.select * 2 <= sequentialSelects,
+      calls.select > 0 && calls.select * 2 <= sequentialSelects,
       `batched ${calls.select} selects vs sequential ${sequentialSelects}`,
     )
   })

@@ -32,8 +32,10 @@
 import { dialectOf } from './db-plant-dialects.ts'
 import {
   authEnv,
-  createPersistentReadRunner,
+  createPersistentReadClient,
   type DbReadSessionSpawner,
+  type SqlClient,
+  type SqlRun,
 } from './db-plant-read-session.ts'
 import {
   canaryCellSql,
@@ -288,6 +290,12 @@ export interface DbPlant {
   /** Batched whole-table scans: one outcome per request, every row of each table. */
   scanRows(reqs: readonly DbTableScan[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
   /**
+   * Runs `body` over a view of this port whose every read rides ONE `REPEATABLE READ READ ONLY` transaction, so reads
+   * of several tables never straddle a concurrent write (`SqlClient.readSnapshot`). The view refuses writes and is
+   * dead once `body` settles. Rejects when the transaction cannot be opened.
+   */
+  readSnapshot<T>(signal: AbortSignal, body: (view: DbPlant) => Promise<T>): Promise<T>
+  /**
    * Raises every engine-allocated integer key counter upward to its high-entropy floor from `floorBase`
    * (`db-plant-sequence-floor.ts`): fresh app keys never repeat short warmup tokens; existing rows are never written.
    */
@@ -361,16 +369,18 @@ const errText = (err: unknown): string => (err instanceof Error ? err.message : 
  * ladder finds `sqlite3` present (a genuine SQL / file failure); otherwise it is replayed once on the resolved rung,
  * and with no rung available the port fails with the ladder's `no_sqlite_client` diagnostic.
  */
-export function sqlRunner(
-  conn: DbConnection,
-  executor: DbPlantExecutor,
-): (sql: string, access: SqliteAccess, signal: AbortSignal) => Promise<string> {
+export function sqlRunner(conn: DbConnection, executor: DbPlantExecutor): SqlRun {
+  return createSqlClient(conn, executor).run
+}
+
+/** `conn`'s client: the statement runner (`sqlRunner`) and the read snapshots over the same client resolution. */
+function createSqlClient(conn: DbConnection, executor: DbPlantExecutor): SqlClient {
   const exec = (argv: string[], signal: AbortSignal): Promise<string> => {
     assertSandboxRuleArgv(argv, 'lab')
     return executor.run(argv, signal)
   }
   if (conn.engine !== 'sqlite')
-    return createPersistentReadRunner(conn, executor, async (sql, _a, signal) =>
+    return createPersistentReadClient(conn, executor, async (sql, _a, signal) =>
       exec(engineArgv(conn, sql, await serverClientBin(conn, executor, signal)), signal),
     )
   let ladder: SqliteLadderState = { kind: 'fast_path' }
@@ -378,16 +388,16 @@ export function sqlRunner(
   // it, so parallel reads never resolve the ladder several times.
   let fastPathProven = false
   let probing: Promise<void> | null = null
-  const cli = createPersistentReadRunner(conn, executor, (sql, access, signal) =>
+  const cli = createPersistentReadClient(conn, executor, (sql, access, signal) =>
     exec(sqliteClientArgv(conn, { kind: 'sqlite3_cli' }, sql, access), signal),
   )
   const once = async (sql: string, access: SqliteAccess, signal: AbortSignal): Promise<string> => {
     if (ladder.kind === 'resolved')
       return ladder.client.kind === 'sqlite3_cli'
-        ? cli(sql, access, signal)
+        ? cli.run(sql, access, signal)
         : exec(sqliteClientArgv(conn, ladder.client, sql, access), signal)
     try {
-      const out = await cli(sql, access, signal)
+      const out = await cli.run(sql, access, signal)
       fastPathProven = true
       return out
     } catch (err) {
@@ -404,13 +414,23 @@ export function sqlRunner(
     }
   }
   const settled = (): boolean => fastPathProven || ladder.kind === 'resolved'
-  return async (sql, access, signal) => {
+  const run: SqlRun = async (sql, access, signal) => {
     while (!settled() && probing !== null) await probing
     if (settled()) return once(sql, access, signal)
     const probe = once(sql, access, signal)
     const clear = (): void => void (probing = null)
     probing = probe.then(clear, clear)
     return probe
+  }
+  return {
+    run,
+    readSnapshot: async (signal, body) => {
+      // One read settles which client the container has before a transaction is opened on it.
+      if (!settled()) await run('SELECT 1', 'read', signal)
+      return ladder.kind === 'resolved' && ladder.client.kind !== 'sqlite3_cli'
+        ? body(run)
+        : cli.readSnapshot(signal, body)
+    },
   }
 }
 
@@ -546,11 +566,19 @@ function buildSchemaGraph(
  * planted-cell ledger) for the life of the returned port only.
  */
 export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): DbPlant {
-  const d = dialectOf(conn.engine)
-  const planted = new Map<string, DbPlantedCanary>()
-  let schema: DbSchemaGraph | null = null
+  return plantOver(conn, createSqlClient(conn, executor), { planted: new Map(), schema: null })
+}
 
-  const runSql = sqlRunner(conn, executor)
+/** The state a port shares with its snapshot views. */
+interface PlantState {
+  readonly planted: Map<string, DbPlantedCanary>
+  schema: DbSchemaGraph | null
+}
+
+function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): DbPlant {
+  const d = dialectOf(conn.engine)
+  const { planted } = state
+  const runSql = client.run
   const query = async (sql: string, what: string, signal: AbortSignal): Promise<JsonRow[]> =>
     rowsOf(await runSql(sql, 'read', signal), what)
 
@@ -567,12 +595,20 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
       query(q.uniqueKeys, 'uniqueKeys', signal),
       q.rowPolicies === null ? Promise.resolve([]) : query(q.rowPolicies, 'rowPolicies', signal),
     ])
-    schema = buildSchemaGraph(conn.engine, columns, primaryKeys, foreignKeys, uniqueKeys, policies)
-    return schema
+    const graph = buildSchemaGraph(
+      conn.engine,
+      columns,
+      primaryKeys,
+      foreignKeys,
+      uniqueKeys,
+      policies,
+    )
+    state.schema = graph
+    return graph
   }
 
   const readback = async (cell: DbCellRef, signal: AbortSignal): Promise<DbReadback> => {
-    const graph = schema ?? (await introspect(signal))
+    const graph = state.schema ?? (await introspect(signal))
     const pk = singlePk(graph, cell.table)
     if (pk === null || !graph.tables.get(cell.table)?.columns.has(cell.column))
       return { kind: 'row_absent' }
@@ -621,7 +657,7 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
 
   const plant = async (req: DbPlantRequest, signal: AbortSignal): Promise<DbPlantOutcome> => {
     const refuse = (reason: DbPlantRefusal): DbPlantOutcome => ({ kind: 'refused', reason })
-    const graph = schema ?? (await introspect(signal))
+    const graph = state.schema ?? (await introspect(signal))
     const { cell, scope } = req
     const bad = columnRefusal(graph, cell.table, cell.column)
     if (bad !== null) return refuse(bad)
@@ -653,7 +689,7 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
     match: SelectSpec['match'],
     signal: AbortSignal,
   ): Promise<DbKeyLookupOutcome[]> => {
-    const graph = schema ?? (await introspect(signal))
+    const graph = state.schema ?? (await introspect(signal))
     const staged = reqs.map((req): DbKeyLookupOutcome | SelectSpec => {
       const table = graph.tables.get(req.table)
       if (!table) return { kind: 'refused', reason: 'table_unknown' }
@@ -690,7 +726,7 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
     signal: AbortSignal,
     scans: readonly DbTableScan[] = [],
   ): Promise<DbRowSelectOutcome[]> => {
-    const graph = schema ?? (await introspect(signal))
+    const graph = state.schema ?? (await introspect(signal))
     const staged = reqs.map((req): DbRowSelectOutcome | SelectSpec => {
       const table = graph.tables.get(req.table)
       if (!table) return { kind: 'refused', reason: 'table_unknown' }
@@ -710,7 +746,7 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
     introspect,
     plant,
     insertOwned: async (reqs, signal) => {
-      const graph = schema ?? (await introspect(signal))
+      const graph = state.schema ?? (await introspect(signal))
       const keyBounds: KeyBoundsRead = (specs, s) => readKeyBounds(d, specs, query, s)
       const ledger = () => [...planted.values()].map(c => c.plaintext)
       return insertOwnedBatch(
@@ -724,13 +760,19 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
     lookupContainingKeys: (reqs, signal) => keyLookups(reqs, 'contains', signal),
     selectRows: (reqs, signal) => selectRows(reqs, signal),
     scanRows: (reqs, signal) => selectRows([], signal, reqs),
+    readSnapshot: (signal, body) =>
+      client.readSnapshot(signal, run => {
+        // A snapshot asked of a view is the one it already rides.
+        const inner: SqlClient = { run, readSnapshot: (_signal, nested) => nested(run) }
+        return body(plantOver(conn, inner, state))
+      }),
     raiseSequenceFloors: async (floorBase, signal) => {
-      const graph = schema ?? (await introspect(signal))
+      const graph = state.schema ?? (await introspect(signal))
       return raiseSequenceFloors({ engine: conn.engine, d, graph, query, write }, floorBase, signal)
     },
     deletePlantedRows: async (rows, signal) => {
       if (rows.length === 0) return
-      const graph = schema ?? (await introspect(signal))
+      const graph = state.schema ?? (await introspect(signal))
       const specs = rows.map((r): SelectSpec => {
         const pk = singlePk(graph, r.table)
         if (pk === null || !graph.tables.get(r.table)?.columns.has(r.column))
