@@ -26,9 +26,7 @@ import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-server-siblings.ts'
-import {
-  LabForkRouter,
-} from '../src/server/runtime/lab/lab-fork-router.ts'
+import { LabForkRouter } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'

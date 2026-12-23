@@ -25,7 +25,10 @@ import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
-import { admitIsolatedFork, primaryMountsOfArgs } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import {
+  admitIsolatedFork,
+  primaryMountsOfArgs,
+} from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import { LabForkRouter } from '../src/server/runtime/lab/lab-fork-router.ts'
 import type { LabForkOutcome, LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
@@ -36,7 +39,10 @@ import type {
   LabUniverseForkHandle,
   LabUniversePort,
 } from '../src/server/runtime/lab/lab-runner-types.ts'
-import { buildLabFsSentinelMountArgs, mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
+import {
+  buildLabFsSentinelMountArgs,
+  mintLabFsSentinel,
+} from '../src/server/runtime/lab/oss-onboarder.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
@@ -56,15 +62,26 @@ const VOLUME: LabPrimaryVolume = {
 const CLONE: LabPrimaryVolume = { ...VOLUME, volumeName: 'kovo-lab-data-runleak-app-bb22' }
 const LIVE_MOUNT = `type=volume,source=${VOLUME.volumeName},target=/app/data`
 const CLONE_MOUNT = `type=volume,source=${CLONE.volumeName},target=/app/data`
-const LIVE_SQLITE: DbConnection = { engine: 'sqlite', container: PRIMARY.id, file: '/app/data/app.db' }
-const FORK_SQLITE: DbConnection = { ...LIVE_SQLITE, file: '/app/data/kovo-fork-00112233aabbccdd.sqlite' }
+const LIVE_SQLITE: DbConnection = {
+  engine: 'sqlite',
+  container: PRIMARY.id,
+  file: '/app/data/app.db',
+}
+const FORK_SQLITE: DbConnection = {
+  ...LIVE_SQLITE,
+  file: '/app/data/kovo-fork-00112233aabbccdd.sqlite',
+}
 /** A live compose sibling the primary dials by service name (unlabelled, unattested): never on a fork's bridge. */
 const SIBLING: PgForkEngineHost = { container: 'app-a-worker-1', aliases: ['worker'] }
 /** This run's own host-stamped lab proxy (its `kovo-egress` sink): the one peer a fork bridge carries. */
 const PROXY: PgForkEngineHost = {
   container: 'kovo-lab-proxy-0011aabb',
   aliases: ['kovo-egress'],
-  labels: { [LAB_LABELS.lab]: '1', [LAB_LABELS.run]: RUN, [LAB_LABELS.role]: LAB_RELAY_ROLES.proxy },
+  labels: {
+    [LAB_LABELS.lab]: '1',
+    [LAB_LABELS.run]: RUN,
+    [LAB_LABELS.role]: LAB_RELAY_ROLES.proxy,
+  },
 }
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
 
@@ -107,7 +124,12 @@ async function booted(
 ) {
   const stateDir = scratch(t, 'kl56s-')
   const proxyDir = scratch(t, 'kl56p-')
-  const engine = pgForkEngine({ network: NETWORK, servers: [], peers: opts.peers, others: opts.others })
+  const engine = pgForkEngine({
+    network: NETWORK,
+    servers: [],
+    peers: opts.peers,
+    others: opts.others,
+  })
   const calls: string[][] = []
   const docker: DockerRunner = async args => {
     calls.push([...args])
@@ -117,23 +139,40 @@ async function booted(
   const now = Date.now()
   writeLabRunRecord(stateDir, {
     ...{ version: 1, runId: RUN, networkName: NETWORK, containerNames: [PRIMARY.name] },
-    ...{ containerIds: [PRIMARY.id], volumes: [], startedAt: now, updatedAt: now, pid: process.pid },
+    ...{
+      containerIds: [PRIMARY.id],
+      volumes: [],
+      startedAt: now,
+      updatedAt: now,
+      pid: process.pid,
+    },
   })
   await listenDisposableStream(
     fromTest(t),
     (socket: Socket) => socket.once('data', () => socket.end('HTTP/1.0 200 OK\r\n\r\n')),
     { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) },
   )
-  const exec = { run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')) }
+  const exec = {
+    run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
+  }
   const pool = poolOf(FORK_SQLITE)
   const mountArgs = ['--mount', LIVE_MOUNT, ...(opts.mountArgs ?? [])]
   const template: LabForkTemplate = {
     runArgs: {
       ...{ containerName: PRIMARY.name, networkName: NETWORK, runId: RUN, serviceName: 'app' },
       ...{ imageName: 'kovo-lab-img-app-aabbccdd00:local', cmd: ['node', '/app/server.js'] },
-      ...{ internalPort: 8080, mountArgs, env: { DATABASE_URL: 'file:/app/data/app.db' }, extraEnv: {} },
+      ...{
+        internalPort: 8080,
+        mountArgs,
+        env: { DATABASE_URL: 'file:/app/data/app.db' },
+        extraEnv: {},
+      },
       ...{ memoryLimit: '512m', cpus: '1.0', pidsLimit: 128, user: '10001:10001', readOnly: true },
-      ...{ writableTmpfs: [], networkAliases: ['app'], extraLabels: { 'dev.kovo.owner-pid': '4242' } },
+      ...{
+        writableTmpfs: [],
+        networkAliases: ['app'],
+        extraLabels: { 'dev.kovo.owner-pid': '4242' },
+      },
       resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
       networkIdentity: { kind: 'service_aliases' },
     },
@@ -190,7 +229,11 @@ async function attached(
     if (verb === 'inspect' && args[2] === '{{json .}}' && args.at(-1) === PRIMARY.id)
       return JSON.stringify({
         ...{ Id: PRIMARY.id, Name: `/${PRIMARY.name}`, Image: `sha256:${'c'.repeat(64)}` },
-        Config: { Env: ['DATABASE_URL=file:/app/data/app.db'], Cmd: ['node', 'server.js'], User: '1000:1000' },
+        Config: {
+          Env: ['DATABASE_URL=file:/app/data/app.db'],
+          Cmd: ['node', 'server.js'],
+          User: '1000:1000',
+        },
         Mounts: [ATTACH_DATA, ...(opts.mounts ?? [])],
         NetworkSettings: { Ports: ports('18080'), Networks: { [ATTACH_NETWORK]: {} } },
       })
@@ -226,14 +269,20 @@ function assertIsolated(
   assertSandboxRuleArgv(run, 'lab')
   const [bridge] = engine.networks
   assert.match(bridge ?? '', /^kovo-lab-forknet-[0-9a-f]+$/)
-  assert.deepEqual(flagValues(run, '--network'), [bridge], 'only its own bridge, never the live network')
+  assert.deepEqual(
+    flagValues(run, '--network'),
+    [bridge],
+    'only its own bridge, never the live network',
+  )
   assert.ok(!run.includes('--publish'), 'the fork publishes nothing itself')
   const create = calls.find(a => a[0] === 'network' && a[1] === 'create')
   assert.ok(create?.includes('--internal'), 'the fork bridge is --internal')
   assert.equal(engine.relays.length, 1, 'one ingress relay')
   assert.deepEqual(flagValues(engine.relays[0] ?? [], '--network'), [liveNetwork])
   assert.ok(
-    calls.some(a => a.join(' ') === `network connect ${bridge} ${nameOfRun(engine.relays[0] ?? [])}`),
+    calls.some(
+      a => a.join(' ') === `network connect ${bridge} ${nameOfRun(engine.relays[0] ?? [])}`,
+    ),
     'the relay joins the fork bridge',
   )
   return run
@@ -247,10 +296,18 @@ test('a booted SQLite fork runs on its own --internal bridge with an ingress rel
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   assertIsolated(h.calls, h.engine, NETWORK)
-  assert.equal(h.engine.connects.length, 2, 'the run proxy and the relay are dual-homed onto the bridge')
+  assert.equal(
+    h.engine.connects.length,
+    2,
+    'the run proxy and the relay are dual-homed onto the bridge',
+  )
   assert.ok(h.engine.connects.some(a => a.includes(idOf(PROXY.container))))
   await outcome.fork.dispose()
-  assert.deepEqual(h.engine.removedNetworks, h.engine.networks, 'the bridge is reaped with the fork')
+  assert.deepEqual(
+    h.engine.removedNetworks,
+    h.engine.networks,
+    'the bridge is reaped with the fork',
+  )
   assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'])
 })
 
@@ -298,7 +355,10 @@ test('every shared primary mount rides readonly on both paths; only the cloned d
     mounts.some(m => m.startsWith('type=volume,source=kovo-lab-vol-') && !m.endsWith(',readonly')),
     'the cloned data volume is the one writable mount',
   )
-  assert.ok(!mounts.some(m => m.includes('source=app-a_data,')), 'the live data volume is never mounted')
+  assert.ok(
+    !mounts.some(m => m.includes('source=app-a_data,')),
+    'the live data volume is never mounted',
+  )
 })
 
 test('an in-primary socket dir or a host socket dir bound by its source refuses a SQLite fork on both paths', async t => {
@@ -313,7 +373,12 @@ test('an in-primary socket dir or a host socket dir bound by its source refuses 
     assert.equal(forkRunOf(b.calls), undefined)
     const fields = new Map(argv.split(',').map(f => [f.split('=')[0], f.split('=')[1] ?? 'true']))
     const mount = host
-      ? { Type: 'bind', Source: fields.get('source'), Destination: fields.get('target'), RW: !fields.has('readonly') }
+      ? {
+          Type: 'bind',
+          Source: fields.get('source'),
+          Destination: fields.get('target'),
+          RW: !fields.has('readonly'),
+        }
       : { Type: 'volume', Name: fields.get('source'), Destination: fields.get('target'), RW: true }
     const a = await attached(t, { mounts: [mount] })
     assert.deepEqual(await a.fork(), { kind: 'unavailable', reason: 'db_env_unrewritable' }, argv)
@@ -340,9 +405,9 @@ test('a booted fork with an armed FS sentinel gets its own write dir and is neve
   const h = await booted(t, { mountArgs: sentinelArgs, sentinel, others: [worker] })
   // The live launch's mounts verbatim would share the writable sentinel bind with the worker: refused.
   const verbatim = await admitIsolatedFork(h.io, {
-      ...{ runId: RUN, networkName: NETWORK, primary: PRIMARY, servers: [], signal: signal() },
-      primaryMounts: primaryMountsOfArgs(sentinelArgs),
-      externalBridgePeerIds: new Set<string>(),
+    ...{ runId: RUN, networkName: NETWORK, primary: PRIMARY, servers: [], signal: signal() },
+    primaryMounts: primaryMountsOfArgs(sentinelArgs),
+    externalBridgePeerIds: new Set<string>(),
   })
   assert.deepEqual(verbatim, { kind: 'unavailable', reason: 'db_env_unrewritable' })
 
@@ -359,7 +424,11 @@ test('a booted fork with an armed FS sentinel gets its own write dir and is neve
   const forkDir = /source=([^,]+),/.exec(own)?.[1] ?? ''
   assert.ok(forkDir.startsWith(`${realpathSync(sentinel.hostDir)}/fork-`), own)
   assert.ok(!own.endsWith(',readonly'), 'the fork writes its own sentinel dir')
-  assert.equal(statSync(forkDir).mode & 0o777, 0o777, 'any container uid writes it, like the live one')
+  assert.equal(
+    statSync(forkDir).mode & 0o777,
+    0o777,
+    'any container uid writes it, like the live one',
+  )
   await outcome.fork.dispose()
   assert.ok(!existsSync(forkDir), 'dispose removes the private sentinel dir')
   assert.ok(existsSync(liveWrite), 'the live sentinel write dir is untouched')

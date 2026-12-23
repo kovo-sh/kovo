@@ -42,7 +42,10 @@ import {
   hasSharedPgMount,
   otherContainerMounts,
 } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
-import { admitIsolatedFork, primaryMountsOfArgs } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import {
+  admitIsolatedFork,
+  primaryMountsOfArgs,
+} from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
   DB_IMAGES,
   type DbImage,

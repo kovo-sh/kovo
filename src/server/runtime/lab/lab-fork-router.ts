@@ -573,11 +573,17 @@ export class LabForkRouter {
       const { env, extraEnv } = template.runArgs
       const { primaryContainer } = template
       // A cloned-server fork's env decision over its real (live -> clone) pairs: verbatim, every live name a clone's.
-      const { rewrite, connections }: { rewrite: LabForkDbEnvLaunch; connections: LabUniverseMembers } =
+      const {
+        rewrite,
+        connections,
+      }: { rewrite: LabForkDbEnvLaunch; connections: LabUniverseMembers } =
         db.kind === 'pool'
           ? { rewrite: db.rewrite, connections: db.handle.connections }
           : pgClonedServerLaunch({ env, extraEnv, primaryContainer, live: db.live, isolation })
-      const mounts = bootedForkMountArgs(template.runArgs.mountArgs, { clone, sentinel: sentinelDir })
+      const mounts = bootedForkMountArgs(template.runArgs.mountArgs, {
+        clone,
+        sentinel: sentinelDir,
+      })
       const argv = buildLabForkRunArgs(template, containerName, { ...rewrite, mounts, network })
       writeAheadForkContainer(supervisor, runId, containerName)
       named = true

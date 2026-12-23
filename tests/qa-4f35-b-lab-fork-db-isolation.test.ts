@@ -25,7 +25,10 @@ import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { pgForkConnections } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
-import { rewriteForkDbEnv, selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
+import {
+  rewriteForkDbEnv,
+  selectForkDbConnections,
+} from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
 const LIVE: DbConnection = {
