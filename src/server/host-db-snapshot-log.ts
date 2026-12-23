@@ -53,7 +53,7 @@ export interface DbCellObservation {
 /**
  * One keyed row as the host read it (`absent`: the key was read and no row exists). `pk`: the single primary-key
  * column's spelling, or for a composite primary key its canonical `compositeRowPk` encoding
- * (`core/ids/db-row-key.ts`).
+ * (`core/ids/custody-ids.ts`).
  */
 export interface DbRowObservation {
   readonly table: string

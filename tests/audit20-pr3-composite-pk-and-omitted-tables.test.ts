@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
-import { compositePkComponents, compositeRowPk } from '../src/server/core/ids/db-row-key.ts'
+import { compositePkComponents, compositeRowPk } from '../src/server/core/ids/custody-ids.ts'
 import {
   captureOmitsTables,
   signHostDbRowSnapshotFact,

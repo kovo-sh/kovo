@@ -46,7 +46,7 @@
  * peer's byte re-send proves no counter tick (idempotent, a 2-cycle toggle, or a clean `400` / `409` / `422` conflict
  * with the row unmoved); the broker's quiescence covers `[s0, s6]` and no other exchange touches `[s3, s6]`.
  */
-import { compositePkComponents } from '../../core/ids/db-row-key.ts'
+import { compositePkComponents } from '../../core/ids/custody-ids.ts'
 import {
   captureOmitsTables,
   type DbCellObservation,

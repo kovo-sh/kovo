@@ -13,7 +13,7 @@
  * tables, never silently skipped: the kernel fails closed on an absence claim over a table the read did not cover.
  */
 import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../../core/budgets/run-safety-budgets-lab.ts'
-import { compositePkComponents, compositeRowPk } from '../../core/ids/db-row-key.ts'
+import { compositePkComponents, compositeRowPk } from '../../core/ids/custody-ids.ts'
 import type {
   DbOmittedTable,
   DbRowObservation,
