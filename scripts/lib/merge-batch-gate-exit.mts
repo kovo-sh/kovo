@@ -93,7 +93,7 @@ export function gateOutcome(rc: number, host: string): GateOutcome {
 /** Fallback block reason when the checker refused without a note. */
 const PREFLIGHT_REVIEW_DEFAULT_NOTE = 'independent kernel review lane (R3-05) required'
 
-/** Queue status + note of one branch whose single-member preflight review returned a `violation` verdict. */
+/** Queue status + note of a branch whose preflight refusal reproduces solo on the batch base (merge-batch-preflight-review.mts). */
 export function preflightReviewStatus(req: { readonly note: string }): {
   readonly status: 'BLOCKED_KERNEL_REVIEW'
   readonly note: string
