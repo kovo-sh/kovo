@@ -30,8 +30,9 @@
 //            volumes, and each app service mounts its volume read-only at /etc/kovo once that service completed. Only an
 //            Emulate sidecar's own volume holds its leaf key.
 //
-// Kovo's own server and scan browser keep their normal name lookups and never trust the lab CA: only lab services get
-// the gate as `dns:` and the CA.
+// Only lab services get the gate as `dns:` and the CA mounted. Kovo's own browsers reach the faked vendor hosts through
+// the same gate (a proxy CONNECT from the lab network the Kovo container joined) and trust the lab CA only for those
+// names in that lab's browser contexts (`lab-vendor-routes.mjs`); every other name keeps Kovo's normal lookups.
 // Blocks never fail a boot: the boot result lists them (`blockedHosts`, one entry per host) and the agent decides.
 import { readFileSync } from 'node:fs'
 import { labDnsNames, labNetworkModeAllowed, locateLine } from './lab-compose-policy.mjs'

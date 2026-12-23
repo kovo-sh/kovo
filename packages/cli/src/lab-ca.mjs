@@ -8,8 +8,10 @@
 //            copied into Kovo's server and may be committed.
 //   reuse    the CA and each leaf are kept across boots (so a reboot hands compose the same files and does not recreate
 //            the sidecar) while they are valid; a leaf is reissued when its host names change or it nears expiry.
-//   trust    only lab app services trust the CA (`lab-egress.mjs` mounts it there). Kovo's own server, scan browser and
-//            egress gate never do.
+//   trust    lab app services trust the CA (`lab-egress.mjs` mounts it there). Kovo's own browsers trust it only for the
+//            lab's faked vendor host names, only in that lab project's browser contexts, and only through the lab's
+//            egress gate (`lab-vendor-routes.mjs`); never system-wide, never for another target. The egress gate never
+//            terminates TLS.
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, X509Certificate } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
