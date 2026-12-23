@@ -119,15 +119,12 @@ describe('guard-anchor rejections settle under lattice-registered premise_gap co
     assert.equal(classifyKernelRejectCode('guard_anchor_some_future_reason_xyz'), 'premise_gap')
   })
 
-  it('guard_anchor_conflict (CLI vs kovo.bind name two guards) still aborts under invalid_whitebox_guard_premise', async () => {
-    const conflicting: Anchor = { anchor: 'src/routes/teams.ts:5', scope: 'target' }
-    const { out, kernelCalls } = await settle(anchor, conflicting)
+  it('two differing advisory anchors fall through to the kernel too (no conflict abort)', async () => {
+    const { out, kernelCalls } = await settle(anchor, { ...anchor, anchor: 'src/routes/teams.ts:5' })
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'invalid_whitebox_guard_premise', JSON.stringify(out))
-    assert.equal(out.failedStage, 'guard_anchor_conflict')
-    assert.match(out.hint ?? '', /\(guard_anchor_conflict\)$/)
-    assert.equal(kernelCalls, 0, 'a contradictory anchor pair never reaches the kernel')
-    assert.equal(classifyKernelRejectCode(out.reasonCode), 'premise_gap')
+    assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
+    assert.equal(out.failedStage, 'guard_anchor_unavailable')
+    assert.equal(kernelCalls, 1)
   })
 })
 

@@ -9,7 +9,7 @@
  * configured persona outranks; the privileged control is the bound `privilegedControl` slot, else a `control` the
  * probe's persona neither sent nor outranks, else the latest earlier same-tenant 2xx call of the probe's own operation + path whose persona outranks the probe's. The
  * host-verified premise is the live-ledger wire denial witness. The static source guard verifier is retired: a
- * script-named `kovo.bind({ guardAnchor })` never binds and falls through (`RETIRED_GUARD_ANCHOR`, kept as telemetry).
+ * named guard anchor never binds and falls through (`RETIRED_GUARD_ANCHOR`, kept as telemetry).
  * The untouched kernel judges premise, control and probe.
  */
 import { assertNever } from '../../../shared/run-status.ts'
@@ -94,7 +94,7 @@ export type { ProveRbacPersona }
 export interface ProveRbacSettlementDeps extends RbacArmBrokerDeps {
   readonly kernel: BoundKernel
   readonly ensureAnonControl: (probe: RecordedProveExchange) => Promise<void>
-  /** The round's `kovo.bind({ guardAnchor, guardScope })`, else null (`input.guardAnchor` is the CLI spelling). */
+  /** The round's script-named guard anchor, else null (advisory telemetry only: it never binds a premise). */
   readonly scriptGuardAnchor: ProofScriptGuardAnchor | null
   /** KIS tap on the kernel evaluation (the lead tap's `premise_gap` admission replays a rejected round from it). */
   readonly kernelSnapshots: ProveKernelSnapshotPort
@@ -213,29 +213,9 @@ const refusedThenDoneConfirmed = (
   receipt: rtd.receipt,
 })
 
-/**
- * A CLI `--guard-anchor` that contradicts the round's `kovo.bind({ guardAnchor })` (the one anchor rejection that still
- * aborts the round: the worker named two premises) settles under the reject-lattice-registered malformed whitebox-guard
- * citation code (`premise_gap`), never the lattice's unknown-code `refuted` fallback. An anchor that merely fails host
- * verification is advisory (`RETIRED_GUARD_ANCHOR`). The dynamic stage rides `failedStage` and the hint.
- */
-const GUARD_ANCHOR_REJECT_CODE = 'invalid_whitebox_guard_premise'
-
 /** Verdict suffix naming the retired advisory anchor the round fell through (`guard_anchor_<reason>` + its hint). */
 const anchorFallthroughNote = (): string =>
   ` guard_anchor_fallthrough=${RETIRED_GUARD_ANCHOR.failedStage} (${RETIRED_GUARD_ANCHOR.hint})`
-
-const guardAnchorRejection = (
-  failedStage: string,
-  pathTemplate: string,
-  hint: string,
-): ProveRbacSettlementResult => ({
-  confirmed: false,
-  pathTemplate,
-  failedStage,
-  reasonCode: GUARD_ANCHOR_REJECT_CODE,
-  hint: `${hint} (${failedStage})`,
-})
 
 /** The settled probe as the missing-premise hint reports it (method, path template, recorded status). */
 export interface PremiseHintProbe {
@@ -568,22 +548,7 @@ export async function settleProveIntraTenantRbac(
 
   let premise: IntraTenantRolePremise | null =
     (input.rolePremise as IntraTenantRolePremise | null | undefined) ?? null
-  const cliAnchor = input.guardAnchor ?? null
-  const scriptAnchor = deps.scriptGuardAnchor
-  if (
-    !premise &&
-    cliAnchor &&
-    scriptAnchor &&
-    (cliAnchor.anchor !== scriptAnchor.anchor || cliAnchor.scope !== scriptAnchor.scope)
-  ) {
-    return guardAnchorRejection(
-      'guard_anchor_conflict',
-      normalizePathTemplate(probe.path),
-      `--guard-anchor ${cliAnchor.anchor} (${cliAnchor.scope}) and kovo.bind({ guardAnchor: ` +
-        `${JSON.stringify(scriptAnchor.anchor)}, guardScope: '${scriptAnchor.scope}' }) name different guards; keep one.`,
-    )
-  }
-  const namedAnchor = cliAnchor ?? scriptAnchor
+  const namedAnchor = input.guardAnchor ?? deps.scriptGuardAnchor
   const arms =
     !premise && tenant
       ? await completeRbacCausalArms(

@@ -516,7 +516,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     assert.match(bad.hint ?? '', /restrictedWritePath "a\.\.b": json path: segment \[1\]/)
     assert.match(
       bad.hint ?? '',
-      /authority_twin_mass_assign: kovo\.bind slots beforeRead < benignControl/,
+      /authority_twin_mass_assign: arms beforeRead < benignControl/,
     )
     assert.ok(sends > 0)
   })

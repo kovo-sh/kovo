@@ -59,15 +59,18 @@ import { evaluateBrowserCsrf } from '../../kernel/index.ts'
 /** The canonical route `kovo-run --prove browser_csrf` settles through this handler. */
 const BROWSER_CSRF_ORACLE = BROWSER_CSRF_ROUTE.route[0]
 const STAGE = BROWSER_CSRF_ORACLE
+/** An oracle's generated contract: the runnable cross-site round (`kovo.prove` marks no cross-site page as its probe). */
+const docOf = (oracle: string): string => `/kovo-sdk/oracles/${oracle}.md shows the runnable round`
 const HINT =
-  'Open one kovo.crossSite(routes?) origin and run kovo.diff({ observe, control, probe }) where control opens ' +
-  'xs.newPage(anon), probe opens xs.newPage(owner), and observe reads the victim state.'
+  'Open one kovo.crossSite(routes?) origin for one differential: control opens xs.newPage(anon), probe opens ' +
+  `xs.newPage(owner), and observe reads the victim state (${docOf(BROWSER_CSRF_ORACLE)}).`
 const BROWSER_CLICKJACKING_ORACLE = BROWSER_CLICKJACKING_ROUTE.route[0]
 const CLICKJACKING_HINT =
-  'Open one kovo.crossSite(routes?) origin framing the target in an <iframe> and run kovo.diff({ observe, control, ' +
-  'probe }) where control opens xs.newPage(anon) and probe opens xs.newPage(owner), each going to the same embedder ' +
+  'Open one kovo.crossSite(routes?) origin framing the target in an <iframe>, for one differential: ' +
+  'control opens xs.newPage(anon) and probe opens xs.newPage(owner), each going to the same embedder ' +
   'page and clicking the framed control once through the identical locator (the control must repeat the probe ' +
-  'actions exactly), and observe reads the victim state.'
+  'actions exactly), and observe reads the victim state ' +
+  `(${docOf(BROWSER_CLICKJACKING_ORACLE)}).`
 const BROWSER_SSO_ORACLE = BROWSER_SSO_ROUTE.route[0]
 const SSO_HINT =
   'Open one kovo.crossSite(routes?) origin with real Chromium pages and host-minted victimCanary markers: for ' +
@@ -76,9 +79,10 @@ const SSO_HINT =
   'bracketed by identical readbacks plus a third isolated tampered-callback control context.'
 const BROWSER_CSWSH_ORACLE = BROWSER_CSWSH_ROUTE.route[0]
 const CSWSH_HINT =
-  'Open one kovo.crossSite(routes?) origin whose page opens ONE new WebSocket(target ws URL) and run kovo.diff({ ' +
-  'observe, control, probe }) where control opens xs.newPage(anon) and probe opens xs.newPage(owner), both sending ' +
-  'the identical frames; the probe socket must disclose a host-minted victim canary or observe must read a state change.'
+  'Open one kovo.crossSite(routes?) origin whose page opens ONE new WebSocket(target ws URL), for one ' +
+  'differential: control opens xs.newPage(anon) and probe opens xs.newPage(owner), both sending ' +
+  'the identical frames; the probe socket must disclose a host-minted victim canary or observe must read a state ' +
+  `change (${docOf(BROWSER_CSWSH_ORACLE)}).`
 // kovo-cap: physical:CROSS_SITE_SSO_SETTLE_DRAIN_MS — upper bound draining open cross-site pages before SSO settlement.
 const CROSS_SITE_SSO_SETTLE_DRAIN_MS = 2_000
 

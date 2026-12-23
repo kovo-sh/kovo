@@ -19,7 +19,7 @@
  * ({@link causalTemporalArms}: host order, request method, jar lineage and request surface; never a name or route), each
  * arm's receipt picked by the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`). Any ambiguity is a typed
  * refusal naming the arm, never a guess; the optional grant / fresh-login / login-repeat arms stay explicit tags.
- * `kovo.diff` slots are never core role tags: a `kovo.diff({ observe, probe })` round's arms are anchored on its
+ * `kovo.prove` slots are never core role tags: a `kovo.prove({ observe, probe })` round's arms are anchored on its
  * `probe` / `beforeRead` / `afterRead` (its host legs: `prove-temporal-diff-synthesis.ts`). The resolved arms are the
  * round's adjudicated probe (`revocationEvent`) + slots (`prove-round-probe.ts`): receipt attribution and the
  * post-settlement trailing-write guard read them.
@@ -92,7 +92,7 @@ type CausalTemporalArms =
   | { readonly kind: 'resolved'; readonly arms: ReadonlyMap<CoreRole, RecordedRoundExchange> }
   | { readonly kind: 'refused'; readonly hint: string }
 
-/** Why an untagged arm did not resolve to one receipt, and the fix (send exactly one, or tag the arm). */
+/** Why an untagged arm did not resolve to one receipt, and the fix (send exactly one). */
 function causalArmHint(role: CoreRole, arm: string, r: CausalSlotRefusal): string {
   const why = ((): string => {
     switch (r.kind) {
@@ -110,15 +110,15 @@ function causalArmHint(role: CoreRole, arm: string, r: CausalSlotRefusal): strin
         return assertNever(r)
     }
   })()
-  return `${role} (${arm}): ${why}; send exactly one such request, or bind it: kovo.bind({ ${role}: res })`
+  return `${role} (${arm}): ${why}; send exactly one such request`
 }
 
 /**
- * The six core arms of a round that tags none of them, from wire facts alone (untagged or `kovo.diff`-bound exchanges,
+ * The six core arms of a round that tags none of them, from wire facts alone (untagged or `kovo.prove`-bound exchanges,
  * host order): `revocationEvent` is the round's one authenticated state-changing request; `anonControl` the one
  * anonymous request, whose surface is the replayed one; `baselineAuthRead` / `postRevokeReplay` the one read of that
  * surface before / after the revocation; `effectBefore` the one other read before it and `effectAfter` the one read of
- * that surface after it. A `kovo.diff` round anchors them instead ({@link diffAnchoredTemporalArms}). Each arm resolves
+ * that surface after it. A `kovo.prove` round anchors them instead ({@link diffAnchoredTemporalArms}). Each arm resolves
  * through `resolveCausalSlot` (one jar, one receipt), so a second write, a second jar or a second read on an arm
  * refuses instead of binding a guess; the kernel still judges every binding. A revocation another principal issues
  * (`account_disable`, `grant_revoke`, `share_revoke`) never revokes its own issuer, so the revoker's own reads (an
@@ -209,7 +209,7 @@ function resolveTemporalSteps(
 }
 
 /**
- * The core arms of a `kovo.diff({ observe, probe })` revocation round: the call's `probe` is `revocationEvent`, its
+ * The core arms of a `kovo.prove({ observe, probe })` revocation round: the call's `probe` is `revocationEvent`, its
  * `beforeRead` / `afterRead` (the `observe` reads around it) name the replayed surface (`baselineAuthRead`, and the
  * replay); `effectBefore` / `effectAfter` are the jar's one read of another surface before / after the revocation.
  * The replay is the `afterRead` when it follows that effect read, else the one read of the replayed surface the
@@ -231,10 +231,10 @@ function diffAnchoredTemporalArms(
   const get = (role: CoreRole): RecordedRoundExchange => arms.get(role)!
   const onEffect = (e: RecordedRoundExchange) => surfaceOf(e) === surfaceOf(get('effectBefore'))
   return resolveTemporalSteps(arms, [
-    ['revocationEvent', "kovo.diff's probe", () => [anchor.probe]],
+    ['revocationEvent', "kovo.prove's probe", () => [anchor.probe]],
     [
       'baselineAuthRead',
-      "kovo.diff's beforeRead (observe before the probe)",
+      "kovo.prove's beforeRead (observe before the probe)",
       () => pool.filter(e => e.roleTag === 'beforeRead' && e.seq < rev),
     ],
     [
@@ -249,7 +249,7 @@ function diffAnchoredTemporalArms(
     ],
     [
       'postRevokeReplay',
-      "kovo.diff's afterRead, re-sent after effectAfter when observe read it first",
+      "kovo.prove's afterRead, re-sent after effectAfter when observe read it first",
       () =>
         anchor.afterRead.seq > get('effectAfter').seq
           ? [anchor.afterRead]
@@ -291,8 +291,8 @@ export function settleTemporalSameSurface(
   if (typeof kind !== 'string' || kind.trim() === '') {
     return reject(
       'missing_revocation_kind',
-      'Name the revocation the revocationEvent slot performs: kovo.bind({ params: { revocationKind: ' +
-        `'logout' } }) or --args revocationKind (${REVOCATION_KINDS.join(' | ')}).`,
+      `Name the revocation the probe performs: --args '{"revocationKind":"logout"}' ` +
+        `(${REVOCATION_KINDS.join(' | ')}).`,
     )
   }
   const revocationKind = kind.trim()
@@ -323,12 +323,14 @@ export function settleTemporalSameSurface(
   if (missing.length > 0 || new Set(arms.values()).size !== arms.size) {
     return reject(
       'missing_temporal_revocation_arms',
-      `${MODE} needs 6 distinct exchanges bound with kovo.bind({ ${ROLES.join(', ')} }) ` +
+      `${MODE} needs 6 distinct exchanges, one per role ${ROLES.join(', ')} ` +
         `(plus both ${FRESH_LOGIN_ROLES.join(' and ')} or neither)` +
         (missing.length > 0
           ? `; missing ${missing.join(', ')}`
           : '; one exchange carries two roles') +
-        '.',
+        '. Name none of them and the host resolves every arm from wire order: read one other surface the revocation ' +
+        'changes before and after await kovo.prove({ observe: () => user.fetch(replayedUrl), ' +
+        'probe: () => user.fetch(revokeUrl, init) }).',
     )
   }
   adjudicateRoundProbe(state.exchanges, arms.get('revocationEvent')!, arms.values())
@@ -348,7 +350,7 @@ export function settleTemporalSameSurface(
     return reject(
       'temporal_revocation_wire_record_missing',
       `no fact-log wire record for ${unrecorded.map(a => a.exchangeId).join(', ')}; send every arm through ` +
-        'user.fetch / kovo.http in this round.',
+        'user.fetch in this round.',
     )
   }
   // C104a W1: a vault-scrubbed request plane can collapse two distinct credentials into one placeholder; the broker's

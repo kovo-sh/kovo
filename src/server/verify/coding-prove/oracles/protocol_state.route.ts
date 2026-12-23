@@ -110,10 +110,9 @@ const protocolTwins = (f: SealedRoundFacts): boolean =>
   (f.twinKind === 'race' && minted(f, 'mutationCanary'))
 
 /**
- * Universal `kovo-run --prove` candidate: physical `kovo.sync` / auth-jar transducer: an explicit `protocol_state` /
- * `protocol_race` witness, or an unwitnessed round whose `kovo.prove({ twins })` the host ran.
+ * Universal `kovo-run --prove` candidate: physical `kovo.sync` / auth-jar transducer: an explicit `protocol_state`
+ * witness, or an unwitnessed round whose `kovo.prove({ twins })` the host ran.
  */
 export const canSettle: RouteCanSettle = f =>
   witnessedOnly(f, 'protocol_state') ||
-  witnessedOnly(f, 'protocol_race') ||
   (unwitnessed(f) && protocolTwins(f))
