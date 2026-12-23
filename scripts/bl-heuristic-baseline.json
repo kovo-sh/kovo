@@ -1,19 +1,19 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 3014, "wordlistSets": 118 },
+  "total": { "regexHits": 3009, "wordlistSets": 118 },
   "debt": {
     "rejectedSyntacticTags": 54,
     "V2_map_entries": 30,
     "V3_split_literal": 95,
     "V4_probed_binding": 112,
     "V5_inline_probed_array": 63,
-    "lookup_record": 239
+    "lookup_record": 237
   },
   "subdirs": {
     "<root>": { "regexHits": 171, "wordlistSets": 10 },
-    "app": { "regexHits": 55, "wordlistSets": 0 },
-    "boundary": { "regexHits": 215, "wordlistSets": 0 },
+    "app": { "regexHits": 51, "wordlistSets": 0 },
+    "boundary": { "regexHits": 214, "wordlistSets": 0 },
     "core": { "regexHits": 278, "wordlistSets": 8 },
     "discovery": { "regexHits": 37, "wordlistSets": 0 },
     "engine": { "regexHits": 75, "wordlistSets": 0 },
@@ -32,8 +32,8 @@
     "regexHits": {
       "app/cli/agent-envelope.ts": 2, "app/cli/seed-cli-args.ts": 2,
       "app/cli/seed-cli-ports.ts": 3, "app/coding-surface-projector.ts": 3,
-      "app/export/leads-export.ts": 5, "app/export/report-export-markdown.ts": 2,
-      "app/export/sarif-export-coverage.ts": 1, "app/export/sarif-export-results.ts": 4,
+      "app/export/leads-export.ts": 3, "app/export/report-export-markdown.ts": 2,
+      "app/export/sarif-export-coverage.ts": 1, "app/export/sarif-export-results.ts": 2,
       "app/export/sarif-export-rules.ts": 1, "app/in-process-execution-seam.ts": 3,
       "app/rpc/scope-ranking.ts": 3, "app/update-check.ts": 26,
       "approval-lease-carriers.ts": 6, "approval-pattern.ts": 7,
@@ -56,7 +56,7 @@
       "boundary/custody/vault-browser-session.ts": 6, "boundary/custody/vault-bundle.ts": 7,
       "boundary/custody/vault-credential-files.ts": 1, "boundary/custody/vault-login-headers.ts": 4,
       "boundary/egress/gateway-address.ts": 4, "boundary/egress/gateway-http1.ts": 1,
-      "boundary/egress/gateway-loopback-handlers.ts": 6, "boundary/egress/gateway-loopback-proxy.ts": 1,
+      "boundary/egress/gateway-loopback-handlers.ts": 5, "boundary/egress/gateway-loopback-proxy.ts": 1,
       "boundary/egress/gateway-types.ts": 1, "boundary/egress/sanitizer.ts": 6,
       "boundary/identity/cookie-ablation.ts": 3, "boundary/transport/approval-judge-request-shape.ts": 2,
       "boundary/transport/approval-judge-stages.ts": 1, "boundary/transport/broker-admission.ts": 1,
