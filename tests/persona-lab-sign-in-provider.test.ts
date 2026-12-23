@@ -702,8 +702,15 @@ test('a sign-in form that never renders fails at the sign-in step budget with wh
 
 test('persona test returns what the failed sign-in saw: the step, the page, its status and the rendered inputs', async () => {
   const projectId = await kovoClerkLab('Lab · persona test observed')
-  const check = async (handle: string, email: string, mock: ReturnType<typeof clerkSignInBrowser>) => {
-    const { id } = (await serverFn('registerPersona', loginPersona(projectId, handle, { email }))) as {
+  const check = async (
+    handle: string,
+    email: string,
+    mock: ReturnType<typeof clerkSignInBrowser>,
+  ) => {
+    const { id } = (await serverFn(
+      'registerPersona',
+      loginPersona(projectId, handle, { email }),
+    )) as {
       id: string
     }
     const manager = new PersonaAuthManager({
