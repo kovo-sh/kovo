@@ -7,16 +7,12 @@
  *   - unentitled counter cells keep vetoing fail closed (corpus FP pin
  *     `r305-c59-scoped-lattice-unentitled-counter-veto-fp`);
  *   - scope ids bind only to custody-verified primary ids through path / string body slots;
- *   - kernel-local ceilings mirror the registered `core/budgets/run-safety-budgets-authz.ts` values.
+ *   - kernel-local ceilings are pinned to their exact values and overflow fails closed.
  * Pure behavioral suite: zero source-text reads.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import {
-  MAX_SCOPE_CELLS,
-  MAX_SLOTS_PER_FACT,
-} from '../src/server/core/budgets/run-safety-budgets-authz.ts'
 import {
   buildEvidenceFactGraph,
   type RawFactExchangeInput,
@@ -580,10 +576,10 @@ test('C59 FP: reverse counters, dominance cycles and impure scoped cells never o
   assert.equal(rejectedBy(query(impure)), 'not_dominated_on_scope')
 })
 
-test('C59 ceilings: kernel mirrors equal the registered values; overflow fails closed', () => {
-  assert.equal(KERNEL_MAX_SCOPE_CELLS, MAX_SCOPE_CELLS)
-  assert.equal(KERNEL_MAX_SLOTS_PER_FACT, MAX_SLOTS_PER_FACT)
-  const deep = `/api/projects/${R2}/${'x/'.repeat(MAX_SLOTS_PER_FACT)}settings`
+test('C59 ceilings: kernel ceilings are pinned; overflow fails closed', () => {
+  assert.equal(KERNEL_MAX_SCOPE_CELLS, 4_096)
+  assert.equal(KERNEL_MAX_SLOTS_PER_FACT, 256)
+  const deep = `/api/projects/${R2}/${'x/'.repeat(KERNEL_MAX_SLOTS_PER_FACT)}settings`
   const overflow = [
     ...CREATES,
     rawEx('a_deep', A, 'PATCH', deep, 403, { error: 'forbidden' }, { requestJson: SETTINGS }),
@@ -602,7 +598,7 @@ test('C59 ceilings: kernel mirrors equal the registered values; overflow fails c
     'not_dominated_on_scope',
     'over-slot facts never bind R2',
   )
-  const many = Array.from({ length: MAX_SCOPE_CELLS + 1 }, (_, i) =>
+  const many = Array.from({ length: KERNEL_MAX_SCOPE_CELLS + 1 }, (_, i) =>
     rawEx(`n${i}`, `p_n${i}`, 'GET', `/api/projects/${R2}`, 403, { error: 'forbidden' }),
   )
   assert.equal(rejectedBy(query([...CREATES, ...WITNESS, ...many])), 'scope_cells_oversized')

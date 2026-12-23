@@ -39,6 +39,7 @@ import type {
   PersonaCookieRecord,
   ResolvedPersona,
 } from '../custody/vault.ts'
+import { loginRequestHeaders } from '../custody/vault-login-headers.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import {
   joinRunRefreshFlight,
@@ -94,6 +95,13 @@ function credentialUserAgent(explicit: Record<string, string> | null | undefined
     ([name]) => name.toLowerCase() === 'user-agent',
   )?.[1]
   return { 'User-Agent': configured || defaultUserAgent }
+}
+
+/** Set one request header, replacing every differently-cased spelling of the same name. */
+function setHeader(headers: Record<string, string>, name: string, value: string): void {
+  for (const key of Object.keys(headers))
+    if (key.toLowerCase() === name.toLowerCase()) delete headers[key]
+  headers[name] = value
 }
 
 function jsonBearerRefresh(
@@ -311,11 +319,15 @@ export async function jsonLoginStrategy(
   const formEncoded =
     contentType.split(';', 1)[0]?.trim().toLowerCase() === 'application/x-www-form-urlencoded'
   const loginHeaders: Record<string, string> = {
-    'Content-Type': formEncoded ? contentType : 'application/json',
-    Accept: 'application/json',
-    ...credentialOriginHeaders(loginUrl, config.headers),
-    ...credentialUserAgent(config.headers),
+    ...loginRequestHeaders(config, {
+      Accept: 'application/json',
+      ...credentialOriginHeaders(loginUrl, config.headers),
+    }),
   }
+  // `Content-Type` always names the encoding the body is really sent in, and a blank operator `User-Agent` still
+  // falls back to the transport default, so neither is taken verbatim from the operator headers.
+  setHeader(loginHeaders, 'Content-Type', formEncoded ? contentType : 'application/json')
+  setHeader(loginHeaders, 'User-Agent', credentialUserAgent(config.headers)['User-Agent'])
   const loginTarget = await deps.assertCredentialTarget(loginUrl, credentialScope, 'JSON login URL')
   let csrfCookies: PersonaCookieRecord[] = []
   let csrfBody: Record<string, string | true> | undefined
@@ -365,14 +377,10 @@ export async function jsonLoginStrategy(
         cookieDomainMatchesHost(cookie.domain, loginTarget.url.hostname),
     )
     const cookies = new Map(csrfCookies.map(({ name, value }) => [name, value]))
-    if (cookies.size) loginHeaders.Cookie = cookieCodec.serializeCookieHeader(cookies)
+    if (cookies.size) setHeader(loginHeaders, 'Cookie', cookieCodec.serializeCookieHeader(cookies))
 
     const csrf = detectCsrfDelivery(csrfRes.headers, csrfText, csrfCookies)
-    for (const [header, token] of csrf.headers) {
-      for (const key of Object.keys(loginHeaders))
-        if (key.toLowerCase() === header) delete loginHeaders[key]
-      loginHeaders[header] = token
-    }
+    for (const [header, token] of csrf.headers) setHeader(loginHeaders, header, token)
     if (csrf.bodyField) csrfBody = { [csrf.bodyField.name]: csrf.bodyField.token, json: true }
   }
 
