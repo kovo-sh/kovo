@@ -81,9 +81,31 @@ export interface CrossSiteRecordedWireExchange {
   readonly redirectFollowUp: boolean
 }
 
+/**
+ * The page's whole wire log: `overflow` once requests past the record ceiling were dropped (counted, never kept), so a
+ * reader that counts unsealed records too can never mistake the kept prefix for every request the page issued.
+ */
+export type CrossSiteWireLog =
+  | { readonly kind: 'lossless'; readonly exchanges: readonly CrossSiteRecordedWireExchange[] }
+  | {
+      readonly kind: 'overflow'
+      readonly exchanges: readonly CrossSiteRecordedWireExchange[]
+      readonly omitted: number
+    }
+
+/** Several pages' logs as one (any overflowed page overflows the whole). */
+export function mergeCrossSiteWireLogs(logs: readonly CrossSiteWireLog[]): CrossSiteWireLog {
+  const exchanges = logs.flatMap(l => l.exchanges)
+  let omitted = 0
+  for (const log of logs) if (log.kind === 'overflow') omitted += log.omitted
+  return omitted > 0 ? { kind: 'overflow', exchanges, omitted } : { kind: 'lossless', exchanges }
+}
+
 export interface CrossSiteWireRecorder {
   /** Every CDP exchange recorded so far (in insertion order, sealed iff complete + lossless). */
   exchanges(): readonly CrossSiteRecordedWireExchange[]
+  /** The same exchanges plus whether any request was dropped past the record ceiling. */
+  wireLog(): CrossSiteWireLog
   /** Every WebSocket Chromium opened on this page (`cross-site-ws-recorder.ts`), in creation order. */
   webSockets(): readonly CrossSiteWsRecord[]
   /** Wait for every started navigation, in-flight wire request and WebSocket handshake on this page to settle. */
@@ -254,6 +276,7 @@ export async function attachCrossSiteWireRecorder(
   const bodyReads = new Set<Promise<void>>()
   const waiters = new Set<() => void>()
   let overflowed = false
+  let omittedRequests = 0
   let mainFrameId: string | null = null
   const wake = () => {
     for (const w of [...waiters]) w()
@@ -323,7 +346,7 @@ export async function attachCrossSiteWireRecorder(
       records.set(`${id}#${records.size}`, prior)
     }
     const r = recordOf(id, isRedirect)
-    if (r === null) return
+    if (r === null) return void (omittedRequests += 1)
     const request = obj(p.request)
     const headers = obj(request.headers)
     const contentType = Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-type')
@@ -452,5 +475,9 @@ export async function attachCrossSiteWireRecorder(
       exchange: sealedOf(r, browserContextId, overflowed),
       redirectFollowUp: r.redirectFollowUp,
     }))
-  return { exchanges, webSockets: () => ws.webSockets(), drain }
+  const wireLog = (): CrossSiteWireLog =>
+    omittedRequests > 0 || overflowed
+      ? { kind: 'overflow', exchanges: exchanges(), omitted: Math.max(omittedRequests, 1) }
+      : { kind: 'lossless', exchanges: exchanges() }
+  return { exchanges, wireLog, webSockets: () => ws.webSockets(), drain }
 }

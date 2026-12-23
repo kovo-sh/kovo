@@ -28,9 +28,11 @@ import {
 } from './cross-site-proxy.ts'
 import {
   attachCrossSiteWireRecorder,
+  mergeCrossSiteWireLogs,
   crossSiteCookieHmac,
   crossSiteHostNow,
   type CrossSiteRecordedWireExchange,
+  type CrossSiteWireLog,
   type CrossSiteWireRecorder,
 } from './cross-site-wire-recorder.ts'
 import type { CrossSiteWsRecord } from './cross-site-ws-recorder.ts'
@@ -429,6 +431,8 @@ export interface CrossSiteOriginPageSession {
   readonly witness: CrossSiteCdpWitness
   /** Every CDP wire exchange observed on this page (and any popup in its context), sealed when complete. */
   exchanges(): readonly CrossSiteRecordedWireExchange[]
+  /** The same exchanges as one log, `overflow` when any recorder dropped a request past its record ceiling. */
+  wireLog(): CrossSiteWireLog
   /** Every WebSocket Chromium opened on this page (and any popup in its context), in recorder order. */
   webSockets(): readonly CrossSiteWsRecord[]
   /** Input verbs dispatched anywhere in this context (every page and popup, any origin), counted before dispatch. */
@@ -604,6 +608,7 @@ export async function openCrossSiteOriginPage(deps: {
       page: scoped,
       witness,
       exchanges: () => recorders.flatMap(r => r.exchanges()),
+      wireLog: () => mergeCrossSiteWireLogs(recorders.map(r => r.wireLog())),
       webSockets: () => recorders.flatMap(r => r.webSockets()),
       dispatchedInputs: () => inputs,
       setBeforeClickHook: hook => {

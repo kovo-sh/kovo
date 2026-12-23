@@ -697,11 +697,11 @@ describe('F2b: real-host ambiguous_multi_oracle through settleRound (round 2 con
       .split('\n')
       .filter(l => l.startsWith('{'))
       .map(l => JSON.parse(l) as { oracle: string; citedExchangeIds: string[] })
-    const ids = (from: number, to: number) =>
-      Array.from({ length: to - from + 1 }, (_, i) => `universal-loopback:x${from + i}`)
+    // Beside them, each round's control jar warm-up (x2, x9: a bare `GET /`) is no round exchange, so none is cited.
+    const ids = (...seqs: readonly number[]) => seqs.map(n => `universal-loopback:x${n}`)
     assert.deepEqual(confirming, [
-      { oracle: 'cross_tenant_read', citedExchangeIds: ids(1, 6) },
-      { oracle: 'cryptographic_scope_replay', citedExchangeIds: ids(7, 12) },
+      { oracle: 'cross_tenant_read', citedExchangeIds: ids(1, 3, 4, 5, 6, 7) },
+      { oracle: 'cryptographic_scope_replay', citedExchangeIds: ids(8, 10, 11, 12, 13, 14) },
     ])
   })
 })

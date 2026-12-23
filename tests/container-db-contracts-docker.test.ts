@@ -457,6 +457,7 @@ for (const engine of TARGETS) {
         hasSharedPgMount(run.exec, {
           primaryMounts: primary,
           livePgMounts: livePg,
+          otherMounts: [],
           unixSocketDirs,
           signal: AbortSignal.timeout(30_000),
         })
@@ -557,7 +558,7 @@ for (const engine of TARGETS) {
       const others = await otherContainerMounts(run.exec, {
         runId: run.runId,
         primary,
-        cloneRoles: new Set<string>(),
+        ownForkRoles: new Set<string>(),
         protectedIds: new Set<string>(),
         signal,
       })
@@ -565,7 +566,7 @@ for (const engine of TARGETS) {
       if (others.kind === 'attested')
         assert.ok(
           others.mounts.some(
-            m =>
+            ({ mount: m }) =>
               m.kind === 'volume' && m.name === sockets && m.target === '/sockets' && !m.readOnly,
           ),
           `the sidecar ${id} mount is attested writable`,
@@ -589,7 +590,6 @@ for (const engine of TARGETS) {
           servers: [],
           otherNetworks: [],
           replacedMounts: [],
-          env: {},
           externalBridgePeerIds: new Set<string>(),
           signal,
         },
@@ -707,6 +707,7 @@ for (const engine of TARGETS) {
         hasSharedPgMount(run.exec, {
           primaryMounts,
           livePgMounts: [livePg],
+          otherMounts: [],
           unixSocketDirs: [],
           signal: AbortSignal.timeout(30_000),
         })

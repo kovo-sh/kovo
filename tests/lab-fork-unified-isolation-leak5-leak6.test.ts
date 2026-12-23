@@ -6,12 +6,10 @@
  * - ONE engine-agnostic admission (`admitIsolatedFork`, `servers: []` for a SQLite / pool universe): a booted or
  *   attached SQLite fork runs only on its own `--internal`, IPv6-less bridge behind a one-way ingress relay, carries
  *   this run's own relays, and is `fork_peers_unreachable` beside an unattested live peer on ANY network of the primary.
- * - Primary mounts: every mount the live primary can write (volume, anonymous `VOLUME`, host bind) is the fork's own
- *   clone on both launch paths, never a `readonly` share (a unix socket connects through one); a read-only mount is
- *   shared only while nobody, the primary included, can write it and no live socket sits in it.
- * - Refused `db_env_unrewritable`, whatever the universe's engine: a packaged or host socket dir, a host bind holding a
- *   socket (at admission, or appearing before `docker run`), an engine on another host, a unix-socket env on a shared
- *   mount, a mount shared with a stopped container (also when it appears under a pre-warmed standby).
+ * - Primary mounts: every mount of the live primary (volume, anonymous `VOLUME`, host bind; read-only included) is the
+ *   fork's own clone on both launch paths, never a `readonly` share (a unix socket connects through one).
+ * - Refused `db_env_unrewritable`, whatever the universe's engine: a packaged or host socket dir, a bind on an engine on
+ *   another host, a read-only mount the primary writes elsewhere, a mount shared with a stopped container (also when it appears under a pre-warmed standby).
  * - FS sentinel: an armed run's shared `<hostDir>/write` bind (writable in every live service) is swapped for a private
  *   per-fork dir at the same `writeDir`, named on the fork (`fsSentinel`) for the prove host; dispose removes it.
  */
@@ -144,7 +142,9 @@ async function booted(
     others: opts.others,
     stopped: opts.stopped,
     engineHost: opts.engineHost,
+    primary: { ...PRIMARY, mountArgs: ['--mount', LIVE_MOUNT, ...(opts.mountArgs ?? [])] },
   })
+  const mountArgs = ['--mount', LIVE_MOUNT, ...(opts.mountArgs ?? [])]
   const calls: string[][] = []
   // The pool's own `sqlite3` / `rm` execs in the primary answer nothing, like the real CLI.
   const docker: DockerRunner = async args => {
@@ -173,7 +173,6 @@ async function booted(
   const exec = { run: (argv: readonly string[]) => docker([...argv]) }
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
-  const mountArgs = ['--mount', LIVE_MOUNT, ...(opts.mountArgs ?? [])]
   const template: LabForkTemplate = {
     runArgs: {
       ...{ containerName: PRIMARY.name, networkName: NETWORK, runId: RUN, serviceName: 'app' },
@@ -455,10 +454,10 @@ function cloneOf(calls: readonly string[][], source: string): string {
   return into.split(',')[1]?.slice('source='.length) ?? ''
 }
 
-test('every mount the primary can write is a clone on both paths; only a read-only one is shared', async t => {
+test('every mount of the primary is a clone on both paths, readonly where the primary holds it so', async t => {
   const dir = hostDir(t)
   const file = join(dir, 'sub', 'app.conf')
-  // `/app/run` holds the primary's own socket at a non-packaged path; a read-only share of it would still connect.
+  // `/app/run` holds the primary's own socket at a non-packaged path; any share of it would still connect.
   const socketVolume = 'type=volume,source=app-a_run'
   const anonymous = `type=volume,source=${'e'.repeat(64)}`
   const readOnly = `type=bind,source=${dir},target=/app/static,readonly`
@@ -473,10 +472,12 @@ test('every mount the primary can write is a clone on both paths; only a read-on
   if (forked.kind !== 'forked') return
   const run = forkRunOf(b.calls) ?? []
   assertSandboxRuleArgv(run, 'lab')
+  const staticClone = (calls: readonly string[][]): string =>
+    `type=volume,source=${cloneOf(calls, `type=bind,source=${dir}`)},target=/app/static,volume-subpath=kovo-clone,readonly`
   assert.deepEqual(flagValues(run, '--mount'), [
-    readOnly,
     `type=volume,source=${cloneOf(b.calls, `type=volume,source=${VOLUME.volumeName}`)},target=/app/data`,
     `type=volume,source=${cloneOf(b.calls, socketVolume)},target=/app/run,volume-subpath=kovo-clone`,
+    staticClone(b.calls),
   ])
   await forked.fork.dispose()
   assert.deepEqual(
@@ -515,7 +516,7 @@ test('every mount the primary can write is a clone on both paths; only a read-on
     own(anonymous, '/app/cache'),
     own(`type=bind,source=${other}`, '/app/uploads'),
     own(`type=bind,source=${join(other, 'sub', 'app.conf')}`, '/etc/app.conf'),
-    readOnly,
+    staticClone(a.calls),
   ])
   assert.ok(existsSync(file))
   await attachedFork.fork.dispose()
@@ -540,36 +541,36 @@ test('a read-only mount the primary itself can write elsewhere is refused on bot
   await assertRefused(a, REFUSED, 'attached')
 })
 
-test('a host bind holding a live socket is refused on both paths, read-only or not, until it is gone', async t => {
+/** No launch argv names live source `source`; only a `--network none` copy helper ever mounted it. */
+function assertNeverShared(calls: readonly string[][], source: string): void {
+  const holders = calls.filter(a => a[0] === 'run' && a.some(v => v.includes(`source=${source},`)))
+  assert.ok(holders.length > 0, 'the mount was cloned')
+  for (const argv of holders) {
+    assert.equal(argv[argv.indexOf('--entrypoint') + 1], 'cp')
+    assert.deepEqual(flagValues(argv, '--network'), ['none'])
+  }
+}
+
+test('a host bind holding a socket, before or after admission, reaches the fork only as a clone', async t => {
   const dir = hostDir(t)
-  const pooler = await liveSocket(t, join(dir, 'sub', 'pooler.sock'))
+  await liveSocket(t, join(dir, 'sub', 'pooler.sock'))
   for (const RW of [true, false]) {
     const bind = { Type: 'bind', Source: dir, Destination: '/tmp/host', RW }
-    await assertRefused(await attached(t, { mounts: [bind] }), REFUSED, `attached RW=${RW}`)
+    const a = await attached(t, { mounts: [bind] })
+    assert.equal((await a.fork()).kind, 'forked', `attached RW=${RW}`)
+    assertNeverShared(a.calls, dir)
     const argv = `type=bind,source=${dir},target=/tmp/host${RW ? '' : ',readonly'}`
-    await assertRefused(await booted(t, { mountArgs: ['--mount', argv] }), REFUSED, `RW=${RW}`)
+    const late = join(dir, `late-${RW}.sock`)
+    const b = await booted(t, {
+      mountArgs: ['--mount', argv],
+      before: async args => {
+        if (args[0] === 'network' && args[1] === 'create') await liveSocket(t, late)
+      },
+    })
+    assert.equal((await b.fork()).kind, 'forked', `booted RW=${RW}`)
+    assert.ok(existsSync(late), 'the socket appeared after admission')
+    assertNeverShared(b.calls, dir)
   }
-  await pooler.close()
-  const clean = await attached(t, {
-    mounts: [{ Type: 'bind', Source: dir, Destination: '/tmp/host', RW: false }],
-  })
-  assert.equal((await clean.fork()).kind, 'forked')
-})
-
-test('a socket appearing in a shared bind after admission is refused right before docker run', async t => {
-  const dir = hostDir(t)
-  const h = await booted(t, {
-    mountArgs: ['--mount', `type=bind,source=${dir},target=/tmp/host,readonly`],
-    before: async argv => {
-      if (argv[0] === 'network' && argv[1] === 'create') await liveSocket(t, join(dir, 'late.sock'))
-    },
-  })
-  assert.deepEqual(await h.fork(), REFUSED)
-  assert.equal(h.engine.networks.length, 1, 'admitted once: its bridge was built')
-  assert.equal(forkRunOf(h.calls), undefined, 'the fork primary never ran')
-  assert.deepEqual(h.engine.removedNetworks, h.engine.networks, 'the bridge is reaped')
-  assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
-  assertPoolDropped(h.calls)
 })
 
 test('an engine on another host attests no bind: refused, while a volumes-only stack still forks', async t => {
@@ -581,26 +582,6 @@ test('an engine on another host attests no bind: refused, while a volumes-only s
     mounts: [{ Type: 'volume', Name: 'app-a_run', Destination: '/app/run', RW: true }],
   })
   assert.equal((await volumes.fork()).kind, 'forked')
-})
-
-test('a SQLite fork whose env dials a unix socket on a shared mount is refused; a cloned or private one is not', async t => {
-  const db = 'DATABASE_URL=file:/app/data/app.db'
-  const run = (RW: boolean) => ({ Type: 'volume', Name: 'app-a_run', Destination: '/app/run', RW })
-  for (const url of [
-    'unix:///app/run/redis.sock',
-    'redis+socket:///app/run/redis.sock?db=1',
-    'http+unix://%2Fapp%2Frun%2Fapi.sock/v1',
-  ]) {
-    const env = [db, `SIDECAR_URL=${url}`]
-    await assertRefused(await attached(t, { env, mounts: [run(false)] }), REFUSED, url)
-    assert.equal((await (await attached(t, { env, mounts: [run(true)] })).fork()).kind, 'forked')
-    assert.equal((await (await attached(t, { env })).fork()).kind, 'forked', 'its own rootfs')
-  }
-  const b = await booted(t, {
-    env: { REDIS_URL: 'unix:///app/run/redis.sock' },
-    mountArgs: ['--mount', 'type=volume,source=app-a_run,target=/app/run,readonly'],
-  })
-  await assertRefused(b, REFUSED, 'booted')
 })
 
 test('a stopped container sharing a primary mount refuses the fork, also under a pre-warmed standby', async t => {
@@ -744,7 +725,6 @@ test('a booted fork with an armed FS sentinel gets its own write dir and is neve
     primaryMounts: primaryMountsOfArgs(sentinelArgs),
     otherNetworks: [],
     replacedMounts: [],
-    env: {},
     externalBridgePeerIds: new Set<string>(),
   })
   assert.deepEqual(verbatim, { kind: 'unavailable', reason: 'db_env_unrewritable' })

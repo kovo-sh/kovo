@@ -1,6 +1,7 @@
 import { isHttpAuthDenied, isHttpDeniedOrNotFound } from '../fact-graph/predicates.ts'
 import * as HO from '../support/host-order.ts'
-import { routeFamily, stepReadsState } from '../../oracle-invariants.ts'
+import { stepReadsState } from '../../oracle-invariants.ts'
+import { sameTargetExceptValue, type SealedRequestPlanes } from '../support/evidence-binding.ts'
 import {
   deriveHostDualTenantRawInput,
   isBoundModeAReplay,
@@ -36,7 +37,6 @@ import {
   canonicalNonAuthQuery,
   cleanExactPath,
   diagnoseRejectedTerminalControls,
-  entryMatchesEntity,
   isPreCreationNonexistenceControl,
   matchesNormalizedDotSegmentPath,
   resolveTerminalContract,
@@ -74,6 +74,23 @@ import {
 } from './composite-receipt-1.ts'
 import type { ReceiptCtx } from './composite-receipt-3.ts'
 
+const ANY_OPERATION = Object.freeze({ kind: 'any_operation' } as const)
+
+/**
+ * The sealed request planes of a transcript entry (its request-target, never the `route` template). An entry without
+ * its own origin is the hop target's (the family's origin rule); `null` headers = unrecorded (fails closed).
+ */
+const entryRequestPlanes = (e: Ex, hopOrigin: string | null | undefined): SealedRequestPlanes => ({
+  origin: e.origin?.trim() ? e.origin : (hopOrigin ?? null),
+  method: e.step.method,
+  pathAndQuery: e.step.pathAndQuery ?? null,
+  headers:
+    e.step.requestHeaders === null
+      ? null
+      : { requestHeaders: e.step.requestHeaders ?? {}, attestedAuthHeaders: [] },
+  body: null,
+})
+
 /** `later` causally follows `earlier`: sealed host order plus `host-order.ts` spans (a straddling pair never follows). */
 const hostSpanFollows =
   (c: ReceiptCtx) =>
@@ -109,8 +126,7 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
   if (!c.preIds.length)
     return no('Mode B requires a pre-chain denied control on the terminal target.')
   if (!c.rbIds.length) return no('Mode B requires a post-chain readback proving persisted impact.')
-  const termFam = routeFamily(c.termHop.target.pathAndQuery ?? ''),
-    preSet = new Set(c.preIds),
+  const preSet = new Set(c.preIds),
     modeBRefs = termProbes.length ? termProbes : [modeBAnchor]
   const hasPre = c.preIds.some(id => {
     const e = c.exOf(id)!,
@@ -135,11 +151,12 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
         ))
     )
       return false
-    const cf = termFam && exRoute(e) ? routeFamily(exRoute(e)) : ''
-    return (
-      !cf ||
-      cf === termFam ||
-      Boolean(c.termHop.entityId && entryMatchesEntity(e, c.termHop.entityId))
+    // c60-4198fac91a: the denied control addresses each terminal probe's exact object on every sealed request plane
+    // (path, query, selector headers), never a route family: another id or org selector behind one template is
+    // another object, so its denial proves nothing about the terminal target.
+    const planes = (x: Ex) => entryRequestPlanes(x, c.termHop.target.origin)
+    return modeBRefs.every(
+      p => p !== undefined && sameTargetExceptValue(planes(p), planes(e), ANY_OPERATION),
     )
   })
   if (!hasPre) return no('Mode B requires a pre-chain 401/403 control on the terminal target.')

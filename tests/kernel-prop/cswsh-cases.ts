@@ -110,6 +110,23 @@ export const CSWSH_BREAKS: readonly (readonly [string, (x: J, r: Rng) => void])[
     },
   ],
   ['missing twin', x => void (x.evidence = { kind: 'missing_twin' })],
+  [
+    'a round request interleaves the socket evidence (broadcast / owner-page write)',
+    x => {
+      // An already-unplaced log (an earlier break) rejects on its own.
+      if (!Array.isArray(x.roundTraffic?.requests)) return
+      const rb = x.evidence.kind === 'state_mutation' ? x.evidence.principalBReadback : null
+      const at =
+        rb === null
+          ? x.principalB.handshakeSpan.sent
+          : (rb.before.hostSpan.done + rb.after.hostSpan.sent) / 2
+      x.roundTraffic.requests.push({ hostSpan: { sent: at, done: at + 0.25 } })
+    },
+  ],
+  [
+    'round traffic unplaced',
+    (x, r) => void (x.roundTraffic = { kind: 'unplaced', count: r.int(1, 9) }),
+  ],
 ]
 
 /** Benign host-axis transforms: a uniform host-clock shift and a consistent context / handle renaming. */

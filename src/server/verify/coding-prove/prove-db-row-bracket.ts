@@ -78,6 +78,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { DbBracketPhase, DbBracketScope, RoundState } from './prove-round-state.ts'
+import { hopSettlementIntentOf } from './prove-universal-intent.ts'
 import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
 import { scriptFrameOf } from './unsat-callsite-table.ts'
 import {
@@ -401,7 +402,7 @@ export async function bracketDbRowPreWindow(
   dispatch: ArmDispatch<CausalArm>,
   plant: HopPlantProvenance,
 ): Promise<DbWriteBracketOpening> {
-  const intent = state.settlementIntent
+  const intent = hopSettlementIntentOf(core, state, hop)
   if (intent.kind === 'tenancy' && intent.mode === 'read') {
     await bracketDbRowReadPreWindow(core, state, hop, { signal, arms, dispatch, plant })
     return 'not_opened'

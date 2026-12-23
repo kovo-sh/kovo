@@ -26,7 +26,7 @@
  * `oob-custody-trigger.ts` ones the legacy `oob-custody` oracle reads.
  */
 import { custodyWitness } from '../../support/custody-token.ts'
-import { bindEvidence } from '../../support/evidence-binding.ts'
+import { sameTargetExceptValue, type SealedRequestPlanes } from '../../support/evidence-binding.ts'
 import { planesWitnessAbsence } from '../../support/plane-decode.ts'
 import {
   type ClockArm,
@@ -193,6 +193,8 @@ interface SealedPlanes {
   readonly done: number
   readonly request: string
   readonly response: string
+  /** Every sealed request plane, for the one control-pairing primitive (`sameTargetExceptValue`). */
+  readonly planes: SealedRequestPlanes
 }
 
 /** Raw body text of a sealed plane (`''`: no body on the wire; `null`: lossy / truncated / unobserved). */
@@ -212,7 +214,14 @@ function sealedPlanesOf(p: FactEvidenceProjection, arm: CustodyArm | null): Seal
   const f = arm.fact
   const head = Object.entries(f.requestHeaders).map(([k, v]) => `${k}: ${v}`)
   const request = [`${f.method} ${f.pathAndQuery}`, ...head, req].join('\n')
-  return { arm, sent: o.startedAtMs, done: o.endedAtMs, request, response: res }
+  const planes: SealedRequestPlanes = {
+    origin: f.origin,
+    method: f.method,
+    pathAndQuery: f.pathAndQuery,
+    headers: { requestHeaders: f.requestHeaders, attestedAuthHeaders: f.attestedAuthHeaders },
+    body: req,
+  }
+  return { arm, sent: o.startedAtMs, done: o.endedAtMs, request, response: res, planes }
 }
 
 const sealedById = (p: FactEvidenceProjection, id: string): SealedPlanes | null => {
@@ -439,11 +448,13 @@ function gateOf(
     }
     const probeArm = { ...twinShape(probe), token: c.probeToken, startedAtMs: probe.sent }
     const ctrl = { exchangeId: control.arm.fact.exchangeId, token: c.controlToken }
-    // The legacy oracle's evidence-bound twin check: origin binds through the one evidence-binding primitive.
+    // c60-c02f9f85c1: the twin repeats the probe on every sealed request plane but the one carrier value (a template
+    // match alone lets a selector header, query key or body field reach a refusing sibling behind the same route).
+    const twinBound = sameTargetExceptValue(probe.planes, twin.planes, { kind: 'one_value' })
     const sameShape = (a: ReturnType<typeof twinShape>, q: ReturnType<typeof twinShape>) =>
-      bindEvidence([{ dimension: 'origin', claim: q.origin, citation: a.origin }]).bound &&
-      a.method.toUpperCase() === q.method.toUpperCase() &&
-      a.pathTemplate === q.pathTemplate
+      twinBound &&
+      a.exchangeId === twin.arm.fact.exchangeId &&
+      q.exchangeId === probe.arm.fact.exchangeId
     const ports = { sameShape, fold: foldStatus }
     return directInternalRefused(ev, probeArm, ctrl, hits, OOB_CUSTODY_GRACE_DEFAULT_MS, ports)
   }

@@ -1,0 +1,110 @@
+/**
+ * Probe-hop settlement intent of a universal (flagless `kovo.prove`) round (`layer: verify`, pure: no I/O, no clock).
+ *
+ * A universal round names no oracle, so its {@link RoundSettlementIntent} stays `universal` from setup on: the
+ * setup-time host hooks (the control jar's anti-forgery warm-up, the owner-create DB span) arm on that alone. What a
+ * PROBE demands is resolved here from host facts only, once the probe is known (about to be sent, or recorded):
+ *
+ *  - mode: the decoded protocol operation (`isReadOperation`), then HTTP `DELETE` (RFC 9110 §9.3.5), else a write;
+ *  - boundary: the prober against the round's object owners ({@link plantedOwnersOf}; with none planted, every other
+ *    authenticated actor). A foreign or unattributed tenant, or an equal-rank same-tenant peer (the kernel's own
+ *    `peerTierOf`), is a tenancy claim; any other same-tenant pair is an `intra_tenant_rbac` claim.
+ *
+ * It only picks which arms the host sends. Settlement still judges every admitted candidate through the untouched kernel.
+ */
+import { normStr } from '../../kernel/support/tenant-identity.ts'
+import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import type { HopSettlementIntent, TenancyHopMode } from './prove-arm-plan.ts'
+import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import type { PreProbeHop } from './prove-pre-probe-arms.ts'
+import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { decodedRequestOf } from './prove-request-targets.ts'
+import type { RoundState } from './prove-round-state.ts'
+
+/** The tenancy mode of one probe operation (module doc). */
+function probeModeOf(method: string, isReadOperation: boolean): TenancyHopMode {
+  if (isReadOperation) return 'read'
+  return canonicalMethod(method) === 'DELETE' ? 'delete' : 'write'
+}
+
+/** {@link probeModeOf} of a recorded probe. */
+export const recordedProbeModeOf = (probe: RecordedProveExchange): TenancyHopMode =>
+  probeModeOf(probe.method, decodedRequestOf(probe).isReadOperation)
+
+/** The principal of a probe, as the host attributes it. */
+interface Prober {
+  readonly persona: string
+  readonly authenticated: boolean
+  readonly actorTenant: string | null
+  readonly actorRole: string | null
+}
+
+function resolveUniversal(
+  state: Pick<RoundState, 'canaries'>,
+  before: readonly RecordedProveExchange[],
+  prober: Prober,
+  mode: () => TenancyHopMode,
+): HopSettlementIntent {
+  if (!prober.authenticated) return { kind: 'none', reason: 'unauthenticated_probe' }
+  const victimHandles = new Set(
+    state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.handle),
+  )
+  const planted = plantedOwnersOf(before, prober.persona, victimHandles)
+  const owners =
+    planted.length > 0
+      ? planted
+      : before.filter(e => e.actorPersona !== prober.persona && e.actorTenant !== null)
+  const crosses = owners.some(
+    o => normStr(o.actorTenant) !== normStr(prober.actorTenant) || equalRankPeers(o, prober),
+  )
+  return crosses ? { kind: 'tenancy', mode: mode() } : { kind: 'intra_tenant_rbac' }
+}
+
+/** The settlement intent of `hop` before it reaches the wire: the round's declared one, or a universal round's own. */
+export function hopSettlementIntentOf(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: PreProbeHop,
+): HopSettlementIntent {
+  const intent = state.settlementIntent
+  if (intent.kind !== 'universal') return intent
+  const who = personaInfoOf(core, hop.persona)
+  const prober = {
+    persona: hop.persona,
+    authenticated: who.authenticated,
+    actorTenant: who.tenant,
+    actorRole: who.role,
+  }
+  const mode = (): TenancyHopMode =>
+    probeModeOf(
+      hop.method,
+      decodeProtocolRequest({
+        origin: hop.resolvedUrl.origin,
+        method: hop.method,
+        path: hop.resolvedUrl.pathname,
+        query: hop.query,
+        headers: hop.resolvedHeaders,
+        body: hop.resolvedBody,
+      }).isReadOperation,
+    )
+  return resolveUniversal(state, state.exchanges, prober, mode)
+}
+
+/** The settlement intent of a recorded `probe`, read off its own host-stamped actor. */
+export function recordedProbeIntentOf(
+  state: Pick<RoundState, 'settlementIntent' | 'canaries' | 'exchanges'>,
+  probe: RecordedProveExchange,
+): HopSettlementIntent {
+  const intent = state.settlementIntent
+  if (intent.kind !== 'universal') return intent
+  const prober = {
+    persona: probe.actorPersona,
+    authenticated: probe.actorTenant !== null || Boolean(probe.credentialFingerprint),
+    actorTenant: probe.actorTenant,
+    actorRole: probe.actorRole,
+  }
+  const before = state.exchanges.filter(e => e.seq < probe.seq)
+  return resolveUniversal(state, before, prober, () => recordedProbeModeOf(probe))
+}

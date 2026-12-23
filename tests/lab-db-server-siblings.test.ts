@@ -17,11 +17,8 @@ import { describe, it } from 'node:test'
 import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import type { DbReadSessionSpawner } from '../src/server/runtime/lab/db-plant-read-session.ts'
-import {
-  type DbConnection,
-  type DbPlantExecutor,
-  sqlRunner,
-} from '../src/server/runtime/lab/db-plant.ts'
+import { sqlRunner } from '../src/server/runtime/lab/db-plant-sql-client.ts'
+import { type DbConnection, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/lab-db-mysql-client.ts'
 import { runLabDbPlantStartup } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'

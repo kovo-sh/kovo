@@ -263,7 +263,9 @@ async function routerHarness(
     rmSync(proxyDir, { recursive: true, force: true })
   })
   const calls: string[][] = []
+  const template = opts.template(proxyDir)
   const servers = {
+    primary: { ...PRIMARY, mountArgs: template.runArgs.mountArgs },
     network: 'kovo-lab-runfork-0011aabb',
     servers: [
       { container: 'kovo-lab-db-0011aabbcc', aliases: ['db'] },
@@ -311,7 +313,6 @@ async function routerHarness(
     },
     checkout: () => ({ kind: 'forked', handle, checkoutMs: 0, backend: handle.backend }),
   }
-  const template = opts.template(proxyDir)
   const router = new LabForkRouter({
     docker,
     exec: { run: async argv => engine.answer(argv) ?? assert.fail(argv.join(' ')) },

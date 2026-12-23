@@ -61,10 +61,13 @@ const ROUTE_ROW_DEPS = [
   'oracle-spec-authz-rows.ts',
   'oracle-spec-session-lifecycle-rows.ts',
   'oracle-spec-recipe-copy.ts',
-  // The route rows' universal candidate predicates (`canSettle`) and their core / kernel-leaf imports.
+  // The route rows' universal candidate predicates (`canSettle`) and the directories of their pure imports: the shared
+  // protocol decoder (the probe's read / write semantics) and the kernel's tenant / peer-tier leaves.
   'prove-sealed-round-facts.ts',
-  '../../core/http/method-semantics.ts',
-  '../../kernel/support/tenant-identity.ts',
+  'prove-probe-owners.ts',
+  '../../protocol',
+  '../../core',
+  '../../kernel/support',
 ].map(f => `src/server/verify/coding-prove/${f}`)
 
 type Run = { status: number | null; stdout: string; stderr: string }
@@ -88,7 +91,7 @@ function tempRoot(t: TestContext, extra: readonly string[] = []): string {
   cpSync(join(REPO, ORACLES_REL), join(root, ORACLES_REL), { recursive: true })
   for (const rel of [...ROUTE_ROW_DEPS, ...extra]) {
     mkdirSync(dirname(join(root, rel)), { recursive: true })
-    cpSync(join(REPO, rel), join(root, rel))
+    cpSync(join(REPO, rel), join(root, rel), { recursive: true })
   }
   return root
 }

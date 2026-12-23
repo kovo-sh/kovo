@@ -32,6 +32,7 @@ import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.
 import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { foldHostMarkers } from '../../core/url/host-marker-path.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
@@ -402,7 +403,7 @@ export class SwarmRouteLedger {
     const where = url.origin === new URL(this.target).origin ? '' : url.origin
     return {
       method: canonicalMethod(rawMethod),
-      pathTemplate: `${where}${normalizePathTemplate(url.pathname)}`,
+      pathTemplate: `${where}${normalizePathTemplate(foldHostMarkers(url.pathname))}`,
     }
   }
 

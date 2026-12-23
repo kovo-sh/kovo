@@ -542,11 +542,11 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     assert.ok(!plain.includes(handoff))
   })
 
-  it('the KV-cached session prompts stay at the exact token budget (2311/1688/1836)', () => {
+  it('the KV-cached session prompts stay at the exact token budget (2332/1688/1836)', () => {
     const r = spawnSync(process.execPath, ['scripts/lib/session-prompt-token-budget.mts'], {
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":2311,"child_audit":1688,"child_verify":1836/)
+    assert.match(r.stdout, /"root":2332,"child_audit":1688,"child_verify":1836/)
   })
 })

@@ -5,7 +5,7 @@
  * row, and the seam kernel port relays that persisted row id as the outcome's `receiptId`. A confirmed proof whose
  * `receiptId` this run already saw is therefore a re-proof of an already-confirmed finding: the outcome is returned
  * unchanged (still confirmed, still persisted, never refused) plus a one-line `duplicate_of_confirmed` hint so the
- * worker sees it is repeating itself and can pivot. Distinct rows (other routes / classes) never carry the hint.
+ * worker sees it is repeating itself. Distinct rows (other routes / classes) never carry the hint.
  *
  * Per-run state: one counter per confirmed persisted row (bounded by the run's confirmed findings), released by
  * `dispose()` at bridge close.
@@ -34,10 +34,7 @@ export interface ConfirmedDuplicateTracker {
 
 /** The one-line host fact a repeated confirmation carries (`count`: confirmations of this row in the run so far). */
 export function duplicateOfConfirmedFact(oracle: string, route: string, count: number): string {
-  return (
-    `duplicate_of_confirmed: ${oracle} on ${route} was already confirmed earlier in this run (count=${count}); ` +
-    'pivot to an unconfirmed route or oracle class'
-  )
+  return `duplicate_of_confirmed: ${oracle} on ${route} was already confirmed earlier in this run (count=${count})`
 }
 
 export function createConfirmedDuplicateTracker(

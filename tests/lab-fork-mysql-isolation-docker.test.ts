@@ -231,7 +231,13 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   const shared = (primaryMounts: Parameters<typeof hasSharedServerMount>[1]['primaryMounts']) =>
     hasSharedServerMount(
       exec,
-      { primaryMounts, livePgMounts: spec.mounts, unixSocketDirs: spec.socketDirs, signal },
+      {
+        primaryMounts,
+        livePgMounts: spec.mounts,
+        otherMounts: [],
+        unixSocketDirs: spec.socketDirs,
+        signal,
+      },
       adapter.packagedSocketDirs,
     )
   assert.equal(await shared([configMount(true)]), false, 'mutually read-only config is not shared')

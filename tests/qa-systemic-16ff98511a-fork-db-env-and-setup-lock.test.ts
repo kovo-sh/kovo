@@ -133,6 +133,7 @@ async function routerHarness(
     network: 'kovo-lab-runfork-0011aabb',
     // The env's `db` host is an engine-attested alias: the fork's server clone answers it on the fork bridge.
     servers: [{ container: LIVE_PG.container, aliases: [LIVE_PG.container, 'db'] }],
+    primary: { ...PRIMARY, mountArgs: [] },
   })
   const docker: DockerRunner = async args => {
     calls.push(args)

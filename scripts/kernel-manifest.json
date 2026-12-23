@@ -4871,6 +4871,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -4883,7 +4884,8 @@
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
-        "src/server/proof-receipt.ts::verifyReceipt"
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {

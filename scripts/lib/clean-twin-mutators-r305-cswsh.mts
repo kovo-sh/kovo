@@ -11,7 +11,11 @@
  *   - `handshake_refused` (C3): the server answered the handshake `403`;
  *   - `same_site_canary` (C6): the canary page is a same-site sibling port of the target;
  *   - `client_frame_echo` (C5): a client-sent frame carries the canary the server echoes back;
- *   - `twin_ticket_url` (C4): the twin dialled a different (per-session ticket) socket URL.
+ *   - `twin_ticket_url` (C4): the twin dialled a different (per-session ticket) socket URL;
+ *   - `interleaved_request` (P0 78ab731fb5c4): another HTTP request of the round lands inside the evidence (a canary
+ *     written to a public broadcast socket between the twin and principal_b, or the owner page's own HTTP write inside
+ *     the probe readback bracket), so the socket alone did not cause the effect;
+ *   - `idle_socket` (P0 78ab731fb5c4): neither socket exchanges a data frame (an idle socket exercises no authority).
  */
 import {
   done,
@@ -31,6 +35,8 @@ export const R305_CSWSH_VARIANTS = {
     'same_site_canary',
     'client_frame_echo',
     'twin_ticket_url',
+    'interleaved_request',
+    'idle_socket',
   ],
 } as const
 export type R305CswshMutatorName = keyof typeof R305_CSWSH_VARIANTS
@@ -43,6 +49,8 @@ const framesOf = (session: unknown): Rec[] | null => {
     return null
   return session.frames.frames.filter(isRec)
 }
+const spansOf = (session: Rec): Rec[] =>
+  [session.handshakeSpan, ...(framesOf(session) ?? []).map(f => f.hostSpan)].filter(isRec)
 const twinSessionOf = (evidence: Rec): Rec | null => {
   if (evidence.kind === 'frame_disclosure') return isRec(evidence.twin) ? evidence.twin : null
   if (evidence.kind === 'state_mutation' && isRec(evidence.twin) && isRec(evidence.twin.session))
@@ -108,6 +116,37 @@ function forge(s: FuzzSubject, variant: V): MutationResult {
       )
       if (sent.length === 0) return skip('no client frame to echo')
       for (const f of sent) f.canary = { kind: 'carries' }
+      break
+    }
+    case 'interleaved_request': {
+      const log = x.roundTraffic
+      if (!isRec(log) || log.kind !== 'lossless' || !Array.isArray(log.requests))
+        return skip('no lossless round traffic log')
+      let mid: number
+      if (disclosure) {
+        const spans = [...spansOf(principalB), ...spansOf(twin)]
+        const sent = spans.map(h => h.sent).filter((n): n is number => typeof n === 'number')
+        const done = spans.map(h => h.done).filter((n): n is number => typeof n === 'number')
+        if (sent.length === 0 || done.length === 0) return skip('no socket host spans')
+        mid = (Math.min(...sent) + Math.max(...done)) / 2
+      } else {
+        const rb = evidence.principalBReadback
+        if (!isRec(rb) || !isRec(rb.before) || !isRec(rb.after))
+          return skip('no principal readbacks')
+        const [b, a] = [rb.before.hostSpan, rb.after.hostSpan]
+        if (!isRec(b) || !isRec(a) || typeof b.done !== 'number' || typeof a.sent !== 'number')
+          return skip('principal readbacks carry no host span')
+        mid = (b.done + a.sent) / 2
+      }
+      log.requests.push({ hostSpan: { sent: mid, done: mid } })
+      break
+    }
+    case 'idle_socket': {
+      for (const t of [principalB, twin]) {
+        if (!isRec(t.frames) || !Array.isArray(t.frames.frames))
+          return skip('no lossless frame log')
+        t.frames.frames = []
+      }
       break
     }
     case 'twin_ticket_url':

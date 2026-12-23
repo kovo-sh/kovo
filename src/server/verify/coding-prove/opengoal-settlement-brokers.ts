@@ -33,6 +33,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
+import { recordedProbeIntentOf } from './prove-universal-intent.ts'
 import { replayProveWireBody, retagRecordedExchange } from './prove-wire-body.ts'
 import { ownerReadAnchorOf } from './support/prove-armer-helpers.ts'
 
@@ -160,11 +161,12 @@ const rawRequestOf = (ex: RecordedProveExchange) => ({
 /** The fresh-bracket broker (module doc). */
 function freshRebracketOf(state: RoundState, ports: SettlementBrokerPorts) {
   return async (_goal: OpenGoal): Promise<TacticDischarge> => {
-    const intent = state.settlementIntent
     if (RESENT.has(state)) return unavailable('probe_already_resent')
-    if (state.explore || intent.kind !== 'tenancy' || intent.mode !== 'write')
-      return unavailable('not_tenancy_write_round')
     const probe = taggedProbeOf(state)
+    const intent = probe === null ? state.settlementIntent : recordedProbeIntentOf(state, probe)
+    const declaredOther =
+      intent.kind !== 'universal' && (intent.kind !== 'tenancy' || intent.mode !== 'write')
+    if (state.explore || declaredOther) return unavailable('not_tenancy_write_round')
     if (probe === null) return unavailable('probe_unbound')
     if (!isStateChangingMethod(probe.method) || !isHttp2xx(probe.status))
       return unavailable('probe_not_served_write')

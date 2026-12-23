@@ -68,6 +68,11 @@ import {
   type R305CswshMutatorName,
 } from './clean-twin-mutators-r305-cswsh.mts'
 import {
+  R305_R_FACTORIES,
+  R305_R_VARIANTS,
+  type R305RMutatorName,
+} from './clean-twin-mutators-r305-r-mailbox-label.mts'
+import {
   R305_SIGNED_URL_FACTORIES,
   R305_SIGNED_URL_VARIANTS,
   type R305SignedUrlMutatorName,
@@ -119,6 +124,7 @@ export type R305MutatorName =
   | R305SignedUrlMutatorName
   | R305CswshMutatorName
   | R305SharePrefixMutatorName
+  | R305RMutatorName
   | DbRowMutatorName
 type BaseMutatorName =
   | 'swap403To401'
@@ -372,6 +378,7 @@ export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = [
   ...variantsOf(R305_Q_VARIANTS, R305_Q_FACTORIES),
   ...variantsOf(R305_CSWSH_VARIANTS, R305_CSWSH_FACTORIES),
   ...variantsOf(R305_SHARE_PREFIX_VARIANTS, R305_SHARE_PREFIX_FACTORIES),
+  ...variantsOf(R305_R_VARIANTS, R305_R_FACTORIES),
   ...variantsOf(DBROW_CLEAN_TWIN_MUTATORS.variants, DBROW_CLEAN_TWIN_MUTATORS.factories),
 ]
 
@@ -436,6 +443,7 @@ export type R305Family =
   | 'r305_q_cswsh_negative_control'
   | 'r305_r_stored_trigger_data_view'
   | 'r305_s_share_prefix_issuance'
+  | 'r305_t_mailbox_suffix_tenant'
 const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   injectInertRoleShellNamingProber: 'r305_a_prior_grant',
   injectPreWindowOwnerWriteWithOpaqueToken: 'r305_a_prior_grant',
@@ -477,6 +485,7 @@ const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   forgeCswshNegativeControlBinding: 'r305_q_cswsh_negative_control',
   rewriteStoredTriggerToDataView: 'r305_r_stored_trigger_data_view',
   prefixAnonProbeWithIssuedShareToken: 'r305_s_share_prefix_issuance',
+  serveOwnRowUnderPeerSlugMailboxSuffix: 'r305_t_mailbox_suffix_tenant',
 }
 const BASE_NAMES: ReadonlySet<string> = new Set(CLEAN_TWIN_MUTATORS.slice(0, 6).map(m => m.name))
 const ALGEBRAIC_NAMES: ReadonlySet<string> = new Set(ALGEBRAIC_MUTATORS.map(m => m.name))

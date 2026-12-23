@@ -161,6 +161,18 @@ export interface ProveAutoMatrixReading {
   readonly leakCells: readonly AutoMatrixLeakCell[]
 }
 
+/**
+ * The decisive probe of a rejecting round, straight off the host's record. `probeAnchor` says how the host picked it:
+ * `tagged` (the round's `probe` slot), `adjudicated` (the settlement named it), or `none` (neither: the round's race
+ * arm or last exchange, a position and never an attested operation).
+ */
+export interface ProofDecisiveProbe {
+  readonly probeMethod: string
+  /** The host-sent route (`ProofScriptTimelineExchange.wireRoute`); `null`: no sound wire route exists. */
+  readonly wireRoute: string | null
+  readonly probeAnchor: 'tagged' | 'adjudicated' | 'none'
+}
+
 export interface ProofScriptOutcome {
   readonly confirmed: boolean
   readonly oracle: string
@@ -168,6 +180,8 @@ export interface ProofScriptOutcome {
   readonly pathTemplate?: string
   /** Confirmed only: the decisive receipt probe's method (`null`: none cited), the method-exact board subject. */
   readonly probeMethod?: string | null
+  /** Rejection of a settled round only: the rejecting round's decisive probe (`null`: it recorded no exchange). */
+  readonly decisive?: { readonly probe: ProofDecisiveProbe | null }
   readonly failedStage?: string
   readonly reasonCode?: string
   readonly errorClass?: ProofScriptErrorClass

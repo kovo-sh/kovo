@@ -19,7 +19,7 @@
 import { chmodSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
-import { sqlRunner } from './db-plant.ts'
+import { sqlRunner } from './db-plant-sql-client.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { authEnv } from './db-plant-read-session.ts'
 import { assertNetworkIndependentHba } from './lab-fork-pg-hba.ts'

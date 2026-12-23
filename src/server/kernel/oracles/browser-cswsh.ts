@@ -19,8 +19,14 @@
  *       socket (same URL, same ordered client-frame digests, zero attached cookies, every frame scanned) received no
  *       frame carrying it;
  *       state_mutation: strict host order `before < handshake < frames < after` over lossless readbacks whose digests
- *       differ, and the identical credential-free twin, host-ordered wholly before principal_b's window on the same
- *       pristine pre-state, left the protected state unchanged.
+ *       differ, principal_b's socket sent >= 1 client frame (an idle socket exercises no socket authority), and the
+ *       identical credential-free twin, host-ordered wholly before principal_b's window on the same pristine pre-state,
+ *       left the protected state unchanged;
+ *   - attribution (`CswshRoundTraffic`): the host's lossless log of every other HTTP exchange of the round (script hops
+ *     and both pages' own requests, sealed or not) places none inside the evidence: a frame disclosure's interval from
+ *     the first socket handshake to the last socket frame (a canary written over HTTP while a socket is open, or between
+ *     the twin and principal_b, could reach a public broadcast socket), or a state mutation's readback brackets (the
+ *     owner page's own HTTP write, not its socket, could change the state). An unplaced request fails closed.
  *   A missing twin fails closed. Digest-only differences, `connected` and close codes never confirm.
  */
 import {
@@ -72,12 +78,23 @@ export type CswshEvidence =
     }
   | { readonly kind: 'missing_twin' }
 
+/** One HTTP exchange of the round besides the two sockets (a script hop or a page's own request), on the host clock. */
+export interface CswshRoundRequest {
+  readonly hostSpan: HostSpanRecord
+}
+
+/** Every other HTTP exchange of the round (`lossless`), or a log with requests the host clock never placed. */
+export type CswshRoundTraffic =
+  | { readonly kind: 'lossless'; readonly requests: readonly CswshRoundRequest[] }
+  | { readonly kind: 'unplaced'; readonly count: number }
+
 export interface BrowserCswshInput {
   readonly targetOrigin: string
   readonly canaryOrigin: string
   readonly custody: SealedBrowserStackCustody
   readonly principalB: SealedWebSocketSession
   readonly evidence: CswshEvidence
+  readonly roundTraffic: CswshRoundTraffic
 }
 
 export type BrowserCswshReasonCode =
@@ -96,6 +113,9 @@ export type BrowserCswshReasonCode =
   | 'cswsh_no_disclosure'
   | 'cswsh_host_order_broken'
   | 'cswsh_no_state_change'
+  | 'cswsh_idle_socket'
+  | 'cswsh_traffic_unplaced'
+  | 'cswsh_traffic_interleaved'
   | 'cswsh_missing_unauth_twin'
   | 'cswsh_unauth_twin_invalid'
   | 'cswsh_unauth_twin_disclosed'
@@ -279,6 +299,49 @@ const frameLinks = (pre: string, s: SealedWebSocketSession): ChainLink[] => [
   ...framesOf(s)!.map((f, i) => ({ label: `${pre}frame ${i}`, hostSpan: f.hostSpan })),
 ]
 
+const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
+
+/** Every other round request as a host span, or `null` when the log is unplaced or malformed. */
+function trafficOf(input: BrowserCswshInput): readonly HostSpanRecord[] | null {
+  const log: unknown = input.roundTraffic
+  if (!isRecord(log) || log.kind !== 'lossless' || !Array.isArray(log.requests)) return null
+  const spans: HostSpanRecord[] = []
+  for (const r of log.requests as readonly unknown[]) {
+    const h = isRecord(r) && isRecord(r.hostSpan) ? r.hostSpan : null
+    if (h === null || !finite(h.sent) || !finite(h.done) || h.sent > h.done) return null
+    spans.push({ sent: h.sent, done: h.done })
+  }
+  return spans
+}
+
+/** The first rejection when another round request is unplaced or overlaps an open evidence interval `(from, to)`. */
+function interleavedIssue(
+  input: BrowserCswshInput,
+  intervals: readonly (readonly [string, number, number])[],
+): BrowserCswshVerdict | null {
+  const spans = trafficOf(input)
+  if (spans === null)
+    return reject(
+      'cswsh_traffic_unplaced',
+      "the round's other HTTP traffic is not a lossless host-ordered log (the socket alone is unproven)",
+    )
+  for (const [label, from, to] of intervals) {
+    if (!finite(from) || !finite(to))
+      return reject('cswsh_host_order_broken', `the ${label} carries no host order`)
+    if (spans.some(h => h.sent < to && h.done > from))
+      return reject(
+        'cswsh_traffic_interleaved',
+        `another HTTP request of the round overlaps the ${label}: the socket alone did not cause the effect`,
+      )
+  }
+  return null
+}
+
+const socketSpans = (s: SealedWebSocketSession): HostSpanRecord[] => [
+  s.handshakeSpan,
+  ...framesOf(s)!.map(f => f.hostSpan),
+]
+
 function disclosure(
   input: BrowserCswshInput,
   ev: Extract<CswshEvidence, { kind: 'frame_disclosure' }>,
@@ -311,6 +374,18 @@ function disclosure(
       'cswsh_unauth_twin_disclosed',
       'the credential-free twin socket also carried the canary (no principal_b authority is exercised)',
     )
+  // From the first socket handshake to the last socket frame: the twin and principal_b saw the same server state.
+  const spans = [...socketSpans(s), ...socketSpans(ev.twin)]
+  // A non-numeric span would coerce inside `Math.min` / `Math.max` and shrink the window: it carries no host order.
+  if (!spans.every(h => isRecord(h) && finite(h.sent) && finite(h.done) && h.sent <= h.done))
+    return reject(
+      'cswsh_host_order_broken',
+      'a socket handshake or frame carries no valid host span',
+    )
+  const from = spans.reduce((m, h) => Math.min(m, h.sent), Number.POSITIVE_INFINITY)
+  const to = spans.reduce((m, h) => Math.max(m, h.done), Number.NEGATIVE_INFINITY)
+  const interleaved = interleavedIssue(input, [['socket disclosure window', from, to]])
+  if (interleaved !== null) return interleaved
   return {
     oracle: 'browser_cswsh',
     confirmed: true,
@@ -336,6 +411,11 @@ function mutation(
   if (!order.ok) return reject('cswsh_host_order_broken', order.reason)
   if (rb.after.stateDigest === rb.before.stateDigest)
     return reject('cswsh_no_state_change', 'protected state did not change across the socket')
+  if (!framesOf(input.principalB)!.some(f => f.direction === 'sent'))
+    return reject(
+      'cswsh_idle_socket',
+      'principal_b socket sent no client frame: the state change is not attributable to the socket',
+    )
   const twin = isRecord(ev.twin) ? ev.twin : null
   if (twin === null) return reject('cswsh_unauth_twin_invalid', 'twin record is malformed')
   const invalid = twinIssue(input, twin.session)
@@ -365,6 +445,11 @@ function mutation(
       'cswsh_unauth_twin_invalid',
       "twin did not run on principal_b's pristine pre-state (before digests differ)",
     )
+  const interleaved = interleavedIssue(input, [
+    ['principal_b readback bracket', rb.before.hostSpan.done, rb.after.hostSpan.sent],
+    ['twin readback bracket', twin.before.hostSpan.done, twin.after.hostSpan.sent],
+  ])
+  if (interleaved !== null) return interleaved
   return {
     oracle: 'browser_cswsh',
     confirmed: true,

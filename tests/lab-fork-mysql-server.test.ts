@@ -453,7 +453,13 @@ test('mounts: packaged socket dirs and a writable shared datadir refuse; a mutua
   const shared = (primary: Parameters<typeof hasSharedServerMount>[1]['primaryMounts']) =>
     hasSharedServerMount(
       exec,
-      { primaryMounts: primary, livePgMounts: liveMounts, unixSocketDirs: ['/run/mysqld'], signal },
+      {
+        primaryMounts: primary,
+        livePgMounts: liveMounts,
+        otherMounts: [],
+        unixSocketDirs: ['/run/mysqld'],
+        signal,
+      },
       MARIADB_ADAPTER.packagedSocketDirs,
     )
   for (const target of ['/var/run/mysqld', '/run/mysqld', '/run'])

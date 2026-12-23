@@ -1,13 +1,15 @@
 /**
- * The mounts a fork owns in place of the live primary's writable ones (`layer: runtime`, shared by `lab-fork-router.ts`
- * and `lab-attach-fork.ts`). A unix socket connects through a read-only mount, so a mount the primary can write is never
- * shared, not even `readonly`: the fork launches with its own clone of it, where a copied socket has no listener.
+ * The mounts a fork owns in place of the live primary's (`layer: runtime`, shared by `lab-fork-router.ts` and
+ * `lab-attach-fork.ts`). A unix socket connects through a read-only mount, and a host process can create one at any time,
+ * so no live mount is ever shared, not even `readonly`: the fork launches with its own clone of each, where a copied
+ * socket has no listener and a later one never appears.
  *
  *   - {@link cloneForkAppMounts}: a named or anonymous volume, or a host bind (a directory or one file), is copied under
  *     a subpath of a fresh volume, on the fork's relay image and owned by the fork user (`lab-fork-volume-clone.ts`): a
  *     root-owned source or a primary image without `cp` clones alike.
- *   - Both launch paths resolve a writable live mount through `ownMountFor` (`lab-attach-fork-launch.ts`): one with no
- *     replacement throws.
+ *     A mount the primary holds read-only is `readonly` in the fork too.
+ *   - Both launch paths resolve a live mount through `ownMountFor` (`lab-attach-fork-launch.ts`): one with no replacement
+ *     throws.
  *   - Every clone volume is named in the run's write-ahead record before it exists; {@link reapForkClones} drops them.
  */
 import { randomBytes } from 'node:crypto'
@@ -27,12 +29,12 @@ import {
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 
-/** Clones every mount of `writable` for one fork running as `forkUser`, appending each clone volume to `clones`. */
+/** Clones every one of `mounts` for one fork running as `forkUser`, appending each clone volume to `clones`. */
 export async function cloneForkAppMounts(
   io: AttachForkVolumeIo,
   input: {
     readonly runId: string
-    readonly writable: readonly AttachMount[]
+    readonly mounts: readonly AttachMount[]
     readonly forkUser: string
     /** The image whose `cp` copies every mount (the fork's relay image: always present, whatever the primary ships). */
     readonly bindImage: string
@@ -42,7 +44,7 @@ export async function cloneForkAppMounts(
 ): Promise<ForkOwnMount[]> {
   const { runId, forkUser: user, bindImage: imageName } = input
   const own: ForkOwnMount[] = []
-  for (const live of input.writable) {
+  for (const live of input.mounts) {
     const volumeName = labDataVolumeName(runId, 'fork', randomBytes(4).toString('hex'))
     const into: LabPrimaryVolume = {
       kind: 'volume',
@@ -58,7 +60,8 @@ export async function cloneForkAppMounts(
     const context = `lab fork clone of ${live.target}`
     const copy = { volumeName, user, source, imageName, labels, context }
     await copyMountIntoLabVolumeClone(io.docker, copy, signal)
-    own.push({ live, value: mountCloneValue(volumeName, live.target) })
+    const value = mountCloneValue(volumeName, live.target)
+    own.push({ live, value: live.readOnly ? `${value},readonly` : value })
   }
   return own
 }

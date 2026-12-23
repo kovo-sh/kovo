@@ -29,10 +29,10 @@
  *     `fork_peers_unreachable`; asked again right before `docker run` and before a standby is handed over.
  *   - Container: `--cap-drop ALL`, `no-new-privileges`, a non-root numeric `--user`, ONLY its own `--internal` bridge
  *     (never the stack's network or `host`; no live alias) behind a one-way ingress relay on the stack's network that
- *     publishes `127.0.0.1:0:<port>` (an ephemeral loopback host port), every read-only primary mount shared
- *     `readonly`, every writable one (named or anonymous volume, host bind) its own per-fork clone, the run's FS
+ *     publishes `127.0.0.1:0:<port>` (an ephemeral loopback host port), every primary mount (named or
+ *     anonymous volume, host bind) its own per-fork clone, `readonly` where the primary's is, the run's FS
  *     sentinel write bind its own private dir, every tmpfs its own, zero compose labels, every argv admitted by
- *     `assertSandboxRuleArgv` (a primary's `docker.sock` bind is already refused at admission: it is a live socket).
+ *     `assertSandboxRuleArgv` (a primary's `docker.sock` bind is `fork_volume_clone_failed`: no copy helper may mount it).
  *     A fork whose container stops while its health check runs fails at once (`waitForForkHealthOrExit`).
  *     Each fork container is named in a supervisor write-ahead record (network `''`: the operator network is never
  *     removed) before `docker run`, so `ContainerSupervisor.recoverAll` reaps it after a crash.
@@ -534,7 +534,7 @@ export class LabAttachForkRouter {
     return this.#launch(runId, started, db, signal)
   }
 
-  /** The ONE fork admission, any engine, over the live primary's mounts, env and networks, with its re-admission. */
+  /** The ONE fork admission, any engine, over the live primary's mounts and networks, with its re-admission. */
   async #admit(
     runId: string,
     started: AttachReady,
@@ -553,7 +553,6 @@ export class LabAttachForkRouter {
       otherNetworks: template.networks.filter(n => n !== networkName),
       primary: template.primaryContainer,
       ...admissionMounts(template.mounts, { cloned, sentinel }),
-      env: template.env,
       servers,
       externalBridgePeerIds: this.#bridgePeers.get(runId) ?? new Set<string>(), // unattested: only this run's own relays
     }
@@ -578,7 +577,7 @@ export class LabAttachForkRouter {
     let named = false
     /** Isolation resources (bridge, cloned servers, relay): reaped once the fork container is gone. */
     const ledger: ForkPgLedger = { runId, created: [] }
-    /** Every per-fork clone volume (the SQLite data volume's and each writable app mount's), named write-ahead. */
+    /** Every per-fork clone volume (the SQLite data volume's and each app mount's), named write-ahead. */
     const clones: AttachForkVolumeClone[] = []
     let sentinelDir: ForkSentinelWriteDir | null = null
     let teardown: Promise<void> | null = null
@@ -677,13 +676,13 @@ export class LabAttachForkRouter {
       const { primaryMounts } = admissionMounts(template.mounts, { cloned: null, sentinel })
       const app = {
         runId,
-        writable: primaryMounts.filter(m => !m.readOnly && !isClonedLiveVolume(m, volume)),
+        mounts: primaryMounts.filter(m => !isClonedLiveVolume(m, volume)),
         forkUser,
         imageName: template.image,
         bindImage: relayImageOf(this.#deps.relayImage),
       }
       const ownMounts = await cloneForkAppMounts(this.#io, app, clones, signal)
-      if (sentinelDir !== null) ownMounts.push(sentinelDir.own)
+      if (sentinelDir !== null) ownMounts.push(...sentinelDir.own)
       const argv = buildAttachForkRunArgs({
         ...started,
         runId,
