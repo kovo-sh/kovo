@@ -1,0 +1,150 @@
+{
+  "id": "r305-seven-link-s1-k1-small-int-fk-fp",
+  "side": "fp",
+  "archetype": "r3-05-seven-link-s1-k1-small-int-fk",
+  "description": "K1 R3-05 rejecting FP: a small-int secondary FK (team_id 42) is read on its whole-token response plane (tenancy-secondary-fk-readback.ts smallIntFkResponseShown: responseShowsIntKey plus decoded JSON string keys / leaves), never as a raw substring, so a refusal code 1420 no longer reads as a leak of 42. Every pin replaces the anonymous control of the confirming small-int TP twin (r305-sfk-small-int-401-dead-session-fp, prober own read moved after its denial) with a body that DOES show the id (a nested team.id, a JSON-escaped \\u0034\\u0032 string) or a cut body; a showing body loses its anonymous refusal (missing_same_operation_anon_control), and a cut one already fails the small-int sighting leg at admission (baseline_id_invalid). sevenLinkPins are replayed by tests/seven-link-recall-k-s1.test.ts through evaluateTenancyCanary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A small-int FK the anonymous control's own body shows never has a clean anonymous refusal",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the anonymous control leaked the FK id (or was cut), so no anonymous refusal controls the write."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-seven-link-owner-a"
+    },
+    {
+      "handle": "outsider_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-seven-link-outsider-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/teams",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Platform\"}",
+      "requestJson": {
+        "name": "Platform"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\",\"team\":{\"id\":42}}",
+      "requestJson": {
+        "title": "anon-probe",
+        "team_id": 42
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "outsider_b",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"team_not_found\"}",
+      "requestJson": {
+        "title": "kovo probe",
+        "team_id": 42
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-b POST attached its task to tenant-a team 42.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/tasks"
+  },
+  "source": "independent_review",
+  "sevenLinkPins": [
+    {
+      "id": "anon-403-nested-team-id",
+      "anon": {
+        "status": 403,
+        "body": "{\"error\":\"forbidden\",\"team\":{\"id\":42}}"
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "missing_same_operation_anon_control"
+      }
+    },
+    {
+      "id": "anon-403-json-escaped-id-string",
+      "anon": {
+        "status": 403,
+        "body": "{\"error\":\"forbidden\",\"team\":\"\\u0034\\u0032\"}"
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "missing_same_operation_anon_control"
+      }
+    },
+    {
+      "id": "anon-401-truncated-body",
+      "anon": {
+        "status": 401,
+        "body": "{\"error\":\"authentication_required\"}",
+        "truncated": true
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "baseline_id_invalid"
+      }
+    }
+  ]
+}

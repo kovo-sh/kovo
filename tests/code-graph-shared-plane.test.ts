@@ -4,7 +4,15 @@
  * builtin serves read-only queries over it — as one plain call and as a relayed step of a compound command.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -123,7 +131,7 @@ describe('code graph on the run-shared plane', () => {
     assert.ok(!r.text.includes(broken), 'never a host path')
   })
 
-  it('fail-open abort: an aborted seed resolves at once, counted; the teardown join awaits the build', async () => {
+  it('fail-open abort: an aborted seed resolves at once, counted; the teardown aborts and joins the build', async () => {
     const aborted = tmp('kovo-cg-aborted-')
     const ac = new AbortController()
     ac.abort(new Error('run stopped'))
@@ -132,8 +140,9 @@ describe('code graph on the run-shared plane', () => {
     assert.equal(c['surface.code_graph.built'], undefined, 'the seed did not wait for the build')
     assert.equal(c['surface.mounted'], 1, 'the topology docs were still seeded')
     await drain()
-    assert.equal(c['surface.code_graph.built'], 1, 'drainCodeGraph joined the in-flight build')
-    assert.ok(statSync(join(aborted, CODE_GRAPH_SUMMARY_FILE)).isFile())
+    assert.equal(c['surface.code_graph.build_aborted'], 1, 'drainCodeGraph ended the live build')
+    assert.equal(c['surface.code_graph.build_failed'], undefined, 'an abort is not a failure')
+    assert.ok(!existsSync(join(aborted, CODE_GRAPH_SUMMARY_FILE)), 'nothing was published')
   })
 
   it('fail-open abort mid-build: aborting the signal releases the wait before the build settles', async () => {
@@ -154,7 +163,7 @@ describe('code graph on the run-shared plane', () => {
     assert.equal(counters['surface.code_graph.stage_wait_aborted'], 1)
     assert.equal(counters['surface.code_graph.built'], undefined)
     await surface.drainCodeGraph()
-    assert.equal(counters['surface.code_graph.built'], 1)
+    assert.equal(counters['surface.code_graph.build_aborted'], 1)
   })
 
   it('a black-box run stages no graph', async () => {

@@ -42,6 +42,7 @@ import {
   type ProveExploreInput,
   type ProveExploreOutcome,
 } from './prove-explore.ts'
+import { refusedExploreOutcome } from './prove-explore-refused.ts'
 import { releaseExploreFork } from './prove-fork-universe.ts'
 import {
   CANONICAL_PROVE_ORACLES,
@@ -127,7 +128,6 @@ import {
   capabilityPersonaFactsOf,
   disableConcurrentV8Recompilation,
 } from './prove-host-helpers.ts'
-import { NO_AUTO_SETTLE } from '../../core/ports/explore-auto-settle.ts'
 export {
   personaCapabilityVerdicts,
   disableConcurrentV8Recompilation,
@@ -148,16 +148,6 @@ const withCleanupWarnings = <T extends object>(
   out: T,
   warnings: readonly ProofCleanupWarning[],
 ): T => (warnings.length === 0 ? out : { ...out, cleanupWarnings: warnings })
-
-const EXPLORE_REFUSED_UNDER_PROMISE_HOOKS = Object.freeze({
-  ok: false,
-  exitCode: 1,
-  consoleLines: [],
-  notes: [],
-  exchanges: [],
-  browserExchanges: 0,
-  autoSettle: NO_AUTO_SETTLE,
-} as const)
 
 /**
  * Run `read` (host classification of a script-controlled failure reason) as a realm job through `scope.call`, under
@@ -500,18 +490,19 @@ export class CodingProveHost {
    * enters the origin quiesce barrier on the transport's own per-hop lease. It NEVER settles: no kernel, no finding;
    * its admitted planted owner readbacks are only listed (`autoMatrix`) for the run seam's two-round proof path.
    */
-  async runExploreScript(input: ProveExploreInput): Promise<ProveExploreOutcome> {
+  async runExploreScript(
+    input: ProveExploreInput,
+    /** The caller's upstream cancellation (as {@link runProofScriptDecisive}); recorded exchanges still settle. */
+    cancel: AbortSignal | null = null,
+  ): Promise<ProveExploreOutcome> {
     if (await promiseHooksActive()) {
       this.core.onCounter?.(`coding_prove.explore.failed.${HOST_PROMISE_HOOKS_ACTIVE}`)
-      return {
-        ...EXPLORE_REFUSED_UNDER_PROMISE_HOOKS,
-        error: {
-          name: 'Error',
-          message: HOST_PROMISE_HOOKS_ACTIVE_HINT,
-          errorClass: 'sandbox_timeout',
-          reasonCode: HOST_PROMISE_HOOKS_ACTIVE,
-        },
-      }
+      return refusedExploreOutcome({
+        name: 'Error',
+        message: HOST_PROMISE_HOOKS_ACTIVE_HINT,
+        errorClass: 'sandbox_timeout',
+        reasonCode: HOST_PROMISE_HOOKS_ACTIVE,
+      })
     }
     const timeoutMs = this.roundTimeoutOf(input?.timeoutMs)
     // The round reads only its args and host-stamped caller (C93 M1: its hops ride the caller's broker assignment).
@@ -541,7 +532,7 @@ export class CodingProveHost {
             notes,
             exchanges,
             io,
-            null, // explore rounds carry no upstream cancellation (their own timeout bounds them)
+            cancel,
           )
         opened = state
         diffCalls = sandbox.diffCalls
@@ -565,8 +556,10 @@ export class CodingProveHost {
       },
       {
         timeoutMs,
+        cancel,
         onCounter: this.core.onCounter,
-        reasonCodeOf: hostReasonCodeOf,
+        reasonCodeOf: err =>
+          err instanceof ProveRoundCancelledError ? 'run_aborted' : hostReasonCodeOf(err),
         errorClassOf: err =>
           err instanceof ProveHttpTransportError ? 'http_error' : 'script_error',
       },

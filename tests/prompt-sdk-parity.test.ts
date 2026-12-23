@@ -1,0 +1,138 @@
+/**
+ * Link 2 prompt / SDK parity (Rung 1, hermetic, `$0`, <5s; real renders, no internal mocks): what the prompt says about
+ * which universe a round reaches matches the host's fork custody, and the KV-shared head stays run-invariant.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
+import { SPAWN_WORKER_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import {
+  buildWorkerSystemPrompt,
+  NON_DESTRUCTIVE_SAFETY_RULES,
+  ROUND_TARGET_FACT,
+  type SwarmSessionKind,
+  type WorkerPromptRuntime,
+} from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE as CORE } from '../src/server/engine/coding-swarm/swarm-proof-api-preamble.ts'
+import {
+  renderKovoSdkDts,
+  renderSlimKovoSdkDts,
+} from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { classifyUnifiedKovoRun } from '../src/server/verify/coding-prove/kovo-run-unified-route.ts'
+import {
+  exploreForkStateOf,
+  exploreRoundCustodyOf,
+  hopCustodyOf,
+  newRoundForkLedger,
+  roundHopDialOf,
+} from '../src/server/verify/coding-prove/prove-fork-universe.ts'
+import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
+
+const KINDS: readonly SwarmSessionKind[] = ['root', 'child_audit', 'child_verify']
+const MARKER = '\nRun facts:\n'
+
+const runtime = (origin: string, persona: string, oracles: number): WorkerPromptRuntime => ({
+  allowedOrigins: [origin],
+  personas: [{ id: persona, authenticated: true, tenant: `${persona}-t`, role: 'member' }],
+  repo: null,
+  kernel: { listOracles: () => ORACLE_SPEC_REGISTRY.slice(oracles).map(s => s.canonicalName) },
+  telemetry: { recordCounter: () => {} },
+})
+
+const split = (origin: string, persona: string, oracles: number, kind: SwarmSessionKind) => {
+  const prompt = buildWorkerSystemPrompt(runtime(origin, persona, oracles), `${origin}/`, kind)
+  const parts = prompt.split(MARKER)
+  assert.equal(parts.length, 2, kind)
+  return { prompt, head: parts[0]!, facts: parts[1]! }
+}
+
+describe('KV prefix: one run-invariant head, the round-target fact in Run facts', () => {
+  for (const kind of KINDS)
+    it(kind, () => {
+      const a = split('https://app-a.test', 'alpha', 0, kind)
+      const b = split('https://app-b.test', 'beta', 1, kind)
+      assert.equal(a.head, b.head)
+      assert.ok(Buffer.byteLength(a.head) > 4096)
+      for (const { head, facts } of [a, b]) {
+        assert.equal(facts.split('\n').filter(l => l === ROUND_TARGET_FACT).length, 1)
+        assert.equal(head.includes(ROUND_TARGET_FACT), false)
+      }
+      assert.doesNotMatch(a.prompt, /listed below|reset writes automatically|kovo-run --prove/)
+    })
+})
+
+describe('fork-vs-live text matches the host fork custody', () => {
+  const origin = 'https://app-a.test'
+  const bound = {
+    forkUniverse: {
+      kind: 'bound' as const,
+      port: { fork: async () => ({ kind: 'unavailable' as const, reason: 'not_dialed' }) },
+    },
+  }
+  const unbound = { forkUniverse: { kind: 'unavailable' as const, reason: 'off_lab' } }
+  const custody = (core: typeof bound | typeof unbound) =>
+    exploreRoundCustodyOf({ explore: exploreForkStateOf(core, true) })
+
+  it('explore: every persona on a fork, the recon lane without one', () => {
+    assert.equal(custody(bound).exploreSendableAll, true)
+    assert.equal(custody(unbound).exploreSendableAll, false)
+    assert.match(
+      ROUND_TARGET_FACT,
+      /disposable copy of the target \(any persona, writes discarded\)/,
+    )
+    assert.match(
+      ROUND_TARGET_FACT,
+      /Off-lab, or when the lab cannot fork, explore reaches the live target too/,
+    )
+    assert.match(CORE, /any persona on a lab fork; without a fork, \[prove-only\] personas/)
+  })
+
+  it('prove: a proof round dials the live target even on a forkable lab', () => {
+    const dial = roundHopDialOf(
+      { fork: newRoundForkLedger(exploreForkStateOf(bound, false)) },
+      origin,
+    )
+    assert.equal(dial.kind, 'canonical')
+    assert.equal(hopCustodyOf({ onCounter: undefined }, false, dial), 'isolated_prove')
+    assert.match(ROUND_TARGET_FACT, /a kovo\.prove round sends to the live target/)
+    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.prove writes persist on the live target/)
+  })
+})
+
+describe('one kovo-run form, newPage and the 2x-run rule', () => {
+  it('delegation text names plain kovo-run, never --prove or a stop order', () => {
+    const brief = renderRootBrief({
+      target: 'https://app-a.test/',
+      targetMode: { kind: 'blackbox', liveBaseUrl: 'https://app-a.test' },
+      orientationCard: 'card',
+      maxChildren: 2,
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+    })
+    for (const text of [brief, SPAWN_WORKER_PI_TOOL.description]) {
+      assert.match(text, /kovo\.prove script \(plain `kovo-run`, no flag\)/)
+      assert.doesNotMatch(text, /--prove|then return|and returns/)
+    }
+  })
+
+  it('the documented routing is the real one: a kovo.prove script proves, any other explores', () => {
+    assert.equal(classifyUnifiedKovoRun({}, 'await kovo.prove({ probe: r })'), 'prove_inline')
+    assert.equal(classifyUnifiedKovoRun({}, "await alice.fetch('/')"), 'explore')
+    assert.match(
+      CORE,
+      /A script calling kovo\.prove\(\.\.\.\) runs TWICE on the live target with fresh mints and no reset/,
+    )
+    assert.match(CORE, /Any other script explores once\./)
+  })
+
+  it('newPage and the 2x rule reach both the prompt and the SDK; the slim index stays within 6144 bytes', () => {
+    const dts = renderKovoSdkDts()
+    assert.match(CORE, /await alice\.newPage\(\) is a Playwright page/)
+    assert.match(CORE, /Pages always load the live target, never a fork/)
+    assert.match(dts, /newPage\(\): Promise<KovoPage>/)
+    assert.match(dts, /always on the live target, closed at round end/)
+    assert.match(dts, /The script runs twice \(fresh mints, live target, no reset in between\)/)
+    assert.doesNotMatch(dts, /Never call account-deletion/)
+    assert.ok(Buffer.byteLength(renderSlimKovoSdkDts()) <= 6144)
+  })
+})

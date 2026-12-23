@@ -232,7 +232,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     for (const pivot of ['typedDenial=false', 'owner_does_not_outrank_probe', 'peer_pivot='])
       assert.equal(head.includes(pivot), false, `${kind}: ${pivot}`)
     assert.equal(head.split(NON_DESTRUCTIVE_SAFETY_RULES).length, 2, kind)
-    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /rounds reset writes automatically/)
+    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.prove writes persist on the live target/)
     const bash = tools.find(t => t.function.name === 'bash')!.function.description.split('\n')
     // The SDK docs pointer lives once, in the bash discovery line (the prompt never repeats it).
     assert.equal(prompt.includes(`${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}`), false, kind)
@@ -420,9 +420,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '2b8471edb2e08f8d157406c7de23b8cb8765f95b43afdfb9706bd8e06bb6a87e',
-    child_audit: '643cbc7f4237e0f467752fd83d2211c4ffdf06bde15efe2e08f24986837a2613',
-    child_verify: '8f10e919ee561adb7dc3d880acb09b55367bb5b80a541e2f73ec3f2caedf706f',
+    root: '1a0238a8b9d8154c7e60f197de4f34dbe12c19f2080a8eead9ca8696673c698a',
+    child_audit: '6e5116df6f7f341e6f98996d269e87490c85787a6ceb63adaef7074fe313ace6',
+    child_verify: '915440389af98c25214ac65afac9a592d6695ef71dfec02886ff38320cec28d2',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -1946,13 +1946,12 @@ test("Check 23: kovo.http csrf:'omit' is one contract across the sandbox parser,
   assert.equal(omit.req.csrf, 'omit')
   assert.equal(normalizeProveHttpCall('victim', '/p', {}).req.csrf, undefined, 'absent = host auto binding')
   assert.throws(() => normalizeProveHttpCall('victim', '/p', { csrf: 'none' }), /"csrf" must be 'auto' or 'omit'/)
-  // SDK guidance (kovo.d.ts): the option, the host auto-binding it disables, the probe rule, the trace tag, and the
-  // seeded-persona destructive-call warning all ship together.
+  // SDK guidance (kovo.d.ts): the option, the host auto-binding it disables, the probe rule, and the trace tag
+  // all ship together.
   const dts = renderKovoSdkDts()
   assert.ok(dts.includes("csrf?: 'auto' | 'omit'"), 'kovo.d.ts declares csrf')
   for (const phrase of ['binds the persona jar', 'every csrf_bypass `probe` slot needs it', 'host:[...]'])
     assert.ok(dts.includes(phrase), `kovo.d.ts documents: ${phrase}`)
-  assert.ok(dts.includes('Never call account-deletion'), 'kovo.d.ts warns against destructive seeded-persona calls')
 })
 
 test('Check 24: the intra_tenant_rbac help states the sibling-GET ancestor-prefix contract the premise resolver checks', () => {

@@ -373,7 +373,7 @@ function graphOf(s: Scenario): Promise<string> {
     writeFileSync(join(repo, path), text)
   }
   const db = join(graphRoot, `${s.id}.sqlite`)
-  const built = buildCodeGraph(repo, db).then(() => db)
+  const built = buildCodeGraph(repo, db, null).then(() => db)
   graphs.set(s.id, built)
   return built
 }

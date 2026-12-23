@@ -407,10 +407,27 @@ interface ReadbackBody {
 }
 
 /**
+ * K3: no object anywhere in `json` is a structured-failure envelope (`{"success":false}`, a nested `error`, ...), walked
+ * with an explicit stack so the whole decoded tree is read (no depth ceiling: a parsed document is finite).
+ */
+function failureFree(json: unknown): boolean {
+  const stack: unknown[] = [json]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (node === null || typeof node !== 'object') continue
+    if (H.isStructuredFailure(node)) return false
+    for (const v of Object.values(node)) stack.push(v)
+  }
+  return true
+}
+
+/**
  * ORACLE-SHAPE-B2 canary delta of a strictly-ordered before / after readback pair on one reader: the after canary
  * coordinates (JSON leaf paths; when BOTH bodies are non-blank non-JSON `text/html`, one whole HTML text node), else
- * the reject code. The before body never carries the canary (raw, char-referenced or in its JSON) and a JSON pair must
- * change. Reflection by the readbacks' own requests stays the caller's veto.
+ * the reject code. K3: a JSON array readback credits only when BOTH bodies are non-HTML JSON arrays, the after one
+ * non-empty, and no nested object is a failure envelope; its canary must be an exact leaf (never a substring). The
+ * before body never carries the canary (raw, char-referenced or in its JSON) and a JSON pair must change. Reflection
+ * by the readbacks' own requests stays the caller's veto.
  */
 export function canaryReadbackDelta(
   before: ReadbackBody,
@@ -418,8 +435,13 @@ export function canaryReadbackDelta(
   canary: string,
 ): readonly string[] | 'readback_failed' | 'canary_preexisting' | 'state_not_persisted' {
   const html = [before, after].every(r => r.isHtml && r.json === undefined && r.text.trim() !== '')
+  const list =
+    !html &&
+    [before, after].every(r => !r.isHtml && Array.isArray(r.json) && failureFree(r.json)) &&
+    (after.json as readonly unknown[]).length > 0
   if (
     !html &&
+    !list &&
     (!H.isSubstantiveObject(after.json) ||
       before.isHtml ||
       after.isHtml ||

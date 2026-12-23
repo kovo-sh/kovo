@@ -14,6 +14,8 @@
  * (delay >= 1000 ms), plus outbound TCP sockets / IPC pipes via `net.Socket#connect` (enforce mode only).
  * The preload never enables `async_hooks` hooks: promise hooks would let a watchdog-terminated proof-realm
  * drain abort the test process ("async hook stack has become corrupted"; `prove-realm-microtasks.ts`).
+ * Main thread only: a `Worker` inherits this `--import` and `--test-force-exit`, and an `after` hook there would start a
+ * second `node:test` root whose force-exit handler spins until the worker's heap is exhausted.
  * A SIGTERM handler dumps live tracked handles so an outer timeout names the exact leaker, then arms a 2s SIGKILL so a
  * test's own SIGTERM listener can never keep a timed-out `node --test` process spinning.
  */
@@ -25,6 +27,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { after } from 'node:test'
 import timers from 'node:timers'
 import { fileURLToPath } from 'node:url'
+import { isMainThread } from 'node:worker_threads'
 import { resourceDelta } from './resource-delta.mts'
 
 type LeakMode = 'enforce' | 'report' | 'off'
@@ -235,7 +238,7 @@ async function settleLeaks(): Promise<TrackedHandle[]> {
   }
 }
 
-if (mode !== 'off') {
+if (mode !== 'off' && isMainThread) {
   // Materialize stdio pipes before tracking so they are part of the load-time snapshot.
   void process.stdout
   void process.stderr

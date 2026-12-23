@@ -49,7 +49,7 @@ const OPTS = {
 
 async function graph(files: Readonly<Record<string, string>>) {
   const db = join(tmp(), 'g.sqlite')
-  const stats = await buildCodeGraph(repo(files), db)
+  const stats = await buildCodeGraph(repo(files), db, null)
   const ask = (argv: string[], without: string | null = null) =>
     runCodeGraphQuery(db, argv, { ...OPTS, without })
   return { stats, ask, stderr: (argv: string[]) => ask(argv).stderr.join('\n') }
@@ -202,6 +202,7 @@ describe('the plane states whether the graph is pending, failed or absent', () =
       (n, d = 1) => {
         counters[n] = (counters[n] ?? 0) + d
       },
+      new AbortController().signal,
     )
     assert.match(ask(shared).text, /still building; use rg now and retry on a later turn/)
     assert.match(codeGraphOpeningLine(planeOf(shared), 'root'), /^Code graph: still building/)
@@ -214,9 +215,8 @@ describe('the plane states whether the graph is pending, failed or absent', () =
   it('a failed build reports its cause and says not to retry', async () => {
     const shared = tmp()
     const counters: Record<string, number> = {}
-    await stageCodeGraph(repo({ 'only.ts': POISON }), shared, (n, d = 1) => {
-      counters[n] = (counters[n] ?? 0) + d
-    })
+    const bump = (n: string, d = 1) => void (counters[n] = (counters[n] ?? 0) + d)
+    await stageCodeGraph(repo({ 'only.ts': POISON }), shared, bump, new AbortController().signal)
     assert.equal(counters['surface.code_graph.build_failed'], 1)
     const r = ask(shared)
     assert.equal(r.exitCode, 1)

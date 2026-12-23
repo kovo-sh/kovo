@@ -622,9 +622,13 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
     const [pxs, sxs] = [par.arms, ser1.arms]
     if (pxs.length < MIN_RACE_ARMS || pxs.length <= limit) return fail('batch_too_small')
     if (sxs.length !== pxs.length) return fail('twin_size_mismatch')
-    const t = H.targetOf(pxs[0]!.exchange)!
-    if (![...pxs, ...sxs].every(a => H.sameTarget(t, H.targetOf(a.exchange)!)))
-      return fail('target_mismatch')
+    // K11: one target per run. Across runs the twins bind below: the token-folded request signature, then `bindTwins`
+    // (decoded operation via `bindEvidence`: transport, method, path template and origin).
+    const runTarget = (xs: readonly MixedRaceArm[]) => {
+      const t = H.targetOf(xs[0]!.exchange)!
+      return xs.every(a => H.sameTarget(t, H.targetOf(a.exchange)!))
+    }
+    if (!runTarget(pxs) || !runTarget(sxs)) return fail('target_mismatch')
     const own = freshStateTokens(
       views,
       forgedEx,
