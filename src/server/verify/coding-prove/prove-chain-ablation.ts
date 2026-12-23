@@ -51,7 +51,7 @@ export function chainAblationActorOf(persona: string, authenticated: boolean): s
 }
 
 /** One hop's handle-bearing request pieces (the script's raw request, before mint substitution). */
-interface ProveRawWire {
+export interface ProveRawWire {
   readonly url: string
   readonly headers: Readonly<Record<string, string>>
   readonly wireBody: ProveWireBody | undefined
