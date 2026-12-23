@@ -15,6 +15,9 @@
  *    every decoded hop, so an owner key sent only as `?<key>` never reached the owner-sent veto);
  *  - `response-headers-dropped` (QA-CAAB-B): a function reading a response body plane (`<planes>.response.text`) that
  *    never reads `responseHeaders` (a `302 Location` names an id with no body; the primitive keeps the body only).
+ *  - `step-json-plane-dropped` (c60-1f2295d7b9): in an `ImpactStep`-shaped veto module ({@link STEP_PLANE_VETOES}), a
+ *    function reading a step's raw `.step.body` that never reads `.json` (a pre-parsed JSON-only step has no `body`, so
+ *    the publicness veto went blind while the credit paths read `step.json`).
  * Anywhere under `src/server/kernel/**` but the primitive, a declared `multipartFramingValues` is the deleted ad-hoc
  * reader coming back (`ad-hoc-request-plane`), and a declared sealed-request or literal-token request reader
  * (`sealedRequestOf`, `requestContainsLiteral`, `requestCarriesLiteral`, `requestPlaneTexts`) is a second implementation
@@ -58,6 +61,9 @@ const MIGRATED: readonly (readonly [string, FoldedRecord])[] = [
     { kind: 'kept', why: 'value-at-path credit reads and union readings beside raw sealed text' },
   ],
 ]
+
+/** c60-1f2295d7b9: `ImpactStep`-shaped veto modules whose step reads hold `.json` beside `.step.body`. */
+const STEP_PLANE_VETOES: readonly string[] = [`${KERNEL}/causal/anon-read-entitlement.ts`]
 
 interface Hit {
   readonly line: number
@@ -106,7 +112,21 @@ function planeSubset(n: ts.Node): string | null {
   return null
 }
 
-function scan(sf: ts.SourceFile, folded: FoldedRecord | null): { hits: Hit[]; routed: boolean } {
+/** `<x>.step.body` / `step.body` read in a function that never reads a `.json` plane. */
+function stepJsonDropped(n: ts.Node): boolean {
+  if (!ts.isPropertyAccessExpression(n) || n.name.text !== 'body') return false
+  const r = n.expression
+  const onStep =
+    (ts.isIdentifier(r) && r.text === 'step') ||
+    (ts.isPropertyAccessExpression(r) && r.name.text === 'step')
+  return onStep && !reads(enclosingFunction(n), 'json')
+}
+
+function scan(
+  sf: ts.SourceFile,
+  folded: FoldedRecord | null,
+  stepVeto: boolean,
+): { hits: Hit[]; routed: boolean } {
   const hits: Hit[] = []
   let routed = false
   const at = (n: ts.Node, shape: string): void =>
@@ -126,6 +146,7 @@ function scan(sf: ts.SourceFile, folded: FoldedRecord | null): { hits: Hit[]; ro
     }
     const subset = folded === null ? null : planeSubset(n)
     if (subset !== null) at(n, subset)
+    if (stepVeto && stepJsonDropped(n)) at(n, 'step-json-plane-dropped')
     if (
       folded?.kind === 'banned' &&
       ts.isPropertyAccessExpression(n) &&
@@ -143,25 +164,33 @@ function check(ctx: RepoInvariantContext): string[] {
   if (!ctx.exists(PRIMITIVE) || !ctx.read(PRIMITIVE).includes(`export function ${ENTRY}(`))
     out.push(`${PRIMITIVE}: the shared \`${ENTRY}\` primitive is missing`)
   const migrated = new Map(MIGRATED)
-  for (const [rel] of MIGRATED)
+  for (const rel of [...MIGRATED.map(([r]) => r), ...STEP_PLANE_VETOES])
     if (!ctx.exists(rel)) out.push(`${rel}: migrated veto module vanished (fail closed)`)
   for (const rel of ctx.files(KERNEL)) {
     if (!rel.endsWith('.ts') || rel === PRIMITIVE) continue
     const folded = migrated.get(rel) ?? null
+    const stepVeto = STEP_PLANE_VETOES.includes(rel)
     const text = ctx.read(rel)
-    if (folded === null && ![ADHOC_READER, ...PRIMITIVE_READERS].some(r => text.includes(r)))
+    if (
+      folded === null &&
+      !stepVeto &&
+      ![ADHOC_READER, ...PRIMITIVE_READERS].some(r => text.includes(r))
+    )
       continue
-    const { hits, routed } = scan(ctx.sourceFile(rel), folded)
+    const { hits, routed } = scan(ctx.sourceFile(rel), folded, stepVeto)
     if (folded !== null && !routed)
       out.push(
         `${rel}: principal-planes-unrouted: a migrated veto module reads no plane through \`${ENTRY}\` (${PRIMITIVE})`,
       )
     for (const h of hits)
       out.push(
-        h.shape === 'second-request-reader'
-          ? `${rel}:${h.line} ${h.shape}: \`${h.text}\` re-implements a request reader the primitive owns; ` +
+        h.shape === 'step-json-plane-dropped'
+          ? `${rel}:${h.line} ${h.shape}: \`${h.text}\` reads a step's raw body without its \`json\` plane; ` +
+              'read the whole response plane (body, json and every response header)'
+          : h.shape === 'second-request-reader'
+            ? `${rel}:${h.line} ${h.shape}: \`${h.text}\` re-implements a request reader the primitive owns; ` +
               `import it from ${PRIMITIVE}`
-          : `${rel}:${h.line} ${h.shape}: \`${h.text}\` reads one plane at a time; read every request plane, ` +
+            : `${rel}:${h.line} ${h.shape}: \`${h.text}\` reads one plane at a time; read every request plane, ` +
               `the raw response wire through \`${ENTRY}\` (${PRIMITIVE}) and every response header`,
       )
   }
@@ -173,8 +202,15 @@ const PRIMITIVE_STUB =
 const routedModule = (body: string): string =>
   `import { principalPlanesOf } from './principal-planes.ts'\n${body}\n`
 const HELPERS = `${KERNEL}/support/tenancy-visibility-helpers.ts`
+const ANON_READ = `${KERNEL}/causal/anon-read-entitlement.ts`
 const CLEAN: Readonly<Record<string, string>> = {
   [PRIMITIVE]: PRIMITIVE_STUB,
+  [ANON_READ]: [
+    'const plane = s => [s.body ?? "", s.json !== undefined ? JSON.stringify(s.json) : ""].join("\\n")',
+    'export const entitled = (es, h) => es.find(e => containsToken(plane(e.step), h))',
+    'export const raw = e => [e.step.body, e.step.json]',
+    '',
+  ].join('\n'),
   [HELPERS]: [
     "import { sealedRequestOf } from './principal-planes.ts'",
     "export { requestContainsLiteral, sealedRequestOf } from './principal-planes.ts'",
@@ -201,6 +237,8 @@ const CLEAN: Readonly<Record<string, string>> = {
 }
 const VIOLATING: Readonly<Record<string, string>> = {
   ...CLEAN,
+  [ANON_READ]:
+    "export const entitled = (es, h) => es.find(e => containsToken(e.step.body ?? '', h))\n",
   [HELPERS]: [
     'export function sealedRequestOf(f) {',
     '  return f.body',

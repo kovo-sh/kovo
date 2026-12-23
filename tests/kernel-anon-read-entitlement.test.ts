@@ -66,3 +66,57 @@ test('every 1-change twin of the entitled read is not entitled', () => {
   assert.equal(judge(foreign), 'not_entitled')
   assert.equal(judge({ ...entry('list', 'GET', PATH, 200, listing), origin: '' }), 'not_entitled')
 })
+
+// c60-1f2295d7b9: a pre-parsed JSON-only anonymous read (`body` unset) is read through its `json` plane, as the credit
+// paths (`mintedIds`, `skeletonOf`, `isSoftDenied`) read it: the handle on `json` alone always vetoes as public.
+const jsonOnly = (json: unknown, headers?: Record<string, string>): E => ({
+  exchangeId: 'list',
+  origin: 'http://127.0.0.1:4410',
+  step: {
+    method: 'GET',
+    pathAndQuery: PATH,
+    status: 200,
+    json,
+    ...(headers ? { responseHeaders: headers } : {}),
+  } as unknown as ImpactStep,
+  anon: true,
+})
+
+test('a JSON-only anonymous read carrying the owner handle on its json plane is entitled (direct, nested, listed)', () => {
+  for (const json of [
+    { id: 'cm_7f3a91' },
+    { data: { comment: { id: 'cm_7f3a91' } } },
+    { items: [{ id: 'cm_0aa001' }, { id: 'cm_7f3a91', text: 'nice post' }] },
+    [{ text: 'nice post', id: 'cm_7f3a91' }],
+    { byId: { cm_7f3a91: { text: 'nice post' } } },
+  ]) {
+    const read = jsonOnly(json)
+    assert.equal(read.step.body, undefined)
+    assert.deepEqual(anonReadEntitlement([read, probe], probe, 'cm_7f3a91', ports), {
+      kind: 'entitled',
+      readExchangeId: 'list',
+      handle: 'cm_7f3a91',
+    })
+  }
+  // A served response header naming the handle is on the same response plane.
+  assert.equal(
+    judge(jsonOnly({ ok: true }, { link: '</api/comments/cm_7f3a91>; rel="item"' })),
+    'entitled',
+  )
+})
+
+test('a JSON-only anonymous read without the owner handle stays not entitled (genuine private resource)', () => {
+  for (const json of [
+    { items: [] },
+    { items: [{ id: 'cm_0aa001' }] },
+    { id: 'cm_7f3a910' },
+    { data: { id: 'xcm_7f3a91' } },
+  ])
+    assert.equal(judge(jsonOnly(json)), 'not_entitled', JSON.stringify(json))
+  // Each 1-change twin of an entitled JSON-only read still holds on the json plane.
+  const at = { id: 'cm_7f3a91' }
+  assert.equal(judge({ ...jsonOnly(at), anon: false }), 'not_entitled')
+  assert.equal(judge({ ...jsonOnly(at), origin: 'http://127.0.0.1:4411' }), 'not_entitled')
+  const refused = jsonOnly(at)
+  assert.equal(judge({ ...refused, step: { ...refused.step, status: 403 } }), 'not_entitled')
+})
