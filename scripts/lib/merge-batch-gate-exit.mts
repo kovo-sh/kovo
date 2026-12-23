@@ -4,16 +4,16 @@
  *   - `runLogged`: a gate child's shell-convention status (a kill is 128 + n, a spawn failure 127), never `?? 1`;
  *   - `gateOutcome`: exit 75 (worker-gate INFRA_FAULT / remote-gate no verdict), a kill or a spawn failure is
  *     `unavailable` (GATE_UNAVAILABLE, retried), only a gate that ran and exited is pass / fail;
- *   - `preflightReviewStatus`: a failed preflight kernel review blocks only a branch whose own diff touches the
- *     kernel lane; with no kernel-lane path the checker itself faulted (timeout, spawn error, no JSON), which is
- *     transient (GATE_UNAVAILABLE), exactly like land()'s landing-tip review.
+ *   - `preflightReviewStatus`: a preflight kernel review `violation` is a verdict the checker returned (its
+ *     timeout / spawn error / missing JSON already arrive as `infra_fault`, the only transient path), so it is
+ *     terminal (BLOCKED_KERNEL_REVIEW) whether or not the branch's own diff touches the kernel lane: a corpus
+ *     case cited by an accepted post-review closure refuses a test-only branch deterministically, and re-queuing
+ *     it as GATE_UNAVAILABLE re-runs the same refusal forever.
  */
 import { spawn } from 'node:child_process'
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
-import { partitionKernelMembers } from './merge-batch-kernel-isolation.mts'
 import {
-  blameVerdict,
   closeExit,
   exitStatus,
   foldInfraVerdict,
@@ -90,19 +90,13 @@ export function gateOutcome(rc: number, host: string): GateOutcome {
   })
 }
 
-/** Queue status + note of one branch whose preflight review (`<baseSha>..<tip>`) failed with `note`. */
-export function preflightReviewStatus<B extends { readonly sha: string }>(req: {
-  readonly repo: string
-  readonly baseSha: string
-  readonly tip: string
-  readonly member: B
+/** Fallback block reason when the checker refused without a note. */
+const PREFLIGHT_REVIEW_DEFAULT_NOTE = 'independent kernel review lane (R3-05) required'
+
+/** Queue status + note of one branch whose single-member preflight review returned a `violation` verdict. */
+export function preflightReviewStatus(req: { readonly note: string }): {
+  readonly status: 'BLOCKED_KERNEL_REVIEW'
   readonly note: string
-}): { readonly status: 'BLOCKED_KERNEL_REVIEW' | 'GATE_UNAVAILABLE'; readonly note: string } {
-  const iso = partitionKernelMembers({ ...req, members: [req.member] })
-  const blame = blameVerdict(iso.kernel, 'no kernel-lane path in this branch')
-  if (blame.kind === 'inconclusive')
-    return { status: 'GATE_UNAVAILABLE', note: `preflight R3-05 review faulted: ${req.note}` }
-  // Single-member preflight: the reviewer's own note is the block reason; an unreadable manifest (failClosed)
-  // only means the branch is blamed fail-closed, which BLOCKED_KERNEL_REVIEW already states.
-  return { status: 'BLOCKED_KERNEL_REVIEW', note: req.note }
+} {
+  return { status: 'BLOCKED_KERNEL_REVIEW', note: req.note || PREFLIGHT_REVIEW_DEFAULT_NOTE }
 }
