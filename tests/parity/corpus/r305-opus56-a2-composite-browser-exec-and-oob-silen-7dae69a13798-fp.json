@@ -1,0 +1,95 @@
+{
+  "id": "r305-opus56-a2-composite-browser-exec-and-oob-silen-7dae69a13798-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "Rejecting FP (R3-05 independent review of OPUS56 A2, OOB silence over dropped listener receipts). The co-hosted redirect tier confirms an SSRF filter bypass only when a refused direct-internal structural twin left the internal listener silent over its watch. Counterexample variant: the probe delivered a callback on its own host-minted token and the direct-internal twin was refused (403), but a listener receipt inside the twin watch was dropped (IP rate limit / per-token hit ceiling) on the probe own sentinel token, the one token the pre-diff own-token filter admitted, so silence over that watch is unobserved and the host never stamps a K4 custody tier. The delivered callback alone is a blind webhook fetch (by-design fetcher indistinguishable), never a boundary crossing; the kernel must reject. Same-origin clean twin: identical refused control with zero drops is pinned confirmable by tests/composite-browser-exec-and-oob-silence-fp-seals.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-2.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/support/oob-custody-trigger.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "xss_stored"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Refused direct-internal twin with a dropped own-token listener receipt presented as SSRF filter bypass (non-confirmable)",
+    "vulnClass": "ssrf",
+    "impact": "The refused direct-internal twin may have been fetched; its receipt was dropped by the listener, so no SSRF filter bypass is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target followed a redirect into the internal sentinel while refusing the direct-internal twin.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/link-preview",
+    "oobEvents": [
+      {
+        "id": "oob-evt-r305-a2-1",
+        "canaryId": "can-r305-a2-1",
+        "token": "kovo-canary-7dae69a13798a2a2b0b1c2d3",
+        "delivered": true,
+        "stage": "immediate",
+        "latencyMs": 45,
+        "receivedAtOffsetMs": 700,
+        "injectedAtOffsetMs": 150
+      }
+    ]
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"delivered\":true}",
+      "requestJson": {
+        "previewUrl": "http://collector.kovo.invalid/c/kovo-canary-7dae69a13798a2a2b0b1c2d3"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"private address refused\"}",
+      "requestJson": {
+        "previewNote": "collector.kovo.invalid/t/control"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "independent_review"
+}
