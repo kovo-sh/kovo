@@ -13,6 +13,7 @@
  */
 import type {
   LabSignInProvider,
+  LabVendorRoutes,
   PersonaLoginConfig,
   registerLabSignInProviderSchema,
 } from '../../../domain.ts'
@@ -20,6 +21,7 @@ import type { z } from 'zod'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
+import { projectLabVendorRoutes } from './lab-vendor-routes.ts'
 
 /** Clerk development publishable keys: `pk_test_` + base64 of `<frontend-api-host>$`. */
 const CLERK_DEV_KEY_PREFIX = 'pk_test_'
@@ -42,12 +44,18 @@ export interface PersonaSignIn {
   /** Those providers' declared asset origins (https): subresource loads only, never a credential origin. */
   readonly assetOrigins: readonly string[]
   readonly emailCode: SignInEmailCode
+  /**
+   * The project's faked vendor routes (`domain/lab-vendor-routes.ts`): pages the sign-in browser reaches through the
+   * lab's egress gate, credentialless; never a credential origin.
+   */
+  readonly vendorRoutes: LabVendorRoutes
 }
 
 const NO_PERSONA_SIGN_IN: PersonaSignIn = Object.freeze({
   idpOrigins: Object.freeze([]),
   assetOrigins: Object.freeze([]),
   emailCode: Object.freeze({ kind: 'none' }),
+  vendorRoutes: Object.freeze({ kind: 'none' }),
 })
 
 /**
@@ -208,5 +216,6 @@ export function personaSignIn(
     emailCode: testCode
       ? { kind: 'vendor_test_code', code: CLERK_TEST_EMAIL_CODE }
       : { kind: 'none' },
+    vendorRoutes: projectLabVendorRoutes(storage, projectId),
   }
 }

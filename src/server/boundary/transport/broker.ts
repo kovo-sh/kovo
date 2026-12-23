@@ -7,7 +7,7 @@
  */
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import {
-  type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier,
+  type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabVendorRoutes,
 } from '../../../domain.ts'
 import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import { EgressGateway } from '../egress/gateway.ts'
@@ -147,6 +147,12 @@ export type Grant = {
    * physical one (`broker-origin-remap.ts`); every other grant on the broker is untouched. Absent = no remap.
    */
   originRemap?: GrantLoopbackOriginRemap
+  /**
+   * Local-lab only: the project's faked vendor routes (`boundary/egress/lab-vendor-route.ts`). The scoped browser answers
+   * their pages through the lab's egress gate, outside the broker (never a scan target). Absent = no routes: vendor
+   * hosts keep their ordinary (out-of-scope) verdict.
+   */
+  labVendorRoutes?: LabVendorRoutes
   /**
    * Durable, route-scoped operator lease (Run approval_leases). A match authorizes the normalized
    * route across probe iterations and replays; it never widens origin scope.

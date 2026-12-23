@@ -39,6 +39,7 @@ import type {
 import type { BrowserHarvestMode } from './scoped-browser-types.ts'
 import { isFrameworkRpcPost } from './scoped-browser-request-policy.ts'
 import { wireGuardRefuses, type BrowserRequestGuard } from './wire-tap-request-guard.ts'
+import { answerLabVendorRequest } from './wire-tap-lab-vendor.ts'
 import {
   brokerBodyFieldsOf, browserForwardedHeaders, isImmutableCacheControl, isStaticResourceType, tappedBodyOf, tappedBodyText,
   variesOnCredentials, type TappedBody, type TappedBodySource,
@@ -717,6 +718,8 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   const req: TappedRequest = {
     url, method, headers, body: tappedBodyText(wireBody), wireBody, resourceType: request.resourceType(), navigation,
   }
+  // A faked vendor page of the lab: answered through the lab gate, outside the broker (`wire-tap-lab-vendor.ts`).
+  if (await answerLabVendorRequest(route, context, site, req)) return
   const tap = openLedgerTap(site, req)
   const { grant } = site
 

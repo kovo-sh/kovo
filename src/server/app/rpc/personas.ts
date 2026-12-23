@@ -5,6 +5,7 @@ import {
   updateProjectPersona,
 } from '../../boundary/custody/vault.ts'
 import { registerLabSignInProvider as registerProvider } from '../../boundary/custody/lab-sign-in-providers.ts'
+import { registerLabVendorRoutes as registerRoutes } from '../../boundary/custody/lab-vendor-routes.ts'
 import { testPersonaAuth } from '../../worker-session-reader.ts'
 import type { ActionContext } from '../action-context.ts'
 
@@ -24,6 +25,10 @@ function registerLabSignInProvider({ store }: ActionContext, data: Parameters<ty
   return registerProvider(store(), data)
 }
 
+function registerLabVendorRoutes({ store }: ActionContext, data: Parameters<typeof registerRoutes>[1]) {
+  return registerRoutes(store(), data)
+}
+
 function checkPersonaAuth({ store, execution }: ActionContext, data: Parameters<typeof testPersonaAuth>[2]) {
   return testPersonaAuth(store(), execution().broker, data, execution().personaAuth)
 }
@@ -34,5 +39,6 @@ export const personasRpc = Object.freeze({
   updatePersona,
   removePersona,
   registerLabSignInProvider,
+  registerLabVendorRoutes,
   checkPersonaAuth,
 })

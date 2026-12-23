@@ -44,6 +44,7 @@ const CORE_SCHEMA_DDL = `
           lab_config TEXT,
           sandbox_write_allowlist TEXT NOT NULL DEFAULT '[]',
           lab_sign_in_providers TEXT NOT NULL DEFAULT '[]',
+          lab_vendor_routes TEXT NOT NULL DEFAULT '{"kind":"none"}',
           created_at INTEGER NOT NULL
         );
 

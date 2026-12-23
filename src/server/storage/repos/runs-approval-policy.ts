@@ -307,6 +307,21 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
     )
   }
 
+  /** Whether `origin` is one of the project's registered faked vendor hosts (`domain/lab-vendor-routes.ts`). */
+  private isLabVendorOrigin(projectId: string, origin: string): boolean {
+    const row = this.session.db
+      .select({ routes: tables.projects.labVendorRoutes })
+      .from(tables.projects)
+      .where(eq(tables.projects.id, projectId))
+      .get()
+    const routes = row?.routes
+    if (routes === undefined || routes.kind !== 'gate') return false
+    const url = URL.parse(origin)
+    return (
+      url !== null && url.protocol === 'https:' && routes.hosts.some(h => h.host === url.hostname)
+    )
+  }
+
   /**
    * Canonical server-side gate for every dynamic/automatic scope admission (Phase-0 subdomain
    * auto-admit, local-lab runner boot, etc.). Enforces operator-declined persistence (`R2-H-5`),
@@ -327,6 +342,7 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
       | 'already_approved'
       | 'declined_by_operator'
       | 'third_party'
+      | 'lab_vendor_host'
       | 'run_ended'
       | 'invalid_origin'
     candidate?: Candidate
@@ -347,6 +363,13 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
           assetOriginForEnvironment(project.environment).parse(normalizedOrigin)
         } catch {
           return { admitted: false, reason: 'invalid_origin', scopeRevision: run.scopeRevision }
+        }
+        // A faked vendor page of the project's lab is navigable through the lab gate, never a scan target.
+        if (
+          project.environment === 'local-lab' &&
+          this.isLabVendorOrigin(project.id, normalizedOrigin)
+        ) {
+          return { admitted: false, reason: 'lab_vendor_host', scopeRevision: run.scopeRevision }
         }
 
         this.suggestCandidateHost(

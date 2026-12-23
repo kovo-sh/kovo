@@ -8,6 +8,7 @@ import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { redact } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { matchLabVendorHost, NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
 import type { Grant } from '../transport/broker.ts'
 import type { TappedNavigation } from './wire-tap-document-load.ts'
 import { deniedRequestOf, type DeniedRequest } from './wire-tap-nav-ledger.ts'
@@ -22,7 +23,7 @@ interface NavigationRequest {
 
 /** The visit scope navigation helpers read (structurally a `WireTapSite`). */
 interface NavigationScope {
-  readonly grant: Pick<Grant, 'canRead'>
+  readonly grant: Pick<Grant, 'canRead' | 'labVendorRoutes'>
   readonly pageOrigin: string
   readonly secrets: readonly NamedSecret[]
   readonly onDenied: (denied: DeniedRequest) => void
@@ -106,7 +107,10 @@ export function documentRedirectTarget(
   if (
     target === null ||
     (target.protocol !== 'http:' && target.protocol !== 'https:') ||
-    !site.grant.canRead(target.origin)
+    // A faked vendor page of the lab (`lab-vendor-route.ts`) is followed, and answered through the lab gate.
+    (!site.grant.canRead(target.origin) &&
+      matchLabVendorHost(site.grant.labVendorRoutes ?? NO_LAB_VENDOR_ROUTES, target).kind !==
+        'vendor')
   ) {
     const href = target?.href ?? raw
     site.onDenied(deniedRequestOf(href, req.navigation, { kind: 'redirect_refused' }))

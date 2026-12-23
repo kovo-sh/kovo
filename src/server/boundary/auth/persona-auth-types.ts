@@ -124,10 +124,16 @@ interface PlaywrightFormRoute {
     method?(): string
     resourceType?(): string
     headers?(): Record<string, string>
+    postDataBuffer?(): Buffer | null
   }
   abort(errorCode?: string): Promise<void>
   continue(): Promise<void>
-  fulfill?(options: { status?: number; contentType?: string; body?: string }): Promise<void>
+  fulfill?(options: {
+    status?: number
+    contentType?: string
+    headers?: Record<string, string>
+    body?: string | Buffer
+  }): Promise<void>
 }
 
 export interface PlaywrightFormContext {

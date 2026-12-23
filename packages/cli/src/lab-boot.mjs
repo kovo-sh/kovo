@@ -88,6 +88,7 @@ import {
   oneShotOutcome,
   oneShotServices,
 } from './lab-oneshot.mjs'
+import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
@@ -690,6 +691,10 @@ async function bootLab(ctx, input, secrets, egress) {
     const provider = await registerLabSignIn(input.rpc, registered.projectId, signIn)
     if (provider.kind === 'failed') return failed('register', 'kovo', [], redactText(provider.reason))
   }
+  // Kovo's browsers reach the faked vendor hosts through this gate, as the app does (`lab-vendor-routes.mjs`).
+  const gateAddress = plan.subnets.lab[network.key].gate
+  const routed = await registerLabVendorRoutes(input.rpc, vendorRoutesRequest(registered.projectId, transparent, gateAddress))
+  if (routed.kind === 'failed') return failed('register', 'kovo', [], redactText(routed.reason))
   const restore = { args: base, override, service, network: network.name, alias, root: input.labRoot, composeFile: shown }
   writeLabRecord(input.home, project, { projectId: registered.projectId, origin, restore, hostPorts: [] })
   const copied = await copyRepo(ctx, engine, kovo.id, repoDir, registered.projectId)

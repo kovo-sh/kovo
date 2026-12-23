@@ -16,6 +16,7 @@
  */
 import type {
   LabSignInProvider,
+  LabVendorRoutes,
   PersonaAuthKind,
   PersonaLoginConfig,
   PersonaPrivilege,
@@ -107,6 +108,10 @@ export interface BoundaryRowsPort {
   projectLabSignInProviders(projectId: string): LabSignInProvider[]
   /** Replace the project's lab sign-in identity providers (one per vendor; the caller admitted every entry). */
   setProjectLabSignInProviders(projectId: string, providers: readonly LabSignInProvider[]): void
+  /** The faked vendor routes `kovo lab boot` registered for the project (`domain/lab-vendor-routes.ts`). */
+  projectLabVendorRoutes(projectId: string): LabVendorRoutes
+  /** Replace the project's faked vendor routes (the caller admitted them). */
+  setProjectLabVendorRoutes(projectId: string, routes: LabVendorRoutes): void
   /** `(origin, thirdParty)` for every asset of the project. */
   projectAssetOrigins(projectId: string): Array<{ origin: string; thirdParty: boolean }>
   /** `runId` when it belongs to the project in this workspace, else `null`. */

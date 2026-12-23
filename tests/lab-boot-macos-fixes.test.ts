@@ -122,6 +122,7 @@ function world(f: F, s: Scenario) {
     if (name === 'projectData') return { assets: [{ origin: f.origin('web', 3000) }] }
     if (name === 'createProject') return { id: NEW_ID }
     if (name === 'addProjectAsset') return { ok: data.projectId }
+    if (name === 'registerLabVendorRoutes') return { hosts: [] }
     return assert.fail(name)
   }
   const boot = (service: string | null = null, port: number | null = null) =>
@@ -176,7 +177,7 @@ test('a lost lab record reuses the oldest local-lab project seeded with the orig
   })
   const created = await fresh.boot()
   assert.equal(created.projectId, NEW_ID)
-  assert.deepEqual(fresh.rpcCalls, ['workspaceData', 'createProject'])
+  assert.deepEqual(fresh.rpcCalls, ['workspaceData', 'createProject', 'registerLabVendorRoutes'])
 })
 
 test('several candidate ports: the one answering HTTP is the entry; a database port never is', async t => {
