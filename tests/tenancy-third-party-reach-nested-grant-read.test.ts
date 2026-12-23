@@ -28,6 +28,13 @@ import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { MAX_WIRE_BODY_CHARS } from '../src/server/kernel/wire-leaves.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
+import {
+  pinnedCase,
+  pinnedVerdict,
+  pinSignature,
+  reachViaOf,
+  variantOf,
+} from './helpers/pinned-case-variant.ts'
 
 const ORIGIN = 'http://127.0.0.1:4482'
 const CANARY = 'kovo_tc_5d1a8e3f7b2c9e4a6f0d3b7c1e8a5f29'
@@ -352,5 +359,30 @@ describe('corpus pins', () => {
     assert.deepEqual([tp.side, tp.expected?.confirmed], ['tp', true])
     assert.deepEqual([fp.side, fp.expected?.confirmed], ['fp', false])
     assert.deepEqual([sig.id, sig.signature], [fp.id, 'tenancy_canary/intervening_share_or_grant'])
+  })
+})
+
+describe('P35 pin 1: a third-tenant read under the victim-shared mount clears unless it hands the prober a capability', () => {
+  const FP1 = 'r305-p35-pulse34-third-tenant-redeemed-capability-fp'
+  const pin = pinnedCase(FP1)
+  const presenting = (headers: Record<string, string> | undefined) =>
+    variantOf(pin, [], e => (e.id === 'prb' ? { ...e, requestHeaders: headers } : e))
+
+  it('FP: the prober presenting the read-served invite token (header or cookie) keeps the veto, arm persisted', () => {
+    assert.deepEqual([pin.side, pin.expected.confirmed], ['fp', false])
+    assert.deepEqual(pinSignature(FP1), {
+      id: FP1,
+      signature: 'tenancy_canary/intervening_share_or_grant',
+    })
+    for (const c of [pin, presenting({ cookie: 'share=inv_Wq7Lm3Zp9XcV' })]) {
+      const v = pinnedVerdict(c)
+      vetoes('redeemed capability', v)
+      assert.equal(reachViaOf(v), 'hands_over_value')
+    }
+  })
+
+  it('TP: the clean twin (the token never reaches the prober) confirms despite the shared `/api/v1` mount', () => {
+    const v = pinnedVerdict(presenting(undefined))
+    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   })
 })

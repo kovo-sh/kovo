@@ -48,7 +48,6 @@ const compositeMintOf = (kind: string): string | null =>
 export const PROVE_WITNESS_KINDS = [
   'browser_exec',
   'oob_custody',
-  'protocol_race',
   'protocol_state',
   'field_scope',
   'handle_squat',

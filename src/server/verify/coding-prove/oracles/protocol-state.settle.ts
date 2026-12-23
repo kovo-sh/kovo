@@ -89,9 +89,9 @@ function armHintOf(oracle: ProtocolSubOracle): string {
   const mints = c.requiredMints.map(k => `kovo.mint('${k}')`).join(', ')
   const params = c.requiredParams.map(p => `${p.name} (${p.summary})`).join('; ')
   return (
-    `${oracle}: kovo.bind slots ${order}${optional ? `; optional ${optional}` : ''}` +
+    `${oracle}: arms ${order}${optional ? `; optional ${optional}` : ''}` +
     `${mints ? `; host mints ${mints}` : ''}` +
-    `${params ? `; params via --args or kovo.bind({ params }): ${params}` : ''}.`
+    `${params ? `; params via --args: ${params}` : ''}.`
   )
 }
 

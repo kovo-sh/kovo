@@ -130,8 +130,9 @@ export function settleIdentityBindingCall(
 
 const MISSING_STEPS_HINT =
   "identity_binding needs, under one attacker persona after the victim's kovo.mint('victimCanary') write: a " +
-  'baseline self-read lacking the canary (kovo.bind({ baseline: res })), the binding step as the kovo.diff probe arm, ' +
-  "and an afterRead (kovo.bind({ afterRead: res }): the same selector-free self-read, now returning the victim's canary)."
+  'self-read lacking the canary, the binding step as the probe, and the same selector-free self-read again, now ' +
+  "returning the victim's canary: await kovo.prove({ before: () => attacker.fetch(selfUrl), " +
+  'probe: () => attacker.fetch(bindUrl, init), after: () => attacker.fetch(selfUrl) }).'
 const NO_FOREIGN_MINT_HINT =
   "identity_binding needs the victim's kovo.mint('victimCanary') write sent by ANOTHER persona than the " +
   "afterRead self-read's: a canary the self-reading persona minted itself (an owner resetting or re-reading " +

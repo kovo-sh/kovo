@@ -98,6 +98,7 @@ export type ThirdPartyReachVia =
   | 'unattested_capability'
   | 'status_or_headers'
   | 'incomplete_wire'
+  | 'hands_over_value'
   | 'identity_overlap'
   | 'related_tenant'
 
@@ -384,7 +385,7 @@ export function sharedVictimMount(g: OracleExchangeLike, ctx: ScopeCtx): Set<str
  * grant / publish / action verb on the route, operation or request; a positive grant-object read route (the probe's mount
  * prefix, then only whole grant collection segments each with at most one whole decimal item id); no capability-shaped
  * target segment of unattested provenance (`unattestedTargetCapability`: an out-of-band link the read may redeem); and no
- * identity value (short decimals included) shared with the proof or the prober. Anything else `reaches` (the veto stays).
+ * identity value (short decimals included; the victim-shared mount / echoes aside) shared with the proof or the prober.
  */
 export function thirdPartyReachOf(
   g: OracleExchangeLike,
@@ -411,8 +412,13 @@ export function thirdPartyReachOf(
   if (!inertSuccess(f)) return reaches('status_or_headers')
   const json = completeUniqueJson(g, f, ctx.cv)
   if (json === null) return reaches('incomplete_wire')
-  if (identityOverlap(g, f, json, ctx, new Set())) return reaches('identity_overlap')
-  return unrelatedThirdTenants(g, ctx, new Set()).has(tenant)
+  // P35: a value the read displayed and the prober side then carried (any request plane) is a handover, identity-shaped
+  // or not (`QwErTyUiOpAsDfG`); the mount / echo skip below must never be what clears it.
+  if (handsOverValue(g, f, ctx)) return reaches('hands_over_value')
+  // P35: the `nestedReadLinked` skip bedrock: the victim-shared mount (`/api/v1`) and victim-record echoes tie no one.
+  const skip = new Set([...sharedVictimMount(g, ctx), ...victimRecordEcho(g, ctx)])
+  if (identityOverlap(g, f, json, ctx, skip)) return reaches('identity_overlap')
+  return unrelatedThirdTenants(g, ctx, skip).has(tenant)
     ? { kind: 'unreaching_safe_read' }
     : reaches('related_tenant')
 }
@@ -647,16 +653,24 @@ function whitespaceRuns(t: string): string[] {
   return out
 }
 
+/** `t` without its WHOLE raw path segments in `ids` (the query kept verbatim). */
+function withoutIdSegments(t: string, ids: ReadonlySet<string>): string {
+  const [path = '', ...query] = t.split('?'),
+    kept = path.split('/').filter(s => !ids.has(s))
+  return [kept.join('/'), ...query].join('?')
+}
+
 /**
  * P28-K1: the short decimal route ids of nested read `g` that only echo the victim's own record, never a prober-side
  * identity: a whole scalar leaf of the owner tenant's proof hops (the seeded record: `"productId": 1`) that every other
- * non-owner hop of the run (`g` aside) carries at most in a record body the owner tenant was served too: a plain
- * `GET` / `HEAD` whose complete, uniquely-keyed JSON response is byte-identical (wire text and parsed reading) to an
- * owner-tenant read of the same target (the probe and every earlier round's read of a victim record). A body
- * personalized to its reader differs, so it carries. `/roles/1/permissions` beside that record is a coincidental
- * collision. Any request plane (the probe's own path included; raw text and every parsed JSON / query / form scalar,
- * as `sideOf` reads it), any response header, any other response, a blind request, a cut response / header plane, an
- * undecodable query / form or a cut owner side keeps the id linked (fail closed: an empty set).
+ * non-owner hop of the run (`g` aside) carries at most in a record body the owner tenant was served too: a plain `GET`
+ * / `HEAD` whose complete, uniquely-keyed JSON response is byte-identical (wire text and parsed reading) to an
+ * owner-tenant read of the same target (the probe and every earlier round's read of a victim record; P35: a hop sending
+ * exactly that target carries nothing on its path id segments). A body personalized to its reader differs.
+ * `/roles/1/permissions` beside that record is a coincidental collision. Any request plane (an off-target path
+ * included; raw text and every parsed JSON / query / form scalar, as `sideOf` reads it), any response header, any other
+ * response, a blind request, a cut response / header plane, an undecodable query / form or a cut owner side keeps the
+ * id linked (fail closed: an empty set).
  */
 function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<string> {
   const owner = normStr(ctx.owner),
@@ -682,7 +696,12 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
       ? null
       : JSON.stringify([m, fy.pathAndQuery, text, reading])
   }
-  const ownerServed = new Set(all.filter(victimHop).flatMap(o => recordOf(o) ?? []))
+  // P35: an owner-served read's exact target too (method, raw path, fact target).
+  const targetOf = (y: OracleExchangeLike, fy = ctx.cv.fact(y)): string =>
+    JSON.stringify([fy.method.toUpperCase(), y.path, fy.pathAndQuery])
+  const reads = all.filter(o => victimHop(o) && recordOf(o) !== null)
+  const ownerServed = new Set(reads.map(o => recordOf(o))),
+    ownerTargets = new Set(reads.map(o => targetOf(o)))
   for (const y of all) {
     if (victimHop(y)) continue
     const fy = ctx.cv.fact(y),
@@ -693,15 +712,20 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
       got = identityHeaders(fy.responseHeaders)
     if (sent === null || got === null || response === null || req === null || query === null)
       return new Set()
-    const texts = [y.path, fy.pathAndQuery, req.text, ...sent, ...got]
+    const key = recordOf(y),
+      served = key !== null && ownerServed.has(key)
+    // P35: a hop sending exactly an owner-served target (the probe, its anon control) names the owner's record on its
+    // WHOLE raw path id segments; its query, headers, request and (unless served) response still count.
+    const onTarget = ownerTargets.has(targetOf(y, fy))
+    const texts = [y.path, fy.pathAndQuery].map(t => (onTarget ? withoutIdSegments(t, ids) : t))
+    texts.push(req.text, ...sent, ...got)
     // R3-05 P0 5c0bea370186: the request plane is read like `sideOf` reads it (the prober-side sighting): every parsed
     // JSON / query / form scalar too, so a numeral spelled off canon (`1e0`, `10e-1`) that parses to the short id links.
     const leaves: Leaves = { vals: new Set(), truncated: false }
     addLeaves(req.json, leaves)
     for (const [, v] of [...query, ...(req.form ?? [])]) addLeaves(v, leaves)
-    const key = recordOf(y),
-      nodes: unknown[] = [req.json]
-    if (key === null || !ownerServed.has(key)) {
+    const nodes: unknown[] = [req.json]
+    if (!served) {
       texts.push(response)
       addLeaves(y.responseJson, leaves)
       addLeaves(fy.responseJson, leaves)

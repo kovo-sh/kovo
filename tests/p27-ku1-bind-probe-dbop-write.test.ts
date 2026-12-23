@@ -414,7 +414,7 @@ describe('P27-KU1: clean twins never confirm a bound probe (0 FP)', () => {
 })
 
 describe('P27-KU1: a probe the bracket did not wrap fails closed; a kovo.diff probe supersedes', () => {
-  it('an earlier untagged write opened the bracket: the later bound probe is unbracketed, the hint names kovo.diff', async t => {
+  it('an earlier untagged write opened the bracket: the later bound probe is unbracketed, the hint names kovo.prove', async t => {
     const script = `await kovo.http('alice', { method: 'GET', url: '${OWN}' });
       await ${APPROVE(ROWS.sibling)};
       const r = await ${APPROVE(ROWS.victim)};
@@ -423,7 +423,7 @@ describe('P27-KU1: a probe the bracket did not wrap fails closed; a kovo.diff pr
     assert.equal(r.out.confirmed, false, dump(r))
     assert.equal(r.out.reasonCode, 'causal_write_unarmed', dump(r))
     assert.match(r.out.hint ?? '', /db_bracket_probe_unbracketed/, dump(r))
-    assert.match(r.out.hint ?? '', /kovo\.diff/, dump(r))
+    assert.match(r.out.hint ?? '', /kovo\.prove/, dump(r))
     assertVictimSentOnce(r)
   })
 

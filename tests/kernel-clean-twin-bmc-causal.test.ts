@@ -2,7 +2,7 @@
 /**
  * The causal tenancy, RBAC and grant-window family of the bounded model checker (`clean-twin-bmc-family-causal.mts`),
  * end to end on the real kernel: every constructed cell is realized and judged by its own guard, every paired positive
- * confirms, and the only false positive pinned live is the disclosure's off-wire redemption (c60-2ee0219f3b).
+ * confirms, and no false positive is pinned live.
  *
  * A seeded regression never edits the kernel: when the real kernel rejects a round only through the veto under test, the
  * round is re-judged with that one fact repaired, so every other guard still judges it.
@@ -69,13 +69,8 @@ describe('causal tenancy / RBAC / grant-window family (real kernel)', () => {
       assert.equal(v.confirmed, true, JSON.stringify(v))
       assert.deepEqual(family.isCleanTwin(t), { mustReject: false, indeterminate: false })
     }
-    // Shrink-only: the one live pin (c60-2ee0219f3b) covers one cell, so it hides no other round of its guard. The
-    // kernel seal of the disclosure's off-wire redemption deletes it.
-    assert.deepEqual(
-      r.knownLive.map(k => [k.pin.id, k.cells, (k.witness.trace as Trace).wireFacts.effect.kind]),
-      [['causal-disclosure-off-wire-redemption', 1, 'read_disclosure']],
-    )
-    assert.deepEqual([family.knownLivePins?.length, r.staleKnownLivePins], [1, []])
+    // Shrink-only: every former live false positive is sealed, and none hides behind a pin.
+    assert.deepEqual([family.knownLivePins, r.knownLive, r.staleKnownLivePins], [[], [], []])
     // Any pin declared again must be reproduced by a shrunk witness that is a clean twin `main` still confirms.
     for (const { pin, witness } of r.knownLive) {
       assert.equal(witness.expectedCleanTwin.guard, pin.guard)

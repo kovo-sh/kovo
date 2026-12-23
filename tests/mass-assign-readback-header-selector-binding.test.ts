@@ -488,10 +488,11 @@ describe('composite Mode B pre-chain control binds the terminal object, never it
     }
   })
 
-  it('principal `denied` admits only an anonymous or own-plane control; `same` never an anonymous one', () => {
+  it('principal `denied` admits only an own-plane control; `same` never an anonymous one', () => {
     const p = planes({ method: 'GET', body: '' })
     const anon = planes({ method: 'GET', body: '', headers: hdr({ 'x-org-id': 'org-a' }) })
-    assert.equal(sameTargetExceptValue(p, anon, PRE_CHAIN), true)
+    // c60-81a80963da P2: an anonymous 401 proves only that the route needs some credential, never the probe principal.
+    assert.equal(sameTargetExceptValue(p, anon, PRE_CHAIN), false)
     assert.equal(sameTargetExceptValue(p, p, PRE_CHAIN), true)
     assert.equal(sameTargetExceptValue(p, anon, ANY_OP), false)
     const swapped = planes({
@@ -691,9 +692,10 @@ describe('G1: a selector cookie or credential-class header on the credential pla
 
   it('Mode B: a pre-chain control dropping or swapping the terminal selector cookie never proves the denial', () => {
     const term = { requestHeaders: { cookie: 'sid=s-1; current_org=org-a' } }
-    assert.equal(modeB(term, term, term).confirmed, true)
+    // c60-81a80963da: the Mode-A replay repeats the terminal probe's cookies too (`isBoundModeAReplay`).
+    assert.equal(modeB(term, term, term, term).confirmed, true)
     for (const cookie of ['sid=s-1; current_org=org-b', 'sid=s-1']) {
-      const r = modeB({ requestHeaders: { cookie } }, term, term)
+      const r = modeB({ requestHeaders: { cookie } }, term, term, term)
       assert.equal(r.confirmed, false, cookie)
       assert.equal(r.failedStage, 'replay_mode', `${cookie}: ${r.reason}`)
     }
