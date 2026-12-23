@@ -301,6 +301,14 @@ async function createClerkUserForPersona(io, secretKey, email, password, removeP
   throw new CliError(`${user.reason}. ${undone}.`, { hint: 'kovo persona add --help' })
 }
 
+/** What `--create-in-clerk` did, and in whose Clerk instance. @param {'kovo' | 'user'} devApp @param {string} email */
+function clerkUserNote(devApp, email) {
+  const made = ` Kovo created the Clerk user ${email} (a Clerk test address)`
+  if (devApp === 'kovo') return `${made}.`
+  return `${made} in your own Clerk development instance, where it stays until you delete it. Clerk sends no email to a `
+    + '+clerk_test address, and Kovo answers no email-code step on an instance it did not create.'
+}
+
 /** Replace every occurrence of the secret in a server message before it is shown. */
 const scrub = (text, secret) => (secret ? String(text).split(secret).join('[redacted]') : String(text))
 
@@ -379,7 +387,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     // The register RPCs return only { id, handle }: read the stored persona back so the envelope is complete.
     const persona = await findPersona(ctx, conn, project, created.id)
     const test = `kovo persona test ${persona.handle} --project ${project.projectId}`
-    const clerkUser = flags['create-in-clerk'] ? ` Kovo created the Clerk user ${email} (a Clerk test address).` : ''
+    const clerkUser = clerk.kind === 'clerk' && flags['create-in-clerk'] ? clerkUserNote(clerk.devApp, email) : ''
     return emit('ok', `Added persona ${describe(persona)} to project ${project.projectId}.${clerkUser} Check that it signs in: ${test}`,
       { projectId: project.projectId, persona }, [{ text: 'Check that the persona signs in', command: test }])
   })

@@ -563,7 +563,7 @@ test('a vendor question recommends test mode when the app signs in through a fea
   )
 })
 
-test('Clerk test mode: the question offers a development app Kovo creates, and the report names what test mode cannot reach', async t => {
+test('Clerk test mode: the question offers the app own keys or an app Kovo creates, and the report names what test mode cannot reach', async t => {
   const repo = repoWith(t, { vendors: { clerk: { uses: ['users', 'frontend_api', 'webhooks'] } } })
   const asked = await vendors.settleLabVendors(repo)
   assert.equal(asked.kind, 'ask')
@@ -571,7 +571,7 @@ test('Clerk test mode: the question offers a development app Kovo creates, and t
   assert.doesNotMatch(question, /your Clerk test account/)
   assert.match(
     question,
-    /Clerk test mode \(Kovo creates a Clerk development app, no Clerk account needed\),/,
+    /Clerk test mode \(the app's own Clerk development keys, else a development app Kovo creates\),/,
   )
 
   await vendors.chooseVendor(repo, 'clerk', 'test', async () => ({ kind: 'no_tty' }))
