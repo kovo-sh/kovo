@@ -27,18 +27,19 @@ const RUNNING_SETTINGS_SQL =
   "ORDER BY name), '[]'::json) FROM pg_catalog.pg_settings " +
   "WHERE source IN ('configuration file', 'command line', 'environment variable', 'override')"
 
-/** The setting (or include directive) a config file line assigns. */
-// @syntactic-regex: wire-grammar PostgreSQL config file line (guc-file.l `ID` / `QUALIFIED_ID`), never a semantic classification
-const ASSIGNED_NAME = /^\s*([A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*(?:\.[\w\u0080-\uffff]+)*)/
-
-const INCLUDES: readonly string[] = ['include', 'include_if_exists', 'include_dir']
+/** The include directive (whole) or the setting name a config file line starts with. */
+const CONFIG_LINE =
+  // @syntactic-regex: wire-grammar PostgreSQL config file line (guc-file.l `ID` / `QUALIFIED_ID`)
+  /^\s*(?:(include(?:_if_exists|_dir)?(?=[\s='])[^#]*)|([a-z_\u0080-\uffff][\w\u0080-\uffff]*(?:\.[\w\u0080-\uffff]+)*))/i
 
 /** What `text` assigns: each setting's name as the server folds it, each include directive whole. */
 const assignedIn = (text: string): string[] =>
   text.split('\n').flatMap(line => {
-    const name = ASSIGNED_NAME.exec(line)?.[1]?.toLowerCase()
-    if (name === undefined) return []
-    return [INCLUDES.includes(name) ? line.trim() : name]
+    const [, include, name] = CONFIG_LINE.exec(line) ?? []
+    return [
+      ...(include === undefined ? [] : [include.trim()]),
+      ...(name === undefined ? [] : [name.toLowerCase()]),
+    ]
   })
 
 const settingArgs = (row: Record<string, unknown>, view: string): string[] => [

@@ -313,8 +313,7 @@ export function createSqlLogArms(exec: DbPlantExecutor, stateDir: string): SqlLo
     // The same server: this container, or one it was recreated from on the same data.
     const isThisServer = (held: SqlLogArm): boolean =>
       held.containerId === containerId || sameDataStorage(held.storage, storage)
-    if (live.some(isThisServer))
-      return unavailable('query_log_armed_elsewhere')
+    if (live.some(isThisServer)) return unavailable('query_log_armed_elsewhere')
     for (const orphan of orphaned.filter(o => isThisServer(o.arm)))
       try {
         if (!(await recoverOrphan(exec, stateDir, orphan, admin.conn, signal)))

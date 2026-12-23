@@ -34,7 +34,8 @@ export const writeDbServer = (file: string, state: DbServerState): void =>
   writeFileSync(file, JSON.stringify(state))
 
 function sqlAnswer(state: DbServerState, command: string): string {
-  if (command === 'SHOW data_directory' || command === 'SELECT @@GLOBAL.datadir') return `${DATA_DIR}\n`
+  if (command === 'SHOW data_directory' || command === 'SELECT @@GLOBAL.datadir')
+    return `${DATA_DIR}\n`
   if (command === 'SHOW logging_collector') return 'off\n'
   if (command.includes('FROM pg_file_settings')) return `${state.system ?? ''}\n`
   if (command === 'SELECT pg_reload_conf()') state.running = state.system

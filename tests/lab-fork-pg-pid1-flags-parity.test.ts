@@ -241,7 +241,9 @@ test('postgres: without pg_file_settings the running settings ride along and eve
 
 for (const flavor of ['mysql', 'mariadb'] as const) {
   const { bin } = ENGINES[flavor]
-  const optionCase = (optionFiles: (flags: readonly string[]) => readonly string[]): EngineCase => ({
+  const optionCase = (
+    optionFiles: (flags: readonly string[]) => readonly string[],
+  ): EngineCase => ({
     ...ENGINES[flavor],
     engine: cmdline => {
       const servers = [SERVER]

@@ -94,7 +94,7 @@ const S0_RESTORE_SCRIPT = [
   '    if command -v mariadb-install-db >/dev/null 2>&1; then I=mariadb-install-db; else I=mysql_install_db; fi',
   // `mariadb-install-db` splits its arguments on spaces: a setting holding one reaches its server in an option file.
   '    (',
-  '      echo "[mysqld]" > /tmp/kovo-s0.cnf',
+  '      echo "[server]" > /tmp/kovo-s0.cnf',
   '      n=$#',
   '      while [ "$n" -gt 0 ]; do',
   '        a=$1; shift; n=$((n-1))',
