@@ -18,12 +18,12 @@ import { join, relative } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import type { Browser, Page } from 'playwright-core'
-import { Store } from '../src/server/store.ts'
-import { spawnDisposable } from './helpers/disposable.ts'
-import { seedInspectDataDir, type InspectUiDataDir } from './helpers/inspect-ui-fixture.ts'
-import { spawnKovoServer } from './helpers/kovo-server.ts'
+import { Store } from '../../src/server/store.ts'
+import { spawnDisposable } from '../helpers/disposable.ts'
+import { seedInspectDataDir, type InspectUiDataDir } from '../helpers/inspect-ui-fixture.ts'
+import { spawnKovoServer } from '../helpers/kovo-server.ts'
 
-const ROOT = join(import.meta.dirname, '..')
+const ROOT = join(import.meta.dirname, '..', '..')
 const BUILD = join(ROOT, 'build')
 const ORIGIN = 'https://app-a.inspect-ui.example'
 const HARDENED = [
