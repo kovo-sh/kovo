@@ -33,6 +33,7 @@ import {
   htmlFormScopes,
   setCookieEntries,
 } from '../../core/http/html-wire-codec.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
@@ -517,10 +518,12 @@ export async function completeRbacCausalArms(
     onCounter: (name: string) => deps.onCounter(name),
   }
   await ensurePreProbeRoleWitness(witnessArm)
-  // F2: no pair on an ancestor-prefix read of a delete arms the NEXT round's one-shot parent-collection `GET` witness pair.
-  // Only a rank-2 durable delete can bind `collection_read_gate` (resolver + kernel parity), so nothing else spends it.
-  if (probeEffectRankOf(probe.method) === 2) await ensureParentCollectionWitness(witnessArm)
-  else deps.onCounter('coding_prove.auto_armer.rbac_parent_witness.probe_not_delete')
+  // F2: no pair on an ancestor-prefix read brokers one parent-collection `GET` witness pair for the probes that can spend
+  // it: a rank-2 delete (the NEXT round's `collection_read_gate`) or a safe read (`NeedRoleDominanceWitness` re-sends it
+  // after the pair). A rank-1 write is neither licensed by that gate nor ever re-sent.
+  if (probeEffectRankOf(probe.method) === 2 || isReplaySafeReadMethod(probe.method))
+    await ensureParentCollectionWitness(witnessArm)
+  else deps.onCounter('coding_prove.auto_armer.rbac_parent_witness.rank1_write_probe')
   // PULSE5: an unpaired same-actor 403 on the probe's parent collection arms the NEXT round's `collection_read_gate`
   // witness: ONE owner replay of that exact read (a pair after this probe never re-resolves this round).
   if (resolved.unresolved !== null && deps.memberAlive.kind === 'bound') {

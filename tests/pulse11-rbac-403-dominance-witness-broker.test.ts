@@ -199,7 +199,7 @@ test('(a) a recorded read 403 replayed as the outranking peer pairs and resolves
   if (out.live.kind === 'bound') assert.equal(out.live.premise.kind, 'dynamic_sibling_denial')
 })
 
-/** The dominance replay alone: a rank-1 write probe never arms the delete-only parent-collection pair. */
+/** The dominance replay alone: a rank-1 write probe never arms the parent-collection pair. */
 const REFUSED_OWNER_READS = [['GET', 'owner', ENTITY]]
 
 test('(b) clean twin: the peer is refused too -> no pair, the premise stays unresolved', async () => {

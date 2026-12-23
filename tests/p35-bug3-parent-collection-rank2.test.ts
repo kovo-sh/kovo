@@ -1,8 +1,8 @@
 /**
- * The settlement's next-round parent-collection witness pair feeds only `collection_read_gate`, which the resolver and
- * the kernel license for a rank-2 durable `DELETE` alone. Over a real 127.0.0.1 server and the real live ledger:
+ * The settlement's parent-collection witness pair feeds a rank-2 `DELETE`'s next-round `collection_read_gate`, or a safe
+ * read's `NeedRoleDominanceWitness` re-send; a rank-1 write can spend it on neither. Over a real 127.0.0.1 server and the real live ledger:
  *   - a rank-1 write probe's settlement sends no pair, while its `write_field_mask` arm is still judged;
- *   - a `DELETE` probe on the same item still brokers the pair (owner first, then member);
+ *   - a `DELETE` or `GET` probe on the same item still brokers the pair (owner first, then member);
  *   - the pre-probe role-denial pair a field-mask write needs is untouched by the guard.
  */
 import assert from 'node:assert/strict'
@@ -30,7 +30,7 @@ const PARENT = 'coding_prove.auto_armer.rbac_parent_witness'
 const PAIR = [`owner ${COLLECTION} 200`, `member ${COLLECTION} 403`]
 
 const probeOf = (origin: string, method: string): RecordedProveExchange => {
-  const requestJson = method === 'DELETE' ? undefined : { note: MARKER }
+  const requestJson = method === 'DELETE' || method === 'GET' ? undefined : { note: MARKER }
   return {
     exchangeId: 'probe',
     seq: 1,
@@ -116,7 +116,7 @@ async function startRound(t: Pick<TestContext, 'after'>, method: string) {
   return { deps, probe, hops, counters, settle }
 }
 
-describe('next-round parent-collection pair: rank-2 deletes only', () => {
+describe('settlement parent-collection pair: never for a rank-1 write', () => {
   test('effect rank: DELETE is 2, every other write is 1', () => {
     assert.deepEqual(
       ['DELETE', 'delete', 'PATCH', 'PUT', 'POST'].map(probeEffectRankOf),
@@ -131,7 +131,7 @@ describe('next-round parent-collection pair: rank-2 deletes only', () => {
       assert.deepEqual(hops, [])
       assert.deepEqual(
         counters.filter(c => c.startsWith(PARENT)),
-        [`${PARENT}.probe_not_delete`],
+        [`${PARENT}.rank1_write_probe`],
       )
       assert.ok(
         counters.some(c => c.startsWith('coding_prove.rbac.write_field_mask.')),
@@ -139,15 +139,16 @@ describe('next-round parent-collection pair: rank-2 deletes only', () => {
       )
     })
 
-  test('a rank-2 DELETE settlement still brokers the pair', async t => {
-    const { hops, counters, settle } = await startRound(t, 'DELETE')
-    await settle()
-    assert.deepEqual(hops, PAIR)
-    assert.deepEqual(
-      counters.filter(c => c.startsWith(PARENT)),
-      [`${PARENT}_brokered`],
-    )
-  })
+  for (const method of ['DELETE', 'GET'])
+    test(`a ${method} settlement still brokers the pair`, async t => {
+      const { hops, counters, settle } = await startRound(t, method)
+      await settle()
+      assert.deepEqual(hops, PAIR)
+      assert.deepEqual(
+        counters.filter(c => c.startsWith(PARENT)),
+        [`${PARENT}_brokered`],
+      )
+    })
 
   test('the pre-probe role denial of a PATCH field mask is still brokered', async t => {
     const { deps, probe, hops, counters } = await startRound(t, 'PATCH')
