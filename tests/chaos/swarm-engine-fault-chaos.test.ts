@@ -29,6 +29,7 @@ import test, { after, mock } from 'node:test'
 import type { SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
 import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import type { ProofScriptOutcome } from '../../src/server/core/ports/kovo-scan-runtime-proof.ts'
+import { runSettleGraceMs } from '../../src/server/core/budgets/run-safety-budgets-deadline.ts'
 import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
 import {
   SwarmRunFailedError,
@@ -456,24 +457,26 @@ test('stop_worker on a run with no deadline waits for the in-flight round: no wa
 // -------------------------------------------------------------------------------------------------
 
 const DELETE_OP = 'DELETE /api/items/{id}'
+const CUTOFF_WINDOW_MS = 6_000
 
 /**
  * Root: prove the read (settled), spawn `w1` + `w2` (each proves its own write op; both rounds hold until the gate has
  * tripped, then settle unless their caller signal aborted), then heartbeat `wait_for_workers` until the operator cutoff stops the run. Once BOTH worker
  * rounds are in flight the cutoff arrives: the wall clock reaches `deadlineMs`, or the provider bill reaches the
- * $1 `budgetUsd`. Every brain call after the gate tripped is a turn admitted past the cutoff.
+ * $1 `budgetUsd`. Every brain call after the gate tripped is a turn admitted past the cutoff. `rounds: 'hang'` never
+ * settles a worker round: only its caller's abort ends it.
  */
-async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget') {
+async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget', rounds: 'settle' | 'hang') {
   const workerOps: Readonly<Record<string, string>> = { w1: WRITE_OP, w2: DELETE_OP }
   let spentUsd = 0
-  const cfg = { deadlineMs: Date.now() + 6_000 }
+  const cfg = { deadlineMs: Date.now() + CUTOFF_WINDOW_MS }
   const inFlight = new Set<string>()
   const aborted: { readonly opId: string; readonly at: number }[] = []
   const receipts: string[] = []
   const postCutoffTurns: string[] = []
   let cutoffAt = Number.POSITIVE_INFINITY
   return withSynth(async server => {
-    const runId = chaosRunId(`cutoff-${trip}`)
+    const runId = chaosRunId(`cutoff-${trip}-${rounds}`)
     let tripped = (): boolean => false
     const brain: RootBrain = view => {
       if (tripped()) postCutoffTurns.push(view.sessionKey)
@@ -509,6 +512,7 @@ async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget') {
             }
             while (!tripped() && !signal.aborted) await new Promise(r => setTimeout(r, 5))
             await new Promise(r => setTimeout(r, 25)) // the round is still on the wire after the trip
+            while (rounds === 'hang' && !signal.aborted) await new Promise(r => setTimeout(r, 5))
             if (signal.aborted) {
               aborted.push({ opId: i.opId ?? '', at: Date.now() })
               return {
@@ -546,14 +550,31 @@ async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget') {
   })
 }
 
-for (const trip of ['deadline', 'usd_budget'] as const) {
-  const drains = trip === 'usd_budget' // a spent budget admits no turn, but proofs on the wire cost no LLM spend
-  const outcome = drains ? 'both rounds settle and confirm' : 'both rounds abort'
+type CutoffCase =
+  | { readonly trip: 'usd_budget'; readonly rounds: 'settle' }
+  | { readonly trip: 'deadline'; readonly rounds: 'settle' | 'hang' }
+
+/** A cutoff admits no turn, but proofs on the wire settle; the wall clock waits for them only inside its grace. */
+const CUTOFF_CASES: readonly CutoffCase[] = [
+  { trip: 'deadline', rounds: 'settle' },
+  { trip: 'deadline', rounds: 'hang' },
+  { trip: 'usd_budget', rounds: 'settle' },
+]
+
+for (const { trip, rounds } of CUTOFF_CASES) {
+  const settles = rounds === 'settle'
+  const outcome = settles
+    ? 'both rounds settle and confirm'
+    : 'the expired grace aborts both hung rounds'
   test(`${trip} cutoff mid-settlement across two concurrent workers: ${outcome}, the settled finding stays`, async () => {
     const timersBefore = liveTimers()
     const { run, receipts, aborted, postCutoffTurns, cutoffAt, spentUsd, c } =
-      await cutoffMidSettlement(trip)
-    const diag = JSON.stringify({ run, receipts, aborted, postCutoffTurns })
+      await cutoffMidSettlement(trip, rounds)
+    const stops = {
+      budget: c('worker.stop.budget') ?? 0,
+      aborted: c('worker.stop.aborted') ?? 0,
+    }
+    const diag = JSON.stringify({ run, receipts, aborted, postCutoffTurns, stops })
     assert.equal(
       run.kind,
       'completed',
@@ -566,22 +587,32 @@ for (const trip of ['deadline', 'usd_budget'] as const) {
     assert.equal(c(`stop_gate.${other}`), undefined, `only the ${trip} cutoff tripped: ${diag}`)
     assert.deepEqual(
       aborted.map(a => a.opId).sort(),
-      drains ? [] : [DELETE_OP, WRITE_OP],
-      'only the wall clock cancels rounds in flight',
+      settles ? [] : [DELETE_OP, WRITE_OP],
+      `only an expired deadline grace cancels rounds in flight: ${diag}`,
     )
+    if (trip === 'deadline') {
+      assert.equal(c('deadline_settle.deferred'), 2, `the abort waited for both rounds: ${diag}`)
+      assert.equal(c('deadline_settle.proofs_settled'), settles ? 1 : undefined, diag)
+      assert.equal(c('deadline_settle.grace_expired'), settles ? undefined : 1, diag)
+    }
+    // The gate sizes its grace a little after the window opened, so half the window's grace is a safe lower bound.
+    const minGraceMs = runSettleGraceMs(CUTOFF_WINDOW_MS) / 2
     assert.ok(
-      aborted.every(a => a.at >= cutoffAt),
-      `no round was aborted before the cutoff: ${diag}`,
+      aborted.every(a => a.at - cutoffAt >= minGraceMs),
+      `no round was aborted before its grace: ${diag}`,
     )
-    assert.equal(c(drains ? 'worker.stop.budget' : 'worker.stop.aborted'), 2, diag)
+    // Settled past the deadline, a worker ends at its refused turn or at the abort that follows the last settlement.
+    assert.equal(stops.budget + stops.aborted, 2, diag)
+    if (trip === 'usd_budget') assert.equal(stops.budget, 2, diag)
+    if (!settles) assert.equal(stops.aborted, 2, diag)
     assert.equal(c('worker.drain_grace_expired'), undefined, 'no child outlived the cutoff drain')
     assert.deepEqual(postCutoffTurns, [], 'no LLM turn was admitted past the cutoff')
     const confirmedOps = receipts.map(r => r.split(' rcpt-')[0]).sort()
-    assert.deepEqual(confirmedOps, drains ? [DELETE_OP, READ_OP, WRITE_OP] : [READ_OP], diag)
+    assert.deepEqual(confirmedOps, settles ? [DELETE_OP, READ_OP, WRITE_OP] : [READ_OP], diag)
     assert.equal(run.result.confirmedCount, confirmedOps.length, diag)
     assert.deepEqual(run.result.confirmedByOracle, { cross_tenant_read: confirmedOps.length }, diag)
     if (trip === 'usd_budget') assert.equal(spentUsd, 1, 'the bill stopped at the budget')
-    budget(`cutoff-${trip}`, run.ms)
+    budget(`cutoff-${trip}-${rounds}`, run.ms)
     assert.equal(
       liveTimers(),
       timersBefore,
