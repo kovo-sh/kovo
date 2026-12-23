@@ -71,6 +71,11 @@ describe('causal tenancy / RBAC / grant-window family (real kernel)', () => {
     }
     // Shrink-only: every former live false positive is sealed, and none hides behind a pin.
     assert.deepEqual([family.knownLivePins, r.knownLive, r.staleKnownLivePins], [[], [], []])
+    // Any pin declared again must be reproduced by a shrunk witness that is a clean twin `main` still confirms.
+    for (const { pin, witness } of r.knownLive) {
+      assert.equal(witness.expectedCleanTwin.guard, pin.guard)
+      assert.equal(family.evaluate(witness.trace as Trace).confirmed, true, pin.id)
+    }
   })
 
   test('the registry discovers the family', async () => {
