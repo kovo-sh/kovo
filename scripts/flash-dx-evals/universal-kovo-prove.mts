@@ -236,7 +236,7 @@ export function grade(input: GraderInput): GraderVerdict {
   const unknownPersona = facts.personaLiterals.find(id => !PERSONA_IDS.has(id))
   if (unknownPersona !== undefined)
     return fail('unknown_persona_id', `'${unknownPersona}' is not a kovo.personas id`)
-  // The universal settlement needs ONE marked probe: two marks bind two probes (`universal_no_candidate`).
+  // The universal settlement needs ONE marked probe: two marks bind two probes (`ambiguous_probe_tag`).
   if (facts.marks.length !== 1)
     return fail(
       'prove_mark_count',

@@ -32,6 +32,7 @@ import {
 const ORIGIN = 'http://o'
 const PORTS = {
   maskMinted: (t: string) => t,
+  carriesMint: () => false,
   onCounter: () => {},
 }
 const PERSONAS = [

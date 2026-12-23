@@ -37,6 +37,8 @@ export const HOST_REJECT_CODES: OracleRejectCodes = {
     // or no oracle admits the round (the script marks its probe with kovo.prove / adds a typed witness).
     ambiguous_multi_oracle: 'inconclusive',
     universal_no_candidate: 'flash_suppliable',
+    // Several exchanges fill the ONE probe slot (e.g. two kovo.prove calls): the script marks exactly one.
+    ambiguous_probe_tag: 'flash_suppliable',
   },
   refuted: {},
 }

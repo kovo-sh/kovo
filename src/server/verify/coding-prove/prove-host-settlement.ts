@@ -30,6 +30,7 @@ import { settleTerminalRound } from './oracles/terminal.settle.ts'
 import { roundSettlementIntentOf } from './prove-arm-plan.ts'
 import { settleUnderRoleSlots } from './prove-candidate-role-slots.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { ambiguousProbeTagOf, ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
@@ -103,7 +104,17 @@ export async function settleRound(
             : settleUnderRoleSlots(state.exchanges, facts.arms, slots, declared(prior))
         return { oracle, settle }
       })
-    const out = await settleUniversalSet(facts, candidates, onCounter)
+    // Several `kovo.prove` probes that no candidate admits: name the conflicting steps, never a missing oracle.
+    const ambiguous =
+      candidates.length === 0 && facts.proveCalls > 0 ? ambiguousProbeTagOf(state.exchanges) : null
+    const out: RoundExecutionResult =
+      ambiguous === null
+        ? await settleUniversalSet(facts, candidates, onCounter)
+        : {
+            ...ambiguousProbeTagRejection(ambiguous, undefined),
+            witness: { kind: 'no_candidate', facts },
+          }
+    if (ambiguous !== null) onCounter('coding_prove.universal.ambiguous_probe_tag')
     const deferred = candidates.flatMap(c => deferredOf.get(c.oracle) ?? [])
     return { out, deferred, plaintexts }
   }

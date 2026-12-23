@@ -29,7 +29,6 @@ import { ensureStreamAnonControls } from './prove-stream-controls.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
 import {
   asMisuse,
-  extractHandles,
   parseStructuredProveResponse,
   ProveSandboxApiMisuseError,
   tryParseJson,
@@ -60,6 +59,7 @@ import {
   type ProveHopQuiesce,
 } from './prove-round-quiesce.ts'
 import { hopPlantOf, type HopPlantProvenance } from './prove-quiet-window.ts'
+import { hopMintHandlesOf } from './prove-hop-mint-handles.ts'
 import { drainPageCreateLanding } from './prove-page-create-span.ts'
 import { sendThroughThrottle } from './prove-hop-throttle.ts'
 import {
@@ -312,15 +312,8 @@ async function prepareHop(
       'secret_placeholder_unsubstituted',
     )
   }
-  const urlHandles = new Set(extractHandles(rawReq.url, state.mints))
-  const usedHandles = new Set<string>([
-    ...urlHandles,
-    ...extractHandles(rawBody, state.mints),
-    ...(wireBody ? extractHandles(proveWireBodyHandleCarrier(wireBody), state.mints) : []),
-    ...Object.values(rawHeaders).flatMap(v => extractHandles(v, state.mints)),
-  ])
-
   const raw = { url: rawReq.url, headers: rawHeaders, wireBody, body: rawBody }
+  const { urlHandles, usedHandles } = hopMintHandlesOf(state.mints, raw, core.onCounter)
   // A binary body's handle substitution refuses with its own reason (`binary_substitution_length_mismatch`).
   const resolved = asMisuse(() => resolveProveWire(core.targetOrigin, state.mints, raw))
   const { resolvedHref, resolvedUrl, resolvedHeaders, resolvedBody } = resolved
