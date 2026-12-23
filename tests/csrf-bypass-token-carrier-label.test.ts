@@ -123,14 +123,16 @@ const brief = (out: ProofScriptOutcome): string =>
   JSON.stringify({ rc: out.reasonCode, h: out.hint })
 
 /**
- * The control fetches the issued token and presents it in `X-CSRF-Token` (+ an unrelated `X-Trace` header and
- * body field); the cross-origin probe sends `probeHeaders` and a different trace value.
+ * The control fetches the issued token and presents it in `X-CSRF-Token` (+ an unrelated body field); the cross-origin
+ * probe sends `probeHeaders` and a different body value. c60-96d53360f6: the valid control adds no unrelated header
+ * (an `X-Trace` the probe omits is another request, `csrf_bypass_target_mismatch`; only browser-ambient framing may
+ * be added).
  */
 const headerTokenScript = (probeHeaders: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
   const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
-  const ctl = { 'x-csrf-token': token, 'x-trace': 'trace-control-1' }
+  const ctl = { 'x-csrf-token': token }
   kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: ctl, json: { displayName: 'ctl-name-1', note: 'a' } }) })
   kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
   kovo.bind({ beforeRead: await kovo.http('victim', url) })
