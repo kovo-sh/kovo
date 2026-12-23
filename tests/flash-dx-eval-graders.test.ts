@@ -8,6 +8,8 @@
  *   - `modelFacingChanges` keeps paths in the spec's transitive import closure (incl. prompt renderers only the spec
  *     imports) and drops unrelated diffs;
  *   - `replyFormat: 'json_object'` grades the last fenced JSON object, never a source snippet quoted before it;
+ *   - a finished `json_object` reply whose complete fenced JSON closes `reasoning` is recovered; every other reply without
+ *     a visible answer fails closed;
  *   - the real CLI over a 127.0.0.1 provider sends the spec's reasoning cap, names the channel of a reply without a
  *     visible answer, and grades a Tier 3 defect its own facts refuse as `self_contradiction_rejected`.
  */
@@ -138,7 +140,7 @@ describe('flash-dx-eval reply shapes', () => {
   const VERDICT = '{"label": "MITIGATED_OR_GUARDED"}'
   const shapeOf = (reply: ReplyChannels) => {
     const shape = outputShapeOf(reply, 'json_object')
-    return shape.kind === 'ok' ? shape.code : shape.failureClass
+    return shape.kind === 'malformed' ? shape.failureClass : shape.code
   }
 
   test('json_object: the last fenced JSON object wins over every earlier snippet', () => {
@@ -181,6 +183,41 @@ describe('flash-dx-eval reply shapes', () => {
       )
     assert.equal(shapeOf({ ...none, finishReason: 'length', reasoning: 'r' }), 'truncated')
     assert.equal(shapeOf({ ...none, finishReason: null, reasoning: 'r' }), 'abnormal_finish')
+  })
+
+  test('json_object: a complete fenced JSON object closing the reasoning of a stopped reply is recovered', () => {
+    const reasoning = `${fenced('json', '{"draft": 1}')}\nThe scope filters it.\n${fenced('json', VERDICT)}\n`
+    for (const text of ['', ' \n'])
+      assert.deepEqual(outputShapeOf({ ...stopped(text), reasoning }, 'json_object'), {
+        kind: 'recovered_from_reasoning',
+        code: VERDICT,
+      })
+  })
+
+  test('reasoning recovery fails closed on any other finish, channel, format or ending', () => {
+    const answer = fenced('json', VERDICT)
+    const none = { ...stopped(''), reasoning: answer }
+    const call = { name: 'bash', arguments: '{}' }
+    assert.equal(shapeOf({ ...none, finishReason: 'length' }), 'truncated')
+    assert.equal(shapeOf({ ...none, finishReason: 'content_filter' }), 'abnormal_finish')
+    assert.equal(shapeOf({ ...none, finishReason: null }), 'abnormal_finish')
+    assert.equal(shapeOf({ ...none, finishReason: 'tool_calls' }), 'answer_in_reasoning_channel')
+    assert.equal(shapeOf({ ...none, toolCalls: [call] }), 'tool_call_only')
+    assert.equal(shapeOf({ ...none, text: 'It is guarded.' }), 'reply_not_json')
+    for (const reasoning of [
+      'It is guarded.',
+      fenced('json', '[1, 2]'),
+      fenced('json', '{"label": '),
+      `\`\`\`json\n${VERDICT}`,
+      `${answer}\nWait, the sibling route filters by owner.`,
+      `${answer}\n${fenced('java', 'return x;')}`,
+    ])
+      assert.equal(shapeOf({ ...none, reasoning }), 'answer_in_reasoning_channel', reasoning)
+    const script = outputShapeOf(none, 'proof_script')
+    assert.equal(
+      script.kind === 'malformed' && script.failureClass,
+      'answer_in_reasoning_channel',
+    )
   })
 })
 
@@ -265,6 +302,10 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (real CLI over 
       finish_reason: 'stop',
       native_finish_reason: 'eos',
     },
+    recovered: {
+      message: { content: '', reasoning: `Guarded.\n${fenced('json', '{"ok": true}')}` },
+      finish_reason: 'stop',
+    },
     called: {
       message: {
         content: '',
@@ -287,7 +328,7 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (real CLI over 
     const budget = { maxOutputTokens: 900, maxReasoningTokens: 600 }
     const { res, seen, records } = await runCli(t, spec(budget), choice)
     assert.equal(res.status, 0, res.stderr)
-    assert.equal(seen.length, 3)
+    assert.equal(seen.length, 4)
     for (const { max_tokens, reasoning } of seen)
       assert.deepEqual(
         { max_tokens, reasoning },
@@ -298,10 +339,16 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (real CLI over 
       [...byId].map(([id, r]) => [id, r.failures.map(f => f.failureClass)]),
       [
         ['reasoned', ['answer_in_reasoning_channel']],
+        ['recovered', []],
         ['called', ['tool_call_only']],
         ['answered', []],
       ],
     )
+    assert.deepEqual(
+      [...byId.values()].filter(r => r.reasoningChannelRecovered).map(r => [r.scenarioId, r.text]),
+      [['recovered', '']],
+    )
+    assert.match(res.stdout, /Answers recovered from the reasoning channel: 1/)
     const reasoned = byId.get('reasoned')!
     assert.deepEqual(
       [reasoned.reasoning, reasoned.nativeFinishReason, reasoned.reasoningTokens],
@@ -310,7 +357,7 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (real CLI over 
     assert.deepEqual(byId.get('called')!.toolCalls, [
       { name: 'bash', arguments: '{"command":"ls"}' },
     ])
-    assert.match(res.stdout, /Reasoning tokens: 120 over 3 call\(s\), most in one call 40/)
+    assert.match(res.stdout, /Reasoning tokens: 160 over 4 call\(s\), most in one call 40/)
   })
 
   test('no cap in the spec sends none; a cap that leaves no answer is a usage error before any call', async t => {

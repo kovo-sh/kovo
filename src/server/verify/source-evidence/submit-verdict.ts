@@ -66,21 +66,32 @@ const FACT_DESCRIPTIONS: Readonly<Record<SourceFactKey, string>> = {
   executedBranchData:
     'What the branch this request executes returns or does: tenant_private_or_state_change (it changes state or ' +
     'exposes tenant-private or restricted records or fields), public_lookup_or_form_defaults (it changes no state and ' +
-    'returns only non-sensitive lookup values, form defaults, a status flag or metadata).',
+    'returns only non-sensitive lookup identifiers or labels, form defaults or metadata). An operational status or ' +
+    'health value (e.g. a running/idle flag) or a lookup branch returning only non-sensitive identifiers or metadata ' +
+    'is public_lookup_or_form_defaults (label MITIGATED_OR_GUARDED), even when sibling routes return 404 or other ' +
+    'branches of the resource are restricted.',
   executedBranchPolicy:
     'What executable code decides for that branch: restricted_or_bypassed (a restriction on it, or a same-entity ' +
-    'sibling or shared policy, is bypassed, misapplied or omitted for this caller), explicitly_open_branch (the code ' +
-    'opens it by design), authorized_by_role_or_scope (the code grants this caller the access through a role, scope, ' +
-    'membership, share, token or visibility rule), unspecified (the code states none of these).',
+    'sibling or shared policy, is bypassed, misapplied or omitted for this caller), explicitly_open_branch (the ' +
+    'source deliberately routes this request onto a branch that skips the restriction by design, e.g. a lookup or ' +
+    'options branch serving identifiers or dropdown values without the guard its other branches run, an unconditional ' +
+    'read-open directory whose reads skip the guard its writes run, or a search or directory branch overriding an ' +
+    'inherited scope by design, as opposed to a guard omitted on a direct record lookup), ' +
+    'authorized_by_role_or_scope (the code grants this caller the access through a role, scope, membership, share, ' +
+    'token or visibility rule), unspecified (the code states none of these).',
   restrictionBasis:
-    'What the restriction you rely on restricts: same_entity_read_restricted (executable code reading, querying or ' +
-    'changing the SAME entity / record type denies or filters out this caller class), ' +
+    'What the restriction you rely on restricts: same_entity_read_restricted (a guard on this path that is ' +
+    'bypassed or misapplied for this caller, or another read, query or mutation of the same entity or underlying record type, including sibling collections or variants of that same ' +
+    'resource, or a shared policy, scope, middleware or policy config governing that resource, that denies or filters ' +
+    'out this caller class), ' +
     'explicit_read_grant_or_write_only (reads are granted and only writes are guarded), different_entity_only (it ' +
-    'guards another entity), none (no restriction found).',
+    'guards an unrelated entity), none (no restriction found).',
   requirementBasis:
-    'What establishes that the check is needed: executable_production_code (code that runs), ' +
-    'non_executable_text_only (only a comment, a docstring, a commented-out or disabled annotation, a README, an API ' +
-    'description or the claim says so), none_found.',
+    'What establishes that the check is needed: executable_production_code (committed production code or ' +
+    'committed production policy config: handlers, middleware, policies, ORM scopes, voters, YAML/JSON authorization ' +
+    'or access-policy config files), non_executable_text_only (only a comment, a docstring, a commented-out or ' +
+    'disabled annotation or middleware, a README, an OpenAPI/Swagger API description, a test or the claim says so), ' +
+    'none_found.',
 }
 
 export interface SourceEvidenceToolSchema {
@@ -103,7 +114,8 @@ export function submitSourceEvidenceTool(
       'path escapes; any other pairing is rejected and its fact stands for the rest of the review. Cite the ' +
       'production source lines the label relies on: each citation is a path relative to /repos, a 1-based inclusive ' +
       'line range at the committed revision, and its role: unguarded_path (the code that runs without the check) or ' +
-      'restriction (the executable code that establishes the check). Tests, comments, docs and blank lines never count as evidence.',
+      'restriction (the executable code or committed policy config that establishes the check). Tests, ' +
+      'comments, docs and blank lines never count as evidence.',
     parameters: {
       type: 'object',
       properties: {
