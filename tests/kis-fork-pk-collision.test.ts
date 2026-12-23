@@ -27,6 +27,7 @@ import type { HopCustody } from '../src/server/core/ports/kovo-scan-runtime-http
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort, LabForkUniverse } from '../src/server/runtime/lab/lab-fork-router.ts'
 import type { Run } from '../src/server/store.ts'
 import {
@@ -147,6 +148,7 @@ function run(twin: Twin, explorer: 'forkable' | 'unforkable' = 'forkable') {
   const universes = new Map<string, Universe>([['live', s0Clone()]])
   const forks = { checkedOut: [] as string[], disposed: [] as string[] }
   const port: LabForkPort = {
+    forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
     fork: async () => {
       const forkId = `kovo_fork_${String(forks.checkedOut.length + 1).padStart(16, '0')}`

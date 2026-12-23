@@ -21,6 +21,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { exchangeOriginRemapOf } from '../src/server/boundary/transport/broker-origin-remap.ts'
 import type { WireRequest } from '../src/server/boundary/transport/spi.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort, LabForkUniverse } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import {
@@ -196,6 +197,7 @@ function couponForkPort(t: Pick<TestContext, 'after'>, twin: Twin, canonicalHost
     logs: new Map<string, string[]>(),
   }
   const port: LabForkPort = {
+    forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
     fork: async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
@@ -353,6 +355,7 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
   const forks = { checkouts: [] as string[], disposed: [] as string[] }
   let issues = 0
   const port: LabForkPort = {
+    forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
     fork: async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`

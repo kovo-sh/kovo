@@ -46,13 +46,13 @@ import type { StoredVerificationLead } from '../storage/repos/verification-leads
 import { leadSnapshotSource } from './judged-lead-snapshots.ts'
 import {
   runTier2JudgedPass,
+  settlePostRun,
   type AttorneyInvocation,
   type AttorneyPort,
   type LeadAbstention,
 } from '../verify/policy-corroboration/attorney-runner.ts'
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts'
 import { submitTurnVerdict } from '../verify/policy-corroboration/judged-turn-verdict-guard.ts'
-import { settlePostRun } from '../verify/policy-corroboration/post-run-exchanges.ts'
 import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
 import type { JudgedAssessment } from '../verify/policy-corroboration/verdict.ts'
 import { assertNever } from '../../shared/run-status.ts'

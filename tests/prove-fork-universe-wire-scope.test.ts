@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { exchangeOriginRemapOf } from '../src/server/boundary/transport/broker-origin-remap.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -42,6 +43,7 @@ function harness(round: 0 | 1 = 1) {
   const sends: RuntimeHttpRequest[] = []
   const forks: string[] = []
   const port: LabForkPort = {
+    forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
     fork: async () => {
       const forkId = `kovo_fork_${String(forks.length + 1).padStart(16, '0')}`

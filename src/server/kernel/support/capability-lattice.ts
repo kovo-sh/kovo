@@ -444,25 +444,21 @@ function collapseCaseColliding(
 ): unknown {
   if (depth > MAX_SHAPE_DEPTH || !node || typeof node !== 'object') return node
   if (Array.isArray(node)) return node.map(x => collapseCaseColliding(x, mode, lower, depth + 1))
-  const out: Record<string, unknown> = {}
+  // Map + `Object.fromEntries` (CreateDataProperty): a `__proto__` key stays an own key, never the inherited setter.
+  const out = new Map<string, unknown>()
   const seen = new Map<string, string>()
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
     const lk = k.toLowerCase()
     const prev = seen.get(lk)
     if (prev !== undefined) {
       if (mode === 'first') continue
-      delete out[prev]
+      out.delete(prev)
     }
     const outKey = lower ? lk : k
     seen.set(lk, outKey)
-    Object.defineProperty(out, outKey, {
-      value: collapseCaseColliding(v, mode, lower, depth + 1),
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    })
+    out.set(outKey, collapseCaseColliding(v, mode, lower, depth + 1))
   }
-  return out
+  return Object.fromEntries(out)
 }
 /** Wire-first veto/purity argument shapes: exact + wire-order case-folded first-/last-wins shapes. */
 function argShapes(f: CapabilityFact): readonly string[] {

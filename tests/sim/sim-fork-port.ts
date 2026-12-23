@@ -11,7 +11,9 @@ import type {
   LabForkUnavailableReason,
   LabForkUniverse,
 } from '../../src/server/runtime/lab/lab-fork-router.ts'
+import { checkoutFaultOf } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
+import { forkableAtS0 } from '../helpers/forkable-at-s0.ts'
 import type { LoopbackSimTarget } from './sim-transport.ts'
 import type { RecordsApp } from './synth-records-twin.ts'
 
@@ -85,6 +87,7 @@ export function createSimForkPort(opts: SimForkPortOptions): SimForkPortHandle {
   const runs: Readonly<Record<LabRunAttachScope['kind'], Map<string, RunForks>>> = {
     attach_origin: new Map(),
     lab: new Map(),
+    no_lab: new Map(),
   }
   let minted = 0
 
@@ -147,6 +150,10 @@ export function createSimForkPort(opts: SimForkPortOptions): SimForkPortHandle {
   }
 
   const portOf = (run: RunForks): LabForkPort => ({
+    forkability: async signal =>
+      behavior.kind === 'unavailable'
+        ? { kind: 'unsettled', fault: checkoutFaultOf(behavior.reason), detail: 'sim refusal' }
+        : forkableAtS0(signal),
     prewarm: async signal => {
       if (behavior.kind === 'unavailable') return behavior
       if (signal.aborted) return { kind: 'aborted' }

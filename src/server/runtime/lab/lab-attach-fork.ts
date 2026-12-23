@@ -13,7 +13,7 @@
  *     SQLite file), with ONE `S_0` per engine. A server engine (never the pool): each live server is frozen once per run into
  *     an `S_0` volume and every fork runs ONLY on its own `--internal` bridge with a clone of each server answering its
  *     names (`lab-fork-pg-route.ts`: env verbatim; a primary sharing a socket dir or mount source with a live server is
- *     `db_env_unrewritable`; the bridge carries only this run's host-stamped relays, so any live compose sibling the
+ *     `live_mount_shared`; the bridge carries only this run's host-stamped relays, so any live compose sibling the
  *     primary could dial is `fork_peers_unreachable`; one of another run is `fork_peers_unattested`). SQLite
  *     freezes into the shared universe pool (`LabUniversePort`, `VACUUM INTO` a sibling file). A SQLite file
  *     on a writable named volume of the primary (at any depth beneath its target) forks into a per-fork clone of that volume with `S_0` moved over the live file
@@ -25,7 +25,7 @@
  *     reach a live DB.
  *   - Isolation, ONE path for every engine (`admitIsolatedFork`; a SQLite / pool fork clones no server): a primary
  *     sharing a socket dir (by target or host source) or a writable mount source with a live server or any other
- *     container is `db_env_unrewritable`, a live peer on any of its networks its bridge can never carry
+ *     container is `live_mount_shared`, a live peer on any of its networks its bridge can never carry
  *     `fork_peers_unreachable` and one the engine could not attest `fork_peers_unattested`; asked again right before
  *     `docker run` and before a standby is handed over (a changed peer set is `fork_peers_unattested`).
  *   - Container: `--cap-drop ALL`, `no-new-privileges`, a non-root numeric `--user`, ONLY its own `--internal` bridge
@@ -50,12 +50,10 @@ import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   attachPrimaryData,
-  attachTmpfsMounts,
   buildAttachForkRunArgs,
   cloneAttachForkVolume,
   forgetAttachForkArtifact,
   isClonedLiveVolume,
-  liveDirOf,
   waitForForkHealthOrExit,
   writeAheadAttachFork,
 } from './lab-attach-fork-launch.ts'
@@ -63,21 +61,16 @@ import type {
   AttachForkTemplate,
   AttachForkVolumeClone,
   AttachForkVolumeMount,
-  AttachMount,
-  PrimaryUser,
   StagedForkMount,
 } from './lab-attach-fork-launch.ts'
-import {
-  pgClonedServerLaunch,
-  rewriteForkDbEnv,
-  selectForkDbConnections,
-} from './lab-fork-db-env.ts'
+import { pgClonedServerLaunch, s0ForkDbPairs, selectForkDbConnections } from './lab-fork-db-env.ts'
 import type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
-import type { LabForkPort, LabForkUnavailableReason, LabForkUniverse } from './lab-fork-router.ts'
+import type { LabForkPort, LabForkUniverse } from './lab-fork-router.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import {
   admitIsolatedFork,
   dropClonedForkServers,
+  findForkIsolation,
   freezeClonedForkServers,
   readmitIsolatedFork,
 } from './lab-fork-pg-route.ts'
@@ -96,9 +89,19 @@ import { relayImageOf, startForkIngressRelay } from './lab-fork-cloned-server.ts
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import type { LabForkLaunchOutcome } from './lab-fork-run-state.ts'
+import {
+  ambiguousDbFinding,
+  checkoutFaultOf,
+  standingOnPrimary,
+  unsettled,
+} from './lab-s0-forkability.ts'
+import type { RefusedFinding, S0Finding, StandingRefusal } from './lab-s0-forkability.ts'
+import { readAttachForkTemplate } from './lab-attach-fork-template.ts'
+import { planAttachForkDb } from './lab-attach-fork-db.ts'
+import { attachUnresolvedFinding } from './lab-attach-unresolved.ts'
 import { discoverLabForkLiveDbs, forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
-import { forkOriginAt, forkOriginBase, type LoopbackBind } from './lab-fork-origin.ts'
+import { forkOriginAt, type LoopbackBind } from './lab-fork-origin.ts'
 import { installForkSqliteSnapshot } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
@@ -110,8 +113,6 @@ import type {
   LabUniversePort,
 } from './lab-runner-types.ts'
 import {
-  ATTACH_SQLITE_FORK_MOUNT,
-  attachDbPlacement,
   attachSqliteForkFile,
   removeAttachSqliteFork,
   stageAttachSqliteFork,
@@ -122,16 +123,19 @@ import { resolveAttachForkNetwork } from './lab-attach-fork-network.ts'
 import { isAttachableOrigin, resolveAttachContainersByOrigin } from './target-log-reader.ts'
 
 /**
- * Which stack a run's fork / physical-sensor bindings target: the lab this runner booted or adopted for it (`lab`), or
- * a running loopback target attached by `--origin` (`attach_origin`). A booted lab always wins over an origin.
+ * Which stack a run's fork / physical-sensor bindings target: the lab this runner booted or adopted for it (`lab`),
+ * a running loopback target attached by `--origin` (`attach_origin`), or none (`no_lab`: a remote target, a fact of the
+ * run's own binding). A booted lab always wins over an origin.
  */
 export type LabRunAttachScope =
   | { readonly kind: 'lab' }
   | { readonly kind: 'attach_origin'; readonly origin: string }
+  | { readonly kind: 'no_lab' }
 
 /** `attach_origin` iff the run booted no lab and `origin` is an attachable loopback origin (the DB snapshot's rule). */
 export function labRunAttachScope(booted: boolean, origin: string): LabRunAttachScope {
-  return !booted && isAttachableOrigin(origin) ? { kind: 'attach_origin', origin } : { kind: 'lab' }
+  if (booted) return { kind: 'lab' }
+  return isAttachableOrigin(origin) ? { kind: 'attach_origin', origin } : { kind: 'no_lab' }
 }
 
 /**
@@ -148,6 +152,7 @@ export async function labSensorContainers(
   if (booted.length > 0) return booted
   switch (scope.kind) {
     case 'lab':
+    case 'no_lab':
       return booted
     case 'attach_origin': {
       const resolved = await resolveAttachContainersByOrigin(exec, scope.origin, signal)
@@ -158,20 +163,21 @@ export async function labSensorContainers(
   }
 }
 
-type AttachStart =
-  | {
-      readonly kind: 'ready'
-      readonly live: LabUniverseMembers
-      readonly template: AttachForkTemplate
-      readonly network: string
-      readonly forkUser: string
-      readonly primaryData: LabPrimaryData
-      /** Every fork's health probe path, resolved once per run ({@link attachForkHealthPath}). */
-      readonly healthPath: string
-      readonly pg: PgForkRunServers
-    }
-  | { readonly kind: 'unavailable'; readonly reason: LabForkUnavailableReason }
-type AttachReady = Extract<AttachStart, { kind: 'ready' }>
+interface AttachReady {
+  readonly kind: 'ready'
+  readonly live: LabUniverseMembers
+  readonly template: AttachForkTemplate
+  readonly network: string
+  readonly forkUser: string
+  readonly primaryData: LabPrimaryData
+  /** Every fork's health probe path, resolved once per run ({@link attachForkHealthPath}). */
+  readonly healthPath: string
+  readonly pg: PgForkRunServers
+}
+type AttachStart = AttachReady | RefusedFinding
+
+/** A standing refusal the primary alone proves. */
+type PrimaryRefusal = Extract<StandingRefusal, { readonly proof: 'primary' }>
 
 /** An attach run's standby key: the origin its stack was attached by (one per run). */
 interface OriginKey {
@@ -250,21 +256,7 @@ const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {}
-const asStrings = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
 const asString = (value: unknown): string => (typeof value === 'string' ? value : '')
-
-/** A numeric `uid:gid` string, or null (names, a bare uid, or anything else). */
-function numericUidGid(value: string): { uid: number; gid: number } | null {
-  const parts = value.split(':')
-  if (parts.length !== 2 || parts.some(p => p === '' || [...p].some(c => c < '0' || c > '9')))
-    return null
-  const [uid, gid] = parts.map(Number) as [number, number]
-  return Number.isSafeInteger(uid) && Number.isSafeInteger(gid) ? { uid, gid } : null
-}
-
-/** The unprivileged group a fork runs in when its non-root primary runs in group 0 (the sandbox rule refuses gid 0). */
-const NON_ROOT_GID = 65532
 
 /** Run-scoped attach fork universes over the runner's DB universe pool; disposed on stop / stopAll / session close. */
 export class LabAttachForkRouter {
@@ -282,6 +274,8 @@ export class LabAttachForkRouter {
       label: 'lab attach fork',
       now: () => performance.now(),
       start: (runId, signal) => this.#startRun(runId, signal),
+      exec: deps.exec,
+      survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
       keyOf: runId => {
         const origin = this.#origins.get(runId)
         return origin === undefined ? undefined : { id: origin }
@@ -293,6 +287,7 @@ export class LabAttachForkRouter {
 
   portFor(runId: string, origin: string): LabForkPort {
     return {
+      forkability: async signal => this.#state.forkability(this.#pin(runId, origin), signal),
       fork: async signal => this.#state.fork(this.#pin(runId, origin), signal),
       prewarm: async signal => this.#state.prewarm(this.#pin(runId, origin), signal),
     }
@@ -355,32 +350,69 @@ export class LabAttachForkRouter {
   async #start(runId: string, origin: string, signal: AbortSignal): Promise<AttachStart> {
     const { exec, universe } = this.#deps
     const resolved = await resolveAttachContainersByOrigin(exec, origin, signal)
-    if (resolved.kind === 'unresolved') return { kind: 'unavailable', reason: 'no_lab_target' }
-    const template = await this.#inspectPrimary(resolved.server, origin, signal)
+    if (resolved.kind === 'unresolved') return attachUnresolvedFinding(exec, origin, signal)
+    const template = await readAttachForkTemplate(exec, resolved.server, origin, signal)
     const bridgePeerIds = this.#bridgePeers.get(runId) ?? new Set<string>()
     const discovery = await this.#deps.discover(origin, signal, bridgePeerIds)
-    if (discovery.kind === 'gaps') return { kind: 'unavailable', reason: discovery.reason }
+    if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
+    const { primaryContainer: primary } = template
+    const standing = (reason: PrimaryRefusal['reason']): Promise<RefusedFinding> =>
+      standingOnPrimary(exec, { runId, primary, refusal: { proof: 'primary', reason }, signal })
     const selected = selectForkDbConnections(discovery.conns)
-    if (selected.kind === 'unavailable') return selected
+    if (selected.kind === 'unavailable') {
+      if (selected.reason === 'no_lab_db') return standing(selected.reason)
+      const holders = discovery.conns.map(conn => conn.container)
+      return ambiguousDbFinding(exec, { runId, primary, holders, signal })
+    }
     const { live } = selected
     const network = await resolveAttachForkNetwork(exec, { template, live, bridgePeerIds, signal })
-    if (network === null) return { kind: 'unavailable', reason: 'attach_network_ambiguous' }
+    if (network === null) return standing('attach_network_ambiguous')
     // Several selected DBs are all server engines (`selectForkDbConnections`): only a lone SQLite DB has primary data.
     const primaryData = attachPrimaryData(template, live[0])
     if (live.some(conn => conn.engine === 'sqlite') && template.user.kind === 'root')
-      return { kind: 'unavailable', reason: 'sqlite_root_owned' }
+      return standing('sqlite_root_owned')
     // An attached stack runs no kovo-db-tap: its servers answer their own names.
     const freeze = { runId, live, networkName: network, fronts: () => [], signal }
     // ONE `S_0` per universe: the frozen servers, else the warm pool (never both).
     const pg = await freezeClonedForkServers(this.#io, freeze)
     if (pg.kind === 'none') {
       const outcome = await universe.start(runId, live, exec, signal)
-      if (outcome.kind !== 'warm') return { kind: 'unavailable', reason: outcome.reason }
+      if (outcome.kind !== 'warm')
+        return outcome.reason === 'engine_unforkable'
+          ? standing(outcome.reason)
+          : unsettled(outcome.reason, 'the DB universe pool did not start')
     }
     const forkUser =
       template.user.kind === 'non_root' ? template.user.user : DEFAULT_UNPRIVILEGED_LAB_USER
     const healthPath = attachForkHealthPath(origin)
     return { kind: 'ready', live, template, network, forkUser, primaryData, healthPath, pg }
+  }
+
+  /** Whether the started universe can be forked: the env rewrite and the admission every checkout runs. */
+  async #survey(
+    runId: string,
+    started: AttachReady,
+    exec: Pick<DbPlantExecutor, 'run'>,
+    signal: AbortSignal,
+  ): Promise<S0Finding> {
+    if (started.pg.kind === 'frozen') {
+      const { servers } = started.pg
+      return findForkIsolation({ exec }, this.#admission(runId, started, servers, null, signal))
+    }
+    const { stateDir } = this.#deps.supervisor
+    const { rewrite } = planAttachForkDb(started, s0ForkDbPairs(started.live), stateDir, 's0')
+    if (rewrite.kind === 'refused' || rewrite.kind === 'cloned_server') {
+      const reason = rewrite.kind === 'refused' ? rewrite.reason : 'db_env_unrewritable'
+      const { primaryContainer: primary } = started.template
+      return standingOnPrimary(exec, {
+        runId,
+        primary,
+        refusal: { proof: 'primary', reason },
+        signal,
+      })
+    }
+    const cloned = rewrite.kind === 'exact_volume_clone' ? rewrite.volume : null
+    return findForkIsolation({ exec }, this.#admission(runId, started, [], cloned, signal))
   }
 
   /** The engine, DB executor and run ledger every isolation step runs through. */
@@ -393,85 +425,12 @@ export class LabAttachForkRouter {
     return this.#deps.exec.run(argv, signal)
   }
 
-  async #inspectPrimary(
-    id: string,
-    origin: string,
-    signal: AbortSignal,
-  ): Promise<AttachForkTemplate> {
-    const raw = await this.#run(
-      ['inspect', '--type', 'container', '--format', '{{json .}}', id],
-      signal,
-    )
-    const doc = asRecord(JSON.parse(raw.trim()) as unknown)
-    const config = asRecord(doc.Config)
-    const settings = asRecord(doc.NetworkSettings)
-    const url = new URL(origin)
-    const hostPort = url.port || (url.protocol === 'https:' ? '443' : '80')
-    let internalPort: number | undefined
-    for (const [key, bindings] of Object.entries(asRecord(settings.Ports))) {
-      if (!Array.isArray(bindings)) continue
-      if (!bindings.some(b => asString(asRecord(b).HostPort) === hostPort)) continue
-      const [port, proto] = key.split('/')
-      if (proto === 'tcp' && port !== undefined) internalPort = Number(port)
-    }
-    if (internalPort === undefined || !Number.isInteger(internalPort) || internalPort <= 0)
-      throw new Error(
-        `lab attach fork: ${id} publishes no tcp container port behind host port ${hostPort}`,
-      )
-    const envEntries = new Map<string, string>()
-    for (const entry of asStrings(config.Env)) {
-      const eq = entry.indexOf('=')
-      if (eq > 0) envEntries.set(entry.slice(0, eq), entry.slice(eq + 1))
-    }
-    const env = Object.fromEntries(envEntries)
-    const mounts: AttachMount[] = []
-    for (const m of Array.isArray(doc.Mounts) ? doc.Mounts : []) {
-      const mount = asRecord(m)
-      const target = asString(mount.Destination)
-      const readOnly = mount.RW === false
-      if (mount.Type === 'volume')
-        mounts.push({ kind: 'volume', name: asString(mount.Name), target, readOnly })
-      else if (mount.Type === 'bind')
-        mounts.push({ kind: 'bind', source: asString(mount.Source), target, readOnly })
-    }
-    const tmpfs = attachTmpfsMounts(doc.Mounts, asRecord(doc.HostConfig).Tmpfs)
-    const fullId = asString(doc.Id)
-    const name = asString(doc.Name)
-    return {
-      image: asString(doc.Image),
-      primaryContainer: { name: name.startsWith('/') ? name.slice(1) : name, id: fullId },
-      env,
-      entrypoint: asStrings(config.Entrypoint),
-      cmd: asStrings(config.Cmd),
-      workdir: asString(config.WorkingDir),
-      user: await this.#primaryUser(fullId, asString(config.User), signal),
-      mounts,
-      tmpfs,
-      networks: Object.keys(asRecord(settings.Networks)),
-      internalPort,
-      originBase: forkOriginBase(origin),
-    }
-  }
-
-  async #primaryUser(id: string, configured: string, signal: AbortSignal): Promise<PrimaryUser> {
-    let ids = numericUidGid(configured)
-    if (ids === null) {
-      const uid = (await this.#run(['exec', id, 'id', '-u'], signal)).trim()
-      const gid = (await this.#run(['exec', id, 'id', '-g'], signal)).trim()
-      ids = numericUidGid(`${uid}:${gid}`)
-      if (ids === null) throw new Error(`lab attach fork: ${id} reported a non-numeric uid:gid`)
-    }
-    if (ids.uid === 0) return { kind: 'root' }
-    // A non-root uid in group 0 keeps its owner uid (and so its file access); only the root group is replaced.
-    return { kind: 'non_root', user: `${ids.uid}:${ids.gid === 0 ? NON_ROOT_GID : ids.gid}` }
-  }
-
   async #forkIn(
     runId: string,
     started: AttachReady,
     signal: AbortSignal,
   ): Promise<LabForkLaunchOutcome> {
-    const { template, pg } = started
+    const { pg } = started
     if (pg.kind === 'frozen') {
       const { servers } = pg
       const admission = await this.#admit(runId, started, servers, null, signal)
@@ -482,53 +441,25 @@ export class LabAttachForkRouter {
       return this.#launch(runId, started, db, signal)
     }
     const checkout = this.#deps.universe.checkout(runId)
-    if (checkout.kind === 'unsupported') return { kind: 'unavailable', reason: checkout.reason }
+    if (checkout.kind === 'unsupported')
+      return { kind: 'unavailable', reason: checkoutFaultOf(checkout.reason) }
     const pairs = forkDbPairs(started.live, checkout.handle.connections)
     if (pairs === null) {
       await checkout.handle.dispose()
-      return { kind: 'unavailable', reason: 'db_env_unrewritable' }
+      return { kind: 'unavailable', reason: checkoutFaultOf('db_env_unrewritable') }
     }
-    const placement = attachDbPlacement(
+    const { stateDir } = this.#deps.supervisor
+    const { placement, rewrite } = planAttachForkDb(
       started,
       pairs,
-      this.#deps.supervisor.stateDir,
+      stateDir,
       checkout.handle.forkId,
     )
-    const [head] = pairs
-    const staged =
-      placement.kind === 'host_staged' &&
-      pairs.length === 1 &&
-      head.live.engine === 'sqlite' &&
-      head.fork.engine === 'sqlite'
-    const { primaryData } = started
-    const rewrite = rewriteForkDbEnv({
-      env: template.env,
-      extraEnv: {},
-      pairs:
-        staged && head.fork.engine === 'sqlite'
-          ? [
-              {
-                live: head.live,
-                fork: { ...head.fork, file: attachSqliteForkFile(head.fork.file) },
-              },
-            ]
-          : pairs,
-      primaryData: staged
-        ? {
-            kind: 'host_staged',
-            mountDir: ATTACH_SQLITE_FORK_MOUNT,
-            liveDir: liveDirOf(template, head.live),
-          }
-        : primaryData.kind === 'volume'
-          ? { kind: 'volume_clone', volume: primaryData }
-          : primaryData,
-      primaryContainer: template.primaryContainer,
-    })
     // The pool never forks a server (a server universe forks its cloned servers above): refuse it all the same.
     if (rewrite.kind === 'refused' || rewrite.kind === 'cloned_server') {
       await checkout.handle.dispose()
       const reason = rewrite.kind === 'refused' ? rewrite.reason : 'db_env_unrewritable'
-      return { kind: 'unavailable', reason }
+      return { kind: 'unavailable', reason: checkoutFaultOf(reason) }
     }
     const cloned = rewrite.kind === 'exact_volume_clone' ? rewrite.volume : null
     const admission = await this.#admit(runId, started, [], cloned, signal).catch(
@@ -558,9 +489,25 @@ export class LabAttachForkRouter {
     | Extract<ForkReadmission, { kind: 'unavailable' }>
     | ({ readonly kind: 'admitted' } & Pick<AttachForkDb, 'peers' | 'readmit'>)
   > {
-    const { template, network: networkName } = started
+    const input = this.#admission(runId, started, servers, cloned, signal)
+    const admission = await admitIsolatedFork(this.#io, input)
+    if (admission.kind === 'unavailable')
+      return { kind: 'unavailable', reason: checkoutFaultOf(admission.reason) }
+    const { peers } = admission
+    const readmit = (s: AbortSignal): Promise<ForkReadmission> =>
+      readmitIsolatedFork(this.#io, { ...input, signal: s }, peers)
+    return { kind: 'admitted', peers, readmit }
+  }
+
+  #admission(
+    runId: string,
+    { template, network: networkName }: AttachReady,
+    servers: readonly ClonedServerS0[],
+    cloned: LabPrimaryVolume | null,
+    signal: AbortSignal,
+  ): IsolatedForkInput {
     const sentinel = this.#deps.fsSentinelFor(runId)
-    const input: Omit<IsolatedForkInput, 'signal'> = {
+    return {
       runId,
       networkName,
       otherNetworks: template.networks.filter(n => n !== networkName),
@@ -568,13 +515,8 @@ export class LabAttachForkRouter {
       ...admissionMounts(template.mounts, { cloned, sentinel }),
       servers,
       externalBridgePeerIds: this.#bridgePeers.get(runId) ?? new Set<string>(), // unattested: only this run's own relays
+      signal,
     }
-    const admission = await admitIsolatedFork(this.#io, { ...input, signal })
-    if (admission.kind === 'unavailable') return admission
-    const { peers } = admission
-    const readmit = (s: AbortSignal): Promise<ForkReadmission> =>
-      readmitIsolatedFork(this.#io, { ...input, signal: s }, peers)
-    return { kind: 'admitted', peers, readmit }
   }
 
   async #launch(

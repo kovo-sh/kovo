@@ -89,13 +89,11 @@ function pickKeys<T extends object, K extends keyof T>(
   src: T | null | undefined,
   keys: readonly K[],
 ): Partial<Pick<T, K>> {
-  const out: Partial<Pick<T, K>> = {}
-  if (!src) return out
-  for (const k of keys) {
-    if (Object.hasOwn(src, k) && src[k] !== undefined && !RESERVED_PROTO_KEYS.has(String(k)))
-      out[k] = src[k]
-  }
-  return out
+  if (!src) return {}
+  const picked = keys.filter(
+    k => Object.hasOwn(src, k) && src[k] !== undefined && !RESERVED_PROTO_KEYS.has(String(k)),
+  )
+  return Object.fromEntries(picked.map(k => [k, src[k]])) as Partial<Pick<T, K>>
 }
 
 const freezeCompact = <T extends object>(obj: T) => Object.freeze(omitUndefined(obj))

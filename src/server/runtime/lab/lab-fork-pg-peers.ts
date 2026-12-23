@@ -26,7 +26,9 @@
  *     answering some but not every name of a cloned server, a peer on any OTHER network the primary joins that this
  *     run neither stamped nor attested ({@link refusedOtherNetworkPeers}), or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
  *     covered by clones (it fronts a live server no clone replaces; never bridged nor exempt), or one answering a
- *     name no `network connect --alias` can carry. The target's own topology: every checkout answers the same.
+ *     name no `network connect --alias` can carry. Only a `standing` one is the target's own topology, where every
+ *     checkout answers the same: a `compose run` container leaves on its own (`lab-container-lifecycle.ts`), so a fork
+ *     only such peers refuse is `fork_peers_unattested`.
  *   - unattested (the caller refuses `fork_peers_unattested`): a member this attestation could not settle, which proves
  *     nothing standing about the target: one the engine could not inspect, one with no endpoint on the network it was
  *     just listed on, or a container of another Kovo run (it leaves with that run).
@@ -36,6 +38,8 @@
  * its name; one still listed, any other inspect failure, or a vanished live server stays uninspectable.
  */
 import type { DbPlantExecutor } from './db-plant.ts'
+import { isStandingBeside } from './lab-container-lifecycle.ts'
+import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
 import { containerGone } from './lab-fork-pg-mounts.ts'
@@ -54,10 +58,15 @@ export interface PgForkBridgePeer {
   readonly aliases: readonly string[]
 }
 
+/** A live peer the fork bridge can never carry, by the name it is reported under. */
+export interface PgForkUnreachablePeer extends SurveyedContainer {
+  readonly name: string
+}
+
 /** What an isolated fork's bridge must carry, and every live peer it never could (non-empty: refuse the fork). */
 export interface PgForkPeerAttestation {
   readonly bridgeable: readonly PgForkBridgePeer[]
-  readonly unreachable: readonly string[]
+  readonly unreachable: readonly PgForkUnreachablePeer[]
   /** Members no answer of the engine settled now (non-empty: refuse this checkout, never call the target unforkable). */
   readonly unattested: readonly string[]
 }
@@ -172,7 +181,7 @@ export async function attestPgForkPeers(
   const replaced = (known: readonly string[]): boolean =>
     known.includes(primary.id) || known.includes(primary.name) || known.some(n => servers.has(n))
   const bridgeable: PgForkBridgePeer[] = []
-  const unreachable: string[] = []
+  const unreachable: PgForkUnreachablePeer[] = []
   const unattested: string[] = []
   for (const member of members) {
     const { id } = member
@@ -203,6 +212,8 @@ export async function attestPgForkPeers(
     const labels = asRecord(asRecord(doc.Config).Labels)
     const kovo = labels[LAB_LABELS.lab] === '1'
     const ours = kovo && labels[LAB_LABELS.run] === input.runId
+    const standing = isStandingBeside(labels, input.runId)
+    const refused = { name: label, containerId: id, standing }
     const own = new Set(known)
     const served = [
       ...new Set([...asStrings(ep.Aliases), ...asStrings(ep.DNSNames)].filter(n => !own.has(n))),
@@ -211,7 +222,7 @@ export async function attestPgForkPeers(
     // A host db tap forwards to a live server: one any of whose names no clone answers (a server no adapter froze)
     // is never exempt, whatever names it serves.
     if (kovo && labels[LAB_LABELS.role] === 'db-tap') {
-      unreachable.push(label)
+      unreachable.push(refused)
       continue
     }
     if (ours && served.length === 0) continue
@@ -227,13 +238,14 @@ export async function attestPgForkPeers(
     const attested = input.externalBridgePeerIds.has(id)
     const carried = (relay || attested) && role !== 'db-tap'
     if (!carried || frontsLive || name === '' || !served.every(isPlainHostAlias)) {
-      unreachable.push(label)
+      unreachable.push(refused)
       continue
     }
     bridgeable.push({ container: id, name, aliases: served })
   }
   bridgeable.sort((a, b) => a.container.localeCompare(b.container))
-  return { bridgeable, unreachable: unreachable.sort(), unattested: unattested.sort() }
+  unreachable.sort((a, b) => a.name.localeCompare(b.name))
+  return { bridgeable, unreachable, unattested: unattested.sort() }
 }
 
 /**
@@ -247,11 +259,12 @@ export async function refusedOtherNetworkPeers(
     readonly otherNetworks: readonly string[]
   },
 ): Promise<Pick<PgForkPeerAttestation, 'unreachable' | 'unattested'>> {
-  const unreachable: string[] = []
+  const unreachable: PgForkUnreachablePeer[] = []
   const unattested: string[] = []
   for (const networkName of input.otherNetworks) {
     const attested = await attestPgForkPeers(exec, { ...input, networkName })
-    unreachable.push(...attested.unreachable.map(peer => `${networkName}: ${peer}`))
+    for (const peer of attested.unreachable)
+      unreachable.push({ ...peer, name: `${networkName}: ${peer.name}` })
     unattested.push(...attested.unattested.map(peer => `${networkName}: ${peer}`))
   }
   return { unreachable, unattested }

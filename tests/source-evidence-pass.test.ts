@@ -853,6 +853,38 @@ describe('intake exclusions and limits', () => {
     assert.equal(select(leadOf('explore_unproved', null), snapshot), 'explore_unproved')
   })
 
+  test("a board lead on a selected KIS lead's exact operation and class yields to the KIS lead", () => {
+    const kindsOf = (admitClass: string, oracle: string) => {
+      const { candidates, excluded } = selectSourceEvidenceCandidates({
+        boardLeads: [
+          { id: 'post-1', area: 'src', route: `POST ${ROTATE}`, oracle, text: 'No role check.' },
+        ],
+        leads: [leadOf(admitClass)],
+        tier2CoverageOf: () => 'not_argued',
+        witnessesOf: () => [snapshot],
+        proved: [],
+        corroborated: [],
+        reviewed: [],
+        routes: [],
+        approvedOrigins: [ORIGIN],
+      })
+      return { kinds: candidates.map(c => c.kind), excluded: Object.fromEntries(excluded) }
+    }
+    assert.deepEqual(kindsOf('safety_blocked_destructive', 'intra_tenant_rbac'), {
+      kinds: ['kernel_reject'],
+      excluded: { covered_by_kernel_reject: 1 },
+    })
+    // Another class is another review, and an excluded KIS lead never hides the board lead.
+    assert.deepEqual(kindsOf('safety_blocked_destructive', 'tenancy').kinds, [
+      'board_lead',
+      'kernel_reject',
+    ])
+    assert.deepEqual(kindsOf('premise_gap', 'intra_tenant_rbac'), {
+      kinds: ['board_lead'],
+      excluded: { class_not_in_scope: 1 },
+    })
+  })
+
   test('the verdict schema fails closed on blank arguments, extra keys and malformed citations', () => {
     const labels = ['MITIGATED_OR_GUARDED', 'SOURCE_EVIDENCED_DEFECT'] as const
     const cite = { ...SINK, role: 'unguarded_path' }

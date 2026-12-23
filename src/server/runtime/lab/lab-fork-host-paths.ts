@@ -3,8 +3,9 @@
  * bind sources as paths on ITS host, so this process may only resolve them once it proved it runs on that same host.
  *
  *   - {@link attestEngineLocality}: `local` only when the engine's own `info` names this host, its data root exists
- *     here and no Docker-out-of-Docker scratch translation is configured. A remote, VM-backed or unreadable engine is
- *     `remote`: every host path it names is then unattestable (the caller fails closed).
+ *     here and no Docker-out-of-Docker scratch translation is configured. An engine that answers it runs elsewhere (a
+ *     remote or VM-backed one) is `remote`: a standing fact, every host path it names is unattestable. An engine that did
+ *     not answer is `unsettled`: a fault of this moment, which says nothing about the target.
  *   - {@link canonicalHostPath}: how that host stores a path the engine names (symlinks resolved).
  */
 import { lstatSync, realpathSync } from 'node:fs'
@@ -20,23 +21,31 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 export type EngineLocality =
   | { readonly kind: 'local' }
   | { readonly kind: 'remote'; readonly detail: string }
+  | {
+      readonly kind: 'unsettled'
+      readonly fault: 'fork_engine_locality_unattested'
+      readonly detail: string
+    }
 
-/** The engine's host name and data root: the Docker API's `info` (Podman's compat API too), or Podman's native one. */
+/**
+ * The engine's host name and data root: the Docker API's `info` (Podman's compat API too), or Podman's native one. The
+ * CLI prints empty fields when its daemon is unreachable, so an empty one is no answer.
+ */
 const engineInfoSchema = z.union([
   z
-    .object({ Name: z.string(), DockerRootDir: z.string() })
+    .object({ Name: z.string().min(1), DockerRootDir: z.string().min(1) })
     .transform(info => ({ host: info.Name, root: info.DockerRootDir })),
   z
     .object({
-      host: z.object({ hostname: z.string() }),
-      store: z.object({ graphRoot: z.string() }),
+      host: z.object({ hostname: z.string().min(1) }),
+      store: z.object({ graphRoot: z.string().min(1) }),
     })
     .transform(info => ({ host: info.host.hostname, root: info.store.graphRoot })),
 ])
 
 const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** Whether the engine runs on this very host; anything unproven is `remote` (an abort still rejects). */
+/** Whether the engine runs on this very host (an abort still rejects). */
 export async function attestEngineLocality(
   exec: DbPlantExecutor,
   signal: AbortSignal,
@@ -45,17 +54,27 @@ export async function attestEngineLocality(
     return { kind: 'remote', detail: 'the engine is a sibling daemon (DooD scratch translation)' }
   const argv = ['info', '--format', '{{json .}}']
   assertSandboxRuleArgv(argv, 'lab')
-  try {
-    const { host, root } = engineInfoSchema.parse(JSON.parse((await exec.run(argv, signal)).trim()))
-    if (host !== hostname())
-      return { kind: 'remote', detail: `the engine runs on ${host}, not ${hostname()}` }
-    return lstatSync(root).isDirectory()
-      ? { kind: 'local' }
-      : { kind: 'remote', detail: `engine root ${root} is not a directory here` }
-  } catch (err) {
+  const unsettled = (err: unknown): EngineLocality => {
     signal.throwIfAborted()
-    return { kind: 'remote', detail: `engine locality is unattested: ${errDetail(err)}` }
+    const detail = `engine locality is unattested: ${errDetail(err)}`
+    return { kind: 'unsettled', fault: 'fork_engine_locality_unattested', detail }
   }
+  let info: z.infer<typeof engineInfoSchema>
+  try {
+    info = engineInfoSchema.parse(JSON.parse((await exec.run(argv, signal)).trim()))
+  } catch (err) {
+    return unsettled(err)
+  }
+  const { host, root } = info
+  if (host !== hostname())
+    return { kind: 'remote', detail: `the engine runs on ${host}, not ${hostname()}` }
+  try {
+    if (lstatSync(root).isDirectory()) return { kind: 'local' }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') return unsettled(err)
+  }
+  return { kind: 'remote', detail: `engine root ${root} is not a directory here` }
 }
 
 /**

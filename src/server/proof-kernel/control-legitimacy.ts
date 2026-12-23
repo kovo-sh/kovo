@@ -157,7 +157,8 @@ function roleEscalates(probe: string | null | undefined, control: typeof probe):
 function canonicalHeaderMap(
   headers: Readonly<Record<string, string>> | null | undefined,
 ): Record<string, string> {
-  const out: Record<string, string> = {}
+  // Null prototype: a `constructor` header never reads the inherited `Object` as a prior value.
+  const out = Object.create(null) as Record<string, string>
   for (const [k, v] of Object.entries(headers ?? {})) {
     const lk = k.trim().toLowerCase()
     if (!lk || v === null || v === undefined) continue

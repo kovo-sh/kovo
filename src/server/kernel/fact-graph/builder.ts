@@ -198,14 +198,15 @@ export function gqlPartialSurvivingData(
       if (p.length === 0 && polarity === 'probe') return null // control: unlocated, voids no root
       if (p.length === 1 && typeof p[0] === 'string') errored.add(p[0])
     }
-    const surviving: Record<string, unknown> = {}
+    // Entries + `Object.fromEntries` (CreateDataProperty): a root field named `__proto__` stays an own key.
+    const surviving: [string, unknown][] = []
     let hasSub = false
     for (const [k, v] of Object.entries(item.data)) {
       if (k === '__typename' || errored.has(k) || v == null) continue
-      surviving[k] = v
+      surviving.push([k, v])
       if (admitsSubstance(jsonSubstantiveness(v), polarity)) hasSub = true
     }
-    return hasSub ? surviving : null
+    return hasSub ? Object.fromEntries(surviving) : null
   }
   return Array.isArray(responseJson)
     ? (responseJson.map(pick).find(Boolean) ?? null)

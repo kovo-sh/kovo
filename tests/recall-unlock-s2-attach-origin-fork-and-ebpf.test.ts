@@ -15,7 +15,7 @@
  *   through `ContainerSupervisor`, drops the DB fork and universe, and clears the write-ahead record.
  * - The DB universe is the REAL pool (`createLabUniversePort`) over the same scripted engine edge: its `S_0`, standby
  *   forks and drops are the engine's own `psql` / `sqlite3` / `rm` execs, read back by `labUniverseLedger`.
- * - `LabRunner.forkPortFor(runId, attach scope)` rides the attach router (never `no_lab_target` for a resolvable
+ * - `LabRunner.forkPortFor(runId, attach scope)` rides the attach router (never `template_retargeting` for a resolvable
  *   origin); `bindExternalServices` binds the eBPF sensors to the attached origin's container id.
  */
 import assert from 'node:assert/strict'
@@ -349,7 +349,7 @@ test('attach fork (Postgres) fails closed on a primary sharing a socket dir or m
     const h = harness(t, engine, LIVE_PG)
     assert.deepEqual(await h.router.portFor('run-sock', ORIGIN).fork(AbortSignal.timeout(2_000)), {
       kind: 'unavailable',
-      reason: 'db_env_unrewritable',
+      reason: 'live_mount_shared',
     })
     assert.equal(forkRunOf(engine.calls), undefined, 'nothing launched')
     assert.deepEqual(engine.pg.networks, [], 'no fork bridge')
@@ -799,17 +799,22 @@ test('LabRunner: attach scope rides the attach fork router and binds eBPF sensor
   t.after(() => runner.stopAll())
   assert.deepEqual(labRunAttachScope(false, ORIGIN), { kind: 'attach_origin', origin: ORIGIN })
   assert.deepEqual(labRunAttachScope(true, ORIGIN), { kind: 'lab' })
-  assert.deepEqual(labRunAttachScope(false, 'https://app.example.test'), { kind: 'lab' })
+  assert.deepEqual(labRunAttachScope(false, 'https://app.example.test'), { kind: 'no_lab' })
 
   assert.deepEqual(
     await runner.forkPortFor('run-a', { kind: 'lab' }).fork(AbortSignal.timeout(2_000)),
     {
       kind: 'unavailable',
-      reason: 'no_lab_target',
+      reason: 'template_retargeting',
     },
   )
+  // A remote target's binding is the run's own: standing, whatever the engine answers.
+  assert.deepEqual(
+    await runner.forkPortFor('run-a', { kind: 'no_lab' }).fork(AbortSignal.timeout(2_000)),
+    { kind: 'unavailable', reason: 'run_has_no_lab' },
+  )
   // The fake engine answers no compose DB listing: the attach path reached the live `attach_origin` DB discovery
-  // (resolver + primary inspect ran), never the booted-lab `no_lab_target` refusal.
+  // (resolver + primary inspect ran), never the booted-lab `template_retargeting` refusal.
   await assert.rejects(
     runner.forkPortFor('run-a', labRunAttachScope(false, ORIGIN)).fork(AbortSignal.timeout(2_000)),
     /lab db discovery/,
@@ -1001,7 +1006,10 @@ test('attach fork (SQLite, code-configured path) fails closed when any primary m
     )
     assert.ok(!engine.calls.some(a => a[0] === 'run'), 'never launched beside the live file')
     assert.deepEqual(stagedDirs(h.stateDir), [])
-    assertCheckoutDropped(h)
+    // `S_0` refuses before any checkout: the pool's own standby goes with the run.
+    await h.router.disposeRun('run-shared')
+    const { forks, dropped } = h.ledger()
+    assert.ok(forks.length > 0 && forks.every(file => dropped.includes(file)), 'nothing leaks')
   }
 })
 

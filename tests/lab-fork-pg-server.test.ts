@@ -21,7 +21,7 @@
  *   bind paths, bind-driver volume devices, volume mountpoints; non-local drivers fail closed); unrelated app mounts
  *   pass.
  * - `admitIsolatedFork`: a writable mount the primary shares with ANY other running container (no `POSTGRES_*` env, on no
- *   live network) refuses `db_env_unrewritable`, as does an engine that cannot attest every running container's mounts;
+ *   live network) refuses `live_mount_shared`; an engine that cannot attest every running container's mounts is `fork_mounts_unattested`;
  *   a mutually read-only share, the live primary itself and this run's own forks admit.
  */
 import assert from 'node:assert/strict'
@@ -34,6 +34,7 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { attestedShare } from './helpers/live-mount-share.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
@@ -733,13 +734,15 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
     readOnly: false,
   })
   const shared = (mount: AttachMount, liveMounts = live): Promise<boolean> =>
-    hasSharedPgMount(exec, {
-      primaryMounts: [mount],
-      livePgMounts: liveMounts,
-      otherMounts: [],
-      unixSocketDirs: ['/srv/pgsock'],
-      signal: signal(),
-    })
+    attestedShare(
+      hasSharedPgMount(exec, {
+        primaryMounts: [mount],
+        livePgMounts: liveMounts,
+        otherMounts: [],
+        unixSocketDirs: ['/srv/pgsock'],
+        signal: signal(),
+      }),
+    )
   for (const mount of [
     vol('sock', '/var/run/postgresql'),
     vol('sock', '/run/postgresql'),
@@ -777,27 +780,34 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
     assert.equal(await shared(mount), false, JSON.stringify(mount))
   assert.ok(inspected.includes('pgdata') && inspected.includes('uploads'), 'every volume inspected')
   assert.equal(
-    await hasSharedPgMount(exec, {
-      primaryMounts: [],
-      livePgMounts: live,
-      otherMounts: [],
-      unixSocketDirs: [],
-      signal: signal(),
-    }),
+    await attestedShare(
+      hasSharedPgMount(exec, {
+        primaryMounts: [],
+        livePgMounts: live,
+        otherMounts: [],
+        unixSocketDirs: [],
+        signal: signal(),
+      }),
+    ),
     false,
   )
-  // A volume the engine cannot inspect rejects (the caller refuses the fork), never compares as unshared.
-  const failing = { run: async () => assert.fail('volume inspect failed') }
-  await assert.rejects(
-    hasSharedPgMount(failing, {
-      primaryMounts: [vol('uploads', '/app/uploads')],
-      livePgMounts: live,
-      otherMounts: [],
-      unixSocketDirs: [],
-      signal: signal(),
-    }),
-    /volume inspect failed/,
-  )
+  // A volume the engine cannot inspect settles nothing (the caller refuses this checkout), never compares as unshared.
+  const failing = {
+    run: async (argv: readonly string[]) =>
+      argv[0] === 'info' ? exec.run(argv) : assert.fail('volume inspect failed'),
+  }
+  const uninspected = await hasSharedPgMount(failing, {
+    primaryMounts: [vol('uploads', '/app/uploads')],
+    livePgMounts: live,
+    otherMounts: [],
+    unixSocketDirs: [],
+    signal: signal(),
+  })
+  assert.deepEqual(uninspected, {
+    kind: 'unattested',
+    fault: 'fork_mounts_unattested',
+    detail: 'volume inspect failed',
+  })
 })
 
 test('hasSharedPgMount allows only mutually read-only shared mounts; a writable side or socket dir refuses', async t => {
@@ -827,13 +837,15 @@ test('hasSharedPgMount allows only mutually read-only shared mounts; a writable 
     readOnly,
   })
   const shared = (primary: AttachMount, live: AttachMount): Promise<boolean> =>
-    hasSharedPgMount(exec, {
-      primaryMounts: [primary],
-      livePgMounts: [vol('pgdata', '/var/lib/postgresql/data', false), live],
-      otherMounts: [],
-      unixSocketDirs: ['/srv/pgsock'],
-      signal: signal(),
-    })
+    attestedShare(
+      hasSharedPgMount(exec, {
+        primaryMounts: [primary],
+        livePgMounts: [vol('pgdata', '/var/lib/postgresql/data', false), live],
+        otherMounts: [],
+        unixSocketDirs: ['/srv/pgsock'],
+        signal: signal(),
+      }),
+    )
   const certs = join(host, 'certs')
   // Mutually read-only: a shared secrets volume, an overlapping bind path.
   for (const [primary, live] of [
@@ -903,7 +915,8 @@ async function admit(
   return { admission, calls: h.calls }
 }
 
-const REFUSED = { kind: 'unavailable', reason: 'db_env_unrewritable' } as const
+const REFUSED = { kind: 'unavailable', reason: 'live_mount_shared' } as const
+const UNATTESTED = { kind: 'unavailable', reason: 'fork_mounts_unattested' } as const
 
 test('admitIsolatedFork refuses a writable volume shared with ANY running container, env- and network-blind', async t => {
   const unrelated = {
@@ -947,7 +960,10 @@ test("admitIsolatedFork admits a mutually read-only share, the live primary itse
     peers: [],
   })
   // Another run's fork (or a non-fork container of this run) is not attested isolated: refused.
-  assert.deepEqual((await admit(t, [SOCKETS], { others: [fork('run-other')] })).admission, REFUSED)
+  assert.deepEqual(
+    (await admit(t, [SOCKETS], { others: [fork('run-other')] })).admission,
+    UNATTESTED,
+  )
   const ownProxy = sockSidecar(true, { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso' })
   assert.deepEqual((await admit(t, [SOCKETS], { others: [ownProxy] })).admission, REFUSED)
 })
@@ -968,7 +984,7 @@ test("admitIsolatedFork fails closed when the engine cannot attest every running
   for (const verb of ['ps', 'inspect'])
     assert.deepEqual(
       (await admit(t, [unrelated], { others, answer: fail(verb) })).admission,
-      REFUSED,
+      UNATTESTED,
       verb,
     )
   const sidecar = idOf('app-a-sockrelay-1')
@@ -1007,7 +1023,7 @@ test("admitIsolatedFork fails closed when the engine cannot attest every running
     t.mock.method(console, 'warn', (line: string) => warned.push(line))
     assert.deepEqual(
       (await admit(t, [unrelated], { others, answer })).admission,
-      REFUSED,
+      UNATTESTED,
       String(detail),
     )
     t.mock.restoreAll()
@@ -1056,7 +1072,13 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
       await attest([tap('kovo-lab-dbtap-0022', aliases)]),
       {
         bridgeable: [],
-        unreachable: ['kovo-lab-dbtap-0022'],
+        unreachable: [
+          {
+            name: 'kovo-lab-dbtap-0022',
+            containerId: idOf('kovo-lab-dbtap-0022'),
+            standing: true,
+          },
+        ],
         unattested: [],
       },
       JSON.stringify(aliases),

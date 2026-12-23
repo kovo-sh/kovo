@@ -19,7 +19,9 @@ import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange
 import {
   maskFormOf,
   opensUnder,
+  sameRecord,
   type MaskForm,
+  type ResourceRecord,
   type OpensField,
   type WriteFieldMaskPremise,
 } from '../../kernel/causal/rbac-dynamic-premise-eval.ts'
@@ -124,13 +126,13 @@ export function markedFieldOf(requestJson: unknown, marker: string): string | nu
 }
 
 /** The read's own record: the JSON root, or the object behind single-key object envelopes (`{data: record}`). */
-function resourceRecordOf(json: unknown): { readonly at: string; readonly rec: JsonRecord } | null {
+function resourceRecordOf(json: unknown): ResourceRecord | null {
   const at: string[] = []
   let node = json
   while (isRecord(node)) {
     const [key, ...rest] = Object.keys(node)
     const only = key !== undefined && rest.length === 0 ? node[key] : undefined
-    if (key === undefined || !isRecord(only)) return { at: JSON.stringify(at), rec: node }
+    if (key === undefined || !isRecord(only)) return { envelope: JSON.stringify(at), rec: node }
     at.push(key)
     node = only
   }
@@ -150,30 +152,6 @@ function exposedRecordOf(json: unknown, field: string, id: string) {
 /** A privileged read of the target exposes `field` (the pre-probe broker asks before sending the actor's read). */
 export const exposesField = (json: unknown, field: string, id: string): boolean =>
   exposedRecordOf(json, field, id) !== null
-
-/**
- * One record (one envelope path, the target id on both sides) sharing >= 1 equal non-id data member (a non-blank string
- * or finite number, not `field`): sibling role metadata may differ, a summary projection sharing only the id may not.
- */
-function sameRecord(
-  priv: { readonly at: string; readonly rec: JsonRecord },
-  mine: { readonly at: string; readonly rec: JsonRecord },
-  field: string,
-  id: string,
-): boolean {
-  if (priv.at !== mine.at || readOwnPrimaryId(mine.rec) !== id) return false
-  const want = field.toLowerCase()
-  return Object.entries(priv.rec).some(
-    ([k, v]) =>
-      ((typeof v === 'string' && v.trim() !== '') ||
-        (typeof v === 'number' && Number.isFinite(v))) &&
-      k.toLowerCase() !== want &&
-      readOwnPrimaryId({ [k]: v }) === null &&
-      norm(String(v)) !== id &&
-      Object.hasOwn(mine.rec, k) &&
-      stableJson(v) === stableJson(mine.rec[k]),
-  )
-}
 
 /** The actor's mask form when the two reads serve one record whose `field` the actor's read masks, else the miss. */
 function fieldMaskOf(

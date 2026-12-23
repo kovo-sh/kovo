@@ -85,6 +85,27 @@ export interface LabForkDbPair {
   readonly fork: DbConnection
 }
 
+/**
+ * The pairs a checkout of `live` would rewrite, before any fork exists: a SQLite fork is a sibling file of the live one
+ * under a host-minted name (`lab-universe-pool.ts`), so the rewrite's answer is the one every checkout gets.
+ */
+export function s0ForkDbPairs(
+  live: LabUniverseMembers,
+): readonly [LabForkDbPair, ...LabForkDbPair[]] {
+  const pairOf = (conn: DbConnection): LabForkDbPair => ({
+    live: conn,
+    fork:
+      conn.engine === 'sqlite'
+        ? {
+            ...conn,
+            file: posix.join(posix.dirname(conn.file), 'kovo-fork-0000000000000000.sqlite'),
+          }
+        : conn,
+  })
+  const [head, ...rest] = live
+  return [pairOf(head), ...rest.map(pairOf)]
+}
+
 export const REFUSED_UNREWRITABLE = { kind: 'refused', reason: 'db_env_unrewritable' } as const
 
 /** Absolute, normalized, strictly inside `dir`, and safe as one `--mount` / argv path. */

@@ -20,7 +20,7 @@
  *      target, or an unattestable volume is; on the wire, a `:ro` view reads a writable live server's files (refused)
  *      and refuses writes, and the engine attests `RW` per mount.
  *   7. `admitIsolatedFork` against real `ps` / `inspect`: an unlabelled-role live container with zero `POSTGRES_*` env on
- *      `--network none`, sharing a writable `/sockets` volume with the primary, refuses the fork (`db_env_unrewritable`).
+ *      `--network none`, sharing a writable `/sockets` volume with the primary, refuses the fork (`live_mount_shared`).
  *
  * Gate: an engine is ready when it answers `info` and holds `postgres:16-alpine`. When `KOVO_REQUIRE_DOCKER_TESTS=1`
  * (CI docker-smoke) zero ready engines FAILS every case; unset, the suite skips cleanly on hosts without one. An
@@ -42,6 +42,7 @@ import {
   hasSharedPgMount,
   otherContainerMounts,
 } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { attestedShare } from './helpers/live-mount-share.ts'
 import {
   admitIsolatedFork,
   primaryMountsOfArgs,
@@ -454,13 +455,15 @@ for (const engine of TARGETS) {
         livePg: AttachMount[],
         unixSocketDirs: string[] = [],
       ) =>
-        hasSharedPgMount(run.exec, {
-          primaryMounts: primary,
-          livePgMounts: livePg,
-          otherMounts: [],
-          unixSocketDirs,
-          signal: AbortSignal.timeout(30_000),
-        })
+        attestedShare(
+          hasSharedPgMount(run.exec, {
+            primaryMounts: primary,
+            livePgMounts: livePg,
+            otherMounts: [],
+            unixSocketDirs,
+            signal: AbortSignal.timeout(30_000),
+          }),
+        )
 
       assert.equal(
         await shares([volume(shared, '/secrets', true)], [volume(shared, '/secrets', true)]),
@@ -529,8 +532,8 @@ for (const engine of TARGETS) {
       )
       await assert.rejects(
         shares([volume(`${run.runId}-absent`, '/data', true)], liveBound),
-        /exited/,
-        'unattestable fails closed',
+        /fork_mounts_unattested/,
+        'an uninspectable volume settles nothing',
       )
     },
   )
@@ -594,7 +597,7 @@ for (const engine of TARGETS) {
           signal,
         },
       )
-      assert.deepEqual(admission, { kind: 'unavailable', reason: 'db_env_unrewritable' })
+      assert.deepEqual(admission, { kind: 'unavailable', reason: 'live_mount_shared' })
       const calls = run.calls.slice(before)
       assert.deepEqual(calls[0], ['ps', '--all', '--quiet', '--no-trunc'])
       assert.ok(
@@ -704,13 +707,15 @@ for (const engine of TARGETS) {
       const primaryMounts = primaryMountsOfArgs(roArgs)
       assert.deepEqual(primaryMounts, [primaryMount], 'the launch argv reads as the engine attests')
       const shares = (livePg: AttachMount) =>
-        hasSharedPgMount(run.exec, {
-          primaryMounts,
-          livePgMounts: [livePg],
-          otherMounts: [],
-          unixSocketDirs: [],
-          signal: AbortSignal.timeout(30_000),
-        })
+        attestedShare(
+          hasSharedPgMount(run.exec, {
+            primaryMounts,
+            livePgMounts: [livePg],
+            otherMounts: [],
+            unixSocketDirs: [],
+            signal: AbortSignal.timeout(30_000),
+          }),
+        )
       assert.equal(await shares(liveMount), true, 'a writable live share refuses the fork')
       assert.equal(await shares(liveRoMount), false, 'a mutually :ro share admits it')
     },

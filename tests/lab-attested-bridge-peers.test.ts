@@ -261,14 +261,22 @@ test('spoofed harness labels never attest; attested peers fronting a clone or la
   // Labels and names alone: only the attested sidecar bridges, the spoof is a live sibling.
   assert.deepEqual(await stack.attest(new Set([sidecar.container])), {
     bridgeable: [sidecar],
-    unreachable: [POOLER.container, SPOOF.container, TAP.container].sort(),
+    unreachable: [POOLER.container, TAP.container, SPOOF.container].map(name => ({
+      name,
+      containerId: idOf(name),
+      standing: true,
+    })),
     unattested: [],
   })
   // Listing the pooler and the tap never admits them: they front a live server.
   const listed = new Set([SIDECAR, POOLER, TAP].map(h => idOf(h.container)))
   assert.deepEqual(await stack.attest(listed), {
     bridgeable: [sidecar],
-    unreachable: [POOLER.container, SPOOF.container, TAP.container].sort(),
+    unreachable: [POOLER.container, TAP.container, SPOOF.container].map(name => ({
+      name,
+      containerId: idOf(name),
+      standing: true,
+    })),
     unattested: [],
   })
   assert.deepEqual(await stack.admit(listed), {

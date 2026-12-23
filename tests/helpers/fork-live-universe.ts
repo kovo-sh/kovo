@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict'
 import type { TestContext } from 'node:test'
 import type { HostExchangeFact } from '../../src/server/host-fact-log.ts'
+import { forkableAtS0 } from './forkable-at-s0.ts'
 import type { LabForkPort } from '../../src/server/runtime/lab/lab-fork-router.ts'
 import type { ProofScriptInput } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { createRng } from '../kernel-prop/generators.ts'
@@ -105,6 +106,7 @@ export async function universeProve(
   const origin = await serveTarget(t, protocol, liveTwin)
   const forks = { checkedOut: 0, disposed: 0 }
   const port: LabForkPort = {
+    forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
     fork: async () => {
       forks.checkedOut += 1

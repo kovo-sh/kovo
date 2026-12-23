@@ -38,6 +38,7 @@ import {
   type MysqlLiveConnection,
 } from '../src/server/runtime/lab/lab-fork-mysql-server.ts'
 import { hasSharedServerMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { attestedShare } from './helpers/live-mount-share.ts'
 import { waitForContainerPort } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
@@ -620,16 +621,18 @@ test('mounts: packaged socket dirs and a writable shared datadir refuse; a mutua
     { ...config, readOnly: true },
   ]
   const shared = (primary: Parameters<typeof hasSharedServerMount>[1]['primaryMounts']) =>
-    hasSharedServerMount(
-      exec,
-      {
-        primaryMounts: primary,
-        livePgMounts: liveMounts,
-        otherMounts: [],
-        unixSocketDirs: ['/run/mysqld'],
-        signal,
-      },
-      MARIADB_ADAPTER.packagedSocketDirs,
+    attestedShare(
+      hasSharedServerMount(
+        exec,
+        {
+          primaryMounts: primary,
+          livePgMounts: liveMounts,
+          otherMounts: [],
+          unixSocketDirs: ['/run/mysqld'],
+          signal,
+        },
+        MARIADB_ADAPTER.packagedSocketDirs,
+      ),
     )
   for (const target of ['/var/run/mysqld', '/run/mysqld', '/run'])
     assert.equal(

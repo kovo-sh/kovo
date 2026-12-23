@@ -446,7 +446,8 @@ export function composeTopology(input: {
   ): ShimContainer => {
     const suffix = lifecycle.kind === 'one_off' ? `run-${lifecycle.slug.slice(0, 12)}` : '1'
     const name = `${project}-${service}-${suffix}`
-    return { ...rest, id: sha256(`container ${name}`), name, service, lifecycle }
+    const id = sha256(`container ${name}`)
+    return { ...rest, id, name, project, service, state: 'running', lifecycle }
   }
   const standing: ShimLifecycle = { kind: 'standing' }
   const app = {
@@ -470,7 +471,7 @@ export function composeTopology(input: {
     containers.push(
       container('migrate', { kind: 'one_off', slug: sha256(`${project} migrate`) }, app),
     )
-  return { project, network: `${project}_default`, containers }
+  return { network: `${project}_default`, containers }
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
