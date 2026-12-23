@@ -267,7 +267,10 @@ export function nonCredHeadersMatch(a: HeaderPlane, b: HeaderPlane): boolean {
  * The raw (unfolded) non-credential, non-volatile header entries apart from `skip`, raw names kept and sorted, as one
  * comparable key.
  */
-function rawNonCredPlane(ex: HeaderPlane, skip: (lowerName: string) => boolean = () => false): string {
+function rawNonCredPlane(
+  ex: HeaderPlane,
+  skip: (lowerName: string) => boolean = () => false,
+): string {
   const isAuth = exchangeAuthHeaderPredicate(ex)
   const kept = Object.entries(ex.requestHeaders)
     .filter(([k]) => {

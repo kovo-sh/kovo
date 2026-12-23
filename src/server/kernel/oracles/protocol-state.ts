@@ -394,8 +394,7 @@ export function evaluateAuthorityTwinMassAssign(
   if (!readEquals(twinData, brp, input.benignValue)) return fail('benign_not_persisted', ev)
   if (holdsValue(input, twinData, rp)) return fail('server_defaulted', ev)
   if (!readEquals(afterData, rp, value)) return fail('restricted_not_persisted', ev)
-  if (!group.bound || H.readbackEchoes(after, before, value))
-    return fail('after_readback_echo', ev)
+  if (!group.bound || H.readbackEchoes(after, before, value)) return fail('after_readback_echo', ev)
   const gate = ma
     ? assessMassPremise(input, { wp, rp, value, arms: [before, benign, twin, probe, after] })
     : null

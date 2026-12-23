@@ -335,7 +335,8 @@ function twinGap(
   ref: ProtocolReadArm,
   ctrl: ProtocolReadArm,
 ): 'target_mismatch' | 'operation_unbound' | 'operation_unobserved' | null {
-  if (controlArmBound(ref, ctrl, 'same') && bindEvidence([armOperation(ref, ctrl)]).bound) return null
+  if (controlArmBound(ref, ctrl, 'same') && bindEvidence([armOperation(ref, ctrl)]).bound)
+    return null
   return operationBindingSuffix(bindEvidence([armOperation(ref, ctrl)])) ?? 'target_mismatch'
 }
 
@@ -566,7 +567,8 @@ function boundOperation(
   probe: ProtocolReadArm,
 ): 'target_mismatch' | 'operation_unbound' | 'operation_unobserved' | null {
   // Redemption controls are other principals by design (each principal binds through the oracle's custody checks).
-  if (controlArmBound(probe, ctrl, 'other') && bindEvidence([armOperation(probe, ctrl)]).bound) return null
+  if (controlArmBound(probe, ctrl, 'other') && bindEvidence([armOperation(probe, ctrl)]).bound)
+    return null
   return operationBindingSuffix(bindEvidence([armOperation(probe, ctrl)])) ?? 'target_mismatch'
 }
 

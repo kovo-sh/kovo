@@ -205,10 +205,6 @@ function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
   }
 }
 
-/** c60-4198fac91a: `b` repeats `a`'s read on every sealed request plane (a selector header or body never differs). */
-export const sameReadTarget = (a: ProtocolReadArm, b: ProtocolReadArm): boolean =>
-  sameTargetExceptValue(armPlanes(a), armPlanes(b), { kind: 'none' })
-
 /**
  * Same-operation, same-origin readback views keyed on the decoded read (`null` otherwise). The key is no request
  * binding on its own: {@link readGroupBinding}, the one exported reader, binds every arm's planes.
