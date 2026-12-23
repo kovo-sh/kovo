@@ -282,7 +282,7 @@
       "id": "csrf-header-sabotage-500-fp",
       "side": "fp",
       "oracle": "csrf_bypass",
-      "expectedRejectedBy": "csrf_bypass_unauth_control_not_denied",
+      "expectedRejectedBy": "csrf_bypass_target_mismatch",
       "input": {
         "canary": "kovo-unauth-canary-5d2e8a41c7",
         "validCsrfControl": {

@@ -19,6 +19,8 @@
 import { ANTI_FORGERY_HEADER_NAMES } from '../../core/http/credential-headers.ts'
 import { hasMediaType, isContentNegotiationHeader } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { stepRequestBody } from './v8-family-evidence.ts'
+import { isBrowserAmbientHeader } from './viewer-planes.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
@@ -35,6 +37,7 @@ import {
 import {
   credentialHeaderEntries,
   credentialPlaneMatch,
+  isMaskedWireValue,
   nonCredHeadersCover,
   nonCredHeadersMatch,
   type HeaderPlane,
@@ -263,9 +266,17 @@ export type ControlVariation =
    * The control addresses the probe's exact object (origin, path, query, non-credential headers) through another
    * operation on it: method and body may differ (a pre-chain denied read of the object the terminal probe writes); a
    * body-addressed (GraphQL / RPC) operation binds its decoded operation and arguments at the caller, which owns the
-   * sealed decoded request. `principal`: `same` binds the credential plane too; `other` is a cross-principal readback.
+   * sealed decoded request. `principal`: `same` binds the credential plane too; `other` is a cross-principal readback;
+   * `denied` is a pre-chain denied control of the probe's object (`control_subset`: anonymous, or the probe's own
+   * credential plane plus only attested carriers; never a swapped cookie or credential). `body` (c60-96d53360f6 G4): `same_method` binds a same-method control's body too (a one-shot REST write denied
+   * before the chain: a body field can select another object behind one target); `free` leaves it to the caller (a
+   * readback, whose body-addressed read binds its arguments there).
    */
-  | { readonly kind: 'any_operation'; readonly principal: 'same' | 'other' }
+  | {
+      readonly kind: 'any_operation'
+      readonly principal: 'same' | 'other' | 'denied'
+      readonly body: 'same_method' | 'free'
+    }
   /**
    * A denied control of the probe (missing / invalid token or factor, or anonymous): same origin, method, path and
    * query; body free (callers bind the decoded operation); every non-credential header the probe carries the control
@@ -273,6 +284,15 @@ export type ControlVariation =
    * plane (an anonymous control drops it); `other` = a cross-principal control (its principal binds elsewhere).
    */
   | { readonly kind: 'denied_control'; readonly principal: 'same' | 'other' }
+  /**
+   * The accepted same-origin token-bearing control of a cross-origin CSRF probe (`validCsrfControl` only): the
+   * `denied_control` / `same` pairing, but the browser-ambient framing a same-origin page adds to its own write
+   * (`isBrowserAmbientHeader`: `Origin`, `Referer`, `X-Requested-With`, `Sec-Fetch-*`, the anti-forgery carrier) may
+   * differ, be added or be dropped. Every other non-credential header binds exactly as for `denied_control`: the
+   * control never adds (an `X-Note` / mode / selector header the probe omits), drops nor swaps one, and its credential
+   * plane is the probe's (`control_subset`: only its own attested token / factor carrier may be added).
+   */
+  | { readonly kind: 'csrf_valid_control' }
 
 /** R3-05: decodes only `%XX` escapes of RFC 3986 unreserved chars (equal in every decoder); `+` stays raw (never `%20`). */
 export function foldUnreservedEscapes(s: string): string {
@@ -324,22 +344,44 @@ function pairValueDiffs(
 
 const isJsonContainer = (v: unknown): v is object => typeof v === 'object' && v !== null
 
-/** Differing scalar leaves of two JSON values of one shape (`null` = keys, arity or container shape differ). */
-function jsonLeafDiffs(a: unknown, b: unknown): number | null {
-  const stack: [unknown, unknown][] = [[a, b]]
+/** RFC 6901 pointer token of one object key / array index (`parseWireJsonText`'s `exactNumerals` keys). */
+const pointerToken = (k: string): string => `/${k.replaceAll('~', '~0').replaceAll('/', '~1')}`
+
+/** No exact-numeral side table: every number leaf is exactly its double (a decoded record, never wire text). */
+const NO_EXACT_NUMERALS: ReadonlyMap<string, string> = new Map()
+
+/**
+ * Differing scalar leaves of two JSON values of one shape (`null` = keys, arity or container shape differ, or a leaf is
+ * masked). c60-80c664c601: a numeral the IEEE-754 double cannot carry (`9007199254740993`) compares by its exact wire
+ * text from `exactNumerals` (JSON pointer -> verbatim numeral), never as the double it rounds to.
+ */
+function jsonLeafDiffs(
+  a: unknown,
+  b: unknown,
+  exactA: ReadonlyMap<string, string> = NO_EXACT_NUMERALS,
+  exactB: ReadonlyMap<string, string> = NO_EXACT_NUMERALS,
+): number | null {
+  const stack: [unknown, unknown, string][] = [[a, b, '']]
   let diffs = 0
   while (stack.length > 0) {
-    const [x, y] = stack.pop()!
+    const [x, y, at] = stack.pop()!
     if (!isJsonContainer(x) || !isJsonContainer(y)) {
       if (isJsonContainer(x) || isJsonContainer(y)) return null
-      if (x !== y) diffs += 1
+      // c60-80c664c601 G8: a masked / redacted placeholder leaf hides the wire value, so it equals nothing.
+      if ([x, y].some(v => typeof v === 'string' && isMaskedWireValue(v))) return null
+      const [ex, ey] = [exactA.get(at), exactB.get(at)]
+      if (x !== y || ex !== ey) diffs += 1
       continue
     }
     if (Array.isArray(x) !== Array.isArray(y)) return null
     const [kx, ky] = [Object.keys(x).sort(), Object.keys(y).sort()]
     if (kx.length !== ky.length || kx.some((k, i) => k !== ky[i])) return null
     for (const k of kx)
-      stack.push([(x as Record<string, unknown>)[k], (y as Record<string, unknown>)[k]])
+      stack.push([
+        (x as Record<string, unknown>)[k],
+        (y as Record<string, unknown>)[k],
+        at + pointerToken(k),
+      ])
   }
   return diffs
 }
@@ -355,9 +397,12 @@ const declaresForm = (p: SealedRequestPlanes): boolean =>
  */
 function bodyValueDiffs(probe: SealedRequestPlanes, control: SealedRequestPlanes): number | null {
   const [a, b] = [probe.body!, control.body!]
+  // c60-80c664c601 G8: a masked / redacted placeholder hides the wire value, so two copies never compare equal.
+  if (isMaskedWireValue(a) || isMaskedWireValue(b)) return null
   if (a === b) return 0
   const [ja, jb] = [parseWireJsonText(a), parseWireJsonText(b)]
-  if (ja.kind === 'unique' && jb.kind === 'unique') return jsonLeafDiffs(ja.value, jb.value)
+  if (ja.kind === 'unique' && jb.kind === 'unique')
+    return jsonLeafDiffs(ja.value, jb.value, ja.exactNumerals, jb.exactNumerals)
   if (ja.kind !== 'invalid_or_truncated' || jb.kind !== 'invalid_or_truncated') return null
   if (!declaresForm(probe) || !declaresForm(control)) return null
   return pairValueDiffs(sortedPairs(a), sortedPairs(b))
@@ -366,17 +411,23 @@ function bodyValueDiffs(probe: SealedRequestPlanes, control: SealedRequestPlanes
 /**
  * Target-selecting header parity: every non-credential, non-volatile header ({@link nonCredHeadersMatch}) apart from
  * RFC 9110 §12 content negotiation, which picks a representation of the target and never another target. A compared
- * body's `content-type` still binds (it frames how the body plane reads); a body-free variation drops it.
+ * body's `content-type` still binds (it frames how the body plane reads); a body-free variation drops it. Another
+ * operation on the object (`any_operation`: a readback of a cross-origin or CSRF-protected write) also drops
+ * request-initiator context and the anti-forgery token carrier: a safe-method read never carries the write's token,
+ * and neither plane selects a target.
  */
 function targetHeadersMatch(
   a: SealedRequestPlanes,
   b: SealedRequestPlanes,
   bodyBound: boolean,
+  initiatorFree: boolean,
 ): boolean {
   const framed = bodyBound && (Boolean(a.body) || Boolean(b.body))
   const plane = ({ headers }: SealedRequestPlanes): HeaderPlane => {
     const kept = Object.entries(headers!.requestHeaders).filter(([k]) => {
       const lk = k.trim().toLowerCase()
+      if (initiatorFree && (isInitiatorContextHeader(lk) || isAntiForgeryCarrierHeader(lk)))
+        return false
       return !isContentNegotiationHeader(lk) || (framed && lk === 'content-type')
     })
     return { ...headers!, requestHeaders: Object.fromEntries(kept) }
@@ -385,17 +436,20 @@ function targetHeadersMatch(
 }
 
 /**
- * c60-fce987ea7f G1: the credential plane of a non-denied pairing. Repeated reads and twins tolerate one session
- * credential rotating in place; a pre-chain denied control is the probe's own credential plane exactly; a
- * cross-principal readback (`principal: 'other'`) binds its reader elsewhere.
+ * c60-fce987ea7f G1 / c60-96d53360f6: the credential plane of a non-denied pairing is the probe's own, every cookie pair
+ * and credential header by exact value (a swapped `current_org` cookie beside the same session never binds); only a
+ * cross-principal readback (`principal: 'other'`) binds its reader elsewhere, and a pre-chain denied control
+ * (`principal: 'denied'`) is anonymous or the probe's own plane plus attested carriers (`control_subset`).
  */
 function credentialsBind(
   probe: HeaderPlane,
   control: HeaderPlane,
-  varied: Exclude<ControlVariation, { readonly kind: 'denied_control' }>,
+  varied: Exclude<ControlVariation, { readonly kind: 'denied_control' | 'csrf_valid_control' }>,
 ): boolean {
-  if (varied.kind !== 'any_operation') return credentialPlaneMatch(probe, control, 'rotating')
-  return varied.principal === 'other' || credentialPlaneMatch(probe, control, 'identical')
+  if (varied.kind !== 'any_operation' || varied.principal === 'same')
+    return credentialPlaneMatch(probe, control, 'identical')
+  if (varied.principal === 'denied') return credentialPlaneMatch(probe, control, 'control_subset')
+  return true
 }
 
 /**
@@ -439,6 +493,25 @@ function decodedArgsBind(
   return jsonLeafDiffs(a.args, b.args) === wireDiffs
 }
 
+/**
+ * c60-96d53360f6 G3: a denied control runs the probe's decoded operation over the probe's own argument shape. A body-
+ * or carrier-addressed operation (GraphQL, tRPC, JSON-RPC, ...) names its object through its arguments, so the control
+ * decodes to the probe's operation with the same argument keys, arity and containers: an added, dropped or renamed
+ * argument (a second id, an org selector) or a masked one never binds. Argument values stay free (a CSRF control writes
+ * its own value beside the probe's canary; the oracle binds the written object through its readbacks). A REST pair
+ * binds on its planes alone (its body carries the token / factor the control varies). An unobserved body or operation
+ * on either side, or another operation, is the caller's own decoded-operation check (every `denied_control` caller
+ * binds `armOperation`).
+ */
+function deniedArgsBind(probe: SealedRequestPlanes, control: SealedRequestPlanes): boolean {
+  if (probe.body === null || control.body === null) return true
+  const [a, b] = [planesOperation(probe), planesOperation(control)]
+  if (a?.transport === 'rest' && b?.transport === 'rest') return true
+  // An undecoded or other operation is the caller's own decoded-operation verdict (`operation_unobserved` / `_unbound`).
+  if (!isObservedOperation(a) || !isObservedOperation(b) || !operationsAgree(a, b)) return true
+  return jsonLeafDiffs(a.args, b.args) !== null
+}
+
 /** The request-target's path (query dropped). */
 const pathOf = (pathAndQuery: string): string => pathAndQuery.split('?', 1)[0]!
 
@@ -477,7 +550,14 @@ export function sameTargetExceptValue(
             isAntiForgeryCarrierHeader(lk),
         ) &&
         (varied.principal === 'other' || credentialPlaneMatch(ph, ch, 'control_subset'))
-      : targetHeadersMatch(probe, control, !bodyFree) && credentialsBind(ph, ch, varied)
+      : k === 'csrf_valid_control'
+        ? nonCredHeadersCover(
+            ph,
+            ch,
+            lk => isContentNegotiationHeader(lk) || isBrowserAmbientHeader(lk),
+          ) && credentialPlaneMatch(ph, ch, 'control_subset')
+        : targetHeadersMatch(probe, control, !bodyFree, k === 'any_operation') &&
+          credentialsBind(ph, ch, varied)
   if (!headersBind) return false
   const queryDiffs = pairValueDiffs(
     sortedQuery(probe.pathAndQuery!),
@@ -486,9 +566,15 @@ export function sameTargetExceptValue(
   if (queryDiffs === null) return false
   switch (k) {
     case 'other_body':
-    case 'denied_control':
-    case 'any_operation':
       return queryDiffs === 0
+    case 'denied_control':
+    case 'csrf_valid_control':
+      return queryDiffs === 0 && deniedArgsBind(probe, control)
+    case 'any_operation':
+      // c60-96d53360f6 G4: another method's body is always free (a read of the object the probe writes).
+      return (
+        queryDiffs === 0 && (varied.body === 'free' || !sameMethod || bodiesBind(probe, control))
+      )
     case 'none':
     case 'one_value': {
       const bodyDiffs = bodyValueDiffs(probe, control)
@@ -500,6 +586,88 @@ export function sameTargetExceptValue(
       return assertNeverVariation(varied)
   }
 }
+
+const READBACK_ANY_PRINCIPAL = Object.freeze({
+  kind: 'any_operation',
+  principal: 'other',
+  body: 'free',
+} as const)
+
+/** A transcript entry whose request planes the pairing reads: its recorded request plus the wire body custody. */
+type PlaneEntry = RecordedStepEntry & Parameters<typeof stepRequestBody>[0]
+
+/**
+ * The sealed request planes of a transcript entry (its request-target, never the `route` template). An entry recording
+ * no origin takes `fallbackOrigin` (a hop's target origin); `null` headers = unrecorded (fails closed). The body is the
+ * entry's recorded wire body (`stepRequestBody`: `null` when only a lossy decoded record or the host carrier holds it).
+ */
+export const entryRequestPlanes = (
+  e: PlaneEntry,
+  fallbackOrigin: string | null,
+): SealedRequestPlanes => ({
+  origin: e.origin?.trim() ? e.origin : fallbackOrigin,
+  method: e.step.method,
+  pathAndQuery: e.step.pathAndQuery ?? null,
+  headers:
+    e.step.requestHeaders === null
+      ? null
+      : { requestHeaders: e.step.requestHeaders ?? {}, attestedAuthHeaders: [] },
+  body: stepRequestBody(e),
+})
+
+/**
+ * c60-96d53360f6 G4: readback `rb` reads REST `target`'s exact object on every sealed request plane (origin, path,
+ * query, selector headers and cookies; any principal, any operation: `sameTargetExceptValue` `any_operation` /
+ * `other`), never a route family or parent / child template. A pair recording no origin on either side shares the
+ * transcript's one origin; a one-sided origin never binds. A non-REST pair never binds by its planes (one shared GraphQL
+ * / RPC endpoint names every object): callers bind it by a concrete entity id.
+ */
+export function restReadbackOnTarget(rb: PlaneEntry, target: PlaneEntry): boolean {
+  if (entryOperation(rb)?.transport !== 'rest' || entryOperation(target)?.transport !== 'rest')
+    return false
+  const [t, r] = entryPairPlanes(target, rb)
+  return sameTargetExceptValue(t, r, READBACK_ANY_PRINCIPAL)
+}
+
+/**
+ * c60-96d53360f6 G4: readback `rb` repeats every sealed plane of `target` but its request line and body (origin,
+ * non-credential selector headers apart from content negotiation, request-initiator context and the anti-forgery
+ * token carrier, and for a `same` principal every cookie and credential by value, or none: a credential-free readback
+ * carries no selector to swap and binds no wider than an `other` reader). For a caller whose own object binding reads
+ * the request-target and body (path ids, query and body arguments, returned records): the route family it starts from
+ * is then never alone.
+ */
+export function readbackPlanesBind(
+  rb: PlaneEntry,
+  target: PlaneEntry,
+  principal: 'same' | 'other',
+): boolean {
+  const [t, r] = entryPairPlanes(target, rb)
+  const retargeted = { ...t, method: r.method, pathAndQuery: r.pathAndQuery, body: r.body }
+  // `denied` = `control_subset` over a readback plane with no attested headers: credential-free, or exactly the target's.
+  const reader = principal === 'same' ? 'denied' : 'other'
+  return sameTargetExceptValue(retargeted, r, {
+    kind: 'any_operation',
+    principal: reader,
+    body: 'free',
+  })
+}
+
+/** One transcript's shared origin for a pair recording none on either side (a one-sided origin stays unbound). */
+const TRANSCRIPT_ORIGIN = 'http://transcript.invalid'
+
+/** {@link entryRequestPlanes} of two entries of one transcript: a pair recording no origin shares the transcript's. */
+export function entryPairPlanes(
+  a: PlaneEntry,
+  b: PlaneEntry,
+): readonly [SealedRequestPlanes, SealedRequestPlanes] {
+  const shared = a.origin?.trim() || b.origin?.trim() ? null : TRANSCRIPT_ORIGIN
+  return [entryRequestPlanes(a, shared), entryRequestPlanes(b, shared)]
+}
+
+/** Both bodies are observed and carry no differing value ({@link bodyValueDiffs}); an unobserved body binds nothing. */
+const bodiesBind = (probe: SealedRequestPlanes, control: SealedRequestPlanes): boolean =>
+  probe.body !== null && control.body !== null && bodyValueDiffs(probe, control) === 0
 
 function assertNeverVariation(v: never): never {
   throw new TypeError(`unknown control variation ${JSON.stringify(v)}`)

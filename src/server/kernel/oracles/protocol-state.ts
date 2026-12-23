@@ -56,6 +56,7 @@ import {
   benignWriteBound,
   canaryReadbackDelta,
   controlArmBound,
+  csrfValidControlBound,
   OPERATION_REJECTS,
   readGroup,
   readGroupBinding,
@@ -73,11 +74,12 @@ export { evaluateMixedOpRace, evaluateSerialTwinRace } from './protocol-state-mi
 export type * from './protocol-state-mixed-race.ts'
 export type * from '../support/protocol-state-prerequisite.ts'
 
-/** C-BIND-2: controls are bound control arms of the probe; their decoded operation binds through `bindEvidence`. */
-const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm) =>
-  cs.every(c => controlArmBound(p, c, 'same'))
-    ? operationBindingSuffix(bindEvidence(cs.map(c => armOperation(p, c))))
-    : 'target_mismatch'
+/**
+ * C-BIND-2: controls are bound control arms of the probe (`bound`: each arm's own pairing, `controlArmBound` or the
+ * CSRF valid control's `csrfValidControlBound`); their decoded operation binds through `bindEvidence`.
+ */
+const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm, bound: boolean) =>
+  bound ? operationBindingSuffix(bindEvidence(cs.map(c => armOperation(p, c)))) : 'target_mismatch'
 
 // ===== C60: one sealed EvidenceView over an evaluation's arms (`../support/protocol-state-arms-view.ts`) =====
 
@@ -158,7 +160,8 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   ]
   const t = arms.crossOriginProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
-  const op = controlOp([valid, unauth], probe)
+  const bound = csrfValidControlBound(probe, valid) && controlArmBound(probe, unauth, 'same')
+  const op = controlOp([valid, unauth], probe, bound)
   if (op) return fail(op)
   const rb = arms.beforeReadback
   const twin = H.sameTarget(rb, arms.afterReadback) && H.sameRequest(before, after)
@@ -590,7 +593,8 @@ export function evaluateStepUpFactorBypass(
   const [probe, after] = [input.factorlessProbe!, input.afterStateReadback!]
   const t = arms.factorlessProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
-  const op = controlOp([wrong, unauth], probe)
+  const deniedBound = [wrong, unauth].every(c => controlArmBound(probe, c, 'same'))
+  const op = controlOp([wrong, unauth], probe, deniedBound)
   if (op) return fail(op)
   const rbTargets = [arms.beforeStateReadback, arms.afterStateReadback]
   const views = readGroup([before, after], rbTargets, t.origin)

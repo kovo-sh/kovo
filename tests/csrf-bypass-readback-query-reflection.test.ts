@@ -155,9 +155,23 @@ describe('BH57 csrf_bypass after-readback reflection is not persistence', () => 
     assert.equal(v.confirmed, true, v.reason)
   })
 
-  it('rejects a control that carries the canary outside its body (header)', () => {
-    const v = evaluateCsrfBypass(csrf({ controlHeaders: { 'x-note': CANARY } }))
+  it('rejects a control that carries the canary outside its body (browser-ambient header)', () => {
+    const v = evaluateCsrfBypass(csrf({ controlHeaders: { 'x-requested-with': CANARY } }))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'csrf_bypass_control_carries_canary')
+  })
+
+  it('rejects a control that adds a non-ambient header the probe omits (csrf_valid_control binds exactly)', () => {
+    // c60-96d53360f6: only browser-ambient framing may differ on `validCsrfControl`; an extra `x-note` /
+    // `x-profile-bio` header (canary-bearing or not) is another request, never the probe's token-path twin.
+    const added: Readonly<Record<string, string>>[] = [
+      { 'x-note': CANARY },
+      { 'x-profile-bio': 'control-bio' },
+    ]
+    for (const controlHeaders of added) {
+      const v = evaluateCsrfBypass(csrf({ controlHeaders }))
+      assert.equal(v.confirmed, false, JSON.stringify(controlHeaders))
+      assert.equal(v.rejectedBy, 'csrf_bypass_target_mismatch', JSON.stringify(controlHeaders))
+    }
   })
 })

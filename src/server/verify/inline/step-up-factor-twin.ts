@@ -15,6 +15,7 @@ import { isNonCredentialShapingHeader } from '../../core/http/credential-headers
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
+import { assertNever } from '../../run-status.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import { decodeFormBody, requestMediaTypeOf } from './race-twin-request-identity.ts'
 
@@ -161,30 +162,82 @@ function probePresentsResidualFactor(
   return [...probeLeaves.values()].some(v => isFactorValue(v) && String(v).trim().length === width)
 }
 
-/** True iff the wire attests `wrong` presented a factor that `probe` omitted, and that is their only difference. */
-export function stepUpFactorTwinAttested(wrong: Fact, probe: Fact): boolean {
-  if (wrong.method.toUpperCase() !== probe.method.toUpperCase()) return false
-  if (splitPathAndQuery(wrong)[0] !== splitPathAndQuery(probe)[0]) return false
+/**
+ * The wire-attested factor carrier of a `wrong` / `probe` twin: `unattested` (not the probe's factor twin), a `field`
+ * (one added query / body leaf), or one lowercase factor `header` the probe omits or sends empty. The `header` name is
+ * the custody the kernel reads as the control's one attested extra carrier (`ProtocolReadArm.attestedFactorHeaders`).
+ */
+type StepUpFactorTwin =
+  | { readonly kind: 'unattested' }
+  | { readonly kind: 'field' }
+  | { readonly kind: 'header'; readonly name: string }
+
+const UNATTESTED: StepUpFactorTwin = Object.freeze({ kind: 'unattested' })
+
+/**
+ * {@link StepUpFactorTwin} of `wrong` against `probe`: attested iff the wire shows `wrong` presented a factor that
+ * `probe` omitted, and that is their only difference.
+ */
+export function stepUpFactorTwinOf(wrong: Fact, probe: Fact): StepUpFactorTwin {
+  if (wrong.method.toUpperCase() !== probe.method.toUpperCase()) return UNATTESTED
+  if (splitPathAndQuery(wrong)[0] !== splitPathAndQuery(probe)[0]) return UNATTESTED
   const presented = presentedHeaders(wrong, probe)
-  if (presented === null || presented.length > 1) return false
+  if (presented === null || presented.length > 1) return UNATTESTED
   const [wh, ph] = [headerNames(wrong), headerNames(probe)]
   const added = [...wh].filter(k => !ph.has(k))
-  if (added.some(k => !presented.includes(k))) return false
+  if (added.some(k => !presented.includes(k))) return UNATTESTED
   const bodied = [wrong, probe].every(f => (f.rawRequestBody ?? '') !== '')
   if (
     bodied &&
     requestMediaTypeOf(wrong.requestHeaders) !== requestMediaTypeOf(probe.requestHeaders)
   )
-    return false
+    return UNATTESTED
   const [w, p] = [carrierLeaves(wrong), carrierLeaves(probe)]
-  if (!w || !p) return false
+  if (!w || !p) return UNATTESTED
   for (const [k, v] of p)
-    if (!w.has(k) || JSON.stringify(w.get(k)) !== JSON.stringify(v)) return false
+    if (!w.has(k) || JSON.stringify(w.get(k)) !== JSON.stringify(v)) return UNATTESTED
   const factor = [...w].filter(([k]) => !p.has(k))
   const [header] = presented
   const values = header !== undefined ? [headerValue(wrong, header)] : factor.map(([, v]) => v)
-  if (values.some(v => probePresentsResidualFactor(wrong, probe, p, v))) return false
+  if (values.some(v => probePresentsResidualFactor(wrong, probe, p, v))) return UNATTESTED
   if (header !== undefined)
     return factor.length === 0 && isFactorCarrierHeader(header, wrong, probe)
+      ? { kind: 'header', name: header }
+      : UNATTESTED
   return factor.length === 1 && factor.every(([k, v]) => isFactorValue(v) && isAddedFieldLeaf(k, p))
+    ? { kind: 'field' }
+    : UNATTESTED
+}
+
+/** A wire-attested factor twin (a `field` or one `header` carrier). */
+type AttestedStepUpFactorTwin = Exclude<StepUpFactorTwin, { readonly kind: 'unattested' }>
+
+/** Host factor tag of one step-up arm: the attested wrong-factor control, the factorless probe, or untagged. */
+export type StepUpFactorTag =
+  | { readonly kind: 'untagged' }
+  | { readonly kind: 'omitted' }
+  | { readonly kind: 'invalid'; readonly twin: AttestedStepUpFactorTwin }
+
+export const UNTAGGED_STEP_UP_ARM: StepUpFactorTag = Object.freeze({ kind: 'untagged' })
+
+/**
+ * The kernel arm fields one host factor tag stamps: `stepUpFactor`, plus a header twin's one attested factor carrier
+ * (`attestedFactorHeaders`, the only extra header the kernel lets that denied control add beside the probe's).
+ */
+export function stepUpFactorFields(tag: StepUpFactorTag): {
+  readonly stepUpFactor?: 'invalid' | 'omitted'
+  readonly attestedFactorHeaders?: readonly string[]
+} {
+  switch (tag.kind) {
+    case 'untagged':
+      return {}
+    case 'omitted':
+      return { stepUpFactor: 'omitted' }
+    case 'invalid':
+      return tag.twin.kind === 'header'
+        ? { stepUpFactor: 'invalid', attestedFactorHeaders: [tag.twin.name] }
+        : { stepUpFactor: 'invalid' }
+    default:
+      return assertNever(tag, 'step-up factor tag')
+  }
 }

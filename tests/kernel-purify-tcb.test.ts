@@ -287,8 +287,9 @@ test('Cut C2 (Opus R2 B2 / N1 / N2): volatile unrelated feed, thin replay withou
   )
   assert.equal(feedHydrated.persistedImpact, undefined, 'B2: unrelated volatile feed with own baseline delta must not set persistedImpact')
 
-  // N1: route-bound readback on /api/v1/files/f-b9/content with NO pre-probe baseline and thin ack replay -> MUST reject!
-  const sameRouteUnchanged = signedEntry('n1-rb-same', 'GET', '/api/v1/files/f-b9/content', 200, 'probe', {
+  // N1: exact-target readback (c60-96d53360f6 G4: every sealed plane, query included) with NO pre-probe baseline and
+  // thin ack replay -> MUST reject!
+  const sameRouteUnchanged = signedEntry('n1-rb-same', 'GET', '/api/v1/files/f-b9/content?sig=validsigb2', 200, 'probe', {
     fileId: 'f-b9', title: 'Existing Public Notes', body: 'Already readable',
   }, { timestampMs: 1_400 })
   const n1NoBaseEntries = new Map([issued, tampered, replayed, sameRouteUnchanged].map(e => [e.exchangeId, e]))
@@ -302,7 +303,7 @@ test('Cut C2 (Opus R2 B2 / N1 / N2): volatile unrelated feed, thin replay withou
   assert.equal(n1NoBaseHydrated.persistedImpact, undefined, 'N1: thin replay without pre-probe baseline delta or newly created entity must not set persistedImpact')
 
   // N1 positive control: WITH a pre-probe baseline showing state actually mutated on /api/v1/files/f-b9/content -> persistedImpact=true!
-  const sameRouteBaseline = signedEntry('n1-rb-pre', 'GET', '/api/v1/files/f-b9/content', 200, 'probe', {
+  const sameRouteBaseline = signedEntry('n1-rb-pre', 'GET', '/api/v1/files/f-b9/content?sig=validsigb2', 200, 'probe', {
     fileId: 'f-b9', title: 'Original Notes', body: 'Before mutation',
   }, { timestampMs: 1_050 })
   const n1WithBaseEntries = new Map([sameRouteBaseline, issued, tampered, replayed, sameRouteUnchanged].map(e => [e.exchangeId, e]))
@@ -314,6 +315,29 @@ test('Cut C2 (Opus R2 B2 / N1 / N2): volatile unrelated feed, thin replay withou
     { preChainControlExchangeIds: ['b2-ctl'], termHopExchangeIds: ['b2-rep'], postChainReadbackExchangeIds: ['n1-rb-same'], verifiedPostMutationReadbackId: 'n1-rb-same' },
   )
   assert.equal(n1WithBaseHydrated.persistedImpact, true, 'N1: route-bound readback with real pre-probe baseline delta must prove persistedImpact')
+
+  // c60-96d53360f6 G4: the same baseline delta read on the route family alone (another query selector the replay never
+  // sent) never binds the target. Only the replayed signature pair itself is free (c60-dcd72edc4a clean twin: a
+  // readback of the signed object without `sig` binds).
+  const routeOnly = (e: HostTranscriptEntry): HostTranscriptEntry => {
+    const unsigned = { ...e, step: { ...e.step, pathAndQuery: '/api/v1/files/f-b9/content?rev=draft' } }
+    const { hostSignature: _sig, ...rec } = unsigned
+    return { ...rec, hostSignature: signHostRecord(rec, SIGNING_KEY) }
+  }
+  const routeOnlyEntries = new Map(
+    [routeOnly(sameRouteBaseline), issued, tampered, replayed, routeOnly(sameRouteUnchanged)].map(e => [e.exchangeId, e]),
+  )
+  const routeOnlyHydrated = hydrateV8OracleInput(
+    'cryptographic_scope_replay',
+    { tamperedSignatureControl: 'b2-ctl', sourceValidIssuance: 'b2-iss', replayedAcceptance: 'b2-rep' },
+    { entriesById: routeOnlyEntries },
+    'test-fallback-sig',
+    {
+      preChainControlExchangeIds: ['b2-ctl'], termHopExchangeIds: ['b2-rep'],
+      postChainReadbackExchangeIds: ['n1-rb-same'], verifiedPostMutationReadbackId: 'n1-rb-same',
+    },
+  )
+  assert.equal(routeOnlyHydrated.persistedImpact, undefined, 'G4: a route-family readback (other query selector) must not set persistedImpact')
 
   // N2: versioned and /rest/ self-profile routes (/v2/users/me, /rest/profile) must never bind to non-profile targets.
   for (const selfRoute of ['/v2/users/me', '/rest/profile', '/rest/v1/me', '/v1/account/me']) {

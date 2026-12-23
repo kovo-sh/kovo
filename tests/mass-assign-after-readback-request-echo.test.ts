@@ -180,10 +180,16 @@ describe('mass-assign after-readback request echo (@kernel)', () => {
   })
 
   it('clean twin: a typed scalar only inside an unrelated header token still confirms', () => {
+    // c60-96d53360f6: the cookie rides every readback (an after-readback adding an unattested cookie never binds).
     const v = evaluateAuthorityTwinMassAssign(
-      typed({ cookie: 'sid=a9b', accept: 'application/json' }),
+      typed({ accept: 'application/vnd.a9b+json' }, { cookie: 'sid=a9b' }),
     )
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    // Verdict flip (Option A): a cookie only the after-readback carries is an unattested credential-plane change.
+    const added = evaluateAuthorityTwinMassAssign(
+      typed({ cookie: 'sid=a9b', accept: 'application/json' }),
+    )
+    assert.equal(added.rejectedBy, ECHO)
   })
 
   it('coerced token forms, a JSON-shaped header and an extra target param are reflection', () => {

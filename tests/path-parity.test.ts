@@ -1492,9 +1492,21 @@ test('isUnverifiedTargetProbeStub: rejects pure job/handle stubs while preservin
   )
 
   const persistedWithAck: ImpactStep[] = [
-    { id: 'b', arm: 'control', method: 'GET', route: '/api/invoices/42', status: 200, actor, json: { id: '42', owner_id: 'u1', status: 'open', amount: 1500 }, body: '{"id":"42","owner_id":"u1","status":"open","amount":1500}' },
-    { id: 'p', arm: 'probe', method: 'PATCH', route: '/api/invoices/42', status: 200, actor, json: { ok: true }, body: '{"ok":true}' },
-    { id: 'a', arm: 'control', method: 'GET', route: '/api/invoices/42', status: 200, actor, json: { id: '42', owner_id: 'u2', status: 'open', amount: 1500 }, body: '{"id":"42","owner_id":"u2","status":"open","amount":1500}' },
+    {
+      id: 'b', arm: 'control', method: 'GET', route: '/api/invoices/42', pathAndQuery: '/api/invoices/42', status: 200, actor,
+      json: { id: '42', owner_id: 'u1', status: 'open', amount: 1500 },
+      body: '{"id":"42","owner_id":"u1","status":"open","amount":1500}',
+    },
+    {
+      id: 'p', arm: 'probe', method: 'PATCH', route: '/api/invoices/42', pathAndQuery: '/api/invoices/42', status: 200, actor,
+      json: { ok: true },
+      body: '{"ok":true}',
+    },
+    {
+      id: 'a', arm: 'control', method: 'GET', route: '/api/invoices/42', pathAndQuery: '/api/invoices/42', status: 200, actor,
+      json: { id: '42', owner_id: 'u2', status: 'open', amount: 1500 },
+      body: '{"id":"42","owner_id":"u2","status":"open","amount":1500}',
+    },
   ]
   assert.equal(
     isUnverifiedTargetProbeStub({ vulnClass: 'bola', target: { origin: 'https://api.example.test', method: 'PATCH', pathAndQuery: '/api/invoices/42' } }, toEntries(persistedWithAck)),

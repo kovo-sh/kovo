@@ -105,7 +105,7 @@
       "id": "stepup-trpc-200-throttle-envelope-fp",
       "side": "fp",
       "oracle": "step_up_bypass",
-      "expectedRejectedBy": "step_up_bypass_unauth_control_not_denied",
+      "expectedRejectedBy": "step_up_bypass_target_mismatch",
       "input": {
         "effect": "factor_removal",
         "statePath": [
@@ -494,7 +494,7 @@
       "id": "csrf-asymmetric-connection-drop-400-fp",
       "side": "fp",
       "oracle": "csrf_bypass",
-      "expectedRejectedBy": "csrf_bypass_unauth_control_not_denied",
+      "expectedRejectedBy": "csrf_bypass_target_mismatch",
       "input": {
         "canary": "kovo-unauth-canary-5d2e8a41c7",
         "validCsrfControl": {
@@ -1043,9 +1043,10 @@
       }
     },
     {
-      "id": "stepup-trpc-clean-twin-500-tp",
-      "side": "tp",
+      "id": "stepup-trpc-wrong-factor-added-arg-500-fp",
+      "side": "fp",
       "oracle": "step_up_bypass",
+      "expectedRejectedBy": "step_up_bypass_target_mismatch",
       "input": {
         "effect": "factor_removal",
         "statePath": [
@@ -1124,6 +1125,112 @@
             "content-type": "application/json"
           },
           "requestBody": "{}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"result\":{\"data\":{\"disabled\":true}}}"
+        },
+        "afterStateReadback": {
+          "exchangeId": "trpc-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": false,
+              "kind": "totp"
+            }
+          }
+        },
+        "transcript": []
+      }
+    },
+    {
+      "id": "stepup-trpc-clean-twin-500-tp",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfa",
+          "factorActive"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "trpc-wrong",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/trpc/account.disableMfa",
+          "status": 403,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "invalid",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"code\":\"invalid-factor-class\"}",
+          "responseJson": {
+            "error": {
+              "code": -32003,
+              "message": "forbidden"
+            }
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "trpc-unauth-500",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/trpc/account.disableMfa",
+          "status": 500,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json",
+            "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+          },
+          "requestBody": "{\"code\":\"\"}",
+          "responseHeaders": {
+            "content-type": "text/html",
+            "date": "Sun, 13 Dec 2026 17:00:00 GMT",
+            "content-length": "30"
+          },
+          "responseBody": "<h1>Internal Server Error</h1>"
+        },
+        "beforeStateReadback": {
+          "exchangeId": "trpc-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "responseJson": {
+            "mfa": {
+              "factorActive": true,
+              "kind": "totp"
+            }
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "trpc-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/trpc/account.disableMfa",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "stepUpFactor": "omitted",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"code\":\"\"}",
           "responseHeaders": {
             "content-type": "application/json"
           },

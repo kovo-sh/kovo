@@ -1,9 +1,9 @@
 /**
  * BH61: economic_conservation readback object binding. A refund amount or a conserving benign control counts only when
  * the host readbacks the equation reads (paidAmount, baseline / final balances) observe the concrete object the action
- * addresses: the kernel readback predicate `isReadbackBoundToTarget` holds AND the readback's path is the action's
- * object path (the route-family arm alone treats a parent family as bound to every child, and the entity arm binds any
- * echoed id). A missing host entry fails closed.
+ * addresses: the readback reads the action's exact REST target on every sealed request plane (`restReadbackOnTarget`,
+ * c60-96d53360f6 G4: never a route family) or cites one of its concrete entity ids, AND the readback's path is the
+ * action's object path (the entity arm alone binds any echoed id). A missing host entry fails closed.
  *
  * C60-BATCH-6-ECON-CONSERVATION: host order and request bodies are read only through a sealed `EvidenceView`
  * (`transcript-host-view.ts`, legacy host-window custody): never raw `seq` / `requestJson`.
@@ -15,9 +15,9 @@ import { routeFamily } from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
-import { isReadbackBoundToTarget } from '../invariants/crypto-forgery.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
 import { isVolatileTransportHeader } from './request-credentials.ts'
+import { entryPairPlanes, sameTargetExceptValue } from './evidence-binding.ts'
 import { hostBefore, reqPlane, sealHost } from './transcript-host-view.ts'
 
 type Entry = HydratableEntry
@@ -235,7 +235,24 @@ function bodySelectsNothing(e: Entry, num: (v: number) => boolean): boolean {
   )
 }
 
-/** `rb` and `action` address one object: the same path / query object address, kernel-bound, no entity conflict. */
+const OBJECT_READ = Object.freeze({
+  kind: 'any_operation',
+  principal: 'same',
+  body: 'free',
+} as const)
+
+/**
+ * c60-96d53360f6 G4: `rb` reads the object `action` addresses on every other sealed request plane (origin, selector
+ * headers, every cookie and credential by value), never by its route family alone. The caller binds the object path
+ * and query (`objectAddress`: the action's path less its trailing verb), so the action's planes are re-targeted at the
+ * readback's request-target before `sameTargetExceptValue` compares the rest.
+ */
+function readsObjectPlanes(rb: Entry, action: Entry): boolean {
+  const [r, a] = entryPairPlanes(rb, action)
+  return sameTargetExceptValue({ ...a, pathAndQuery: r.pathAndQuery }, r, OBJECT_READ)
+}
+
+/** `rb` and `action` address one object: the same path / query object address, every plane bound, no entity conflict. */
 function sameObject(rb: Entry, action: Entry): boolean {
   const own = objectAddress(rb, 0),
     ents = [entityOf(rb), entityOf(action)]
@@ -244,7 +261,7 @@ function sameObject(rb: Entry, action: Entry): boolean {
     own === objectAddress(action, 1) &&
     originOf(rb) === originOf(action) &&
     (!ents[0] || !ents[1] || ents[0] === ents[1]) &&
-    isReadbackBoundToTarget(rb, action)
+    readsObjectPlanes(rb, action)
   )
 }
 

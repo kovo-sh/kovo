@@ -42,6 +42,7 @@ import {
   isReadbackOfNewlyCreatedEntity,
   preProbeBaselineFingerprints,
 } from './crypto-forgery.ts'
+import { readbackPlanesBind } from '../support/evidence-binding.ts'
 import { decodeEntryRequest, protocolOperationsAgree } from './victim-setup-idor.ts'
 import { sameImpactTarget } from './impact-step-binding.ts'
 import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
@@ -1104,7 +1105,9 @@ function returnsTerminalRecord(rb: HydratableEntry, termEx: HydratableEntry, id:
 }
 
 /**
- * Object binding of a readback to a REST terminal: `isReadbackBoundToTarget` (route family or entity reference) AND the
+ * Object binding of a readback to a REST terminal: `isReadbackBoundToTarget` (route family or entity reference) with
+ * every other sealed request plane bound (`readbackPlanesBind`, c60-96d53360f6 G4: origin, selector headers and, for
+ * the terminal's own actor, every cookie and credential by value) AND the
  * readback references the object the terminal addressed, so a same-family read of another object (another path id,
  * query value or body argument, of any shape) or an ancestor read (`GET /api/v1`, an enclosing team) never binds; a
  * read of an entity the terminal itself created (`isReadbackOfNewlyCreatedEntity`, named in the readback's own request)
@@ -1117,7 +1120,9 @@ function isReadbackOnTerminalObject(
   termEx: HydratableEntry,
   entriesById: ReadonlyMap<string, HydratableEntry>,
 ): boolean {
-  if (!isReadbackBoundToTarget(rb, termEx)) return false
+  const principal = rb.step.actor.handle === termEx.step.actor.handle ? 'same' : 'other'
+  if (!isReadbackBoundToTarget(rb, termEx) || !readbackPlanesBind(rb, termEx, principal))
+    return false
   const termReq = decodedRequest(termEx)
   if (termReq === null) return false // an unread terminal body names no object
   if (termReq.transport !== 'rest') {

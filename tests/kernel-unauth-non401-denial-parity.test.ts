@@ -648,24 +648,25 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
   })
 
   it('R3-05 review 3: rejects credential smuggling on anonymous controls, Content-Length sabotage, responseJson/body mismatch, non-string requestBody, 200 error-envelope ref, header/double-escaped leaks, and 304/scheme-canonical redirects', () => {
-    // 1. Anonymous controls smuggling wire credential headers (Authorization / Cookie) fail closed.
+    // 1. Anonymous controls smuggling wire credential headers (Authorization / Cookie) fail closed. c60-96d53360f6:
+    // a denied control adding a credential the probe lacks is unbound (`target_mismatch`) before the denial check.
     rejects(
       evaluateCsrfBypass(
         csrf({ requestHeaders: { ...JSON_REQ, authorization: 'Bearer malformed.jwt' } }),
       ),
-      FAMILIES[0]!.code,
+      'csrf_bypass_target_mismatch',
     )
     rejects(
       evaluateStepUpFactorBypass(
         stepUp({ requestHeaders: { ...JSON_REQ, cookie: 'session=%bad' } }),
       ),
-      FAMILIES[1]!.code,
+      'step_up_bypass_target_mismatch',
     )
     rejects(
       evaluateCredentialRotation(
         rotation({ requestHeaders: { ...JSON_REQ, 'x-api-key': 'bad-key' } }),
       ),
-      FAMILIES[2]!.code,
+      'step_up_bypass_target_mismatch',
     )
     // 2. Request Content-Length framing sabotage -> 400 rejects; valid exact Content-Length confirms.
     rejects(
@@ -790,6 +791,11 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       ...cTe.unauthControl!,
       requestHeaders: { ...JSON_REQ, 'transfer-encoding': 'chunked' },
     }
+    // c60-96d53360f6: the probe carries the same framing (a denied control never adds a header the probe lacks).
+    const teProbe = {
+      ...cTe.crossOriginProbe!,
+      requestHeaders: { 'content-type': 'text/plain', 'transfer-encoding': 'chunked' },
+    }
     const teClSabotage = {
       ...teClean,
       status: 400,
@@ -798,10 +804,20 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       responseBody: 'Bad Request',
     }
     confirms(
-      evaluateCsrfBypass({ ...cTe, validCsrfControl: teRef, unauthControl: teClean } as never),
+      evaluateCsrfBypass({
+        ...cTe,
+        validCsrfControl: teRef,
+        unauthControl: teClean,
+        crossOriginProbe: teProbe,
+      } as never),
     )
     rejects(
-      evaluateCsrfBypass({ ...cTe, validCsrfControl: teRef, unauthControl: teClSabotage } as never),
+      evaluateCsrfBypass({
+        ...cTe,
+        validCsrfControl: teRef,
+        unauthControl: teClSabotage,
+        crossOriginProbe: teProbe,
+      } as never),
       FAMILIES[0]!.code,
     )
 
@@ -1337,9 +1353,13 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       requestHeaders: JSON_REQ,
       requestBody: '{"code":"000000"}',
     }
+    // c60-96d53360f6 G3: every arm decodes to one tRPC argument shape (the factorless probe sends an empty factor; the
+    // corpus pins the added-argument wrong-factor control as fp: `stepup-trpc-wrong-factor-added-arg-500-fp`).
+    const trpcArgs = '{"code":""}'
     const trpcProbe = {
       ...sp.factorlessProbe!,
       pathAndQuery: trpcPath,
+      requestBody: trpcArgs,
       responseBody: '{"result":{"data":{"disabled":true}}}',
     }
     rejects(
@@ -1350,6 +1370,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
         unauthControl: {
           ...sp.unauthControl!,
           pathAndQuery: trpcPath,
+          requestBody: trpcArgs,
           status: 200,
           responseHeaders: JSON_RES,
           responseBody:
@@ -1373,6 +1394,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
         unauthControl: {
           ...sp.unauthControl!,
           pathAndQuery: trpcPath,
+          requestBody: trpcArgs,
           requestHeaders: {
             ...JSON_REQ,
             traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
@@ -1445,9 +1467,15 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       ...cConn.validCsrfControl!,
       requestHeaders: { ...JSON_REQ, connection: 'keep-alive, upgrade', upgrade: 'h2c' },
     }
+    // c60-96d53360f6: the probe requests the same upgrade (a denied control never adds a header the probe lacks).
+    const probeUpgrade = {
+      ...cConn.crossOriginProbe!,
+      requestHeaders: { 'content-type': 'text/plain', upgrade: 'h2c' },
+    }
     rejects(
       evaluateCsrfBypass({
         ...cConn,
+        crossOriginProbe: probeUpgrade,
         validCsrfControl: refUpgrade,
         unauthControl: {
           ...cConn.unauthControl!,
@@ -1462,6 +1490,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     confirms(
       evaluateCsrfBypass({
         ...cConn,
+        crossOriginProbe: probeUpgrade,
         validCsrfControl: refUpgrade,
         unauthControl: {
           ...cConn.unauthControl!,

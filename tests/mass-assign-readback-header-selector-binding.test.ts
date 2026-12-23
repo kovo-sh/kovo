@@ -29,7 +29,12 @@ import {
   sameTargetExceptValue,
   type SealedRequestPlanes,
 } from '../src/server/kernel/support/evidence-binding.ts'
-import { controlArmBound } from '../src/server/kernel/oracles/protocol-state-readback.ts'
+import {
+  benignWriteBound,
+  controlArmBound,
+  csrfValidControlBound,
+} from '../src/server/kernel/oracles/protocol-state-readback.ts'
+import { nonCredHeadersMatch } from '../src/server/kernel/support/request-credentials.ts'
 import type { ImpactStep } from '../src/server/proof-receipt.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import {
@@ -59,10 +64,11 @@ const hdr = (h: Record<string, string>): SealedRequestPlanes['headers'] => ({
 })
 const NONE = { kind: 'none' } as const
 const ONE = { kind: 'one_value' } as const
-const ANY_OP = { kind: 'any_operation', principal: 'same' } as const
-const READBACK = { kind: 'any_operation', principal: 'other' } as const
+const ANY_OP = { kind: 'any_operation', principal: 'same', body: 'same_method' } as const
+const READBACK = { kind: 'any_operation', principal: 'other', body: 'free' } as const
 const OTHER_BODY = { kind: 'other_body' } as const
 const DENIED = { kind: 'denied_control', principal: 'same' } as const
+const PRE_CHAIN = { kind: 'any_operation', principal: 'denied', body: 'same_method' } as const
 
 describe('sameTargetExceptValue: every sealed request plane binds (@kernel)', () => {
   it('clean twins: reordered query keys, unreserved escapes, credentials and one varied value bind', () => {
@@ -70,13 +76,9 @@ describe('sameTargetExceptValue: every sealed request plane binds (@kernel)', ()
     assert.equal(sameTargetExceptValue(p, planes(), NONE), true)
     const reordered = planes({ pathAndQuery: '/api/items/i-1?lang=e%6E&view=full' })
     assert.equal(sameTargetExceptValue(p, reordered, NONE), true)
-    // One rotated session credential binds (the pinned rotated-cookie clean twin); cookie order never matters.
-    const otherCred = planes({
-      headers: hdr({ 'x-org-id': 'org-a', authorization: 'Bearer b' }),
-    })
-    assert.equal(sameTargetExceptValue(p, otherCred, NONE), true)
+    // Cookie order never matters; every cookie value repeats exactly.
     const jar = (cookie: string) => planes({ headers: hdr({ 'x-org-id': 'org-a', cookie }) })
-    assert.equal(sameTargetExceptValue(jar('sid=s1; org=a'), jar('org=a; sid=s2'), NONE), true)
+    assert.equal(sameTargetExceptValue(jar('sid=s1; org=a'), jar('org=a; sid=s1'), NONE), true)
     const carrier = planes({ body: '{"mode":"fetch","url":"http://10.0.0.9/s"}' })
     assert.equal(sameTargetExceptValue(p, carrier, ONE), true)
     const getRead = planes({ method: 'GET', body: '' })
@@ -108,6 +110,15 @@ describe('sameTargetExceptValue: every sealed request plane binds (@kernel)', ()
     assert.equal(sameTargetExceptValue(plusSpace, pctSpace, NONE), false)
     const otherPath = planes({ pathAndQuery: '/api/items/i-2?view=full&lang=en' })
     assert.equal(sameTargetExceptValue(p, otherPath, ANY_OP), false)
+    // c60-96d53360f6 G1: an unattested credential change (a swapped org-scoped bearer, a rotated session cookie beside
+    // the same selector) is indistinguishable from a selector swap on the wire: it never binds.
+    const otherCred = planes({ headers: hdr({ 'x-org-id': 'org-a', authorization: 'Bearer b' }) })
+    const jar = (cookie: string) => planes({ headers: hdr({ 'x-org-id': 'org-a', cookie }) })
+    for (const varied of [NONE, ONE, ANY_OP, OTHER_BODY, DENIED]) {
+      assert.equal(sameTargetExceptValue(p, otherCred, varied), false, JSON.stringify(varied))
+      const [a, b] = [jar('sid=s1; org=a'), jar('org=a; sid=s2')]
+      assert.equal(sameTargetExceptValue(a, b, varied), false, JSON.stringify(varied))
+    }
   })
 
   it('fails closed on an unobserved or ambiguous plane', () => {
@@ -385,6 +396,7 @@ function modeB(
   pre: Partial<ImpactStep>,
   terminal: Partial<ImpactStep> = {},
   rb: Partial<ImpactStep> = {},
+  modeA: Partial<ImpactStep> = {},
 ) {
   const entries = [
     ex(get('vault_ctl', 'control', 403, VAULT, { error: 'forbidden' }), 850),
@@ -410,6 +422,7 @@ function modeB(
         status: 409,
         route: ROLES,
         pathAndQuery: ROLES,
+        ...modeA,
       },
       2600,
       {
@@ -474,6 +487,22 @@ describe('composite Mode B pre-chain control binds the terminal object, never it
       assert.equal(r.failedStage, 'replay_mode', `${JSON.stringify(pre)}: ${r.reason}`)
     }
   })
+
+  it('principal `denied` admits only an anonymous or own-plane control; `same` never an anonymous one', () => {
+    const p = planes({ method: 'GET', body: '' })
+    const anon = planes({ method: 'GET', body: '', headers: hdr({ 'x-org-id': 'org-a' }) })
+    assert.equal(sameTargetExceptValue(p, anon, PRE_CHAIN), true)
+    assert.equal(sameTargetExceptValue(p, p, PRE_CHAIN), true)
+    assert.equal(sameTargetExceptValue(p, anon, ANY_OP), false)
+    const swapped = planes({
+      method: 'GET',
+      body: '',
+      headers: hdr({ 'x-org-id': 'org-a', authorization: 'Bearer b' }),
+    })
+    assert.equal(sameTargetExceptValue(p, swapped, PRE_CHAIN), false)
+    const otherOrg = planes({ method: 'GET', body: '', headers: hdr({ 'x-org-id': 'org-b' }) })
+    assert.equal(sameTargetExceptValue(p, otherOrg, PRE_CHAIN), false)
+  })
 })
 
 // ===== 5. the rejecting FP corpus pin =====
@@ -510,6 +539,16 @@ const SESSION = { authorization: 'Bearer s-1' }
 const withCookie = (cookie: string, extra: Record<string, string> = {}) =>
   planes({ headers: hdr({ 'x-org-id': 'org-a', cookie, ...extra }) })
 
+const probeArmOf = (extra: Record<string, unknown>) => ({
+  exchangeId: 'probe',
+  seq: 4,
+  origin: ORIGIN,
+  method: 'POST',
+  pathAndQuery: '/api/me/email',
+  status: 200,
+  ...extra,
+})
+
 describe('G1: a selector cookie or credential-class header on the credential plane never binds (@kernel)', () => {
   it('sameTargetExceptValue rejects an added, dropped or swapped selector cookie on every kind', () => {
     const p = withCookie('sid=s-1')
@@ -523,9 +562,9 @@ describe('G1: a selector cookie or credential-class header on the credential pla
       assert.equal(sameTargetExceptValue(added, p, varied), false, JSON.stringify(varied))
       assert.equal(sameTargetExceptValue(swapped[0]!, swapped[1]!, varied), false)
     }
-    // A credentialed denied control may add a carrier the probe omits, never drop or swap the probe's selector.
+    // c60-96d53360f6 G3: a credentialed denied control never adds, drops or swaps a cookie of the probe's plane.
     assert.equal(sameTargetExceptValue(added, p, DENIED), false)
-    assert.equal(sameTargetExceptValue(p, added, DENIED), true)
+    assert.equal(sameTargetExceptValue(p, added, DENIED), false)
     assert.equal(sameTargetExceptValue(swapped[0]!, swapped[1]!, DENIED), false)
     // A credential-class header (`x-api-key`) added beside the session is another credential plane.
     const keyed = planes({ headers: hdr({ 'x-org-id': 'org-a', ...SESSION, 'x-api-key': 'k-b' }) })
@@ -570,7 +609,7 @@ describe('G1: a selector cookie or credential-class header on the credential pla
     const ctrl = (requestHeaders: Record<string, string>) =>
       probeArm({ exchangeId: 'ctrl', seq: 2, status: 403, requestHeaders })
     const bound = [
-      ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-a', 'x-otp': '000000' }),
+      ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-a' }),
       ctrl({}),
       ctrl({ 'x-org-id': 'org-a', origin: 'https://evil.example.net' }),
       // A CSRF control differs from its probe on the anti-forgery token carrier by design (valid vs mismatched).
@@ -583,6 +622,9 @@ describe('G1: a selector cookie or credential-class header on the credential pla
     for (const c of bound) assert.equal(controlArmBound(probe as never, c as never, 'same'), true)
     assert.equal(controlArmBound(mismatched as never, bound[3] as never, 'same'), true)
     const unbound = [
+      // c60-96d53360f6 G3: an unattested extra header on the control (it may be what refused it) never binds.
+      ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-a', 'x-otp': '000000' }),
+      ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-a', 'x-tenant-id': 't-2' }),
       ctrl({ cookie: 'sid=s-1; current_org=org-b', 'x-org-id': 'org-a' }),
       ctrl({ cookie: 'sid=s-1', 'x-org-id': 'org-a' }),
       ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-b' }),
@@ -600,8 +642,44 @@ describe('G1: a selector cookie or credential-class header on the credential pla
     // A cross-principal (redemption) control binds its credentials elsewhere, never its selector headers or query.
     const otherCred = ctrl({ cookie: 'sid=s-9; current_org=org-z', 'x-org-id': 'org-a' })
     assert.equal(controlArmBound(probe as never, otherCred as never, 'other'), true)
-    assert.equal(controlArmBound(probe as never, unbound[2] as never, 'other'), false)
+    assert.equal(controlArmBound(probe as never, unbound[4] as never, 'other'), false)
     assert.equal(controlArmBound(probe as never, query as never, 'other'), false)
+  })
+
+  it('CSRF valid control: only the accepted same-origin control may add browser-ambient framing (X-Requested-With)', () => {
+    const plane = { cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-a' }
+    const probe = probeArmOf({ requestHeaders: plane })
+    const ctrl = (requestHeaders: Record<string, string>) =>
+      probeArmOf({ exchangeId: 'ctrl', seq: 2, requestHeaders })
+    const xhr = ctrl({ ...plane, 'x-requested-with': 'XMLHttpRequest', origin: ORIGIN })
+    assert.equal(csrfValidControlBound(probe as never, xhr as never), true)
+    assert.equal(csrfValidControlBound(probe as never, ctrl(plane) as never), true)
+    // Every denied control (CSRF unauth, step-up wrong factor / unauth) still rejects an added X-Requested-With.
+    for (const principal of ['same', 'other'] as const)
+      assert.equal(controlArmBound(probe as never, xhr as never, principal), false, principal)
+    assert.equal(
+      controlArmBound(
+        probe as never,
+        ctrl({ 'x-requested-with': 'XMLHttpRequest' }) as never,
+        'same',
+      ),
+      false,
+    )
+    // c60-96d53360f6: only browser-ambient framing may be added; any other added header (an `x-trace` / `x-note` the
+    // probe omits), a swapped or dropped selector, or a cookie never binds.
+    const unbound: Record<string, string>[] = [
+      { ...plane, 'x-requested-with': 'XMLHttpRequest', 'x-trace': 't-1' },
+      { ...plane, 'x-note': 'n-1' },
+      { ...plane, 'x-org-id': 'org-b', 'x-requested-with': 'XMLHttpRequest' },
+      { cookie: 'sid=s-1; current_org=org-b', 'x-org-id': 'org-a' },
+      { cookie: 'sid=s-1; current_org=org-a' },
+    ]
+    for (const h of unbound)
+      assert.equal(
+        csrfValidControlBound(probe as never, ctrl(h) as never),
+        false,
+        JSON.stringify(h),
+      )
   })
 
   it('OOB refusal twin: a twin adding a selector cookie never stands in for the probe', () => {
@@ -613,9 +691,9 @@ describe('G1: a selector cookie or credential-class header on the credential pla
 
   it('Mode B: a pre-chain control dropping or swapping the terminal selector cookie never proves the denial', () => {
     const term = { requestHeaders: { cookie: 'sid=s-1; current_org=org-a' } }
-    assert.equal(modeB(term, term).confirmed, true)
+    assert.equal(modeB(term, term, term).confirmed, true)
     for (const cookie of ['sid=s-1; current_org=org-b', 'sid=s-1']) {
-      const r = modeB({ requestHeaders: { cookie } }, term)
+      const r = modeB({ requestHeaders: { cookie } }, term, term)
       assert.equal(r.confirmed, false, cookie)
       assert.equal(r.failedStage, 'replay_mode', `${cookie}: ${r.reason}`)
     }
@@ -740,28 +818,228 @@ describe('G6: one_value counts semantic field diffs only (@kernel)', () => {
   })
 })
 
-describe('r305-route-keyed-binding-cookie-selector-fp corpus pin (@kernel)', () => {
-  const pin = JSON.parse(
-    readFileSync(
-      new URL('./parity/corpus/r305-route-keyed-binding-cookie-selector-fp.json', import.meta.url),
-      'utf8',
-    ),
-  ) as {
+type C13Pin = { id: string; side: string; expectedRejectedBy?: string; input: never }
+const corpusPin = (id: string) =>
+  JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as {
     side: string
     expected: { confirmed: boolean }
-    c13Pins: { id: string; side: string; expectedRejectedBy?: string; input: never }[]
+    c13Pins: C13Pin[]
   }
+const pinVerdict = (p: C13Pin) =>
+  evaluateProtocolStateOracle({ oracle: 'authority_twin_mass_assign', input: p.input })
 
-  it('every FP pin rejects with its pinned code and its clean twin confirms', () => {
+describe('r305-route-keyed-binding-cookie-selector-fp corpus pin (@kernel)', () => {
+  const pin = corpusPin('r305-route-keyed-binding-cookie-selector-fp')
+  // c60-96d53360f6 G1 verdict flip (Option A): the former clean twin rotates `sid` (s-41a9 -> s-77c2) with no
+  // host-attested rotation, which no wire reading tells from a swapped selector cookie, so it is pinned `fp`.
+  it('every FP pin, the unattested rotated-session twin included, rejects with the after-readback code', () => {
     assert.equal(pin.side, 'fp')
     assert.equal(pin.expected.confirmed, false)
+    const twin = pin.c13Pins.find(p => p.id === 'route-keyed-readback-cookie-selector-clean-twin')
+    assert.equal(twin?.side, 'fp')
     for (const p of pin.c13Pins) {
-      const v = evaluateProtocolStateOracle({
-        oracle: 'authority_twin_mass_assign',
-        input: p.input,
-      })
+      assert.equal(p.side, 'fp', p.id)
+      assert.equal(pinVerdict(p).rejectedBy, 'authority_twin_mass_assign_after_readback_echo', p.id)
+    }
+  })
+})
+
+// ===== 7. c60-96d53360f6 / c60-80c664c601: exact credential plane, denied controls, REST bodies, exact numerals =====
+
+describe('r305-c60-96d53360f6-single-cookie-swap-fp corpus pin (@kernel)', () => {
+  const pin = corpusPin('r305-c60-96d53360f6-single-cookie-swap-fp')
+
+  it('a readback flipping only current_org (identical sid) rejects; the identical-plane twin confirms', () => {
+    assert.equal(pin.side, 'fp')
+    assert.equal(pin.expected.confirmed, false)
+    assert.ok(pin.c13Pins.some(p => p.side === 'tp') && pin.c13Pins.some(p => p.side === 'fp'))
+    for (const p of pin.c13Pins) {
+      const v = pinVerdict(p)
       if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
       else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
     }
+  })
+})
+
+describe('G1: every cookie pair and credential header binds by exact value (@kernel)', () => {
+  it('a single current_org swap beside an identical sid never binds on any kind', () => {
+    const [a, b] = [
+      withCookie('sid=s-1; current_org=org-a'),
+      withCookie('sid=s-1; current_org=org-b'),
+    ]
+    for (const varied of [NONE, ONE, ANY_OP, OTHER_BODY, DENIED]) {
+      assert.equal(sameTargetExceptValue(a, b, varied), false, JSON.stringify(varied))
+      assert.equal(sameTargetExceptValue(b, a, varied), false, JSON.stringify(varied))
+    }
+    assert.equal(sameTargetExceptValue(a, withCookie('current_org=org-a; sid=s-1'), NONE), true)
+  })
+
+  it('a credential-free arm never binds a credentialed one (only an anonymous denied control sheds them)', () => {
+    const [cred, anon] = [withCookie('sid=s-1'), planes({ headers: hdr({ 'x-org-id': 'org-a' }) })]
+    for (const varied of [NONE, ONE, ANY_OP, OTHER_BODY]) {
+      assert.equal(sameTargetExceptValue(cred, anon, varied), false, JSON.stringify(varied))
+      assert.equal(sameTargetExceptValue(anon, cred, varied), false, JSON.stringify(varied))
+    }
+    assert.equal(sameTargetExceptValue(cred, anon, DENIED), true)
+    assert.equal(sameTargetExceptValue(anon, cred, DENIED), false)
+  })
+})
+
+describe('G3: a denied control repeats the probe plane and its decoded arguments (@kernel)', () => {
+  it('an extra selector header never binds; only a control-attested factor carrier may be added', () => {
+    const p = planes()
+    const extra = planes({
+      headers: hdr({ 'x-org-id': 'org-a', 'x-tenant-id': 't-2', authorization: 'Bearer a' }),
+    })
+    assert.equal(sameTargetExceptValue(p, extra, DENIED), false)
+    const anonExtra = planes({ headers: hdr({ 'x-org-id': 'org-a', 'x-tenant-id': 't-2' }) })
+    assert.equal(sameTargetExceptValue(p, anonExtra, DENIED), false)
+    const factor = (attested: string[]) =>
+      planes({
+        headers: {
+          requestHeaders: { 'x-org-id': 'org-a', authorization: 'Bearer a', 'x-otp': '000000' },
+          attestedAuthHeaders: attested,
+        },
+      })
+    assert.equal(sameTargetExceptValue(p, factor([]), DENIED), false)
+    assert.equal(sameTargetExceptValue(p, factor(['x-otp']), DENIED), true)
+    const csrf = planes({
+      headers: hdr({ 'x-org-id': 'org-a', authorization: 'Bearer a', 'x-csrf-token': 't' }),
+    })
+    assert.equal(sameTargetExceptValue(p, csrf, DENIED), true)
+  })
+
+  it('controlArmBound: only the arm-attested factor header may be added, also beside a custody-carried probe', () => {
+    const arm = (id: string, requestHeaders: Record<string, string>, attested?: string[]) => ({
+      exchangeId: id,
+      seq: id === 'probe' ? 4 : 2,
+      origin: ORIGIN,
+      method: 'DELETE',
+      pathAndQuery: '/api/items/7',
+      status: id === 'probe' ? 200 : 400,
+      requestHeaders,
+      ...(attested ? { attestedFactorHeaders: attested } : {}),
+    })
+    const ct = { 'content-type': 'application/json' }
+    // Credentials ride host custody (no wire credential on either arm); the probe omits the factor.
+    const probe = arm('probe', ct)
+    const bound = (c: ReturnType<typeof arm>, p = probe) =>
+      controlArmBound(p as never, c as never, 'same')
+    assert.equal(bound(arm('ctrl', { ...ct, 'X-OTP': '000000' }, ['x-otp'])), true)
+    for (const c of [
+      arm('ctrl', { ...ct, 'x-otp': '000000' }),
+      arm('ctrl', { ...ct, 'x-otp': '000000' }, ['x-mfa-code']),
+      arm('ctrl', { ...ct, 'x-otp': '000000', 'x-tenant-id': 't-2' }, ['x-otp']),
+      arm('ctrl', { ...ct, 'x-otp': '000000', cookie: 'current_org=org-b' }, ['x-otp']),
+      arm('ctrl', { ...ct, 'x-otp': '000000', authorization: 'Bearer b' }, ['x-otp']),
+    ])
+      assert.equal(bound(c), false, JSON.stringify(c))
+    // A wire-credentialed probe: the attested factor rides beside its exact credential plane, never a swapped one.
+    const sid = { ...ct, cookie: 'sid=s-1; current_org=org-a' }
+    const credProbe = arm('probe', sid)
+    assert.equal(bound(arm('ctrl', { ...sid, 'x-otp': '000000' }, ['x-otp']), credProbe), true)
+    const swapped = { ...ct, cookie: 'sid=s-1; current_org=org-b', 'x-otp': '000000' }
+    assert.equal(bound(arm('ctrl', swapped, ['x-otp']), credProbe), false)
+    // A probe sending the factor header empty keeps it on its own plane: the control never binds it away.
+    const emptyFactor = arm('probe', { ...ct, 'x-otp': '' })
+    assert.equal(bound(arm('ctrl', { ...ct, 'x-otp': '000000' }, ['x-otp']), emptyFactor), false)
+    // The attestation exempts a denied control only: a benign write adding the factor never binds the probe.
+    const benign = arm('benign', { ...ct, 'x-otp': '000000' }, ['x-otp'])
+    assert.equal(benignWriteBound(probe as never, benign as never), false)
+  })
+
+  it('a denied control running the probe operation over another argument shape never binds', () => {
+    const gql = (query: string, variables: Record<string, unknown>) =>
+      planes({
+        pathAndQuery: '/graphql',
+        headers: hdr({ 'content-type': 'application/json', ...SESSION }),
+        body: JSON.stringify({ query, variables }),
+      })
+    const del = (variables: Record<string, unknown>) =>
+      gql('mutation Del($id: ID!, $org: ID) { deleteItem(id: $id, org: $org) { ok } }', variables)
+    const p = del({ id: 'i-1' })
+    assert.equal(sameTargetExceptValue(p, del({ id: 'i-1', org: 'org-b' }), DENIED), false)
+    assert.equal(sameTargetExceptValue(p, del({ id: { ref: 'i-1' } }), DENIED), false)
+    assert.equal(sameTargetExceptValue(p, del({ id: '[redacted]' }), DENIED), false)
+    // True positive control: the same operation over the same argument shape (a CSRF control writes its own value).
+    assert.equal(sameTargetExceptValue(p, del({ id: 'i-1' }), DENIED), true)
+    assert.equal(sameTargetExceptValue(p, del({ id: 'ctrl' }), DENIED), true)
+  })
+})
+
+describe('G4: a same-method one-shot REST control binds its body (@kernel)', () => {
+  it('sameTargetExceptValue any_operation rejects a differing same-method body', () => {
+    const p = planes()
+    const other = planes({ body: '{"url":"https://a.example.test/x","mode":"fetch","org":"b"}' })
+    assert.equal(sameTargetExceptValue(p, other, ANY_OP), false)
+    assert.equal(sameTargetExceptValue(p, planes({ body: null }), ANY_OP), false)
+    assert.equal(sameTargetExceptValue(p, planes(), ANY_OP), true)
+    assert.equal(sameTargetExceptValue(p, planes({ method: 'GET', body: '' }), ANY_OP), true)
+  })
+
+  it('Mode B: a pre-chain POST control on another body never proves the terminal denial', () => {
+    const write = (requestJson: unknown) =>
+      ({
+        method: 'POST',
+        requestJson,
+        requestHeaders: { cookie: 'sid=s-1' },
+      }) as Partial<ImpactStep>
+    const term = write({ role: 'admin' })
+    const rb = { requestHeaders: { cookie: 'sid=s-1' } }
+    const r = modeB(write({ role: 'admin', org: 'org-b' }), term, rb, term)
+    assert.equal(r.confirmed, false, r.reason)
+    assert.equal(r.failedStage, 'replay_mode', r.reason)
+    const twin = modeB(write({ role: 'admin' }), term, rb, term)
+    assert.equal(twin.confirmed, true, twin.reason)
+  })
+})
+
+describe('c60-80c664c601 / G8: exact numerals and masked values (@kernel)', () => {
+  const json = (id: string) => planes({ body: `{"id":${id},"mode":"fetch"}` })
+  it('a JSON integer past 2^53 compares by its exact wire numeral, never its double', () => {
+    // 9007199254740993 rounds to the double 9007199254740992: equal as doubles, distinct on the wire.
+    assert.equal(
+      sameTargetExceptValue(json('9007199254740993'), json('9007199254740992'), NONE),
+      false,
+    )
+    assert.equal(
+      sameTargetExceptValue(json('9007199254740993'), json('9007199254740994'), NONE),
+      false,
+    )
+    assert.equal(
+      sameTargetExceptValue(json('9007199254740993'), json('9007199254740994'), ONE),
+      true,
+    )
+    assert.equal(
+      sameTargetExceptValue(json('9007199254740993'), json('9007199254740993'), NONE),
+      true,
+    )
+    assert.equal(
+      sameTargetExceptValue(json('9007199254740993'), json(' 9007199254740993'), NONE),
+      true,
+    )
+  })
+
+  it('a masked / redacted header or JSON value never compares equal', () => {
+    const masked = planes({ headers: hdr({ 'x-org-id': '[redacted]', authorization: 'Bearer a' }) })
+    assert.equal(sameTargetExceptValue(masked, masked, NONE), false)
+    const leaf = planes({ body: '{"url":"[redacted]","mode":"fetch"}' })
+    assert.equal(sameTargetExceptValue(leaf, leaf, NONE), false)
+    assert.equal(
+      sameTargetExceptValue(leaf, planes({ body: '{"url":"***","mode":"fetch"}' }), ONE),
+      false,
+    )
+  })
+
+  it('a host CSRF scrub digest is no mask: equal digests bind, another digest or a bare mask never does', () => {
+    const digest = (hex: string) => `[redacted:csrf:s-alice:x-csrf-token#sha256-${hex.repeat(64)}]`
+    const csrf = (v: string) =>
+      hdr({ accept: 'application/json', 'x-csrf-token': v, cookie: 'sid=s1' })!
+    assert.equal(nonCredHeadersMatch(csrf(digest('a')), csrf(digest('a'))), true)
+    assert.equal(nonCredHeadersMatch(csrf(digest('a')), csrf(digest('b'))), false)
+    assert.equal(nonCredHeadersMatch(csrf('[redacted]'), csrf('[redacted]')), false)
+    // A truncated digest (63 hex) is not a host handle: it stays a mask.
+    const short = `[redacted:csrf:s-alice:x-csrf-token#sha256-${'a'.repeat(63)}]`
+    assert.equal(nonCredHeadersMatch(csrf(short), csrf(short)), false)
   })
 })
