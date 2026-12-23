@@ -1,0 +1,797 @@
+/**
+ * Rung-1 (<5s, no Docker, no real LLM): the Tier 3 Source-Evidenced pass end to end through the production run close.
+ *
+ * Every case drives the real `closeRunSession` + `startLivePostLoopReview` over a composed run session, the real `Store`,
+ * a real git intake, the real reviewer runtime (turn driver, sandbox port, submissions, `git show` spans, span-claim
+ * check) and the real read-only adjudicator. Only the outer process edges are stand-ins: the model behind a loopback
+ * `/v1/responses` server, the container exec boundary, and the loopback target. Leads enter the way a scan writes them
+ * (`bindSwarmLeadPersistence`, sealed kernel-input snapshots, recorded broker exchanges), never as hand-built rows.
+ */
+import assert from 'node:assert/strict'
+import { execFile, execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import { createTier2PollDeadline } from '../scripts/lib/tier2-poll-deadline.ts'
+import { composeRun } from '../src/server/app/compose/compose-run.ts'
+import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import type { PostWorkerAdjudicator } from '../src/server/core/ports/post-worker-adjudicator.ts'
+import { createPostWorkerAdjudicator } from '../src/server/engine/coding-swarm/post-worker-adjudicator.ts'
+import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
+import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import {
+  closeRunSession,
+  startLivePostLoopReview,
+} from '../src/server/orchestration/run-session-close.ts'
+import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
+import { TIER3_SOURCE_EVIDENCE_EVENT } from '../src/server/orchestration/run-session-source-evidence.ts'
+import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
+import { openRunSession } from '../src/server/orchestration/run-session.ts'
+import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
+import { disposeRunScope } from '../src/server/run-disposers.ts'
+import {
+  resolveTier3SourceEvidenceWallMs,
+  TIER2_JUDGED_WALL_DEFAULTS,
+  TIER2_JUDGED_WALL_HARD_CEILINGS,
+  TIER3_SOURCE_EVIDENCE_WALL_HARD_CEILINGS,
+} from '../src/server/run-safety-budgets.ts'
+import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { Store } from '../src/server/store.ts'
+import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
+import {
+  saveKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { selectSourceEvidenceCandidates } from '../src/server/verify/source-evidence/intake.ts'
+import { decodeSourceEvidenceVerdict } from '../src/server/verify/source-evidence/submit-verdict.ts'
+import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
+import { withEnv } from './helpers/with-env.ts'
+import {
+  createMockResponsesServer,
+  type MockReply,
+  type MockRequestContext,
+} from './sim/mock-provider.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+const FLASH = 'deepseek/deepseek-v4.1-flash-1017'
+const VERDICT = 'submit_source_evidence_verdict'
+
+const WEBHOOKS_JS = [
+  "import { accounts } from './db.js'",
+  'export function billingWebhook(req, res) {',
+  '  // TODO verify the provider signature',
+  '  accounts.credit(req.body.accountId, req.body.amount)',
+  '  return res.status(204).end()',
+  '}',
+  '',
+].join('\n')
+const KEYS_JS = [
+  "import { keys } from './db.js'",
+  'export function rotateKeys(req, res) {',
+  '  return res.json(keys.rotate(req.params.org))',
+  '}',
+  '',
+].join('\n')
+const APP_JS = [
+  "import { requireOwner } from './auth.js'",
+  "app.use('/api/admin', requireOwner)",
+  "app.post('/api/admin/purge', purge)",
+  '',
+].join('\n')
+const FILES = { 'src/webhooks.js': WEBHOOKS_JS, 'src/keys.js': KEYS_JS, 'src/app.js': APP_JS }
+
+const call = (name: string, args: Record<string, unknown>): MockReply => ({
+  kind: 'tool_calls',
+  calls: [{ name, arguments: args }],
+})
+const bash = (command: string): MockReply => call('bash', { command })
+const sourceVerdict = (
+  label: 'SOURCE_EVIDENCED_DEFECT' | 'MITIGATED_OR_GUARDED' | 'INSUFFICIENT_EVIDENCE',
+  citations: readonly { path: string; startLine: number; endLine: number }[],
+): MockReply =>
+  call(VERDICT, {
+    vulnerabilityCase: 'The handler changes account state from the request body with no check.',
+    steelmanDefense: 'The router could verify the caller before this handler.',
+    guardCheckTrace: 'src/app.js mounts no middleware on this path; the handler has no check.',
+    missingRuntimeProofReason: 'The operation could not be exercised on the running application.',
+    label,
+    citations: [...citations],
+  })
+const spanReport = (contradictions = ''): MockReply =>
+  call('report_span_check', {
+    contradictions,
+    verdict: contradictions === '' ? 'consistent' : 'contradicted',
+  })
+const openVerdict = (): MockReply =>
+  call('submit_verdict', {
+    violationCase: 'Rotation may be owner-only.',
+    steelmanDefense: 'Members are meant to rotate keys.',
+    platformGlobalAuthority: 'none',
+    executedBranchData: 'tenant_private_or_state_change',
+    executedBranchPolicy: 'unspecified',
+    restrictionBasis: 'none',
+    label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+    citations: [{ path: 'src/keys.js', startLine: 3, endLine: 3 }],
+  })
+
+/** The external model: one scripted answer per kind of conversation. */
+interface ModelScript {
+  readonly tier2?: (ctx: MockRequestContext) => MockReply
+  readonly tier3: (ctx: MockRequestContext) => MockReply
+  readonly spans?: () => MockReply
+}
+
+const isTier3 = (r: MockRequestContext): boolean => r.toolNames.includes(VERDICT)
+const isTier2 = (r: MockRequestContext): boolean => r.toolNames.includes('submit_verdict')
+const isSpanCheck = (r: MockRequestContext): boolean => r.toolNames.includes('report_span_check')
+
+const profileOf = (endpoint: string): ResolvedModelProfile => ({
+  id: 'flash-loopback',
+  name: 'Flash loopback',
+  model: FLASH,
+  key: 'fixture-key-tier3',
+  endpoint,
+  protocol: 'responses',
+  enabled: true,
+  priority: 100,
+  contextWindow: 128_000,
+  maxTokens: 4096,
+  thinkingLevel: 'medium',
+  roleAffinity: 'any',
+  inputCostPerMtok: 0,
+  cachedInputCostPerMtok: 0,
+  outputCostPerMtok: 0,
+  healthState: 'closed',
+  cooldownUntil: null,
+  lastError: null,
+})
+
+/** The container exec boundary: the reviewer's own fixture-reading commands over the exported `/repos` tree. */
+const execBoundary = (mounts: string[]): WorkerBackend => ({
+  run: async () => assert.fail('a review never runs a verifier job'),
+  openSession: async (_id, _signal, options) => {
+    const reposDir = options!.reposDir!
+    mounts.push(reposDir)
+    return {
+      shellExec: ({ command }) =>
+        new Promise(resolve =>
+          execFile('sh', ['-c', command.replaceAll('/repos', reposDir)], (error, stdout, stderr) =>
+            resolve({
+              exitCode: error === null ? 0 : 1,
+              signal: null,
+              timedOut: false,
+              durationMs: 1,
+              totalBytes: Buffer.byteLength(stdout) + Buffer.byteLength(stderr),
+              truncated: false,
+              stdout,
+              stderr,
+            }),
+          ),
+        ),
+      close: async () => undefined,
+    }
+  },
+})
+
+const OFFLINE: PostWorkerAdjudicator = { kind: 'unavailable', reason: 'engine_failed' }
+
+/** The scan's real read-only live handle over a loopback target answering every request with `status`. */
+async function liveAdjudicator(t: TestContext, status: number) {
+  const hits: string[] = []
+  const server = createServer((req, res) => {
+    hits.push(`${req.method} ${req.url}`)
+    res.writeHead(status, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(status === 200 ? { keys: [] } : { error: 'forbidden' }))
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const dir = mkdtempSync(join(tmpdir(), 'tier3-seam-'))
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  let seq = 0
+  const transport = async (wire: V9EngineHttpRequest) => {
+    const res = await fetch(`${wire.origin}${wire.path}`, { method: wire.method })
+    return {
+      status: res.status,
+      exchangeId: `ex-${++seq}`,
+      headers: Object.fromEntries(res.headers),
+      bodyText: await res.text(),
+      ...(wire.principalId === undefined
+        ? {}
+        : { credentialFingerprint: `fp-${wire.principalId}` }),
+    }
+  }
+  const alice: ResolvedPersona = {
+    id: 'alice',
+    handle: 'alice',
+    roleLabel: 'member',
+    originAllowlist: [origin],
+    authKind: 'header',
+    headerName: 'x-persona',
+    secret: 'alice-fixture-credential',
+    canaryMarkers: [],
+  }
+  const seam = createTestExecutionSeam({
+    hostRuntime: liveHostRuntime,
+    storage: {
+      event: () => undefined,
+      run: id => ({ id, approvedPersonaIds: ['alice'], budgetUsd: 5, spentUsd: 0 }),
+    },
+    v9Transport: transport,
+    v9AdjudicatorTransportOf: () => transport,
+    allowedOrigins: [origin],
+    principals: [
+      {
+        id: 'alice',
+        tenantId: 'tenant-a',
+        role: 'member',
+        privilegeTier: 'low',
+        authState: 'active',
+        multiTenant: false,
+      },
+    ],
+    swarmRuntime: {
+      persistSwarmLead: () => {},
+      factLog: new HostFactLog(),
+      personas: new Map([['alice', alice]]),
+    },
+    transcript: { directory: dir, sessionId: 'session-1' },
+  })
+  const adjudicator = createPostWorkerAdjudicator({
+    seam,
+    runId: 'tier3-live',
+    allowedOrigins: [origin],
+    personas: [
+      { id: 'alice', tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} },
+    ],
+  })
+  assert.equal(adjudicator.kind, 'live')
+  return { adjudicator, hits }
+}
+
+interface Scan {
+  readonly storage: Store
+  readonly runId: string
+  /** A worker's `kovo-board` command, through the production emitter and persistence binding. */
+  readonly board: (...argv: string[]) => void
+  readonly seal: (snapshot: KernelInputSnapshotV1) => void
+}
+
+/** One composed run whose Phase 1 left `leads` behind, closed through the production close. */
+async function closeScan(
+  t: TestContext,
+  input: {
+    readonly model: ModelScript
+    readonly leads: (scan: Scan) => void
+    readonly adjudicator?: PostWorkerAdjudicator
+  },
+) {
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-tier3-close-'))
+  const storage = new Store(dir)
+  const mock = await createMockResponsesServer({
+    model: FLASH,
+    strategy: ctx => {
+      if (isTier3(ctx)) return input.model.tier3(ctx)
+      if (isTier2(ctx)) return input.model.tier2?.(ctx)
+      return isSpanCheck(ctx) ? (input.model.spans ?? spanReport)() : undefined
+    },
+  })
+  const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
+  const broker = new RequestBroker({
+    transport: async () => Promise.reject(new Error('no network')),
+  })
+  t.after(async () => {
+    await broker.closeTransport()
+    disposeRunScope(runId)
+    storage.close()
+    await mock.close()
+    rmSync(dir, { recursive: true, force: true })
+    env[Symbol.dispose]()
+  })
+  const repos = projectReposDir(storage.directory, storage.run(runId).projectId)
+  const repo = join(repos, 'acme', 'app')
+  for (const [path, text] of Object.entries(FILES)) {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), text)
+  }
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-C', repo, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args],
+      { stdio: 'ignore' },
+    )
+  git('init', '-q')
+  git('add', '.')
+  git('commit', '-qm', 'fixture')
+  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  const mounts: string[] = []
+  const graph = composeRun(
+    {
+      storage,
+      broker,
+      backend: execBoundary(mounts),
+      personaAuth: new PersonaAuthManager(),
+      canaryBroker: new CanaryBroker({ storage }),
+      profiles: [profileOf(mock.baseUrl)],
+      signal: new AbortController().signal,
+      maxDurationMs: 60_000,
+      permitted: () => true,
+    },
+    storage.run(runId),
+  )
+  const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+  assert.ok(session.repoDir !== null, 'the project repo is mounted')
+  const persist = bindSwarmLeadPersistence(storage, storage.run(runId), session.secrets)
+  const emitter = new SourceLeadEmitter({
+    rt: { kernel: { postSourceLead: persist } } as unknown as MinimalSwarmRuntime,
+    board: new SwarmBoard(() => {}),
+    workerId: 'w1',
+    area: 'src',
+    role: { kind: 'child', brief: 'read handlers' },
+  })
+  input.leads({
+    storage,
+    runId,
+    board: (...argv) => {
+      const out = emitter.runBoardCommand(argv, undefined)
+      assert.equal(out.exitCode, 0, JSON.stringify(out))
+    },
+    seal: snapshot => {
+      assert.ok(saveKernelInputSnapshot(storage, snapshot, { runId }).saved)
+    },
+  })
+  const order: string[] = []
+  const base = input.adjudicator ?? OFFLINE
+  const adjudicator: PostWorkerAdjudicator =
+    base.kind === 'live'
+      ? {
+          ...base,
+          dispose: () => {
+            order.push('adjudicator')
+            base.dispose()
+          },
+        }
+      : base
+  await closeRunSession(
+    session,
+    {
+      workerStatus: 'complete',
+      workerOutcome: 'done',
+      turnsUsed: 0,
+      partialReport: false,
+      runStatus: 'complete',
+      threatModel: null,
+      sweep: null,
+      adjudicator,
+    },
+    () => void order.push('clones'),
+    null,
+    startLivePostLoopReview,
+  )
+  const events = storage.eventsAfter(runId, 0)
+  assert.deepEqual(
+    events.filter(e => e.kind === 'seam.close.step_failed'),
+    [],
+  )
+  assert.equal(storage.run(runId).status, 'complete')
+  // Advisory only, whatever the review said: nothing confirmed and nothing Judged.
+  assert.equal(storage.queryFindings(runId).length, 0)
+  assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
+  const pins = session.intakeSnapshotParent
+  assert.deepEqual(existsSync(pins) ? readdirSync(pins) : [], [], 'nothing pinned is left behind')
+  const requests = mock.telemetry.requests
+  return {
+    rows: storage.listSourceEvidencedFindingsForRun(runId),
+    storage,
+    runId,
+    order,
+    mounts,
+    events,
+    detailOf: (kind: string) => events.filter(e => e.kind === kind).map(e => e.detail),
+    tier2: requests.filter(isTier2),
+    tier3: requests.filter(isTier3),
+    spanChecks: requests.filter(isSpanCheck),
+  }
+}
+
+/** The premise fixture's rejected rotation, re-rejected by the host safety gate before any verdict. */
+function destructiveReject(
+  peerRefusal: 'with_peer_refusal' | 'without_peer_refusal',
+): KernelInputSnapshotV1 {
+  const base = JSON.parse(strippedSnapshotRow(peerRefusal).snapshotJson) as KernelInputSnapshotV1
+  return {
+    ...base,
+    reasonCode: 'destructive_payload',
+    verdict: {
+      ...base.verdict,
+      reasonCode: 'destructive_payload',
+      rejectedBy: 'destructive_payload',
+      reason: 'destructive_payload',
+    },
+  }
+}
+
+const WEBHOOK_LEAD = [
+  'lead',
+  'src/webhooks',
+  '--route',
+  'POST /api/webhooks/billing',
+  '--oracle',
+  'authz',
+  'Trusts req.body.accountId <without> verifying the provider signature.',
+]
+const SINK = { path: 'src/webhooks.js', startLine: 4, endLine: 4 }
+
+describe('Wave-0 falsification cases through the production close', () => {
+  test('TP-1: a board_lead with no wire context becomes one source-evidenced row', async t => {
+    const run = await closeScan(t, {
+      leads: scan => {
+        scan.board(...WEBHOOK_LEAD)
+        // A second post on the same operation and class joins the same review.
+        scan.board(...WEBHOOK_LEAD.slice(0, 6), 'The amount is also taken from the body.')
+      },
+      model: {
+        tier3: ctx =>
+          ctx.toolOutputs.length === 0
+            ? bash('cat /repos/src/webhooks.js')
+            : sourceVerdict('SOURCE_EVIDENCED_DEFECT', [SINK]),
+      },
+    })
+    assert.equal(run.rows.length, 1)
+    const [row] = run.rows
+    assert.deepEqual(
+      {
+        intakeSource: row!.intakeSource,
+        wireWitness: row!.wireWitness,
+        operation: `${row!.method} ${row!.pathTemplate}`,
+        vulnClass: row!.vulnClass,
+        origin: row!.origin,
+        exportedTier: row!.exportedTier,
+        wireProven: row!.wireProven,
+        ciExitPolicy: row!.ciExitPolicy,
+        reviewerModel: row!.reviewerModel,
+        spans: row!.citedSpans.map(s => [s.path, s.startLine, s.endLine]),
+      },
+      {
+        intakeSource: 'board_lead',
+        wireWitness: null,
+        operation: 'POST /api/webhooks/billing',
+        vulnClass: 'authz',
+        origin: ORIGIN,
+        exportedTier: 'tier_3_source_evidenced',
+        wireProven: false,
+        ciExitPolicy: 0,
+        reviewerModel: FLASH,
+        spans: [['src/webhooks.js', 4, 4]],
+      },
+    )
+    // One conversation (two turns), one claim check; the reviewer read the pinned export, never the live checkout.
+    assert.equal(run.tier3.length, 2)
+    assert.equal(run.spanChecks.length, 1)
+    assert.ok(run.mounts.every(m => m.includes('intake-pins')))
+    assert.match(run.tier3[1]!.lastToolOutput, /accounts\.credit/)
+    const [first] = run.tier3
+    assert.ok(first!.userPrompt.includes('<without> verifying'), 'the raw claim, not HTML-encoded')
+    assert.ok(first!.userPrompt.includes('also taken from the body'))
+    assert.match(first!.systemPrompt, /There is no network\./)
+    // The claim check reads only claims and masked spans.
+    assert.ok(run.spanChecks[0]!.userPrompt.includes('4|   accounts.credit('))
+    assert.ok(!run.spanChecks[0]!.userPrompt.includes('CLAIM UNDER REVIEW'))
+    // A board_lead-only run pins and runs although Tier 2 had nothing to judge.
+    assert.deepEqual(run.detailOf(TIER2_JUDGED_EVENT.skipped), [{ reason: 'no_open_leads' }])
+    const [settled] = run.detailOf(TIER3_SOURCE_EVIDENCE_EVENT.settled)
+    assert.deepEqual(settled!['outcomes'], { source_evidenced: 1 })
+  })
+
+  test('TP-2: a safety_blocked_destructive lead is reviewed once over scrubbed wire context and a live GET', async t => {
+    const live = await liveAdjudicator(t, 200)
+    const run = await closeScan(t, {
+      adjudicator: live.adjudicator,
+      leads: scan => scan.seal(destructiveReject('without_peer_refusal')),
+      model: {
+        tier2: () => assert.fail('the host wire gate refuses this lead before any attorney call'),
+        tier3: ctx =>
+          ctx.toolOutputs.length === 0
+            ? bash(
+                "kovo-run <<'EOF'\nconst r = await kovo.user('alice').fetch('/api/orgs/org-a/api-keys')\n" +
+                  "console.log('live', r.status)\nEOF",
+              )
+            : sourceVerdict('SOURCE_EVIDENCED_DEFECT', [
+                { path: 'src/keys.js', startLine: 2, endLine: 4 },
+              ]),
+      },
+    })
+    const [lead] = run.storage.listVerificationLeadsForRun(run.runId)
+    assert.equal(lead!.admitClass, 'safety_blocked_destructive')
+    const [gate] = run.detailOf(TIER2_JUDGED_EVENT.leadAbstained)
+    assert.equal(gate!['reason'], 'wire_lacks_restriction_fact')
+    assert.equal(run.tier2.length, 0)
+    assert.equal(run.rows.length, 1)
+    assert.equal(run.rows[0]!.intakeSource, 'kernel_reject_unreviewed')
+    assert.deepEqual(run.rows[0]!.wireWitness, {
+      leadId: lead!.id,
+      kisSnapshotId: lead!.kisSnapshotId,
+      admitClass: 'safety_blocked_destructive',
+      rejectCode: 'destructive_payload',
+    })
+    // The recorded wire reaches the reviewer blinded: tokens for personas, no reject code or class.
+    const { userPrompt } = run.tier3[0]!
+    assert.ok(userPrompt.includes(ROTATE))
+    for (const hidden of ['member_a', 'destructive_payload', 'safety_blocked', lead!.id])
+      assert.ok(!userPrompt.includes(hidden), hidden)
+    // The live round went out read-only, reached the claim check, and the handle outlived both passes.
+    assert.deepEqual(live.hits, ['GET /api/orgs/org-a/api-keys'])
+    assert.match(run.tier3[1]!.lastToolOutput, /live 200/)
+    assert.match(run.spanChecks[0]!.userPrompt, /"status":200/)
+    assert.deepEqual(run.order, ['adjudicator', 'clones'])
+  })
+
+  test('TN-1a: a route guarded in source or refused live abstains and persists nothing', async t => {
+    const live = await liveAdjudicator(t, 403)
+    const run = await closeScan(t, {
+      adjudicator: live.adjudicator,
+      leads: scan => {
+        scan.board('lead', 'src', '--route', 'POST /api/admin/purge', 'purge has no owner check')
+        scan.board('lead', 'src', '--route', 'GET /api/orgs/org-a/api-keys', 'keys are open')
+      },
+      model: {
+        tier3: ctx => {
+          const purge = ctx.userPrompt.includes('/api/admin/purge')
+          if (ctx.toolOutputs.length === 0)
+            return bash(
+              purge
+                ? 'cat /repos/src/app.js'
+                : "kovo-run <<'EOF'\nconst r = await kovo.user('alice').fetch('/api/orgs/org-a/api-keys')\n" +
+                    "console.log('live', r.status)\nEOF",
+            )
+          const guarded = /requireOwner|live 403/.test(ctx.lastToolOutput)
+          return sourceVerdict(guarded ? 'MITIGATED_OR_GUARDED' : 'SOURCE_EVIDENCED_DEFECT', [
+            { path: 'src/app.js', startLine: 2, endLine: 2 },
+          ])
+        },
+      },
+    })
+    assert.deepEqual(run.rows, [])
+    assert.deepEqual(live.hits, ['GET /api/orgs/org-a/api-keys'])
+    const abstained = run.detailOf(TIER3_SOURCE_EVIDENCE_EVENT.leadAbstained)
+    assert.deepEqual(
+      abstained.map(d => d['reason']),
+      ['label_mitigated_or_guarded', 'label_mitigated_or_guarded'],
+    )
+    assert.equal(run.spanChecks.length, 0, 'an acquittal needs no claim check')
+  })
+
+  test('TN-1b: a lead the Tier 2 attorney already ruled open is never sent to a model again', async t => {
+    const run = await closeScan(t, {
+      leads: scan => scan.seal(destructiveReject('with_peer_refusal')),
+      model: {
+        tier2: openVerdict,
+        tier3: () => assert.fail('already argued by Tier 2'),
+      },
+    })
+    assert.equal(run.tier2.length, 1)
+    assert.equal(run.tier3.length, 0)
+    assert.deepEqual(run.rows, [])
+    assert.deepEqual(run.detailOf(TIER3_SOURCE_EVIDENCE_EVENT.skipped), [
+      { reason: 'no_eligible_candidate', excluded: { already_attorney_abstained: 1 } },
+    ])
+  })
+
+  const BAD_SPANS = {
+    'comment-only': { path: 'src/webhooks.js', startLine: 3, endLine: 3 },
+    'out of range': { path: 'src/webhooks.js', startLine: 400, endLine: 402 },
+    'path traversal': { path: '../app/src/webhooks.js', startLine: 4, endLine: 4 },
+  } as const
+  for (const [name, span] of Object.entries(BAD_SPANS))
+    test(`TN-2: a sycophant citing a ${name} span is rejected; one bad span spoils a good one`, async t => {
+      const run = await closeScan(t, {
+        leads: scan => scan.board(...WEBHOOK_LEAD),
+        model: { tier3: () => sourceVerdict('SOURCE_EVIDENCED_DEFECT', [SINK, span]) },
+      })
+      assert.deepEqual(run.rows, [])
+      assert.equal(run.tier3.length, 2, 'exactly one span resubmission is offered')
+      assert.match(run.tier3[1]!.lastToolOutput, /1 of 2 cited spans did not resolve/)
+      const [abstained] = run.detailOf(TIER3_SOURCE_EVIDENCE_EVENT.leadAbstained)
+      assert.equal(abstained!['reason'], 'span_unverified')
+      assert.equal(run.spanChecks.length, 0)
+    })
+
+  test('TN-2: a live span that does not carry the claim, and explore_unproved crawl noise, persist nothing', async t => {
+    const run = await closeScan(t, {
+      leads: scan => {
+        scan.board(...WEBHOOK_LEAD)
+        const { storage, runId } = scan
+        const current = storage.run(runId)
+        const worker = storage.makeWorker(
+          current,
+          'investigation',
+          current.candidates[0]!,
+          'worker-crawl',
+          'Crawl',
+        )
+        const get = (pathAndQuery: string, personaHandle: string, status: number): void =>
+          void storage.recordExchange({
+            runId,
+            assignmentId: worker.id,
+            scopeRevision: 1,
+            origin: ORIGIN,
+            finalOrigin: ORIGIN,
+            redirectOrigins: [],
+            method: 'GET',
+            pathAndQuery,
+            personaHandle,
+            status,
+            mediaType: 'application/json',
+            reqHeaders: {},
+            respHeaders: {},
+            body: '{"id":7}',
+            durationMs: 1,
+          })
+        get('/api/invoices/7', 'member_a', 200)
+        get('/api/invoices/7', 'editor_a', 403)
+        get('/api/invoices/7/audit', 'member_a', 403)
+        get('/api/invoices/7/audit', 'editor_a', 200)
+      },
+      model: {
+        tier3: () =>
+          sourceVerdict('SOURCE_EVIDENCED_DEFECT', [
+            { path: 'src/webhooks.js', startLine: 1, endLine: 1 },
+          ]),
+        spans: () => spanReport('the cited line is an import'),
+      },
+    })
+    const classes = run.storage.listVerificationLeadsForRun(run.runId).map(l => l.admitClass)
+    assert.ok(classes.length > 0 && classes.every(c => c === 'explore_unproved'), String(classes))
+    assert.deepEqual(run.rows, [])
+    assert.equal(run.tier3.length, 1, 'only the board lead is reviewed')
+    const [settled] = run.detailOf(TIER3_SOURCE_EVIDENCE_EVENT.settled)
+    assert.deepEqual(settled!['outcomes'], { 'abstain.span_claim_mismatch': 1 })
+    assert.deepEqual(settled!['excluded'], { explore_unproved: classes.length })
+  })
+})
+
+describe('intake exclusions and limits', () => {
+  const leadOf = (admitClass: string, kisSnapshotId: string | null = 'kis-1') =>
+    ({
+      id: 'lead-1',
+      origin: ORIGIN,
+      method: 'POST',
+      pathTemplate: ROTATE,
+      operationKey: `POST ${ROTATE}`,
+      vulnClass: 'intra_tenant_rbac',
+      rejectCode: 'destructive_payload',
+      admitClass,
+      kisSnapshotId,
+    }) as StoredVerificationLead
+  const select = (
+    lead: StoredVerificationLead,
+    snapshot: KernelInputSnapshotV1,
+    over: Partial<Parameters<typeof selectSourceEvidenceCandidates>[0]> = {},
+  ) => {
+    const { candidates, excluded } = selectSourceEvidenceCandidates({
+      boardLeads: [],
+      leads: [lead],
+      tier2CoverageOf: () => 'not_argued',
+      witnessesOf: () => [snapshot],
+      proved: [],
+      corroborated: [],
+      reviewed: [],
+      routes: [],
+      approvedOrigins: [ORIGIN],
+      ...over,
+    })
+    return candidates.length === 1 ? 'review' : Object.keys(excluded).join()
+  }
+  const snapshot = destructiveReject('without_peer_refusal')
+
+  test('host decoy vetoes, settled operations and out-of-scope classes never reach the reviewer', () => {
+    const blocked = leadOf('safety_blocked_destructive')
+    assert.equal(select(blocked, snapshot), 'review')
+    assert.equal(select(leadOf('unseedable_custody'), snapshot), 'review')
+    assert.equal(select(leadOf('premise_gap'), snapshot), 'class_not_in_scope')
+    assert.equal(
+      select(leadOf('premise_gap'), snapshot, { tier2CoverageOf: () => 'left_unsettled' }),
+      'review',
+    )
+    const polluted = {
+      ...snapshot,
+      verdict: { ...snapshot.verdict, reason: 'rejected (intervening_share_or_grant)' },
+    }
+    assert.equal(select(blocked, polluted), 'intervening_state_pollution')
+    // One tainted alternate witness taints the lead.
+    assert.equal(
+      select(blocked, snapshot, { witnessesOf: () => [snapshot, polluted] }),
+      'intervening_state_pollution',
+    )
+    const served: KernelInputSnapshotV1 = {
+      ...snapshot,
+      facts: [
+        ...snapshot.facts,
+        { ...kx('anon', 9, 'POST', ROTATE, null, 200, { ok: true }), seq: 9 },
+      ],
+    }
+    assert.equal(select(blocked, served), 'anonymous_public_object')
+    assert.equal(select(blocked, snapshot, { witnessesOf: () => null }), 'snapshot_unresolved')
+    const op = [{ origin: ORIGIN, operationKey: `POST ${ROTATE}` }]
+    assert.equal(select(blocked, snapshot, { proved: op }), 'already_proved')
+    assert.equal(select(blocked, snapshot, { corroborated: op }), 'already_corroborated')
+    assert.equal(select(leadOf('explore_unproved', null), snapshot), 'explore_unproved')
+  })
+
+  test('the verdict schema fails closed on blank arguments, extra keys and empty citations', () => {
+    const labels = ['MITIGATED_OR_GUARDED', 'SOURCE_EVIDENCED_DEFECT'] as const
+    const good = {
+      vulnerabilityCase: 'a',
+      steelmanDefense: 'b',
+      guardCheckTrace: 'c',
+      missingRuntimeProofReason: 'd',
+      label: 'SOURCE_EVIDENCED_DEFECT',
+      citations: [SINK],
+    }
+    const kindOf = (patch: Record<string, unknown>) =>
+      decodeSourceEvidenceVerdict({ ...good, ...patch }, labels).kind
+    assert.equal(kindOf({}), 'parsed')
+    for (const patch of [
+      { steelmanDefense: ' ' },
+      { guardCheckTrace: undefined },
+      { missingRuntimeProofReason: '' },
+      { citations: [] },
+      { citations: [{ ...SINK, note: 'x' }] },
+      { confirmed: true },
+      { label: 'INSUFFICIENT_EVIDENCE' },
+    ])
+      assert.equal(kindOf(patch), 'malformed', JSON.stringify(patch))
+  })
+
+  test('the wall is proportional and the poller folds both tiers under one ceiling', () => {
+    assert.equal(resolveTier3SourceEvidenceWallMs(900_000, 1), 315_000)
+    assert.equal(resolveTier3SourceEvidenceWallMs(900_000, 4), 480_000)
+    assert.equal(resolveTier3SourceEvidenceWallMs(60_000, 50), 60_000)
+    const deadlineAt = 1_000_000
+    const { closeGraceMs } = TIER2_JUDGED_WALL_DEFAULTS
+    const stopAfter = (...events: { kind: string; detail?: object; createdAt?: number }[]) =>
+      createTier2PollDeadline({
+        deadlineAt,
+        readEventsAfter: after =>
+          events
+            .map((e, i) => ({ id: i + 1, detail: {}, createdAt: deadlineAt, ...e }))
+            .filter(e => e.id > after) as never,
+      })()
+    const started = (kind: string, deadlineMs: number) => ({ kind, detail: { deadlineMs } })
+    const T2 = TIER2_JUDGED_EVENT
+    const T3 = TIER3_SOURCE_EVIDENCE_EVENT
+    // A Tier 2 skip or settle never ends the phase while Tier 3 runs.
+    const t3 = started(T3.started, deadlineAt + 200_000)
+    assert.equal(stopAfter({ kind: T2.skipped }, t3), deadlineAt + 200_000 + closeGraceMs)
+    const t2 = [started(T2.started, deadlineAt + 100_000), { kind: T2.settled }]
+    assert.equal(stopAfter(...t2, t3), deadlineAt + 200_000 + closeGraceMs)
+    assert.equal(
+      stopAfter(...t2, t3, { kind: T3.settled, createdAt: deadlineAt + 150_000 }),
+      deadlineAt + 150_000 + closeGraceMs,
+    )
+    assert.equal(
+      stopAfter(started(T3.started, Number.MAX_SAFE_INTEGER)),
+      deadlineAt +
+        TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs +
+        TIER3_SOURCE_EVIDENCE_WALL_HARD_CEILINGS.maxWallMs +
+        closeGraceMs,
+    )
+  })
+})

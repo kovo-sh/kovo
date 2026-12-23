@@ -25,6 +25,7 @@ import { sweepRetiredModelCredentials } from './storage/store-facade-migrations-
 import { RunTelemetryRowsRepository } from './storage/repos/run-telemetry-rows.ts'
 import { VerificationLeadsRepository } from './storage/repos/verification-leads.ts'
 import { PolicyCorroboratedAssessmentsRepository } from './storage/repos/policy-corroborated-assessments.ts'
+import { listStoredBoardLeads, type StoredBoardLead } from './storage/repos/runs-board.ts'
 import { SourceEvidencedFindingsRepository } from './storage/repos/source-evidenced-findings.ts'
 import { registerDefaultStoreAccessor } from './core/ports/storage-boundary-ports.ts'
 // Loads the durable OOB relay, which registers the canary broker's relay factory port.
@@ -509,6 +510,8 @@ export class Store {
   updateBoardMemberState(...args: Parameters<RunsRepository['updateBoardMemberState']>) { return this.runsRepo.updateBoardMemberState(...args) }
   retireBoardMember(...args: Parameters<RunsRepository['retireBoardMember']>) { return this.runsRepo.retireBoardMember(...args) }
   postBoardMessage(...args: Parameters<RunsRepository['postBoardMessage']>) { return this.runsRepo.postBoardMessage(...args) }
+  /** The run's structured `kovo-board lead` posts (the Tier 3 Source-Evidenced intake). */
+  listBoardLeads(runId: string): StoredBoardLead[] { return listStoredBoardLeads(this.client, runId) }
   listBoardMessages(...args: Parameters<RunsRepository['listBoardMessages']>) { return this.runsRepo.listBoardMessages(...args) }
   taintBoardMessagesForRevokedOrigins(...args: Parameters<RunsRepository['taintBoardMessagesForRevokedOrigins']>) { return this.runsRepo.taintBoardMessagesForRevokedOrigins(...args) }
   eventsAfter(...args: Parameters<RunsRepository['eventsAfter']>) { return this.runsRepo.eventsAfter(...args) }

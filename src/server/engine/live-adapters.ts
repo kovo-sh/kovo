@@ -735,6 +735,14 @@ export function bindSwarmLeadPersistence(
         kind: 'lead',
         mentions: [],
         body: `${header}\n${inert(lead.text)}`,
+        // The structured twin the Tier 3 intake reads: redacted by the store, never HTML-encoded or display-capped.
+        sourceLead: {
+          source: lead.source,
+          area: lead.area,
+          route: lead.route,
+          oracle: lead.oracle,
+          rawBody: lead.text,
+        },
       },
       secrets,
     )

@@ -462,6 +462,8 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
       targetArea: '/api/crash',
       text,
       source: 'board_lead',
+      route: null,
+      oracle: null,
     })
 
   // ---- surface 2: confirmed-findings.jsonl + receipt capsules (production custody: `secrets: []`)

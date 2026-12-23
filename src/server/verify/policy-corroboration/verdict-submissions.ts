@@ -15,7 +15,6 @@
  * the conversation unconditionally: `judge` re-verifies it with the same attestor and `settleTier2Assessment` stays the
  * sole, unchanged fail-closed gate (a resubmission that still cites an unverifiable span abstains).
  */
-import { assertNever } from '../../../shared/run-status.ts'
 import {
   checkSubmitVerdictCall,
   type AttorneyBrief,
@@ -23,10 +22,10 @@ import {
   type SubmitVerdictCall,
 } from './attorney-runner.ts'
 import {
+  rejectedSpanText,
   verifyCitedSpans,
   type PinnedRepo,
   type SourceLiveness,
-  type SpanVerification,
 } from './span-attestor.ts'
 import {
   decodeSubmitVerdict,
@@ -55,27 +54,6 @@ type Admission = { readonly kind: 'none' } | { readonly kind: 'admitted'; readon
 
 type SpanRetry = 'available' | 'spent'
 
-type RejectedSpan = Extract<SpanVerification, { kind: 'rejected' }>
-
-function rejectedSpanLine(check: RejectedSpan): string {
-  const { path, startLine, endLine } = check.citation
-  const at = `${path}:${startLine}-${endLine}`
-  switch (check.reason) {
-    case 'line_range':
-      return `${at}: line_range (${path} has ${check.fileLineCount} lines at the intake commit)`
-    case 'not_a_committed_file':
-      return `${at}: not_a_committed_file (no regular file at this path in the intake commit)`
-    case 'path_escape':
-      return `${at}: path_escape (path must be repo-relative, normalized, without "..")`
-    case 'blob_over_ceiling':
-      return `${at}: blob_over_ceiling (the file is too large to cite)`
-    case 'prose_only':
-      return `${at}: prose_only (the span holds no executable source line: comments, blanks or prose only)`
-    default:
-      return assertNever(check, 'RejectedSpan')
-  }
-}
-
 /** The one-shot retry text when the host gate would abstain ONLY for unverified spans; else `null`. */
 function spanRetryTextOf(
   brief: AttorneyBrief,
@@ -98,7 +76,7 @@ function spanRetryTextOf(
   return [
     `${SUBMIT_VERDICT_TOOL_NAME} rejected (span_unverified): ${rejected.length} of ${checks.length} cited spans ` +
       'did not resolve at the intake commit:',
-    ...rejected.map(c => `  ${rejectedSpanLine(c)}`),
+    ...rejected.map(c => `  ${rejectedSpanText(c)}`),
     `Re-read the cited files, then call ${SUBMIT_VERDICT_TOOL_NAME} again with every citation corrected or removed. ` +
       'This is the only span resubmission: if any citation still fails to resolve, the verdict abstains.',
   ].join('\n')

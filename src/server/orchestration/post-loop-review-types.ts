@@ -10,7 +10,8 @@
  *   - `corroborated`: the Defense-Attorney judged it and the host gate minted a Tier 2 row (it is Tier 2, never Tier 3);
  *   - `attorney_abstained`: a model reviewed it and the host settled `abstain` (`reason` is the Tier 2 abstain code),
  *     so a Tier 3 re-review would be a duplicate call;
- *   - `skipped_budget_or_wall`: judgeable, but the pass's operator budget or wall closed before any model saw it;
+ *   - `wire_gate_refused`: the `$0` host wire gate refused its witness (`reason` is the gate code) before any model call;
+ *   - `skipped_budget_or_wall`: judgeable, but the pass's operator budget or wall closed before any model settled it;
  *   - `no_witness_snapshot`: its witness snapshot could not be rebuilt, so the pass never argued it.
  */
 export type Tier2LeadDisposition =
@@ -25,6 +26,7 @@ export type Tier2LeadDisposition =
       readonly reason: string
       readonly packetSha256: string
     }
+  | { readonly kind: 'wire_gate_refused'; readonly leadId: string; readonly reason: string }
   | { readonly kind: 'skipped_budget_or_wall'; readonly leadId: string }
   | { readonly kind: 'no_witness_snapshot'; readonly leadId: string }
 

@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<3s, no network): the live Tier 2 Judged wiring at run close, end to end against the REAL `Store`.
  *
- * A sealed premise-gap capsule settles one open `verification_leads` row; `startTier2JudgedPass` projects its blind
+ * A sealed premise-gap capsule settles one open `verification_leads` row; `startPostLoopReview` projects its blind
  * case file, hands it to the attorney port, resolves the citation at the pinned intake commit and persists ONLY a
  * `judged` verdict. The SARIF export emits it under `tierSection: 'policy_corroborated'` (`kind: 'review'`,
  * `level: 'none'`); the CLI exit stays `0` (an incomplete run stays `1`); the Tier 1 Proven count is unchanged. The live
@@ -19,10 +19,10 @@ import { buildTier2AttorneyConfig } from '../src/server/core/config/schema.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import {
   bindLiveAttorney,
-  startTier2JudgedPass,
   type Tier2AttorneyBinder,
   type Tier2JudgedSession,
 } from '../src/server/orchestration/run-session-judged.ts'
+import { runJudgedPass } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
@@ -180,7 +180,7 @@ test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_co
   const before = sarif(storage, runId)
   assert.equal(before.judged.length, 0)
   const cases: string[] = []
-  await startTier2JudgedPass(
+  await runJudgedPass(
     session,
     stub([{ path: 'src/keys.js', startLine: 3, endLine: 3 }], cases),
   )
@@ -230,8 +230,8 @@ test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_co
   assert.equal(determineExitCodeFromSarif(after.log, 'low', 'failed'), 1)
 
   // A replayed close is idempotent per (run, lead); a comment-line citation abstains and persists nothing new.
-  await startTier2JudgedPass(session, stub([{ path: 'src/keys.js', startLine: 3, endLine: 3 }]))
-  await startTier2JudgedPass(session, stub([{ path: 'src/keys.js', startLine: 2, endLine: 2 }]))
+  await runJudgedPass(session, stub([{ path: 'src/keys.js', startLine: 3, endLine: 3 }]))
+  await runJudgedPass(session, stub([{ path: 'src/keys.js', startLine: 2, endLine: 2 }]))
   assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 1)
   assert.deepEqual(events.at(-1)!.detail.outcomes, { 'abstain.span_unverified': 1 })
 })
@@ -246,7 +246,7 @@ test('the pass seals a .git-less intake lazily, deletes the store when it settle
     'nothing is sealed before the pass runs',
   )
   const stores: string[] = []
-  await startTier2JudgedPass(session, input => {
+  await runJudgedPass(session, input => {
     stores.push(input.repo.store)
     assert.ok(existsSync(input.repo.gitDir), 'the sealed store is live while the attorney binds')
     return stub([{ path: 'src/keys.js', startLine: 3, endLine: 3 }])(input)
@@ -264,27 +264,28 @@ test('the pass seals a .git-less intake lazily, deletes the store when it settle
   const aborted = new AbortController()
   aborted.abort(new Error('run stopped'))
   const stopped = { ...session, graph: { ...session.graph, signal: aborted.signal } }
-  await startTier2JudgedPass(stopped, () => assert.fail('an aborted seal never binds'))
+  await runJudgedPass(stopped, () => assert.fail('an aborted seal never binds'))
   const skipped = events.filter(e => e.kind === 'policy.tier2_judged.skipped').map(e => e.detail)
   assert.deepEqual(skipped, [{ reason: 'repo_unpinned', sealAborted: true, detail: 'run stopped' }])
   assert.deepEqual(readdirSync(session.intakeSnapshotParent), [])
 })
 
-test('a repo_unpinned skip tells a seal cut by the pass wall from a plain git failure', async t => {
+test('the pass wall never cuts the shared seal; a plain git failure is a repo_unpinned skip', async t => {
   const { session, events } = await fixture(t)
-  const neverBinds = () => assert.fail('an unpinned intake never binds')
-  // A 1 ms run wall expires while the seal's git children are still running.
-  await startTier2JudgedPass({ ...session, maxDurationMs: 1 }, neverBinds)
-  // A corrupt index fails the seal's own `git add` with the wall far away and the run live.
+  // A 1 ms run wall: the intake is still sealed (under the run's own signal), and only the pass itself runs out.
+  const pinned: string[] = []
+  await runJudgedPass({ ...session, maxDurationMs: 1 }, input => {
+    pinned.push(input.repo.intakeHeadSha)
+    return stub([])(input)
+  })
+  assert.equal(pinned.length, 1)
+  // A corrupt index fails the seal's own `git add` with the run live.
   writeFileSync(join(session.repoDir!, '.git/index'), 'not a git index')
-  await startTier2JudgedPass(session, neverBinds)
-  const [walled, failed, ...rest] = events
+  await runJudgedPass(session, () => assert.fail('an unpinned intake never binds'))
+  const [failed, ...rest] = events
     .filter(e => e.kind === 'policy.tier2_judged.skipped')
     .map(e => e.detail)
   assert.deepEqual(rest, [])
-  assert.equal(walled!.reason, 'repo_unpinned')
-  assert.equal(walled!.sealAborted, true)
-  assert.match(String(walled!.detail), /^Tier 2 Judged wall budget .* exhausted$/)
   assert.equal(failed!.reason, 'repo_unpinned')
   assert.equal(failed!.sealAborted, false)
   assert.match(String(failed!.detail), /^git failed \(exit \d+\): .*index/)
@@ -310,7 +311,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
       },
     }),
   }
-  await startTier2JudgedPass(session, () => ({
+  await runJudgedPass(session, () => ({
     kind: 'bound',
     network: { kind: 'offline' },
     port,
@@ -380,7 +381,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
   {
     const { session, events } = await fixture(t)
     const toolResults: string[] = []
-    await startTier2JudgedPass(session, scriptedLoop([alphabetical], toolResults))
+    await runJudgedPass(session, scriptedLoop([alphabetical], toolResults))
     assert.deepEqual(toolResults, [])
     const settled = events.find(e => e.kind === 'policy.tier2_judged.settled')!
     assert.deepEqual(settled.detail.outcomes, { judged: 1 })
@@ -412,7 +413,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
       }),
       alphabetical,
     ]
-    await startTier2JudgedPass(session, scriptedLoop(script, toolResults))
+    await runJudgedPass(session, scriptedLoop(script, toolResults))
     assert.equal(toolResults.length, 2)
     assert.match(toolResults[0]!, /^submit_verdict rejected \(label_not_offered: VIOLATED\)/)
     for (const label of ['INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'EXPLICIT_RESTRICTION_VIOLATED'])
@@ -451,7 +452,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         severity: 'high',
       }),
     ]
-    await startTier2JudgedPass(session, scriptedLoop(script, toolResults))
+    await runJudgedPass(session, scriptedLoop(script, toolResults))
     assert.equal(toolResults.length, 3)
     assert.match(toolResults[0]!, /steelman_not_string: blank/)
     assert.match(toolResults[1]!, /^submit_verdict arguments: /)
@@ -476,7 +477,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         citations: [CITE],
       }),
     ]
-    await startTier2JudgedPass(session, scriptedLoop(script, toolResults))
+    await runJudgedPass(session, scriptedLoop(script, toolResults))
     assert.equal(toolResults.length, 1)
     assert.match(
       toolResults[0]!,
@@ -559,10 +560,10 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
 
 test('a missing repo skips synchronously, an unpinnable one after its lazy seal; the live binder never binds without LLM, sandbox, or profile', async t => {
   const { session, events } = await fixture(t)
-  assert.equal(startTier2JudgedPass({ ...session, repoDir: null }, stub([])), null)
+  assert.equal(runJudgedPass({ ...session, repoDir: null }, stub([])), null)
   // An unpinnable intake is only discovered by the lazy seal: the pass settles with the skip, no attorney bound.
   const missing = { ...session, repoDir: join(session.intakeSnapshotParent, 'missing') }
-  await startTier2JudgedPass(missing, () => assert.fail('an unpinned intake never binds'))
+  await runJudgedPass(missing, () => assert.fail('an unpinned intake never binds'))
   const bindInput = {
     session,
     repo: await pinnedRepoOf(session),
@@ -615,7 +616,7 @@ test('a stale pinned attorney profile skips fail-closed with self-diagnosing det
     availableProfiles: 0,
   })
   // The pass never falls back to another profile: it records the skip (with the diagnosis) and never starts.
-  await startTier2JudgedPass(session, () => stale)
+  await runJudgedPass(session, () => stale)
   assert.equal(events.filter(e => e.kind === 'policy.tier2_judged.started').length, 0)
   const skipped = events.filter(e => e.kind === 'policy.tier2_judged.skipped')
   assert.deepEqual(

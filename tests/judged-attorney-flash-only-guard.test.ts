@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildTier2AttorneyConfig } from '../src/server/core/config/schema.ts'
-import { attorneyPoolOf } from '../src/server/orchestration/run-session-judged.ts'
+import { attorneyPoolOf } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 
 const profile = (id: string, model: string, endpoint: string): ResolvedModelProfile =>

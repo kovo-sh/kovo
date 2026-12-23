@@ -13,10 +13,10 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
-  startTier2JudgedPass,
   type Tier2AttorneyBinder,
   type Tier2JudgedSession,
 } from '../src/server/orchestration/run-session-judged.ts'
+import { runJudgedPass } from './helpers/judged-pass.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -328,7 +328,7 @@ describe('Judged pass: explore_unproved handoff', () => {
   test('an explore_unproved lead is a Judged slot and its wire capsule reaches the attorney', async t => {
     const { session, events } = await fixture(t, [SERVED, REFUSED])
     const cases: string[] = []
-    const pass = startTier2JudgedPass(session, abstainingAttorney(cases))
+    const pass = runJudgedPass(session, abstainingAttorney(cases))
     assert.ok(pass !== null, 'never skipped as no_open_leads')
     await pass
     assert.equal(
@@ -346,7 +346,7 @@ describe('Judged pass: explore_unproved handoff', () => {
   test('an operator Re-verify keeps the lead a Judged slot; a dismissed lead is never argued', async t => {
     const reverify = await fixture(t, [SERVED, REFUSED], 'reverify_requested')
     const cases: string[] = []
-    const pass = startTier2JudgedPass(reverify.session, abstainingAttorney(cases))
+    const pass = runJudgedPass(reverify.session, abstainingAttorney(cases))
     assert.ok(pass !== null, 'a reverify_requested lead is never starved as no_open_leads')
     await pass
     assert.equal(
@@ -357,7 +357,7 @@ describe('Judged pass: explore_unproved handoff', () => {
 
     const dismissed = await fixture(t, [SERVED, REFUSED], 'dismissed')
     const none: string[] = []
-    assert.equal(startTier2JudgedPass(dismissed.session, abstainingAttorney(none)), null)
+    assert.equal(runJudgedPass(dismissed.session, abstainingAttorney(none)), null)
     assert.equal(
       dismissed.events.find(e => e.kind === 'policy.tier2_judged.skipped')?.detail.reason,
       'no_open_leads',
@@ -368,7 +368,7 @@ describe('Judged pass: explore_unproved handoff', () => {
   test('fails closed before any attorney call when no distinct-peer 401/403 is recorded', async t => {
     const { session, events } = await fixture(t, [SERVED, { ...REFUSED, persona: 'member' }])
     const cases: string[] = []
-    await startTier2JudgedPass(session, abstainingAttorney(cases))
+    await runJudgedPass(session, abstainingAttorney(cases))
     assert.equal(cases.length, 0)
     const abstained = events.find(e => e.kind === 'policy.tier2_judged.lead_abstained')!
     assert.equal(abstained.detail.ciExitPolicy, 0)
@@ -381,7 +381,7 @@ describe('Judged pass: explore_unproved handoff', () => {
   test('fails closed before any attorney call when the probe body has no leaves', async t => {
     const { session } = await fixture(t, [{ ...SERVED, body: '{}' }, REFUSED])
     const cases: string[] = []
-    await startTier2JudgedPass(session, abstainingAttorney(cases))
+    await runJudgedPass(session, abstainingAttorney(cases))
     assert.equal(cases.length, 0)
   })
 
@@ -402,7 +402,7 @@ describe('Judged pass: explore_unproved handoff', () => {
       },
     })
     const cases: string[] = []
-    await startTier2JudgedPass(
+    await runJudgedPass(
       { ...missing, graph: { ...session.graph, storage } },
       abstainingAttorney(cases),
     )

@@ -16,9 +16,9 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
 import {
-  startTier2JudgedPass,
   type Tier2JudgedSession,
 } from '../src/server/orchestration/run-session-judged.ts'
+import { runJudgedPass } from './helpers/judged-pass.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { pinRepoIntake } from '../src/server/verify/policy-corroboration/span-attestor.ts'
@@ -145,7 +145,7 @@ async function judge(
       return Promise.resolve({ kind: 'failed', detail: 'stub abstains' })
     },
   }
-  const pending = startTier2JudgedPass(session, () => ({
+  const pending = runJudgedPass(session, () => ({
     kind: 'bound',
     network: { kind: 'offline' },
     port: attorney,

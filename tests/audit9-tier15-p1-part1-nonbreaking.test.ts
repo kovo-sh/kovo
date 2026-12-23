@@ -27,7 +27,7 @@ import type {
   ExploreScriptExchange,
   ExploreScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime-proof.ts'
-import { liveReadOnlyKovoRun } from '../src/server/orchestration/run-session-judged.ts'
+import { liveReadOnlyKovoRun } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -44,6 +44,7 @@ import { submitTurnVerdict } from '../src/server/verify/policy-corroboration/jud
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   createPostRunRecorder,
+  settlePostRun,
   POST_RUN_NOTICE,
   type PostRunRoundSeal,
 } from '../src/server/verify/policy-corroboration/post-run-exchanges.ts'
@@ -351,7 +352,7 @@ test('F20: live attorney responses are sealed as post_run and reach the checker 
   const seals: PostRunRoundSeal[] = []
   const recorder = createPostRunRecorder(liveHandle([refusal('ex-1')]), [], s => seals.push(s))
   const submitted = { kind: 'submitted', args: conviction } as const
-  assert.deepEqual(recorder.settle(submitted), submitted, 'no live request: an ordinary verdict')
+  assert.deepEqual(settlePostRun(submitted, recorder.exchanges()), submitted, 'no live request: an ordinary verdict')
   const shown = await explore(recorder.adjudicator)
   assert.ok(shown.startsWith(`${POST_RUN_NOTICE}\n`), shown)
   assert.equal(seals.length, 1)
@@ -368,7 +369,7 @@ test('F20: live attorney responses are sealed as post_run and reach the checker 
 
   const dir = scratch(t)
   const repo = await pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
-  const settled = recorder.settle(submitted)
+  const settled = settlePostRun(submitted, recorder.exchanges())
   assert.equal(settled.kind, 'submitted_after_live')
   const { summary, input } = await judgedWith(repo, settled, CONSISTENT)
   assert.equal(summary.judged, 1)

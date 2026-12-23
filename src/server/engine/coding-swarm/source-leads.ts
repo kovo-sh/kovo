@@ -11,7 +11,13 @@
  *                      (`SwarmRouteLedger.onAnomaly` -> `postWireFactLead`), anchored to its exact route.
  */
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
-import { leadRouteOf, ROOT_ONLY_LEAD_AREA, type SwarmBoard } from './swarm-board.ts'
+import {
+  leadRouteOf,
+  ROOT_ONLY_LEAD_AREA,
+  UNANCHORED_LEAD,
+  type LeadAnchor,
+  type SwarmBoard,
+} from './swarm-board.ts'
 import { renderWireAnomaly, type WireAnomaly } from './swarm-route-ledger.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
@@ -47,23 +53,34 @@ export class SourceLeadEmitter {
     this.cursor = cursor
     for (const e of events) {
       if (e.kind !== 'note' || e.audience !== 'lead' || e.workerId !== this.o.workerId) continue
-      this.emit('board_lead', e.targetArea, e.text)
+      this.emit('board_lead', e.targetArea, e, e.text)
     }
   }
 
   /** A child's final text reply (its session's last word); a blank reply carries no lead. */
   finalReply(text: string): void {
-    if (this.o.role.kind === 'child' && text.trim()) this.emit('final_reply', null, text)
+    if (this.o.role.kind === 'child' && text.trim()) 
+      this.emit('final_reply', null, UNANCHORED_LEAD, text)
   }
 
   private emit(
     source: 'board_lead' | 'final_reply',
     targetArea: string | null,
+    { route, oracle }: LeadAnchor,
     text: string,
   ): void {
     const { rt, workerId, area, role } = this.o
     // Raw worker text: the persistence binding (`bindSwarmLeadPersistence`) redacts it, then encodes it as inert text.
-    rt.kernel.postSourceLead({ workerId, mode: role.kind, area, targetArea, text, source })
+    rt.kernel.postSourceLead({
+      workerId,
+      mode: role.kind,
+      area,
+      targetArea,
+      route,
+      oracle,
+      text,
+      source,
+    })
   }
 }
 
@@ -91,6 +108,7 @@ export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
     mode: 'host',
     area,
     targetArea,
+    ...anchor,
     text,
     source: 'wire_fact',
   })

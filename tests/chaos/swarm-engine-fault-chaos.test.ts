@@ -814,6 +814,8 @@ test('a dead run store costs a source lead its row and its event, never the work
     area: 'svc',
     targetArea: null,
     source: 'final_reply',
+    route: null,
+    oracle: null,
     text: 'lead',
   })
   for (const name of ['persist_failed', 'persist_failed_event_unwritten'])

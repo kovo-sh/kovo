@@ -255,6 +255,10 @@ export interface RuntimeSourceLead {
   readonly area: string
   /** The `kovo-board lead` hand-off area; `null` for a final reply. */
   readonly targetArea: string | null
+  /** The exact operation the lead names (`METHOD /path/template`); `null` when it names none (or a final reply). */
+  readonly route: string | null
+  /** The oracle id the lead names; `null` when it names none. */
+  readonly oracle: string | null
   readonly text: string
   /** `wire_fact`: a host-authored lead for one bound wire anomaly of the run's route ledger. */
   readonly source: 'board_lead' | 'final_reply' | 'wire_fact'

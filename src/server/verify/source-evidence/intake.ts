@@ -1,0 +1,273 @@
+/**
+ * The Tier 3 Source-Evidenced intake: which of a run's leads get ONE blind source review (pure over its inputs; the
+ * live pass, `orchestration/run-session-source-evidence.ts`, reads them from the store).
+ *
+ *   - every `kovo-board lead` post (`board_messages.source = 'board_lead'`); posts naming the same operation and oracle
+ *     are one candidate carrying every claim text, so an operation is never reviewed twice for one class;
+ *   - a kernel-rejected, KIS-bound lead whose class the wire could never settle (`safety_blocked_destructive`,
+ *     `unseedable_custody`), or any KIS-bound lead Tier 2's budget or wall left without a verdict.
+ *
+ * Hard exclusions (counted, never reviewed): an operation Tier 1 proved or Tier 2 corroborated, a lead a Tier 2 model
+ * already argued, a raw `explore_unproved` crawl hit, a capsule under mid-run state pollution, a probed object an
+ * anonymous caller was served, an unreadable capsule, and a subject this run already has a Tier 3 row for.
+ */
+import { isLeadAdmitClass, type LeadAdmitClass } from '../../../lead.ts'
+import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import {
+  canonicalLeadOperationKey,
+  leadOperationKeyCovers,
+  splitLeadOperationKey,
+} from '../../core/url/lead-operation-key.ts'
+import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import { statePollutionOf } from '../policy-corroboration/state-pollution.ts'
+import { probedObjectServedAnonymously } from '../policy-corroboration/wire-facts.ts'
+import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
+import type { SourceEvidenceWireWitness } from './verdict.ts'
+
+/** One `kovo-board lead` post, redacted at persistence. */
+export interface BoardLeadPost {
+  readonly id: string
+  readonly area: string
+  readonly route: string | null
+  readonly oracle: string | null
+  readonly text: string
+}
+
+/** An operation some tier already settled. */
+export interface SettledOperation {
+  readonly origin: string
+  readonly operationKey: string
+}
+
+/** The reviewed operation and the intake row it started from (the persisted row's identity). */
+export interface SourceEvidenceSubject {
+  readonly sourceLeadRef: string
+  readonly origin: string
+  readonly method: string
+  readonly pathTemplate: string
+  readonly operationKey: string
+}
+
+export type SourceEvidenceCandidate = {
+  readonly subject: SourceEvidenceSubject
+  readonly vulnClass: string
+} & (
+  | {
+      readonly kind: 'board_lead'
+      /** The repository area the first post came from. */
+      readonly area: string
+      /** Whether the lead named an exact `METHOD /path` operation. */
+      readonly routed: boolean
+      readonly claims: readonly string[]
+    }
+  | {
+      readonly kind: 'kernel_reject'
+      readonly lead: StoredVerificationLead
+      readonly snapshot: KernelInputSnapshotV1
+      readonly witness: SourceEvidenceWireWitness
+    }
+)
+
+export type SourceEvidenceExclusion =
+  | 'already_proved'
+  | 'already_corroborated'
+  | 'already_attorney_abstained'
+  | 'already_source_reviewed'
+  | 'explore_unproved'
+  | 'class_not_in_scope'
+  | 'intervening_state_pollution'
+  | 'anonymous_public_object'
+  | 'snapshot_unresolved'
+  | 'no_approved_origin'
+
+/** What Tier 2 did with a stored lead, as far as this intake cares. */
+export type Tier2Coverage = 'corroborated' | 'attorney_abstained' | 'left_unsettled' | 'not_argued'
+
+export interface SourceEvidenceIntakeInput {
+  readonly boardLeads: readonly BoardLeadPost[]
+  /** The run's stored leads the operator has not dismissed. */
+  readonly leads: readonly StoredVerificationLead[]
+  readonly tier2CoverageOf: (leadId: string) => Tier2Coverage
+  /** Every sealed witness of a KIS-bound lead (its own first), or `null` when any cannot be read back. */
+  readonly witnessesOf: (
+    lead: StoredVerificationLead,
+  ) => readonly [KernelInputSnapshotV1, ...KernelInputSnapshotV1[]] | null
+  readonly proved: readonly SettledOperation[]
+  readonly corroborated: readonly SettledOperation[]
+  readonly reviewed: readonly (SettledOperation & { readonly vulnClass: string })[]
+  /** The run's known routes: a board lead names no origin, so its route's own origin is used. */
+  readonly routes: readonly {
+    readonly origin: string
+    readonly method: string
+    readonly pathTemplate: string
+  }[]
+  readonly approvedOrigins: readonly string[]
+}
+
+export interface SourceEvidenceIntakeSelection {
+  readonly candidates: readonly SourceEvidenceCandidate[]
+  readonly excluded: Readonly<Partial<Record<SourceEvidenceExclusion, number>>>
+}
+
+/** Kernel reject classes the live wire could never settle: they are reviewed from source whatever Tier 2's gate said. */
+const SOURCE_REVIEW_CLASSES: Readonly<Record<LeadAdmitClass, boolean>> = {
+  safety_blocked_destructive: true,
+  unseedable_custody: true,
+  premise_gap: false,
+  taxonomy_unclassified: false,
+  structural_block: false,
+}
+
+/** A kernel-reject class the wire could never settle (`null` / unknown: no). */
+export const isSourceReviewClass = (admitClass: string | null): boolean =>
+  admitClass !== null && isLeadAdmitClass(admitClass) && SOURCE_REVIEW_CLASSES[admitClass]
+
+/** The class of a board lead that names no oracle (the word the case file uses for an unstated mode). */
+const UNSPECIFIED_CLASS = 'unspecified'
+
+const covers = (a: SettledOperation, origin: string, operationKey: string): boolean =>
+  normalizeOrigin(a.origin) === normalizeOrigin(origin) &&
+  (leadOperationKeyCovers(a.operationKey, operationKey) ||
+    leadOperationKeyCovers(operationKey, a.operationKey))
+
+type Decision =
+  | { readonly kind: 'review'; readonly candidate: SourceEvidenceCandidate }
+  | { readonly kind: 'exclude'; readonly reason: SourceEvidenceExclusion }
+
+const exclude = (reason: SourceEvidenceExclusion): Decision => ({ kind: 'exclude', reason })
+
+/** The exclusion an already settled operation earns, or `null`. */
+function settledExclusionOf(
+  input: SourceEvidenceIntakeInput,
+  subject: SourceEvidenceSubject,
+  vulnClass: string,
+): SourceEvidenceExclusion | null {
+  const { origin, operationKey } = subject
+  if (input.proved.some(o => covers(o, origin, operationKey))) return 'already_proved'
+  if (input.corroborated.some(o => covers(o, origin, operationKey))) return 'already_corroborated'
+  const same = (r: SettledOperation & { readonly vulnClass: string }): boolean =>
+    normalizeOrigin(r.origin) === normalizeOrigin(origin) &&
+    r.operationKey === operationKey &&
+    r.vulnClass === vulnClass
+  return input.reviewed.some(same) ? 'already_source_reviewed' : null
+}
+
+function decideKernelReject(
+  input: SourceEvidenceIntakeInput,
+  lead: StoredVerificationLead,
+): Decision {
+  const { kisSnapshotId, admitClass, rejectCode } = lead
+  if (kisSnapshotId === null) return exclude('explore_unproved')
+  const coverage = input.tier2CoverageOf(lead.id)
+  if (coverage === 'corroborated') return exclude('already_corroborated')
+  if (coverage === 'attorney_abstained') return exclude('already_attorney_abstained')
+  if (admitClass === null || !isLeadAdmitClass(admitClass) || rejectCode === null)
+    return exclude('class_not_in_scope')
+  if (!isSourceReviewClass(admitClass) && coverage !== 'left_unsettled')
+    return exclude('class_not_in_scope')
+  const { id, origin, method, pathTemplate, operationKey, vulnClass } = lead
+  const subject = { sourceLeadRef: id, origin, method, pathTemplate, operationKey }
+  const settled = settledExclusionOf(input, subject, vulnClass)
+  if (settled !== null) return exclude(settled)
+  const witnesses = input.witnessesOf(lead)
+  if (witnesses === null) return exclude('snapshot_unresolved')
+  // One tainted witness taints the lead: a cleaner attempt on the same operation never argues around it.
+  if (witnesses.some(s => statePollutionOf(s) !== null))
+    return exclude('intervening_state_pollution')
+  for (const s of witnesses) {
+    const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
+    if (probe === undefined) return exclude('snapshot_unresolved')
+    if (probedObjectServedAnonymously(s, probe)) return exclude('anonymous_public_object')
+  }
+  return {
+    kind: 'review',
+    candidate: {
+      kind: 'kernel_reject',
+      subject,
+      vulnClass,
+      lead,
+      snapshot: witnesses[0],
+      witness: { leadId: id, kisSnapshotId, admitClass, rejectCode },
+    },
+  }
+}
+
+/** The reviewed operation of a board lead: its named route, else the post itself (an unrouted source defect). */
+function boardSubjectOf(
+  input: SourceEvidenceIntakeInput,
+  post: BoardLeadPost,
+): SourceEvidenceSubject | null {
+  const [primary] = input.approvedOrigins
+  const { method, path } = splitLeadOperationKey(post.route ?? '')
+  if (post.route === null || method === '')
+    return primary === undefined
+      ? null
+      : {
+          sourceLeadRef: post.id,
+          origin: primary,
+          method: '*',
+          pathTemplate: post.area,
+          operationKey: `board_lead:${post.id}`,
+        }
+  const operationKey = canonicalLeadOperationKey(method, path)
+  const known = input.routes.find(r =>
+    leadOperationKeyCovers(canonicalLeadOperationKey(r.method, r.pathTemplate), operationKey),
+  )
+  const origin = known?.origin ?? primary
+  return origin === undefined
+    ? null
+    : { sourceLeadRef: post.id, origin, method, pathTemplate: path, operationKey }
+}
+
+function decideBoardLead(
+  input: SourceEvidenceIntakeInput,
+  posts: readonly [BoardLeadPost, ...BoardLeadPost[]],
+): Decision {
+  const [first] = posts
+  const subject = boardSubjectOf(input, first)
+  if (subject === null) return exclude('no_approved_origin')
+  const vulnClass = first.oracle ?? UNSPECIFIED_CLASS
+  const settled = settledExclusionOf(input, subject, vulnClass)
+  if (settled !== null) return exclude(settled)
+  return {
+    kind: 'review',
+    candidate: {
+      kind: 'board_lead',
+      subject,
+      vulnClass,
+      area: first.area,
+      routed: first.route !== null,
+      claims: posts.map(p => p.text),
+    },
+  }
+}
+
+/** Posts grouped by `(operation, oracle)` in board order; an unrouted post is its own group. */
+function groupPosts(posts: readonly BoardLeadPost[]): [BoardLeadPost, ...BoardLeadPost[]][] {
+  const groups = new Map<string, [BoardLeadPost, ...BoardLeadPost[]]>()
+  for (const post of posts) {
+    const { method, path } = splitLeadOperationKey(post.route ?? '')
+    const operation = method === '' ? post.id : canonicalLeadOperationKey(method, path)
+    const key = JSON.stringify([operation, post.oracle])
+    const group = groups.get(key)
+    if (group === undefined) groups.set(key, [post])
+    else group.push(post)
+  }
+  return [...groups.values()]
+}
+
+/** Select every candidate in intake order (board leads first), with the exclusion count per reason. */
+export function selectSourceEvidenceCandidates(
+  input: SourceEvidenceIntakeInput,
+): SourceEvidenceIntakeSelection {
+  const candidates: SourceEvidenceCandidate[] = []
+  const excluded: Partial<Record<SourceEvidenceExclusion, number>> = {}
+  for (const decision of [
+    ...groupPosts(input.boardLeads).map(g => decideBoardLead(input, g)),
+    ...input.leads.map(l => decideKernelReject(input, l)),
+  ]) {
+    if (decision.kind === 'review') candidates.push(decision.candidate)
+    else excluded[decision.reason] = (excluded[decision.reason] ?? 0) + 1
+  }
+  return { candidates, excluded }
+}
