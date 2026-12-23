@@ -64,12 +64,22 @@ export const OPERATION_REJECTS = {
   operation_unobserved: ['observed_operation_fact', 'A control operation was not decoded.'],
 } as const
 
-/** BH51 route parity: same target and canonical query, neither a batch (operation identity: `armOperation`). */
-export function sameRoute(a: ProtocolReadArm, b: ProtocolReadArm): boolean {
-  const [x, y, da, db] = [H.targetOf(a), H.targetOf(b), decodeOp(a), decodeOp(b)]
-  if (!x || !y || !H.sameTarget(x, y) || da.isBatch || db.isBatch) return false
-  return canonicalQuery(a.pathAndQuery) === canonicalQuery(b.pathAndQuery)
+const DENIED_CONTROL = Object.freeze({ kind: 'denied_control' } as const)
+const OTHER_BODY = Object.freeze({ kind: 'other_body' } as const)
+
+/**
+ * c60-fce987ea7f G3: `ctrl` is a control arm of `probe` (`denied_control`: same origin, method, path and query; every
+ * header and credential the probe carries, selector cookies included; an anonymous control drops credentials), neither
+ * a batch. The decoded operation binds separately (`armOperation`); a route match alone never binds.
+ */
+export function controlArmBound(probe: ProtocolReadArm, ctrl: ProtocolReadArm): boolean {
+  if (decodeOp(probe).isBatch || decodeOp(ctrl).isBatch) return false
+  return sameTargetExceptValue(armPlanes(probe), armPlanes(ctrl), DENIED_CONTROL)
 }
+
+/** c60-fce987ea7f G2: `benign` writes `probe`'s exact target (every plane, credentials included) with another body. */
+export const benignWriteBound = (probe: ProtocolReadArm, benign: ProtocolReadArm): boolean =>
+  sameTargetExceptValue(armPlanes(probe), armPlanes(benign), OTHER_BODY)
 
 /** BH51 `operation` requirement: the control decodes, from its sealed raw request body, to the probe's own operation. */
 export const armOperation = (
@@ -163,7 +173,7 @@ function readView(ex: ProtocolReadArm, t: H.Target): ReadView | null {
 
 /**
  * Every sealed request plane of one arm: its sealed raw request body (`''` = none on the wire, `null` = cut / lossy /
- * unsealable) and its header plane (an arm recording no header record carries none, the family's `sameRequest` rule).
+ * unsealable) and its header plane (c60-fce987ea7f G5: an arm recording no header record is unobserved, `null`).
  */
 function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
   const s = sealArm(ex)
@@ -180,7 +190,10 @@ function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
     origin: ex.origin,
     method: ex.method,
     pathAndQuery: ex.pathAndQuery,
-    headers: { requestHeaders: ex.requestHeaders ?? {}, attestedAuthHeaders: [] },
+    headers:
+      ex.requestHeaders === null
+        ? null
+        : { requestHeaders: ex.requestHeaders ?? {}, attestedAuthHeaders: [] },
     body,
   }
 }
@@ -191,9 +204,9 @@ export const sameReadTarget = (a: ProtocolReadArm, b: ProtocolReadArm): boolean 
 
 /**
  * Same-operation, same-origin readback views keyed on the decoded read (`null` otherwise). The key is no request
- * binding on its own: callers bind each arm's planes through {@link sameReadTarget} ({@link readGroup} binds all).
+ * binding on its own: {@link readGroupBinding}, the one exported reader, binds every arm's planes.
  */
-export function readViews(
+function readViews(
   arms: readonly ProtocolReadArm[],
   targets: readonly H.Target[],
   origin: string,
@@ -205,14 +218,35 @@ export function readViews(
   return views as ReadView[]
 }
 
-/** {@link readViews} whose every arm repeats the first arm's read on every sealed request plane. */
+/**
+ * Keyed readback views (`null` = not one decoded read) plus whether every arm repeats the first arm's read on every
+ * sealed request plane (`bound`). An oracle may report an unbound group at its own pinned stage; it never credits one.
+ */
+export function readGroupBinding(
+  arms: readonly ProtocolReadArm[],
+  targets: readonly H.Target[],
+  origin: string,
+): { readonly views: ReadView[]; readonly bound: boolean } | null {
+  const views = readViews(arms, targets, origin)
+  const first = armPlanes(arms[0]!)
+  // An arm recording no header record (a legacy producer; the live producers always record one) binds its other
+  // planes against the first arm's; one recording headers binds every plane.
+  const bound = arms.every(a => {
+    const p = armPlanes(a)
+    const planes = a.requestHeaders === undefined ? { ...p, headers: first.headers } : p
+    return sameTargetExceptValue(first, planes, { kind: 'none' })
+  })
+  return views && { views, bound }
+}
+
+/** {@link readGroupBinding} whose every arm is plane-bound (`null` otherwise). */
 export function readGroup(
   arms: readonly ProtocolReadArm[],
   targets: readonly H.Target[],
   origin: string,
 ): ReadView[] | null {
-  const views = readViews(arms, targets, origin)
-  return views && arms.every(a => sameReadTarget(arms[0]!, a)) ? views : null
+  const g = readGroupBinding(arms, targets, origin)
+  return g?.bound ? g.views : null
 }
 
 /**

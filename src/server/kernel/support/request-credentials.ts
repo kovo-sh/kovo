@@ -245,6 +245,9 @@ export const repeatsHeaderName = (raw: {
  * or role selector) is a mismatch.
  */
 export function nonCredHeadersMatch(a: HeaderPlane, b: HeaderPlane): boolean {
+  // c60-fce987ea7f G10: a case-variant repeat (`X-Org` + `x-org`) is two readings, never folded last-wins: it binds
+  // only a raw-identical repeat on the other side.
+  if (repeatsHeaderName(a) || repeatsHeaderName(b)) return rawNonCredPlane(a) === rawNonCredPlane(b)
   const collect = (ex: HeaderPlane): Map<string, string> => {
     const isAuth = exchangeAuthHeaderPredicate(ex)
     const out = new Map<string, string>()
@@ -258,6 +261,105 @@ export function nonCredHeadersMatch(a: HeaderPlane, b: HeaderPlane): boolean {
   const am = collect(a),
     bm = collect(b)
   return am.size === bm.size && [...am].every(([k, v]) => bm.get(k) === v)
+}
+
+/**
+ * The raw (unfolded) non-credential, non-volatile header entries apart from `skip`, raw names kept and sorted, as one
+ * comparable key.
+ */
+function rawNonCredPlane(ex: HeaderPlane, skip: (lowerName: string) => boolean = () => false): string {
+  const isAuth = exchangeAuthHeaderPredicate(ex)
+  const kept = Object.entries(ex.requestHeaders)
+    .filter(([k]) => {
+      const lk = k.trim().toLowerCase()
+      return lk !== '' && !isAuth(lk) && !isVolatileTransportHeader(lk) && !skip(lk)
+    })
+    .map(([k, v]) => [k, v.trim()] as const)
+  return JSON.stringify(kept.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+}
+
+/**
+ * c60-fce987ea7f G1: one side's credential plane as `carrier:name` -> trimmed value (every non-`Cookie` credential
+ * header, every `Cookie` pair, a whole `=`-less cookie plane as one opaque entry). `null` = unreadable: a repeated
+ * header or cookie name, a malformed or empty-name cookie pair, or a masked / redacted value.
+ */
+function credentialPlane(ex: HeaderPlane): Map<string, string> | null {
+  const out = new Map<string, string>(),
+    seen = new Set<string>()
+  for (const [name, raw] of credentialHeaderEntries(ex)) {
+    const lk = name.trim().toLowerCase(),
+      whole = raw.trim()
+    if (isMaskedCredential(raw) || seen.has(lk)) return null
+    seen.add(lk)
+    if (lk !== 'cookie') {
+      out.set(`header:${lk}`, whole)
+      continue
+    }
+    if (!whole.includes('=') && !whole.includes(';')) {
+      out.set('cookie-plane:', whole)
+      continue
+    }
+    for (const pair of whole.split(';').map(p => p.trim())) {
+      if (pair === '') continue
+      const eq = pair.indexOf('=')
+      const cookie = eq > 0 ? pair.slice(0, eq).trim() : ''
+      if (cookie === '' || out.has(`cookie:${cookie}`)) return null
+      out.set(`cookie:${cookie}`, pair.slice(eq + 1).trim())
+    }
+  }
+  return out
+}
+
+/**
+ * c60-fce987ea7f G1: credential-plane parity of a control and its probe. A non-session selector cookie (`org=b`) or
+ * a credential-class selector header rides the credential plane that {@link nonCredHeadersMatch} skips. When both
+ * sides carry credentials, `same` needs the same credential header and cookie NAMES (an added, dropped or renamed
+ * selector cookie never binds) and `control_subset` needs every name the probe carries (the control may add the token
+ * / factor carrier the probe omits). Values: at most one entry may differ, the one session credential rotating in
+ * place (a pinned clean twin); a second differing value is a swapped selector. A credential-free side (anonymous, or an
+ * arm whose credentials ride host custody fields) binds: principal custody binds through the caller's own principal
+ * check. Residual: no wire reading tells a rotated session cookie from one swapped same-name selector value; that
+ * needs host-attested jar cookie names on the arm. Unreadable fails closed.
+ */
+export function credentialPlaneMatch(
+  probe: HeaderPlane,
+  control: HeaderPlane,
+  mode: 'same' | 'control_subset',
+): boolean {
+  if (credentialHeaderEntries(probe).length === 0 || credentialHeaderEntries(control).length === 0)
+    return true
+  const [p, c] = [credentialPlane(probe), credentialPlane(control)]
+  if (p === null || c === null) return false
+  if (mode === 'same' && p.size !== c.size) return false
+  if (![...p.keys()].every(k => c.has(k))) return false
+  return [...p].filter(([k, v]) => c.get(k) !== v).length <= 1
+}
+
+/**
+ * c60-fce987ea7f G3: non-credential header coverage of a denied control: every non-credential, non-volatile header
+ * the probe carries (apart from `skip`), the control carries with the same value; the control may add a carrier the
+ * probe omits (a token or factor header), never swap a selector. Only an anonymous control (no credential header) may
+ * also drop one (it sheds every custody carrier); a credentialed one never. A repeated header name fails closed.
+ */
+export function nonCredHeadersCover(
+  probe: HeaderPlane,
+  control: HeaderPlane,
+  skip: (lowerName: string) => boolean,
+): boolean {
+  const anonymous = credentialHeaderEntries(control).length === 0
+  if (repeatsHeaderName(probe) || repeatsHeaderName(control))
+    return rawNonCredPlane(probe, skip) === rawNonCredPlane(control, skip)
+  const plane = (ex: HeaderPlane): Map<string, string> => {
+    const isAuth = exchangeAuthHeaderPredicate(ex)
+    const out = new Map<string, string>()
+    for (const [k, v] of Object.entries(ex.requestHeaders)) {
+      const lk = k.trim().toLowerCase()
+      if (lk && !isAuth(lk) && !isVolatileTransportHeader(lk) && !skip(lk)) out.set(lk, v.trim())
+    }
+    return out
+  }
+  const c = plane(control)
+  return [...plane(probe)].every(([k, v]) => c.get(k) === v || (anonymous && !c.has(k)))
 }
 
 /** One recorded arm a liveness ablation reads. */

@@ -33,6 +33,8 @@ import {
 } from './observed-operation.ts'
 import {
   credentialHeaderEntries,
+  credentialPlaneMatch,
+  nonCredHeadersCover,
   nonCredHeadersMatch,
   type HeaderPlane,
 } from './request-credentials.ts'
@@ -246,19 +248,29 @@ export interface SealedRequestPlanes {
 }
 
 /**
- * What a control may legitimately vary from its probe. `none`: a repeated read (every non-credential plane identical;
- * the query compares key-sorted, so reordered keys still bind). `one_value`: a differential twin whose request differs
- * from the probe in at most one decoded query value or one body leaf value (same keys, same structure, same headers).
- * Credentials are never compared here: principal custody binds through the `principal` dimension.
+ * What a control may legitimately vary from its probe. `none`: a repeated read (every plane identical; the query
+ * compares key-sorted, so reordered keys still bind). `one_value`: a differential twin whose request differs from the
+ * probe in at most one decoded query value or one body leaf value (same keys, same structure, same headers). Every kind
+ * but `denied_control` binds the whole credential plane too (c60-fce987ea7f G1: a selector cookie rides it).
  */
 export type ControlVariation =
   | { readonly kind: 'none' }
   | { readonly kind: 'one_value' }
+  /** A same-method write of the probe's exact target with another body (a benign write twin of a restricted write). */
+  | { readonly kind: 'other_body' }
   /**
    * The control addresses the probe's exact object (origin, path, query, non-credential headers) through another
-   * operation on it: method and body may differ (a pre-chain denied read of the object the terminal probe writes).
+   * operation on it: method and body may differ (a pre-chain denied read of the object the terminal probe writes); a
+   * body-addressed (GraphQL / RPC) operation still binds its decoded operation and canonical arguments. `principal`:
+   * `same` binds the credential plane too; `other` is a cross-principal readback (principal binds elsewhere).
    */
-  | { readonly kind: 'any_operation' }
+  | { readonly kind: 'any_operation'; readonly principal: 'same' | 'other' }
+  /**
+   * A denied control of the probe (missing / invalid token or factor, or anonymous): same origin, method, path and
+   * query; body free (callers bind the decoded operation); every header and credential the probe carries the control
+   * carries with the same value apart from request-initiator context, and an anonymous control drops credentials.
+   */
+  | { readonly kind: 'denied_control' }
 
 /** R3-05: decodes only `%XX` escapes of RFC 3986 unreserved chars (equal in every decoder); `+` stays raw (never `%20`). */
 export function foldUnreservedEscapes(s: string): string {
@@ -351,11 +363,15 @@ function bodyValueDiffs(probe: SealedRequestPlanes, control: SealedRequestPlanes
 
 /**
  * Target-selecting header parity: every non-credential, non-volatile header ({@link nonCredHeadersMatch}) apart from
- * RFC 9110 §12 content negotiation, which picks a representation of the target and never another target. A body's
- * `content-type` still binds (it frames how the body plane reads).
+ * RFC 9110 §12 content negotiation, which picks a representation of the target and never another target. A compared
+ * body's `content-type` still binds (it frames how the body plane reads); a body-free variation drops it.
  */
-function targetHeadersMatch(a: SealedRequestPlanes, b: SealedRequestPlanes): boolean {
-  const framed = Boolean(a.body) || Boolean(b.body)
+function targetHeadersMatch(
+  a: SealedRequestPlanes,
+  b: SealedRequestPlanes,
+  bodyBound: boolean,
+): boolean {
+  const framed = bodyBound && (Boolean(a.body) || Boolean(b.body))
   const plane = ({ headers }: SealedRequestPlanes): HeaderPlane => {
     const kept = Object.entries(headers!.requestHeaders).filter(([k]) => {
       const lk = k.trim().toLowerCase()
@@ -364,6 +380,40 @@ function targetHeadersMatch(a: SealedRequestPlanes, b: SealedRequestPlanes): boo
     return { ...headers!, requestHeaders: Object.fromEntries(kept) }
   }
   return nonCredHeadersMatch(plane(a), plane(b))
+}
+
+/**
+ * Fetch-standard request-initiator context (`Origin`, `Referer`, `Sec-Fetch-*`): who sent the request, never which
+ * target it reads. A denied control (a cross-origin CSRF probe's same-origin control) may differ there.
+ */
+const isInitiatorContextHeader = (lk: string): boolean =>
+  lk === 'origin' || lk === 'referer' || lk.startsWith('sec-fetch-')
+
+/** The planes' decoded operation (`null` = unobserved: a repeated key or an undecodable carrier). */
+const planesOperation = (p: SealedRequestPlanes): DecodedRequest | null =>
+  requestOperation({
+    origin: p.origin ?? '',
+    method: p.method!,
+    pathAndQuery: p.pathAndQuery!,
+    requestHeaders: p.headers!.requestHeaders,
+    requestBody: p.body ?? undefined,
+  })
+
+/**
+ * c60-fce987ea7f G6: a body- or carrier-addressed operation (GraphQL, tRPC, JSON-RPC, ...) binds through its decoded
+ * operation and canonical arguments: both sides decode to one observed operation whose argument leaves differ in
+ * exactly `wireDiffs` values. A raw diff that no argument reflects (a GraphQL inline literal or selection edit inside
+ * one document string) never binds; a REST request on both sides binds on its planes alone.
+ */
+function decodedArgsBind(
+  probe: SealedRequestPlanes,
+  control: SealedRequestPlanes,
+  wireDiffs: number,
+): boolean {
+  const [a, b] = [planesOperation(probe), planesOperation(control)]
+  if (a?.transport === 'rest' && b?.transport === 'rest') return true
+  if (!isObservedOperation(a) || !isObservedOperation(b) || !operationsAgree(a, b)) return false
+  return jsonLeafDiffs(a.args, b.args) === wireDiffs
 }
 
 /** The request-target's path (query dropped). */
@@ -382,29 +432,46 @@ export function sameTargetExceptValue(
   varied: ControlVariation,
 ): boolean {
   const planes = [probe, control]
-  const anyOp = varied.kind === 'any_operation'
+  const k = varied.kind
+  const bodyFree = k === 'other_body' || k === 'denied_control'
   if (planes.some(p => p.pathAndQuery === null || p.method === null || p.headers === null))
     return false
-  if (!anyOp && planes.some(p => p.body === null)) return false
+  if (!bodyFree && planes.some(p => p.body === null)) return false
   const [po, co] = [normalizeHttpOrigin(probe.origin), normalizeHttpOrigin(control.origin)]
   if (po === null || po !== co) return false
   const sameMethod = probe.method!.trim().toUpperCase() === control.method!.trim().toUpperCase()
-  if (!anyOp && !sameMethod) return false
+  if (k !== 'any_operation' && !sameMethod) return false
   if (pathOf(probe.pathAndQuery!) !== pathOf(control.pathAndQuery!)) return false
-  if (!targetHeadersMatch(probe, control)) return false
+  const [ph, ch] = [probe.headers!, control.headers!]
+  const headersBind =
+    k === 'denied_control'
+      ? nonCredHeadersCover(
+          ph,
+          ch,
+          lk => isContentNegotiationHeader(lk) || isInitiatorContextHeader(lk),
+        ) && credentialPlaneMatch(ph, ch, 'control_subset')
+      : targetHeadersMatch(probe, control, !bodyFree && k !== 'any_operation') &&
+        ((varied.kind === 'any_operation' && varied.principal === 'other') ||
+          credentialPlaneMatch(ph, ch, 'same'))
+  if (!headersBind) return false
   const queryDiffs = pairValueDiffs(
     sortedQuery(probe.pathAndQuery!),
     sortedQuery(control.pathAndQuery!),
   )
   if (queryDiffs === null) return false
-  if (anyOp) return queryDiffs === 0
-  const bodyDiffs = bodyValueDiffs(probe, control)
-  if (bodyDiffs === null) return false
-  switch (varied.kind) {
+  switch (k) {
+    case 'other_body':
+    case 'denied_control':
+      return queryDiffs === 0
+    case 'any_operation':
+      return queryDiffs === 0 && decodedArgsBind(probe, control, 0)
     case 'none':
-      return queryDiffs + bodyDiffs === 0
-    case 'one_value':
-      return queryDiffs + bodyDiffs <= 1
+    case 'one_value': {
+      const bodyDiffs = bodyValueDiffs(probe, control)
+      if (bodyDiffs === null) return false
+      const diffs = queryDiffs + bodyDiffs
+      return diffs <= (k === 'none' ? 0 : 1) && decodedArgsBind(probe, control, diffs)
+    }
     default:
       return assertNeverVariation(varied)
   }

@@ -53,12 +53,12 @@ import {
 } from './protocol-state-reauth.ts'
 import {
   armOperation,
+  benignWriteBound,
   canaryReadbackDelta,
+  controlArmBound,
   OPERATION_REJECTS,
   readGroup,
-  readViews,
-  sameReadTarget,
-  sameRoute,
+  readGroupBinding,
   writeAccepted,
   type ProtocolReadArm,
   type ReadArm,
@@ -73,9 +73,9 @@ export { evaluateMixedOpRace, evaluateSerialTwinRace } from './protocol-state-mi
 export type * from './protocol-state-mixed-race.ts'
 export type * from '../support/protocol-state-prerequisite.ts'
 
-/** C-BIND-2: controls share the probe's route; their decoded operation is bound through `bindEvidence`. */
+/** C-BIND-2: controls are bound control arms of the probe; their decoded operation binds through `bindEvidence`. */
 const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm) =>
-  cs.every(c => sameRoute(c, p))
+  cs.every(c => controlArmBound(p, c))
     ? operationBindingSuffix(bindEvidence(cs.map(c => armOperation(p, c))))
     : 'target_mismatch'
 
@@ -355,13 +355,14 @@ export function evaluateAuthorityTwinMassAssign(
   if (!H.isMutating(arms.probeWrite) || !H.sameTarget(arms.benignControlWrite, arms.probeWrite)) {
     return fail('target_mismatch')
   }
-  const views = readViews(
+  // c60-fce987ea7f G2: every readback (twin included) binds on all sealed request planes, never the route alone.
+  const group = readGroupBinding(
     [before, twin, after],
     [arms.beforeReadback, arms.cleanTwinReadback, arms.afterReadback],
     arms.probeWrite.origin,
   )
-  // Keyed views bind origin, path and canonical query; the after read binds every request plane below.
-  if (!views) return fail('readback_mismatch')
+  if (!group) return fail('readback_mismatch')
+  const views = group.views
   const [beforeData, twinData, afterData] = views.map(v => v.payload)
   const writer = H.principal(probe)
   if (!writer || H.principal(benign) !== writer) return fail('write_session_custody')
@@ -374,6 +375,8 @@ export function evaluateAuthorityTwinMassAssign(
   const ma = input.vulnClass === 'mass_assignment'
   const gap = H.probeBodyGap(probe, wp, value, !ma)
   if (gap) return fail(gap, ev)
+  // c60-fce987ea7f G2: the benign write repeats the probe's every sealed plane (selector headers, cookies, query).
+  if (!benignWriteBound(probe, benign)) return fail('target_mismatch', ev)
   const benignBody = av.requestPayload(benign)
   if (benignBody === UNOBSERVED) return fail('benign_field_unobserved', ev)
   if (!readEquals(benignBody, bp, input.benignValue)) return fail('benign_missing_field', ev)
@@ -391,7 +394,7 @@ export function evaluateAuthorityTwinMassAssign(
   if (!readEquals(twinData, brp, input.benignValue)) return fail('benign_not_persisted', ev)
   if (holdsValue(input, twinData, rp)) return fail('server_defaulted', ev)
   if (!readEquals(afterData, rp, value)) return fail('restricted_not_persisted', ev)
-  if (!sameReadTarget(before, after) || H.readbackEchoes(after, before, value))
+  if (!group.bound || H.readbackEchoes(after, before, value))
     return fail('after_readback_echo', ev)
   const gate = ma
     ? assessMassPremise(input, { wp, rp, value, arms: [before, benign, twin, probe, after] })
