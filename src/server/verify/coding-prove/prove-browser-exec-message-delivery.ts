@@ -70,7 +70,10 @@ interface PageFacts {
   readonly messages: readonly CrossSitePostMessage[]
   readonly callbacks: readonly FrameBoundAttestedCallback[]
   readonly invokingCalls: number
+  /** Witness records dropped past their ceiling (`0`: every witness record is complete). */
   readonly omitted: number
+  /** Verified callbacks the attestor counted past its tuple ceiling (`0`: `callbacks` is the complete list). */
+  readonly callbacksOmitted: number
 }
 
 const unarmed = (reason: BrowserExecSettlementRejectCode): CrossSiteMessageDelivery => ({
@@ -134,15 +137,18 @@ function pageFactsOf(session: CrossSiteOriginPageSession, tag: string): PageFact
   const a = session.attestation
   const snap = a.kind === 'armed' ? a.attestor.snapshot() : null
   const prior = snap?.priorNonceCalls
+  const callbacks = a.kind === 'armed' ? a.attestor.frameBoundCallbacks() : []
   return {
     rows,
     messages: witnesses.flatMap(w => w.postMessages()),
-    callbacks: a.kind === 'armed' ? a.attestor.frameBoundCallbacks() : [],
+    callbacks,
     invokingCalls:
       snap === null || prior === undefined
         ? 0
         : snap.callbackCount + snap.rejectedAttempts + prior.settled + prior.unsettled,
     omitted,
+    // The attestor keeps counting past its tuple ceiling (`maxCallbackTuples`): the difference is the dropped tail.
+    callbacksOmitted: snap === null ? 0 : snap.callbackCount - callbacks.length,
   }
 }
 
@@ -219,7 +225,7 @@ function navigationOf(
     })),
     executingContexts: {
       tuples: facts.callbacks.map(c => ({ frameUrl: c.frameUrl, runtimeOrigin: c.runtimeOrigin })),
-      omitted: 0,
+      omitted: facts.callbacksOmitted,
     },
   }
 }
@@ -315,7 +321,8 @@ async function messageDeliveryOf(
   if (!mintedNonces.has(nonce)) return unarmed('browser_exec_nonce_not_minted')
   await record.session.drain(signal)
   const probeFacts = pageFactsOf(record.session, 'probe')
-  if (probeFacts === null || probeFacts.omitted > 0)
+  // A callback past the attestor's tuple ceiling could name another frame or a nonce-carrying URL: fail closed.
+  if (probeFacts === null || probeFacts.omitted > 0 || probeFacts.callbacksOmitted !== 0)
     return unarmed('browser_exec_message_ledger_lossy')
   const frames = new Set(probeFacts.callbacks.map(c => c.frameId))
   const [frameId] = frames
@@ -342,7 +349,7 @@ async function messageDeliveryOf(
   const embedderPath = `${embedderUrl.pathname}${embedderUrl.search}`
   const twin = await replayTwin(record, nonce, inert, embedderPath, latency, signal)
   if (twin === null) return unarmed('browser_exec_message_twin_unrun')
-  if (twin.facts === null || twin.facts.omitted > 0)
+  if (twin.facts === null || twin.facts.omitted > 0 || twin.facts.callbacksOmitted !== 0)
     return unarmed('browser_exec_message_ledger_lossy')
   const twinFacts = twin.facts
   const twinNav = `${record.session.browserContextId}:message-twin`
