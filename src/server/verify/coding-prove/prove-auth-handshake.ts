@@ -26,6 +26,7 @@
  * Every handshake runs under the caller's signal AND the session's `closed` signal (aborted by `dispose()`): no login or
  * flow hop starts once either aborts, and a login that settles after one aborts rejects (its generation never mints).
  */
+import type { FactorValidity } from '../../boundary/auth/factor-custody.ts'
 import { randomBytes } from 'node:crypto'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
@@ -164,6 +165,7 @@ export type ProveCredentialVaultPort =
       ) => Promise<PersonaLoginOutcome>
       readonly personaLoginOrigins: AuthHandshakePort['personaLoginOrigins']
       readonly vaultSecret: AuthHandshakePort['vaultSecret']
+      readonly stepUpFactorCode: AuthHandshakePort['stepUpFactorCode']
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -188,6 +190,8 @@ export interface AuthHandshakePort {
   readonly personaLoginOrigins: (persona: string) => ReadonlySet<string>
   /** Raw vault secret of a persona slot, `null` when the vault holds none. */
   readonly vaultSecret: (persona: string, slot: string) => string | null
+  /** The code of a persona's host-held second factor right now, `null` when the vault holds none. */
+  readonly stepUpFactorCode: (persona: string, validity: FactorValidity) => string | null
   /** Run-scoped broker HMAC (`BrokerWireAuthCustody.bind`). */
   readonly bindWireValue: (value: string) => WireBindingHmac
   readonly onCounter: (name: string, n?: number) => void

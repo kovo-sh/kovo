@@ -33,6 +33,7 @@ import {
   ProveSandboxApiMisuseError,
   replaceHandlesRaw,
 } from './prove-sandbox-api.ts'
+import { holdsSecretPlaceholder, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
 import { attributeCanaryMints } from './prove-tenant-choreography.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
 import {
@@ -71,6 +72,8 @@ export async function runProveWebsocket(
   const usedHandles = new Set<string>()
   // Every outbound piece (URL, headers, frames) resolves here: its handles are the conversation's custody set.
   const resolve = (t: string): string => {
+    if (roundSecretCustodyOf(state).some(c => holdsSecretPlaceholder(c, t)))
+      throw wsMisuse('user.secret() / stepUpFactor values never ride a WebSocket; send them over fetch')
     for (const handle of extractHandles(t, state.mints)) usedHandles.add(handle)
     return replaceHandlesRaw(t, state.mints)
   }

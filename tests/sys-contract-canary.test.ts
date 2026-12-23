@@ -140,6 +140,7 @@ import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-ex
 import { kovoDiffApi, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-diff.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { oobMintCarrierOf } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { SDK_MINT_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
@@ -416,8 +417,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'ab4e01a238dba3494767deeb36b963b8860169f7558d931710394b20dd47df30',
-    child_verify: 'd3d35ab923ce2f471dfd4ecf694db8ebef55e21cd9ba49694b8d007e0362d4e7',
+    root: '1144926b8e7a3c5329ab8eaf6a69a9142cc6746c3114f22e4079c790be2323ee',
+    child_verify: '23a3139d8e4223a0eb48398387d01f2c91aa38d42a6b65b5d6234d4ce49f5e9c',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2227,4 +2228,16 @@ test('Check 33: the Web Response surface is ONE contract across the runtime view
   for (const reader of ['text()', 'json()', 'bytes()', 'arrayBuffer()', 'trailers']) {
     assert.ok(fetchDoc.includes(reader), `02-users-and-fetch.md names ${reader}`)
   }
+})
+
+test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.ts and the swarm preamble', () => {
+  const [host, sdk] = [SDK_MINT_SPECS.stepUpFactor, SDK_SURFACE_SPEC.mints.stepUpFactor]
+  assert.equal(host.returns, 'handle')
+  assert.deepEqual([sdk.opts, sdk.optsRequired], ['{ persona: string; decoy?: boolean }', true])
+  assert.deepEqual([...host.optionKeys], [...sdk.opts.matchAll(/(\w+)\??:/g)].map(m => m[1]))
+  assert.ok(renderKovoSdkDts().includes(`stepUpFactor: { opts: ${sdk.opts}; returns: KovoMintHandle }`))
+  const mintsLine = CODING_SWARM_PROOF_API_PREAMBLE.split('\n').find(l => l.startsWith('- Mints:')) ?? ''
+  assert.match(mintsLine, /second options argument: .*'stepUpFactor'/)
+  for (const call of ["kovo.mint('stepUpFactor', { persona: alice.id })", '{ persona: alice.id, decoy: true }'])
+    assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes(call), call)
 })

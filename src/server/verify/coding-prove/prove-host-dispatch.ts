@@ -35,7 +35,12 @@ import {
   type ProveHttpRequest,
 } from './prove-sandbox-api.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
-import { carriesRoundSecretPlaceholder, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
+import {
+  carriesFactorLabel,
+  carriesRoundSecretPlaceholder,
+  factorHandlesOf,
+  roundSecretCustodyOf,
+} from './prove-secret-placeholders.ts'
 import {
   JAR_VAULT_SECRET_SUBSTITUTED_COUNTER,
   maskHopVaultEcho,
@@ -220,11 +225,15 @@ export async function prepareExchange(
   scriptReq: ProveHttpRequest,
   followRedirects: boolean,
 ): Promise<PreparedExchange> {
-  const plane = REFUSE_PLACEHOLDERS
+  const plane = factorsOnlyPlaneOf(state)
   return prepareHop(core, state, requestedPersona, scriptReq, followRedirects, plane, ROUND_DIAL)
 }
 
-const REFUSE_PLACEHOLDERS: HopSecretPlane = Object.freeze({ kind: 'refuse_placeholders' })
+/** A raw hop's secret plane: `stepUpFactor` handles of its round resolve, every other placeholder refuses it. */
+const factorsOnlyPlaneOf = (state: RoundState): HopSecretPlane => ({
+  kind: 'factors_only',
+  custody: roundSecretCustodyOf(state),
+})
 
 /**
  * A `kovo.jar()` hop (`anonymous` on the jar's own session key): {@link prepareExchange} whose `user.secret`
@@ -301,7 +310,7 @@ async function prepareHop(
     ...(wireBody ? [proveWireBodyHandleCarrier(wireBody)] : []),
   ]
   if (
-    secretPlane.kind === 'refuse_placeholders' &&
+    secretPlane.kind === 'factors_only' &&
     carriesRoundSecretPlaceholder(state, carriers)
   ) {
     core.onCounter?.(UNSUBSTITUTED_PLACEHOLDER_COUNTER)
@@ -313,9 +322,12 @@ async function prepareHop(
       'secret_placeholder_unsubstituted',
     )
   }
+  if (carriesFactorLabel(secretPlane.custody, carriers))
+    throw httpMisuse('a recorded stepUpFactor label is no code; send the kovo.mint handle itself')
   const headers = asRawCallerHeaders(rawHeaders)
   const raw = { url: rawReq.url, headers, wireBody, body: rawBody }
-  const { urlHandles, usedHandles } = hopMintHandlesOf(state.mints, raw, core.onCounter)
+  const factors = factorHandlesOf(secretPlane.custody)
+  const { urlHandles, usedHandles } = hopMintHandlesOf(state.mints, factors, raw, core.onCounter)
   // A binary body's handle substitution refuses with its own reason (`binary_substitution_length_mismatch`).
   const resolved = asMisuse(() => resolveProveWire(core.targetOrigin, state.mints, raw))
   const { resolvedHref, resolvedUrl, resolvedHeaders, resolvedBody } = resolved
@@ -333,14 +345,21 @@ async function prepareHop(
   await assertNoLivePrincipalWrite(core, state, { dial, method, url: resolvedUrl })
   // Every host pre-hop leg below (pre-probe / control-first arms, CSRF warm-up, render twins) reads the placeholder
   // form: a replay of a vault value refuses fail closed (zero hops), never re-sends or records the plaintext.
-  const vault =
-    secretPlane.kind === 'substitute_vault'
-      ? substituteHopVaultSecrets(secretPlane.custody, {
-          ...{ resolvedHref, origin: resolvedUrl.origin, resolvedHeaders, resolvedBody },
-          wireBodyCarrier: wireBody ? proveWireBodyHandleCarrier(wireBody) : undefined,
-        })
-      : { headers: resolvedHeaders, body: resolvedBody, secrets: NO_HOP_VAULT_SECRETS }
-  if (vault.secrets.kind === 'substituted') core.onCounter?.(JAR_VAULT_SECRET_SUBSTITUTED_COUNTER)
+  // A `stepUpFactor` handle resolves on each leg instead, to the code valid when that leg is prepared.
+  const vault = substituteHopVaultSecrets(secretPlane, {
+    ...{ resolvedHref, origin: resolvedUrl.origin, resolvedHeaders, resolvedBody },
+    // Text part values sit in the transcript, file and binary bytes in the handle carrier.
+    wireBodyCarrier: wireBody
+      ? `${rawBody ?? ''}\n${proveWireBodyHandleCarrier(wireBody)}`
+      : undefined,
+  })
+  const carriesFactor = [...usedHandles].some(h => factors.has(h))
+  // The chain's ablation decoy re-sends the hop without its secrets: a refused factor would pass for a refused value.
+  if (carriesFactor && [...usedHandles].some(h => state.mints.get(h)?.kind === 'chainValue'))
+    throw httpMisuse('a hop cannot carry both a stepUpFactor handle and a kovo.bindFromHop value')
+  if (carriesFactor) core.onCounter?.(STEP_UP_FACTOR_DISPATCHED_COUNTER)
+  if (secretPlane.kind === 'substitute_vault' && vault.secrets.kind === 'substituted')
+    core.onCounter?.(JAR_VAULT_SECRET_SUBSTITUTED_COUNTER)
   // A `kovo.diff` probe phase's FIRST hop is the round's probe hop (a script request carries no `role`; only a host
   // arm send carries its host-owned tag), so the host arms its pre-probe negative controls on it.
   const role = rawReq.role ?? (claimDiffProbeHop() ? 'probe' : undefined)
@@ -386,6 +405,8 @@ async function prepareHop(
   }
 }
 
+/** A prepared hop carries >= 1 host-computed `stepUpFactor` code. */
+const STEP_UP_FACTOR_DISPATCHED_COUNTER = 'coding_prove.step_up.factor_dispatched'
 /** A raw hop refused for carrying an unsubstituted secret placeholder (zero hops sent). */
 export const UNSUBSTITUTED_PLACEHOLDER_COUNTER = 'coding_prove.http.secret_placeholder_refused'
 
@@ -670,7 +691,7 @@ async function sendHostControl(
   return sendWithOriginDownResend(
     async () =>
       dispatchPreparedExchange(core, state, {
-        ...(await prepareHop(core, state, persona, req, false, REFUSE_PLACEHOLDERS, dialSource)),
+        ...(await prepareHop(core, state, persona, req, false, factorsOnlyPlaneOf(state), dialSource)),
         sessionKey,
       }),
     e => classifyTargetLoadStatus(e.status) === 'origin_down',

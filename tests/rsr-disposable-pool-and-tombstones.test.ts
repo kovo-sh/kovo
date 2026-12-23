@@ -65,6 +65,7 @@ function harness() {
         const headers = { cookie: `sid=rsr-tombstone-session-${logins++}` }
         return { kind: 'mint_unconfirmed', headers, exchange: { kind: 'no_liveness_read' } }
       },
+      stepUpFactorCode: () => null,
       personaLoginOrigins: () => new Set(),
       vaultSecret: () => null,
     },
@@ -379,6 +380,7 @@ function notesProveHost(app: Awaited<ReturnType<typeof startNotesApp>>) {
         const headers = { cookie: `sid=${sid}` }
         return { kind: 'mint_unconfirmed', headers, exchange: { kind: 'no_liveness_read' } }
       },
+      stepUpFactorCode: () => null,
       personaLoginOrigins: () => new Set(),
       vaultSecret: () => null,
     },

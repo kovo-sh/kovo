@@ -113,6 +113,7 @@ function harness(opts: {
         ? { kind: 'wire_auth_denied', status: 401, exchange: livenessExchange }
         : { kind: 'minted', headers, livenessExchange }
     },
+    stepUpFactorCode: () => null,
     personaLoginOrigins: persona => new Set(persona === 'alice' ? [IDP] : []),
     vaultSecret: (persona, slot) => (persona === 'alice' && slot === 'password' ? PASSWORD : null),
     bindWireValue: v => createHmac('sha256', key).update(v).digest('hex') as WireBindingHmac,

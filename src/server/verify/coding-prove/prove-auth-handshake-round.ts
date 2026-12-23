@@ -206,6 +206,10 @@ export function openRoundAuthHandshake(
     const out = new Set<string>()
     // Vault slots, and every disposable lease the round registry holds (live, excluded or an earlier round's retired).
     for (const entry of session.placeholders.values()) {
+      if (entry.kind === 'factor') {
+        for (const code of entry.issued) out.add(code)
+        continue
+      }
       const value =
         entry.kind === 'vault'
           ? port.vaultSecret(entry.persona, entry.slot)
@@ -298,6 +302,10 @@ export function openRoundAuthHandshake(
       core.credentialVault.kind === 'bound'
         ? core.credentialVault.vaultSecret(persona, slot)
         : null,
+    stepUpFactorCode: (persona, validity) =>
+      core.credentialVault.kind === 'bound'
+        ? core.credentialVault.stepUpFactorCode(persona, validity)
+        : null,
     bindWireValue: value => core.bindWireValue(value),
     onCounter: (name, n) => core.onCounter?.(name, n),
     now: () => Date.now(),
@@ -315,7 +323,7 @@ export function openRoundAuthHandshake(
     round: state,
     onCounter: name => core.onCounter?.(name),
   })
-  // `kovo.http` never substitutes a placeholder: it refuses any hop carrying one of this round's (zero hops).
+  // `kovo.http` substitutes only `stepUpFactor` handles: it refuses a hop carrying any other placeholder (zero hops).
   bindRoundSecretCustody(state, session)
   // Round end: tombstone the personas THIS round registered (never a concurrent round's: a stale handle or a replay
   // of one fails closed on every host path, never reaching the transport as an unknown static persona), drop its

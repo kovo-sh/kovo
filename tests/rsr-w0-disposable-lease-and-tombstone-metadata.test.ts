@@ -77,6 +77,7 @@ function harness(opts: { readonly limited?: boolean } = {}) {
         const headers = { cookie: `sid=rsr-tombstone-session-${logins++}` }
         return { kind: 'mint_unconfirmed', headers, exchange: { kind: 'no_liveness_read' } }
       },
+      stepUpFactorCode: () => null,
       personaLoginOrigins: () => new Set(),
       vaultSecret: () => null,
     },

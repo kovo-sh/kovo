@@ -1,7 +1,8 @@
 /**
  * Host-custodied `user.secret(slot)` substitution on a `kovo.jar()` hop (`layer: verify`).
  *
- * A raw `kovo.http` hop never substitutes a vault placeholder (`refuse_placeholders`: zero hops). A `kovo.jar()` hop
+ * A raw `kovo.http` hop substitutes `kovo.mint('stepUpFactor')` handles only (`factors_only`): any credential
+ * placeholder refuses it with zero hops. A `kovo.jar()` hop
  * (`substitute_vault`) replays a login that needs the persona's vault value: every placeholder in its header / string
  * body carriers resolves (through `substituteVaultPlaceholders`) at the hop's resolved origin into the WIRE form only,
  * while the round records the LABELED form (`[redacted:kovo.secret:<persona>:<slot>]`), so no plaintext reaches the
@@ -23,7 +24,11 @@ import {
 
 /** How a prepared hop treats round secret placeholders (chosen by the host API that sends it, never the script). */
 export type HopSecretPlane =
-  | { readonly kind: 'refuse_placeholders' }
+  | {
+      readonly kind: 'factors_only'
+      /** The registries of the dispatching round. */
+      readonly custody: readonly SecretPlaceholderCustody[]
+    }
   | {
       readonly kind: 'substitute_vault'
       /** The registries of the round that OWNS the jar (an `afterEach` sub-round shares its owner's placeholders). */
@@ -51,10 +56,16 @@ export const JAR_VAULT_SECRET_SUBSTITUTED_COUNTER = 'coding_prove.auth_jar.vault
 const JAR_SECRET_USAGE =
   "jar.fetch('/login', { method: 'POST', json: { email: owner.secret('email'), password: owner.secret('password') } })"
 
-const jarSecretMisuse = (problem: string): ProveSandboxApiMisuseError =>
+const FACTOR_USAGE =
+  "user.fetch(url, { method: 'POST', json: { otp: kovo.mint('stepUpFactor', { persona: user.id }) } })"
+
+const hopSecretMisuse = (
+  plane: HopSecretPlane['kind'],
+  problem: string,
+): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(
-    `kovo.jar: ${problem}`,
-    JAR_SECRET_USAGE,
+    `${plane === 'factors_only' ? 'kovo.http' : 'kovo.jar'}: ${problem}`,
+    plane === 'factors_only' ? FACTOR_USAGE : JAR_SECRET_USAGE,
     'secret_placeholder_unsubstituted',
   )
 
@@ -69,11 +80,11 @@ export interface HopSecretCarriers {
 }
 
 /**
- * Substitute a `kovo.jar()` hop's vault placeholders (module doc). Returns the wire headers / body (unchanged when the
+ * Substitute a hop's host-custodied placeholders (module doc). Returns the wire headers / body (unchanged when the
  * hop carries none) and the labeled record form; throws a catchable `sandbox_api_misuse` on any refusal.
  */
 export function substituteHopVaultSecrets(
-  custody: readonly SecretPlaceholderCustody[],
+  { kind, custody }: HopSecretPlane,
   hop: HopSecretCarriers,
 ): {
   readonly headers: NonNullable<HeaderBag>
@@ -82,13 +93,15 @@ export function substituteHopVaultSecrets(
 } {
   const holds = (text: string): boolean => custody.some(c => holdsSecretPlaceholder(c, text))
   if (holds(hop.resolvedHref)) {
-    throw jarSecretMisuse(
-      'fetch refuses a user.secret() placeholder in the URL; send it in a header or the body',
+    throw hopSecretMisuse(
+      kind,
+      'fetch refuses a user.secret() / stepUpFactor value in the URL; send it in a header or the body',
     )
   }
   if (hop.wireBodyCarrier !== undefined && holds(hop.wireBodyCarrier)) {
-    throw jarSecretMisuse(
-      'fetch substitutes user.secret() only in headers and string / JSON bodies',
+    throw hopSecretMisuse(
+      kind,
+      'fetch substitutes user.secret() / stepUpFactor values only in headers and string / JSON bodies',
     )
   }
   let slots = 0
@@ -96,10 +109,11 @@ export function substituteHopVaultSecrets(
   const substitute = (text: string): { readonly wire: string; readonly labeled: string } => {
     const out = substituteVaultPlaceholders(custody, text, hop.origin)
     if (out.kind === 'refused') {
-      throw jarSecretMisuse(
+      throw hopSecretMisuse(
+      kind,
         out.reason === 'secret_not_vault'
           ? 'fetch refuses kovo.users.disposable() placeholders; they resolve in loginAs steps only'
-          : `fetch refused a user.secret() placeholder (${out.reason}) at ${hop.origin}`,
+          : `fetch refused a user.secret() / stepUpFactor value (${out.reason}) at ${hop.origin}`,
       )
     }
     slots += out.slots

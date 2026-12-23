@@ -42,6 +42,7 @@ import { mintBlindExecChallenge } from './prove-blind-exec-mints.ts'
 import { mathTemplateOptOf, renderMathExpr } from './prove-math-expr-template.ts'
 import { withTypedMintMethods } from './prove-mint-namespace.ts'
 import { mintMembershipDecoy } from './prove-membership-decoy-mint.ts'
+import { mintStepUpFactor } from './prove-step-up-factor-mint.ts'
 import type {
   BooleanMintRecord,
   MathMintRecord,
@@ -507,6 +508,7 @@ export function roundMintApi(
     if (kind === 'archiveEntryCanary') return mintArchiveEntryCanary(state)
     // Host permutation of an owner canary the round minted (never caller-supplied decoy text).
     if (kind === 'membershipDecoy') return mintMembershipDecoy(state, mintOpts)
+    if (kind === 'stepUpFactor') return mintStepUpFactor(core, state, mintOpts)
     if (kind === 'passwordCanary') {
       // Isolated-persona custody: armed only on this round's own sign-in; else an explicit unarmed refusal.
       return structuredMint(

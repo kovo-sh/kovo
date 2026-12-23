@@ -4,6 +4,7 @@
  *
  *  - `vaultSecret`        -> the persona record's credential slot (`personaVaultSlotValue`); absent persona / slot =>
  *                            `null`, which the handshake turns into misuse naming only the persona + slot.
+ *  - `stepUpFactorCode`   -> the persona's enrolled TOTP code (or a same-format decoy) at call time; no seed => `null`.
  *  - `personaLoginOrigins`-> the persona's allowlisted + login origins inside the run scope (substitution scope).
  *  - `loginPersona`       -> ONE fresh upstream login through the broker's isolated-session mint, keyed exactly as the
  *                            generation's hops (persona + upstream-login handle + caller assignment) resolve it, so the
@@ -16,6 +17,7 @@
  * `mint_unconfirmed` (never a denial), `wire_auth_denied` (the minted read itself was auth-denied) or `mint_fault`.
  */
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
+import { dispatchFactorCode } from '../../boundary/auth/factor-custody.ts'
 import {
   personaVaultOrigins,
   personaVaultSlotValue,
@@ -107,6 +109,10 @@ export function seamCredentialVaultPort(
     vaultSecret: (persona, slot) => {
       const record = vault.get(persona)
       return record === undefined ? null : personaVaultSlotValue(record, slot)
+    },
+    stepUpFactorCode: (persona, validity) => {
+      const record = vault.get(persona)
+      return record === undefined ? null : dispatchFactorCode(record, validity, Date.now())
     },
     personaLoginOrigins: persona => {
       const record = vault.get(persona)
