@@ -1,9 +1,11 @@
 /**
  * R3-05 `prerequisite_omission` `protocol_state` sub-oracle (@kernel): replays the
- * `tests/parity/corpus/r305-prereq-omission-fp.json` `prerequisiteOmissionPins` against the real kernel. Each
- * per-boundary confirming input confirms through `evaluateProtocolStateOracle`, and every clean-twin negative control
- * (quick-publish, optional step, admin shortcut, 200 echo, nondeterministic replay, 401/404/429 refusals) rejects with
- * its pinned code. The pure core stays a `k2` module: it imports no `k3` oracle code.
+ * `tests/parity/corpus/r305-prereq-omission-fp.json` `prerequisiteOmissionPins` against the real kernel. The
+ * restricted-transition base confirms through `evaluateProtocolStateOracle`; the cross-actor-gate and cost-bypass bases
+ * pass every other check yet reject `effect_unattributed` (R3-05 P0: no host premise ties their reproduced leaf to the
+ * gated step), and every clean-twin negative control (quick-publish, optional step, admin shortcut, 200 echo,
+ * nondeterministic replay, 401/404/429 refusals) rejects with its pinned code. The pure core stays a `k2` module: it
+ * imports no `k3` oracle code.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -81,12 +83,20 @@ describe('prerequisite_omission protocol_state sub-oracle (@kernel)', () => {
     assert.equal(new Set(ids).size, ids.length)
   })
 
-  for (const base of Object.keys(pins.confirming)) {
-    it(`${base}: the confirming input confirms through the protocol_state dispatcher`, () => {
+  it('restricted_transition_premise: the base input confirms through the protocol_state dispatcher', () => {
+    const verdict = evaluate(inputOf('restricted_transition_premise'))
+    assert.equal(verdict.confirmed, true, JSON.stringify(verdict))
+    assert.equal(verdict.oracleId, 'prerequisite_omission')
+    assert.equal(verdict.evidence.boundary, 'restricted_transition_premise')
+  })
+
+  // R3-05 P0 kernel-r305-dj-cw-s1b-kernel-fe4a4f8c03ac-p0-b98d8fec7f: these bases clear every other check (so each
+  // negative control below still isolates its own guard), but a write-side flag any write sets reproduces the same leaf.
+  for (const base of ['cross_actor_gate', 'cost_bypass']) {
+    it(`${base}: the base input fails closed as effect_unattributed (no host premise)`, () => {
       const verdict = evaluate(inputOf(base))
-      assert.equal(verdict.confirmed, true, JSON.stringify(verdict))
-      assert.equal(verdict.oracleId, 'prerequisite_omission')
-      assert.equal(verdict.evidence.boundary, base)
+      assert.equal(verdict.confirmed, false)
+      assert.equal(verdict.rejectedBy, 'prerequisite_omission_effect_unattributed', verdict.reason)
     })
   }
 

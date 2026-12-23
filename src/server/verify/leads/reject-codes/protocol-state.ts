@@ -119,6 +119,9 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     leaf_baseline_mismatch: 'flash_suppliable',
     cost_leaf_unreadable: 'flash_suppliable',
     effect_request_echo: 'flash_suppliable',
+    // R3-05 P0: a cross-actor gate / cost boundary never ties the reproduced leaf to the gated step (a write-side flag
+    // every write sets reproduces it): only the host-verified restricted-field premise may admit, never a refutation.
+    effect_unattributed: 'premise_gap',
     refusal_not_semantic: 'inconclusive',
   },
   host: {

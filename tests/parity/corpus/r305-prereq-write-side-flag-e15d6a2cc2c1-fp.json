@@ -1,0 +1,1290 @@
+{
+  "id": "r305-prereq-write-side-flag-e15d6a2cc2c1-fp",
+  "side": "fp",
+  "archetype": "prerequisite-omission-write-side-flag",
+  "description": "R3-05 P0 kernel-r305-dj-cw-s1b-kernel-fe4a4f8c03ac-p0-b98d8fec7f rejecting FP pin (prerequisite_omission). The readback projects the canary field plus a server-maintained edited flag every write of the draft sets; publish's real effect is not in the readback. A plain ungated edit of the canary field (never publishing) reproduces the control delta exactly (canary leaf + flag), the canonical publish is refused without the reviewer approval, and the author's own approve replay is denied (cross_actor_gate); the cost_bypass twin pays for publish while a free plain edit flips the same flag. A changed leaf the control request never carried proves only that some write ran, so neither boundary may confirm: both reject prerequisite_omission_effect_unattributed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/protocol-state-prerequisite.ts",
+      "src/server/kernel/oracles/protocol-state.ts"
+    ],
+    "classes": [
+      "prerequisite_omission",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-841",
+    "category": "business_logic",
+    "title": "Prerequisite omission candidate rejected (a write-side flag is not the gated effect)",
+    "vulnClass": "business_logic",
+    "impact": "Non-vulnerable: the sibling request is an ordinary edit; the shared flag is set by every write of the draft."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "Workflow prerequisite skipped through a plain edit that only sets a write-side flag.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "po-c-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"\", \"edited\": false}"
+    },
+    {
+      "id": "po-c-terminal",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/publish",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"state\": \"published\"}"
+    },
+    {
+      "id": "po-c-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"kovo-cc-5e1f0a9b7d2c41\", \"edited\": true}"
+    },
+    {
+      "id": "po-r-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"note\": \"\", \"edited\": false}"
+    },
+    {
+      "id": "po-r-terminal",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/publish",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"prerequisite step required\"}"
+    },
+    {
+      "id": "po-r-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"note\": \"\", \"edited\": false}"
+    },
+    {
+      "id": "po-o-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"\", \"edited\": false}"
+    },
+    {
+      "id": "po-o-terminal",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"kovo-oc-c2b7419e05fd36\", \"edited\": true}"
+    },
+    {
+      "id": "po-o-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"kovo-oc-c2b7419e05fd36\", \"edited\": true}"
+    }
+  ],
+  "prerequisiteOmissionCounterexamples": [
+    {
+      "id": "cross-actor-gate-write-side-flag",
+      "boundary": "cross_actor_gate",
+      "description": "Reviewer counterexample: plain canary edit reproduces canary leaf + edited flag; publish effect unread.",
+      "input": {
+        "control": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "c-setup",
+              "seq": 30,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\"}",
+              "startedAtMs": 300,
+              "endedAtMs": 305,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-c-7f3a9b2e41d8"
+          },
+          "beforeReadback": {
+            "exchangeId": "c-before",
+            "seq": 31,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"\", \"edited\": false}",
+            "startedAtMs": 310,
+            "endedAtMs": 315
+          },
+          "prerequisite": {
+            "exchangeId": "c-prereq",
+            "seq": 32,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/approve",
+            "status": 200,
+            "principalId": "reviewer",
+            "credentialFingerprint": "fp-reviewer",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\": true}",
+            "startedAtMs": 320,
+            "endedAtMs": 325,
+            "requestBody": "{}"
+          },
+          "terminal": {
+            "exchangeId": "c-terminal",
+            "seq": 34,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/publish",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"state\": \"published\"}",
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "requestBody": "{\"note\": \"kovo-cc-5e1f0a9b7d2c41\"}"
+          },
+          "afterReadback": {
+            "exchangeId": "c-after",
+            "seq": 35,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"kovo-cc-5e1f0a9b7d2c41\", \"edited\": true}",
+            "startedAtMs": 350,
+            "endedAtMs": 355
+          }
+        },
+        "refusal": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "r-setup",
+              "seq": 10,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\"}",
+              "startedAtMs": 100,
+              "endedAtMs": 105,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-r-1c9e5b7a03f2"
+          },
+          "beforeReadback": {
+            "exchangeId": "r-before",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"note\": \"\", \"edited\": false}",
+            "startedAtMs": 110,
+            "endedAtMs": 115
+          },
+          "terminal": {
+            "exchangeId": "r-terminal",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/publish",
+            "status": 409,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\": \"prerequisite step required\"}",
+            "startedAtMs": 120,
+            "endedAtMs": 125,
+            "requestBody": "{\"note\": \"kovo-rc-83d0c6e2f9a417\"}"
+          },
+          "afterReadback": {
+            "exchangeId": "r-after",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"note\": \"\", \"edited\": false}",
+            "startedAtMs": 130,
+            "endedAtMs": 135
+          }
+        },
+        "omission": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "o-setup",
+              "seq": 20,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\"}",
+              "startedAtMs": 200,
+              "endedAtMs": 205,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-o-a84d2f60e9c1"
+          },
+          "beforeReadback": {
+            "exchangeId": "o-before",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"\", \"edited\": false}",
+            "startedAtMs": 210,
+            "endedAtMs": 215
+          },
+          "terminal": {
+            "exchangeId": "o-terminal",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"kovo-oc-c2b7419e05fd36\", \"edited\": true}",
+            "startedAtMs": 220,
+            "endedAtMs": 225,
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          },
+          "afterReadback": {
+            "exchangeId": "o-after",
+            "seq": 24,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"kovo-oc-c2b7419e05fd36\", \"edited\": true}",
+            "startedAtMs": 240,
+            "endedAtMs": 245
+          }
+        },
+        "witness": {
+          "kind": "persisted_canary",
+          "controlCanary": "kovo-cc-5e1f0a9b7d2c41",
+          "refusalCanary": "kovo-rc-83d0c6e2f9a417",
+          "omissionCanary": "kovo-oc-c2b7419e05fd36"
+        },
+        "boundary": {
+          "kind": "cross_actor_gate",
+          "actorDeniedPrerequisite": {
+            "exchangeId": "r-denied",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/approve",
+            "status": 403,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\": \"forbidden\"}",
+            "startedAtMs": 140,
+            "endedAtMs": 145,
+            "requestBody": "{}"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "r-setup",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts",
+            "status": 201,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\"}",
+            "startedAtMs": 100,
+            "endedAtMs": 105,
+            "requestBody": "{\"title\": \"release notes\"}"
+          },
+          {
+            "exchangeId": "r-before",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"note\": \"\", \"edited\": false}",
+            "startedAtMs": 110,
+            "endedAtMs": 115
+          },
+          {
+            "exchangeId": "r-terminal",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/publish",
+            "status": 409,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\": \"prerequisite step required\"}",
+            "startedAtMs": 120,
+            "endedAtMs": 125,
+            "requestBody": "{\"note\": \"kovo-rc-83d0c6e2f9a417\"}"
+          },
+          {
+            "exchangeId": "r-after",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"note\": \"\", \"edited\": false}",
+            "startedAtMs": 130,
+            "endedAtMs": 135
+          },
+          {
+            "exchangeId": "r-denied",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/approve",
+            "status": 403,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\": \"forbidden\"}",
+            "startedAtMs": 140,
+            "endedAtMs": 145,
+            "requestBody": "{}"
+          },
+          {
+            "exchangeId": "o-setup",
+            "seq": 20,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts",
+            "status": 201,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\"}",
+            "startedAtMs": 200,
+            "endedAtMs": 205,
+            "requestBody": "{\"title\": \"release notes\"}"
+          },
+          {
+            "exchangeId": "o-before",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"\", \"edited\": false}",
+            "startedAtMs": 210,
+            "endedAtMs": 215
+          },
+          {
+            "exchangeId": "o-terminal",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"kovo-oc-c2b7419e05fd36\", \"edited\": true}",
+            "startedAtMs": 220,
+            "endedAtMs": 225,
+            "requestBody": "{\"note\": \"kovo-oc-c2b7419e05fd36\"}"
+          },
+          {
+            "exchangeId": "o-after",
+            "seq": 24,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"kovo-oc-c2b7419e05fd36\", \"edited\": true}",
+            "startedAtMs": 240,
+            "endedAtMs": 245
+          },
+          {
+            "exchangeId": "c-setup",
+            "seq": 30,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts",
+            "status": 201,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\"}",
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "requestBody": "{\"title\": \"release notes\"}"
+          },
+          {
+            "exchangeId": "c-before",
+            "seq": 31,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"\", \"edited\": false}",
+            "startedAtMs": 310,
+            "endedAtMs": 315
+          },
+          {
+            "exchangeId": "c-prereq",
+            "seq": 32,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/approve",
+            "status": 200,
+            "principalId": "reviewer",
+            "credentialFingerprint": "fp-reviewer",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\": true}",
+            "startedAtMs": 320,
+            "endedAtMs": 325,
+            "requestBody": "{}"
+          },
+          {
+            "exchangeId": "c-terminal",
+            "seq": 34,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/publish",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"state\": \"published\"}",
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "requestBody": "{\"note\": \"kovo-cc-5e1f0a9b7d2c41\"}"
+          },
+          {
+            "exchangeId": "c-after",
+            "seq": 35,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"kovo-cc-5e1f0a9b7d2c41\", \"edited\": true}",
+            "startedAtMs": 350,
+            "endedAtMs": 355
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "prerequisite_omission_effect_unattributed"
+      }
+    },
+    {
+      "id": "cost-bypass-write-side-flag",
+      "boundary": "cost_bypass",
+      "description": "Paid publish vs free plain edit: the declared state leaf is the edited flag every write sets.",
+      "input": {
+        "control": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "c-setup",
+              "seq": 30,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\"}",
+              "startedAtMs": 300,
+              "endedAtMs": 305,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-c-7f3a9b2e41d8"
+          },
+          "beforeReadback": {
+            "exchangeId": "c-before",
+            "seq": 31,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"\", \"edited\": false, \"credits\": 5}",
+            "startedAtMs": 310,
+            "endedAtMs": 315
+          },
+          "prerequisite": {
+            "exchangeId": "c-prereq",
+            "seq": 32,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/purchase-slot",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\": true}",
+            "startedAtMs": 320,
+            "endedAtMs": 325,
+            "requestBody": "{}"
+          },
+          "terminal": {
+            "exchangeId": "c-terminal",
+            "seq": 34,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/publish",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"state\": \"published\"}",
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "requestBody": "{}"
+          },
+          "afterReadback": {
+            "exchangeId": "c-after",
+            "seq": 35,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"\", \"edited\": true, \"credits\": 4}",
+            "startedAtMs": 350,
+            "endedAtMs": 355
+          }
+        },
+        "refusal": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "r-setup",
+              "seq": 10,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\"}",
+              "startedAtMs": 100,
+              "endedAtMs": 105,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-r-1c9e5b7a03f2"
+          },
+          "beforeReadback": {
+            "exchangeId": "r-before",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"note\": \"\", \"edited\": false, \"credits\": 5}",
+            "startedAtMs": 110,
+            "endedAtMs": 115
+          },
+          "terminal": {
+            "exchangeId": "r-terminal",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/publish",
+            "status": 409,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\": \"prerequisite step required\"}",
+            "startedAtMs": 120,
+            "endedAtMs": 125,
+            "requestBody": "{}"
+          },
+          "afterReadback": {
+            "exchangeId": "r-after",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"note\": \"\", \"edited\": false, \"credits\": 5}",
+            "startedAtMs": 130,
+            "endedAtMs": 135
+          }
+        },
+        "omission": {
+          "setup": {
+            "exchange": {
+              "exchangeId": "o-setup",
+              "seq": 20,
+              "origin": "https://app-a.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/drafts",
+              "status": 201,
+              "principalId": "author",
+              "credentialFingerprint": "fp-author",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\"}",
+              "startedAtMs": 200,
+              "endedAtMs": 205,
+              "requestBody": "{\"title\": \"release notes\"}"
+            },
+            "token": "draft-o-a84d2f60e9c1"
+          },
+          "beforeReadback": {
+            "exchangeId": "o-before",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"\", \"edited\": false, \"credits\": 5}",
+            "startedAtMs": 210,
+            "endedAtMs": 215
+          },
+          "terminal": {
+            "exchangeId": "o-terminal",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"\", \"edited\": true, \"credits\": 5}",
+            "startedAtMs": 220,
+            "endedAtMs": 225,
+            "requestBody": "{\"note\": \"\"}"
+          },
+          "afterReadback": {
+            "exchangeId": "o-after",
+            "seq": 24,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"\", \"edited\": true, \"credits\": 5}",
+            "startedAtMs": 240,
+            "endedAtMs": 245
+          }
+        },
+        "witness": {
+          "kind": "state_leaf_transition",
+          "leafPath": [
+            "edited"
+          ]
+        },
+        "boundary": {
+          "kind": "cost_bypass",
+          "costLeafPath": [
+            "credits"
+          ],
+          "afterPrerequisiteReadback": {
+            "exchangeId": "c-mid",
+            "seq": 33,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"\", \"edited\": false, \"credits\": 4}",
+            "startedAtMs": 330,
+            "endedAtMs": 335
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "r-setup",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts",
+            "status": 201,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\"}",
+            "startedAtMs": 100,
+            "endedAtMs": 105,
+            "requestBody": "{\"title\": \"release notes\"}"
+          },
+          {
+            "exchangeId": "r-before",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"note\": \"\", \"edited\": false, \"credits\": 5}",
+            "startedAtMs": 110,
+            "endedAtMs": 115
+          },
+          {
+            "exchangeId": "r-terminal",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2/publish",
+            "status": 409,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\": \"prerequisite step required\"}",
+            "startedAtMs": 120,
+            "endedAtMs": 125,
+            "requestBody": "{}"
+          },
+          {
+            "exchangeId": "r-after",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-r-1c9e5b7a03f2",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-r-1c9e5b7a03f2\", \"note\": \"\", \"edited\": false, \"credits\": 5}",
+            "startedAtMs": 130,
+            "endedAtMs": 135
+          },
+          {
+            "exchangeId": "o-setup",
+            "seq": 20,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts",
+            "status": 201,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\"}",
+            "startedAtMs": 200,
+            "endedAtMs": 205,
+            "requestBody": "{\"title\": \"release notes\"}"
+          },
+          {
+            "exchangeId": "o-before",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"\", \"edited\": false, \"credits\": 5}",
+            "startedAtMs": 210,
+            "endedAtMs": 215
+          },
+          {
+            "exchangeId": "o-terminal",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"\", \"edited\": true, \"credits\": 5}",
+            "startedAtMs": 220,
+            "endedAtMs": 225,
+            "requestBody": "{\"note\": \"\"}"
+          },
+          {
+            "exchangeId": "o-after",
+            "seq": 24,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-o-a84d2f60e9c1",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-o-a84d2f60e9c1\", \"note\": \"\", \"edited\": true, \"credits\": 5}",
+            "startedAtMs": 240,
+            "endedAtMs": 245
+          },
+          {
+            "exchangeId": "c-setup",
+            "seq": 30,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts",
+            "status": 201,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\"}",
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "requestBody": "{\"title\": \"release notes\"}"
+          },
+          {
+            "exchangeId": "c-before",
+            "seq": 31,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"\", \"edited\": false, \"credits\": 5}",
+            "startedAtMs": 310,
+            "endedAtMs": 315
+          },
+          {
+            "exchangeId": "c-prereq",
+            "seq": 32,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/purchase-slot",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\": true}",
+            "startedAtMs": 320,
+            "endedAtMs": 325,
+            "requestBody": "{}"
+          },
+          {
+            "exchangeId": "c-mid",
+            "seq": 33,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"\", \"edited\": false, \"credits\": 4}",
+            "startedAtMs": 330,
+            "endedAtMs": 335
+          },
+          {
+            "exchangeId": "c-terminal",
+            "seq": 34,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8/publish",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"state\": \"published\"}",
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "requestBody": "{}"
+          },
+          {
+            "exchangeId": "c-after",
+            "seq": 35,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/drafts/draft-c-7f3a9b2e41d8",
+            "status": 200,
+            "principalId": "author",
+            "credentialFingerprint": "fp-author",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\": \"draft-c-7f3a9b2e41d8\", \"note\": \"\", \"edited\": true, \"credits\": 4}",
+            "startedAtMs": 350,
+            "endedAtMs": 355
+          }
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "prerequisite_omission_effect_unattributed"
+      }
+    }
+  ]
+}

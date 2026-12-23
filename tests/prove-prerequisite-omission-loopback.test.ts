@@ -2,9 +2,11 @@
  * Rung-1 (<5s, $0) end-to-end slice for the `prerequisite_omission` `protocol_state` sub-oracle: the VERBATIM registry
  * example runs through the real `createSeamScanRuntime` -> `CodingProveHost` -> `prove-prerequisite-producer.ts` ->
  * untouched kernel against a 127.0.0.1 drafts app (`a` = author, `b` = reviewer). The `vuln` app lets the author's
- * PATCH publish an unapproved draft (confirms); the `clean` twin refuses it, and the `selfapprove` twin lets the author
- * approve their own draft (a legitimate quick-publish): neither ever confirms (0 FP). The refusal-run terminal and the
- * author's denied approval are host-derived by request-fold matching (they are never bound by the script).
+ * PATCH publish an unapproved draft, yet its `cross_actor_gate` round fails closed as `effect_unattributed` (R3-05 P0:
+ * without a host-verified restricted-field premise the reproduced `state` leaf is indistinguishable from a write-side
+ * flag any edit sets); the `clean` twin refuses it, and the `selfapprove` twin lets the author approve their own draft
+ * (a legitimate quick-publish): none ever confirms (0 FP). The refusal-run terminal and the author's denied approval
+ * are host-derived by request-fold matching (they are never bound by the script).
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -116,9 +118,18 @@ const prove = (v: Variant) => {
 }
 
 describe('prerequisite_omission example settles through the real host + untouched kernel', () => {
-  it('confirms on the app whose sibling PATCH skips the reviewer approval', async () => {
+  it('fails closed on the sibling-PATCH app: no host premise attributes the cross-actor effect', async () => {
     const vuln = await prove('vuln')
-    assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
+    assert.equal(
+      vuln.confirmed,
+      false,
+      'an unattributed cross_actor_gate effect must never confirm',
+    )
+    assert.match(
+      vuln.reasonCode ?? '',
+      /prerequisite_omission_effect_unattributed/,
+      vuln.hint ?? '',
+    )
   })
 
   it('never confirms when the sibling request enforces the approval (clean twin)', async () => {
