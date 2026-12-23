@@ -108,7 +108,8 @@ export async function settleEntry(ctx, engine, kovoId, project, targets, deadlin
     return {
       kind: 'ambiguous',
       reason: `${http.map(shown).join(', ')} all answer HTTP. Say which service and port Kovo should test.`,
-      candidates: http.map(({ service, port }) => ({ service, port })),
+      // Every declared candidate, not only the ports that answered in time: the list is the same on every boot.
+      candidates: targets.map(({ service, port }) => ({ service, port })),
     }
   }
   return {

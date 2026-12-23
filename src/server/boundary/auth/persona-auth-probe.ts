@@ -4,7 +4,7 @@
  * anonymous one so identical public shells are reported `inconclusive` instead of a false-green sign-in.
  */
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
-import type { PersonaAuthTestOutcome } from '../../../domain.ts'
+import type { PersonaAuthTestOutcome, PersonaLoginConfig } from '../../../domain.ts'
 import type { RequestBroker } from '../transport/broker.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import {
@@ -62,6 +62,19 @@ function recordedLoginUrl(
   return recorded.size === 1 ? [...recorded][0] : undefined
 }
 
+/**
+ * The path a check without its own `path` opens: the persona's saved verify path (`kovo persona add --verify-path`),
+ * unless it was saved for another origin (`verifyOrigin`).
+ */
+function savedVerifyPath(
+  config: PersonaLoginConfig | null | undefined,
+  origin: string,
+): string | undefined {
+  return config?.verifyOrigin === undefined || config.verifyOrigin === origin
+    ? config?.verifyPath
+    : undefined
+}
+
 export async function testPersonaAuth(
   storage: Store,
   broker: RequestBroker,
@@ -94,7 +107,9 @@ export async function testPersonaAuth(
       : persona.originAllowlist[0]
   if (!origin) throw new Error('Persona has no allowlisted origin configured.')
 
-  const initialPath = normalizeVerifyPath(input.path)
+  const initialPath = normalizeVerifyPath(
+    input.path ?? savedVerifyPath(persona.loginConfig, origin),
+  )
 
   // Playwright / browser-form logins need more than 20 s for launch, hydration, and redirect.
   const timeoutMs = persona.authKind === 'login' ? 60_000 : 20_000

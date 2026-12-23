@@ -153,6 +153,7 @@ kovo persona test alice --json
 ```
 
 `ok` means Kovo signed in. Any other result carries `message` and `remediation` for that outcome: follow them.
+Without `--verify-path` it opens the path saved with `kovo persona add --verify-path`, else `/`.
 `inconclusive` (exit 7) asks for a page only signed-in users can open (`--verify-path /<path>`); ask the user for one
 if the app's code does not tell you. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
 to that address, so the secret is fine: do not remove the account.
