@@ -34,7 +34,12 @@ interface SampleRow {
 
 const sampleCodec: RowCodec<SampleRow> = {
   source: 'sample',
-  columns: { id: sqlText, count: sqlNumber, note: sqlNullable(sqlText), kind: sqlOneOf(['a', 'b']) },
+  columns: {
+    id: sqlText,
+    count: sqlNumber,
+    note: sqlNullable(sqlText),
+    kind: sqlOneOf(['a', 'b']),
+  },
 }
 
 function tempDir(t: TestContext): string {
@@ -92,7 +97,10 @@ test('malformed SQLite rows fail closed and name the column without the stored v
     )
   }
   const partial = db.prepare('SELECT id, count, kind FROM sample').get()
-  assert.throws(() => decodeRow(sampleCodec, partial), /sample\.note has an invalid value \(missing\)/)
+  assert.throws(
+    () => decodeRow(sampleCodec, partial),
+    /sample\.note has an invalid value \(missing\)/,
+  )
   assert.throws(() => decodeCount(undefined), /count returned no row/)
 })
 
@@ -103,10 +111,19 @@ test('OobRelayRepo round-trips rows and rejects a corrupted column', t => {
   repo.upsertBinding('tok', 'canary', 'run', 'assignment', 5)
   assert.deepEqual(
     { ...repo.bindingForToken('tok') },
-    { token: 'tok', canary_id: 'canary', run_id: 'run', assignment_id: 'assignment', created_at: 5 },
+    {
+      token: 'tok',
+      canary_id: 'canary',
+      run_id: 'run',
+      assignment_id: 'assignment',
+      created_at: 5,
+    },
   )
   assert.equal(repo.bindingForToken('other'), undefined)
-  repo.insertRejection({ callbackId: 'cb', token: null, reason: 'quota', detail: null, createdAt: 7 }, 10)
+  repo.insertRejection(
+    { callbackId: 'cb', token: null, reason: 'quota', detail: null, createdAt: 7 },
+    10,
+  )
   assert.equal(repo.recentRejections(10)[0]?.token, null)
   assert.deepEqual(repo.statusCounts(), {
     pending: 0,
@@ -119,10 +136,18 @@ test('OobRelayRepo round-trips rows and rejects a corrupted column', t => {
   })
 
   const external = new DatabaseSync(join(dir, 'oob-relay.sqlite'))
-  external.exec("UPDATE oob_bindings SET run_id = x'00'; UPDATE oob_rejections SET created_at = 'later'")
+  external.exec(
+    "UPDATE oob_bindings SET run_id = x'00'; UPDATE oob_rejections SET created_at = 'later'",
+  )
   external.close()
-  assert.throws(() => repo.bindingForToken('tok'), /oob_bindings\.run_id has an invalid value \(blob\)/)
-  assert.throws(() => repo.recentRejections(10), /oob_rejections\.created_at has an invalid value \(string\)/)
+  assert.throws(
+    () => repo.bindingForToken('tok'),
+    /oob_bindings\.run_id has an invalid value \(blob\)/,
+  )
+  assert.throws(
+    () => repo.recentRejections(10),
+    /oob_rejections\.created_at has an invalid value \(string\)/,
+  )
 })
 
 test('FrontierStore round-trips an item and rejects a corrupted column on get and scan', t => {
@@ -170,7 +195,9 @@ test('a tampered audit column breaks the chain report and fails the listing clos
   assert.equal(second?.action, 'second')
 
   store.session.client.exec('DROP TRIGGER tenant_audit_log_no_update')
-  store.session.client.prepare("UPDATE tenant_audit_log SET actor = x'00' WHERE seq = ?").run(second.seq)
+  store.session.client
+    .prepare("UPDATE tenant_audit_log SET actor = x'00' WHERE seq = ?")
+    .run(second.seq)
   assert.deepEqual(store.verifyTenantAuditLogChain('tenant-a'), {
     valid: false,
     count: 2,

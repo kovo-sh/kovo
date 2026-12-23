@@ -49,7 +49,8 @@ function storageClass(value: unknown): string {
 
 /** Decode a row that must exist (aggregates, read-back after a write). */
 export function decodeRow<Row>(codec: RowCodec<Row>, raw: RawRow | undefined): Row {
-  if (raw === undefined) throw new Error(`SQLite row decode failed: ${codec.source} returned no row.`)
+  if (raw === undefined)
+    throw new Error(`SQLite row decode failed: ${codec.source} returned no row.`)
   if (isRow(codec, raw)) return raw
   const column = firstInvalidColumn(codec, raw) ?? ''
   throw new Error(
@@ -58,7 +59,10 @@ export function decodeRow<Row>(codec: RowCodec<Row>, raw: RawRow | undefined): R
 }
 
 /** Decode a lookup result; `undefined` means only that no row matched. */
-export function decodeOptionalRow<Row>(codec: RowCodec<Row>, raw: RawRow | undefined): Row | undefined {
+export function decodeOptionalRow<Row>(
+  codec: RowCodec<Row>,
+  raw: RawRow | undefined,
+): Row | undefined {
   return raw === undefined ? undefined : decodeRow(codec, raw)
 }
 
