@@ -600,6 +600,7 @@ function settleCswshRound(
     return rejectedSettlement(path, code, `${verdict.reason}. ${CSWSH_HINT}`, stage)
   }
   count(`confirmed.${judged.mode}`)
+  const { socketHandle } = judged
   return confirmedSettlement(verdict.witness, path, verdict.reasonCode, {
     oracle: stage,
     mode: judged.mode,
@@ -611,6 +612,8 @@ function settleCswshRound(
       reason: verdict.reason,
     },
     exchangeIds: judged.readbackExchangeIds,
+    socketHandles: [socketHandle],
+    websocketEndpoint: { socketHandle, origin: judged.targetOrigin, path, wsUrl: judged.wsUrl },
   })
 }
 

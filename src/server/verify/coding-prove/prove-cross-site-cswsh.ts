@@ -107,6 +107,8 @@ export type CrossSiteCswshOutcome =
       readonly judgement: CrossSiteCswshJudgement
       readonly mode: CswshEvidence['kind']
       readonly wsUrl: string
+      /** principal_b's judged socket (`SealedWebSocketSession.handle`): the host-attested identity of the endpoint. */
+      readonly socketHandle: SealedWsHandle
       readonly targetOrigin: string
       readonly canaryOrigin: string
       readonly readbackExchangeIds: readonly string[]
@@ -119,6 +121,14 @@ export function sealedCswshSession(
 ): SealedWebSocketSession {
   const sealed = sealCrossSiteWsSession(capture, canary)
   return { ...sealed, handle: sealed.handle as SealedWsHandle }
+}
+
+/** The http(s) origin (the kernel's own `wsHttpOrigin` reading) and path a `ws(s)` URL's handshake reaches, else `null`. */
+export function wsEndpointOf(
+  wsUrl: string,
+): { readonly origin: string; readonly path: string } | null {
+  const origin = wsHttpOrigin(wsUrl)
+  return origin === null ? null : { origin, path: new URL(wsUrl).pathname }
 }
 
 type Socket =
@@ -303,6 +313,7 @@ export function judgeCrossSiteCswsh(
     judgement: first!.judgement,
     mode: first!.mode,
     wsUrl: owner.capture.wsUrl,
+    socketHandle: sealedCswshSession(owner.capture, null).handle,
     targetOrigin: ownerPage.targetOrigin,
     canaryOrigin: ownerPage.origin,
     readbackExchangeIds,
