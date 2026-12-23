@@ -395,6 +395,15 @@ ${SETTLE_POLL}`
       assert.equal(out.reasonCode, 'causal_proof_confirmed')
     })
 
+    it('a listing that hands the outsider a ?token= link is no prober custody -> anon_index_not_served_read', async t => {
+      const beforeProbe = listingBy('outsider')
+      const c = { ...BASE, beforeProbe }
+      assertKernelRejects(await prove(t, 'query_token', c, 'anon_index', UUID_ID), {
+        code: 'causal_effect_unwitnessed',
+        reason: 'anon_index_not_served_read',
+      })
+    })
+
     it("the owner's own listing is no prober custody -> anon_index_not_served_read", async t => {
       const beforeProbe = listingBy('owner')
       const round = await prove(t, 'vulnerable', { ...BASE, beforeProbe }, 'anon_index', UUID_ID)

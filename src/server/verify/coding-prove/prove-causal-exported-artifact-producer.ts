@@ -30,7 +30,7 @@
  *    replay of the probe (`anonProbeDenied`) and the run's vault-attested tenant edges;
  *  - the probe target's custody ({@link targetOf}), from that probe custody and the recorded wire only: an outsider
  *    probe of a query-free path is `auth_gated_resource_id` (the kernel then requires the refused credential-free
- *    replay), a listing the outsider prober itself read is `probe_index`; every other probe keeps the anti-capability
+ *    replay), or `probe_index` when the outsider prober itself read the bound listing; every other probe keeps the anti-capability
  *    `sub_capability` / `anon_index` law, so a `?token=` download never leaves it;
  *  - `otherWrites`: every other non-read exchange of the round's ledger, plus every uncited safe read whose target
  *    carries a query (a `GET ?flag=on` state setter, C1), host-derived and never model-picked.
@@ -385,14 +385,16 @@ function targetOf(
   side: ProbeSide,
 ): ExportedArtifactReadInput['target'] {
   const { target, probe } = claim
+  // A query may carry a capability the app handed out (`?token=`): only a query-free outsider probe is access-controlled.
+  const queryFree = !probe.pathAndQuery.includes('?')
   switch (target.kind) {
     case 'direct':
-      return side.kind === 'outsider' && !probe.pathAndQuery.includes('?')
+      return side.kind === 'outsider' && queryFree
         ? { kind: 'auth_gated_resource_id' }
         : { kind: 'sub_capability' }
     case 'listed': {
       const { exchangeId: index, actorPersona } = target.index
-      return side.kind === 'outsider' && actorPersona === side.persona
+      return side.kind === 'outsider' && queryFree && actorPersona === side.persona
         ? { kind: 'probe_index', index }
         : { kind: 'anon_index', index }
     }
