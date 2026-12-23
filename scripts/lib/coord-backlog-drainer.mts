@@ -56,14 +56,12 @@ import type { SubsystemLockResult } from './subsystem-bot-lock.mts'
 import { markLaunched, releaseLaunched, updateLedger, WaveLedgerError } from '../wave-ledger.mts'
 import type { WaveReadyJob } from '../wave-ledger.mts'
 import { waveJobDagFields } from './wave-launch-job.mts'
+import { kernelLeaseOf, leaseEntryOverlaps as overlaps } from './coord-backlog-drainer-kernel.mts'
 import { writeGeneratedBrief } from './log-redact.mts'
 
 const { leaseGlobsOverlap } = (await import(
   new URL('./kovo-dispatch-greening.mjs', import.meta.url).href
 )) as { leaseGlobsOverlap(a: string, b: string): boolean }
-const { loadKernelManifest } = (await import(
-  new URL('./kovo-dispatch-kernel-review.mjs', import.meta.url).href
-)) as { loadKernelManifest(root: string): Set<string> }
 const { parseDispatchArgs } = (await import(
   new URL('../kovo-dispatch.mjs', import.meta.url).href
 )) as {
@@ -101,14 +99,6 @@ const APPROVED_TRACKS = new Set([
   'adt-debt',
   'port-optionality',
 ])
-const KERNEL_PATHS = [
-  'src/server/kernel/**',
-  'src/server/proof-kernel/**',
-  'src/server/proof-receipt.ts',
-  'src/server/composite-receipt.ts',
-  'src/server/oracle-invariants.ts',
-  'scripts/kernel-manifest.json',
-]
 const TRAIN_STATES = new Set(['queued', 'in_flight', 'landed', 'failed', 'superseded'])
 const CLAIMED_BY = 'coord-backlog-drainer'
 const CODING_JOB_KINDS = new Set([REMOTE_DEMAND.jobKind, LOCAL_DEMAND.jobKind])
@@ -290,10 +280,6 @@ export function readDrainerFleet(
   }
 }
 
-function overlaps(file: string, lease: string): boolean {
-  return file.startsWith(`${lease.replace(/^\.\//, '')}/`) || leaseGlobsOverlap(`${file}/**`, lease)
-}
-
 const leasesMeet = (a: readonly string[], b: readonly string[]) =>
   a.some(x => b.some(y => overlaps(x, y) || overlaps(y, x) || leaseGlobsOverlap(x, y)))
 
@@ -365,9 +351,7 @@ export async function planWave(
     ...fleet.busyJobs,
     ...fleet.starting.map(job => ({ stream: job.stream, lease: job.files })),
   ]
-  const kernelPaths = [...KERNEL_PATHS, ...loadKernelManifest(repoDir)]
-  const kernelLease = (files: readonly string[]) =>
-    files.some(file => kernelPaths.some(path => overlaps(file, path)))
+  const kernelLease = kernelLeaseOf(repoDir)
   const isKernel = (item: BacklogItem) => item.allowKernel === true || kernelLease(item.files)
   const waves = new Map((waveFeed?.ready ?? []).map(ready => [ready.stream, ready]))
   // Routing reads the probe through selectNode's own permanent refusals (lifecycle, probe, codex capability): with no

@@ -74,6 +74,19 @@ export function leaseGlobsOverlap(a, b) {
   return compileGlob(b).some(y => left.some(x => pathsMeet(x, y)))
 }
 
+/**
+ * `leaseGlobsOverlap(glob, g)` for some `g` of `globs`, with `globs` compiled once (lazily, on first call): a matcher
+ * built once and asked many times skips recompiling the fixed side on every query.
+ */
+export function leaseOverlapMatcher(globs) {
+  let compiled = null
+  return glob => {
+    compiled ??= globs.map(compileGlob)
+    const left = compileGlob(glob)
+    return compiled.some(ys => ys.some(y => left.some(x => pathsMeet(x, y))))
+  }
+}
+
 /** True iff the concrete repo-relative `file` matches at least one glob of `lease`. */
 export function fileInLease(file, lease) {
   const path = compileSegments(String(file), true)
