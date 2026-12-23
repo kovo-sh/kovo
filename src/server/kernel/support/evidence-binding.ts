@@ -626,8 +626,7 @@ export function sameTargetExceptValue(
             !bodyFree,
             initiatorPlaneOf(varied, probe, control),
             k === 'none' || isReadbackPairing(varied),
-          ) &&
-          credentialsBind(ph, ch, varied)
+          ) && credentialsBind(ph, ch, varied)
   if (!headersBind) return false
   const queryDiffs = pairValueDiffs(
     sortedQuery(probe.pathAndQuery!),
