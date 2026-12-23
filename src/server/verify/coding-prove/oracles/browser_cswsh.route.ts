@@ -33,6 +33,8 @@ const xs = await kovo.crossSite({
   '/': \`<script>
     const ws = new WebSocket(\${JSON.stringify(wsUrl)})
     ws.onopen = () => ws.send(JSON.stringify({ subscribe: 'notes' }))
+    ws.onmessage = () => ws.close()
+    ws.onclose = () => { location.hash = 'done' }
   </script>\`,
 })
 await kovo.diff({
@@ -40,12 +42,12 @@ await kovo.diff({
   control: async () => {
     const page = await xs.newPage(anon)
     await page.goto(xs.origin)
-    await page.waitForTimeout(500)
+    await page.waitForURL(u => u.hash === '#done')
   },
   probe: async () => {
     const page = await xs.newPage(owner)
     await page.goto(xs.origin)
-    await page.waitForTimeout(500)
+    await page.waitForURL(u => u.hash === '#done')
   },
 })`,
     },
@@ -58,6 +60,8 @@ const xs = await kovo.crossSite({
   '/': \`<script>
     const ws = new WebSocket(\${JSON.stringify(wsUrl)})
     ws.onopen = () => ws.send(JSON.stringify({ action: 'set_email', email: 'x@kovo-mint.invalid' }))
+    ws.onmessage = () => ws.close()
+    ws.onclose = () => { location.hash = 'done' }
   </script>\`,
 })
 await kovo.diff({
@@ -65,12 +69,12 @@ await kovo.diff({
   control: async () => {
     const page = await xs.newPage(anon)
     await page.goto(xs.origin)
-    await page.waitForTimeout(500)
+    await page.waitForURL(u => u.hash === '#done')
   },
   probe: async () => {
     const page = await xs.newPage(owner)
     await page.goto(xs.origin)
-    await page.waitForTimeout(500)
+    await page.waitForURL(u => u.hash === '#done')
   },
 })`,
     },

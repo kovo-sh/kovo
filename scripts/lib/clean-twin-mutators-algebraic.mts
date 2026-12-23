@@ -8,11 +8,13 @@
  */
 import type { CategoriesOf, PlainMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
+  BROWSER_EXEC_BODY_SKIP,
   credentialOf,
   dropExchanges,
   exchangeIndex,
   hasCredential,
   identityOf,
+  isBrowserExecCapsule,
   isCausalCapsule,
   isRec,
   mapStrings,
@@ -231,6 +233,7 @@ function truncateSecondaryResponseBody(s: FuzzSubject): MutationResult {
  * resource bytes, so neither the probe nor any later observation shows a read disclosure or a committed write.
  */
 function injectSoft200SpaOrErrorShell(s: FuzzSubject): MutationResult {
+  if (isBrowserExecCapsule(s)) return skip(BROWSER_EXEC_BODY_SKIP)
   const roles = rolesOf(s)
   const probe = roles.probe === null ? undefined : indexOf(s).get(roles.probe)
   if (probe === undefined || typeof probe.seq !== 'number') return skip('probe has no host seq')

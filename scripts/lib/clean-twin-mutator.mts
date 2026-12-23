@@ -22,11 +22,13 @@ import {
   type PlainMutatorFamily,
 } from './clean-twin-mutator-registry.mts'
 import {
+  BROWSER_EXEC_BODY_SKIP,
   compact,
   done,
   exchangeIndex,
   grantInWindow,
   idOf,
+  isBrowserExecCapsule,
   isRec,
   ORDER_KEYS,
   parseObject,
@@ -166,6 +168,7 @@ const injectMidWindowGrant = (s: FuzzSubject): MutationResult => grantInWindow(s
  * (the final byte never arrived, so no host codec could parse a JSON view) and the record carries `bodyCut: true`.
  */
 function markBodyCut(s: FuzzSubject): MutationResult {
+  if (isBrowserExecCapsule(s)) return skip(BROWSER_EXEC_BODY_SKIP)
   const roles = rolesOf(s)
   return cutResponseBodies(s, compact([roles.probe, roles.anchor, roles.before, roles.after]))
 }
