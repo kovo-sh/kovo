@@ -206,7 +206,11 @@ describe('broker binary response custody', () => {
       'a lossy scrubbed binary capture is flagged, never silent',
     )
     assert.deepEqual(res.secretScrubbedBody, { ceilingCut: false })
-    assert.equal(responseBodyCeilingCut(res), false, 'a scrubbed body is not a response-body ceiling cut')
+    assert.equal(
+      responseBodyCeilingCut(res),
+      false,
+      'a scrubbed body is not a response-body ceiling cut',
+    )
     assert.deepEqual(
       events.map(e => [e.kind, e.detail?.outcome]),
       [['broker.response.binary_secret_scrub_checked', 'secret_scrubbed']],
