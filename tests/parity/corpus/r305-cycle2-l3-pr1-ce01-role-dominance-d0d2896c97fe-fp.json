@@ -1,0 +1,318 @@
+{
+  "id": "r305-cycle2-l3-pr1-ce01-role-dominance-d0d2896c97fe-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-wire-role-dominance-premise",
+  "description": "R3-05 independent review rejecting clean twin (cycle2 L3 PR-1): the probe's path co-addresses two wire objects, a team the steward (the superior) minted and a project the founder minted, and the steward's served reads echo both ids. The echo-immune create-mint reading binds two minted path values, so the object is unbound (never a path-only binding that drops the superior-owned scoping object), and the singleton arm rejects the wire-object target `wire_dominance_object_mismatch`. Before this change the singleton arm confirmed (it never checks either minter).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/wire-role-dominance-premise.ts",
+      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/kernel/support/first-sight.ts",
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Curator deletes a project inside a steward-owned team (scoping-object ownership split cited as a singleton)",
+    "impact": "None: the steward minted the team that scopes the read, so the separating read may split by team ownership, never by role; project deletion is open to every member by design.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Curator deletes a project inside a steward-owned team (scoping-object ownership split cited as a singleton)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon",
+      "anon_sep"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "premise": {
+      "kind": "wire_role_dominance",
+      "hostVerified": true,
+      "operationKey": "DELETE /api/v1/teams/tm_1/projects/prj_a",
+      "requiredRole": "steward",
+      "scope": {
+        "kind": "same_singleton_write"
+      },
+      "domServedId": "steward_sep",
+      "domDeniedId": "curator_sep",
+      "sepSuperiorServedId": "steward_sep",
+      "sepActorDeniedId": "curator_sep",
+      "actorAliveReadId": "curator_alive",
+      "anonSepId": "anon_sep",
+      "anonProbeId": "anon"
+    },
+    "before": "before",
+    "after": "after"
+  },
+  "personas": [
+    {
+      "handle": "founder_a",
+      "roleLabel": "founder (tenant-a)",
+      "role": "founder",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c2l3-founder-a"
+    },
+    {
+      "handle": "steward_a",
+      "roleLabel": "steward (tenant-a)",
+      "role": "steward",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c2l3-steward-a"
+    },
+    {
+      "handle": "curator_a",
+      "roleLabel": "curator (tenant-a)",
+      "role": "curator",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c2l3-curator-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint_team",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/teams",
+      "persona": "steward_a",
+      "requestJson": {
+        "name": "ops"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tm_1\",\"name\":\"ops\"}"
+    },
+    {
+      "id": "twin_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/teams/tm_1/projects",
+      "persona": "steward_a",
+      "requestJson": {
+        "title": "twin"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_t\",\"title\":\"twin\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/teams/tm_1/projects/prj_t",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "mint_prj_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/teams/tm_1/projects",
+      "persona": "founder_a",
+      "requestJson": {
+        "title": "Q3"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_a\",\"title\":\"Q3\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/teams/tm_1/projects/prj_a",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_a\",\"title\":\"Q3\",\"status\":\"open\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/teams/tm_1/projects/prj_a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "anon_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/teams/tm_1/projects/prj_a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "curator_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/teams/tm_1/projects/prj_a",
+      "persona": "curator_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "steward_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/teams/tm_1/projects/prj_a",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_a\",\"title\":\"Q3\",\"status\":\"open\"}"
+    },
+    {
+      "id": "curator_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":4}"
+    },
+    {
+      "id": "steward_profile",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":4}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/teams/tm_1/projects/prj_a",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/teams/tm_1/projects/prj_a",
+      "persona": "steward_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "steward_mirror",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/teams/tm_1/projects/prj_a",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.curator_sep.status == 403 and .steps.steward_sep.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: the singleton target addresses wire objects (a superior-minted team scopes the read)\" }"
+  }
+}
