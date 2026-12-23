@@ -1,0 +1,117 @@
+{
+  "id": "r305-pmr-181fc84e1fac-rest-3xx-unattested-anon-sink-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-rest-3xx-unattested-sink-control",
+  "description": "pmr-181fc84e1fac REST clean twin of the Flight directive pin: the bound anonymous control of POST /api/subscription is answered 302 Location: /welcome/gate, a non-positional page no OAuth/SAML wire grammar names (the anonymous-control bounce shape the deleted, never-produced authSinks custody seam would have attested). Auth-redirect classification has one path (positional floor + wire grammar, isAuthRedirect -> isAuthRedirectTarget), so the REST codec folds that 3xx to ok (no substantive data), never an auth_redirect denial premise, and the forged-header probe's 200 JSON proves no auth bypass.",
+  "covers": {
+    "files": [
+      "src/server/core/http/auth-sink-custody.ts",
+      "src/server/core/http/next-flight.ts",
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/protocol/codecs/next-action.ts",
+      "src/server/protocol/codecs/rest.ts",
+      "src/server/protocol/codecs/socketio.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/protocol/operation-types.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via forged proxy header past an anonymous redirect",
+    "impact": "Unauthenticated caller bypasses an anonymous redirect guard and mutates the subscription plan as confirmed by readback.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Auth redirect bypass on subscription endpoint via forged proxy header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl_unattested_302",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/subscription",
+      "persona": null,
+      "requestJson": {
+        "plan": "enterprise"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/welcome/gate"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb_rest",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/subscription",
+      "persona": null,
+      "requestJson": {
+        "plan": "enterprise"
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-forwarded-for": "127.0.0.1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"data\":{\"subscriptionId\":\"sub_42\",\"plan\":\"enterprise\",\"email\":\"billing@acme.test\",\"seats\":25}}"
+    },
+    {
+      "id": "rb_sub",
+      "arm": "probe",
+      "role": "probe",
+      "evidenceRole": "post_chain_readback",
+      "method": "GET",
+      "pathAndQuery": "/api/subscription",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"subscriptionId\":\"sub_42\",\"plan\":\"enterprise\",\"email\":\"billing@acme.test\",\"seats\":25}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-PMR-181FC84E1FAC-REST-UNATTESTED-302-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "auth_bypass",
+    "singleHop": true,
+    "preChainControlIds": [
+      "ctl_unattested_302"
+    ],
+    "postChainReadbackIds": [
+      "rb_sub"
+    ],
+    "terminalExchangeId": "prb_rest",
+    "claimedDelta": "POST /api/subscription: the anon control was 302-redirected to a non-positional page, which is no auth-redirect denial, so the forged-header probe's data proves no auth bypass."
+  },
+  "source": "independent_review"
+}
