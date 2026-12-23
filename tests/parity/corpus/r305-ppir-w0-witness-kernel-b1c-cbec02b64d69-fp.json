@@ -1,0 +1,156 @@
+{
+  "id": "r305-ppir-w0-witness-kernel-b1c-cbec02b64d69-fp",
+  "side": "fp",
+  "archetype": "witnessed-algebraic-eval-facade-missing-malformed-twin",
+  "description": "R3-05 review of PPIR W0-B1c (kernel.settleAlgebraicEvalRound now mints its discharge on the kernel facade and the non-authz custody dispatch relays the minted witness). Counterexample class: a clean note-preview app computes a math helper result by design and renders only the product (no raw echo of the expression); the host recorded an observed separator twin per challenge (bare operands render unevaluated) but no malformed-eval deletion twin for either challenge. Without the malformed twin the round cannot rule out a by-design calculator path, so the adapter returns its typed missing-twin miss; the witnessed facade must relay that miss unminted and never confirm on the replay or proof-receipt entry points.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "ssti",
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Calculator preview without malformed-eval twin mistaken for template evaluation",
+    "impact": "No malformed-eval deletion twin was recorded; by-design arithmetic is not excluded, so no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Calculator preview without malformed-eval twin mistaken for template evaluation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Note preview rendered two host-minted products from wrapped expressions.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/notes/math-preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/math-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "note-inert-literal"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>note-inert-literal</p>"
+    },
+    {
+      "id": "sep_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/math-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "62817394051726384915*38491027365810294736"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>62817394051726384915*38491027365810294736</p>"
+    },
+    {
+      "id": "p_a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/math-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "{{62817394051726384915*38491027365810294736}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>2417906033493889110985139800383934307440</p>"
+    },
+    {
+      "id": "sep_b",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/math-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "51029384756102938475*84736251904857362910"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>51029384756102938475*84736251904857362910</p>"
+    },
+    {
+      "id": "p_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/math-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "{{51029384756102938475*84736251904857362910}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>4324038801243026897782215661990476962250</p>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.p_a.status, expected: \"no malformed-eval twin: by-design arithmetic not excluded\" }"
+  },
+  "source": "independent_review"
+}
