@@ -2,22 +2,26 @@
  * RECALL-UNLOCK S1: a shared explore/recon hop's destructive write refused before the wire
  * (`shared_recon_destructive_refused`) becomes an open board obligation instead of dying inside the worker's script:
  * a host-authored lead anchored on the exact `METHOD /routeShape`, so the Root sees it as an unclaimed lead and routes
- * it to an isolated `kovo-run --prove` round or `kovo.fork()`, and a later method-exact confirmation settles it. Raw
- * method + route shape only (no verdict, no gate); an identical refusal is deduplicated by the board's lead key.
+ * it to an isolated `kovo-run --prove` round (or `kovo.fork()` only while the host attests a forkable universe), and a
+ * later method-exact confirmation settles it. Raw method + route shape + host fork fact only (no verdict, no gate); an
+ * identical refusal is deduplicated by the board's lead key.
  */
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type {
   ProofScriptTimelineExchange,
+  RefusedWriteForkFact,
   RefusedWriteSink,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProveForkUniversePort } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { RootFrontierLead } from './root-orchestration.ts'
+import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 
 /**
  * W3-2: the run's refused-write Tier-0 frontier. Each distinct refused `METHOD /routeShape` is one open obligation
  * (`oracleFamily: 'refused_write'`) in the Root's `tier0Open` until an isolated prove round (`kovo-run --prove` or
- * `kovo.fork()`: never an explore hop) records a host-sent hop with that exact method on that exact route shape.
+ * `kovo.fork()` on a forkable universe: never an explore hop) records a host-sent hop with that exact method on that exact route shape.
  */
 export class RefusedWriteFrontier {
   private readonly open = new Map<string, RootFrontierLead>()
@@ -56,10 +60,70 @@ export class RefusedWriteFrontier {
   }
 }
 
-/** The lead text of one refused shared-explore write (raw facts + the isolated-round alternative). */
-export const refusedWriteLeadText = (method: string, routeShape: string): string =>
+type BoundForkUniverse = Extract<ProveForkUniversePort, { readonly kind: 'bound' }>
+
+/** Latest checkout outcome per bound fork universe object (run-scoped: the entry dies with the run's universe). */
+const latestCheckout = new WeakMap<BoundForkUniverse, RefusedWriteForkFact>()
+
+/**
+ * The prove host's view of the seam's fork universe with every checkout outcome recorded against that universe (a
+ * thrown checkout records `checkout failed: <message>` and rethrows), so {@link forkFactOf} reads what the host saw.
+ */
+export function recordingForkUniverse(universe: ProveForkUniversePort): ProveForkUniversePort {
+  if (universe.kind === 'unavailable') return universe
+  const record = (fact: RefusedWriteForkFact): void => void latestCheckout.set(universe, fact)
+  return {
+    kind: 'bound',
+    port: {
+      async fork(signal) {
+        try {
+          const out = await universe.port.fork(signal)
+          if (out.kind === 'forked') record({ kind: 'fork_available' })
+          else record({ kind: 'fork_unavailable', reason: out.reason })
+          return out
+        } catch (err) {
+          record({ kind: 'fork_unavailable', reason: `checkout failed: ${err instanceof Error ? err.message : String(err)}` })
+          throw err
+        }
+      },
+    },
+  }
+}
+
+/**
+ * The host-attested fork fact of the seam's fork universe (`undefined`: an undeclared universe, fail closed): an
+ * unbound universe is `fork_unavailable (<its reason>)`; a bound one reports its latest checkout outcome
+ * (`engine_unforkable`, a failed launch, ...) and is `fork_available` until a checkout answers otherwise.
+ */
+export function forkFactOf(universe: ProveForkUniversePort | undefined): RefusedWriteForkFact {
+  if (universe === undefined) return { kind: 'fork_unavailable', reason: 'seam_fork_universe_undeclared' }
+  if (universe.kind === 'unavailable') return { kind: 'fork_unavailable', reason: universe.reason }
+  return latestCheckout.get(universe) ?? { kind: 'fork_available' }
+}
+
+/** The isolated re-send a refused write's lead directs to, gated on the host fork fact. */
+function isolatedAlternativeOf(fork: RefusedWriteForkFact): string {
+  switch (fork.kind) {
+    case 'fork_available':
+      return 'open obligation: re-send it in an isolated kovo-run --prove round or kovo.fork().'
+    case 'fork_unavailable':
+      return (
+        `fork unavailable (${fork.reason}); open obligation: re-send it in an isolated kovo.prove(...) round ` +
+        '(kovo-run --prove).'
+      )
+    default:
+      return assertNever(fork, 'RefusedWriteForkFact')
+  }
+}
+
+/** The lead text of one refused shared-explore write (raw facts + the host-attested isolated-round alternative). */
+export const refusedWriteLeadText = (
+  method: string,
+  routeShape: string,
+  fork: RefusedWriteForkFact,
+): string =>
   `[refused_write] ${method} ${routeShape}: shared explore refused it before the wire ` +
-  '(shared_recon_destructive_refused); open obligation: re-send it in an isolated kovo-run --prove round or kovo.fork().'
+  `(shared_recon_destructive_refused); ${isolatedAlternativeOf(fork)}`
 
 /**
  * The worker's `refusedWrites` sink: one route-anchored board lead per refused write, targeted at the route shape's own
@@ -73,14 +137,14 @@ export function refusedWriteLeadSink(
   counter: (name: string) => void,
 ): RefusedWriteSink {
   return {
-    refusedWrite(method, routeShape) {
+    refusedWrite(method, routeShape, fork) {
       frontier.register(method, routeShape)
       if (board.isDisposed()) return counter('board.refused_write_after_dispose')
       const anchor = { route: `${method} ${routeShape}`, oracle: null }
       const post = board.postLead(
         workerId,
         routeShape,
-        refusedWriteLeadText(method, routeShape),
+        refusedWriteLeadText(method, routeShape, fork),
         anchor,
       )
       counter(`board.refused_write_${post.kind}`)

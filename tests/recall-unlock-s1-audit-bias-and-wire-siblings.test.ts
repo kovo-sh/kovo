@@ -40,6 +40,8 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { measureSessionPromptTokens } from '../scripts/lib/session-prompt-token-budget.mts'
 
+const FORKABLE = { kind: 'fork_available' } as const
+
 const dirs: string[] = []
 after(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
@@ -187,8 +189,8 @@ describe('(d) shared-recon destructive refusal -> open board obligation', () => 
       origin,
       'shared_recon_destructive_refused',
     )
-    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/entries/7')
-    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/entries/7')
+    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/entries/7', FORKABLE)
+    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/entries/7', FORKABLE)
     const leads = board
       .readDeltaSince(0)
       .events.filter(e => e.kind === 'note' && e.audience === 'lead')
@@ -209,12 +211,14 @@ describe('(d) shared-recon destructive refusal -> open board obligation', () => 
       caller,
       'POST',
       '/api/x',
+      FORKABLE,
     )
     recordSharedReconRefusal(
       new SeamBrokerRefusal('BROKER_DENIED', origin, 'shared_recon_destructive_refused'),
       { kind: 'run_session' },
       'POST',
       '/api/x',
+      FORKABLE,
     )
     assert.equal(board.readDeltaSince(0).events.length, 0)
   })

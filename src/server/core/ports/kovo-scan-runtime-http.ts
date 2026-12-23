@@ -126,12 +126,21 @@ export type HopCustody = 'isolated_prove' | 'isolated_fork_explore' | 'shared_ex
 export type ProveHopRequest = RuntimeHttpRequest & { readonly hopCustody: HopCustody }
 
 /**
+ * The host-attested fork availability at a refused write: `fork_available` while the run's fork universe is bound and
+ * its latest checkout (if any) forked; `fork_unavailable` with the raw host reason (an unbound universe's reason, or
+ * the latest checkout's `unavailable` reason such as `engine_unforkable`).
+ */
+export type RefusedWriteForkFact =
+  | { readonly kind: 'fork_available' }
+  | { readonly kind: 'fork_unavailable'; readonly reason: string }
+
+/**
  * A swarm worker's sink for a write the shared explore/recon hop refused before the wire
- * (`shared_recon_destructive_refused`): the seam bridge hands it the raw method and normalized route shape, the
- * engine records it as an open board obligation so the Root routes it to an isolated prove round.
+ * (`shared_recon_destructive_refused`): the seam bridge hands it the raw method, normalized route shape and the
+ * run's fork fact; the engine records it as an open board obligation so the Root routes it to an isolated prove round.
  */
 export interface RefusedWriteSink {
-  refusedWrite(method: string, routeShape: string): void
+  refusedWrite(method: string, routeShape: string, fork: RefusedWriteForkFact): void
 }
 
 /**

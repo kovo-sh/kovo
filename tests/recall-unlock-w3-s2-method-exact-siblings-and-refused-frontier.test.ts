@@ -26,6 +26,8 @@ import {
 import { observedReadOnlyIdRoutesOf } from '../src/server/engine/coding-swarm/route-write-siblings.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 
+const FORKABLE = { kind: 'fork_available' } as const
+
 const entry = (method: string, pathTemplate: string, status: number) => ({
   method,
   pathTemplate,
@@ -86,8 +88,8 @@ describe('(b) refused writes are Tier-0 open obligations', () => {
       'http://127.0.0.1:4013',
       'shared_recon_destructive_refused',
     )
-    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/7')
-    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/8')
+    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/7', FORKABLE)
+    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/8', FORKABLE)
     const facts = withRefusedWriteFrontier(UNTRACKED_COVERAGE_FACTS, frontier)
     const open = () => facts.openFrontier().tier0Open
     assert.equal(open().length, 1)
@@ -112,7 +114,7 @@ describe('(b) refused writes are Tier-0 open obligations', () => {
     assert.equal(open().length, 1, 'a GET, another shape or an unaligned hop never retires it')
     frontier.settleProveHops([hop('DELETE', '/api/items/:id')])
     assert.deepEqual(open(), [])
-    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/9')
+    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/9', FORKABLE)
     assert.deepEqual(open(), [], 'an op an isolated round already sent is never reopened')
     assert.equal(facts.unprobedSinkLeadCount(), 0)
   })
