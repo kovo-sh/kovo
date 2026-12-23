@@ -73,7 +73,8 @@ test('reused --out-dir: a scan that writes no DB fails replay_db_missing instead
 })
 
 test('reused --out-dir: a DB the scan writes at the fallback path is still copied and scored', async () => {
-  const write = 'for a in "$@"; do [ -n "$o" ] && { d="$a"; o=; }; [ "$a" = --out-dir ] && o=1; done'
+  const write =
+    'for a in "$@"; do [ -n "$o" ] && { d="$a"; o=; }; [ "$a" = --out-dir ] && o=1; done'
   const f = fixture(`${write}\nmkdir -p "$d/data" && printf fresh > "$d/data/kovo.sqlite"`)
   try {
     const scored: string[] = []
