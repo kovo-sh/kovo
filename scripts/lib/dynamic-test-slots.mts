@@ -30,13 +30,24 @@
  * shard's load is only observable where it runs. Explicit operator budgets (--jobs, KOVO_FAST_TEST_JOBS without
  * KOVO_FAST_TEST_JOBS_AUTO=1, KOVO_TEST_CONCURRENCY) are never clamped.
  *
+ * Host slot pool capacity (`hostTestSlots`): the pool every runner on a host shares (run-fast-tests.mjs
+ * createTestSlotPool) offers `floor(0.8 * cores - outside)` slots, where `outside` is the CPU the node spends on
+ * anything but held test slots (tsc, static checks, coding workers, advisory fuzzers). Test-child CPU is MEASURED (the
+ * slot holders' process trees, proc-tree-cpu.mts), never estimated from slot weights: a throttled child burns less than
+ * its weight, so an estimate would hide outside load exactly when the node is saturated, and would feed the pool's own
+ * size back into its capacity. The same window / EWMA / hysteresis as the per-runner clamp applies.
+ *
  * CLI: `node scripts/lib/dynamic-test-slots.mts --requested <N>` measures one CPU_SAMPLE_MS window on this host and
- * prints one JSON line `{"slots","requested","cores","busyCores","freeCores","reservedCores","source"}`; exit 64 on a bad argument.
+ * prints one JSON line `{"slots","requested","cores","busyCores","freeCores","reservedCores","source","hostPool"}`
+ * (`hostPool`: the `HostSlotReading` of this host's shared slot pool); exit 64 on a bad argument.
  */
-import { readFileSync, realpathSync } from 'node:fs'
-import { availableParallelism, loadavg } from 'node:os'
+import { readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { availableParallelism, cpus, homedir, loadavg } from 'node:os'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isShardChild } from './flake-ledger-sink.mts'
+import { readPidLockHolder } from './pid-claim.mts'
+import { procTreeTicks } from './proc-tree-cpu.mts'
 
 /** pool-profiles.mjs's typed surface (pool-profiles.d.mts) omits the job table: read the one field this needs. */
 const { JOB_PROFILES } = (await import(new URL('./pool-profiles.mjs', import.meta.url).href)) as {
@@ -175,30 +186,24 @@ export interface LiveSlotReading extends DynamicTestSlotsPlan {
   readonly reservedCores: number
 }
 
+/** The load readers one governor samples; `statCores` is what a fully busy `cpuTimes` window amounts to. */
+interface LoadProbe extends Pick<CpuProbe, 'cpuTimes' | 'load1' | 'now'> {
+  readonly statCores: () => number
+}
+
 /**
- * Stateful live sizer over `probe`: `(inflight) => reading` for the next unit start. The pool's own `inflight` units
- * are subtracted from the node's busy cores (they are inside the measurement), so a node running nothing but this pool
- * keeps every slot. Only `proc-stat` readings pass through the hysteresis band (grow at once, shrink only when the
- * target drops two or more slots below the held count); the load1 readings are already a 1-minute average.
+ * The one smoothing path of every live slot count: EWMA over /proc/stat windows of at least CPU_SAMPLE_MS, then the
+ * hysteresis band (grow at once, shrink only when the plan drops two or more slots below the held count, which starts
+ * at `initial`). Only `proc-stat` readings pass through the band; the load1 readings are already a 1-minute average.
  */
-export function createLiveSlotGovernor(
-  requested: number,
-  probe: CpuProbe,
-): (inflight: number) => LiveSlotReading {
-  positiveInt('requested', requested)
+function createSmoothedGovernor(probe: LoadProbe, initial: number | null) {
   let last: { readonly times: CpuTimes; readonly at: number } | null = null
-  let busy: number | null = null // EWMA of node busy cores over measured windows
-  let held: number | null = null
+  let busy: number | null = null // EWMA of busy cores over measured windows
+  let held = initial
   let procfs = true
-  const read = (inflight: number, nodeBusy: number, source: BusySource): LiveSlotReading => {
-    const plan = planDynamicTestSlots({
-      requested,
-      cores: probe.cores(),
-      busyCores: Math.max(0, nodeBusy - inflight),
-    })
-    return { ...withReservedFloor(plan, probe.reservedCores()), source }
-  }
-  return inflight => {
+  return <P extends { readonly slots: number }>(
+    plan: (busyCores: number, source: BusySource) => P,
+  ): P => {
     const at = probe.now()
     if (procfs && (last === null || at - last.at >= CPU_SAMPLE_MS)) {
       const times = probe.cpuTimes()
@@ -206,17 +211,167 @@ export function createLiveSlotGovernor(
       else if (last === null) last = { times, at }
       else if (times.total > last.times.total) {
         const frac = (times.busy - last.times.busy) / (times.total - last.times.total)
-        const raw = Math.min(1, Math.max(0, frac)) * probe.cores()
+        const raw = Math.min(1, Math.max(0, frac)) * probe.statCores()
         busy = busy === null ? raw : busy + BUSY_EWMA_ALPHA * (raw - busy)
         last = { times, at }
       }
     }
-    if (!procfs) return read(inflight, probe.load1(), 'load1-no-procfs')
-    if (busy === null) return read(inflight, probe.load1(), 'load1-warmup')
-    const r = read(inflight, busy, 'proc-stat')
+    if (!procfs) return plan(probe.load1(), 'load1-no-procfs')
+    if (busy === null) return plan(probe.load1(), 'load1-warmup')
+    const r = plan(busy, 'proc-stat')
     if (held === null || r.slots > held || r.slots < held - 1) held = r.slots
     return held === r.slots ? r : { ...r, slots: held }
   }
+}
+
+/**
+ * Stateful live sizer over `probe`: `(inflight) => reading` for the next unit start. The pool's own `inflight` units
+ * are subtracted from the node's busy cores (they are inside the measurement), so a node running nothing but this pool
+ * keeps every slot.
+ */
+export function createLiveSlotGovernor(
+  requested: number,
+  probe: CpuProbe,
+): (inflight: number) => LiveSlotReading {
+  positiveInt('requested', requested)
+  const governor = createSmoothedGovernor({ ...probe, statCores: probe.cores }, null)
+  return inflight =>
+    governor((nodeBusy, source) => {
+      const plan = planDynamicTestSlots({
+        requested,
+        cores: probe.cores(),
+        busyCores: Math.max(0, nodeBusy - inflight),
+      })
+      return { ...withReservedFloor(plan, probe.reservedCores()), source }
+    })
+}
+
+/** Share of host cores that concurrent test children of ALL runners on one host may occupy. */
+const TEST_SLOT_CORE_SHARE = 0.8
+/** Cores charged to the heaviest test child: `testSlotWeight` clamps the measured CPU/wall ratio to `1..4`. */
+export const TEST_SLOT_HEAVY_CORES = 4
+
+/** `KOVO_TEST_SLOTS`: the operator's fixed slot count (integer >= 1), else null. */
+function operatorTestSlots(envSlots: string | undefined): number | null {
+  const n = Number(String(envSlots ?? '').trim() || Number.NaN)
+  return Number.isInteger(n) && n >= 1 ? n : null
+}
+
+/** The most test-child slots a host offers: `KOVO_TEST_SLOTS` wins, else `floor(0.8 * cores)` (min 1). Pure. */
+export function hostTestSlotCount(o: { nproc?: number; envSlots?: string }): number {
+  const cores = o.nproc !== undefined && o.nproc > 0 ? Math.floor(o.nproc) : 1
+  return operatorTestSlots(o.envSlots) ?? Math.max(1, Math.floor(cores * TEST_SLOT_CORE_SHARE))
+}
+
+/**
+ * `${KOVO_CACHE_DIR:-$HOME/.cache/kovo}/test-slots`. Hermetic suites get a sandboxed `KOVO_CACHE_DIR`, so a runner
+ * nested inside a test never waits on (or deadlocks against) the slots its own parent runner holds. Pure given env.
+ */
+function testSlotDir(env: NodeJS.ProcessEnv): string {
+  const cache =
+    String(env.KOVO_CACHE_DIR ?? '').trim() ||
+    join(String(env.HOME ?? '').trim() || homedir(), '.cache', 'kovo')
+  return join(cache, 'test-slots')
+}
+
+export interface HostSlotCapacityPlan {
+  readonly slots: number
+  /** `hostTestSlotCount`: the capacity of a node that runs nothing but tests. */
+  readonly ceiling: number
+  readonly cores: number
+  readonly outsideCores: number
+}
+
+/**
+ * Pure live capacity: the test share of the cores minus the cores busy OUTSIDE held test slots, at most the ceiling.
+ * Never below the heaviest child's weight, so every child always fits a pool that drains.
+ */
+export function planHostSlotCapacity(o: {
+  readonly cores: number
+  readonly outsideCores: number
+}): HostSlotCapacityPlan {
+  const cores = positiveInt('cores', o.cores)
+  if (!Number.isFinite(o.outsideCores) || o.outsideCores < 0)
+    throw new RangeError(`outsideCores must be a finite non-negative number, got ${o.outsideCores}`)
+  const ceiling = hostTestSlotCount({ nproc: cores })
+  const free = Math.floor(cores * TEST_SLOT_CORE_SHARE - o.outsideCores)
+  const slots = Math.min(ceiling, Math.max(TEST_SLOT_HEAVY_CORES, free))
+  return { slots, ceiling, cores, outsideCores: o.outsideCores }
+}
+
+/** Host readers behind the pool capacity: `cpuTimes().busy` and `load1` exclude the held test slots' own work. */
+export interface OutsideLoadProbe extends LoadProbe {
+  /** Schedulable cores (respects a cgroup CPU quota, so it can be below `statCores`). */
+  readonly cores: () => number
+}
+
+const SLOT_FILE_RE = /^slot-\d+$/
+
+/** The pid of every slot claim in `dir`, one entry per slot; a missing dir holds none. */
+function slotHolders(dir: string): number[] {
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw err
+  }
+  return names
+    .filter(n => SLOT_FILE_RE.test(n))
+    .map(n => readPidLockHolder(join(dir, n)))
+    .filter(pid => Number.isInteger(pid))
+}
+
+/**
+ * This host's load outside the test slots held in `dir`. A holder's CPU counts from the second sample that sees it, so
+ * a runner that just arrived reads as outside load for one window (the EWMA damps it).
+ */
+function outsideLoadProbe(dir: string): OutsideLoadProbe {
+  let heldTicks = 0
+  let seen: ReadonlyMap<number, number> = new Map()
+  return {
+    cores: () => availableParallelism(),
+    statCores: () => cpus().length,
+    cpuTimes: () => {
+      const node = readProcStatCpu()
+      if (node === null) return null
+      const trees = procTreeTicks(new Set(slotHolders(dir)))
+      for (const [pid, ticks] of trees) heldTicks += Math.max(0, ticks - (seen.get(pid) ?? ticks))
+      seen = trees
+      return { busy: node.busy - heldTicks, total: node.total }
+    },
+    load1: () => Math.max(0, loadavg()[0] - slotHolders(dir).length),
+    now: () => performance.now(),
+  }
+}
+
+export type HostSlotReading =
+  | { readonly kind: 'operator'; readonly slots: number }
+  | (HostSlotCapacityPlan & { readonly kind: 'live'; readonly source: BusySource })
+
+/** Live pool capacity over `probe`; the first window opens now, so it has usually closed by the first claim. */
+export function createHostSlotCapacity(probe: OutsideLoadProbe): () => HostSlotReading {
+  const governor = createSmoothedGovernor(probe, hostTestSlotCount({ nproc: probe.cores() }))
+  const read = (): HostSlotReading =>
+    governor((outsideCores, source) => ({
+      kind: 'live',
+      ...planHostSlotCapacity({ cores: probe.cores(), outsideCores }),
+      source,
+    }))
+  read()
+  return read
+}
+
+/** This host's shared test-slot pool: where it lives, its ceiling, its capacity now, and this run's reservation. */
+export function hostTestSlots(env: NodeJS.ProcessEnv) {
+  const dir = testSlotDir(env)
+  const fixed = operatorTestSlots(env.KOVO_TEST_SLOTS)
+  const slots = hostTestSlotCount({ nproc: availableParallelism(), envSlots: env.KOVO_TEST_SLOTS })
+  const read: () => HostSlotReading =
+    fixed === null
+      ? createHostSlotCapacity(outsideLoadProbe(dir))
+      : () => ({ kind: 'operator', slots: fixed })
+  return { dir, slots, read, reservedSlots: Math.min(slots, gateShardReservedCores(env)) }
 }
 
 export const USAGE = 'Usage: node scripts/lib/dynamic-test-slots.mts --requested <N>\n'
@@ -231,9 +386,10 @@ export async function main(
     return 64
   }
   const governor = createLiveSlotGovernor(Number(argv[1]), hostCpuProbe())
+  const hostPool = hostTestSlots(process.env)
   const first = governor(0)
   if (first.source !== 'load1-no-procfs') await new Promise(res => setTimeout(res, CPU_SAMPLE_MS))
-  out(`${JSON.stringify(governor(0))}\n`)
+  out(`${JSON.stringify({ ...governor(0), hostPool: hostPool.read() })}\n`)
   return 0
 }
 
