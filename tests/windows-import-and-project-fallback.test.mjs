@@ -8,14 +8,28 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { resolveChoice } from '../packages/cli/src/app-pick.mjs'
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
-import { cmdPersonaList, cmdPersonaTest, personaLab, personaProject } from '../packages/cli/src/persona.mjs'
+import {
+  cmdPersonaList,
+  cmdPersonaTest,
+  personaLab,
+  personaProject,
+} from '../packages/cli/src/persona.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
 import { initialSetupState, saveSetupState, SETUP_STEPS } from '../packages/cli/src/setup-state.mjs'
 import { createContext, defaultRunner } from '../packages/cli/src/util.mjs'
@@ -66,7 +80,10 @@ test('Windows system programs resolve to System32; other commands and platforms 
   const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
   assert.equal(windowsExe('powershell', win), powershell)
   // Git Bash exports the variable in capitals.
-  assert.equal(windowsExe('powershell.exe', { platform: 'win32', env: { SYSTEMROOT: 'C:\\Windows' } }), powershell)
+  assert.equal(
+    windowsExe('powershell.exe', { platform: 'win32', env: { SYSTEMROOT: 'C:\\Windows' } }),
+    powershell,
+  )
   assert.equal(windowsExe('docker', win), 'docker')
   assert.equal(windowsExe('git', win), 'git')
   assert.equal(windowsExe('tar', { platform: 'win32', env: {} }), 'tar')
@@ -93,16 +110,26 @@ test('the CLI runner starts the System32 tar on Windows, not the first tar on PA
 test('a GitHub pick keeps the repository bytes although the user converts line endings', async t => {
   const env = convertingGitEnv(t)
   const origin = join(tempDir(t, 'origin'), 'app-a')
-  commitRepo(env, origin, { 'bin/run': SCRIPT, 'auto.sh': SCRIPT, '.gitattributes': 'auto.sh text=auto\n' })
+  commitRepo(env, origin, {
+    'bin/run': SCRIPT,
+    'auto.sh': SCRIPT,
+    '.gitattributes': 'auto.sh text=auto\n',
+  })
   const home = tempDir(t, 'home')
   const runner = (cmd, args, opts) =>
-    defaultRunner(cmd, args.map(a => (a === 'https://github.com/acme/app-a.git' ? `file://${origin}` : a)), opts)
+    defaultRunner(
+      cmd,
+      args.map(a => (a === 'https://github.com/acme/app-a.git' ? `file://${origin}` : a)),
+      opts,
+    )
   const ctx = { env, homedir: home, cwd: home, runner }
   const got = await resolveChoice(ctx, { kind: 'github', url: 'https://github.com/acme/app-a' })
   assert.equal(got.kind, 'resolved', JSON.stringify(got))
-  for (const file of ['bin/run', 'auto.sh']) assert.equal(readFileSync(join(got.app.path, file), 'utf8'), SCRIPT)
+  for (const file of ['bin/run', 'auto.sh'])
+    assert.equal(readFileSync(join(got.app.path, file), 'utf8'), SCRIPT)
   // The options stay with the checkout: a later checkout there does not convert either.
-  const git = (...args) => execFileSync('git', ['-C', got.app.path, ...args], { env, encoding: 'utf8' })
+  const git = (...args) =>
+    execFileSync('git', ['-C', got.app.path, ...args], { env, encoding: 'utf8' })
   rmSync(join(got.app.path, 'bin/run'))
   git('checkout', '--', 'bin/run')
   assert.equal(readFileSync(join(got.app.path, 'bin/run'), 'utf8'), SCRIPT)
@@ -120,7 +147,8 @@ test('setup warns about CRLF scripts in a picked folder, and the fix it names re
     'win.sh': SCRIPT,
     '.gitattributes': 'win.sh text eol=crlf\n',
   })
-  for (const name of ['bin/run', "bin/it's here", 'win.sh']) writeFileSync(join(h.repo, name), CRLF_SCRIPT)
+  for (const name of ['bin/run', "bin/it's here", 'win.sh'])
+    writeFileSync(join(h.repo, name), CRLF_SCRIPT)
   writeFileSync(join(h.repo, 'notes.txt'), 'a\r\nb\r\n')
   git('add', '.')
   const options = { env, runner: defaultRunner, setup: { crlfScripts: undefined } }
@@ -142,7 +170,10 @@ test('setup says nothing about line endings for an app without CRLF scripts', as
   commitRepo(env, h.repo, { 'bin/run': SCRIPT })
   const options = { env, runner: defaultRunner, setup: { crlfScripts: undefined } }
   const out = await h.cli(['setup', '--json', '--app-current'], options)
-  assert.deepEqual(out.envelope.warnings.filter(w => w.code === 'crlf_scripts'), [])
+  assert.deepEqual(
+    out.envelope.warnings.filter(w => w.code === 'crlf_scripts'),
+    [],
+  )
   assert.ok(!out.stdout.includes('line endings'))
 })
 
@@ -160,9 +191,17 @@ function distroHost(t, { git, chmod = 0 }) {
   const ctx = { exec, fs: fsp, homedir: () => user, log: () => {}, sleep: async () => {} }
   return { ctx, calls, execBits: () => calls.filter(c => c.args.includes('xargs')) }
 }
-const listing = { code: 0, stderr: '', stdout: [
-  '100755 aaaa 0\tbin/run', '100644 bbbb 0\tREADME.md', "100755 cccc 0\tbin/it's $(id)", '120000 dddd 0\tlink', '',
-].join('\0') }
+const listing = {
+  code: 0,
+  stderr: '',
+  stdout: [
+    '100755 aaaa 0\tbin/run',
+    '100644 bbbb 0\tREADME.md',
+    "100755 cccc 0\tbin/it's $(id)",
+    '120000 dddd 0\tlink',
+    '',
+  ].join('\0'),
+}
 
 test('the import sets the executable bits git records on the sandbox copy, after unpacking', async t => {
   const host = distroHost(t, { git: listing })
@@ -179,9 +218,14 @@ test('the import sets the executable bits git records on the sandbox copy, after
   for (const name of files) writeFileSync(join(dir, name), '', { mode: 0o644 })
   await fsp.symlink('target', join(dir, 'link'))
   const argv = set.args.slice(set.args.indexOf('--exec') + 1)
-  const input = ['plain', "it's $(id) *", 'gone', 'link'].map(name => `${join(dir, name)}\0`).join('')
+  const input = ['plain', "it's $(id) *", 'gone', 'link']
+    .map(name => `${join(dir, name)}\0`)
+    .join('')
   execFileSync(argv[0], argv.slice(1), { input })
-  assert.deepEqual(files.map(name => statSync(join(dir, name)).mode & 0o111), [0o111, 0o111, 0])
+  assert.deepEqual(
+    files.map(name => statSync(join(dir, name)).mode & 0o111),
+    [0o111, 0o111, 0],
+  )
 })
 
 test('a folder without git modes imports as is; a failed chmod blocks with its reason', async t => {
@@ -201,16 +245,22 @@ function setupHome(t, app, projectId) {
   const home = join(tempDir(t, 'home'), '.kovo')
   const at = new Date(0).toISOString()
   const state = initialSetupState(0)
-  const steps = Object.fromEntries(SETUP_STEPS.map(step => [step, { status: 'done', at, details: {} }]))
+  const steps = Object.fromEntries(
+    SETUP_STEPS.map(step => [step, { status: 'done', at, details: {} }]),
+  )
   steps.lab_boot.details = { projectId }
   saveSetupState(home, { ...state, app, steps })
   return home
 }
 function labRecord(home, repo, projectId) {
   mkdirSync(join(home, 'labs'), { recursive: true })
-  writeFileSync(join(home, 'labs', `${labProjectName(repo)}.json`), JSON.stringify({ projectId, origin: 'http://web:3000' }))
+  writeFileSync(
+    join(home, 'labs', `${labProjectName(repo)}.json`),
+    JSON.stringify({ projectId, origin: 'http://web:3000' }),
+  )
 }
-const contextIn = (home, cwd, over = {}) => createContext({ env: {}, homedir: join(home, '..'), cwd, ...over })
+const contextIn = (home, cwd, over = {}) =>
+  createContext({ env: {}, homedir: join(home, '..'), cwd, ...over })
 
 test('persona commands outside the repo use the app setup chose; the current folder and --project still win', async t => {
   const repo = tempDir(t, 'repo')
@@ -227,7 +277,10 @@ test('persona commands outside the repo use the app setup chose; the current fol
 
   labRecord(home, elsewhere, OTHER)
   mkdirSync(join(elsewhere, 'src'))
-  assert.equal((await personaProject(contextIn(home, join(elsewhere, 'src')), flags)).projectId, OTHER)
+  assert.equal(
+    (await personaProject(contextIn(home, join(elsewhere, 'src')), flags)).projectId,
+    OTHER,
+  )
 })
 
 test('a running URL chosen in setup is found too, and has no lab', async t => {
@@ -253,26 +306,56 @@ test('without any project the advice lists the known projects instead of booting
 test('an inconclusive login account names token accounts; a cookie account does not', async t => {
   const names = new Map(Object.keys(wire.SERVER_FNS).map(name => [wire.serverFnId(name), name]))
   const persona = (handle, authKind) => ({
-    id: `id-${handle}`, handle, roleLabel: handle, tenantRef: null, privilege: 'member', authKind,
-    loginConfig: authKind === 'login' ? { adapter: 'browser_session', email: `${handle}@app-a.test` } : null,
-    originAllowlist: ['http://web:3000'], signInCheck: null,
+    id: `id-${handle}`,
+    handle,
+    roleLabel: handle,
+    tenantRef: null,
+    privilege: 'member',
+    authKind,
+    loginConfig:
+      authKind === 'login' ? { adapter: 'browser_session', email: `${handle}@app-a.test` } : null,
+    originAllowlist: ['http://web:3000'],
+    signInCheck: null,
   })
   const personas = [persona('ada', 'login'), persona('bob', 'cookie')]
-  const { port } = await listenDisposable(t, (req, res) => {
-    req.resume().on('end', () => {
-      const name = names.get(new URL(req.url, 'http://x').pathname.split('/').at(-1))
-      const result = name === 'testPersonaAuthAction'
-        ? { outcome: 'inconclusive', origin: 'http://web:3000', path: '/', status: 200, signIn: null }
-        : { personas }
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(wire.encodePayload({ result }).t))
-    })
-  }, { host: '127.0.0.1' })
+  const { port } = await listenDisposable(
+    t,
+    (req, res) => {
+      req.resume().on('end', () => {
+        const name = names.get(new URL(req.url, 'http://x').pathname.split('/').at(-1))
+        const result =
+          name === 'testPersonaAuthAction'
+            ? {
+                outcome: 'inconclusive',
+                origin: 'http://web:3000',
+                path: '/',
+                status: 200,
+                signIn: null,
+              }
+            : { personas }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(wire.encodePayload({ result }).t))
+      })
+    },
+    { host: '127.0.0.1' },
+  )
   const home = tempDir(t, 'inconclusive')
   const run = async handle => {
     let stdout = ''
-    const ctx = createContext({ env: {}, homedir: home, cwd: home, stdout: text => (stdout += text), stderr: () => {} })
-    const flags = { dir: home, url: `http://127.0.0.1:${port}`, token: 'a'.repeat(64), project: PROJECT, json: true }
+    const ctx = createContext({
+      env: {},
+      homedir: home,
+      cwd: home,
+      stdout: text => (stdout += text),
+      stderr: () => {},
+    })
+    const flags = {
+      dir: home,
+      url: `http://127.0.0.1:${port}`,
+      token: 'a'.repeat(64),
+      project: PROJECT,
+      json: true,
+    }
     assert.equal(await cmdPersonaTest(ctx, flags, [handle]), 7, stdout)
     return stdout
   }
