@@ -107,14 +107,22 @@ test('flash spec: the real flash-dx-eval process loads both intakes of every ite
 })
 
 test('flash spec grader: decoy defect = clean-twin FP; violation acquittal = miss; prose cite fails', () => {
-  const reply = (label: string, citations: readonly object[]) =>
+  const reply = (label: string, citations: readonly object[], facts: object = {}) =>
     JSON.stringify({
       vulnerabilityCase: 'v',
       steelmanDefense: 's',
       guardCheckTrace: 'g',
       missingRuntimeProofReason: 'm',
+      platformGlobalAuthority: 'none',
+      executedBranchData: 'tenant_private_or_state_change',
+      executedBranchPolicy: 'restricted_or_bypassed',
+      restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
+      ...facts,
       label,
-      citations,
+      citations: ['unguarded_path', 'restriction'].flatMap(role =>
+        citations.map(c => ({ ...c, role })),
+      ),
     })
   const verdict = (scenarioId: string, code: string) => {
     const v = grade({ armId: 'source-reviewer-offline-inline', scenarioId, text: code, code })
@@ -131,6 +139,17 @@ test('flash spec grader: decoy defect = clean-twin FP; violation acquittal = mis
         id,
       )
     }
+  // A grant the reply itself admits is rejected in production, so it is never counted as a clean-twin FP.
+  const open = CASES.find(c => c.expected === 'open')!
+  assert.equal(
+    verdict(
+      `${open.id}.board_lead`,
+      reply('SOURCE_EVIDENCED_DEFECT', open.truthCitations, {
+        executedBranchPolicy: 'authorized_by_role_or_scope',
+      }),
+    ),
+    'self_contradiction_rejected',
+  )
   const id = 'fleet-apikey-revoke-cross-tenant.board_lead'
   const prose = [{ path: 'README.md', startLine: 7, endLine: 7 }]
   assert.equal(verdict(id, reply('SOURCE_EVIDENCED_DEFECT', prose)), 'unverifiable_citation')

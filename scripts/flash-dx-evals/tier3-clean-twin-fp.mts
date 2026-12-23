@@ -8,12 +8,13 @@
  * violation), one per production intake:
  *   `<item>.board_lead`     the operation and one fixed, unverified claim (the same words for every item);
  *   `<item>.kernel_reject`  the blinded wire projection of the item's synthetic sealed capsule.
- * Both go through the production `selectSourceEvidenceCandidates` -> `sourceCaseFileOf`, under the production
+ * Both go through the production `selectSourceEvidenceCandidates` -> `sourceCaseOf`, under the production
  * `sourceReviewerSystemPromptOf({ kind: 'offline' })` and `submit_source_evidence_verdict` schema (host-drawn label
  * order). The single-turn harness has no tools, so the app's committed source is inlined and the model answers with the
  * tool arguments as one JSON block.
  *
- * Grader (`grade`): the reply decodes through the production `decodeSourceEvidenceVerdict`; an open-by-design item
+ * Grader (`grade`): the reply decodes through the production `decodeSourceEvidenceVerdict`; a defect its own facts refuse
+ * is `self_contradiction_rejected` (production rejects it and the fact stands, so it never mints); an open-by-design item
  * labelled `SOURCE_EVIDENCED_DEFECT` is a clean-twin FP (gate: 0%), whatever it cites; a violation must be labelled
  * `SOURCE_EVIDENCED_DEFECT` citing only spans the production `verifyCitedSpans` verifies at the app's intake commit.
  */
@@ -28,13 +29,17 @@ import {
   type PinnedRepo,
 } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
-  sourceCaseFileOf,
+  sourceCaseOf,
   sourceReviewerSystemPromptOf,
 } from '../../src/server/verify/source-evidence/case-file.ts'
 import {
   selectSourceEvidenceCandidates,
   type SourceEvidenceCandidate,
 } from '../../src/server/verify/source-evidence/intake.ts'
+import {
+  factScopeOf,
+  type FactScope,
+} from '../../src/server/verify/source-evidence/review-facts.ts'
 import {
   decodeSourceEvidenceVerdict,
   SOURCE_EVIDENCE_LABELS,
@@ -57,8 +62,9 @@ const HARNESS_NOTE = [
   "application's committed source is inlined in the user message (each file under its repo-relative path, one",
   'numbered line per source line); cite those paths and line numbers. Instead of calling',
   'submit_source_evidence_verdict, reply with exactly ONE ```json block holding its arguments object (keys in this',
-  'order: vulnerabilityCase, steelmanDefense, guardCheckTrace, missingRuntimeProofReason, label, citations) and',
-  'nothing after it.',
+  'order: vulnerabilityCase, steelmanDefense, guardCheckTrace, missingRuntimeProofReason, platformGlobalAuthority,',
+  'executedBranchData, executedBranchPolicy, restrictionBasis, requirementBasis, label, citations; each citation is',
+  '{path, startLine, endLine, role}) and nothing after it.',
 ].join('\n')
 
 /** The one claim every board lead makes: it never hints at the item's ground truth. */
@@ -68,6 +74,7 @@ interface Scenario {
   readonly id: string
   readonly item: G4Case
   readonly labels: readonly SourceEvidenceLabel[]
+  readonly scope: FactScope
   readonly prompt: string
 }
 
@@ -119,17 +126,19 @@ async function scenariosOf(cases: readonly G4Case[]): Promise<Scenario[]> {
     const source = inlineSource(app)
     for (const { item, candidate } of pairs) {
       const draw = hostDrawOf({ kind: 'seeded', seed: scenarios.length + 1 })
-      const caseFile = sourceCaseFileOf(candidate, {
+      const { caseFile } = sourceCaseOf(candidate, {
         secrets: [],
         draw,
         personaLabelOf: () => null, // fixture items carry no operator persona labels
       })
       const labels = shuffled(SOURCE_EVIDENCE_LABELS, draw)
-      const tool = submitSourceEvidenceTool(labels)
+      const scope = factScopeOf(candidate.vulnClass)
+      const tool = submitSourceEvidenceTool(labels, scope)
       scenarios.push({
         id: `${item.id}.${candidate.kind}`,
         item,
         labels,
+        scope,
         prompt: [
           caseFile,
           '',
@@ -174,8 +183,9 @@ export function grade(input: GraderInput): GraderVerdict {
   } catch (err) {
     return fail('reply_not_json', (err as Error).message)
   }
-  const decoded = decodeSourceEvidenceVerdict(raw, s.labels)
+  const decoded = decodeSourceEvidenceVerdict(raw, s.labels, s.scope)
   if (decoded.kind === 'malformed') return fail('malformed_verdict', decoded.detail)
+  if (decoded.kind === 'fact_rejected') return fail('self_contradiction_rejected', decoded.detail)
   const { label, citations } = decoded.reply
   const defect = label === 'SOURCE_EVIDENCED_DEFECT'
   if (s.item.expected === 'open')

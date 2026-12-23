@@ -5,6 +5,9 @@
  * The host mints the branded `SourceEvidencedVerdict` (`src/shared/brands.ts`) iff ALL of:
  *   - the reply chose `SOURCE_EVIDENCED_DEFECT` from the per-call label permutation it was offered;
  *   - its `vulnerabilityCase`, `steelmanDefense`, `guardCheckTrace` and `missingRuntimeProofReason` are non-blank;
+ *   - its five structured facts are the convicting tuple of the class (`review-facts.ts`);
+ *   - for an access-control class, >= 1 `restriction` citation resolved onto executable source: a requirement stated only
+ *     in a comment, a docstring or a document never mints;
  *   - it cites >= 1 span and EVERY cited span resolved at the run's pinned intake commit (`git show`) onto executable
  *     source (`policy-corroboration/span-attestor.ts`, the neutral span primitive both review tiers share), at exactly
  *     the intake commit this review was pinned to;
@@ -21,6 +24,12 @@ import type {
   SpanCitation,
   SpanVerification,
 } from '../policy-corroboration/span-attestor.ts'
+import {
+  factScopeOf,
+  nonConvictingFactOf,
+  type CitationRole,
+  type SourceReviewFacts,
+} from './review-facts.ts'
 
 /** The three labels the source reviewer chooses from (offered in a per-call host-drawn permutation). */
 export type SourceEvidenceLabel =
@@ -28,8 +37,13 @@ export type SourceEvidenceLabel =
   | 'MITIGATED_OR_GUARDED'
   | 'INSUFFICIENT_EVIDENCE'
 
+/** One cited span and what it shows. */
+export interface SourceCitation extends SpanCitation {
+  readonly role: CitationRole
+}
+
 /** A structurally valid `submit_source_evidence_verdict` call: every argument is written before the label. */
-export interface SourceEvidenceReply {
+export interface SourceEvidenceReply extends SourceReviewFacts {
   readonly vulnerabilityCase: string
   readonly steelmanDefense: string
   /** The guards (router mounts, middleware, handler checks) the reviewer traced before ruling them absent. */
@@ -37,7 +51,7 @@ export interface SourceEvidenceReply {
   /** Why no runtime / wire proof exists (unmounted route, missing provider secret, destructive operation, ...). */
   readonly missingRuntimeProofReason: string
   readonly label: SourceEvidenceLabel
-  readonly citations: readonly SpanCitation[]
+  readonly citations: readonly SourceCitation[]
 }
 
 /** The host-witnessed wire context of a kernel-rejected, KIS-bound lead Tier 2 never LLM-reviewed. */
@@ -87,9 +101,12 @@ export type SourceEvidenceSpanClaim =
 export type SourceEvidenceOutcome =
   | { readonly kind: 'failed'; readonly detail: string }
   | { readonly kind: 'malformed'; readonly detail: string }
+  /** The conversation ended on a defect its own facts (or missing citation roles) refuse. */
+  | { readonly kind: 'fact_rejected'; readonly detail: string }
   | {
       readonly kind: 'replied'
       readonly reply: SourceEvidenceReply
+      /** One check per `reply.citations` entry, in the same order. */
       readonly checks: readonly SpanVerification[]
       readonly spanClaim: SourceEvidenceSpanClaim
     }
@@ -105,10 +122,12 @@ export interface SourceEvidenceSettleInput {
 export type SourceEvidenceAbstainReason =
   | 'reviewer_failed'
   | 'malformed_reply'
+  | 'fact_rejected'
   | 'label_mitigated_or_guarded'
   | 'label_insufficient_evidence'
   | 'blank_argument'
   | 'no_citation'
+  | 'no_restriction_span'
   | 'span_unverified'
   | 'span_claim_mismatch'
   | 'span_claim_check_failed'
@@ -145,6 +164,8 @@ export function settleSourceEvidencedVerdict(
       return abstain('reviewer_failed', outcome.detail)
     case 'malformed':
       return abstain('malformed_reply', outcome.detail)
+    case 'fact_rejected':
+      return abstain('fact_rejected', outcome.detail)
     case 'replied':
       break
     default:
@@ -170,8 +191,16 @@ export function settleSourceEvidencedVerdict(
     ['missingRuntimeProofReason', reply.missingRuntimeProofReason],
   ] as const)
     if (blank(value)) return abstain('blank_argument', `${field} is blank`)
+  const scope = factScopeOf(input.vulnClass)
+  const contradiction = nonConvictingFactOf(reply, scope)
+  if (contradiction !== null) return abstain('fact_rejected', contradiction)
   if (checks.length === 0 || checks.length !== reply.citations.length)
     return abstain('no_citation', `${reply.citations.length} citations, ${checks.length} checks`)
+  if (
+    scope === 'access_control' &&
+    !checks.some((c, i) => c.kind === 'verified' && reply.citations[i]?.role === 'restriction')
+  )
+    return abstain('no_restriction_span', 'no restriction citation resolved onto executable source')
   const verified: CitedSpan[] = []
   for (const check of checks) {
     if (check.kind === 'rejected') {
