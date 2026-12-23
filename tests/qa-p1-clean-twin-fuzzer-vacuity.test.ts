@@ -5,7 +5,8 @@
  *
  * 1. the DB-Ownership & Frame-Stability sub-cube with 0 realized cells (or an axis value no seed realized);
  * 2. the Auth-Lifecycle invariants with 0 checked invariants (or one invariant, e.g. `403_revocation`, no seed realized);
- * 3. a full run whose twin-cell scenario seeds got 0 applied mutants while corpus seeds alone carried `appliedCount`.
+ * 3. a full run whose twin-cell scenario seeds got 0 applied mutants while corpus seeds alone carried `appliedCount`;
+ * 4. the DB-create sub-cube with 0 seeds, 0 realized cells, or a Family M variant point no seed realized alone.
  *
  * Each case below drives the real exit logic with the minimal report that reproduces the blind spot; the full in-process
  * `main` run in `tests/kernel-clean-twin-fuzzer.test.ts` proves this tree stays OK and non-vacuous on every gated lane.
@@ -21,6 +22,7 @@ import type {
   LifecycleReport,
   ModelReport,
 } from '../scripts/lib/clean-twin-model-checker.mts'
+import type { DbCreateCubeReport } from '../scripts/lib/clean-twin-model-dbcreate.mts'
 
 const SCENARIO = 'tests/parity/tp-scenarios/app-a.json#intra_tenant_rbac.0'
 const CORPUS = 'tests/parity/corpus/app-b.json'
@@ -64,6 +66,17 @@ const lifecycle: LifecycleReport = {
   unrealizedInvariants: [],
   counterexamples: [],
 }
+const dbCreate: DbCreateCubeReport = {
+  seeds: 1,
+  arms: 12,
+  points: 23,
+  cells: 89,
+  skippedBaselines: [],
+  realized: 85,
+  unrealized: 4,
+  unrealizedPoints: [],
+  counterexamples: [],
+}
 const clean: FuzzerRun = {
   report: fuzz([
     { fixture: SCENARIO, mutator: 'swap403To401', rejectedBy: 'x' },
@@ -72,6 +85,7 @@ const clean: FuzzerRun = {
   model,
   dbFrame,
   lifecycle,
+  dbCreate,
   property: null,
   scenarioSeeds: [SCENARIO],
   elapsedMs: 1,
@@ -128,7 +142,10 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     const lane = { worlds: 8, seed: 7, workers: 2, applied: 8, vacant: 0, depths: [3, 3, 2] }
     const ok = settle({ ...clean, property: { ...lane, counterexamples: [] } })
     assert.equal(ok.status, 0, ok.stderr)
-    assert.match(ok.stdout, /lifecycle_checked=3 property_worlds=8 elapsedMs=/)
+    assert.match(
+      ok.stdout,
+      /db_create_realized=85 lifecycle_checked=3 property_worlds=8 elapsedMs=/,
+    )
     const vacuous = settle({
       ...clean,
       property: { ...lane, applied: 0, vacant: 8, counterexamples: [] },
@@ -164,6 +181,42 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     assert.equal(noSeeds.status, 2, noSeeds.stdout)
     // `--fast` (scenarioSeeds: null) never runs the twin-cell lane, so corpus seeds alone are its full fuzz.
     assert.equal(settle({ ...clean, report: corpusOnly, scenarioSeeds: null }).status, 0)
+  })
+
+  test('proof 4: a DB-create sub-cube with no seed, no realized cell or an unrealized point is VACUOUS', () => {
+    for (const [patch, want] of [
+      [
+        { seeds: 0, realized: 0, unrealized: 0 },
+        /VACUOUS db-create check: 0 seed\(s\), 0 realized/,
+      ],
+      [{ realized: 0, unrealized: 89 }, /VACUOUS db-create check: 1 seed\(s\), 0 realized/],
+      [
+        { unrealizedPoints: ['dbRowCanaryTo31Hex(drop_first_nibble)'] },
+        /VACUOUS db-create check: .*\[dbRowCanaryTo31Hex\(drop_first_nibble\)\]/,
+      ],
+    ] as const) {
+      const r = settle({ ...clean, dbCreate: { ...dbCreate, ...patch } })
+      assert.equal(r.status, 2, r.stdout)
+      assert.match(r.stderr, want)
+    }
+    const cell = [
+      'dbRowConcurrentDelta(third_tenant_insert)',
+      'dbRowSideTableSameKey(owner_side_row)',
+    ]
+    const fp = settle({
+      ...clean,
+      dbCreate: { ...dbCreate, counterexamples: [{ seed: CORPUS, cell, confirmed: true }] },
+    })
+    assert.equal(fp.status, 1, fp.stdout)
+    const line = fp.stderr.split('\n').find(l => l.startsWith('CLEAN_TWIN_FP {"dbCreate"'))
+    assert.ok(line, fp.stderr)
+    assert.deepEqual(JSON.parse(line.slice('CLEAN_TWIN_FP '.length)).dbCreate.cell, cell)
+    const skipped = settle({
+      ...clean,
+      dbCreate: { ...dbCreate, skippedBaselines: [{ seed: 'dbc-seed', rejectedBy: 'r3' }] },
+    })
+    assert.equal(skipped.status, 0, skipped.stderr)
+    assert.match(skipped.stderr, /db-create seed dbc-seed does not confirm \(r3\)/)
   })
 
   test('skipped DB-frame and lifecycle baselines are reported, never dropped', () => {

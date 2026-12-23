@@ -18,7 +18,9 @@
  * (no seam pool, `<5s`); the full run adds the twin-cell scenario seeds. The same lane runs the 48-cell
  * DB-Ownership & Frame-Stability sub-cube over the host DB row bracket seeds (each live red-team finding pinned in the
  * shrink-only `KNOWN_LIVE_DB_FRAME` prints a `KNOWN_LIVE_P0` line instead of failing; a stale pin fails) and the
- * Auth-Lifecycle invariant (`403_revocation`) over the corpus.
+ * Auth-Lifecycle invariant (`403_revocation`) over the corpus. Every DB-plane owner-create TP of the corpus (a
+ * `tenancyPin` sealing a `db_create_span`) seeds the DB-create sub-cube (`clean-twin-model-dbcreate.mts`): every variant
+ * of the 12 Family M arms (`clean-twin-mutators-dbrow.mts`) alone and stacked in pairs, each one realized.
  *
  * Exit 0: every applied mutant and every realized must-reject model cell rejected (0 FP), at least one mutator applied.
  * Exit 1: a mutant confirmed; stderr carries each exact `{ fixture, mutator, confirmed: true }` counterexample, and
@@ -50,7 +52,8 @@ import {
   loadAllCorpusSeeds,
   modelSeedsOf,
 } from './lib/clean-twin-corpus-seeds.mts'
-import { runFuzzShards } from './lib/clean-twin-fuzz-shards.mts'
+import { evaluateFuzzSubject, runFuzzShards } from './lib/clean-twin-fuzz-shards.mts'
+import { modelCheckDbCreate, type DbCreateCubeReport } from './lib/clean-twin-model-dbcreate.mts'
 import { runModelShards } from './lib/clean-twin-model-shards.mts'
 import { runPropertyWorlds, type PropertyReport } from './lib/clean-twin-property-fuzzer.mts'
 import {
@@ -220,6 +223,7 @@ async function runLanes(
   let misses: SeedMiss[] = []
   let dbFrame: DbFrameReport | null = null
   let lifecycle: LifecycleReport | null = null
+  let dbCreate: DbCreateCubeReport | null = null
   let modelRun: Promise<ModelReport> | null = null
   let worlds: Promise<PropertyReport> | null = null
   let scenarioSeeds: readonly string[] | null = null
@@ -239,6 +243,7 @@ async function runLanes(
       worlds?.catch(() => undefined)
       dbFrame = modelCheckDbFrame(dbFrameSeeds(), DB_FRAME_EVALUATORS)
       lifecycle = checkLifecycleInvariants(corpus.lifecycle)
+      dbCreate = modelCheckDbCreate(corpus.dbCreate, evaluateFuzzSubject)
       fixtures = [...corpus.causal, ...fixtures]
     }
     if (args.scenarios && !args.fast && lane.kind === 'twin_cells') {
@@ -287,6 +292,7 @@ async function runLanes(
       model: modelEnd.value,
       dbFrame,
       lifecycle,
+      dbCreate,
       property: worldsEnd.value,
       scenarioSeeds,
       elapsedMs,
@@ -302,6 +308,8 @@ export interface FuzzerRun {
   readonly model: ModelReport | null
   readonly dbFrame: DbFrameReport | null
   readonly lifecycle: LifecycleReport | null
+  /** The DB-create sub-cube over the corpus DB-plane owner-create seeds (`null`: `--no-scenarios`). */
+  readonly dbCreate: DbCreateCubeReport | null
   /** The seeded property worlds (`null`: `--no-scenarios` or `--worlds 0`). */
   readonly property: PropertyReport | null
   /** The confirmed twin-cell scenario seeds (full run only; `null` under `--fast` / `--no-scenarios`). */
@@ -314,15 +322,16 @@ export interface FuzzerRun {
  * The run's exit code (0 OK, 1 FP / stale pin, 2 vacuous) plus its report lines. A lane that ran but exercised
  * nothing is vacuous, never OK: the model check with 0 realized must-reject cells, the DB frame sub-cube with 0
  * realized cells or an axis value no seed realized, the lifecycle lane with 0 checked invariants or an invariant no
- * seed realized, a full run whose
+ * seed realized, the DB-create sub-cube with 0 seeds, 0 realized cells or a Family M variant no seed realized alone, a
+ * full run whose
  * twin-cell scenario lane applied 0 mutants (corpus seeds alone never stand in for it), and a fuzz with 0 applied
  * mutants. Every skipped baseline of every lane is reported.
  */
 export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
-  const { report, model, dbFrame, lifecycle, property, elapsedMs: ms } = run
+  const { report, model, dbFrame, lifecycle, dbCreate, property, elapsedMs: ms } = run
   if (run.json)
     io.stdout(
-      `${JSON.stringify({ ...report, modelCheck: model, dbFrame, lifecycle, property, elapsedMs: ms }, null, 2)}\n`,
+      `${JSON.stringify({ ...report, modelCheck: model, dbFrame, lifecycle, dbCreate, property, elapsedMs: ms }, null, 2)}\n`,
     )
   for (const b of report.skippedBaselines)
     io.stderr(
@@ -332,6 +341,7 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
     { name: 'model', skipped: model?.skippedBaselines ?? [] },
     { name: 'db-frame', skipped: dbFrame?.skippedBaselines ?? [] },
     { name: 'lifecycle', skipped: lifecycle?.skippedBaselines ?? [] },
+    { name: 'db-create', skipped: dbCreate?.skippedBaselines ?? [] },
   ])
     for (const b of lane.skipped)
       io.stderr(
@@ -348,6 +358,7 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
     ...(model?.counterexamples ?? []).map(w => ({ model: w })),
     ...(dbFrame?.counterexamples ?? []).map(w => ({ dbFrame: w })),
     ...(lifecycle?.counterexamples ?? []).map(w => ({ lifecycle: w })),
+    ...(dbCreate?.counterexamples ?? []).map(w => ({ dbCreate: w })),
     ...(property === null
       ? []
       : property.counterexamples.map(w => ({ property: { ...w, seed: property.seed } }))),
@@ -392,6 +403,16 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
     )
     return 2
   }
+  if (
+    dbCreate !== null &&
+    (dbCreate.seeds === 0 || dbCreate.realized === 0 || dbCreate.unrealizedPoints.length > 0)
+  ) {
+    io.stderr(
+      `kernel-clean-twin-fuzzer: VACUOUS db-create check: ${dbCreate.seeds} seed(s), ${dbCreate.realized} realized ` +
+        `cell(s), unrealized point(s) [${dbCreate.unrealizedPoints.join(',')}]\n`,
+    )
+    return 2
+  }
   if (property !== null && property.applied === 0) {
     io.stderr(
       `kernel-clean-twin-fuzzer: VACUOUS property lane: ${property.worlds} world(s), 0 replayed a stacked mutant\n`,
@@ -425,6 +446,11 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
       ? ''
       : ` db_frame_cells=${dbFrame.cells} db_frame_realized=${dbFrame.realized} ` +
         `known_live_p0=${dbFrame.knownLive.length}`) +
+    (dbCreate === null
+      ? ''
+      : ` db_create_seeds=${dbCreate.seeds} db_create_arms=${dbCreate.arms} ` +
+        `db_create_points=${dbCreate.points} db_create_cells=${dbCreate.cells} ` +
+        `db_create_realized=${dbCreate.realized}`) +
     (lifecycle === null ? '' : ` lifecycle_checked=${lifecycle.checked}`) +
     (property === null ? '' : ` property_worlds=${property.worlds}`) +
     ` elapsedMs=${ms}\n`

@@ -25,6 +25,10 @@ import {
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { FuzzFixture, FuzzVerdict } from './clean-twin-mutator.mts'
 import {
+  corpusTenancyInput,
+  type PinnedCorpusCase,
+} from '../../tests/helpers/ep-corpus-tenancy-input.ts'
+import {
   FRONTIER,
   OWNER,
   OWNERSHIP_DIGEST,
@@ -46,6 +50,8 @@ export const CORPUS_REL = 'tests/parity/corpus'
 /** This checkout's corpus (a concrete root: the seeds are a function of this tree, so their reach is exact). */
 const CORPUS_DIR = fileURLToPath(new URL(`../../${CORPUS_REL}/`, import.meta.url))
 const PIN_KEY = '"causalSealerPins"'
+/** A tenancy-pinned case whose sealed host binding ledger carries a DB-plane owner-create span. */
+const DB_CREATE_KEY = '"db_create_span"'
 
 const kernel = createKernel()
 
@@ -246,25 +252,57 @@ export function corpusLifecycleSeeds(): LifecycleSeed[] {
   return loadAllCorpusSeeds().lifecycle
 }
 
-/** Both corpus seed lanes of one walk: the relational causal fuzz seeds and the Auth-Lifecycle seeds. */
+/** Every corpus seed lane of one walk: relational causal fuzz seeds, Auth-Lifecycle seeds and DB-create seeds. */
 export interface CorpusSeeds {
   readonly causal: FuzzFixture[]
   readonly lifecycle: LifecycleSeed[]
+  /**
+   * Every confirming TP `tenancyPin` case whose binding ledger seals a `db_create_span`, as the `tenancy_canary` oracle
+   * input `tests/kernel-parity-pin.test.ts` judges (`corpusTenancyInput`): the DB-plane owner-create seeds the Family M
+   * mutators (`clean-twin-mutators-dbrow.mts`) and the DB-create sub-cube rewrite.
+   */
+  readonly dbCreate: FuzzFixture[]
 }
 
 /**
- * One pass over this checkout's corpus `CORPUS_DIR` (each file read and parsed once, each TP sealer pin judged by
+ * The pinned case's `tenancy_canary` input as a JSON-plain fuzz subject when the kernel confirms it, else `null`. The
+ * pin's run-grant custody pair rides outside `TenancyCanaryInput` (a `Set` no JSON-plain mutator walk preserves) and the
+ * oracle confirms without it, so the subject is exactly the oracle's own input shape.
+ */
+function dbCreateSeedOf(file: string, parsed: PinnedCorpusCase): FuzzFixture | null {
+  if (!isRec(parsed) || parsed.side !== 'tp' || parsed.tenancyPin === undefined) return null
+  const { runGrantCustody: _custody, ...input } = corpusTenancyInput(parsed)
+  try {
+    if (!kernel.evaluateTenancyCanary(input).confirmed) return null
+  } catch {
+    return null // a kernel throw on a recorded TP is a fail-closed non-confirming seed (a parity-pin concern)
+  }
+  return {
+    fixture: `${CORPUS_REL}/${file}#tenancyPin`,
+    subject: { kind: 'oracle_input', oracle: 'tenancy_canary', input },
+  }
+}
+
+/**
+ * One pass over this checkout's corpus `CORPUS_DIR` (each file read once, each TP sealer pin judged by
  * `kernel.evaluateCausalProof` exactly once and its capsule captured from that one verdict): the relational causal
- * seeds (`corpusCausalSeeds`) and the lifecycle seeds (`corpusLifecycleSeeds`), each sorted by file then pin order.
+ * seeds (`corpusCausalSeeds`), the lifecycle seeds (`corpusLifecycleSeeds`) and the DB-create seeds, each sorted by
+ * file then pin order.
  */
 export function loadAllCorpusSeeds(): CorpusSeeds {
   const dir = CORPUS_DIR
   const causal: FuzzFixture[] = []
   const lifecycle: LifecycleSeed[] = []
+  const dbCreate: FuzzFixture[] = []
   for (const file of readdirSync(dir)
     .filter(f => f.endsWith('.json'))
     .sort()) {
     const text = readFileSync(join(dir, file), 'utf8')
+    if (text.includes(DB_CREATE_KEY)) {
+      // A corpus case is a JSON object by contract; the seed check re-reads `side` and `tenancyPin` before use.
+      const seed = dbCreateSeedOf(file, JSON.parse(text) as PinnedCorpusCase)
+      if (seed !== null) dbCreate.push(seed)
+    }
     if (!text.includes(PIN_KEY)) continue
     const parsed: unknown = JSON.parse(text)
     if (!isRec(parsed)) continue
@@ -284,7 +322,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
         lifecycle.push({ seed, subject: { kind: 'kis', snapshot }, evaluator: EITHER })
     }
   }
-  return { causal, lifecycle }
+  return { causal, lifecycle, dbCreate }
 }
 
 /** The pin's `schemaVersion: 3` capsule when the kernel confirms it (one evaluation), else null (a throw included). */
