@@ -88,7 +88,13 @@ test('parked: options bound to a variable, wrapped in as const/satisfies, spread
     `const loop = loop`,
     `test('app-g', loop, () => {})`,
   ].join('\n')
-  assert.deepEqual(parkedOf(text), ['2 { skip:', '5 { todo:', '6 { skip:', '7 { todo:', '9 { skip:'])
+  assert.deepEqual(parkedOf(text), [
+    '2 { skip:',
+    '5 { todo:',
+    '6 { skip:',
+    '7 { todo:',
+    '9 { skip:',
+  ])
 })
 
 test('parked: a file without any prefilter substring is never parsed and reports nothing', () => {

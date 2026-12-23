@@ -83,9 +83,19 @@ const isGauntletCase = (p: string): boolean =>
   !p.slice(GAUNTLET_CASES_DIR.length).includes('/') &&
   p.endsWith('.mts')
 
-let tsApi: typeof ts | undefined
-const loadTs = (): typeof ts =>
-  (tsApi ??= createRequire(import.meta.url)('typescript-v6') as typeof ts)
+type Unwrap = (e: ts.Expression) => ts.Expression
+let tsContext: { readonly api: typeof ts; readonly unwrap: Unwrap } | undefined
+/** `typescript-v6` + the shared wrapper peel, loaded once on first use and synchronously (light module imports). */
+const loadTsContext = (): { readonly api: typeof ts; readonly unwrap: Unwrap } => {
+  if (tsContext === undefined) {
+    const require = createRequire(import.meta.url)
+    const peel =
+      require('./ts-unwrap-expression.mts') as typeof import('./ts-unwrap-expression.mts')
+    tsContext = { api: require('typescript-v6') as typeof ts, unwrap: peel.unwrapExpression }
+  }
+  return tsContext
+}
+const loadTs = (): typeof ts => loadTsContext().api
 
 const scriptKindOf = (api: typeof ts, path: string): ts.ScriptKind =>
   path.endsWith('.tsx')
@@ -120,17 +130,11 @@ function parkedTestsIn(path: string, text: string): ParkedTest[] {
   }
   collect(sf)
   /** Flags every `todo|skip` property an option expression can evaluate to (through wrappers, bindings, spreads). */
-  const inspectOptions = (e: ts.Expression, seen: Set<ts.Node>): void => {
+  const { unwrap } = loadTsContext()
+  const inspectOptions = (wrapped: ts.Expression, seen: Set<ts.Node>): void => {
+    const e = unwrap(wrapped)
     if (seen.has(e)) return
     seen.add(e)
-    if (
-      api.isParenthesizedExpression(e) ||
-      api.isAsExpression(e) ||
-      api.isSatisfiesExpression(e) ||
-      api.isTypeAssertionExpression(e) ||
-      api.isNonNullExpression(e)
-    )
-      return inspectOptions(e.expression, seen)
     if (api.isConditionalExpression(e)) {
       inspectOptions(e.whenTrue, seen)
       return inspectOptions(e.whenFalse, seen)
@@ -146,9 +150,12 @@ function parkedTestsIn(path: string, text: string): ParkedTest[] {
         continue
       }
       const name =
-        api.isPropertyAssignment(p) || api.isShorthandPropertyAssignment(p) ? propName(p.name) : null
+        api.isPropertyAssignment(p) || api.isShorthandPropertyAssignment(p)
+          ? propName(p.name)
+          : null
       if (name === null || !PARKED_NAMES.has(name)) continue
-      if (api.isPropertyAssignment(p) && p.initializer.kind === api.SyntaxKind.FalseKeyword) continue
+      if (api.isPropertyAssignment(p) && p.initializer.kind === api.SyntaxKind.FalseKeyword)
+        continue
       hits.set(p.getStart(sf), `{ ${name}:`)
     }
   }
