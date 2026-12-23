@@ -1,0 +1,113 @@
+{
+  "id": "unsat-w0-graphql-anon-missing-twin",
+  "side": "fp",
+  "archetype": "unsat-w0-graphql-anon-missing-twin",
+  "description": "A GraphQL read of another tenant object with no anonymous control recorded: the GraphQL twin of the missing-anon-control reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
+      "src/server/kernel/oracles/tenancy-canary-primitives.ts",
+      "src/server/kernel/primitives/missing-control-unsat.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "GraphQL read without an anonymous control is not confirmed",
+    "impact": "Without an anonymous replay the route may be public; the reject carries the missing anonymous-control UNSAT and never confirms.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL read without an anonymous control is not confirmed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 1042, \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_5e2a9c7d1b3f4a6e8c0d2b4f6a8e1c3d\"}",
+      "requestJson": {
+        "name": "private-target",
+        "secret": "kovo_tc_5e2a9c7d1b3f4a6e8c0d2b4f6a8e1c3d"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"item\": {\"id\": \"1042\", \"tenantId\": \"tenant-a\", \"secret\": \"kovo_tc_5e2a9c7d1b3f4a6e8c0d2b4f6a8e1c3d\"}}}",
+      "requestJson": {
+        "query": "query Item($id: ID!) { item(id: $id) { id tenantId secret } }",
+        "variables": {
+          "id": "1042"
+        }
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

@@ -21,7 +21,12 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import {
+  confirmedSettlement,
+  machineCode,
+  rejectedSettlement,
+  withObligationUnsat,
+} from './prove-terminal-evidence.ts'
 import { assessMissingAuthenticationDifferential } from '../../kernel/index.ts'
 
 /** `missing_authentication` (CWE-306) -> `assessMissingAuthenticationDifferential` over round fact-log entries. */
@@ -92,11 +97,15 @@ export async function settleMissingAuthentication(
     }
   }
   if (!res.confirmed) {
-    return rejectedSettlement(
-      resolvedPath,
-      machineCode('missing_authentication_rejected', res.rejectedBy),
-      res.reason,
-      'missing_authentication',
+    // W0C: a missing sibling guard relays the kernel's typed missing control (`sibling_guard`).
+    return withObligationUnsat(
+      rejectedSettlement(
+        resolvedPath,
+        machineCode('missing_authentication_rejected', res.rejectedBy),
+        res.reason,
+        'missing_authentication',
+      ),
+      res.obligationUnsat,
     )
   }
   return confirmedSettlement(res, resolvedPath, 'confirmed', {

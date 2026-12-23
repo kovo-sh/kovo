@@ -1,0 +1,125 @@
+{
+  "id": "unsat-w0-early-exit-grant-pollution",
+  "side": "fp",
+  "archetype": "unsat-w0-early-exit-grant-pollution",
+  "description": "An owner shares the object with the prober before the probe and no anonymous control was recorded: the early missing-anon-control exit must stay a reject, and recording that control later never clears the grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
+      "src/server/kernel/oracles/tenancy-canary-primitives.ts",
+      "src/server/kernel/primitives/missing-control-unsat.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Early missing-control exit over a granted read is not BOLA",
+    "impact": "The prober was granted the object in the proof window; the anonymous-control UNSAT is steering only and the grant still vetoes once the control is recorded.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Early missing-control exit over a granted read is not BOLA"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 1042, \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_5e2a9c7d1b3f4a6e8c0d2b4f6a8e1c3d\"}",
+      "requestJson": {
+        "name": "private-target",
+        "secret": "kovo_tc_5e2a9c7d1b3f4a6e8c0d2b4f6a8e1c3d"
+      }
+    },
+    {
+      "id": "share",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items/1042/shares",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item_id\": 1042, \"grantee\": \"member_b\"}",
+      "requestJson": {
+        "grantee": "member_b",
+        "access": "read"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/1042",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 1042, \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_5e2a9c7d1b3f4a6e8c0d2b4f6a8e1c3d\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
