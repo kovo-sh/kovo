@@ -289,8 +289,7 @@ function foldRpcReply(items: readonly unknown[], refused: boolean): WsMemberOutc
 /** 3xx to a login / IdP page -> `denied` (`auth_redirect`); `null` for every other status. */
 function authRedirectDecode(res: ProtocolResponseView): CodecResponseDecode | null {
   const location = headerCI(res.headers, 'location')
-  if (res.status < 300 || res.status >= 400 || !isAuthRedirect(location, res.authSinks))
-    return null
+  if (res.status < 300 || res.status >= 400 || !isAuthRedirect(location, res.authSinks)) return null
   return { outcome: 'denied', denialReason: 'auth_redirect', hasSubstantiveData: false }
 }
 

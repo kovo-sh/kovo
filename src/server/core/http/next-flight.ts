@@ -4,7 +4,11 @@
  * `rsc_auth_denial`; conflicting headers, cross-origin redirects, in-band error rows, and cut, cyclic, over-deep,
  * ref-amplified, or dangling-ref streams never read as `success` data.
  */
-import { type AuthSinkCustody, authWireGrammarSink, custodyAuthSinkBasis } from './auth-sink-custody.ts'
+import {
+  type AuthSinkCustody,
+  authWireGrammarSink,
+  custodyAuthSinkBasis,
+} from './auth-sink-custody.ts'
 import { bareNavigationDirective } from './flight-row-classify.ts'
 import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
 import { type HeaderBag, hasMediaType, headerCI, isVolatileTransportHeader } from './header-read.ts'

@@ -83,19 +83,30 @@ const isRedirectStatus = (status: number): boolean =>
 const routeMatches = (routes: readonly AuthCustodyRoute[], url: URL): boolean =>
   routes.some(r => r.method === 'GET' && r.origin === url.origin && r.path === url.pathname)
 
-function anonControlDifferential(witness: AnonControlRedirect, target: URL, origin: string): boolean {
+function anonControlDifferential(
+  witness: AnonControlRedirect,
+  target: URL,
+  origin: string,
+): boolean {
   const { anon, baseline } = witness
   if (!isRedirectStatus(anon.status)) return false
   if (resolveHttpRef(anon.location, origin)?.href !== target.href) return false
   // The persona baseline was served the operation (2xx), so the anonymous bounce is the auth differential itself.
-  return Number.isInteger(baseline.status) && baseline.status >= HTTP_SUCCESS_MIN && baseline.status < HTTP_REDIRECT_MIN
+  return (
+    Number.isInteger(baseline.status) &&
+    baseline.status >= HTTP_SUCCESS_MIN &&
+    baseline.status < HTTP_REDIRECT_MIN
+  )
 }
 
 /**
  * Host fact attesting `target` as an auth sink for the custody's operation, or `null` when none does (fail-closed). The
  * canonical positional floor (`isAuthRedirectTarget` in `next-flight.ts`) stays the caller's; this only adds custody.
  */
-export function custodyAuthSinkBasis(target: string, custody: AuthSinkCustody): AuthSinkBasis | null {
+export function custodyAuthSinkBasis(
+  target: string,
+  custody: AuthSinkCustody,
+): AuthSinkBasis | null {
   const origin = canonicalHttpOrigin(custody.requestOrigin)
   if (origin === null) return null
   const url = resolveHttpRef(target, origin)

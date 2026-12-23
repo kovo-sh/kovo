@@ -40,7 +40,12 @@ const flightCls = (row: string, authSinks: AuthSinkCustody | null = null) =>
 
 describe('bare navigation-directive Flight row (structural, no redirect-key vocabulary)', () => {
   test('{"name":"alice"} and other bare words stay data, never a redirect / error row', () => {
-    for (const row of [{ name: 'alice' }, { name: 'login' }, { to: 'signin' }, { next: '../login' }])
+    for (const row of [
+      { name: 'alice' },
+      { name: 'login' },
+      { to: 'signin' },
+      { next: '../login' },
+    ])
       assert.equal(bareNavigationDirective(row), null, JSON.stringify(row))
     assert.equal(flightCls('{"name":"alice"}'), 'success')
     assert.equal(flightCls('{"name":"login"}'), 'success')
@@ -48,7 +53,10 @@ describe('bare navigation-directive Flight row (structural, no redirect-key voca
 
   test('a root-relative / absolute auth target is a directive whatever its member name', () => {
     assert.equal(bareNavigationDirective({ to: '/login' }), '/login')
-    assert.equal(bareNavigationDirective({ url: `${ORIGIN}/login`, extra: null, hint: '' }), `${ORIGIN}/login`)
+    assert.equal(
+      bareNavigationDirective({ url: `${ORIGIN}/login`, extra: null, hint: '' }),
+      `${ORIGIN}/login`,
+    )
     assert.equal(flightCls('{"to":"/login"}'), 'auth_redirect')
     assert.equal(flightCls('{"redirect":"/login","note":null}'), 'auth_redirect')
     assert.equal(flightCls(`{"goto":"${ORIGIN}/auth/signin"}`), 'auth_redirect')
@@ -81,7 +89,9 @@ describe('custody-attested auth sinks', () => {
     assert.equal(custodyAuthSinkBasis(`${ORIGIN}/welcome/enter?next=%2F`, c), 'login_entry_route')
     assert.equal(custodyAuthSinkBasis('/welcome/enter/more', c), null)
     assert.equal(custodyAuthSinkBasis('https://app-b.test/welcome/enter', c), null)
-    const post = custody({ verifiedLoginTargets: [{ origin: ORIGIN, method: 'POST', path: '/session' }] })
+    const post = custody({
+      verifiedLoginTargets: [{ origin: ORIGIN, method: 'POST', path: '/session' }],
+    })
     assert.equal(custodyAuthSinkBasis('/session', post), null)
   })
 
@@ -89,7 +99,8 @@ describe('custody-attested auth sinks', () => {
     const c = custody({ idpOrigins: ['https://idp.test', ORIGIN] })
     assert.equal(custodyAuthSinkBasis('https://idp.test/any/page', c), 'idp_origin')
     assert.equal(custodyAuthSinkBasis('/orders/42', c), null)
-    const authz = '/o/authorize?response_type=code&client_id=c&redirect_uri=https%3A%2F%2Fapp-a.test%2Fcb'
+    const authz =
+      '/o/authorize?response_type=code&client_id=c&redirect_uri=https%3A%2F%2Fapp-a.test%2Fcb'
     assert.equal(custodyAuthSinkBasis(authz, custody()), 'auth_wire_grammar')
   })
 
@@ -99,10 +110,21 @@ describe('custody-attested auth sinks', () => {
     assert.equal(custodyAuthSinkBasis(`${ORIGIN}/welcome/gate`, c), 'anon_control_location')
     assert.equal(custodyAuthSinkBasis('/welcome/other', c), null)
     // Persona baseline bounced too (or not served): no differential.
-    for (const baseline of [{ status: 302, location: '/welcome/gate' }, { status: 500, location: '' }])
-      assert.equal(custodyAuthSinkBasis('/welcome/gate', custody({ anonControl: { anon, baseline } })), null)
+    for (const baseline of [
+      { status: 302, location: '/welcome/gate' },
+      { status: 500, location: '' },
+    ])
+      assert.equal(
+        custodyAuthSinkBasis('/welcome/gate', custody({ anonControl: { anon, baseline } })),
+        null,
+      )
     // Anon was not a redirect.
-    const notRedirect = custody({ anonControl: { anon: { status: 200, location: '/welcome/gate' }, baseline: { status: 200, location: '' } } })
+    const notRedirect = custody({
+      anonControl: {
+        anon: { status: 200, location: '/welcome/gate' },
+        baseline: { status: 200, location: '' },
+      },
+    })
     assert.equal(custodyAuthSinkBasis('/welcome/gate', notRedirect), null)
   })
 
@@ -113,7 +135,12 @@ describe('custody-attested auth sinks', () => {
   })
 
   test('codecs read the custodied sinks: REST / Socket.IO 3xx and Flight directive rows', () => {
-    const c = custody({ anonControl: { anon: { status: 302, location: '/welcome/gate' }, baseline: { status: 200, location: '' } } })
+    const c = custody({
+      anonControl: {
+        anon: { status: 302, location: '/welcome/gate' },
+        baseline: { status: 200, location: '' },
+      },
+    })
     const res = { status: 302, headers: { location: '/welcome/gate' } }
     const req = { origin: ORIGIN, method: 'GET', path: '/orders/42' }
     assert.equal(decodeProtocolResponse(req, res).outcome, 'ok')
@@ -125,6 +152,9 @@ describe('custody-attested auth sinks', () => {
     assert.equal(flightCls('{"to":"/welcome/gate"}'), 'success')
     assert.equal(flightCls('{"to":"/welcome/gate"}', c), 'auth_redirect')
     // Positional floor without custody: root-relative /login still classifies cleanly.
-    assert.equal(decodeProtocolResponse(req, { status: 302, headers: { location: '/login' } }).outcome, 'denied')
+    assert.equal(
+      decodeProtocolResponse(req, { status: 302, headers: { location: '/login' } }).outcome,
+      'denied',
+    )
   })
 })
