@@ -124,6 +124,20 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
 
 const MISUSE_KIND_CLASS = { script_error: I, environment: G } as const
 
+/**
+ * A thrown misuse code as the host emits it: the registered code (an unregistered one fails closed to
+ * `sandbox_api_misuse`) and whether it is a capability the host or lab lacks rather than a call-shape defect.
+ */
+export function proveSandboxMisuseOf(code: string): {
+  readonly known: boolean
+  readonly reasonCode: ProveSandboxMisuseCode
+  readonly environment: boolean
+} {
+  const known = isProveSandboxMisuseCode(code)
+  const reasonCode: ProveSandboxMisuseCode = known ? code : 'sandbox_api_misuse'
+  return { known, reasonCode, environment: PROVE_SANDBOX_MISUSE_KIND[reasonCode] === 'environment' }
+}
+
 /** True when `code` is a registered prove-sandbox misuse code (the host's emission-seam narrowing guard). */
 export function isProveSandboxMisuseCode(code: string): code is ProveSandboxMisuseCode {
   return own(PROVE_SANDBOX_MISUSE_KIND, code)

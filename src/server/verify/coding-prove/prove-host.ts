@@ -102,7 +102,7 @@ import {
 } from './prove-round-runner.ts'
 import { quietWindowRefusalOf } from './prove-quiet-window.ts'
 import type { Context } from 'node:vm'
-import { isProveSandboxMisuseCode, type ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
+import { proveSandboxMisuseOf } from '../leads/reject-lattice.ts'
 import {
   isProveTimeoutError,
   postProbeMutationError,
@@ -307,16 +307,15 @@ async function runRoundScriptPhase(
     }
     if (err instanceof ProveSandboxApiMisuseError) {
       // An unregistered misuse code fails closed to `sandbox_api_misuse` (a script defect, never `refuted`).
-      const known = isProveSandboxMisuseCode(err.reasonCode)
+      const { known, reasonCode, environment } = proveSandboxMisuseOf(err.reasonCode)
       unregisteredMisuse = !known
-      const reasonCode: ProveSandboxMisuseCode = known ? err.reasonCode : 'sandbox_api_misuse'
+      // A host/lab capability gap (`fork_unavailable`, `burst_not_quiesced`) or an adopt content miss is its own stage,
+      // never the call-shape `sandbox_api_misuse` bucket (no API call repair fixes either).
+      const ownStage = environment || err instanceof ProveAdoptUnusableResponseError
       return {
         confirmed: false,
         pathTemplate,
-        // A well-formed `adoptRecordedValue` whose response lacks the value is a runtime content miss, its own stage —
-        // never the call-shape `sandbox_api_misuse` bucket (the worker repairs its read, not the API call).
-        failedStage:
-          err instanceof ProveAdoptUnusableResponseError ? reasonCode : 'sandbox_api_misuse',
+        failedStage: ownStage ? reasonCode : 'sandbox_api_misuse',
         // The specific misuse (`browser_unavailable`, ...) stays the code; the coarse bucket is `errorClass`.
         reasonCode,
         errorClass: 'script_error',

@@ -13,7 +13,7 @@
  *     settled tail re-read, read through the kernel's own wire-leaf extraction; none or several fail closed as
  *     `ambiguous_conservation_leaf` (the host never picks among candidates, and a stale `after` never hides the leaf);
  *   - `zeroInterveningMutations`: each twin dialed its own host-checked-out fork of `S_0`, so no other client's write
- *     reached either window.
+ *     reached either window (live fresh-state twins share the target with every other client: never attested).
  * Every field is host custody; only the kernel decides the verdict.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -98,13 +98,19 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
     }
   const input: LiveEconomicConservationInput = {
     leafPath: leaves[0]!,
-    zeroInterveningMutations: burst.forkId !== serial.forkId,
+    zeroInterveningMutations: ownForks(burst, serial),
     serialTwin: s,
     concurrentBurst: { ...b, concurrency: burst.arms.length },
     transcript: state.exchanges.map(e => sealRoundExchange(core, state, e)),
   }
   const ids = [burst, serial].flatMap(r => [r.fresh, r.before, ...r.arms, r.after, r.afterConfirm!])
   return { kind: 'shaped', input, cited: ids.map(exOf), probe: exOf(burst.arms[0]!) }
+}
+
+/** Whether two twins each dialed their own fork (a live fresh-state twin attests no isolation from other clients). */
+function ownForks(a: ProveTwinRun, b: ProveTwinRun): boolean {
+  const [x, y] = [a.universe, b.universe]
+  return x.kind === 'fork' && y.kind === 'fork' && x.forkId !== y.forkId
 }
 
 /** Canonical paths of the body leaves numeric on both readbacks whose value moved (kernel wire-leaf extraction). */

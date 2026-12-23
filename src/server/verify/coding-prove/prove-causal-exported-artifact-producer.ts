@@ -14,7 +14,8 @@
  *    anti-forgery carriers (`withoutForeignAntiForgery`): the kernel binds the plant's replay on its exact body, canary
  *    included, so no host mint is blanked or swapped; and the replays of the source read and the export by a live principal of ANOTHER tenant
  *    (`thirdTenantPeerOf` over host persona custody, preferring one the script drove, sent through the shared peer
- *    replay port: the export replay crosses the anti-forgery plane only on that principal's own served export);
+ *    replay port: the export replay crosses the anti-forgery plane only on that principal's own served export). An
+ *    export trigger carrying no caller byte is instead sent as the outsider's OWN request ({@link outsiderExportSend});
  *  - a control slot never cherry-picks a denial: any recorded same-request exchange by that slot's principal class in
  *    the slot's window that was not a `401` / `403` is cited instead of the host's own send (the kernel then rejects);
  *  - the ledger: the round's recorded facts, each stamped with its host-attested actor tenant (the fact log's persona
@@ -36,6 +37,7 @@
  *    carries a query (a `GET ?flag=on` state setter, C1), host-derived and never model-picked.
  * Every producer miss is a typed `unarmed` reason; the host never judges a body, a header or the artifact URL.
  */
+import { attestedCsrfDigestOf } from '../../boundary/transport/broker-csrf-attestation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { ExportedArtifactReadInput } from '../../kernel/causal/effects/exported-artifact-read-effect.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
@@ -48,6 +50,7 @@ import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { evaluateCausalProofWithKis, otherLedgerWrites } from './prove-causal-authz-settlement.ts'
 import { personaInfoOf } from './prove-host-core.ts'
 import { replayRequestOf } from './prove-control-replay.ts'
+import { replayProveWireBody } from './prove-wire-body.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
@@ -245,6 +248,35 @@ async function anonReplay(
   })
 }
 
+/**
+ * The outsider's export control as its OWN request, or `null` when the owner's trigger carries a caller byte (a body, a
+ * query, a script header or an attested anti-forgery placeholder in its path): only method + URL are the owner's, the
+ * credential is the outsider's vault custody and the broker binds the outsider's own jar token exactly as on any hop
+ * (the owner's binding mode, never its token). Nothing owner-bound reaches the wire, so a refusal is the target's
+ * answer to the outsider itself and needs no forgery-plane premise; any caller byte keeps the peer replay port's
+ * custody (`forgery_plane_unattested` fails closed).
+ */
+function outsiderExportSend(
+  core: ProveHostCore,
+  state: RoundState,
+  outsider: string,
+  trigger: RecordedProveExchange,
+): (() => Promise<RecordedProveExchange>) | null {
+  const { method, url, csrf } = replayRequestOf(trigger, [])
+  const wire = replayProveWireBody(trigger)
+  const callerBytes =
+    Object.keys(probeAnonReplayHeaders(core, trigger).headers).length > 0 ||
+    (trigger.rawRequestBody ?? '') !== '' ||
+    wire.multipartParts !== undefined ||
+    wire.bodyBase64 !== undefined ||
+    trigger.pathAndQuery.includes('?') ||
+    trigger.pathAndQuery.split('/').some(seg => attestedCsrfDigestOf(seg) !== null)
+  if (callerBytes) return null
+  core.onCounter?.('coding_prove.exported_artifact_read.outsider_export_own_request')
+  const request = { method, url, headers: {}, ...(csrf === undefined ? {} : { csrf }) }
+  return () => dispatchExchange(core, state, outsider, { ...request, role: 'control' })
+}
+
 /** The export's mint custody from the round's sealed settle series (module doc). */
 function exportMintOf(
   state: RoundState,
@@ -345,8 +377,10 @@ async function armControls(
   const hostOutSource = await sendControl('outsiderSourceDenied', () =>
     port.replayAsPersona(outsider, claim.sourceReadBefore),
   )
-  const hostOutExport = await sendControl('outsiderExportDenied', () =>
-    port.replayAsPersona(outsider, claim.exportTrigger),
+  const hostOutExport = await sendControl(
+    'outsiderExportDenied',
+    outsiderExportSend(core, state, outsider, claim.exportTrigger) ??
+      (() => port.replayAsPersona(outsider, claim.exportTrigger)),
   )
   const hostAnonProbe =
     side.kind === 'outsider' ? await sendControl('anonProbeDenied', anon(claim.probe)) : null
