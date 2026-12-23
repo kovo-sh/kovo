@@ -349,7 +349,10 @@ describe('Judged pass: explore_unproved handoff', () => {
     const pass = startTier2JudgedPass(reverify.session, abstainingAttorney(cases))
     assert.ok(pass !== null, 'a reverify_requested lead is never starved as no_open_leads')
     await pass
-    assert.equal(reverify.events.find(e => e.kind === 'policy.tier2_judged.started')?.detail.leads, 1)
+    assert.equal(
+      reverify.events.find(e => e.kind === 'policy.tier2_judged.started')?.detail.leads,
+      1,
+    )
     assert.equal(cases.length, 1)
 
     const dismissed = await fixture(t, [SERVED, REFUSED], 'dismissed')
