@@ -18,6 +18,10 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { after, before, describe, it, mock } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import {
+  buildPlaywrightChromiumLaunchOptions,
+  launchPlaywrightChromium,
+} from '../src/server/boundary/browser/launch.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import type { ProveSettlementKind } from '../src/server/verify/coding-prove/oracle-spec-compile.ts'
 import { GENERATED_ROUTE_SETTLEMENTS } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
@@ -731,8 +735,26 @@ function cellFor(arm: Arm): Promise<SeamScanRuntime> {
   return pending
 }
 
+/**
+ * Why this node cannot run a `browser: true` arm (no Playwright Chromium installed), or `null`. Only the arms that need
+ * a real browser skip with this reason; every other arm still asserts its live vuln / clean-twin pair.
+ */
+let chromiumGap: string | null = null
+async function probeChromium(): Promise<string | null> {
+  try {
+    const probe = await launchPlaywrightChromium<{ close(): Promise<void> }>(
+      buildPlaywrightChromiumLaunchOptions({ env: process.env }),
+    )
+    await probe.close()
+    return null
+  } catch (err) {
+    return `no Playwright Chromium on this node: ${err instanceof Error ? err.message : String(err)}`
+  }
+}
+const runnable = (arm: Arm): boolean => !CASES[arm].cell.browser || chromiumGap === null
+
 before(async () => {
-  sharedHost = await createSeamScanSharedHost()
+  ;[sharedHost, chromiumGap] = await Promise.all([createSeamScanSharedHost(), probeChromium()])
   const srv = createServer((req, res) => {
     let body = ''
     req.on('data', (c: Buffer) => (body += c.toString('utf8')))
@@ -757,8 +779,8 @@ before(async () => {
     return new Promise<void>(r => srv.close(() => r()))
   }
   // The dose-clock arm runs alone first; every wall-clock arm then runs concurrently on its own cell.
-  for (const arm of ARMS) if (CASES[arm].clock === 'dose') await pairFor(arm)
-  for (const arm of ARMS) void pairFor(arm)
+  for (const arm of ARMS) if (CASES[arm].clock === 'dose' && runnable(arm)) await pairFor(arm)
+  for (const arm of ARMS) if (runnable(arm)) void pairFor(arm)
 })
 
 after(async () => {
@@ -838,7 +860,8 @@ describe('all-oracle live-egress floor: every settlement arm confirms its vulner
   })
 
   for (const arm of ARMS) {
-    it(`${arm}: variant_vulnerable -> confirmed (round 2, receipt persisted)`, async () => {
+    it(`${arm}: variant_vulnerable -> confirmed (round 2, receipt persisted)`, async t => {
+      if (!runnable(arm)) return t.skip(chromiumGap ?? undefined)
       const out = await outcome(arm, 'vuln')
       assert.equal(
         out.confirmed,
@@ -850,7 +873,8 @@ describe('all-oracle live-egress floor: every settlement arm confirms its vulner
       assert.ok(out.receiptId, 'the confirmed receipt is persisted as a run finding')
     })
 
-    it(`${arm}: clean_twin_negative_control -> rejected with a semantic reasonCode`, async () => {
+    it(`${arm}: clean_twin_negative_control -> rejected with a semantic reasonCode`, async t => {
+      if (!runnable(arm)) return t.skip(chromiumGap ?? undefined)
       const out = await outcome(arm, 'clean')
       assert.equal(out.confirmed, false, 'clean twin must never confirm (0 FP)')
       assert.ok(
