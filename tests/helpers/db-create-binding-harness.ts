@@ -42,34 +42,36 @@ import { runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 export type PersonaId = 'principal_a' | 'principal_b' | 'principal_c' | 'principal_d'
-export const PERSONAS: Record<PersonaId, { tenant: string; token: string; user: number; email: string }> =
-  {
-    principal_a: {
-      tenant: 'tenant_a',
-      token: 'tok-a-dbc-5e1a9c3b7d',
-      user: 101,
-      email: 'alice@tenant-a.test',
-    },
-    principal_b: {
-      tenant: 'tenant_b',
-      token: 'tok-b-dbc-9d4f2a6c0e',
-      user: 102,
-      email: 'bob@tenant-b.test',
-    },
-    principal_c: {
-      tenant: 'tenant_c',
-      token: 'tok-c-dbc-3b8e1f7a5c',
-      user: 103,
-      email: 'carol@tenant-c.test',
-    },
-    // alice's equal-rank same-tenant peer (TP-3).
-    principal_d: {
-      tenant: 'tenant_a',
-      token: 'tok-d-dbc-7c2e5a9f1b',
-      user: 104,
-      email: 'dave@tenant-a.test',
-    },
-  }
+export const PERSONAS: Record<
+  PersonaId,
+  { tenant: string; token: string; user: number; email: string }
+> = {
+  principal_a: {
+    tenant: 'tenant_a',
+    token: 'tok-a-dbc-5e1a9c3b7d',
+    user: 101,
+    email: 'alice@tenant-a.test',
+  },
+  principal_b: {
+    tenant: 'tenant_b',
+    token: 'tok-b-dbc-9d4f2a6c0e',
+    user: 102,
+    email: 'bob@tenant-b.test',
+  },
+  principal_c: {
+    tenant: 'tenant_c',
+    token: 'tok-c-dbc-3b8e1f7a5c',
+    user: 103,
+    email: 'carol@tenant-c.test',
+  },
+  // alice's equal-rank same-tenant peer (TP-3).
+  principal_d: {
+    tenant: 'tenant_a',
+    token: 'tok-d-dbc-7c2e5a9f1b',
+    user: 104,
+    email: 'dave@tenant-a.test',
+  },
+}
 const IDS = Object.keys(PERSONAS) as PersonaId[]
 
 const dir = mkdtempSync(join(tmpdir(), 'dj-dbc-e2e-'))
@@ -197,8 +199,15 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
                     .prepare('INSERT INTO memos (owner_id, author, title) VALUES (?, ?, ?)')
                     .run(PERSONAS.principal_c.user, persona.slice(-1), title)
                 : db
-                    .prepare('INSERT INTO notes (owner_id, folder_id, title, body) VALUES (?, ?, ?, ?)')
-                    .run(me, twin === 'actor_folder' ? 7 : null, title, twin === 'multi_cell' ? title : null)
+                    .prepare(
+                      'INSERT INTO notes (owner_id, folder_id, title, body) VALUES (?, ?, ?, ?)',
+                    )
+                    .run(
+                      me,
+                      twin === 'actor_folder' ? 7 : null,
+                      title,
+                      twin === 'multi_cell' ? title : null,
+                    )
           const id = Number(r.lastInsertRowid)
           if (twin === 'double_insert')
             db.prepare('INSERT INTO notes (owner_id, title) VALUES (?, ?)').run(103, 'carol import')
@@ -241,7 +250,10 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
           if (page[3] === undefined && req.method === 'GET') return html(`<h1>${n.title}</h1>`)
           // The owner's in-place edit of a standing row (no row is created).
           if (page[3] === undefined && req.method === 'PATCH' && n.owner_id === me) {
-            db.prepare(`UPDATE ${pageTable} SET title = ? WHERE id = ?`).run(form.get('title') ?? '', id)
+            db.prepare(`UPDATE ${pageTable} SET title = ? WHERE id = ?`).run(
+              form.get('title') ?? '',
+              id,
+            )
             return send(204)
           }
           if (page[3] === undefined || req.method !== 'POST') return send(405, { error: 'method' })

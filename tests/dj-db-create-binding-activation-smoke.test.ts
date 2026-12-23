@@ -66,11 +66,15 @@ function assertBoundSpanConfirmed(r: Proved): void {
 
 describe('DB-BINDING S2 activation: kovo.bind({ probe }) seals the owner-create span (no kovo.diff)', () => {
   it('S1w: a bound cross-tenant blind write of a 302 form create confirms on the sealed span', async t => {
-    assertBoundSpanConfirmed(await prove(t, { mode: 'write', twin: 'vulnerable', script: boundCreate('write') }))
+    assertBoundSpanConfirmed(
+      await prove(t, { mode: 'write', twin: 'vulnerable', script: boundCreate('write') }),
+    )
   })
 
   it('S1r: a bound cross-tenant read of the same silent create confirms on the sealed span', async t => {
-    assertBoundSpanConfirmed(await prove(t, { mode: 'read', twin: 'vulnerable', script: boundCreate('read') }))
+    assertBoundSpanConfirmed(
+      await prove(t, { mode: 'read', twin: 'vulnerable', script: boundCreate('read') }),
+    )
   })
 
   it('S1 is non-vacuous: with no lab DB the same bound write binds no victim object', async t => {
@@ -82,7 +86,9 @@ describe('DB-BINDING S2 activation: kovo.bind({ probe }) seals the owner-create 
   })
 
   it('S2: one fresh row carrying the canary in two cells (title + body) seals and confirms', async t => {
-    assertBoundSpanConfirmed(await prove(t, { mode: 'write', twin: 'multi_cell', script: boundCreate('write') }))
+    assertBoundSpanConfirmed(
+      await prove(t, { mode: 'write', twin: 'multi_cell', script: boundCreate('write') }),
+    )
   })
 })
 

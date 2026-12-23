@@ -54,8 +54,6 @@ import {
   type Tapped,
 } from './helpers/db-create-binding-harness.ts'
 
-
-
 /**
  * A clean twin (0 FP): not confirmed, the claim left exactly as unbound as with no span at all
  * (`victim_object_binding_missing`), and every round's sealed span refused by the kernel with exactly `code`.
@@ -306,7 +304,9 @@ describe('DB-BINDING S2 clean twins: the span never credits a row the owner did 
     assert.equal(r.out.reasonCode, 'victim_object_binding_missing', dump(r))
     assert.equal(r.counters.get('coding_prove.db_create_span.sealed'), undefined, dump(r))
     // The probe's candidate leg drops (the span stays open), so no span ever seals and the settlement counts it unsealed.
-    const voided = r.counters.get('coding_prove.db_create_span.probe_void.actor_identity_unresolved')
+    const voided = r.counters.get(
+      'coding_prove.db_create_span.probe_void.actor_identity_unresolved',
+    )
     assert.ok((r.counters.get('coding_prove.db_create_span.unsealed.created') ?? 0) >= 1, dump(r))
     assert.ok((voided ?? 0) >= 1, dump(r))
     for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), 'spans:0', dump(r))

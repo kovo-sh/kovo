@@ -412,7 +412,12 @@ async function sealOnProbe(
   // A refused / truncated `sPostProbe` still seals: the kernel refuses its span by that read's typed capture.
   if (tail !== null && tail.fact.capture.kind !== 'complete')
     core.onCounter?.(`${COUNTER}.${failedReadReason('post_probe', tail.fact.capture.kind, bound)}`)
-  const ticks = [b.pre.ticks, b.sCreatePost.ticks, leg.sPreProbe.ticks, ...(tail ? [tail.ticks] : [])]
+  const ticks = [
+    b.pre.ticks,
+    b.sCreatePost.ticks,
+    leg.sPreProbe.ticks,
+    ...(tail ? [tail.ticks] : []),
+  ]
   if (ticks.some(t => overlapsDispatch(state, t))) return drop('read_overlapped_dispatch')
   const span: DbOwnerCreateSpan = {
     kind: 'db_owner_create',

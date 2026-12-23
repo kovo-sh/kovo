@@ -668,5 +668,8 @@ export type DbCreatePostRead =
       readonly keys: ReadonlyMap<string, ReadonlySet<string>>
     }
   /** The canary sits in no ONE row: no key is scanned (zero wasted reads on a refused location). */
-  | { readonly kind: 'unlocated'; readonly location: Exclude<CanaryLocation, { readonly kind: 'row' }> }
+  | {
+      readonly kind: 'unlocated'
+      readonly location: Exclude<CanaryLocation, { readonly kind: 'row' }>
+    }
   | Exclude<DbKeyScan, { readonly kind: 'complete' }>

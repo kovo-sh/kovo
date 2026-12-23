@@ -41,7 +41,10 @@ async function scanSinglePkKeys(
   graph: DbSchemaGraph,
   signal: AbortSignal,
 ): Promise<DbKeyScan> {
-  const scans = singleKeyTablesOf(graph).map(t => ({ table: t.table, columns: [t.key] as [string] }))
+  const scans = singleKeyTablesOf(graph).map(t => ({
+    table: t.table,
+    columns: [t.key] as [string],
+  }))
   try {
     const outs = await plant.scanRows(scans, signal)
     if (outs.length !== scans.length) return { kind: 'truncated', cause: 'count_mismatch' }
