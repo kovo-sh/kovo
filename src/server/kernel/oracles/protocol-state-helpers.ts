@@ -56,6 +56,7 @@ export type ProtocolStateOracleId =
   | 'step_up_bypass'
   | 'forced_session_invalidation'
   | 'credential_redemption'
+  | 'prerequisite_omission'
   | 'protocol_state'
 
 export interface ProtocolStateVerdict {
