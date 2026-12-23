@@ -421,11 +421,8 @@ describe('(c) runDepthZeroBrowserBootstrap', () => {
 })
 
 describe('(d) matrix-first Script API preamble + bash tool surface', () => {
-  it('steers every proof to the ONE kovo.prove marker beside user.fetch / kovo.http (no kovo.diff lead)', () => {
-    assert.match(
-      CODING_SWARM_PROOF_API_PREAMBLE,
-      /Live HTTP goes through user\.fetch \/ kovo\.http\./,
-    )
+  it('steers every proof to the ONE kovo.prove marker beside user.fetch (no kovo.diff lead)', () => {
+    assert.match(CODING_SWARM_PROOF_API_PREAMBLE, /Live HTTP goes through user\.fetch\./)
     assert.match(
       CODING_SWARM_PROOF_API_PREAMBLE,
       /await kovo\.prove\(\{ setup: planted, probe: \(\) =>/,
