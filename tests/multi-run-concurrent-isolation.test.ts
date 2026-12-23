@@ -84,7 +84,10 @@ const INERT_PROFILE = {
 type Tag = 'A' | 'B'
 const TAGS: readonly Tag[] = ['A', 'B']
 /** Per-run session secret: the same persona id in both runs, a different credential per run. */
-const SID: Readonly<Record<Tag, string>> = { A: `sid-A-${randomUUID()}`, B: `sid-B-${randomUUID()}` }
+const SID: Readonly<Record<Tag, string>> = {
+  A: `sid-A-${randomUUID()}`,
+  B: `sid-B-${randomUUID()}`,
+}
 
 /** Every request the shared target saw: the run tag the caller put in the query, and the `Cookie` it carried. */
 const received: Array<{ readonly tag: string; readonly path: string; readonly cookie: string }> = []
@@ -129,7 +132,11 @@ const persona = (tag: Tag): InProcessPersonaConfig => ({
   secret: `sid=${SID[tag]}`,
 })
 
-type OpenRun = { readonly tag: Tag; readonly cell: InProcessExecutionSeam; readonly bridge: SeamRuntimeBridge }
+type OpenRun = {
+  readonly tag: Tag
+  readonly cell: InProcessExecutionSeam
+  readonly bridge: SeamRuntimeBridge
+}
 
 /** One shared host: Store + RequestBroker + CanaryBroker; every run is a production in-process seam cell on it. */
 async function sharedHost(t: TestContext) {
@@ -167,7 +174,11 @@ async function sharedHost(t: TestContext) {
       maxDurationMs: 30_000,
       signal: new AbortController().signal,
     })
-    const run = { tag, cell, bridge: buildCodingSwarmRuntimeFromSeam(cell.seam, { id: cell.run.id }) }
+    const run = {
+      tag,
+      cell,
+      bridge: buildCodingSwarmRuntimeFromSeam(cell.seam, { id: cell.run.id }),
+    }
     opened.push(run)
     return run
   }
@@ -197,10 +208,19 @@ function assertNoCookieBleed(tag: Tag, jars: Readonly<Record<Tag, Set<string>>>)
   const mine = received.filter(r => r.tag === tag)
   for (const r of mine) {
     assert.ok(r.cookie.includes(SID[tag]), `run ${tag} ${r.path} carries its own session cookie`)
-    assert.ok(!r.cookie.includes(SID[other(tag)]), `run ${tag} ${r.path} never carries the other run's sid`)
+    assert.ok(
+      !r.cookie.includes(SID[other(tag)]),
+      `run ${tag} ${r.path} never carries the other run's sid`,
+    )
     for (const jar of jars[other(tag)])
-      assert.ok(!r.cookie.includes(jar), `run ${tag} ${r.path} never carries the other run's jar cookie`)
-    assert.ok(!r.cookie.includes(`jar-${other(tag)}-`), `run ${tag} ${r.path} carries no foreign jar`)
+      assert.ok(
+        !r.cookie.includes(jar),
+        `run ${tag} ${r.path} never carries the other run's jar cookie`,
+      )
+    assert.ok(
+      !r.cookie.includes(`jar-${other(tag)}-`),
+      `run ${tag} ${r.path} carries no foreign jar`,
+    )
   }
   return mine.length
 }
@@ -245,7 +265,10 @@ test('cookie custody: concurrent runs never bleed cookies; disposeRun(A) leaves 
   assert.equal(factLog(B).size, bBefore + 3, 'run B fact log grew only by its own hops')
   for (const tag of TAGS) assertNoCookieBleed(tag, jars)
   const lastB = received.filter(r => r.tag === 'B').at(-1)
-  assert.ok(lastB?.cookie.includes(SID.B), 'run B still presents its own session after disposeRun(A)')
+  assert.ok(
+    lastB?.cookie.includes(SID.B),
+    'run B still presents its own session after disposeRun(A)',
+  )
   assert.ok(jarB && lastB?.cookie.includes(jarB), 'run B jar survives disposeRun(A)')
   const bAfterDispose = received.filter(r => r.tag === 'B').slice(-3)
   assert.ok(bAfterDispose.every(r => jarB && r.cookie.includes(jarB) && r.cookie.includes(SID.B)))
@@ -261,11 +284,15 @@ test('host facts + events: each run owns its fact log and events rows with zero 
   const [A, B] = await Promise.all([host.open('A'), host.open('B')])
   assert.notStrictEqual(factLog(A), factLog(B), 'one HostFactLog per run, never a shared log')
 
-  const marker: Record<Tag, string> = { A: `marker-A-${randomUUID()}`, B: `marker-B-${randomUUID()}` }
+  const marker: Record<Tag, string> = {
+    A: `marker-A-${randomUUID()}`,
+    B: `marker-B-${randomUUID()}`,
+  }
   const ids: Record<Tag, string[]> = { A: [], B: [] }
   await Promise.all(
     [A, B].map(async r => {
-      for (const path of ['/me', '/items', '/orders']) ids[r.tag].push(exchangeId(await send(r, path)))
+      for (const path of ['/me', '/items', '/orders'])
+        ids[r.tag].push(exchangeId(await send(r, path)))
       r.bridge.runtime.telemetry.recordEvent('test.multirun.marker', `marker for ${r.tag}`, {
         marker: marker[r.tag],
       })
@@ -276,11 +303,25 @@ test('host facts + events: each run owns its fact log and events rows with zero 
     const peer = r === A ? B : A
     const log = factLog(r)
     const ordered = log.orderedExchanges()
-    assert.deepEqual(new Set(ordered.map(e => e.exchangeId)), new Set(ids[r.tag]), `run ${r.tag} sees only its hops`)
-    assert.ok(ordered.every(e => e.pathAndQuery.endsWith(`?run=${r.tag}`)), `run ${r.tag} facts carry only its tag`)
-    assert.ok(ordered.every(e => e.actorTenant === `tenant-${r.tag.toLowerCase()}`), `run ${r.tag} facts carry only its tenant`)
+    assert.deepEqual(
+      new Set(ordered.map(e => e.exchangeId)),
+      new Set(ids[r.tag]),
+      `run ${r.tag} sees only its hops`,
+    )
+    assert.ok(
+      ordered.every(e => e.pathAndQuery.endsWith(`?run=${r.tag}`)),
+      `run ${r.tag} facts carry only its tag`,
+    )
+    assert.ok(
+      ordered.every(e => e.actorTenant === `tenant-${r.tag.toLowerCase()}`),
+      `run ${r.tag} facts carry only its tenant`,
+    )
     for (const foreign of ids[peer.tag])
-      assert.equal(log.getExchange(foreign), undefined, `run ${r.tag} cannot read run ${peer.tag}'s exchange`)
+      assert.equal(
+        log.getExchange(foreign),
+        undefined,
+        `run ${r.tag} cannot read run ${peer.tag}'s exchange`,
+      )
     assert.equal(r.bridge.runtime.broker.factLogCount(), ids[r.tag].length)
 
     const events = host.storage.eventsAfter(r.cell.run.id, 0)
@@ -291,8 +332,14 @@ test('host facts + events: each run owns its fact log and events rows with zero 
       `run ${r.tag} events hold exactly its own marker`,
     )
     const serialized = JSON.stringify(events)
-    assert.ok(!serialized.includes(marker[peer.tag]), `run ${r.tag} events never mention run ${peer.tag}'s marker`)
-    assert.ok(!serialized.includes(peer.cell.run.id), `run ${r.tag} events never name run ${peer.tag}`)
+    assert.ok(
+      !serialized.includes(marker[peer.tag]),
+      `run ${r.tag} events never mention run ${peer.tag}'s marker`,
+    )
+    assert.ok(
+      !serialized.includes(peer.cell.run.id),
+      `run ${r.tag} events never name run ${peer.tag}`,
+    )
   }
 })
 
@@ -338,7 +385,11 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
   const exec = {
     run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
   }
-  const io = { docker, exec, supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }) }
+  const io = {
+    docker,
+    exec,
+    supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
+  }
   const ledgers: Record<Tag, ForkPgLedger> = {
     A: { runId: A.cell.run.id, created: [] },
     B: { runId: B.cell.run.id, created: [] },
@@ -349,7 +400,12 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
   const fork = async (tag: Tag) => {
     const runId = ledgers[tag].runId
     const signal = AbortSignal.timeout(5_000)
-    const spec = await inspectPgServerSpec(exec, { live: LIVE, networkName: LIVE_NET, fronts: () => [], signal })
+    const spec = await inspectPgServerSpec(exec, {
+      live: LIVE,
+      networkName: LIVE_NET,
+      fronts: () => [],
+      signal,
+    })
     const s0 = await freezePgServerS0(io, { runId, spec, identities: [LIVE], signal })
     const iso = await startForkPgIsolation(
       io,
@@ -362,9 +418,13 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
 
   assert.notEqual(fa.iso.network, fb.iso.network, 'distinct fork bridges')
   assert.notEqual(fa.s0.volume, fb.s0.volume, 'distinct S_0 volumes')
-  const names = (tag: Tag, kind: string) =>
-    ledgers[tag].created.filter(r => r.kind === kind).map(r => r.name)
-  for (const kind of ['network', 'volume', 'container']) {
+  const names = (tag: Tag, kind: 'network' | 'volume' | 'container') =>
+    ledgers[tag].created.flatMap(r =>
+      (r.kind === 'network' || r.kind === 'volume' || r.kind === 'container') && r.kind === kind
+        ? [r.name]
+        : [],
+    )
+  for (const kind of ['network', 'volume', 'container'] as const) {
     const a = names('A', kind)
     const b = names('B', kind)
     assert.equal(a.length, 1)
@@ -378,7 +438,11 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
   ] as const) {
     const clone = engine.clones.find(c => flagValues(c, '--name')[0] === f.iso.clones[0]?.container)
     assert.ok(clone, `run ${tag} clone launched`)
-    assert.deepEqual(flagValues(clone, '--network'), [f.iso.network], `run ${tag} clone sits on its own bridge`)
+    assert.deepEqual(
+      flagValues(clone, '--network'),
+      [f.iso.network],
+      `run ${tag} clone sits on its own bridge`,
+    )
     assert.ok(flagValues(clone, '--label').includes(`dev.kovo.run=${ledgers[tag].runId}`))
   }
 
@@ -415,10 +479,17 @@ test('containers: concurrent boots get distinct kovo-lab-* names + run labels; r
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', TMPDIR: scratch })
   t.after(() => env[Symbol.dispose]())
 
-  const RUN: Record<Tag, string> = { A: `run-iso-a-${randomUUID()}`, B: `run-iso-b-${randomUUID()}` }
+  const RUN: Record<Tag, string> = {
+    A: `run-iso-a-${randomUUID()}`,
+    B: `run-iso-b-${randomUUID()}`,
+  }
   // Stateful fake daemon: name -> labels; `ps` honours the `dev.kovo.run` label filter like the engine does.
   const containers = new Map<string, Record<string, string>>()
-  const launched: Array<{ readonly name: string; readonly labels: Record<string, string>; readonly argv: string[] }> = []
+  const launched: Array<{
+    readonly name: string
+    readonly labels: Record<string, string>
+    readonly argv: string[]
+  }> = []
   const removed: string[] = []
   /** Per-run `docker build` contexts / image tags and `network create` names, keyed by their `dev.kovo.run` label. */
   const builds: Array<{ readonly run: string; readonly context: string; readonly tag: string }> = []
@@ -472,7 +543,8 @@ test('containers: concurrent boots get distinct kovo-lab-* names + run labels; r
     }
     if (verb === 'network' && sub === 'create')
       networks.push({ run: labelsOf(args)['dev.kovo.run'] ?? '', name: args.at(-1) ?? '' })
-    if ((verb === 'network' || verb === 'image') && sub === 'rm') removedOther.push(...args.slice(2))
+    if ((verb === 'network' || verb === 'image') && sub === 'rm')
+      removedOther.push(...args.slice(2))
     if (verb === 'container' && sub === 'rm')
       for (const a of args.slice(2))
         if (!a.startsWith('--')) {
@@ -483,7 +555,12 @@ test('containers: concurrent boots get distinct kovo-lab-* names + run labels; r
   }
   const runner = new LabRunner({ docker, stateDir: join(ws, 'state') })
   const boot = (tag: Tag) =>
-    runner.startLabTarget({ runId: RUN[tag], environment: 'local-lab', repoDir, labConfig: LAB_CONFIG })
+    runner.startLabTarget({
+      runId: RUN[tag],
+      environment: 'local-lab',
+      repoDir,
+      labConfig: LAB_CONFIG,
+    })
   const a = boot('A')
   const b = boot('B')
   // A failed assertion must never strand run B's boot (and its pre-bound forwarder) on the gate.
@@ -502,12 +579,23 @@ test('containers: concurrent boots get distinct kovo-lab-* names + run labels; r
       assert.equal(l.labels['dev.kovo.lab'], '1')
     }
   }
-  assert.ok(!namesOf('A').some(n => namesOf('B').includes(n)), 'container names never collide across runs')
-  assert.ok(launched.every(l => l.labels['dev.kovo.run'] === RUN.A || l.labels['dev.kovo.run'] === RUN.B))
+  assert.ok(
+    !namesOf('A').some(n => namesOf('B').includes(n)),
+    'container names never collide across runs',
+  )
+  assert.ok(
+    launched.every(l => l.labels['dev.kovo.run'] === RUN.A || l.labels['dev.kovo.run'] === RUN.B),
+  )
 
   // Run A's failed boot reaped every A container and nothing of B's.
-  assert.ok(namesOf('A').every(n => !containers.has(n)), 'run A fully reaped')
-  assert.ok(namesOf('B').every(n => containers.has(n)), 'run B containers untouched while A is reaped')
+  assert.ok(
+    namesOf('A').every(n => !containers.has(n)),
+    'run A fully reaped',
+  )
+  assert.ok(
+    namesOf('B').every(n => containers.has(n)),
+    'run B containers untouched while A is reaped',
+  )
   assert.ok(!removed.some(n => namesOf('B').includes(n)), 'no rm argv ever named a run B container')
   // Per-run bridges and images: A's reap removed only A's network / image, never B's.
   const netOf = (tag: Tag) => networks.filter(n => n.run === RUN[tag]).map(n => n.name)
@@ -535,5 +623,8 @@ test('containers: concurrent boots get distinct kovo-lab-* names + run labels; r
 
   releaseB.resolve()
   await assert.rejects(b, /fake proxy failure run-iso-b/)
-  assert.ok(namesOf('B').every(n => !containers.has(n)), 'run B reaps its own stack on its own failure')
+  assert.ok(
+    namesOf('B').every(n => !containers.has(n)),
+    'run B reaps its own stack on its own failure',
+  )
 })
