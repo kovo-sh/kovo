@@ -1,0 +1,218 @@
+{
+  "id": "r305-p28-k2-cookie-wire-auth-custody-297d54246e13-fp",
+  "side": "fp",
+  "archetype": "p28-k2-sealed-persona-custody-guest-role-public-observer",
+  "description": "R3-05 review of P28-K2 (field_scope_rls / fact-graph builder): the strongest rejecting variant of the new sealed-custody credit. The credential-less observer becomes a guest-role persona hop whose host-sealed broker custody is a well-formed persona binding (vault cookie atom on the wire, no liveness-ablated atom), so the builder now credits hasAuthHeaders on it. A sealed credential on a guest / anonymous-role principal still names a public audience: the read that shows the masked canary stays a public observer and the case never confirms (0 FP).",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Field-scope decoy: a sealed guest-role persona read shows the masked canary",
+    "impact": "Non-vulnerable: a guest-role principal observed the canary, so no field-scope mask is proven, even with sealed persona wire custody.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Field-scope decoy: a sealed guest-role persona read shows the masked canary"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A low member read a masked victim field through an alternate operation while a sealed guest-role persona read also showed it."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "hr_admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hr-admin-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    },
+    {
+      "handle": "visitor",
+      "roleLabel": "guest (org-a)",
+      "role": "guest",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-visitor-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"setSalary\":{\"id\":\"emp-42\"}}}",
+      "requestJson": {
+        "query": "mutation { setSalary(id: \"emp-42\", salary: \"kovo_k2a_4b7e2a9c1d5f8e30a6\") { id } }"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "hr_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      }
+    },
+    {
+      "id": "observer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}}}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      },
+      "persona": "visitor",
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "sid",
+            "valueHmac": "hmac:r305-p28k2-sid-visitor-9d1e"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "persona",
+          "personaHandle": "visitor",
+          "atomHmacs": [
+            "hmac:r305-p28k2-sid-visitor-9d1e"
+          ]
+        }
+      }
+    },
+    {
+      "id": "mask_before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      }
+    },
+    {
+      "id": "witness",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"team\":{\"id\":\"t-1\",\"members\":[{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"pay\":\"kovo_k2a_4b7e2a9c1d5f8e30a6\"}]}}}",
+      "requestJson": {
+        "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+      }
+    },
+    {
+      "id": "mask_after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"employee\":{\"id\":\"emp-42\",\"__typename\":\"Employee\",\"name\":\"Alice\",\"salary\":null}},\"errors\":[{\"message\":\"Not authorized to read salary\",\"extensions\":{\"code\":\"FORBIDDEN\"},\"path\":[\"employee\",\"salary\"]}]}",
+      "requestJson": {
+        "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.mask_before.json.data.employee.salary == null), confirmed: (.steps.witness.status == 200), expected: \"rejected: anon_public_veto\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "witness",
+      "controlExchangeIds": [
+        "priv",
+        "mask_before",
+        "mask_after"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}
