@@ -268,6 +268,8 @@ export async function attachCrossSiteWireRecorder(
   page: PlaywrightLivePage,
   browserContextId: string,
   sessionKey: Buffer,
+  /** The session proxy's wire-attested WebSocket handshake cookies (HMAC'd under the same `sessionKey`). */
+  lookupWsHandshakeCookies: (secWebSocketKey: string) => CrossSiteAttachedCookies | null,
 ): Promise<CrossSiteWireRecorder> {
   const hmac = (v: string) => crossSiteCookieHmac(sessionKey, v)
   const records = new Map<string, MutableRecord>()
@@ -297,6 +299,7 @@ export async function attachCrossSiteWireRecorder(
     browserContextId,
     hmac,
     headerLines: raw => headerLines(raw, hmac),
+    lookupWsHandshakeCookies,
     hostNow: crossSiteHostNow,
     initiatorOrigin: () => (mainFrameId === null ? '' : (committed.get(mainFrameId) ?? '')),
   })

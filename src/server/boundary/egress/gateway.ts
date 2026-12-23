@@ -206,6 +206,11 @@ export interface LoopbackProxyPolicy extends Omit<EgressPolicy, 'allowLocalLab' 
    * switch and `Proxy-Authorization` stripping; dials only the registered `127.0.0.1:<port>` (`gateway-virtual-upstream.ts`).
    */
   virtualUpstreams?: VirtualUpstreamMap
+  /**
+   * Read-only tap on an established `CONNECT host:port` tunnel: receives a copy of each client-to-target chunk, in
+   * order, or `null` to leave that tunnel unobserved. It never alters, delays or refuses the tunnel.
+   */
+  tapConnectTunnel?: (authority: string) => ((chunk: Buffer) => void) | null
 }
 
 // ---------------------------------------------------------------------------

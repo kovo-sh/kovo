@@ -593,7 +593,8 @@ export async function handleLoopbackConnect(
 
   // Host-owned virtual upstreams: decided after auth + kill switch; the tunnel never carries `Proxy-Authorization`.
   const virtual = decideVirtualConnectUpstream(state.virtualUpstreams, parsed, req.headers.host)
-  const tunnel: ConnectTunnelContext = { runtime, state, ks, tenantId, policy, clientSocket, head }
+  const authority = parsed.hostHeader
+  const tunnel: ConnectTunnelContext = { runtime, state, ks, tenantId, policy, clientSocket, head, authority }
   if (virtual.kind !== 'not_virtual') return openVirtualConnectTunnel(tunnel, virtual, parsed)
 
   if (state.allowConnectPort) {
@@ -704,6 +705,7 @@ interface ConnectTunnelContext {
   readonly policy: EgressPolicy
   readonly clientSocket: NetSocket
   readonly head: Buffer
+  readonly authority: string
 }
 
 /** Dial the validated pinned address (or a registered virtual upstream's loopback port) and splice the tunnel. */
@@ -751,6 +753,11 @@ function openLoopbackConnectTunnel(
       return
     }
     clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+    const tap = state.tapConnectTunnel?.(flow.authority) ?? null
+    if (tap !== null) {
+      tap(head)
+      clientSocket.on('data', tap)
+    }
     if (head && head.length > 0) upstream.write(head)
     upstream.pipe(clientSocket)
     clientSocket.pipe(upstream)

@@ -19,7 +19,8 @@ import { createServer as createHttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 import { createCrossSiteLoopbackProxy } from '../egress/exact-origin-proxy.ts'
-import type { EgressLoopbackProxy } from '../egress/gateway-types.ts'
+import type { WsHandshakeCookieCustody } from '../egress/exact-origin-proxy.ts'
+import type { CrossSiteLoopbackProxy } from '../egress/gateway-types.ts'
 import { virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
@@ -40,7 +41,7 @@ export interface CrossSiteOrigin {
   readonly origin: string
   readonly tls: CrossSiteTls
   /** Exact-origin proxy for the target plus the virtual upstream; Chromium's ONLY egress. */
-  readonly proxy: EgressLoopbackProxy
+  readonly proxy: CrossSiteLoopbackProxy
   close(): Promise<void>
 }
 
@@ -257,7 +258,7 @@ function closeServer(server: Server): Promise<void> {
 }
 
 /** Close the proxy and the document server; both always run, the first failure is rethrown (never swallowed). */
-async function closeBoth(proxy: EgressLoopbackProxy, server: Server): Promise<void> {
+async function closeBoth(proxy: CrossSiteLoopbackProxy, server: Server): Promise<void> {
   const [proxyClosed, serverClosed] = await Promise.allSettled([proxy.close(), closeServer(server)])
   if (proxyClosed.status === 'rejected') throw proxyClosed.reason
   if (serverClosed.status === 'rejected') throw serverClosed.reason
@@ -272,6 +273,8 @@ export interface CrossSiteOriginOptions {
   readonly scheme: 'https:' | 'http:'
   /** Extra loopback virtual upstreams (lab aliases such as `http://mock-idp:8080`); empty when the run has none. */
   readonly extraUpstreams: VirtualUpstreamMap
+  /** Whether the proxy attests the cookies on the target's plaintext WebSocket upgrades, and under which key. */
+  readonly wsCookies: WsHandshakeCookieCustody
 }
 
 /**
@@ -322,11 +325,11 @@ export async function openCrossSiteOrigin(
       { host: '127.0.0.1' as const, port, allowConnect: scheme === 'https:' },
     ],
   ])
-  let proxy: EgressLoopbackProxy
+  let proxy: CrossSiteLoopbackProxy
   try {
     // Handed to the returned origin's `close()`; an abort mid-open disposes the late proxy (the server closes below).
     proxy = await acquireUnderSignal(signal, {
-      acquire: () => createCrossSiteLoopbackProxy(target, upstreams),
+      acquire: () => createCrossSiteLoopbackProxy(target, upstreams, opts.wsCookies),
       adopt: () => undefined,
       dispose: opened => opened.close(),
     })

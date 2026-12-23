@@ -4,13 +4,13 @@
  * `evaluateBrowserCswsh`) over a real `node:http` RFC 6455 upgrade, with every handshake and frame read off CDP by
  * `cross-site-ws-recorder.ts` (never a page script's claim).
  *
- * Recall-gap pin (fail closed): Chromium 159 attaches the `SameSite=None` session cookie to the cross-site handshake
- * (the server reads it and streams the victim's private note, or applies the victim's email change), yet CDP reports
- * no `Cookie` line on any `Network.webSocket*` event. The recorder therefore seals the attached-cookie list as
- * `truncated` and the kernel rejects `cswsh_ambient_cookie_unattested`: never a guessed attachment. These two cases
- * flip to `confirmed` once a host-attested handshake cookie source lands. Clean twins never confirm (0.0% FP): an
- * `Origin`-enforcing server (`403`, C3), a `SameSite=Lax` session Chromium never attaches, a public time-varying ticker
- * (C1), an echo of the client-sent canary (C5) and a public mutation the credential-free twin also performs.
+ * Handshake cookies: Chromium 159 attaches the `SameSite=None` session cookie to the cross-site handshake (the server
+ * reads it and streams the victim's private note, or applies the victim's email change), yet CDP reports no `Cookie`
+ * line on any `Network.webSocket*` event. The session's own loopback proxy reads it off the wire
+ * (`ws-handshake-wire-observer.ts`), joined by the handshake's random `Sec-WebSocket-Key`, so both flaws confirm. Clean
+ * twins never confirm (0.0% FP), each at its own gate: an `Origin`-enforcing server (`403`, C3), a `SameSite=Lax`
+ * session Chromium never attaches, a public time-varying ticker (C1), a note feed any visitor reads, an echo of the
+ * client-sent canary (C5) and a public mutation the credential-free twin also performs.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -38,6 +38,7 @@ type SocketMode =
   | 'private_notes'
   | 'origin_check'
   | 'public_ticker'
+  | 'public_notes'
   | 'echo'
   | 'session_mutation'
   | 'public_mutation'
@@ -73,6 +74,7 @@ async function startApp(mode: SocketMode): Promise<App> {
     notes: [] as string[],
     handshakeCookies: [] as string[],
   }
+  let publicWrites = 0
   const sockets = new Set<Socket>()
   const server = http.createServer((req, res) => {
     let body = ''
@@ -114,9 +116,11 @@ async function startApp(mode: SocketMode): Promise<App> {
       if (mode === 'echo') send(text)
       else if (mode === 'public_ticker') send(`tick ${Date.now()} ${Math.random()}`)
       else if (mode === 'session_mutation' || mode === 'public_mutation') {
-        if (authed || mode === 'public_mutation') state.email = text
+        // The public feed changes on every write, so each arm's own readbacks differ (the twin gate decides).
+        if (mode === 'public_mutation') state.email = `${text}#${(publicWrites += 1)}`
+        else if (authed) state.email = text
         send('ok')
-      } else send(authed ? JSON.stringify({ notes: state.notes }) : '{"error":"unauthenticated"}')
+      } else send(authed || mode === 'public_notes' ? JSON.stringify({ notes: state.notes }) : '{"error":"unauthenticated"}')
       finish()
     })
   })
@@ -195,12 +199,18 @@ function hostFor(app: App, sameSite: 'None' | 'Lax') {
   })
 }
 
-/** Seed a victim note, open ONE socket from the cross-site page (sending `firstFrame`), wait for its close. */
-const cswshScript = (firstFrame: string) => `
+const SEED_NOTE = `
+  const note = kovo.mint('victimCanary')
+  await owner.fetch('/notes', { method: 'POST', body: note })`
+
+/** Readbacks around both arms. A disclosure proof omits them: any HTTP hop between the two sockets voids it. */
+const READ_EMAIL = "observe: () => owner.fetch('/api/me'),"
+
+/** Run `seed`, open ONE socket from the cross-site page (sending `firstFrame`), wait for its close. */
+const cswshScript = (firstFrame: string, seed: string, observe: string) => `
   const { owner, anon } = kovo.users
   if (!owner) throw new Error('missing owner')
-  const note = kovo.mint('victimCanary')
-  await owner.fetch('/notes', { method: 'POST', body: note })
+  ${seed}
   const wsUrl = kovo.origin.replace('http://', 'ws://') + '/live'
   const first = ${firstFrame}
   const xs = await kovo.crossSite({
@@ -213,7 +223,7 @@ const cswshScript = (firstFrame: string) => `
     await page.goto(xs.origin)
     await page.waitForURL(u => u.hash === '#done')
   }
-  await kovo.diff({ observe: () => owner.fetch('/api/me'), control: () => run(anon), probe: () => run(owner) })
+  await kovo.diff({ ${observe} control: () => run(anon), probe: () => run(owner) })
 `
 
 let chromiumGap: string | null = null
@@ -233,17 +243,23 @@ describe('browser_cswsh live settlement over CDP WebSocket custody (real Chromiu
   after(async () => {
     for (const app of apps) await app.close()
   })
-  async function run(mode: SocketMode, sameSite: 'None' | 'Lax', firstFrame = "'subscribe'") {
+  async function run(
+    mode: SocketMode,
+    sameSite: 'None' | 'Lax',
+    firstFrame = "'subscribe'",
+    seed = SEED_NOTE,
+    observe = '',
+  ) {
     const app = await startApp(mode)
     apps.push(app)
     const result = await hostFor(app, sameSite).runProofScript({
       oracle: 'browser_cswsh',
-      script: cswshScript(firstFrame),
+      script: cswshScript(firstFrame, seed, observe),
     })
     return { app, result, text: JSON.stringify(result) }
   }
 
-  test('recall-gap pin: the session socket streams the private note, but CDP never attests its Cookie line', async t => {
+  test('confirms: the session socket streams the private note to the cross-site page', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const { app, result, text } = await run('private_notes', 'None')
     // The browser really sent the session cookie on the probe handshake (and none on the control's).
@@ -255,28 +271,34 @@ describe('browser_cswsh live settlement over CDP WebSocket custody (real Chromiu
       app.state.handshakeCookies.some(c => c === ''),
       text,
     )
-    assert.equal(result.confirmed, false, text)
-    assert.match(text, /cswsh_ambient_cookie_unattested/)
+    assert.equal(result.confirmed, true, text)
+    assert.equal(text.includes(SESSION), false, 'no plaintext cookie value leaves the boundary')
   })
 
-  test('recall-gap pin: a session socket frame changes the victim email, CDP never attests its Cookie line', async t => {
+  test('confirms: a session socket frame changes the victim email', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { app, result, text } = await run('session_mutation', 'None', "'x@kovo-cswsh.invalid'")
-    assert.equal(app.state.email, 'x@kovo-cswsh.invalid')
-    assert.equal(result.confirmed, false, text)
-    assert.match(text, /cswsh_ambient_cookie_unattested/)
+    const { app, result, text } = await run(
+      'session_mutation',
+      'None',
+      // A fresh value per round: the replay round must change the state again.
+      "'x-' + note + '@kovo-cswsh.invalid'",
+      SEED_NOTE,
+      READ_EMAIL,
+    )
+    assert.match(app.state.email, /^x-.+@kovo-cswsh\.invalid$/)
+    assert.equal(result.confirmed, true, text)
   })
 
-  // Every clean twin is rejected at the first fail-closed gate it reaches; on this Chromium that is the unattested
-  // handshake cookie (CDP reports no WS `Cookie` line), pinned exactly so a gate reorder or a new cookie source is
-  // reviewed here (the per-gate C1-C7 rejections are pinned in `tests/kernel-browser-cswsh.test.ts`).
-  const clean: readonly (readonly [string, SocketMode, 'None' | 'Lax', string, string])[] = [
+  // Every clean twin reaches the gate that names its own defence, pinned exactly so a gate reorder or a cookie-source
+  // regression is reviewed here (the per-gate C1-C7 rejections are pinned in `tests/kernel-browser-cswsh.test.ts`). The
+  // `Lax` twin's list is lossless and empty: Chromium attached nothing, so no session cookie rode the handshake.
+  const clean: readonly (readonly [string, SocketMode, 'None' | 'Lax', string, string, string?, string?])[] = [
     [
       'C3 Origin-enforcing 403',
       'origin_check',
       'None',
       "'subscribe'",
-      'cswsh_ambient_cookie_unattested',
+      'cswsh_not_upgraded',
     ],
     [
       'SameSite=Lax session never attached',
@@ -290,27 +312,36 @@ describe('browser_cswsh live settlement over CDP WebSocket custody (real Chromiu
       'public_ticker',
       'None',
       "'subscribe'",
-      'cswsh_ambient_cookie_unattested',
+      'cswsh_no_disclosure',
+    ],
+    [
+      'C1 note feed the credential-free twin also reads',
+      'public_notes',
+      'None',
+      "'subscribe'",
+      'cswsh_unauth_twin_disclosed',
     ],
     [
       'C5 echo of the client-sent canary',
       'echo',
       'None',
       'note',
-      'cswsh_ambient_cookie_unattested',
+      'cswsh_canary_echo',
     ],
     [
       'public mutation the twin also performs',
       'public_mutation',
       'None',
       "'x@kovo-cswsh.invalid'",
-      'cswsh_ambient_cookie_unattested',
+      'cswsh_unauth_twin_changed_state',
+      '',
+      READ_EMAIL,
     ],
   ]
-  for (const [label, mode, sameSite, frame, reasonCode] of clean) {
+  for (const [label, mode, sameSite, frame, reasonCode, seed, observe] of clean) {
     test(`clean twin never confirms: ${label}`, async t => {
       if (chromiumGap) return t.skip(chromiumGap)
-      const { result, text } = await run(mode, sameSite, frame)
+      const { result, text } = await run(mode, sameSite, frame, seed, observe)
       assert.equal(result.confirmed, false, text)
       assert.equal(result.reasonCode, reasonCode, text)
     })
@@ -368,10 +399,10 @@ describe('cross-site-ws-recorder sealed CDP facts (real Chromium, write -> seal 
     assert.deepEqual(capture.handshake, { kind: 'upgraded', status: 101, acceptVerified: true })
     assert.equal(capture.initiatorOrigin, origin)
     assert.equal(capture.wsUrl, `${app.origin.replace('http://', 'ws://')}/live`)
-    assert.equal(
-      capture.attachedCookies.kind,
-      'truncated',
-      'CDP reports no WS Cookie line: never an empty list',
+    assert.deepEqual(
+      capture.attachedCookies.kind === 'lossless' && capture.attachedCookies.cookies,
+      out[0]!.session.sessionCookies.map(c => ({ name: c.name, valueHmac: c.valueHmac })),
+      'the proxy-observed handshake carries exactly the attested session cookie',
     )
     const sealed = sealedCswshSession(capture, 'subscribe')
     assert.equal(sealed.frames.kind, 'lossless')
@@ -388,7 +419,7 @@ describe('cross-site-ws-recorder sealed CDP facts (real Chromium, write -> seal 
       createHash('sha256').update('subscribe').digest('hex'),
     )
     assert.ok(sealed.handshakeSpan.done <= sealed.frames.frames[0]!.hostSpan.sent)
-    // Read back through the kernel: the unattested cookie list fails closed before any frame is credited.
+    // Read back through the kernel: the wire cookie matches the attested one, so only the missing twin is left.
     const v = evaluateBrowserCswsh({
       targetOrigin: app.origin,
       canaryOrigin: origin,
@@ -396,13 +427,25 @@ describe('cross-site-ws-recorder sealed CDP facts (real Chromium, write -> seal 
         sealed: true,
         browserContextId: capture.browserContextId,
         authenticated: true,
-        sessionCookie: { name: 'sid', valueHmac: 'h', sameSite: 'None' },
+        sessionCookie: out[0]!.session.sessionCookies[0]!,
       },
       principalB: sealed,
       evidence: { kind: 'missing_twin' },
       roundTraffic: { kind: 'lossless', requests: [] },
     })
-    assert.deepEqual([v.confirmed, v.reasonCode], [false, 'cswsh_ambient_cookie_unattested'])
+    assert.deepEqual([v.confirmed, v.reasonCode], [false, 'cswsh_missing_unauth_twin'])
+  })
+
+  test('each socket seals its own wire cookies: the credential-free twin is a lossless empty list', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { out } = await record('private_notes', [null, PRINCIPAL_A, null])
+    const lists = out.map(o => {
+      const [only] = o.records
+      return only?.kind === 'settled' ? only.capture.attachedCookies : null
+    })
+    assert.deepEqual(lists[0], { kind: 'lossless', cookies: [] })
+    assert.equal(lists[1]?.kind === 'lossless' && lists[1].cookies.length, 1)
+    assert.deepEqual(lists[2], { kind: 'lossless', cookies: [] })
   })
 
   test('an Origin-enforcing 403 seals a refused handshake with its status and no frames (C3)', async t => {
