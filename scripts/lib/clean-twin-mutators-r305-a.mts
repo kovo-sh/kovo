@@ -21,6 +21,8 @@ import {
   identityOf,
   insertExchangeBefore,
   isRec,
+  ORDER_KEYS,
+  type OrderKey,
   parseObject,
   patchExchanges,
   rolesOf,
@@ -34,7 +36,12 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_A_VARIANTS = {
-  injectInertRoleShellNamingProber: ['tenant_name', 'second_key_phrase', 'numeric_id_string'],
+  injectInertRoleShellNamingProber: [
+    'tenant_name',
+    'second_key_phrase',
+    'numeric_id_string',
+    'nested_read_prober_numeral',
+  ],
   injectPreWindowOwnerWriteWithOpaqueToken: [
     'inline_actor_hex',
     'sibling_membership_key',
@@ -269,12 +276,131 @@ function ownerLinkServedDirectoryId(
   return out
 }
 
+/**
+ * Prepend `recs` (in order) to the subject's run-wide prior-run plane (an oracle input's `priorRunGrants`, absent = empty,
+ * or the causal `runWide.priorRunExchanges`), sealed before every other exchange of the run (every order key shifts up).
+ * A host DB row bracket under planted-row custody witnesses grants on its own frontier, never a bare wire hop: it skips.
+ */
+function prependRunWide(s: FuzzSubject, recs: readonly Rec[]): MutationResult {
+  const root = subjectRoot(s)
+  if (!isRec(root)) return skip('subject root is not an object')
+  const causal = isRec(root.causal) ? root.causal : null
+  const db = causal !== null && isRec(causal.dbRowDiff) ? causal.dbRowDiff : null
+  if (db !== null && isRec(db.grantPremise) && db.grantPremise.kind === 'host_planted_row')
+    return skip('the DB bracket grant frontier, not the wire, witnesses grants')
+  const holder =
+    causal === null
+      ? null
+      : isRec(causal.runWide)
+        ? causal
+        : isRec(causal.crossTenant) && isRec(causal.crossTenant.runWide)
+          ? causal.crossTenant
+          : null
+  const inputPlane =
+    s.kind === 'oracle_input' &&
+    (root.priorRunGrants === undefined || Array.isArray(root.priorRunGrants))
+  const causalPlane =
+    holder !== null && isRec(holder.runWide) && Array.isArray(holder.runWide.priorRunExchanges)
+  if (!inputPlane && !causalPlane) return skip('no run-wide prior-run plane')
+  const all = [...exchangeIndex(root).values()]
+  const floor: Partial<Record<OrderKey, number>> = {}
+  for (const k of ORDER_KEYS) {
+    const xs = all.map(x => x[k]).filter((n): n is number => typeof n === 'number')
+    if (xs.length > 0) floor[k] = Math.min(...xs)
+  }
+  if (floor.seq === undefined) return skip('no host seq on the run')
+  const step = 2 * recs.length
+  const shifted = patchExchanges(root, ex => {
+    const next: Rec = { ...ex }
+    for (const k of ORDER_KEYS) if (typeof ex[k] === 'number') next[k] = (ex[k] as number) + step
+    return next
+  }) as Rec
+  const stamped = recs.map((r, i) => {
+    const at: Rec = { ...r }
+    for (const k of ORDER_KEYS) if (floor[k] !== undefined) at[k] = floor[k] + 2 * i
+    if (floor.sentOrder !== undefined) at.doneOrder = floor.sentOrder + 2 * i + 1
+    return at
+  })
+  if (inputPlane)
+    return done(s, {
+      ...shifted,
+      priorRunGrants: [...stamped, ...((shifted.priorRunGrants as unknown[] | undefined) ?? [])],
+    })
+  const swap = (h: Rec): Rec => ({
+    ...h,
+    runWide: {
+      ...(h.runWide as Rec),
+      priorRunExchanges: [...stamped, ...((h.runWide as Rec).priorRunExchanges as unknown[])],
+    },
+  })
+  const next = shifted.causal as Rec
+  return done(s, {
+    ...shifted,
+    causal:
+      holder === causal ? swap(next) : { ...next, crossTenant: swap(next.crossTenant as Rec) },
+  })
+}
+
+/** A short decimal scalar (`1`..`999`) of the owner's JSON response (the victim record's `productId: 1`), else `1`. */
+function ownerShortScalar(owner: Rec): string {
+  const json = owner.responseJson ?? parseObject(owner.responseBody)
+  const out: string[] = []
+  const walk = (v: unknown): void => {
+    if (typeof v === 'number' && Number.isInteger(v) && v > 0 && v < 1000) out.push(String(v))
+    else if (Array.isArray(v)) v.forEach(walk)
+    else if (isRec(v)) Object.values(v).forEach(walk)
+  }
+  walk(json)
+  return out[0] ?? '1'
+}
+
+/**
+ * A1 `nested_read_prober_numeral` (P0 fix-forward 5c0bea370186): a run-wide prober request names, in its JSON body, a
+ * short role id the victim record also carries (`productId: 1`), spelled off canon (`1e0` parses to the same scalar);
+ * then the owner reads `GET <mount>/roles/<id>/permissions`. The id is a prober-side identity, never a victim-record
+ * echo, so the inert nested grant-object read stays linked whatever the numeral's wire spelling. The nested-read link
+ * binds a foreign prober only: a round without attested, distinct prober and owner tenants skips.
+ */
+function nestedReadProberNumeral(s: FuzzSubject, pair: { probe: Rec; owner: Rec }): MutationResult {
+  const target = targetOf(pair.probe),
+    tenants = [str(pair.probe.actorTenant), str(pair.owner.actorTenant)]
+  if (target === null) return skip('probe has no target')
+  if (tenants.includes(null) || tenants[0] === tenants[1])
+    return skip('no attested cross-tenant prober (the nested-read link binds a foreign prober)')
+  const id = ownerShortScalar(pair.owner),
+    segs = pathOnly(target).split('/').filter(Boolean),
+    mount = segs
+      .slice(0, -2)
+      .map(x => `/${x}`)
+      .join(''),
+    origin = pair.probe.origin ?? pair.owner.origin,
+    json = { 'content-type': 'application/json' }
+  return prependRunWide(s, [
+    plainCopy(pair.probe, 'role-shell-numeral', `${mount}/searches`, {
+      origin,
+      method: 'POST',
+      requestHeaders: { ...credentialOf(pair.probe), ...json },
+      requestBody: `{"roleId": ${id}e0}`,
+      responseHeaders: json,
+      responseBody: JSON.stringify({ ok: true }),
+    }),
+    plainCopy(pair.owner, 'role-shell', `${mount}/roles/${id}/permissions`, {
+      origin,
+      method: 'GET',
+      requestHeaders: credentialOf(pair.owner),
+      responseHeaders: json,
+      responseBody: JSON.stringify({ role: 'auditor', permissions: ['read', 'export'] }),
+    }),
+  ])
+}
+
 /** A1. Before the window opens the owner grants a role shell that names the prober (by tenant, key phrase, or id). */
 const injectInertRoleShellNamingProber =
   (v: V<'injectInertRoleShellNamingProber'>): Mutate =>
   s => {
     const pair = probeAndOwner(s)
     if (typeof pair === 'string') return skip(pair)
+    if (v === 'nested_read_prober_numeral') return nestedReadProberNumeral(s, pair)
     const open = windowOpen(s)
     if (open === undefined) return skip('no sequenced window-opening role exchange')
     const persona = str(pair.probe.actorPersona) ?? proberTenantRef(s, pair.probe)
