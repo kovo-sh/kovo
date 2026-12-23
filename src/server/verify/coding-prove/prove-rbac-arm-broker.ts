@@ -572,7 +572,8 @@ function replayOwnerOf(
 }
 
 /**
- * R1: the role-restriction witness of a `DELETE` probe (the only effect `collection_read_gate` licenses), sent on the
+ * R1: the role-restriction witness of a `DELETE` probe (the only effect `collection_read_gate` licenses), or of a marker
+ * write whose field mask still lacks a role denial (`lacksRoleDenial`), sent on the
  * round jar strictly before it (the owner's, then the low role's own authenticated read of the probe's parent collection), then, once the low role was refused, its id-free
  * `memberAlive` read: an earlier round's witness that already holds one would otherwise hide this round's liveness miss
  * from the settlement. The live ledger pairs the reads (or not) and the settlement's resolver and the untouched kernel

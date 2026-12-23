@@ -79,6 +79,32 @@ export interface FieldMaskProbe extends Target {
   readonly marker: string | null
 }
 
+/** The record id and marked field of a marker write on one item, else `null`. */
+function markedItemOf(
+  probe: FieldMaskProbe,
+): { readonly id: string; readonly field: string } | null {
+  const id = itemLeafIdOf(probe.pathAndQuery)
+  const field =
+    probe.marker === null ? null : markedFieldOf(tryParseJson(probe.requestBody), probe.marker)
+  return id === null || field === null ? null : { id, field }
+}
+
+/**
+ * A marker write on an item whose prober no recorded role denial names yet. The kernel ranks the two roles, and the host
+ * attests the prober's custody, only from such a denial, so a field mask without one can never bind.
+ */
+export function lacksRoleDenial(
+  deps: Pick<RbacArmBrokerDeps, 'personaInfoOf' | 'roleWitnesses'>,
+  probe: FieldMaskProbe,
+): boolean {
+  const { tenant } = deps.personaInfoOf(probe.actorPersona)
+  const port = deps.roleWitnesses
+  if (markedItemOf(probe) === null || tenant === null || port.kind !== 'bound') return false
+  return !port
+    .witnesses({ origin: probe.origin, tenant, memberCredKey: probe.actorPersona })
+    .some(w => isRoleDenialWitness(w) && w.softCorroboration === undefined)
+}
+
 type PreProbeOutcome =
   | 'not_marker_item_write'
   | 'no_privileged_peer'
@@ -111,12 +137,11 @@ async function sendPreProbeReads(
   round: readonly RecordedProveExchange[],
 ): Promise<PreProbeOutcome> {
   const actor = deps.personaInfoOf(probe.actorPersona)
-  const id = itemLeafIdOf(probe.pathAndQuery)
-  const field =
-    probe.marker === null ? null : markedFieldOf(tryParseJson(probe.requestBody), probe.marker)
+  const item = markedItemOf(probe)
   // Without a bound ledger no premise could name the prober's custody, so nothing is sent.
-  if (id === null || field === null || actor.tenant === null || deps.roleWitnesses.kind !== 'bound')
+  if (item === null || actor.tenant === null || deps.roleWitnesses.kind !== 'bound')
     return 'not_marker_item_write'
+  const { id, field } = item
   const { tenant } = actor
   const lastWrite = round.findLastIndex(e => !decodedRequestOf(e).isReadOperation)
   const fresh = round.slice(lastWrite + 1)

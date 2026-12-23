@@ -103,12 +103,15 @@ interface Script {
   readonly readback?: string
   /** `false`: the probe is bound only after it was sent, so the host brokers nothing before it. */
   readonly liveProbe?: boolean
+  /** `false`: the script never reads the listing, so it records no role denial itself. */
+  readonly listing?: boolean
 }
+const LISTING = `for (const p of ['boss', 'member']) await kovo.http(p, { method: 'GET', url: '/api/items' });`
 const script = (o: Script = {}): string => {
   const field = o.field ?? 'payoutAccount'
   const back = o.readback ?? '/api/items'
   return `
-  for (const p of ['boss', 'member']) await kovo.http(p, { method: 'GET', url: '/api/items' });
+  ${o.listing === false ? '' : LISTING}
   await kovo.http('member', { method: 'GET', url: '/api/me' });
   const url = '${ITEM}';
   kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'PATCH', url, json: { ${field}: 'boss-set' } }) });
@@ -178,6 +181,15 @@ describe('vulnerable: a member writes a field hidden from its own read', () => {
     assert.equal(wire.filter(w => w === 'member GET /api/items 403').length, probes.length)
   })
 
+  test('no denial in the script: the host records one before the first probe only, and confirms', async () => {
+    const out = await prove({}, { listing: false, readback: ITEM })
+    assert.equal(out.result.confirmed, true, dump(out))
+    const denials = out.wire.flatMap((w, i) => (w === 'member GET /api/items 403' ? [i] : []))
+    assert.equal(denials.length, 1, out.wire.join(' | '))
+    assert.ok(denials[0]! < out.wire.indexOf(PROBE))
+    assert.ok(out.wire.filter(w => w === PROBE).length >= 2)
+  })
+
   test('a round that already recorded every arm settles with no extra read', async () => {
     const out = await prove(
       {},
@@ -205,6 +217,7 @@ describe('clean twins never confirm', () => {
     ['the hidden field is silently ignored', { memberWrite: 'ignores_hidden' }, {}],
     ['a write-only field no role reads', {}, { field: 'answer' }],
     ['a summary projection', { memberView: i => ({ id: i.id }) }, {}],
+    ['an open field and no recorded denial', {}, { field: 'comment', listing: false }],
     ["the member's own record", { assignee: 'member@example.test' }, {}],
   ]
   for (const [label, over, o] of twins)

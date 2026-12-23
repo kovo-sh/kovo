@@ -10,7 +10,8 @@
  * - RBAC role-restriction witness (`brokerPreProbeRoleRestriction`): a REST `DELETE` probe's parent collection read by an
  *   outranking persona, then by the probe persona itself, on the round's own jar (authenticated, never the `control` jar);
  * - RBAC field-mask reads (`brokerPreProbeFieldMaskReads`): any other REST marker write's exact target read by an
- *   outranking persona, then by the probe persona (the kernel's `write_field_mask` premise);
+ *   outranking persona, then by the probe persona (the kernel's `write_field_mask` premise), after the same
+ *   parent-collection pair when no recorded role denial names the probe persona yet;
  * - `attacker_baseline`: a tenancy `read` / `write` peer pair (the probe persona in the resource owner's tenant, a
  *   distinct persona): the probe persona's REST parent-collection read (no query, no body) the kernel requires.
  *
@@ -38,7 +39,7 @@ import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { rbacRunScopedDeps } from './prove-authz-peer-retarget.ts'
 import { memberAliveProbeOf } from './prove-rbac-alive-send.ts'
 import { brokerPreProbeRoleRestriction } from './prove-rbac-arm-broker.ts'
-import { brokerPreProbeFieldMaskReads } from './prove-rbac-field-mask-arms.ts'
+import { brokerPreProbeFieldMaskReads, lacksRoleDenial } from './prove-rbac-field-mask-arms.ts'
 import { rbacTwinProbeArms } from './prove-rbac-twin-arms.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
@@ -98,11 +99,13 @@ export async function brokerPreProbeArms(
       pathAndQuery: `${hop.resolvedUrl.pathname}${hop.resolvedUrl.search}`,
       actorPersona: hop.persona,
     }
-    // The parent-collection pair feeds `collection_read_gate`, which licenses only a durable `DELETE`.
+    // The parent-collection pair feeds `collection_read_gate`, which licenses only a durable `DELETE`. Any other write
+    // needs it once, as the role denial that ranks a field mask's two roles, and only while none is recorded.
     if (canonicalMethod(hop.method) === 'DELETE') await brokerPreProbeRoleRestriction(deps, probe)
     else {
       const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext ?? null
       const write = { ...probe, requestBody: hop.resolvedBody, marker }
+      if (lacksRoleDenial(deps, write)) await brokerPreProbeRoleRestriction(deps, probe)
       await brokerPreProbeFieldMaskReads(deps, write, state.exchanges)
     }
   }
