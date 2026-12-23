@@ -107,5 +107,8 @@ test('dead-jar POST answered 201 is sent once (never re-authed + replayed); a la
   const me = await broker.executeHttp(request('/api/me'), grant, AbortSignal.timeout(5_000))
   assert.equal(me.evidenceInvalid, undefined)
   assert.equal(reauths, 1)
-  assert.deepEqual(wire.slice(-2).map(w => w.replace(/^\S+ /, '')), ['/api/me:gen1', '/api/me:gen2'])
+  assert.deepEqual(
+    wire.slice(-2).map(w => w.replace(/^\S+ /, '')),
+    ['/api/me:gen1', '/api/me:gen2'],
+  )
 })
