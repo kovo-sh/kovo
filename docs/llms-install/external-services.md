@@ -196,7 +196,11 @@ writes them into the repo or its `.env` files. Compose receives them as `NEXT_PU
 ```yaml
 services:
   app:
-    build: { context: .., args: { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}" } }
+    build:
+      {
+        context: ..,
+        args: { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: '${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}' },
+      }
     environment:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
       CLERK_SECRET_KEY: ${CLERK_SECRET_KEY}
