@@ -176,7 +176,7 @@ export {
 export const DAG_SKIPPED = 'skipped-upstream-failed'
 export const DAG_ABORTED = 'skipped-aborted'
 /** A node whose job settled `handoff_override` (gate-override.mts): exit 0, preserved for review, never landed. */
-const DAG_HANDOFF_OVERRIDE = 'handoff_override'
+export const DAG_HANDOFF_OVERRIDE = 'handoff_override'
 /** runAutoRepair deferred on a red main: no attempt started; the node waits for green, never fails its dependents. */
 const REPAIR_DEFERRED_RED_MAIN = 'repair-deferred-red-main'
 /** Row details whose node waits (bounded) for main-red.lock to clear and re-merges instead of failing. */

@@ -51,8 +51,8 @@ import {
   lockWaveItems,
   subsystemLockSkip,
   type DrainerLocks,
+  type WaveSubsystemLock,
 } from './coord-backlog-drainer-subsystem-lock.mts'
-import type { SubsystemLockResult } from './subsystem-bot-lock.mts'
 import { markLaunched, releaseLaunched, updateLedger, WaveLedgerError } from '../wave-ledger.mts'
 import type { WaveReadyJob } from '../wave-ledger.mts'
 import { waveJobDagFields } from './wave-launch-job.mts'
@@ -542,8 +542,8 @@ export async function planWave(
   }
 }
 
-/** All-or-none cross-bot subsystem locks for a planned wave (held until its dispatch child closes). */
-export const lockWave = (wave: Wave): SubsystemLockResult =>
+/** All-or-none cross-bot subsystem locks for a planned wave (each stream's held until its DAG node finishes). */
+export const lockWave = (wave: Wave): WaveSubsystemLock =>
   lockWaveItems(wave.items, wave.subsystemLocks)
 
 /** Reuse the dispatcher's admission parser before the backlog transition. */

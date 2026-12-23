@@ -29,6 +29,7 @@ import {
 import type { StartingWave, WaveFeed } from './lib/coord-backlog-drainer.mts'
 import { autoFeedProofGt } from './lib/coord-backlog-drainer-autofeed.mts'
 import { clusterHeadroomRatio, spareCapacityGate } from './lib/coord-backlog-drainer-backfill.mts'
+import { finishedStreams } from './lib/coord-backlog-drainer-live-dag.mts'
 import { quietDrops } from './lib/coord-backlog-drainer-timer.mts'
 import {
   backedOffIds,
@@ -276,7 +277,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
   const targets = saturatorTargets(env)
   // C89 h2: no default ceiling. An explicit operator --max-wip (else KOVO_DRAINER_MAX_WIP) still bounds coding WIP.
   const maxWip = opts.maxWip ?? targets.maxWip
-  const { stateDir, backlog, redLock, queue: trainQueue } = resolveFleetPaths({ env })
+  const { stateDir, backlog, dagRuns, redLock, queue: trainQueue } = resolveFleetPaths({ env })
   const log = (line: string) => io.stderr.write(`[coord-backlog-drainer] ${line}\n`)
   const emit = (event: object, line: string) =>
     (opts.quiet && quietDrops(event)) ||
@@ -295,7 +296,12 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
   // Self-reload (lock holder daemon): the code this process loaded, and main-ref code a successor already died on.
   const running = opts.daemon && lock !== null ? loadedCode() : null
   let exitCode = 0
-  const children = new Map<ChildProcess, { jobs: StartingWave['jobs']; closed: Promise<void> }>()
+  type LiveWave = {
+    jobs: StartingWave['jobs']
+    closed: Promise<void>
+    releaseItem(id: string): number
+  }
+  const children = new Map<ChildProcess, LiveWave>()
   const stopping = new AbortController()
   const stop = (signal: NodeJS.Signals) => {
     stopping.abort()
@@ -324,8 +330,9 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
   // Only the lock holder may start the read-only backfill; a dry run never spawns it.
   const backfill =
     lock === null ? null : createReadonlyBackfill({ stateDir, repoDir: REPO_DIR, redLock }, env)
-  if (opts.daemon) {
-    process.on('SIGUSR1', usr1)
+  if (opts.daemon) process.on('SIGUSR1', usr1)
+  // A --once lock holder watches too: node-done wakes free finished streams' locks while it waits for its waves.
+  if (opts.daemon || lock !== null) {
     mkdirSync(stateDir, { recursive: true, mode: 0o700 })
     let seen = stampMtime()
     watcher = watch(stateDir, (_event, name) => {
@@ -336,7 +343,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
       wake('wake-stamp')
     })
     // Only the lock holder publishes its PID: a dry-run daemon must never redirect wakers away from the real one.
-    if (lock !== null) {
+    if (opts.daemon && lock !== null) {
       writeFileAtomic(pidPath, `${process.pid}\n`)
       ownsPid = true
     }
@@ -362,9 +369,27 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
     [...children].flatMap(([child, { jobs }]) =>
       child.pid === undefined ? [] : [{ pid: child.pid, jobs }],
     )
+  /** Free each finished DAG node's subsystem locks while its wave still runs; on error they stay until it closes. */
+  const releaseFinished = () => {
+    if (children.size === 0) return
+    try {
+      const finished = finishedStreams(dagRuns)
+      for (const [{ pid }, { releaseItem }] of children)
+        for (const id of (pid !== undefined && finished.get(pid)) || []) {
+          const keys = releaseItem(id)
+          if (keys > 0)
+            emit(
+              { status: 'subsystem-released', id, keys },
+              `subsystem-released ${id} (${keys} keys)`,
+            )
+        }
+    } catch (err) {
+      log(`WARN per-node subsystem release failed: ${(err as Error).message}`)
+    }
+  }
   /**
    * Start a planned wave's dispatch (lock holder only). Its cross-bot subsystem locks are taken before the claim and
-   * held until the dispatch child closes. Null: launched; else why it was not (nothing claimed, nothing locked).
+   * held until each stream's DAG node finishes (`releaseFinished`) or the dispatch child closes. Null: launched; else why it was not (nothing claimed, nothing locked).
    */
   const launch = (wave: Wave, ids: string[], event: object) => {
     const { command, manifestPath, launches } = wave
@@ -469,6 +494,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
     })
     children.set(child, {
       closed,
+      releaseItem: subsystem.releaseItem,
       jobs: wave.placements.map(({ stream, files, demand }) => ({ stream, files, demand })),
     })
     emit(
@@ -485,6 +511,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
   // drainer.coding_wip_uninflated_ticks: ticks whose live non-coding leases stayed out of coding WIP (C89 E4).
   let codingWipUninflatedTicks = 0
   const tick = async () => {
+    releaseFinished()
     const fleet = readDrainerFleet(env, childWaves(), REPO_DIR)
     const nonCodingLeases = fleet.pool.leases.filter(lease => !isCodingLease(lease)).length
     if (nonCodingLeases > 0) codingWipUninflatedTicks++
@@ -730,7 +757,15 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         emit({ status: 'woken', by: cause }, `woken by ${cause}`)
     }
     await sweep?.settled()
-    return await Promise.all([...children.values()].map(child => child.closed)).then(() => exitCode)
+    // Draining out (--once, or a successor took over): no more ticks, but finished nodes still free their locks.
+    const closed = Promise.all([...children.values()].map(child => child.closed))
+    const drained = closed.then(() => wakeIdle?.('timer'))
+    while (children.size > 0 && !stopping.signal.aborted) {
+      releaseFinished()
+      await idle(opts.intervalMs)
+    }
+    await drained
+    return exitCode
   } finally {
     process.removeListener('SIGTERM', term)
     process.removeListener('SIGINT', interrupt)

@@ -8,18 +8,19 @@ import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CapacityDemand } from './coord-backlog-drainer-capacity.mts'
 import { ownerAlive } from './boot-safe-lock.mts'
-import { readDagRuns } from './dag-run-dir-reap.mts'
+import { isLiveOpenRun, readDagRuns } from './dag-run-dir-reap.mts'
 
-const { DAG_ABORTED, DAG_SKIPPED, parseLease } = (await import(
+const { DAG_ABORTED, DAG_HANDOFF_OVERRIDE, DAG_SKIPPED, parseLease } = (await import(
   new URL('./kovo-dispatch-dag.mjs', import.meta.url).href
 )) as {
   DAG_ABORTED: string
+  DAG_HANDOFF_OVERRIDE: string
   DAG_SKIPPED: string
   parseLease(lease: string[], where: string): string[]
 }
 
 const BUSY = new Set(['active', 'pending'])
-const TERMINAL = new Set(['ok', 'failed', DAG_SKIPPED, DAG_ABORTED])
+const TERMINAL = new Set(['ok', 'failed', DAG_HANDOFF_OVERRIDE, DAG_SKIPPED, DAG_ABORTED])
 const READ_ONLY_MODES: ReadonlySet<string> = new Set(['research', 'review', 'ops']) // hold a stream, no files
 
 export type Reservation = { stream: string; files: string[]; demand: CapacityDemand }
@@ -42,6 +43,21 @@ export function pathPresent(path: string): boolean {
     if (!missing(err)) throw err
     return false
   }
+}
+
+/**
+ * Per live dispatcher PID, the streams whose every DAG node is terminal. An unreadable run or an unknown status never
+ * finishes a stream (its locks stay held until the dispatch child closes).
+ */
+export function finishedStreams(dir: string): Map<number, Set<string>> {
+  const finished = new Map<number, Set<string>>()
+  for (const { meta } of readDagRuns(dir, ownerAlive).filter(isLiveOpenRun)) {
+    const streams = new Set(meta.nodes.flatMap(node => node.stream ?? []))
+    for (const node of meta.nodes)
+      if (node.stream !== null && !TERMINAL.has(node.status)) streams.delete(node.stream)
+    finished.set(meta.pid, streams)
+  }
+  return finished
 }
 
 export function readLiveDag(
