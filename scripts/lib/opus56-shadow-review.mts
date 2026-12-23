@@ -114,7 +114,12 @@ const shadowLogPath = (job: ShadowJob): string =>
   join(job.stateDir, 'merge-logs', `opus56-shadow-${job.lane}-${job.reviewId}.log`)
 
 /** The record for one shadow attempt; parity is null when the shadow produced no verdict (or the lane has no pin). */
-export function shadowRecord(job: ShadowJob, outcome: ShadowOutcome, elapsedMs: number, now: Date): ShadowRecord {
+export function shadowRecord(
+  job: ShadowJob,
+  outcome: ShadowOutcome,
+  elapsedMs: number,
+  now: Date,
+): ShadowRecord {
   const shadow = outcome.kind === 'ok' ? outcome.side : null
   const { auth } = job
   return {
@@ -123,10 +128,16 @@ export function shadowRecord(job: ShadowJob, outcome: ShadowOutcome, elapsedMs: 
     ...{ lane: job.lane, reviewId: job.reviewId, base: job.base, head: job.head },
     ...{ authModel: job.authModel, shadowModel: SHADOW_MODEL },
     ...{ authVerdict: auth.verdict, shadowVerdict: shadow?.verdict ?? null },
-    ...{ authP0: auth.p0, shadowP0: shadow?.p0 ?? null, authP1: auth.p1, shadowP1: shadow?.p1 ?? null },
+    ...{
+      authP0: auth.p0,
+      shadowP0: shadow?.p0 ?? null,
+      authP1: auth.p1,
+      shadowP1: shadow?.p1 ?? null,
+    },
     ...{ authFpPin: auth.fpPin, shadowFpPin: shadow?.fpPin ?? null },
     p0Parity: shadow ? auth.p0 > 0 === shadow.p0 > 0 : null,
-    fpPinParity: shadow && auth.fpPin !== null && shadow.fpPin !== null ? auth.fpPin === shadow.fpPin : null,
+    fpPinParity:
+      shadow && auth.fpPin !== null && shadow.fpPin !== null ? auth.fpPin === shadow.fpPin : null,
     shadowStatus: outcome.kind,
     shadowError: outcome.kind === 'ok' ? null : outcome.error,
     elapsedMs,
@@ -145,7 +156,10 @@ export function appendShadowRecord(stateDir: string, record: ShadowRecord): void
 }
 
 /** Every `kovo.opus56-shadow/v1` record in the log; `malformed` counts lines that are not one. */
-export function readShadowRecords(stateDir: string): { records: ShadowRecord[]; malformed: number } {
+export function readShadowRecords(stateDir: string): {
+  records: ShadowRecord[]
+  malformed: number
+} {
   let text: string
   try {
     text = readFileSync(shadowLedgerPath(stateDir), 'utf8')
@@ -206,7 +220,8 @@ export function summarizeShadowParity(records: readonly ShadowRecord[]): ShadowP
   const refusals = all.filter(r => r.shadowStatus === 'refused').length
   const ms = paired.map(r => r.elapsedMs).sort((a, b) => a - b)
   const mid = Math.floor(ms.length / 2)
-  const medianLatencyMs = ms.length === 0 ? null : ms.length % 2 ? ms[mid]! : (ms[mid - 1]! + ms[mid]!) / 2
+  const medianLatencyMs =
+    ms.length === 0 ? null : ms.length % 2 ? ms[mid]! : (ms[mid - 1]! + ms[mid]!) / 2
   const holdReasons = [
     ...(cleanPaired < PROMOTION_PAIRED_REVIEWS
       ? [`clean_paired=${cleanPaired}<${PROMOTION_PAIRED_REVIEWS}`]
@@ -216,7 +231,14 @@ export function summarizeShadowParity(records: readonly ShadowRecord[]): ShadowP
   ]
   return {
     schema: SHADOW_SCHEMA,
-    ...{ reviews: all.length, paired: paired.length, cleanPaired, missedP0, extraP0, fpPinMismatch },
+    ...{
+      reviews: all.length,
+      paired: paired.length,
+      cleanPaired,
+      missedP0,
+      extraP0,
+      fpPinMismatch,
+    },
     ...{ errors, refusals, errorRate: all.length ? (errors + refusals) / all.length : null },
     medianLatencyMs,
     required: PROMOTION_PAIRED_REVIEWS,
@@ -270,7 +292,12 @@ function pmrAuthSide(records: readonly LedgerRecord[]): VerdictSide | null {
  * settled `review_done` verdict; `authModel` is the authoritative reviewer pin (opus-diff-review REVIEW_MODEL).
  */
 export function startPmrShadow(
-  range: { readonly repo: string; readonly stateDir: string; readonly baseSha: string; readonly headSha: string },
+  range: {
+    readonly repo: string
+    readonly stateDir: string
+    readonly baseSha: string
+    readonly headSha: string
+  },
   records: readonly LedgerRecord[],
   authModel: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -281,7 +308,16 @@ export function startPmrShadow(
   const auth = pmrAuthSide(records)
   if (!done || !auth) return say('OPUS56_SHADOW_SKIPPED lane=pmr reason=no_authoritative_verdict')
   const { repo: repoDir, stateDir, baseSha: base, headSha: head } = range
-  const job = { lane: 'pmr', reviewId: done.reviewId, base, head, repoDir, stateDir, authModel, auth } as const
+  const job = {
+    lane: 'pmr',
+    reviewId: done.reviewId,
+    base,
+    head,
+    repoDir,
+    stateDir,
+    authModel,
+    auth,
+  } as const
   startShadowReview(job, env, say)
 }
 
@@ -331,7 +367,11 @@ export function startR305Shadow(
   if (!shadowEnabled(env)) return
   const { reviewId, base, head, repoDir, stateDir, authModel } = o
   const auth = r305AuthSide(o.result)
-  startShadowReview({ lane: 'r305', reviewId, base, head, repoDir, stateDir, authModel, auth }, env, say)
+  startShadowReview(
+    { lane: 'r305', reviewId, base, head, repoDir, stateDir, authModel, auth },
+    env,
+    say,
+  )
 }
 
 // ── Child: run one shadow review and append its record ─────────────────────────────────────────────────────────
@@ -342,18 +382,29 @@ function pmrOutcome(r: { code: number | null; out: string; reason?: string }): S
   try {
     parsed = JSON.parse(r.out.trim().split('\n').pop() || '')
   } catch (err) {
-    return { kind: 'error', error: r.reason || `unparsable shadow review output (exit ${r.code}): ${message(err)}` }
+    return {
+      kind: 'error',
+      error: r.reason || `unparsable shadow review output (exit ${r.code}): ${message(err)}`,
+    }
   }
   const verdict = String(parsed?.verdict)
   if (verdict === 'PASS' || verdict === 'BLOCK') {
-    const findings = (Array.isArray(parsed.findings) ? parsed.findings : []) as Array<Record<string, unknown>>
+    const findings = (Array.isArray(parsed.findings) ? parsed.findings : []) as Array<
+      Record<string, unknown>
+    >
     const open = findings.filter(f => f.overridden !== true)
     const p0 = open.filter(f => f.severity === 'P0').length
-    return { kind: 'ok', side: { verdict, p0, p1: open.filter(f => f.severity === 'P1').length, fpPin: null } }
+    return {
+      kind: 'ok',
+      side: { verdict, p0, p1: open.filter(f => f.severity === 'P1').length, fpPin: null },
+    }
   }
   const reason = String(parsed?.reason ?? r.reason ?? `shadow review verdict ${verdict}`)
   // dispatch-outcome's `safety_stops:<n>` violation code (opus-diff-review shard reason) is a refusal, not infra.
-  return { kind: reason.includes('safety_stops:') ? 'refused' : 'error', error: `${verdict}: ${reason}` }
+  return {
+    kind: reason.includes('safety_stops:') ? 'refused' : 'error',
+    error: `${verdict}: ${reason}`,
+  }
 }
 
 async function runPmrShadow(job: ShadowJob, env: NodeJS.ProcessEnv): Promise<ShadowOutcome> {
@@ -363,9 +414,19 @@ async function runPmrShadow(job: ShadowJob, env: NodeJS.ProcessEnv): Promise<Sha
   if (!opened.ok) return { kind: 'error', error: `review worktree: ${opened.err}` }
   try {
     const wt = opened.worktree.wt
-    const args = [join(SCRIPTS_DIR, 'opus-diff-review.mjs'), '--base', job.base, '--head', 'HEAD', '--cwd', wt]
+    const args = [
+      join(SCRIPTS_DIR, 'opus-diff-review.mjs'),
+      '--base',
+      job.base,
+      '--head',
+      'HEAD',
+      '--cwd',
+      wt,
+    ]
     args.push('--json', '--model', SHADOW_MODEL, '--shadow')
-    const cache = (await import(pathToFileURL(join(dirname(SELF), 'opus-review-cache.mjs')).href)) as {
+    const cache = (await import(
+      pathToFileURL(join(dirname(SELF), 'opus-review-cache.mjs')).href
+    )) as {
       RUNAWAY_CEILING_SEC: number
     }
     const backstopMs = cache.RUNAWAY_CEILING_SEC * 1000 + PMR_DRIVER_BACKSTOP_GRACE_MS
@@ -421,7 +482,8 @@ function parseR305ShadowVerdict(output: string): VerdictSide | null {
     if (line.startsWith('{')) {
       try {
         const frame = JSON.parse(line) as { type?: unknown; result?: unknown }
-        if (frame?.type === 'result' && typeof frame.result === 'string') texts = frame.result.split('\n')
+        if (frame?.type === 'result' && typeof frame.result === 'string')
+          texts = frame.result.split('\n')
       } catch {
         texts = [line] // not a frame: a plain output line
       }
@@ -443,12 +505,16 @@ function verdictSide(json: string): VerdictSide | null {
   } catch {
     return null
   }
-  if ((v?.verdict !== 'APPROVED' && v?.verdict !== 'REJECTED') || !Array.isArray(v.findings)) return null
+  if ((v?.verdict !== 'APPROVED' && v?.verdict !== 'REJECTED') || !Array.isArray(v.findings))
+    return null
   const findings = v.findings as Array<Record<string, unknown>>
   // The lane's taxonomy: a P0 without a P1 classification stays blocking.
-  const p0 = findings.filter(f => f?.severity === 'P0' && !P1_CLASSES.includes(String(f.classification))).length
+  const p0 = findings.filter(
+    f => f?.severity === 'P0' && !P1_CLASSES.includes(String(f.classification)),
+  ).length
   const p1 = findings.length - p0
-  const verdict = p0 > 0 ? 'R305_REJECTED' : v.verdict === 'APPROVED' ? 'R305_APPROVED' : 'R305_ADVISORY'
+  const verdict =
+    p0 > 0 ? 'R305_REJECTED' : v.verdict === 'APPROVED' ? 'R305_APPROVED' : 'R305_ADVISORY'
   const pinned = verdict === 'R305_APPROVED' && typeof v.fpPin === 'string' && v.fpPin.trim() !== ''
   return { verdict, p0, p1, fpPin: pinned }
 }
@@ -480,7 +546,10 @@ async function runR305Shadow(job: ShadowJob, env: NodeJS.ProcessEnv): Promise<Sh
     maxBuffer: 256 << 20,
   })
   if (diff.status !== 0)
-    return { kind: 'error', error: `git diff ${job.base}..${job.head}: ${String(diff.stderr).trim()}` }
+    return {
+      kind: 'error',
+      error: `git diff ${job.base}..${job.head}: ${String(diff.stderr).trim()}`,
+    }
   const prompt = r305ShadowPrompt(job, diff.stdout)
   const pool = schedulerPool(job.repoDir, env.KOVO_R305_POOL_SCHEDULER_BIN)
   const run = await poolRemoteRun(job.repoDir, pool, {
@@ -490,12 +559,16 @@ async function runR305Shadow(job: ShadowJob, env: NodeJS.ProcessEnv): Promise<Sh
     tag: 'OPUS56_SHADOW',
     deadlineMs: pool.now() + DISPATCH_TIMEOUT_MS,
   })
-  if (run.kind === 'defer') return { kind: 'error', error: `pool placement deferred: ${run.reason}` }
+  if (run.kind === 'defer')
+    return { kind: 'error', error: `pool placement deferred: ${run.reason}` }
   if (run.kind === 'error') return { kind: 'error', error: `pool transport: ${run.detail}` }
   if (run.rc === REVIEWER_SAFETY_STOP_EXIT)
     return { kind: 'refused', error: `shadow session safety stop (exit ${run.rc}) on ${run.node}` }
   if (run.rc === POSIX_TIMEOUT_EXIT)
-    return { kind: 'error', error: `shadow session timed out after ${R305_SESSION_TIMEOUT_SEC}s on ${run.node}` }
+    return {
+      kind: 'error',
+      error: `shadow session timed out after ${R305_SESSION_TIMEOUT_SEC}s on ${run.node}`,
+    }
   if (run.rc !== 0) return { kind: 'error', error: `shadow session exit ${run.rc} on ${run.node}` }
   const side = parseR305ShadowVerdict(run.output)
   return side
@@ -503,20 +576,31 @@ async function runR305Shadow(job: ShadowJob, env: NodeJS.ProcessEnv): Promise<Sh
     : { kind: 'error', error: `no ${VERDICT_MARKER.trim()} line from ${run.node}` }
 }
 
-const LANES: readonly string[] = ['pmr', 'r305']
-const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+const isLane = (x: unknown): x is ShadowLane => x === 'pmr' || x === 'r305'
+const isCount = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
 
 /** The `--job` argv value, validated (a malformed job is a usage error, never a record). */
 function parseShadowJob(raw: string): ShadowJob {
-  const j = JSON.parse(raw) as Record<string, unknown>
-  const strings = ['reviewId', 'base', 'head', 'repoDir', 'stateDir', 'authModel'] as const
-  for (const k of strings) if (typeof j?.[k] !== 'string' || !j[k]) throw new Error(`job.${k} must be a string`)
-  if (!LANES.includes(String(j.lane))) throw new Error(`job.lane must be one of ${LANES.join(', ')}`)
+  const j = (JSON.parse(raw) ?? {}) as Record<string, unknown>
+  const str = (k: string): string => {
+    const v = j[k]
+    if (typeof v !== 'string' || !v) throw new Error(`job.${k} must be a non-empty string`)
+    return v
+  }
+  if (!isLane(j.lane)) throw new Error('job.lane must be pmr or r305')
   const a = (j.auth ?? {}) as Record<string, unknown>
-  if (typeof a.verdict !== 'string' || !isCount(a.p0) || !isCount(a.p1))
+  const { verdict, p0, p1, fpPin } = a
+  if (typeof verdict !== 'string' || !isCount(p0) || !isCount(p1))
     throw new Error('job.auth needs verdict, p0, p1')
-  if (a.fpPin !== null && typeof a.fpPin !== 'boolean') throw new Error('job.auth.fpPin must be boolean or null')
-  return j as unknown as ShadowJob
+  if (fpPin !== null && typeof fpPin !== 'boolean')
+    throw new Error('job.auth.fpPin must be boolean or null')
+  return {
+    lane: j.lane,
+    ...{ reviewId: str('reviewId'), base: str('base'), head: str('head'), repoDir: str('repoDir') },
+    ...{ stateDir: str('stateDir'), authModel: str('authModel') },
+    auth: { verdict, p0, p1, fpPin },
+  }
 }
 
 async function runShadowJob(job: ShadowJob, env: NodeJS.ProcessEnv): Promise<number> {
