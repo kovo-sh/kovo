@@ -8,7 +8,8 @@ import type { OracleRejectCodes } from './types.ts'
  *     the `scoped_<code>` form `resource-scoped-rbac` re-emits;
  *   - `v8-family-evidence.ts` (`evaluateOriginParity`, via the v8 families / control legitimacy);
  *   - `field-scope-membership.ts` (`evaluateFieldScopeMembership`, via `field-scope-rls`);
- *   - `signed-url-mint.ts` / `signed-url-traversal.ts` (the `signed_url_mint` receipt verifiers).
+ *   - `signed-url-mint.ts` / `signed-url-traversal.ts` (the `signed_url_mint` receipt verifiers);
+ *   - `negotiation-binding.ts` (`negotiationPlanesBind`, the arm-pairing proactive negotiation binding).
  *
  * Every code is registered at `inconclusive`: the exact class these codes already resolved to as unregistered codes
  * (zero verdict, lead-admission or retest flips). Never `integrity` / `refuted` by analogy: both suppress every lead on
@@ -116,6 +117,9 @@ const SIGNED_URL_MINT = [
   'signed_url_no_prefix_escape',
 ] as const
 
+/** `negotiationPlanesBind` reasons (raw header-name repeat first, then an exact `Accept` / `Accept-Language` match). */
+const NEGOTIATION_BINDING = ['duplicate_header_key', 'negotiation_differs'] as const
+
 export const KERNEL_SUPPORT_REJECT_CODES: OracleRejectCodes = {
   registry: 'kernel-support',
   kernel: {
@@ -125,6 +129,7 @@ export const KERNEL_SUPPORT_REJECT_CODES: OracleRejectCodes = {
     ...inconclusive(V8_ORIGIN_PARITY),
     ...inconclusive(FIELD_SCOPE_MEMBERSHIP),
     ...inconclusive(SIGNED_URL_MINT),
+    ...inconclusive(NEGOTIATION_BINDING),
   },
   host: {},
   refuted: {},

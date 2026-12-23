@@ -2,15 +2,22 @@
  * The prove host's one path to a credential-free replay of a recorded probe's headers (anonymous controls, owner
  * read-backs, the lower-tier `compute_expr` replay): the probe's broker-recorded host fact plus the vault's routing
  * attestation for the probe's actor (`CodingProvePersonaInfo.routingHeaders`) feed `attestedAnonReplayHeaders`.
+ * Every host replay then carries the probe's recorded wire `Accept` / `Accept-Language` lines
+ * ({@link alignProbeNegotiation}, COUNCIL-ARM-IDENTITY W0-NEG), the plane the kernel's `negotiationPlanesBind` binds.
  */
 import {
   attestedAnonReplayHeaders,
   declaredReplayRouting,
   preWireAnonReplayHeaders,
+  withRecordedNegotiation,
   type AttestedAnonReplayHeaders,
 } from '../../boundary/transport/broker-request-send.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { RawCallerHeaders } from '../../core/http/header-planes.ts'
+import {
+  isProactiveNegotiationHeader,
+  negotiationPlanesBind,
+} from '../../kernel/support/negotiation-binding.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import {
   type CodingProvePersonaInfo,
@@ -26,14 +33,47 @@ export interface ReplayableProbe {
   readonly requestHeaders: HeaderBag
 }
 
-/** The probe's headers minus credentials, keeping only the actor's vault-attested routing headers. */
+/**
+ * The probe's headers minus credentials, keeping only the actor's vault-attested routing headers, with the probe's
+ * recorded wire negotiation ({@link alignProbeNegotiation}).
+ */
 export function probeAnonReplayHeaders(
   core: ProveHostCore,
   probe: ReplayableProbe,
 ): AttestedAnonReplayHeaders {
   const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
   const routing = personaInfoOf(core, probe.actorPersona).routingHeaders
-  return attestedAnonReplayHeaders(probe.requestHeaders, fact, AUTH_OR_BYPASS_HEADER_RE, routing)
+  const replay = attestedAnonReplayHeaders(
+    probe.requestHeaders,
+    fact,
+    AUTH_OR_BYPASS_HEADER_RE,
+    routing,
+  )
+  return { ...replay, headers: alignProbeNegotiation(core, replay.headers, probe) }
+}
+
+/**
+ * A host control's `headers` carrying `probe`'s recorded wire `Accept` / `Accept-Language` lines in place of its own
+ * (`withRecordedNegotiation` over the kernel's proactive negotiation grammar): the probe's broker-recorded host fact
+ * when the fact log holds it, else its round-recorded request headers. Counts whether the aligned control binds the
+ * probe under the kernel's `negotiationPlanesBind` (`coding_prove.control.negotiation_aligned`, else
+ * `coding_prove.control.negotiation_unbound.<reason>`: a repeated recorded header name never binds).
+ */
+export function alignProbeNegotiation(
+  core: ProveHostCore,
+  headers: HeaderBag,
+  probe: ReplayableProbe,
+): RawCallerHeaders {
+  const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
+  const recorded = fact?.requestHeaders ?? probe.requestHeaders
+  const aligned = withRecordedNegotiation(headers, recorded, isProactiveNegotiationHeader)
+  const bound = negotiationPlanesBind(Object.entries(aligned), Object.entries(recorded ?? {}))
+  core.onCounter?.(
+    bound.ok
+      ? 'coding_prove.control.negotiation_aligned'
+      : `coding_prove.control.negotiation_unbound.${bound.reason}`,
+  )
+  return aligned
 }
 
 /**

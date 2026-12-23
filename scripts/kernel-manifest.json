@@ -368,6 +368,7 @@
     "src/server/kernel/support/missing-authentication-cookie-plane.ts",
     "src/server/kernel/support/missing-authentication-lifecycle.ts",
     "src/server/kernel/support/missing-authentication-request-authority.ts",
+    "src/server/kernel/support/negotiation-binding.ts",
     "src/server/kernel/support/object-address-planes.ts",
     "src/server/kernel/support/object-address.ts",
     "src/server/kernel/support/object-binding-audience.ts",
@@ -5556,6 +5557,14 @@
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/negotiation-binding.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/object-address-planes.ts",

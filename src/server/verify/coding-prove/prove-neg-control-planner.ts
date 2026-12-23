@@ -26,6 +26,7 @@ import {
   type TenancyNegControlRequest,
 } from './oracles/tenancy/neg-controls.obligation.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
+import { alignProbeNegotiation } from './prove-anon-replay-headers.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan } from './prove-arm-plan.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
@@ -61,6 +62,8 @@ export type HostRoleSend =
       readonly kind: 'persona_replay'
       readonly persona: string
       readonly request: Parameters<typeof prepareExchange>[3]
+      /** The recorded exchange `request` replays: its wire `Accept` / `Accept-Language` ride the leg (W0-NEG). */
+      readonly anchor: RecordedProveExchange
       readonly disableAutoReauth: boolean
     }
 
@@ -203,11 +206,12 @@ async function sendHostRoleLeg(
       return sendRoleAnonControl(core, state, send.anchor, send.plan, role)
     case 'persona_replay':
       try {
+        const headers = alignProbeNegotiation(core, send.request.headers, send.anchor)
         const prepared = await prepareExchange(
           core,
           state,
           send.persona,
-          { ...send.request, role },
+          { ...send.request, headers, role },
           false,
         )
         await dispatchPreparedExchange(core, state, {
