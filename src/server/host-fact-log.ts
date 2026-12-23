@@ -65,7 +65,10 @@ import {
   frameResponseWireBody,
 } from './kernel/evidence-view/wire-completeness.ts'
 
-type HostTranscriptEntry = SignedEntry<ReceiptTranscriptEntry, HostCryptoAttestation>
+/** CO-S1: the signed entry also carries the broker's `Set-Cookie` cut flag, so the HMAC covers it. */
+type HostTranscriptEntry = SignedEntry<ReceiptTranscriptEntry, HostCryptoAttestation> & {
+  responseSetCookieHeaderTruncated?: true
+}
 
 const BEARER_RE = /^bearer\s+/i
 const PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
@@ -468,6 +471,7 @@ const HOST_ENTRY_SCALAR_KEYS = [
   'cleanSession',
   'replayAttempt',
   'hostSignature',
+  'responseSetCookieHeaderTruncated',
 ] as const
 
 const TRANSCRIPT_PASSTHROUGH_KEYS = [
@@ -486,6 +490,7 @@ const TRANSCRIPT_PASSTHROUGH_KEYS = [
   'replayAttempt',
   'hostSignature',
   'carrierText',
+  'responseSetCookieHeaderTruncated',
 ] as const
 
 const STORE_HOST_ENTRY_KEYS = [
@@ -496,6 +501,7 @@ const STORE_HOST_ENTRY_KEYS = [
   'cryptoAttestations',
   'correlationIds',
   'cleanSession',
+  'responseSetCookieHeaderTruncated',
 ] as const
 
 const BROKER_META_KEYS = [
@@ -973,6 +979,8 @@ function safeJsonParse(raw: string | null | undefined): unknown {
     return undefined
   }
 }
+/** The `requestJson` a host entry records for a raw request body: the parsed JSON, else the raw text. */
+const requestJsonOf = (raw: string): unknown => safeJsonParse(raw) ?? raw
 
 /**
  * c79 K2 credit reading of a request JSON text via the lossless wire decoder: a repeated (or escape-colliding) key, a
@@ -1084,6 +1092,26 @@ export function parseBodyFromCarrierText(
   const tail = body.trimEnd()
   const at = tail.length - resp.length
   return resp && tail.endsWith(resp) && (at === 0 || /\s/.test(tail.charAt(at - 1))) ? null : body
+}
+
+/**
+ * CO-S1 (R3-05): the request body a host transcript entry's own fields bind, never an unsigned side store: the unfolded
+ * wire text (`requestBody`, BH67), else the verbatim carrier body when it re-reads to the entry's `requestJson`, else
+ * `requestJson` re-serialized. A rebuilt log and the evidence seal both read a signed entry's body through this one
+ * path, so the sealed request bytes are the bytes its HMAC covers.
+ */
+export function signedEntryRequestBody(
+  entry: Pick<HostTranscriptEntry, 'carrierText' | 'step'>,
+): string | null {
+  const step = entry.step
+  if (typeof step.requestBody === 'string') return step.requestBody
+  const rawResp = typeof step.body === 'string' ? step.body : stringifyJsonOrRaw(step.json)
+  const carried = parseBodyFromCarrierText(entry.carrierText, step.requestHeaders ?? null, rawResp)
+  if (step.requestJson === undefined) return carried
+  return carried !== null &&
+    JSON.stringify(requestJsonOf(carried)) === JSON.stringify(step.requestJson)
+    ? carried
+    : stringifyJsonOrRaw(step.requestJson)
 }
 
 /**
@@ -1642,10 +1670,7 @@ export class HostFactLog {
     if (!fact) return undefined
     const reading = sealedResponseJson(fact)
     const json = reading.kind === 'read' ? reading.json : undefined
-    const requestJson =
-      fact.rawRequestBody !== null
-        ? (safeJsonParse(fact.rawRequestBody) ?? fact.rawRequestBody)
-        : undefined
+    const requestJson = fact.rawRequestBody !== null ? requestJsonOf(fact.rawRequestBody) : undefined
     const evidenceRole = overrides?.evidenceRole ?? fact.evidenceRole
     return omitUndefined({
       id: fact.exchangeId,
@@ -1819,12 +1844,8 @@ export class HostFactLog {
       const entry = rawEntry as HostTranscriptEntry
       const step = entry.step
       const rawResp = typeof step.body === 'string' ? step.body : stringifyJsonOrRaw(step.json)
-      const rawReq = // QA-A66FA24EF n4: the raw wire body (unfolded repeated keys) wins over `requestJson`
-        typeof step.requestBody === 'string'
-          ? step.requestBody
-          : step.requestJson !== undefined
-            ? stringifyJsonOrRaw(step.requestJson)
-            : parseBodyFromCarrierText(entry.carrierText, step.requestHeaders ?? null, rawResp)
+      // QA-A66FA24EF n4: the raw wire body (unfolded repeated keys) wins over `requestJson`.
+      const rawReq = signedEntryRequestBody(entry)
       const hasActorPriv = entry.actorPrivilege !== undefined
       log.recordExchange(
         omitUndefined({
@@ -1881,7 +1902,7 @@ export class HostFactLog {
     )
     log.rebuiltSourceSigned = new Map()
     const hostEntriesById = new Map(
-      (opts?.hostTranscript?.entries ?? []).map(e => [e.exchangeId, e]),
+      (opts?.hostTranscript?.entries ?? []).map(e => [e.exchangeId, e as HostTranscriptEntry]),
     )
     const records = store.list() as readonly VerifyTranscriptRecord[]
     for (const record of records) {
@@ -1892,17 +1913,14 @@ export class HostFactLog {
         (hostEntry?.step.json !== undefined ? JSON.stringify(hostEntry.step.json) : undefined) ??
         store.body(record.exchangeId) ??
         null
-      const signed = (b?: string) => (sha256Hex(b ?? '') === req?.bodySha256 ? b : undefined)
-      const rawReq =
-        signed(store.requestBody?.(record.exchangeId)) ??
-        signed(opts?.rawRequestBodies?.get(record.exchangeId)) ??
-        (hostEntry?.step.requestJson !== undefined
-          ? stringifyJsonOrRaw(hostEntry.step.requestJson)
-          : parseBodyFromCarrierText(
-              hostEntry?.carrierText,
-              hostEntry?.step.requestHeaders,
-              rawResp,
-            ))
+      // CO-S1 (R3-05): a signed host entry binds the request body itself; the store's `bodySha256` is unsigned
+      // metadata, so it only binds a store body when no signed entry recorded the exchange.
+      const storeBound = (b?: string) => (sha256Hex(b ?? '') === req?.bodySha256 ? b : undefined)
+      const rawReq = hostEntry?.hostSignature
+        ? signedEntryRequestBody(hostEntry)
+        : (storeBound(store.requestBody?.(record.exchangeId)) ??
+          storeBound(opts?.rawRequestBodies?.get(record.exchangeId)) ??
+          (hostEntry ? signedEntryRequestBody(hostEntry) : null))
       const reqExtra = req as
         | (typeof req & {
             kernelPathAndQuery?: string
