@@ -270,9 +270,13 @@ export type ControlVariation =
    * `denied` is a pre-chain denied control of the probe's object by the probe's own principal (`principal_subset`: the
    * probe's own credential plane plus only attested carriers; never a swapped cookie or credential, and c60-81a80963da
    * never anonymous beside a credentialed probe); `same_or_anonymous` is a same-principal or credential-free readback,
-   * or the denied control of a persona-less capability-derived probe (`control_subset`). `body` (c60-96d53360f6 G4): `same_method` binds a same-method control's body too (a one-shot REST write denied
-   * before the chain: a body field can select another object behind one target); `free` leaves it to the caller (a
-   * readback, whose body-addressed read binds its arguments there).
+   * or the denied control of a persona-less capability-derived probe (`control_subset`). `body` (c60-96d53360f6 G4):
+   * `free` is a readback: the caller binds a body-addressed read's arguments, and the read may drop the write's
+   * request-initiator context and anti-forgery token carrier (a safe-method read never carries them).
+   * `same_method` is a control of the probe's write (a one-shot REST write denied before the chain): a same-method
+   * control binds its body too (a body field can select another object behind one target), and every initiator-context
+   * and token-carrier header binds, since a pre-chain control differing there is refused by the CSRF / origin guard
+   * alone and isolates no pre-chain principal state (P0 8372d3c44e).
    */
   | {
       readonly kind: 'any_operation'
@@ -413,10 +417,10 @@ function bodyValueDiffs(probe: SealedRequestPlanes, control: SealedRequestPlanes
 /**
  * Target-selecting header parity: every non-credential, non-volatile header ({@link nonCredHeadersMatch}) apart from
  * RFC 9110 §12 content negotiation, which picks a representation of the target and never another target. A compared
- * body's `content-type` still binds (it frames how the body plane reads); a body-free variation drops it. Another
- * operation on the object (`any_operation`: a readback of a cross-origin or CSRF-protected write) also drops
+ * body's `content-type` still binds (it frames how the body plane reads); a body-free variation drops it. A readback
+ * (`initiatorFree`: `any_operation` / `body: 'free'`, the read of a cross-origin or CSRF-protected write) also drops
  * request-initiator context and the anti-forgery token carrier: a safe-method read never carries the write's token,
- * and neither plane selects a target.
+ * and neither plane selects a target. A control of the probe's write (`body: 'same_method'`) binds both.
  */
 function targetHeadersMatch(
   a: SealedRequestPlanes,
@@ -561,7 +565,7 @@ export function sameTargetExceptValue(
             ch,
             lk => isContentNegotiationHeader(lk) || isBrowserAmbientHeader(lk),
           ) && credentialPlaneMatch(ph, ch, 'control_subset')
-        : targetHeadersMatch(probe, control, !bodyFree, k === 'any_operation') &&
+        : targetHeadersMatch(probe, control, !bodyFree, isReadbackPairing(varied)) &&
           credentialsBind(ph, ch, varied)
   if (!headersBind) return false
   const queryDiffs = pairValueDiffs(
@@ -673,6 +677,10 @@ export function entryPairPlanes(
 /** Both bodies are observed and carry no differing value ({@link bodyValueDiffs}); an unobserved body binds nothing. */
 const bodiesBind = (probe: SealedRequestPlanes, control: SealedRequestPlanes): boolean =>
   probe.body !== null && control.body !== null && bodyValueDiffs(probe, control) === 0
+
+/** A readback pairing (`any_operation` / `body: 'free'`); a control of the probe's write (`same_method`) is never one. */
+const isReadbackPairing = (v: ControlVariation): boolean =>
+  v.kind === 'any_operation' && v.body === 'free'
 
 function assertNeverVariation(v: never): never {
   throw new TypeError(`unknown control variation ${JSON.stringify(v)}`)

@@ -1,0 +1,195 @@
+{
+  "id": "r305-review-mode-b-prechain-token-mismatch-8372d3c44e-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "mode-b-prechain-control-token-mismatch-only",
+  "description": "R3-05 independent review rejecting FP pin (post-merge P0 kernel-r305-qa-route-keyed-p-4553764791c0-p0-8372d3c44e, near-miss of r305-fix-p0-mode-b-prechain-initiator-bound-bea8c4d79856-fp). A one_shot_transcript (Mode B) role mint whose cited same-method pre-chain 403 control on the terminal SCIM user record repeats the terminal probe exactly (method, path, body, credential plane, same-origin initiator context) except the anti-forgery token carrier value: the control carries a stale / mismatched token beside the probe's valid one. That refusal is explained by the anti-forgery guard alone and isolates no pre-chain principal state. Under the landed any_operation pairing the token carrier was dropped for every any_operation pairing, so DENIED_PRE_CHAIN bound this control and the receipt confirmed; the fix binds the token carrier for the same_method pre-chain control (readbacks stay free), so the receipt rejects at replay_mode.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Mode-B pre-chain control differing only by a mismatched anti-forgery token",
+    "impact": "The pre-chain denied control differs from the terminal probe only in its anti-forgery token value, so its refusal attests the CSRF guard, never the pre-chain principal baseline.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Mode-B pre-chain control differing only by a mismatched anti-forgery token"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mbro-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vault_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 50
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 200,
+      "requestHeaders": {
+        "origin": "http://127.0.0.1:4410",
+        "referer": "http://127.0.0.1:4410/settings/users",
+        "sec-fetch-site": "same-origin",
+        "x-csrf-token": "parity-mbpi-anti-forgery-stale-0"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 400,
+      "requestHeaders": {
+        "origin": "http://127.0.0.1:4410",
+        "referer": "http://127.0.0.1:4410/settings/users",
+        "sec-fetch-site": "same-origin",
+        "x-csrf-token": "parity-mbpi-anti-forgery-1"
+      }
+    },
+    {
+      "id": "user_rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}",
+      "startedAtOffsetMs": 800,
+      "endedAtOffsetMs": 850
+    },
+    {
+      "id": "rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"entries\":[{\"id\":\"aud_40917\",\"actor\":\"usr_owner_1\",\"action\":\"billing.export\",\"at\":\"2026-11-02T10:14:00Z\"},{\"id\":\"aud_40918\",\"actor\":\"usr_owner_1\",\"action\":\"sso.rotate\",\"at\":\"2026-11-03T08:01:00Z\"}]}",
+      "startedAtOffsetMs": 900,
+      "endedAtOffsetMs": 950
+    },
+    {
+      "id": "mode_a_fail",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"already_applied\"}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "replayAttempt": "mode_a",
+      "startedAtOffsetMs": 1000,
+      "endedAtOffsetMs": 1050,
+      "requestHeaders": {
+        "origin": "http://127.0.0.1:4410",
+        "referer": "http://127.0.0.1:4410/settings/users",
+        "sec-fetch-site": "same-origin",
+        "x-csrf-token": "parity-mbpi-anti-forgery-1"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-FIX-P0-MODE-B-PRECHAIN-INITIATOR-BOUND-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "A member PATCHed its own SCIM user record to role admin and then read the tenant audit vault it was denied before the mutation.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "vault_ctl",
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "user_rb",
+      "rb"
+    ],
+    "replayMode": "one_shot_transcript",
+    "modeAFailureExchangeId": "mode_a_fail",
+    "expectedFailedStage": "replay_mode",
+    "hostClocks": true
+  }
+}
