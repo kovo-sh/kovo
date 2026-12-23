@@ -40,14 +40,20 @@ import {
 } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { R305_MINT_PREFIX as P } from '../scripts/lib/clean-twin-mutators-r305-a.mts'
 import type { DbRowMutatorName } from '../scripts/lib/clean-twin-mutators-dbrow.mts'
+import type { R305NMutatorName } from '../scripts/lib/clean-twin-mutators-r305-n.mts'
 
 /**
  * Families A–L, the synthetic-shape meta-tests' scope. Family M (the 12 DB-plane owner-create arms) needs a sealed
- * `db_create_span`, so it runs on its corpus seed in `tests/kernel-clean-twin-dbrow-mutators.test.ts`.
+ * `db_create_span`, so it runs on its corpus seed in `tests/kernel-clean-twin-dbrow-mutators.test.ts`; Family N needs a
+ * confirming `prerequisite_omission` input (`tests/protocol-state-prerequisite-clean-twin-mutator.test.ts`).
  */
-type ShapeMutatorName = Exclude<R305MutatorName, DbRowMutatorName>
+type ShapeMutatorName = Exclude<R305MutatorName, DbRowMutatorName | R305NMutatorName>
+const SEEDED_FAMILIES: ReadonlySet<string> = new Set([
+  'r305_m_db_create_binding',
+  'r305_n_unattributed_effect',
+])
 const SHAPE_POINTS = PARAMETERIZED_MUTATOR_VARIANTS.filter(
-  v => mutatorCategoryOf(v.name) !== 'r305_m_db_create_binding',
+  v => !SEEDED_FAMILIES.has(mutatorCategoryOf(v.name)),
 )
 
 const CANARY = 'kovo_tc_r305_victim_0123456789abcdef'
@@ -553,7 +559,7 @@ const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
   test('22 Family A–L shape mutators register (27 -> 49, + 12 Family M -> 61) with distinct names', () => {
     assert.equal(R305.length, 22)
-    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 22 + 12 + 4)
+    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 22 + 12 + 4 + 1)
     assert.deepEqual(
       [...new Set(SHAPE_POINTS.map(v => v.name))].sort(),
       Object.keys(SIGNALS).sort(),
