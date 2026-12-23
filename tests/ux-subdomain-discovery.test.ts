@@ -105,8 +105,10 @@ test('crt.sh 502 retries once fast and succeeds; persistent crt.sh 502/timeout f
   assert.equal(statusEntry.thirdParty, true)
   assert.equal(statusEntry.thirdPartyVendor, 'statuspage.io')
 
+  // Cross-apex PaaS CNAME: fails closed as third-party (no hosting allowlist).
   const engineEntry = fallbackRes.discovered.find(d => d.origin === 'https://engine.dyad.example')!
-  assert.equal(engineEntry.thirdParty, false)
+  assert.equal(engineEntry.thirdParty, true)
+  assert.equal(engineEntry.thirdPartyVendor, 'fly.dev')
   assert.ok(engineEntry.sources?.includes('hackertarget'))
 })
 
@@ -279,7 +281,7 @@ test('union/dedupe across all sources, HackerTarget rate-limit filtering, third-
   // Shared host discovered by all 3 passive sources is deduped and only resolved ONCE in DNS
   const shared = res.discovered.find(d => d.origin === 'https://shared.union.example')
   assert.ok(shared)
-  assert.equal(shared.thirdParty, false)
+  assert.equal(shared.thirdParty, true, 'cross-apex PaaS CNAME fails closed as third-party')
   assert.equal(dnsLookups.get('shared.union.example'), 1, 'duplicate candidate across sources must only resolve DNS once')
   assert.ok(shared.sources?.includes('crt.sh'))
   assert.ok(shared.sources?.includes('certspotter'))

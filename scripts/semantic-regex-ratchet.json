@@ -437,6 +437,30 @@
     {
       "identifier": "NON_AUTH_PLACEMENT_HEADERS",
       "reason": "host-fact-log private placement deny-list retired (DJ-ZSW W1-3): placement excludes cookie plus the shared isNonCredentialShapingHeader deny-set from core/http/credential-headers.ts; do not resurrect"
+    },
+    {
+      "identifier": "FIRST_PARTY_HOSTING_PROXY_APEXES",
+      "reason": "PaaS/CDN hosting and Clerk FAPI DNS vendor allowlists retired (DESIGN-JAM-ZSW PAAS-HOSTING-LIST a): DNS cannot tell a customer app on a PaaS from a multi-tenant SaaS, so every cross-apex CNAME fails closed as third-party pending operator approval; do not resurrect"
+    },
+    {
+      "identifier": "NUMBERED_FIRST_PARTY_HOSTING_APEX_RE",
+      "reason": "PaaS/CDN hosting and Clerk FAPI DNS vendor allowlists retired (DESIGN-JAM-ZSW PAAS-HOSTING-LIST a): DNS cannot tell a customer app on a PaaS from a multi-tenant SaaS, so every cross-apex CNAME fails closed as third-party pending operator approval; do not resurrect"
+    },
+    {
+      "identifier": "isFirstPartyHostingApex",
+      "reason": "PaaS/CDN hosting and Clerk FAPI DNS vendor allowlists retired (DESIGN-JAM-ZSW PAAS-HOSTING-LIST a): DNS cannot tell a customer app on a PaaS from a multi-tenant SaaS, so every cross-apex CNAME fails closed as third-party pending operator approval; do not resurrect"
+    },
+    {
+      "identifier": "isFirstPartyHostingProxy",
+      "reason": "PaaS/CDN hosting and Clerk FAPI DNS vendor allowlists retired (DESIGN-JAM-ZSW PAAS-HOSTING-LIST a): DNS cannot tell a customer app on a PaaS from a multi-tenant SaaS, so every cross-apex CNAME fails closed as third-party pending operator approval; do not resurrect"
+    },
+    {
+      "identifier": "isClerkFrontendApiHost",
+      "reason": "PaaS/CDN hosting and Clerk FAPI DNS vendor allowlists retired (DESIGN-JAM-ZSW PAAS-HOSTING-LIST a): DNS cannot tell a customer app on a PaaS from a multi-tenant SaaS, so every cross-apex CNAME fails closed as third-party pending operator approval; do not resurrect"
+    },
+    {
+      "identifier": "CLERK_FRONTEND_API_VENDOR",
+      "reason": "PaaS/CDN hosting and Clerk FAPI DNS vendor allowlists retired (DESIGN-JAM-ZSW PAAS-HOSTING-LIST a): DNS cannot tell a customer app on a PaaS from a multi-tenant SaaS, so every cross-apex CNAME fails closed as third-party pending operator approval; do not resurrect"
     }
   ],
   "files": {

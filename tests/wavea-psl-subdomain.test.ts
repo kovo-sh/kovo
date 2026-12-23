@@ -97,7 +97,7 @@ test('PSL private-section detector flags multi-tenant PaaS suffixes automaticall
   }
 })
 
-test('universal CNAME apex ownership check flags unknown third-party vendors while keeping same-apex and pure CDN/PaaS proxies first-party', async () => {
+test('universal CNAME apex ownership check flags unknown vendors and fails closed on PaaS/CDN apexes while keeping same-apex first-party', async () => {
   // Unknown / unlisted third-party vendor CNAMEs are caught automatically without any hardcoded vendor list
   const unlisted = classifyThirdPartyCname(['acme.unlisted-vendor.io'], 'help.acme.com')
   assert.equal(unlisted.thirdParty, true)
@@ -146,8 +146,8 @@ test('universal CNAME apex ownership check flags unknown third-party vendors whi
   assert.equal(sameApexUk.matchedVendor, null)
   assert.equal(sameApexUk.cnameApex, 'acme.co.uk')
 
-  // Pure CDN / edge / first-party PaaS proxies stay first-party
-  const firstPartyProxies = [
+  // No PaaS/CDN allowlist: cross-apex hosting CNAMEs fail closed as third-party pending operator approval
+  const hostingProxies = [
     'cname.vercel-dns.com',
     'my-app.vercel.app',
     'd111111abcdef8.cloudfront.net',
@@ -160,11 +160,11 @@ test('universal CNAME apex ownership check flags unknown third-party vendors whi
     'acme-portal.azurewebsites.net',
     'acme-svc-abc-uc.a.run.app',
   ]
-  for (const proxy of firstPartyProxies) {
+  for (const proxy of hostingProxies) {
     const res = classifyThirdPartyCname([proxy], 'app.acme.co.uk')
-    assert.equal(res.thirdParty, false, `expected pure CDN/PaaS proxy ${proxy} to stay first-party`)
-    assert.equal(res.externalCname, false)
-    assert.equal(res.matchedVendor, null)
+    assert.equal(res.thirdParty, true, `expected cross-apex hosting CNAME ${proxy} to fail closed as third-party`)
+    assert.equal(res.externalCname, true)
+    assert.equal(res.cnameTarget, proxy)
   }
 
   // End-to-end discoverSubdomainsForOrigins wires targetHost into universal CNAME apex check
@@ -210,7 +210,8 @@ test('universal CNAME apex ownership check flags unknown third-party vendors whi
   assert.equal(api.thirdPartyVendor, null)
 
   const app = res.discovered.find(d => d.hostname === 'app.acme.co.uk')!
-  assert.equal(app.thirdParty, false)
+  assert.equal(app.thirdParty, true)
+  assert.equal(app.thirdPartyVendor, 'vercel-dns.com')
 })
 
 test('subdomain discovery preserves explicit non-443 staging ports and http scheme (plus explicit local anchors without public CT calls)', async () => {
