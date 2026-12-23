@@ -198,7 +198,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
         ? [
             "SET PERSIST sql_mode = 'ANSI_QUOTES'",
             `SET PERSIST init_replica = '${PERSISTED_LINES}'`,
-            // Last: a replica's own settings, which would refuse the `S_0` restore.
+            // Last: a replica's own settings, which would refuse the `S_0` restore if it kept them.
             'SET PERSIST server_id = 4021',
             'SET PERSIST super_read_only = ON',
           ]
@@ -342,7 +342,10 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
     assert.equal(await fork(linesSql, root), linesHex, 'tabs and line breaks ride inside the value')
     const replicaSql = 'SELECT @@GLOBAL.super_read_only, @@GLOBAL.server_id'
     assert.equal(await rootSql(replicaSql), '1\t4021')
-    assert.equal(await fork(replicaSql, root), '0\t1', "the live replica's role stays live")
+    assert.equal(await fork(replicaSql, root), '1\t4021', 'the clone is as read-only as live')
+    await assert.rejects(fork("INSERT INTO app.t VALUES (2, 'refused')"), /read-only/)
+    // The rest of the round trip writes to the fork only.
+    await fork('SET GLOBAL super_read_only = OFF; SET GLOBAL read_only = OFF', root)
   }
 
   // 2. Destructive fork statements stay in the fork (the trigger fires there only).

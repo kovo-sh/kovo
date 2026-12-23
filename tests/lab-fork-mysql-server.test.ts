@@ -42,6 +42,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import {
   MYSQL_FORK_ENGINE_HOSTNAME,
   MYSQL_SHA2_HEX,
+  S0_OWN_ARGS,
   mysqlForkEngine,
   stockAccounts,
 } from './helpers/mysql-fork-server-engine.ts'
@@ -260,6 +261,7 @@ test('MySQL 8.4: mysql* ladder, mysqlx socket, caching_sha2 hex hashes, role hol
   assert.equal(entrypoint, 'mysqld')
   assert.deepEqual(args, [
     '--no-defaults',
+    '--loose-group-replication-start-on-boot=OFF',
     '--datadir=/var/lib/mysql',
     '--lower-case-table-names=0',
     '--port=3306',
@@ -303,11 +305,16 @@ test('PID 1 flags: clone-owned flags are stripped in every spelling; a non-serve
     '--character-set-server=utf8mb4',
     '--innodb-page-size=16k',
   ])
+  const loose = ['mysqld', '--loose-port=3307', '--loose_ssl_ca', '/etc/app/ca.pem', '--loose-x=1']
+  assert.deepEqual((await freeze(t, 'mysql', { cmdline: loose })).spec.passthroughArgs, [
+    '--loose-x=1',
+  ])
   const { args } = MYSQL_ADAPTER.serverCommand(spec)
-  assert.deepEqual(args.slice(0, 4), [
+  assert.deepEqual(args.slice(0, 5), [
     '--no-defaults',
     '--character-set-server=utf8mb4',
     '--innodb-page-size=16k',
+    '--loose-group-replication-start-on-boot=OFF',
     '--datadir=/var/lib/mysql',
   ])
 
@@ -318,13 +325,20 @@ test('PID 1 flags: clone-owned flags are stripped in every spelling; a non-serve
 })
 
 test('SET PERSIST: a value that may be cut or no argument can hold refuses the freeze', async t => {
-  for (const value of ['x'.repeat(1024), '\u00e9'.repeat(512), 'a\u0000b'])
+  const cut = [
+    ...['x'.repeat(1024), 'x'.repeat(5000), '\u00e9'.repeat(512)],
+    // The column ends inside the last character: 1022, 1023 and 1021 bytes of a longer value come back.
+    ...[`xx${'\u20ac'.repeat(400)}`, '\u20ac'.repeat(400), `x${'\u{1f600}'.repeat(300)}`],
+  ]
+  for (const value of [...cut, 'a\u0000b'])
     await assert.rejects(
       freeze(t, 'mysql', { persisted: [['init_connect', value]] }),
       /persisted setting .* is not whole/,
     )
-  const { spec } = await freeze(t, 'mysql', { persisted: [['init_connect', 'SET NAMES utf8mb4']] })
-  assert.deepEqual(spec.passthroughArgs, ['--loose-init_connect=SET NAMES utf8mb4'])
+  for (const value of ['SET NAMES utf8mb4', '\u20ac'.repeat(340), 'x'.repeat(1020)]) {
+    const { spec } = await freeze(t, 'mysql', { persisted: [['init_connect', value]] })
+    assert.deepEqual(spec.passthroughArgs, [`--loose-init_connect=${value}`])
+  }
 })
 
 test('SET PERSIST: tabs and line breaks stay in their value; SQL NULL is no setting, the text NULL is one', async t => {
@@ -342,7 +356,7 @@ test('SET PERSIST: tabs and line breaks stay in their value; SQL NULL is no sett
   const [init = []] = engine.mysqlS0Inits
   assert.deepEqual(
     flagValues(init, '--env').filter(e => e.startsWith('KOVO_MYARG_')),
-    kept.map((arg, at) => `KOVO_MYARG_${at}=${arg}`),
+    [...kept, ...S0_OWN_ARGS].map((arg, at) => `KOVO_MYARG_${at}=${arg}`),
   )
 })
 
@@ -435,7 +449,9 @@ test('S_0 init container: hardened, offline, env-only values, read-only staged f
       'KOVO_MYADMIN=mysqladmin',
       'KOVO_MYDATA=/var/lib/mysql',
       'KOVO_MYLCTN=1',
-      'KOVO_MYARG_0=--character-set-server=utf8mb4',
+      ...['--character-set-server=utf8mb4', ...S0_OWN_ARGS].map(
+        (arg, at) => `KOVO_MYARG_${at}=${arg}`,
+      ),
     ],
   )
   const binds = flagValues(init, '--mount').filter(m => m.startsWith('type=bind'))

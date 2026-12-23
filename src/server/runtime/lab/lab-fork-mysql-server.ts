@@ -9,7 +9,7 @@
  *     `mysqlx_socket`), `@@lower_case_table_names` and `@@hostname`; the client / dump / admin binaries the image ships
  *     (`resolveMysqlFamilyBin`); the server binary, its option files' settings
  *     (`--print-defaults`), its own flags (`lab-fork-live-primary.ts`) and, last, its `SET PERSIST` settings
- *     (`persistedArgs`), every flag the clone sets itself stripped; and every account's host: an account answering only some network spelling
+ *     (`persistedArgs`), all through one filter (`cloneBootArgs`: every flag the clone sets itself stripped); and every account's host: an account answering only some network spelling
  *     (`'app'@'172.18.%'`, an IP, a hostname) would admit different clients on the fork bridge, so it throws.
  *   - `stageS0`: every user database dumped (`--single-transaction --routines --triggers --events --hex-blob`) between
  *     the accounts (`pre-users.sql`: plugins, roles, `CREATE USER` with each live hash) and their grants
@@ -17,9 +17,10 @@
  *     authentication (or dropped). A non-admin login restores only the attested identities (`attested_identities`:
  *     their own `CURRENT_USER()` accounts, passwords and grants), never wider than live.
  *   - The `S_0` init container initialises a fresh data dir offline (`--network none`, `--skip-networking`, a `/tmp`
- *     socket), restores the three files in order and stops the server with `SIGTERM` (a clean InnoDB shutdown,
+ *     socket), writable whatever the live server is (`S0_WRITABLE_ARGS`), restores the three files in order and stops the server with `SIGTERM` (a clean InnoDB shutdown,
  *     exit 0 required; no SQL `SHUTDOWN` privilege involved).
- *   - Each clone serves `<server> --no-defaults <live flags> --datadir --port --bind-address=* --socket`, ready once the image's own
+ *   - Each clone is as read-only as the live server, but a member of no replication group (`STANDALONE_ARGS`). It
+ *     serves `<server> --no-defaults <live flags> --datadir --port --bind-address=* --socket`, ready once the image's own
  *     admin tool answers `ping` over TCP.
  */
 import { chmodSync, writeFileSync } from 'node:fs'
@@ -65,7 +66,7 @@ interface MysqlEngineFacts {
   readonly clientBin: string
   readonly dumpBin: string
   readonly adminBin: string
-  /** The live option files' settings, PID 1's own flags, then `SET PERSIST` ones, minus every flag the clone sets itself. */
+  /** The live option files' settings, PID 1's own flags, then `SET PERSIST` ones, minus the live-only ones ({@link cloneBootArgs}). */
   readonly passthroughArgs: readonly string[]
   readonly lowerCaseTableNames: '0' | '1' | '2'
   /** The live `@@socket`: the clone listens there too (its directory is the clone's own tmpfs). */
@@ -159,18 +160,50 @@ const CLONE_OWNED_FLAGS = new Set([
 /** Their short spellings (`-u` user, `-h` datadir, `-P` port), each taking a value. */
 const CLONE_OWNED_SHORT = ['-u', '-h', '-P']
 
-/** The live server's arguments minus every flag the clone owns (`--flag=v`, `--flag v`, `-xv`, `-x v`; `_` spells `-` too). */
-function cloneMysqlServerArgs(args: readonly string[]): string[] {
+/**
+ * Group Replication's own option namespace: its settings name live peers no fork reaches, and a server that got the
+ * plugin from `INSTALL PLUGIN` (a fresh data dir has none) would refuse to start on them.
+ */
+// @syntactic-regex: wire-grammar MySQL plugin option namespace — argv grammar, never a semantic classification
+const GROUP_MEMBER_NAMESPACE = 'group-replication-'
+
+/**
+ * Every fork server (the `S_0` restore's and the clone) stands alone: a configured group plugin starts on boot unless
+ * told not to. No other replication setting needs one: a fresh data dir holds no replication channel to start.
+ */
+const STANDALONE_ARGS = ['--loose-group-replication-start-on-boot=OFF'] as const
+
+/**
+ * The `S_0` restore server takes writes whatever the live one refuses: these follow the live arguments, and the last
+ * value of an option wins in any spelling. The clone never gets them, so it stays as read-only as the live server.
+ * `loose-`: a flavor or version without one of them ignores it.
+ */
+const S0_WRITABLE_ARGS = [
+  '--loose-read-only=OFF',
+  '--loose-super-read-only=OFF',
+  '--loose-offline-mode=OFF',
+  '--loose-transaction-read-only=OFF',
+  '--loose-innodb-read-only=OFF',
+] as const
+
+/** A long option's name as the server resolves it: `_` spells `-`, and `loose-` only softens an unknown name. */
+function optionName(arg: string): string {
+  const eq = arg.indexOf('=')
+  const name = (eq < 0 ? arg.slice(2) : arg.slice(2, eq)).replaceAll('_', '-')
+  return name.startsWith('loose-') ? name.slice('loose-'.length) : name
+}
+
+/** `args` minus every flag the clone owns (`--flag=v`, `--flag v`, `-xv`, `-x v`) and every group member's setting. */
+function withoutLiveOnlyArgs(args: readonly string[]): string[] {
   const kept: string[] = []
   for (let at = 0; at < args.length; at++) {
     const arg = args[at] ?? ''
     const next = args[at + 1]
     const takesNext = next !== undefined && !next.startsWith('-')
     if (arg.startsWith('--')) {
-      const eq = arg.indexOf('=')
-      const name = (eq < 0 ? arg.slice(2) : arg.slice(2, eq)).replaceAll('_', '-')
-      if (!CLONE_OWNED_FLAGS.has(name)) kept.push(arg)
-      else if (eq < 0 && name !== 'skip-networking' && takesNext) at++
+      const name = optionName(arg)
+      if (!CLONE_OWNED_FLAGS.has(name) && !name.startsWith(GROUP_MEMBER_NAMESPACE)) kept.push(arg)
+      else if (!arg.includes('=') && name !== 'skip-networking' && takesNext) at++
       continue
     }
     const short = CLONE_OWNED_SHORT.find(flag => arg.startsWith(flag))
@@ -178,6 +211,22 @@ function cloneMysqlServerArgs(args: readonly string[]): string[] {
     else if (arg === short && takesNext) at++
   }
   return kept
+}
+
+/**
+ * The ONE path from the live server's settings to a fork server's arguments, whichever source they came from: its
+ * option files and command line (`started`), then its `SET PERSIST` settings (`persisted`), which win. A name the fork
+ * server does not know is treated as the live one treats it there: refused in `started` unless spelled `loose-`, a
+ * warning in `persisted` (`mysqld-auto.cnf` may name an absent component's variable).
+ */
+function cloneBootArgs(live: {
+  readonly started: readonly string[]
+  readonly persisted: readonly string[]
+}): string[] {
+  return [
+    ...withoutLiveOnlyArgs(live.started).map(arg => plainValue(arg, 'server flag')),
+    ...withoutLiveOnlyArgs(live.persisted).map(arg => arg.replace('--', '--loose-')),
+  ]
 }
 
 /** Leading options naming the option files a server reads (the server itself accepts them nowhere else). */
@@ -210,26 +259,19 @@ async function optionFileArgs(
   return options.map(option => `--${option}`)
 }
 
-/** `performance_schema`'s `VARIABLE_VALUE` width: a value filling it may be cut. */
+/** `performance_schema`'s `VARIABLE_VALUE` width: a longer value is cut there, at a whole character. */
 const VARIABLE_VALUE_COLUMN_BYTES = 1024
-
-/**
- * Saved settings that are the live server's place in a replication topology, never the clone's (a standalone server):
- * `super_read_only` refuses the `S_0` restore itself, and a group member's settings name peers no fork reaches.
- */
-// @syntactic-regex: wire-grammar MySQL system variable names — server option grammar, never a semantic classification
-const REPLICA_ONLY_VARIABLES = new Set(['read_only', 'super_read_only', 'server_id'])
-const isReplicaOnly = (name: string): boolean =>
-  REPLICA_ONLY_VARIABLES.has(name) || name.startsWith('group_replication_')
+/** The longest UTF-8 character: a cut value is at most one byte less than it short of the column. */
+const UTF8_CHARACTER_BYTES = 4
+/** The longest value that is certainly whole. */
+const WHOLE_VALUE_BYTES = VARIABLE_VALUE_COLUMN_BYTES - UTF8_CHARACTER_BYTES
 
 /**
  * Every setting saved with `SET PERSIST` (MySQL 8's `<datadir>/mysqld-auto.cnf`, which the server applies over its
  * option files and command line and `--print-defaults` never lists), at the value the live server RUNS:
- * `VARIABLE_SOURCE` says `PERSISTED` only after a restart (`DYNAMIC` until then), and a `PERSIST_ONLY` value is not live
- * yet. Values are read as hex (they may hold tabs and line breaks); an SQL `NULL` one is no setting, and replica-only
- * ones ({@link REPLICA_ONLY_VARIABLES}) stay out. `loose-`: as with `mysqld-auto.cnf` itself, a variable the server does
- * not know (an absent component's) warns instead of aborting it; a value a known variable refuses still aborts. A server
- * without `persisted_globals_load` (MariaDB, MySQL 5.7) has no such settings.
+ * `VARIABLE_SOURCE` says `PERSISTED` only after a restart (`DYNAMIC` until then), and a value saved with `PERSIST_ONLY`
+ * or under `persisted_globals_load=OFF` is not live. Values are read as hex (they may hold tabs and line breaks); an SQL
+ * `NULL` one is no setting. A server without `persisted_globals_load` (MariaDB, MySQL 5.7) has no such settings.
  */
 async function persistedArgs(
   run: Run,
@@ -249,15 +291,14 @@ async function persistedArgs(
     const [name = '', cell = ''] = row
     if (row.length !== 2 || name === '')
       throw new Error(`lab fork mysql: persisted setting ${JSON.stringify(row)} is not whole`)
-    if (isReplicaOnly(name)) continue
     const value = hexCell(cell, `persisted setting ${name}`)
     if (value === null) continue
     // An argument holds any character but NUL.
-    if (Buffer.byteLength(value) >= VARIABLE_VALUE_COLUMN_BYTES || value.includes('\u0000'))
+    if (Buffer.byteLength(value) > WHOLE_VALUE_BYTES || value.includes('\u0000'))
       throw new Error(`lab fork mysql: persisted setting ${name} is not whole`)
     args.push(`--${name}=${value}`)
   }
-  return cloneMysqlServerArgs(args).map(arg => arg.replace('--', '--loose-'))
+  return args
 }
 
 /** The server's own settings, binaries, flags and accounts; any odd answer throws. */
@@ -315,10 +356,7 @@ async function inspectMysqlEngine(input: {
     clientBin,
     dumpBin,
     adminBin,
-    passthroughArgs: [
-      ...cloneMysqlServerArgs(args).map(arg => plainValue(arg, 'server flag')),
-      ...persisted,
-    ],
+    passthroughArgs: cloneBootArgs({ started: args, persisted }),
     lowerCaseTableNames: lctn,
     cloneSocket: socket,
     accounts,
@@ -404,7 +442,9 @@ async function stageMysqlS0(
       `KOVO_MYADMIN=${spec.adminBin}`,
       `KOVO_MYDATA=${spec.dataDirectory}`,
       `KOVO_MYLCTN=${spec.lowerCaseTableNames}`,
-      ...spec.passthroughArgs.map((arg, at) => `KOVO_MYARG_${at}=${arg}`),
+      ...[...spec.passthroughArgs, ...STANDALONE_ARGS, ...S0_WRITABLE_ARGS].map(
+        (arg, at) => `KOVO_MYARG_${at}=${arg}`,
+      ),
     ],
     files,
     script: S0_RESTORE_SCRIPT,
@@ -436,6 +476,7 @@ function mysqlFamilyAdapter(
         // Every option file setting the live server runs is in the arguments: the image's own files add none.
         '--no-defaults',
         ...spec.passthroughArgs,
+        ...STANDALONE_ARGS,
         `--datadir=${spec.dataDirectory}`,
         `--lower-case-table-names=${spec.lowerCaseTableNames}`,
         `--port=${spec.port}`,
