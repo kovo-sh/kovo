@@ -535,7 +535,8 @@ export async function browserLoginStrategy(
     const blocked = blockedSignInReason(blockedRequests, errorResponses)
     const lead = blocked === null ? '' : `${blocked} `
     if (error instanceof PersonaAuthError) {
-      const code = blocked !== null && error.code === 'INVALID_CREDENTIALS' ? 'AUTH_FAILED' : error.code
+      const code =
+        blocked !== null && error.code === 'INVALID_CREDENTIALS' ? 'AUTH_FAILED' : error.code
       throw new PersonaAuthError(code, `${lead}${error.message}`, observation)
     }
     const reason = error instanceof Error ? error.message : String(error)

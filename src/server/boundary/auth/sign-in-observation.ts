@@ -82,5 +82,12 @@ export async function observeSignInPage(
     )
     return null
   })
-  return { step, url: sanitizedOriginPath(page.url()), httpStatus, inputs, errorResponses, blockedRequests }
+  return {
+    step,
+    url: sanitizedOriginPath(page.url()),
+    httpStatus,
+    inputs,
+    errorResponses,
+    blockedRequests,
+  }
 }

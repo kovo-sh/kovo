@@ -9,8 +9,9 @@
  * @typedef {{ identifier: boolean, password: boolean, oneTimeCode: boolean, ssoLink: boolean }} SignInInputs
  * @typedef {{ responder: 'app' | 'identity_provider', method: string, url: string | null, status: number,
  *   codes: string[], message: string | null }} SignInErrorResponse
- * @typedef {{ resourceType: string | null, url: string | null, code: string, reason: string }} SignInBlockedRequest a
- *   request of the sign-in browser that Kovo's own proxy refused; the server's message leads with it
+ * @typedef {{ resourceType: string | null, url: string | null, code: string, reason: string,
+ *   needed: boolean }} SignInBlockedRequest a request of the sign-in browser that Kovo's own proxy refused; the server's
+ *   message leads with it when it is `needed` (its loss can stop the sign-in)
  * @typedef {{ step: SignInStep, url: string | null, httpStatus: number | null, inputs: SignInInputs | null,
  *   errorResponses: SignInErrorResponse[], blockedRequests: SignInBlockedRequest[] }} SignInObservation `inputs`: null when the page could no longer be read
  * @typedef {{ text: string, command: string | null }} Fix
@@ -48,6 +49,7 @@ function parseBlockedRequest(raw) {
   return {
     resourceType: typeof r.resourceType === 'string' ? r.resourceType : null,
     url: typeof r.url === 'string' ? r.url : null, code: r.code, reason: r.reason,
+    needed: r.needed === true,
   }
 }
 
@@ -168,7 +170,7 @@ export function signInObservationFix(o, persona, projectId) {
   const answer = o.errorResponses.at(-1)
   if (answer !== undefined) return errorResponseFix(answer, `kovo persona test ${persona.handle} --project ${projectId}`)
   // Kovo's own proxy refused a request of the page, and the app answered no error: nothing in the persona can fix that.
-  if (o.blockedRequests.length > 0) {
+  if (o.blockedRequests.some(blocked => blocked.needed)) {
     return [{
       text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret: '
         + 'update Kovo and test again. Until it signs in, add the account with --storage-state <file> or --kind cookie',

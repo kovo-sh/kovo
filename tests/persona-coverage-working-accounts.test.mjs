@@ -72,10 +72,7 @@ test('a failing admin takes its privilege pair with it, and the pair comes back 
     account('bob', 'org-b', 'member', ok()),
   ]
   const thin = personaCoverage(set(failed('expired')))
-  assert.deepEqual(
-    [thin.kind, thin.pairs, thin.missing],
-    ['thin', ['cross_tenant'], ['privilege']],
-  )
+  assert.deepEqual([thin.kind, thin.pairs, thin.missing], ['thin', ['cross_tenant'], ['privilege']])
   const covered = personaCoverage(set(ok()))
   assert.deepEqual([covered.kind, covered.pairs], ['covered', ['cross_tenant', 'privilege']])
   assert.equal(covered.hint, '')
@@ -97,7 +94,10 @@ test('one credential, or one user id on the checked page, is one account', () =>
   ])
   assert.equal(sameToken.kind, 'thin')
   assert.deepEqual(sameToken.accounts.duplicates, [['api-a', 'api-b']])
-  assert.match(sameToken.hint, /api-a and api-b sign in as the same account \(the same credential\)/)
+  assert.match(
+    sameToken.hint,
+    /api-a and api-b sign in as the same account \(the same credential\)/,
+  )
   const sameUser = personaCoverage([
     token('api-a', 'org-a', ok('credential:c1', 'user:u1')),
     account('ada', 'org-b', null, ok('credential:c2', 'user:u1')),
@@ -131,7 +131,7 @@ test('a request Kovo refused owns the fix, unless the app answered an error', ()
     inputs: { identifier: false, password: false, oneTimeCode: false, ssoLink: false },
     errorResponses: [],
     blockedRequests: [
-      { resourceType: 'script', url: `${ORIGIN}/app.js`, code: 'scope_denied', reason: 'denied' },
+      { resourceType: 'script', url: `${ORIGIN}/app.js`, code: 'scope_denied', reason: 'denied', needed: true },
     ],
   }
   const observation = parseSignInObservation(refused)
@@ -146,7 +146,13 @@ test('a request Kovo refused owns the fix, unless the app answered an error', ()
       { responder: 'app', method: 'POST', url: null, status: 401, codes: [], message: null },
     ],
   })
-  assert.match(signInObservationFix(answered, { handle: 'ada' }, PROJECT)[0].text, /HTTP 401 is the app's/)
+  assert.match(
+    signInObservationFix(answered, { handle: 'ada' }, PROJECT)[0].text,
+    /HTTP 401 is the app's/,
+  )
+  const image = { ...refused.blockedRequests[0], resourceType: 'image', needed: false }
+  const cosmetic = parseSignInObservation({ ...refused, blockedRequests: [image] })
+  assert.match(signInObservationFix(cosmetic, { handle: 'ada' }, PROJECT)[0].text, /--login-url/)
   // A server that predates the field sends none.
   const { blockedRequests: _old, ...older } = refused
   assert.deepEqual(parseSignInObservation(older).blockedRequests, [])
@@ -200,7 +206,15 @@ async function addAccount(t, flags) {
   }
   const code = await cmdPersonaAdd(
     ctx,
-    { dir: home, url: fake.url, token: 'a'.repeat(64), project: PROJECT, json: true, handle: 'api', ...flags },
+    {
+      dir: home,
+      url: fake.url,
+      token: 'a'.repeat(64),
+      project: PROJECT,
+      json: true,
+      handle: 'api',
+      ...flags,
+    },
     [],
     io,
   )

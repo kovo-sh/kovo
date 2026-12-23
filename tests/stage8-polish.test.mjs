@@ -70,7 +70,11 @@ test('one sign-in account under two handles or tenants is a duplicate and counts
   const coverage = personaCoverage(twice)
   assert.equal(coverage.kind, 'thin', 'the second handle adds no tenant')
   assert.deepEqual(coverage.missing, ['cross_tenant'])
-  assert.deepEqual(coverage.accounts, { duplicates: [['alice', 'alice2']], unconfirmed: [], notWorking: [] })
+  assert.deepEqual(coverage.accounts, {
+    duplicates: [['alice', 'alice2']],
+    unconfirmed: [],
+    notWorking: [],
+  })
   assert.match(coverage.hint, /alice and alice2 sign in as the same account/)
   const sameRole = personaCoverage([
     stored('ada', 'app', 'admin'),
@@ -94,7 +98,11 @@ test('accounts without a sign-in identity are reported unconfirmed, never assume
     stored('carol', 'org-c', 'member', { authKind: 'bearer' }),
   ])
   assert.equal(coverage.kind, 'covered')
-  assert.deepEqual(coverage.accounts, { duplicates: [], unconfirmed: ['bob', 'carol'], notWorking: [] })
+  assert.deepEqual(coverage.accounts, {
+    duplicates: [],
+    unconfirmed: ['bob', 'carol'],
+    notWorking: [],
+  })
   assert.match(coverage.hint, /could not confirm that bob, carol are distinct accounts/)
   assert.equal(
     personaCoverage([stored('bob', 'org-b', null, { authKind: 'cookie' })]).accounts.unconfirmed

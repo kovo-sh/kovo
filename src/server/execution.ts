@@ -141,7 +141,10 @@ type CoordinatorTask = ExecCoordinatorTask
 /** One loopback fixture exchange read by the shared lossless capped reader (identical body + header custody to live). */
 function dialFixture(
   fixture: URL, signal: AbortSignal,
-  o: { method: string; headers: Record<string, string>; body: string | undefined; readBody: boolean; cap: number; wholeBodyMaxBytes: number | null },
+  o: {
+    method: string; headers: Record<string, string>; body: string | undefined; readBody: boolean
+    cap: number; wholeBodyMaxBytes: number | null
+  },
 ): Promise<RawHttpResponse & ResponseWireCustody> {
   return new Promise((resolve, reject) => {
     let done = false

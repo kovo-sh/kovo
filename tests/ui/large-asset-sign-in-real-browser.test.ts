@@ -68,7 +68,9 @@ before(async () => {
       const path = new URL(req.url ?? '/', 'http://lab').pathname
       const page = (script: string) => {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-        res.end(`<!doctype html><div id="app"></div><script type="module" src="${script}"></script>`)
+        res.end(
+          `<!doctype html><div id="app"></div><script type="module" src="${script}"></script>`,
+        )
       }
       if (req.method === 'POST') {
         let raw = ''
@@ -192,7 +194,11 @@ test('the scan browser renders the page and records the script as a cut capture'
       grant,
       AbortSignal.timeout(25_000),
     )
-    assert.match(JSON.stringify(visit), /type=\\*"password\\*"/, 'the last statement of the script ran')
+    assert.match(
+      JSON.stringify(visit),
+      /type=\\*"password\\*"/,
+      'the last statement of the script ran',
+    )
     const script = exchanges.find(x => x.pathAndQuery === '/assets/app.js')
     assert.ok(script, 'the script is a recorded exchange')
     assert.equal(script.bodyTruncated, true)

@@ -15,6 +15,8 @@ export interface SignInBlockedRequest {
   readonly url: string | null
   readonly code: EgressDenyCode
   readonly reason: string
+  /** Losing it can stop the sign-in (a script or an API call), not only change how the page looks. */
+  readonly needed: boolean
 }
 
 interface ProxyDenial {
@@ -50,18 +52,32 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
     },
     blockedRequests(secrets) {
       const present = secrets.filter(secret => secret.length > 0)
-      return [...denials.values()].map(({ url, code, reason }) => ({
-        resourceType: resourceTypes.get(url) ?? null,
-        url: sanitizedOriginPath(url),
-        code,
-        reason: present.reduce((out, secret) => out.replaceAll(secret, '[redacted]'), reason),
-      }))
+      return [...denials.values()].map(({ url, code, reason }) => {
+        const resourceType = resourceTypes.get(url) ?? null
+        return {
+          resourceType,
+          url: sanitizedOriginPath(url),
+          code,
+          reason: present.reduce((out, secret) => out.replaceAll(secret, '[redacted]'), reason),
+          needed: canStopSignIn(resourceType),
+        }
+      })
     },
   }
 }
 
-/** Resource types whose loss changes how a page looks, never whether its sign-in works. */
-const COSMETIC_RESOURCES: ReadonlySet<string> = new Set(['image', 'font', 'media', 'stylesheet'])
+/** Chromium's presentational resource types (CDP `Network.ResourceType`) never decide whether a sign-in works. */
+function canStopSignIn(resourceType: string | null): boolean {
+  switch (resourceType) {
+    case 'image':
+    case 'font':
+    case 'media':
+    case 'stylesheet':
+      return false
+    default:
+      return true
+  }
+}
 
 /**
  * Why the sign-in failed when Kovo itself refused a request the page needs, or null when it did not. An error answer
@@ -72,12 +88,12 @@ export function blockedSignInReason(
   errorResponses: readonly SignInErrorResponse[],
 ): string | null {
   if (errorResponses.length > 0) return null
-  const needed = blocked.filter(b => b.resourceType === null || !COSMETIC_RESOURCES.has(b.resourceType))
+  const needed = blocked.filter(b => b.needed)
   const [first] = needed
   if (first === undefined) return null
   const what = first.resourceType === 'script' ? 'a script' : 'a request'
   const path = first.url === null ? 'unknown address' : new URL(first.url).pathname
   const more = needed.length > 1 ? `, and ${needed.length - 1} more` : ''
-  const reason = first.reason.replace(/\.$/, '')
+  const reason = first.reason.endsWith('.') ? first.reason.slice(0, -1) : first.reason
   return `Kovo blocked ${what} the sign-in page needs (${path}: ${reason}${more}): this is a Kovo problem, not your URL.`
 }

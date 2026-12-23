@@ -9,8 +9,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -27,6 +25,7 @@ import {
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const ORIGIN = 'http://127.0.0.1:4496'
@@ -130,16 +129,13 @@ test('a header persona is checked on its stored verify path; one user behind two
   t.after(() => env[Symbol.dispose]())
   const userOf: Record<string, number> = { 'token-ada-1': 1, 'token-ada-2': 1, 'token-bob-1': 2 }
   const seen: string[] = []
-  const app = createServer((req, res) => {
+  const { origin } = await listenDisposable(t, (req, res) => {
     seen.push(req.url ?? '')
     const user = userOf[String(req.headers['x-api-key'])]
     const status = req.url === '/api/me' && user === undefined ? 401 : 200
     res.writeHead(status, { 'content-type': 'application/json' })
     res.end(JSON.stringify(req.url === '/api/me' && user !== undefined ? { id: user } : {}))
   })
-  await new Promise<void>(resolve => app.listen(0, '127.0.0.1', resolve))
-  t.after(() => new Promise<void>(resolve => app.close(() => resolve())))
-  const origin = `http://127.0.0.1:${(app.address() as AddressInfo).port}`
   const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-header-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)

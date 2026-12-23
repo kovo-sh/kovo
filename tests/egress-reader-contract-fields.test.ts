@@ -139,7 +139,7 @@ test('proxied HTTP/1.1 reader settles the same wire custody as the direct dial (
           methodName: method,
           readBody: true,
           cap: 1024,
-      wholeBodyMaxBytes: null,
+          wholeBodyMaxBytes: null,
           tls: undefined,
           egressIp: undefined,
           isDone: () => done,

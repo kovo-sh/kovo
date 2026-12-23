@@ -128,7 +128,13 @@ export async function testPersonaAuth(
       accountKeys: outcome === 'ok' ? accountKeys : [],
     })
   try {
-    const result = await probePersonaAuth(storage, broker, { ...input, path }, accountKeys, personaAuth)
+    const result = await probePersonaAuth(
+      storage,
+      broker,
+      { ...input, path },
+      accountKeys,
+      personaAuth,
+    )
     record(result.outcome, result.path)
     return result
   } catch (err) {

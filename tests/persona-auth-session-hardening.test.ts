@@ -422,7 +422,8 @@ test('post-refresh session reload failure surfaces as persona.refresh_failed (no
   storage.flushNow()
   const events = storage.eventsAfter(runId, 0, 1_000).filter(e => e.kind === 'persona.refresh_failed')
   assert.equal(events.length, 1, 'reload errors must reach onRefreshError')
-  assert.match(events[0]!.message, /Failed query: select .* from "personas"/)
+  // The event message is clipped, so it may end inside the table name.
+  assert.match(events[0]!.message, /Failed query: select .* from "personas/)
 })
 
 test('OIDC/form bundles keep a harvested Bearer JWT next to cookies for the target origin', () => {
