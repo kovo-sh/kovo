@@ -304,7 +304,13 @@ describe('prove-causal-race-producer', () => {
   })
 
   test('a cookie-setting GET is a floor write: cited outside every run, refused by the kernel inside one', () => {
-    const session: Spec = { method: 'GET', path: '/api/session', status: 200, role: 'setup', res: {} }
+    const session: Spec = {
+      method: 'GET',
+      path: '/api/session',
+      status: 200,
+      role: 'setup',
+      res: {},
+    }
     const cookie = { 'set-cookie': 'sid=rotated; Path=/' }
     const outside = armed(withOtherWrite(round(), [22, 23], session, cookie))
     assert.deepEqual(outside.race.otherWrites, [
