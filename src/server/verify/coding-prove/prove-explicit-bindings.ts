@@ -510,10 +510,12 @@ export class ProveAdoptUnusableResponseError extends ProveSandboxApiMisuseError 
 }
 
 /**
- * Host ports of one `adoptRecordedValue` call: the round's mint custody (`maskMinted` rewrites every host-minted
- * plaintext to its handle — a value carries a mint when it changes) and the run counter sink.
+ * Host ports of one `adoptRecordedValue` call: the round's mint custody and the run counter sink. `maskMinted` rewrites
+ * every host-minted plaintext to its handle for a refusal's preview. `carriesMint` alone decides custody: a formatted
+ * mint is its own handle, so masking leaves it unchanged and a mask diff would adopt it.
  */
 export interface ProveAdoptPorts {
+  readonly carriesMint: (text: string) => boolean
   readonly maskMinted: (text: string) => string
   readonly onCounter: (name: string, delta: number) => void
 }
@@ -591,8 +593,7 @@ export function adoptRecordedValue(
   rawOptions: unknown,
   ports: ProveAdoptPorts,
 ): string {
-  const { maskMinted } = ports
-  const carriesMintedSecret = (text: string): boolean => maskMinted(text) !== text
+  const { maskMinted, carriesMint: carriesMintedSecret } = ports
   const id = exchangeIdOf(rawExchange, 'adoptRecordedValue', KOVO_ADOPT_USAGE)
   const ex = exchanges[indexOfRecorded(exchanges, id, 'adoptRecordedValue', KOVO_ADOPT_USAGE)]!
   const from = adoptSourceOf(rawOptions)

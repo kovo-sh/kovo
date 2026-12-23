@@ -1927,6 +1927,7 @@ test('Check 22: adoptRecordedValue refuses a derived slug embedding a mint and n
   const adopt = (pointer: string) =>
     adoptRecordedValue(state.bindings, [created], 'create', pointer, undefined, {
       maskMinted: t => scrubMintedSecretsFromBody(t, state),
+      carriesMint: t => t.includes(plaintext),
       onCounter: () => {},
     })
   assert.throws(

@@ -4,6 +4,8 @@
  *     markup, centred on the minted row.
  *   - Any created PRG `Location` is advertised and defaulted as adoptable: the script's pointer names the segment (the
  *     host never guesses id shape from digits).
+ *   - A formatted mint (its own handle, so masking never changes it) is refused like any other mint, in every wire
+ *     spelling; the target-generated id beside it still adopts.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -13,6 +15,8 @@ import {
   ProveAdoptUnusableResponseError,
   type ProveAdoptPorts,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { wireCarriesMint } from '../src/server/verify/coding-prove/prove-handle-subst.ts'
+import { shapeCanaryFormat } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const HANDLE = '__KOVO_MINT_0123456789abcdef__'
@@ -57,6 +61,7 @@ function adopt(ex: RecordedProveExchange, pointer: unknown, options: unknown) {
   const counters: string[] = []
   const ports: ProveAdoptPorts = {
     maskMinted: t => t.split(PLAINTEXT).join(HANDLE),
+    carriesMint: t => t.includes(PLAINTEXT),
     onCounter: name => counters.push(name),
   }
   const value = adoptRecordedValue(
@@ -139,4 +144,48 @@ describe('a PRG Location is adoptable by default: the host never guesses which s
       assert.match(miss.message, /location=adoptable/)
     }
   })
+})
+
+describe('a formatted mint is never adopted', () => {
+  const HEX = '0123456789abcdef0123456789abcdef01'
+
+  for (const format of ['slug', 'email', 'httpsUrl', 'uuid'] as const) {
+    const minted = shapeCanaryFormat(format, HEX)
+    const adoptFormatted = (ex: RecordedProveExchange, pointer: string) => {
+      const bindings = newProveRoundBindings()
+      const run = () =>
+        adoptRecordedValue(bindings, [ex], ex.exchangeId, pointer, undefined, {
+          // handle === plaintext: the round's mask rewrites the value to itself.
+          maskMinted: t => t.split(minted).join(minted),
+          carriesMint: t => wireCarriesMint(t, minted),
+          onCounter: () => {},
+        })
+      return { bindings, run }
+    }
+    const created = { id: 'obj-42', name: minted, slug: `42-${encodeURIComponent(minted)}` }
+    const json = exchange({
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: JSON.stringify(created),
+      responseJson: created,
+    })
+
+    it(`${format}: the bare mint and a value derived from it are refused`, () => {
+      for (const pointer of ['/name', '/slug']) {
+        const { bindings, run } = adoptFormatted(json, pointer)
+        assert.match(thrown(run).message, /reflects a host-minted value/)
+        assert.deepEqual(bindings.adopted, [])
+      }
+    })
+
+    it(`${format}: a pointer miss never advertises the minted leaves`, () => {
+      const { message } = thrown(adoptFormatted(json, '/missing').run)
+      assert.match(message, /adoptable scalar pointers: \[\/id\]/)
+    })
+
+    it(`${format}: clean twin, the target-generated id adopts`, () => {
+      const { bindings, run } = adoptFormatted(json, '/id')
+      assert.equal(run(), 'obj-42')
+      assert.equal(bindings.adopted.length, 1)
+    })
+  }
 })

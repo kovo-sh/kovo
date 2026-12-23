@@ -313,6 +313,7 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
     const adopt = (pointer: string) =>
       adoptRecordedValue(bindings, rows, 'a', pointer, undefined, {
         maskMinted: t => t,
+        carriesMint: () => false,
         onCounter: () => {},
       })
     assert.equal(adopt('data.0.id'), 'obj-9')

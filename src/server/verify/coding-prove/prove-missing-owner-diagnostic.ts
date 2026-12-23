@@ -97,7 +97,7 @@ function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
 
 /**
  * Settlement found no owner anchor. Inspects the transmitted canaries and names the broken hop:
- *   - a minted handle never reached the wire verbatim, or a `victimSetup` send carried a mangled (case-changed /
+ *   - no minted seed handle reached the wire verbatim (an unused extra mint beside a sent one is no cause), or a `victimSetup` send carried a mangled (case-changed /
  *     sliced) handle instead of a seed handle (`victim_canary_handle_not_transmitted`);
  *   - every owner setup send carrying the seed got a non-2xx (`setup_rejected_non2xx`): `victimSetup` statuses are
  *     reported apart from owner baseline / readback sends, so an unrelated 500 never masks the setup's own status; a
@@ -141,7 +141,10 @@ function missingVictimHop(
     }
   }
   const formatted = victims.filter(c => !isSeedVictimMint(c))
-  if (victims.some(c => !exchanges.some(e => e.usedHandles.includes(c.handle)))) {
+  // Any one transmitted anchor mint moves the break past this hop: an unused extra mint is never the cause.
+  const anchors = seeds.length > 0 ? seeds : victims
+  const sent = (c: ProveCanaryMint) => exchanges.some(e => e.usedHandles.includes(c.handle))
+  if (anchors.length > 0 && !anchors.some(sent)) {
     return {
       reasonCode: 'victim_canary_handle_not_transmitted',
       hint:

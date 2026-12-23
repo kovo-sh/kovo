@@ -51,6 +51,7 @@ function adopt(ex: RecordedProveExchange, pointer: unknown, options: unknown) {
   const counters: string[] = []
   const value = adoptRecordedValue(newProveRoundBindings(), [ex], 'page', pointer, options, {
     maskMinted: t => t,
+    carriesMint: () => false,
     onCounter: name => counters.push(name),
   })
   return { value, counters }

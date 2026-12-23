@@ -254,6 +254,7 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
       () =>
         adoptRecordedValue(newProveRoundBindings(), [ex], 'x1', pointer, undefined, {
           maskMinted: t => (minted ? `${t}__KOVO_MINT_0000000000000001__` : t),
+          carriesMint: () => minted,
           onCounter: () => {},
         })
     assert.throws(
