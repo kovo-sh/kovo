@@ -25,6 +25,11 @@ export const BROWSER_CSWSH_REJECT_CODES: OracleRejectCodes = {
     cswsh_no_state_change: 'inconclusive',
     cswsh_missing_unauth_twin: 'flash_suppliable',
     cswsh_unauth_twin_invalid: 'flash_suppliable',
+    // Socket attribution (P0 78ab731fb5c4): the script can move its other requests out of the evidence window, or
+    // send a client frame; an unplaced round request is a host recording gap. None refutes the claim.
+    cswsh_traffic_interleaved: 'flash_suppliable',
+    cswsh_idle_socket: 'flash_suppliable',
+    cswsh_traffic_unplaced: 'integrity',
   },
   host: {
     cswsh_socket_overflow: 'integrity',
