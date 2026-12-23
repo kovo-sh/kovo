@@ -2,6 +2,7 @@
  * C17 Live Bootstrap Helpers — Phase-0 route/catalog/SDL merging, principal scope projection,
  * and shared `LiveRunGraph` / `LiveRunSession` contracts (split from `live-adapters.ts` to keep every module <= 500L).
  */
+import { runDeadlineReserveMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
 import {
   declaredParentTenantOf,
@@ -241,23 +242,15 @@ export const effectiveV9DurationMs = (run: Run, fallbackMaxMs: number): number =
       ? fallbackMaxMs
       : 30 * 60_000
 }
-/** Drain/finalize reserve every normal-length run keeps between its swarm deadline and its outer hard stop. */
-// kovo-cap: physical:V9_DRAIN_RESERVE (worker drain + Root settlement + report persistence before the hard stop)
-const V9_DRAIN_RESERVE_MS = 60_000
-/** Runs shorter than this (synthetic / test cells) scale the reserve down proportionally (no cliff at the boundary). */
-const V9_DRAIN_RESERVE_FULL_FROM_MS = 150_000
-
 /**
- * Swarm deadline = start + duration - drain reserve. Runs >= 150s keep the full 60s reserve, so a run whose
- * provider-stall credit reached its ceiling (the horizon caps it at `hardStopMs - wrapReserveMs`) still drains its
- * children (bounded by `SWARM_DRAIN_FLUSH_GRACE_MS`), persists `v9.option7.completed` and starts Tier 2 before the
- * outer hard stop; shorter runs scale it linearly (a 30s run keeps 12s), so a toy run is never reserve-only.
+ * Swarm deadline = start + duration - the run's ONE deadline reserve (`runDeadlineReserveMs`): in-flight proofs settle,
+ * children drain and `v9.option7.completed` persists inside it, before the outer hard stop. An unusable duration falls
+ * back to 30 minutes.
  */
 export const computeV9DeadlineMs = (startedAt: number, maxDurationMs: number): number => {
   const effective =
     Number.isFinite(maxDurationMs) && maxDurationMs > 0 ? maxDurationMs : 30 * 60_000
-  const scale = Math.min(1, effective / V9_DRAIN_RESERVE_FULL_FROM_MS)
-  return startedAt + effective - Math.floor(V9_DRAIN_RESERVE_MS * scale)
+  return startedAt + effective - runDeadlineReserveMs(effective)
 }
 
 function extractOpenApiSpecRoutes(

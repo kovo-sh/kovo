@@ -8,6 +8,7 @@
  * caching; large tool results spill before append; context overflow starts a fresh session from a checkpoint
  * (`worker-checkpoint.ts`: the conversation, its opening turn and the proactive + reactive overflow checkpoint).
  */
+import { settleDeadlineMs } from '../../core/budgets/run-safety-budgets-deadline.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { settledOracleOf } from './prove-rejection-disposition.ts'
 import { classifyUnifiedKovoRun } from '../../verify/coding-prove/kovo-run-unified-route.ts'
@@ -252,7 +253,7 @@ class MinimalCodingWorker {
       toolOutputMaxBytes: o.toolOutputMaxBytes,
       health: new WorkerShellHealth(o.ledger.shell, o.workerId),
       signal: o.signal,
-      deadlineMs: o.deadlineMs,
+      deadlineMs: settleDeadlineMs(o.deadlineMs, this.now()), // a relayed proof round may still be settling
       now: this.now,
       counter: name => this.counter(name),
     })

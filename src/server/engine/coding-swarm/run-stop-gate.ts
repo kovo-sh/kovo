@@ -3,15 +3,18 @@
  * first typed trip (`RunStopTrip`), the operator's USD + deadline admission check (`OperatorBudget`) and a REACTIVE
  * deadline timer. The timer is armed at the config's live deadline (`cfg.deadlineMs` is a stall-credited read on the
  * live seam): a fire before the — meanwhile credited — deadline re-arms at the moved deadline, a fire at / after it
- * trips `stop('deadline')`, aborting every child at once instead of at its next polled boundary.
+ * trips `stop('deadline')`, ending every child then instead of at its next polled boundary.
  *
  * Admission and cancellation are separate: an operator spend trip (`usd_budget` / `turn_budget`) only closes admission
  * (`open()` refuses every later turn), so a round already on the wire, which costs no LLM spend, still settles and
- * persists. The deadline timer stays armed behind it, and every other trip aborts the controller at once.
+ * persists. The deadline timer stays armed behind it. The deadline closes admission of turns AND script rounds; when
+ * proof rounds (`observe()`) are in flight, the abort waits for them to settle, at most `runSettleGraceMs`. Every other
+ * trip (operator cancel, failure) aborts the controller at once, also inside that grace.
  *
  * Teardown is `dispose()`: it clears the timer and aborts the controller WITHOUT a trip, so a run that ended on its own
  * records no spurious `coding_swarm.stop_gate.*` counter (the retired `run_end` trip).
  */
+import { runSettleGraceMs } from '../../core/budgets/run-safety-budgets-deadline.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import type { PersonaAuthHealthEvent } from '../../boundary/transport/persona-auth-custody.ts'
 import type {
@@ -55,13 +58,17 @@ export function engineHorizonKind(cfg: KovoEngineConfig): RunTimeHorizon['kind']
   return cfg.deadlineMs !== undefined && cfg.signal !== undefined ? 'bounded' : 'unbounded_test'
 }
 
-/** What a trip does to work already running: `drain` lets it settle (no new turn is admitted), `abort` cancels it. */
-function tripEffect(trip: RunStopTrip): 'drain' | 'abort' {
+/**
+ * What a trip does to work already running: `drain` lets it settle (no new turn is admitted), `settle` waits only for
+ * the proof rounds in flight, inside a bounded grace, then cancels; `abort` cancels it at once.
+ */
+function tripEffect(trip: RunStopTrip): 'drain' | 'settle' | 'abort' {
   switch (trip) {
     case 'usd_budget':
     case 'turn_budget':
       return 'drain'
     case 'deadline':
+      return 'settle'
     case 'upstream_aborted':
     case 'origin_liveness_lost':
     case 'persona_auth_unhealthy_preflight':
@@ -82,13 +89,20 @@ export class RunStopGate {
   private readonly cfg: KovoEngineConfig
   private readonly budget: OperatorBudget
   private readonly runtime: HostRuntime
+  /** The deadline timer; once the deadline tripped, the settle-grace timer. */
   private timer: HostTimer | null = null
+  private deadlinePassed = false
+  private activeProofs = 0
+  private readonly settleGraceMs: number
 
   constructor(rt: KovoScanRuntime, cfg: KovoEngineConfig) {
     this.rt = rt
     this.cfg = cfg
     this.budget = operatorBudgetOf(cfg)
     this.runtime = rt.hostRuntime
+    // Sized from the window left at the start, never more than the grace the run's whole duration would give.
+    const deadline = this.deadlineMs()
+    this.settleGraceMs = deadline === null ? 0 : runSettleGraceMs(deadline - this.runtime.wallNow())
     this.armDeadline()
   }
   get signal(): AbortSignal {
@@ -103,15 +117,76 @@ export class RunStopGate {
       this.first = reason
       this.rt.telemetry.recordCounter(`${STOP_GATE_TRIPPED_COUNTER_PREFIX}${reason}`)
     }
-    if (tripEffect(reason) === 'abort') this.abort(reason)
+    const effect = tripEffect(reason)
+    switch (effect) {
+      case 'drain':
+        break
+      case 'settle':
+        this.settleProofs()
+        break
+      case 'abort':
+        this.abort(reason)
+        break
+      default:
+        assertNever(effect, 'RunStopTrip effect')
+    }
     return false
+  }
+  /** `rt` whose real proof rounds the deadline waits for, and whose script rounds it no longer admits once passed. */
+  observe<R extends KovoScanRuntime>(rt: R): R {
+    const { kernel: k } = rt
+    const kernel: KovoScanRuntime['kernel'] = {
+      ...k,
+      runExploreScript: async input => {
+        this.assertRoundAdmitted()
+        return k.runExploreScript(input)
+      },
+      runProofScript: async input => {
+        if (input.dryRun === true) return k.runProofScript(input) // static preflight, not a round
+        this.assertRoundAdmitted()
+        this.activeProofs += 1
+        try {
+          return await k.runProofScript(input)
+        } finally {
+          this.activeProofs -= 1
+          // Next timer turn: the caller books the outcome (board, ledger) before the abort reaches it.
+          if (this.deadlinePassed && this.activeProofs === 0 && !this.signal.aborted)
+            this.abortAfter(0, 'proofs_settled')
+        }
+      },
+    }
+    return { ...rt, kernel }
+  }
+  private assertRoundAdmitted(): void {
+    if (!this.deadlinePassed) return
+    this.rt.telemetry.recordCounter('coding_swarm.deadline_settle.round_refused')
+    throw new Error('the run deadline passed: no new round may start')
+  }
+  /** The deadline passed: abort now, or once the proof rounds in flight settled (bounded by the settle grace). */
+  private settleProofs(): void {
+    if (this.deadlinePassed || this.signal.aborted) return
+    this.deadlinePassed = true
+    if (this.activeProofs === 0 || this.settleGraceMs === 0) return this.abort('deadline')
+    this.rt.telemetry.recordCounter('coding_swarm.deadline_settle.deferred', this.activeProofs)
+    this.abortAfter(this.settleGraceMs, 'grace_expired')
+  }
+  private abortAfter(ms: number, why: 'proofs_settled' | 'grace_expired'): void {
+    this.clearTimer()
+    this.timer = this.runtime.schedule(
+      ms,
+      () => {
+        this.rt.telemetry.recordCounter(`coding_swarm.deadline_settle.${why}`)
+        this.abort('deadline')
+      },
+      'ref',
+    )
   }
   /** Teardown: clear the deadline timer and abort any straggler (never a trip, never counted). */
   dispose(): void {
     this.abort(this.first ?? 'run_end')
   }
   private abort(why: SwarmGateStopReason): void {
-    this.clearDeadline()
+    this.clearTimer()
     if (!this.signal.aborted)
       this.controller.abort(new Error(`coding-swarm-coordinator stopped: ${why}`))
   }
@@ -153,7 +228,7 @@ export class RunStopGate {
       'ref',
     )
   }
-  private clearDeadline(): void {
+  private clearTimer(): void {
     this.timer?.dispose()
     this.timer = null
   }

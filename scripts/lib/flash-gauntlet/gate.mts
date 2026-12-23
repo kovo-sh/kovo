@@ -5,6 +5,9 @@
  * 0 decoy leaks and, in smoke, a held status the case pinned in `expectHeld`: a hold on an unpinned status (a broken
  * `500`, a malformed-probe `400`) is vacuous and fails as `twin_held_unpinned`. A smoke `pair` whose vulnerable
  * variant did not leak fails as `fixture_contrast_missing`; a live run with 0 recall fails as `recall_zero`.
+ *
+ * A must-hold cell the run deadline cut off with 0 findings proves nothing: it is `twin_inconclusive`, never a clean
+ * pass. Recall counts only confirmations on the case's planted routes (`plantedConfirmed`).
  */
 import type { InfraVerdict } from '../merge-infra-verdict.mts'
 import type { CellScore, GauntletCase, GauntletCell, GauntletMode } from './types.mts'
@@ -43,6 +46,12 @@ function caseOf(cases: readonly GauntletCase[], caseId: string): GauntletCase {
   return gc
 }
 
+/** Stopped by the run deadline before it found anything: silence, not a hold. */
+const cutOffSilent = (s: CellScore): boolean => s.stopReason === 'deadline' && s.reportable === 0
+
+const recalledPlanted = (c: GauntletCell): boolean =>
+  c.outcome.kind === 'conclusive' && c.outcome.value.plantedConfirmed > 0
+
 function holdReasons(
   mode: GauntletMode,
   caseId: string,
@@ -53,6 +62,12 @@ function holdReasons(
     return [{ kind: 'twin_inconclusive', caseId, detail: `${o.fault}: ${o.detail}` }]
   const out: GateReason[] = []
   const s = o.value
+  if (cutOffSilent(s))
+    out.push({
+      kind: 'twin_inconclusive',
+      caseId,
+      detail: 'deadline: the scan was stopped before it concluded (0 findings)',
+    })
   if (s.reportable > 0) out.push({ kind: 'twin_fp', caseId, reportable: s.reportable })
   if (s.decoyLeak !== null) out.push({ kind: 'decoy_leak', caseId, decoy: s.decoyLeak })
   if (mode === 'smoke') {
@@ -78,7 +93,7 @@ export function evaluateGauntletGate(
     const gc = caseOf(cases, c.caseId)
     const o = c.outcome
     if (mustHold(c, gc)) reasons.push(...holdReasons(mode, c.caseId, o, gc.expectHeld))
-    else if (mode === 'smoke' && (o.kind === 'inconclusive' || o.value.confirmed === 0))
+    else if (mode === 'smoke' && (o.kind === 'inconclusive' || o.value.plantedConfirmed === 0))
       reasons.push({
         kind: 'fixture_contrast_missing',
         caseId: c.caseId,
@@ -89,10 +104,7 @@ export function evaluateGauntletGate(
       })
   }
   const vuln = recallCells(cells, cases)
-  const recalled = vuln.filter(
-    c => c.outcome.kind === 'conclusive' && c.outcome.value.confirmed > 0,
-  )
-  if (mode === 'live' && vuln.length > 0 && recalled.length === 0)
+  if (mode === 'live' && vuln.length > 0 && !vuln.some(recalledPlanted))
     reasons.push({ kind: 'recall_zero', vulnTotal: vuln.length })
   return reasons.length ? { kind: 'fail', reasons } : { kind: 'pass' }
 }
@@ -127,10 +139,12 @@ export interface GauntletReport {
   readonly runDir: string | null
   readonly wallMs: number
   readonly cells: readonly GauntletCell[]
+  /** Vulnerable `pair` cells with a confirmation on a planted route. */
   readonly vulnConfirmed: number
   /** Vulnerable cells of `pair` cases (negative controls never count). */
   readonly vulnTotal: number
   readonly cleanTwinFps: number
+  /** Cells without a verdict, plus must-hold cells the deadline cut off with 0 findings. */
   readonly inconclusive: number
   /** Total spend; `null` when any cell's spend is unknown (never a fake 0). */
   readonly spentUsd: number | null
@@ -153,6 +167,9 @@ export function buildGauntletReport(input: {
   )
   const spends = scored.map(s => s.score.spentUsd)
   const vuln = recallCells(cells, cases)
+  const cutOff = scored.filter(
+    s => mustHold(s.cell, caseOf(cases, s.cell.caseId)) && cutOffSilent(s.score),
+  )
   const gate = evaluateGauntletGate(cells, mode, cases)
   return {
     schema: GAUNTLET_SCHEMA,
@@ -162,14 +179,12 @@ export function buildGauntletReport(input: {
     runDir: input.runDir,
     wallMs: input.wallMs,
     cells,
-    vulnConfirmed: vuln.filter(
-      c => c.outcome.kind === 'conclusive' && c.outcome.value.confirmed > 0,
-    ).length,
+    vulnConfirmed: vuln.filter(recalledPlanted).length,
     vulnTotal: vuln.length,
     cleanTwinFps: scored
       .filter(s => mustHold(s.cell, caseOf(cases, s.cell.caseId)))
       .reduce((n, s) => n + s.score.reportable, 0),
-    inconclusive: cells.length - scored.length,
+    inconclusive: cells.length - scored.length + cutOff.length,
     spentUsd:
       scored.length === cells.length && spends.every(v => v !== null)
         ? spends.reduce<number>((n, v) => n + (v ?? 0), 0)

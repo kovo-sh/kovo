@@ -257,20 +257,34 @@ type RunLimitHost = Pick<LiveRunGraph, 'signal' | 'storage' | 'runtime'>
 /**
  * The run deadline an egress hop enforces: a fixed epoch-ms deadline, or a live accessor (e.g. the turn driver's
  * provider-stall-credited `effectiveDeadlineMs`) re-read on every check so credited stalls extend the egress horizon.
+ * The settling form keeps serving hops for `settleGraceMs` past it: the run is `timed_out` from the deadline on, but a
+ * proof round already in flight may finish (`RunStopGate` admits no new round then, and aborts the stragglers).
  */
-export type RunDeadline = number | (() => number)
-const resolveRunDeadlineMs = (deadline: RunDeadline): number =>
-  typeof deadline === 'number' ? deadline : deadline()
+export type RunDeadline =
+  | number
+  | (() => number)
+  | { readonly atMs: () => number; readonly settleGraceMs: number }
+function resolveRunDeadline(deadline: RunDeadline): { atMs: number; settleGraceMs: number } {
+  if (typeof deadline === 'number') return { atMs: deadline, settleGraceMs: 0 }
+  if (typeof deadline === 'function') return { atMs: deadline(), settleGraceMs: 0 }
+  return { atMs: deadline.atMs(), settleGraceMs: deadline.settleGraceMs }
+}
 export function checkRunLimit(
   host: RunLimitHost,
   runId: string,
   metrics: V9LiveMetrics,
   deadline: RunDeadline,
 ): V9TerminationReason | null {
-  if (metrics.terminationReason !== 'completed') return metrics.terminationReason
-  if (host.signal.aborted) return (metrics.terminationReason = 'aborted')
-  if (host.runtime.wallNow() >= resolveRunDeadlineMs(deadline))
-    return (metrics.terminationReason = 'timed_out')
+  const latched = metrics.terminationReason
+  if (latched !== 'completed' && latched !== 'timed_out') return latched
+  if (host.signal.aborted) return latched === 'timed_out' ? latched : (metrics.terminationReason = 'aborted')
+  const { atMs, settleGraceMs } = resolveRunDeadline(deadline)
+  const now = host.runtime.wallNow()
+  if (latched === 'timed_out' || now >= atMs) {
+    metrics.terminationReason = 'timed_out' // the run's outcome from its deadline on, settling or not
+    const settling = settleGraceMs > 0 && now < atMs + settleGraceMs
+    return settling && !host.storage.checkBudgetExceeded(runId) ? null : 'timed_out'
+  }
   return host.storage.checkBudgetExceeded(runId)
     ? (metrics.terminationReason = 'budget_exhausted')
     : null

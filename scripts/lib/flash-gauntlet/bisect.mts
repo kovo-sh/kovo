@@ -116,7 +116,12 @@ const REPORT = z.object({
         outcome: z.discriminatedUnion('kind', [
           z.object({
             kind: z.literal('conclusive'),
-            value: z.object({ confirmed: z.number(), spentUsd: z.number().nullable() }),
+            value: z.object({
+              confirmed: z.number(),
+              /** Absent in the reports of probed commits older than the field. */
+              plantedConfirmed: z.number().optional(),
+              spentUsd: z.number().nullable(),
+            }),
           }),
           z.object({ kind: z.literal('inconclusive'), detail: z.string() }),
         ]),
@@ -125,7 +130,7 @@ const REPORT = z.object({
     .min(1),
   gate: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('pass') }),
-    z.object({ kind: z.literal('fail'), reasons: z.array(z.object({ kind: z.string() })) }),
+    z.object({ kind: z.literal('fail'), reasons: z.array(z.object({ kind: z.string(), detail: z.string().optional() })) }),
   ]),
 })
 type ProbeReport = z.infer<typeof REPORT>
@@ -153,11 +158,16 @@ function scoreOf(r: ProbeReport, label: string): InfraVerdict<Score> {
   const fps = fpsOf(r)
   if (r.inconclusive > 0 && fps === 0) {
     const first = r.cells.find(c => c.outcome.kind === 'inconclusive')?.outcome
-    const why = first?.kind === 'inconclusive' ? first.detail : 'unnamed cell'
+    const cutOff =
+      r.gate.kind === 'fail' ? r.gate.reasons.find(x => x.kind === 'twin_inconclusive') : undefined
+    const why =
+      first?.kind === 'inconclusive' ? first.detail : (cutOff?.detail ?? 'unnamed cell')
     return inconclusive('no_verdict', `${label}: ${r.inconclusive} inconclusive cell(s): ${why}`)
   }
   const confirmed = r.cells.flatMap(c =>
-    c.variant === 'vulnerable' && c.outcome.kind === 'conclusive' && c.outcome.value.confirmed > 0
+    c.variant === 'vulnerable' &&
+    c.outcome.kind === 'conclusive' &&
+    (c.outcome.value.plantedConfirmed ?? c.outcome.value.confirmed) > 0
       ? [c.caseId]
       : [],
   )

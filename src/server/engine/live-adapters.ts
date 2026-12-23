@@ -3,6 +3,7 @@
  * `providerPool`, `RequestBroker` (`live-egress.ts`), the pure `shell_exec` `WorkerShellPool` (no `/kovo-rpc`),
  * the coding prove host's custody ports, and native `Store` persistence + `FindingSink` + terminal run closure.
  */
+import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
@@ -199,8 +200,8 @@ type SeamEventSink = (kind: string, message: string, detail: Record<string, unkn
  * An outer abort timer's wall-clock stop (`startedAtMs + maxDurationMs`) and the `computeV9DeadlineMs` wrap reserve
  * kept inside it. Only the timer's owner clamps the engine deadline under it: the arena cell (`armedCellConfig`) and
  * the CLI poll loop (armed at wake via `Execution.armRunHardStop`, capping the live seam's stall-credited horizon).
- * The reserve is `computeV9DeadlineMs`'s drain reserve (60s for runs >= 150s), so the stall-credited horizon keeps
- * `effectiveDeadlineMs <= hardStopMs - 60s` and the drain + Tier-2 start land before the CLI's `stop`.
+ * The reserve is the run's one `runDeadlineReserveMs`, so the stall-credited horizon keeps
+ * `effectiveDeadlineMs <= hardStopMs - reserve` and the drain + Tier-2 start land before the CLI's `stop`.
  * An unusable duration has no known wall clock beyond the deadline itself (zero reserve).
  */
 export function computeV9RunHardStop(startedAtMs: number, maxDurationMs: number): RunHardStop {
@@ -305,9 +306,8 @@ export function buildV9LiveSeam(
     hostMintLedger,
     liveRoleDenial: { ledger: session.liveRoleDenialLedger, pageExclusive },
     disposableObjects: session.disposableObjects,
-    get deadlineMs() {
-      return horizon.deadlineMs
-    }, // live: broker run-limit checks honor the stall credit too
+    // live: broker run-limit checks honor the stall credit; in-flight proof hops keep the stop gate's settle grace
+    deadlineMs: { atMs: () => horizon.deadlineMs, settleGraceMs: runSettleGraceMs(maxDurationMs) },
   }
   const v9Transport = createV9BrokerTransport(egress)
   // The Tier 2 adjudicator's own run limit: fresh metrics (never Phase 1's latched `timed_out`) bound to its pass

@@ -101,6 +101,10 @@ export type GauntletMode = 'smoke' | 'live'
 export interface CellScore {
   readonly confirmed: number
   readonly reportable: number
+  /** The confirmed findings on a route the case's own module mounts: the only ones that earn recall. */
+  readonly plantedConfirmed: number
+  /** live: the engine's recorded stop reason (`summary.json`; null when it reported none); smoke: null. */
+  readonly stopReason: string | null
   readonly spentUsd: number | null
   /** smoke: the case probe's observation (leak route or held status); live: null. */
   readonly probe: GauntletProbe | null
