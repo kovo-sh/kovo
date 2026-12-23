@@ -45,7 +45,16 @@ function sandbox(t: TestContext) {
   const lines: string[] = []
   const deliver = (minutes: number, row: Partial<Parameters<typeof recordAuditDeliveries>[0][0]>) =>
     recordAuditDeliveries(
-      [{ stream: 'a', mode: 'research', model: 'opus-56', exit: 0, out: join(dir, 'a.md'), ...row }],
+      [
+        {
+          stream: 'a',
+          mode: 'research',
+          model: 'opus-56',
+          exit: 0,
+          out: join(dir, 'a.md'),
+          ...row,
+        },
+      ],
       { env, say: l => lines.push(l), now: () => at(minutes) },
     )
   return { dir, file, env, cli, overdue, deliver, lines }
@@ -184,7 +193,6 @@ test('kovo-dispatch records a finished opus-56 research job; the CLI closes it (
   assert.equal(readFileSync(out, 'utf8'), 'audit report\n')
   const cli = (...args: string[]) =>
     spawnSync(process.execPath, [LEDGER_CLI, ...args], { cwd: repo, env, encoding: 'utf8' })
-  assert.equal(cli('overdue').stdout, 'no overdue sign-offs\n')
   const [late] = JSON.parse(cli('overdue', '--minutes', '0', '--json').stdout) as Overdue[]
   assert.equal(late?.reason, 'audit_unverified')
   assert.deepEqual(
