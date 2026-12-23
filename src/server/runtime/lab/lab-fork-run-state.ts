@@ -34,7 +34,7 @@ import type {
   LabForkUniverse,
 } from './lab-fork-router.ts'
 import type { ForkReadmission } from './lab-fork-pg-route.ts'
-import { untilAborted } from './lab-fork-universe-discovery.ts'
+import { untilAborted } from './until-aborted.ts'
 import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
 
 export type LabForkUnavailable = Extract<LabForkOutcome, { readonly kind: 'unavailable' }>

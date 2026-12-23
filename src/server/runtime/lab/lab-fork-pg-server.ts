@@ -5,14 +5,14 @@
  *
  *   - `inspectEngine`: the live server's own `SHOW port`, `SHOW data_directory`,
  *     `SHOW unix_socket_directories`, its live `pg_hba.conf` (`SHOW hba_file`, network-independent), its bootstrap role
- *     and whether its identity reads `pg_authid`, beside the engine-attested container facts.
+ *     and whether its identity reads `pg_authid`, and PID 1's own server flags (`lab-fork-pg-flags.ts`), beside the engine-attested container facts.
  *   - `stageS0`: `pg_dumpall` (roles, every sibling database) restored into the labelled `S_0` volume by
  *     the init container on the server's own image, which then installs the live `pg_hba.conf` (`lab-fork-pg-hba.ts`):
  *     the clone admits exactly whom the live server admits. Role password hashes ride the dump when the live identity
  *     reads `pg_authid`; otherwise each attested identity's own password is set on its role (every other role keeps
  *     none, so no password method admits it). The clone's `initdb` runs as the live bootstrap role (its grants restore
  *     as live), local `trust` only offline.
- *   - Each clone serves `postgres -D <data_directory> -p <port> -c listen_addresses=*`, ready once `pg_isready` says so.
+ *   - Each clone serves `postgres <live flags> -D <data_directory> -p <port> -c listen_addresses=*`, ready once `pg_isready` says so.
  *   - A fork whose primary shares a socket dir or mount source with a live server is refused by the caller
  *     (`lab-fork-pg-mounts.ts`).
  */
@@ -22,6 +22,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { sqlRunner } from './db-plant-sql-client.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { authEnv } from './db-plant-read-session.ts'
+import { clonePgServerArgs, pgCtlOptions } from './lab-fork-pg-flags.ts'
 import { assertNetworkIndependentHba } from './lab-fork-pg-hba.ts'
 import { PACKAGED_PG_SOCKET_DIRS } from './lab-fork-pg-mounts.ts'
 import {
@@ -67,6 +68,8 @@ interface PgEngineFacts {
   readonly rolePasswords: PgRolePasswords
   /** The live `pg_hba.conf` (`SHOW hba_file`), verbatim and network-independent: the clone installs it. */
   readonly hba: string
+  /** PID 1's own server flags, minus every setting the clone owns; the `S_0` restore server starts with them too. */
+  readonly passthroughArgs: readonly string[]
 }
 
 /** One live PostgreSQL server as the engine and the server itself attest it. */
@@ -79,7 +82,7 @@ const S0_DUMP_TARGET = '/kovo-pg-s0.sql'
 const S0_HBA_TARGET = '/kovo-pg-hba.conf'
 
 /**
- * The init container's script (paths, port and the bootstrap role ride `--env`, never spliced into the script):
+ * The init container's script (paths, port, the live flags and the bootstrap role ride `--env`, never spliced into the script):
  * `initdb` as the live bootstrap role (so the dump's `GRANTED BY` grantors hold the same implicit ADMIN they hold live)
  * with local `trust` on a `/tmp` socket only and no TCP listener, restore, then install the live `pg_hba.conf`.
  */
@@ -88,7 +91,7 @@ const S0_RESTORE_SCRIPT = [
   'initdb --username="$KOVO_PGSU" --auth-local=trust --auth-host=scram-sha-256 ' +
     '--pgdata="$KOVO_PGDATA" >/dev/null',
   'pg_ctl --pgdata="$KOVO_PGDATA" --wait --silent ' +
-    '--options="-c listen_addresses=\'\' -c unix_socket_directories=/tmp -p $KOVO_PGPORT" start',
+    '--options="$KOVO_PGOPTIONS -c listen_addresses=\'\' -c unix_socket_directories=/tmp -p $KOVO_PGPORT" start',
   'psql --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --host=/tmp --port="$KOVO_PGPORT" ' +
     `--username="$KOVO_PGSU" --dbname=postgres --file=${S0_DUMP_TARGET} >/dev/null`,
   `cp ${S0_HBA_TARGET} "$KOVO_PGDATA/pg_hba.conf"`,
@@ -187,7 +190,11 @@ async function inspectPgEngine(input: {
     throw new Error(`lab fork pg: bootstrap role answered ${JSON.stringify(bootstrapRole)}`)
   const rolePasswords: PgRolePasswords =
     authid === 't' ? { kind: 'dumped_hashes' } : { kind: 'attested_identities' }
-  return { port, dataDirectory, socketDirs, facts: { bootstrapRole, rolePasswords, hba } }
+  const passthroughArgs = clonePgServerArgs(
+    await input.run(['exec', live.container, 'cat', '/proc/1/cmdline']),
+  )
+  const facts: PgEngineFacts = { bootstrapRole, rolePasswords, hba, passthroughArgs }
+  return { port, dataDirectory, socketDirs, facts }
 }
 
 /**
@@ -226,6 +233,7 @@ async function stagePgS0(
       `KOVO_PGDATA=${spec.dataDirectory}`,
       `KOVO_PGPORT=${spec.port}`,
       `KOVO_PGSU=${spec.bootstrapRole}`,
+      `KOVO_PGOPTIONS=${pgCtlOptions(spec.passthroughArgs)}`,
     ],
     files: [
       { source: dumpFile, target: S0_DUMP_TARGET },
@@ -253,7 +261,10 @@ export const PG_ADAPTER: ClonedServerAdapter<PgLiveConnection, PgEngineFacts> = 
   stageS0: stagePgS0,
   serverCommand: spec => ({
     entrypoint: 'postgres',
-    args: ['-D', spec.dataDirectory, '-p', String(spec.port), '-c', 'listen_addresses=*'],
+    args: [
+      ...spec.passthroughArgs,
+      ...['-D', spec.dataDirectory, '-p', String(spec.port), '-c', 'listen_addresses=*'],
+    ],
   }),
   readinessProbe: (container, spec) => [
     ...['exec', container, 'pg_isready', '--host=127.0.0.1', `--port=${spec.port}`, '--quiet'],

@@ -6,9 +6,12 @@
  * SANDBOX-RULE (the engine's own exit status is the attestation), the engine's own spelling first. A resolution is
  * cached per `(executor, container, kind, preferred engine)` (a `WeakMap` on the executor, so it lives exactly as long
  * as the executor); a failed or aborted resolution is never cached, and no rung answering throws naming every rung.
+ * Concurrent callers share one in-flight probe under its own signal: each caller's abort ends only its own wait, and
+ * the probe itself is aborted once no caller waits on it.
  */
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+import { untilAborted } from './until-aborted.ts'
 
 /** The MySQL-family tool a caller needs: the SQL `client`, the logical `dump`er, or the `admin` utility. */
 export type MysqlFamilyBinKind = 'client' | 'dump' | 'admin'
@@ -22,7 +25,14 @@ const RUNGS: Readonly<Record<MysqlFamilyBinKind, readonly [string, string]>> = {
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-const resolved = new WeakMap<DbPlantExecutor, Map<string, Promise<string>>>()
+/** One shared resolution: its binary, the callers still waiting on it, and the abort of its own probe. */
+interface SharedProbe {
+  readonly bin: Promise<string>
+  readonly abort: AbortController
+  waiters: number
+}
+
+const resolved = new WeakMap<DbPlantExecutor, Map<string, SharedProbe>>()
 
 async function probe(
   exec: DbPlantExecutor,
@@ -47,30 +57,47 @@ async function probe(
 }
 
 /** The first `kind` binary of the MySQL family `container` runs, `preferredEngine`'s own spelling first (module doc). */
-export function resolveMysqlFamilyBin(
+export async function resolveMysqlFamilyBin(
   exec: DbPlantExecutor,
   container: string,
   preferredEngine: 'mysql' | 'mariadb',
   kind: MysqlFamilyBinKind,
   signal: AbortSignal,
 ): Promise<string> {
-  let byKey = resolved.get(exec)
-  if (byKey === undefined) {
-    byKey = new Map()
-    resolved.set(exec, byKey)
-  }
+  signal.throwIfAborted()
+  const byKey = resolved.get(exec) ?? new Map<string, SharedProbe>()
+  resolved.set(exec, byKey)
   const key = `${container}\u0000${kind}\u0000${preferredEngine}`
-  const cached = byKey.get(key)
-  if (cached !== undefined) return cached
-  const [mysqlBin, mariadbBin] = RUNGS[kind]
-  const rungs = preferredEngine === 'mariadb' ? [mariadbBin, mysqlBin] : [mysqlBin, mariadbBin]
-  const pending = probe(exec, container, rungs, kind, signal)
-  const owner = byKey
-  owner.set(key, pending)
-  pending.catch(() => {
-    if (owner.get(key) === pending) owner.delete(key)
-  })
-  return pending
+  const forget = (probed: SharedProbe): void => {
+    if (byKey.get(key) === probed) byKey.delete(key)
+  }
+  let shared = byKey.get(key)
+  if (shared === undefined) {
+    const [mysqlBin, mariadbBin] = RUNGS[kind]
+    const rungs = preferredEngine === 'mariadb' ? [mariadbBin, mysqlBin] : [mysqlBin, mariadbBin]
+    const abort = new AbortController()
+    const started = {
+      bin: probe(exec, container, rungs, kind, abort.signal),
+      abort,
+      waiters: 0,
+    }
+    byKey.set(key, started)
+    started.bin.catch(() => forget(started))
+    shared = started
+  }
+  shared.waiters += 1
+  try {
+    return await untilAborted(shared.bin, signal)
+  } catch (err) {
+    // The last waiter left (or the probe failed): nobody may join it any more, and a running probe exec stops.
+    if (shared.waiters === 1) {
+      forget(shared)
+      shared.abort.abort(err)
+    }
+    throw err
+  } finally {
+    shared.waiters -= 1
+  }
 }
 
 /** The SQL client binary of a server-engine connection: `psql` for Postgres, else the resolved MySQL-family client. */

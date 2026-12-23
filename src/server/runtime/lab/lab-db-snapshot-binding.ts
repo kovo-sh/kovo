@@ -44,6 +44,7 @@ import {
   type DbSnapshotReadOutcome,
 } from './db-row-snapshot.ts'
 import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
+import { untilAborted } from './until-aborted.ts'
 
 /** The run's lab DB discovery plus the sandbox-ruled engine executor its reads ride. */
 export interface LabDbSnapshotBindingArgs {
@@ -68,25 +69,6 @@ interface Resolved {
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** `work`, or a rejection with `signal`'s reason the moment `signal` aborts (`work` itself keeps running). */
-function raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason as unknown)
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => reject(signal.reason as unknown)
-    signal.addEventListener('abort', onAbort, { once: true })
-    work.then(
-      value => {
-        signal.removeEventListener('abort', onAbort)
-        resolve(value)
-      },
-      (err: unknown) => {
-        signal.removeEventListener('abort', onAbort)
-        reject(err)
-      },
-    )
-  })
-}
-
 /** A row-free read of `tables` that names why it was refused (the one refusal shape every capture fails closed to). */
 const refusedRead = (tables: readonly string[], reason: string): DbSnapshotReadOutcome => ({
   catalogDigest: '',
@@ -97,10 +79,19 @@ const refusedRead = (tables: readonly string[], reason: string): DbSnapshotReadO
   unresolvedParties: [],
 })
 
-/** The ONE verified lab database a whole-DB read rides, or why there is none (a skipped candidate may be the app's). */
-function onlyPlant(resolved: Resolved): Resolved['plants'][number] | string {
+/**
+ * Every verified lab database holding a table, by its index in `Resolved.plants`: a table-less sibling (PostgreSQL's
+ * `postgres` maintenance database) holds no row, so no whole-DB read or owner-create span counts it.
+ */
+const tabledPlants = (resolved: Resolved): readonly CreatePlant[] =>
+  resolved.plants.flatMap(({ plant, graph, tables }, plantIndex) =>
+    tables.size === 0 ? [] : [{ plantIndex, plant, graph }],
+  )
+
+/** The ONE tabled lab database a whole-DB read rides, or why there is none (a skipped candidate may be the app's). */
+function onlyPlant(resolved: Resolved): CreatePlant | string {
   if (resolved.skipped.length > 0) return ['database_unverified', ...resolved.skipped].join('; ')
-  const [only, ...more] = resolved.plants
+  const [only, ...more] = tabledPlants(resolved)
   if (only === undefined) return 'lab_db_tables_unmatched'
   return more.length > 0 ? 'lab_db_ambiguous' : only
 }
@@ -152,7 +143,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     signal: AbortSignal,
   ): Promise<{ readonly kind: 'resolved'; readonly resolved: Resolved } | Failed> => {
     try {
-      return { kind: 'resolved', resolved: await raceAbort(resolve(signal), signal) }
+      return { kind: 'resolved', resolved: await untilAborted(resolve(signal), signal) }
     } catch (err) {
       if (signal.aborted) return { kind: 'aborted' }
       return { kind: 'refused', reason: `lab_db_discovery_failed: ${errText(err)}` }
@@ -166,15 +157,13 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
   /** A failed resolution as a row-free key read. */
   const failedKeys = (f: Failed): DbKeyScanFailure =>
     f.kind === 'refused' ? f : { kind: 'truncated', cause: 'read_aborted' }
-  /** Every verified lab database holding a table (an empty sibling holds no row), by its index in `Resolved.plants`. */
+  /** The run's {@link tabledPlants}, or why there is none. */
   const createPlantsOf = async (
     signal: AbortSignal,
   ): Promise<{ readonly kind: 'plants'; readonly plants: readonly CreatePlant[] } | Failed> => {
     const r = await resolvedUnder(signal)
     if (r.kind !== 'resolved') return r
-    const plants = r.resolved.plants.flatMap(({ plant, graph, tables }, plantIndex) =>
-      tables.size === 0 ? [] : [{ plantIndex, plant, graph }],
-    )
+    const plants = tabledPlants(r.resolved)
     if (plants.length > 0) return { kind: 'plants', plants }
     const { skipped } = r.resolved
     // The app's tables may sit in an unverified candidate: never `unmatched` while one stands.
@@ -243,7 +232,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
         canaries.map((): CanaryLocation => ({ kind: 'refused', reason: unverified, detail }))
       let resolved: Resolved
       try {
-        resolved = await raceAbort(resolve(signal), signal)
+        resolved = await untilAborted(resolve(signal), signal)
       } catch (err) {
         if (signal.aborted) return all(`locate_aborted: lab_db_discovery: ${errText(err)}`)
         return all(`lab_db_discovery_failed: ${errText(err)}`)

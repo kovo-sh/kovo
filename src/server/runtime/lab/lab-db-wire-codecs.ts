@@ -365,7 +365,8 @@ function decodePostgresBind(c: Cursor): DbWireEvent {
 // --- MySQL / MariaDB client/server protocol ---------------------------------
 
 const MYSQL_CLIENT_CONNECT_WITH_DB = 0x8
-const MYSQL_CLIENT_COMPRESS = 0x20
+/** `CLIENT_COMPRESS` (zlib) | `CLIENT_ZSTD_COMPRESSION_ALGORITHM`: either one switches to compressed framing. */
+const MYSQL_CLIENT_ANY_COMPRESSION = 0x20 | (1 << 26)
 const MYSQL_CLIENT_SSL = 0x800
 const MYSQL_CLIENT_SECURE_CONNECTION = 0x8000
 const MYSQL_CLIENT_PLUGIN_AUTH_LENENC = 1 << 21
@@ -400,7 +401,7 @@ function mysqlDecoder(): DbWireDecoder {
       if (direction === 'server') {
         // Only the auth outcome matters: the OK packet that ends authentication opens the command phase.
         if (phase === 'auth' && payload[0] === 0x00) {
-          if (caps & MYSQL_CLIENT_COMPRESS) return 'compressed'
+          if (caps & MYSQL_CLIENT_ANY_COMPRESSION) return 'compressed'
           phase = 'command'
         }
         continue
