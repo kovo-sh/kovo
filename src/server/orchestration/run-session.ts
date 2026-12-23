@@ -213,14 +213,23 @@ export function runLabExtResolverMap(
   return labRunner?.extResolverFor(runId) ?? new LabExtResolverMap([])
 }
 
-/** P5C: a live run's lab fork universe (`LabRunner.forkPortFor`), else `unavailable`: `kovo.fork` then fails closed. */
+/**
+ * P5C: a live run's lab fork universe (`LabRunner.forkPortFor`), else `unavailable`: `kovo.fork` then fails closed.
+ * A bound port starts its S_0 freeze and depth-1 standby fork at once (`prewarm`) for the session's lifetime
+ * (`prewarmSignal`), so the first explore-round / `kovo.fork` checkout takes a hot fork; a failed prewarm is reported
+ * (`onPrewarmFailure`), never swallowed, and the next `fork` call retries the start cold.
+ */
 export function runForkUniverseBinding(
   labRunner: Pick<LabRunner, 'forkPortFor'> | undefined,
   runId: string,
   scope: LabRunAttachScope,
+  prewarmSignal: AbortSignal,
+  onPrewarmFailure: (error: unknown) => void,
 ): ProveForkUniversePort {
   if (labRunner === undefined) return { kind: 'unavailable', reason: 'run_no_lab_runner' }
-  return { kind: 'bound', port: labRunner.forkPortFor(runId, scope) }
+  const port = labRunner.forkPortFor(runId, scope)
+  port.prewarm(prewarmSignal).then(undefined, onPrewarmFailure)
+  return { kind: 'bound', port }
 }
 
 interface SessionPersonas {
@@ -344,7 +353,19 @@ export function openRunSession(
     labRunner?.oobPeerTopologyFor(run.id) !== undefined,
     primaryOrigin,
   )
-  const forkUniverse = runForkUniverseBinding(labRunner, run.id, forkScope)
+  // Fork S_0 freeze + depth-1 standby prewarm for the session's lifetime; aborted on close.
+  const forkPrewarm = new AbortController()
+  const forkUniverse = runForkUniverseBinding(
+    labRunner,
+    run.id,
+    forkScope,
+    forkPrewarm.signal,
+    error =>
+      storage.event(run.id, 'lab.fork.prewarm_failed', 'Lab fork standby prewarm failed.', {
+        assignmentId: assignment.id,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+  )
   // W0-C: the run's signing key + lab physical sensors (lab / attach + a bound ext host only; else typed absence).
   const labSensors = bindRunLabSensors(graph, labRunner, {
     runId: run.id,
@@ -481,6 +502,7 @@ export function openRunSession(
     if (closed) return
     closed = true
     dbPrewarm.abort()
+    forkPrewarm.abort()
     unsubscribeVault()
     emitVaultTiers(graph, run.id, assignment.id, 'closed')
     try {

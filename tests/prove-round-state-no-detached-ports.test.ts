@@ -36,7 +36,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     assert.equal(detached(value), false, `${key} is a detached port`)
 })
 
-test('the kovo SDK surface advertises kovo.fork / kovo.raceFork only over the live LabRunner fork port', () => {
+test('the kovo SDK surface advertises kovo.fork / kovo.raceFork only over the live LabRunner fork port', async () => {
   const dts = renderKovoSdkDts()
   // P5C: `kovo.fork` / `kovo.raceFork` ride `ProveHostCore.forkUniverse` (`LabRunner.forkPortFor`), never a round port.
   assert.match(dts, /readonly fork: <T>\(fn: \(\) => Promise<T> \| T\) => Promise<T>/)
@@ -51,16 +51,36 @@ test('the kovo SDK surface advertises kovo.fork / kovo.raceFork only over the li
     'used',
   ])
   assert.equal(fork.active.kind, 'canonical')
+  // pmr-7c16aefc05ef: binding a live fork port starts its depth-1 standby prewarm on the session signal (never hollow).
+  const prewarmed: AbortSignal[] = []
+  const failures: unknown[] = []
+  const boom = new Error('standby launch failed')
   const port: LabForkPort = {
-    prewarm: async () => {},
+    prewarm: async signal => {
+      prewarmed.push(signal)
+      throw boom
+    },
     fork: async () => ({ kind: 'unavailable', reason: 'no_lab_db' }),
   }
-  const bound = runForkUniverseBinding({ forkPortFor: () => port }, 'run-1', { kind: 'lab' })
+  const session = new AbortController()
+  const bound = runForkUniverseBinding(
+    { forkPortFor: () => port },
+    'run-1',
+    { kind: 'lab' },
+    session.signal,
+    error => failures.push(error),
+  )
   assert.equal(bound.kind === 'bound' && bound.port, port)
-  assert.deepEqual(runForkUniverseBinding(undefined, 'run-1', { kind: 'lab' }), {
-    kind: 'unavailable',
-    reason: 'run_no_lab_runner',
-  })
+  assert.deepEqual(prewarmed, [session.signal])
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.deepEqual(failures, [boom])
+  assert.deepEqual(
+    runForkUniverseBinding(undefined, 'run-1', { kind: 'lab' }, session.signal, error => {
+      throw error
+    }),
+    { kind: 'unavailable', reason: 'run_no_lab_runner' },
+  )
   // P8B-1: `smtp` / `webhook` ride the live `ProveHostCore.planeCaptures` port (`LabRunner.extPlaneCapturesFor`).
   assert.match(
     dts,
