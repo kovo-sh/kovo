@@ -612,7 +612,7 @@ export async function createInProcessExecutionSeam(
       v9FsSentinel: fsSentinel,
       // DJ-DBDIFF: an in-process cell holds no lab DB custody of its own (a live session binds the run's lab DBs).
       v9DbSnapshot: { kind: 'unavailable', reason: 'in_process_cell_no_lab_db' },
-      // P5C: an in-process cell holds no LabRunner, so no fork universe (`kovo.fork` / `kovo.raceFork` fail closed as
+      // P5C: an in-process cell holds no LabRunner, so no fork universe (`kovo.fork` / `kovo.prove({ twins })` fail closed as
       // `fork_unavailable`); a live session checks out the run's LabRunner forks.
       v9ForkUniverse: { kind: 'unavailable', reason: 'in_process_cell_no_lab_fork' },
       ...(seedRoutes.length > 0 ? { routes: [...(live.routes ?? []), ...seedRoutes] } : {}),

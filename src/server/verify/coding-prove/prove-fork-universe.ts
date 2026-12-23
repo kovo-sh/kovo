@@ -1,6 +1,6 @@
 /**
- * Live lab fork universes in a prove round (KOVO-NEXT-P5C, `layer: verify`): `kovo.fork(fn)` and `kovo.raceFork(fn)`
- * over the run's `ProveHostCore.forkUniverse` (`LabRunner.forkPortFor`). Each checkout is a fresh copy of the booted
+ * Live lab fork universes in a prove round (KOVO-NEXT-P5C, `layer: verify`): `kovo.fork(fn)` and the twin forks of
+ * `kovo.prove({ twins })` ({@link runTwinForks}) over the run's `ProveHostCore.forkUniverse` (`LabRunner.forkPortFor`). Each checkout is a fresh copy of the booted
  * target on a DB fork of the frozen `S_0`, behind its own host loopback forwarder. Selection and custody only: the
  * untouched kernels still judge every round.
  *
@@ -15,8 +15,8 @@
  *     mutates the probe's universe. A replay answering another status than its original refuses the ablation
  *     (`fork_replay_diverged`), so a sibling that never reached the probe's state cannot pass a state-gated,
  *     value-blind endpoint off as value-causal.
- *   - `kovo.raceFork(fn)`: runs `fn('serial')` then `fn('parallel')`, each on its own fresh fork of `S_0`; a race run
- *     wholly inside one stamps the host-attested `freshStateId = fork:<forkId>` ({@link forkFreshStateOf}).
+ *   - `kovo.prove({ twins })` (`prove-twin-race.ts`): each twin runs on its own fresh fork of `S_0`, one after the
+ *     other; a twin run wholly inside one stamps the host-attested `freshStateId = fork:<forkId>` ({@link forkFreshStateOf}).
  *
  * Fail closed: no fork universe, a failed checkout, a nested fork, a hop off the canonical target origin, or a plane
  * the dial does not reroute (`kovo.ws`, `kovo.browser`, `user.loginAs`) inside a fork is a catchable script error; a chain whose hops straddle universes refuses before the kernel.
@@ -37,14 +37,15 @@ const FORK_COUNTER = 'coding_prove.fork'
 
 export const KOVO_FORK_USAGE =
   'await kovo.fork(async () => { ... }) -> the callback result (its hops run on a fresh fork of the booted target)'
-export const KOVO_RACE_FORK_USAGE =
-  "await kovo.raceFork(async twin => { ... }) (runs twice: twin 'serial' then 'parallel', each on a fresh fork)"
+
+/** The fork role one `kovo.prove({ twins })` twin rides: a race burst / serial twin, or a prerequisite sibling. */
+export type TwinForkRole = 'race_parallel' | 'race_serial' | 'twin_sibling'
 
 /**
- * What a fork-dialed exchange was: an auto-forked explore round hop, a probe-fork hop, a race twin hop, or a chain
- * ablation decoy on its sibling.
+ * What a fork-dialed exchange was: an auto-forked explore round hop, a probe-fork hop, a `kovo.prove({ twins })` twin
+ * hop, or a chain ablation decoy on its sibling.
  */
-export type ForkScopeRole = 'explore' | 'probe' | 'race_parallel' | 'race_serial' | 'ablation'
+export type ForkScopeRole = 'explore' | 'probe' | TwinForkRole | 'ablation'
 
 /** Where one prepared hop's socket dials: the live target, or one host-checked-out fork universe. */
 export type HopDial =
@@ -172,7 +173,7 @@ interface ForkProbeSend {
  * arm ever pairs a fork exchange with a live one (or replays it against a universe that never held its state).
  */
 export interface RoundForkLedger {
-  /** `true` from a `kovo.fork` / `kovo.raceFork` entry until its last fork is disposed (refuses a nested entry). */
+  /** `true` from a `kovo.fork` / twins entry until its last fork is disposed (refuses a nested entry). */
   entered: boolean
   /** `true` once the round entered its one fork scope (never reset: refuses a second entry and every live hop). */
   used: boolean
@@ -421,7 +422,7 @@ async function onFork<T>(
   entry: string,
   usage: string,
   role: ForkScopeRole,
-  body: () => Promise<T>,
+  body: (forkId: string) => Promise<T>,
 ): Promise<T> {
   const checkout = await checkoutFork(core, state)
   if (checkout.kind === 'unavailable') {
@@ -432,7 +433,7 @@ async function onFork<T>(
   core.onCounter?.(`${FORK_COUNTER}.checked_out`)
   state.fork.active = dialOf(role, fork, core.targetOrigin)
   try {
-    return await body()
+    return await body(fork.forkId)
   } finally {
     state.fork.active = CANONICAL_DIAL
     state.fork.probeSends.length = 0
@@ -482,22 +483,22 @@ export function runInFork(
   )
 }
 
-/** `kovo.raceFork(fn)`: `fn('serial')` on one fresh fork, then `fn('parallel')` on another (never interleaved). */
-export function runRaceFork(
+/**
+ * `kovo.prove({ twins })` custody: the round's one fork scope runs `twin(i, forkId)` for each role in order, each on its
+ * own fresh fork of `S_0` checked out after the previous twin's fork was disposed (never interleaved).
+ */
+export function runTwinForks<T>(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
   state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'exchanges'>,
-  rawFn: unknown,
-  call: (fn: (...a: unknown[]) => unknown, args: readonly unknown[]) => Promise<unknown>,
-): Promise<void> {
-  if (typeof rawFn !== 'function')
-    throw forkMisuse('kovo.raceFork', 'expected a callback', KOVO_RACE_FORK_USAGE)
-  const fn = rawFn as (...a: unknown[]) => unknown
-  countPrimitiveCall(core, 'raceFork')
-  return withForkEntry(state, 'kovo.raceFork', KOVO_RACE_FORK_USAGE, async () => {
-    for (const twin of ['serial', 'parallel'] as const) {
-      const role = twin === 'parallel' ? 'race_parallel' : 'race_serial'
-      await onFork(core, state, 'kovo.raceFork', KOVO_RACE_FORK_USAGE, role, () => call(fn, [twin]))
-    }
+  usage: string,
+  roles: readonly TwinForkRole[],
+  twin: (i: number, forkId: string) => Promise<T>,
+): Promise<T[]> {
+  return withForkEntry(state, 'kovo.prove', usage, async () => {
+    const out: T[] = []
+    for (const [i, role] of roles.entries())
+      out.push(await onFork(core, state, 'kovo.prove', usage, role, forkId => twin(i, forkId)))
+    return out
   })
 }
 
@@ -556,15 +557,15 @@ export async function sendForkIsolatedDecoy(
   }
 }
 
-/** A race run's fork identity: wholly on the canonical (or one probe) universe, one race twin fork, or split. */
+/** A twin run's fork identity: wholly on the canonical (or one probe) universe, one twin fork, or split. */
 export type ForkFreshState =
   | { readonly kind: 'unforked' }
   | { readonly kind: 'forked'; readonly freshStateId: string }
   | { readonly kind: 'split' }
 
 /**
- * The host-attested fork identity of one race run (its fresh-state setup + arms): every exchange on ONE race twin fork
- * -> `fork:<forkId>`; none on a race twin fork -> `unforked` (the run keeps its minted / served identity); anything else
+ * The host-attested fork identity of one twin run (its fresh-state setup + arms): every exchange on ONE twin fork
+ * -> `fork:<forkId>`; none on a twin fork -> `unforked` (the run keeps its minted / served identity); anything else
  * (a run straddling universes or twins) -> `split`, which binds no fresh state (fail closed).
  */
 export function forkFreshStateOf(
@@ -572,7 +573,7 @@ export function forkFreshStateOf(
   run: readonly { readonly exchangeId: string }[],
 ): ForkFreshState {
   const isRace = (s: ForkScopedExchange | undefined) =>
-    s?.role === 'race_parallel' || s?.role === 'race_serial'
+    s?.role === 'race_parallel' || s?.role === 'race_serial' || s?.role === 'twin_sibling'
   const scoped = run.map(ex => scopes.find(s => s.exchangeId === ex.exchangeId))
   if (!scoped.some(isRace)) {
     const [first] = scoped

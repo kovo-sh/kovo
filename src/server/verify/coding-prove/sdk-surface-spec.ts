@@ -19,7 +19,11 @@ import { CONFIGURE_PARAM_KINDS } from './prove-bind-param-kinds.ts'
 import { ARRAY_SLOTS, SINGLE_SLOTS } from './prove-explicit-bindings.ts'
 import type { ProveOobCarrier } from './prove-host-ports.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
-import { PROVE_WITNESS_KINDS, type ProveWitnessKind } from './prove-sealed-round-facts.ts'
+import {
+  PROVE_TWIN_KINDS,
+  PROVE_WITNESS_KINDS,
+  type ProveWitnessKind,
+} from './prove-sealed-round-facts.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
 import type { BooleanOperandFormat } from './prove-boolean-operands-opts.ts'
@@ -28,7 +32,8 @@ import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
 import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import { TARGET_LOGS_MEMBER } from './sdk-logs-spec.ts'
-import { FORK_MEMBER, RACE_FORK_MEMBER } from './sdk-fork-spec.ts'
+import { FORK_MEMBER } from './sdk-fork-spec.ts'
+import { PROVE_MEMBER } from './sdk-prove-spec.ts'
 import { PROVE_SLOT_MEMBER, SOLVE_BASELINE_MEMBER } from './sdk-prove-slot-spec.ts'
 import {
   KOVO_EVENT_SOURCE_DECLARATIONS,
@@ -410,7 +415,6 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Rendered browser over the broker; rejects with `browser_unavailable` when the run has none.',
   ),
   fork: FORK_MEMBER,
-  raceFork: RACE_FORK_MEMBER,
   crossSite: CROSS_SITE_MEMBER,
   targetLogs: TARGET_LOGS_MEMBER,
   diff: member(
@@ -425,16 +429,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "Owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
     'Explore reads one diff: a cross-principal 2xx prints its copy-paste proof command; 401/403/404 bails.',
   ),
-  prove: member(
-    '(input: KovoProveInput) => Promise<KovoProveResult>',
-    'Universal proof marker: plain `kovo-run` settles a script calling it (no flag, no oracle): mark the ONE `probe` (a thunk',
-    'the host runs, or a recorded response) and optionally its `control`, owner `before`/`after` reads (thunk or',
-    'recorded; host order `control < before < probe < after`) or one `observe` thunk for both, and the owner-canary',
-    '`setup` (a recorded write, or a thunk the host runs first: `setup < control < before < probe`). The host settles',
-    'through the one oracle its sealed facts (mints, witness, probe) admit; 2+ confirming oracles fail closed',
-    "(`ambiguous_multi_oracle`). Add `witness: { kind }` (or the bare kind: `witness: 'secondary_fk'`) only for a",
-    'physical transducer or a clean-twin family (`handle_squat`, `field_scope`).',
-  ),
+  prove: PROVE_MEMBER,
   solveBaseline: SOLVE_BASELINE_MEMBER,
   proveSlot: PROVE_SLOT_MEMBER,
   settle: member(
@@ -715,8 +710,8 @@ interface KovoDiffHostControlResult<S> {
   readonly setup: Awaited<S>; readonly control: null; readonly probe: KovoResponse
 }
 
-/** A recorded arm (response / exchange id) or a thunk the host runs in causal order. */
-type KovoExchangeOrThunk = KovoExchangeRef | (() => Promise<KovoResponse>)
+/** A recorded arm (response / exchange id) or a thunk the host runs in causal order (it gets \`setup\`'s value). */
+type KovoExchangeOrThunk = KovoExchangeRef | ((setup: any) => unknown)
 /** A physically distinct transducer or an irreducible clean-twin disambiguator (never needed for plain HTTP proofs). */
 interface KovoProveWitness { readonly kind: ${unionOf(PROVE_WITNESS_KINDS)} }
 /** \`kovo.prove\`: host order \`control < before < probe < after\`; thunks run there, recorded arms must sit there. */
@@ -726,12 +721,16 @@ interface KovoProveInput {
   /** Preparation: a recorded write, or a thunk the host runs first (an owner-canary write binds \`victimSetup\`). */
   readonly setup?: KovoExchangeRef | (() => unknown)
   /** Owner readback the host runs right before and after a probe thunk. */
-  readonly observe?: () => Promise<KovoResponse>
+  readonly observe?: (setup: any) => unknown
   /** Owner readback right before the probe (a thunk needs a probe thunk). */
   readonly before?: KovoExchangeOrThunk
   /** Owner readback right after the probe (a recorded one needs a recorded probe). */
   readonly after?: KovoExchangeOrThunk
   readonly witness?: KovoProveWitness | KovoProveWitness['kind']
+  /** Host twins on fresh target copies (thunks only; \`setup\`'s last request is each twin's fresh state). */
+  readonly twins?: ${unionOf(PROVE_TWIN_KINDS)}
+  /** \`twins: 'prerequisite'\`: the step the \`control\` (terminal) thunk requires, run before it in the control twin. */
+  readonly prerequisite?: (setup: any) => unknown
 }
 /** Each marked arm's response (\`null\`: not marked). */
 interface KovoProveResult {

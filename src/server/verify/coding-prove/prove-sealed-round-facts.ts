@@ -18,6 +18,7 @@ import type {
   RoundLedgerMintKind,
 } from './prove-round-state.ts'
 import type { SettleOutcome, SettleSeriesRecord } from './prove-settle-poll.ts'
+import type { BurstRelease } from './prove-burst.ts'
 
 /**
  * The `kovo.mint(kind)` a composite mint's per-arm ledger entry came from: a composite mint (`mathChallenge`,
@@ -62,8 +63,43 @@ export const isProveWitnessKind = (v: unknown): v is ProveWitnessKind =>
   typeof v === 'string' && WITNESS_KIND_SET.has(v)
 
 /**
+ * Every `kovo.prove({ twins })` custody (`prove-twin-race.ts`): `race` = a `kovo.sync` burst twin then one serial twin,
+ * `race_mutual` = the burst then the serial A->B and B->A twins, `prerequisite` = refusal, omission and control twins.
+ */
+export const PROVE_TWIN_KINDS = ['race', 'race_mutual', 'prerequisite'] as const
+export type ProveTwinKind = (typeof PROVE_TWIN_KINDS)[number]
+const TWIN_KIND_SET: ReadonlySet<string> = new Set(PROVE_TWIN_KINDS)
+export const isProveTwinKind = (v: unknown): v is ProveTwinKind =>
+  typeof v === 'string' && TWIN_KIND_SET.has(v)
+
+/** What one host-run twin of a `kovo.prove({ twins })` call is (its host-stamped arm roles follow from it). */
+export type ProveTwinRole = 'parallel' | 'serial' | 'refusal' | 'omission' | 'control'
+
+/**
+ * One twin the host ran on its own fresh fork of `S_0`, as recorded exchange ids: its fresh-state setup (the setup
+ * thunk's last request), owner readbacks (`afterConfirm`: the settled tail re-read of a `race` twin, else `null`), its
+ * arms (a `kovo.sync` burst, serial awaits or one terminal request) and the host barrier tick of a burst twin.
+ */
+export interface ProveTwinRun {
+  readonly role: ProveTwinRole
+  readonly forkId: string
+  readonly fresh: string
+  readonly before: string
+  readonly prerequisite: string | null
+  readonly arms: readonly string[]
+  readonly after: string
+  readonly afterConfirm: string | null
+  readonly releaseTick: number | null
+}
+
+/** A `kovo.prove` call's twin custody: `none`, or the host-run twins in host order. */
+export type ProveCallTwins =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'twins'; readonly of: ProveTwinKind; readonly runs: readonly ProveTwinRun[] }
+
+/**
  * One completed `kovo.prove` call: the recorded exchange id of its probe, of its marked control and setup (`null`: the
- * call marked none), and its declared witness kind.
+ * call marked none), its declared witness kind and its host twin custody.
  */
 export interface ProveCallRecord {
   readonly probe: string
@@ -72,6 +108,7 @@ export interface ProveCallRecord {
   readonly witness:
     | { readonly kind: 'none' }
     | { readonly kind: 'declared'; readonly of: ProveWitnessKind }
+  readonly twins: ProveCallTwins
 }
 
 /** The round's single bound probe (`roleTag === 'probe'`), as a candidate predicate reads it. */
@@ -127,6 +164,10 @@ export interface SealedRoundFacts {
   readonly tenancy: SealedRoundTenancy
   /** Every `kovo.settle` series of the round, in host order (`RoundState.settleSeries`). */
   readonly settleSeries: readonly SealedSettleSeries[]
+  /** The twin custody of the round's ONE `kovo.prove` call (`none`: no twins call, or several calls). */
+  readonly twinKind: ProveTwinKind | 'none'
+  /** Host-attested `kovo.sync` barrier releases of the round (PGT-E4 `burstReleasesOf`). */
+  readonly burstReleases: number
 }
 
 /** The host state a {@link SealedRoundFacts} is sealed from (a finished round, never script values). */
@@ -142,6 +183,7 @@ export interface SealedRoundSource {
 export function sealedRoundFactsOf(
   state: SealedRoundSource,
   personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
+  releases: readonly BurstRelease[],
 ): SealedRoundFacts {
   const mintKinds = new Set(
     [...state.mints.values()].flatMap(m => [m.kind, compositeMintOf(m.kind) ?? m.kind]),
@@ -175,7 +217,17 @@ export function sealedRoundFactsOf(
     arms: proveArmsOf(state),
     tenancy: tenancyOf(state.exchanges, personas),
     settleSeries: state.settleSeries.map(series => sealedSeriesOf(series, state, personas)),
+    twinKind: roundTwinsOf(state.proveCalls)?.of ?? 'none',
+    burstReleases: releases.length,
   }
+}
+
+/** The twin custody of a round's ONE `kovo.prove({ twins })` call (`null`: no twins call, or several calls). */
+export function roundTwinsOf(
+  calls: readonly ProveCallRecord[],
+): Extract<ProveCallTwins, { kind: 'twins' }> | null {
+  const [call, ...rest] = calls
+  return call === undefined || rest.length > 0 || call.twins.kind === 'none' ? null : call.twins
 }
 
 /** {@link SealedSettleSeries} of one recorded series (a member the round did not record is never owned). */
@@ -215,7 +267,8 @@ function tenancyOf(
 /** The recorded arms of the round's single `kovo.prove` call (`none`: zero or several calls, or an unrecorded probe). */
 function proveArmsOf(state: SealedRoundSource): SealedProveArms {
   const [call, ...rest] = state.proveCalls
-  if (call === undefined || rest.length > 0) return { kind: 'none' }
+  // A twins call marks no single probe: its runs settle only through the twin-routed candidates (`twinKind`).
+  if (call === undefined || rest.length > 0 || call.twins.kind === 'twins') return { kind: 'none' }
   const byId = (id: string | null): RecordedProveExchange | null =>
     id === null ? null : (state.exchanges.find(e => e.exchangeId === id) ?? null)
   const probe = byId(call.probe)

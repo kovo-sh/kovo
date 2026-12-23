@@ -32,6 +32,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
+import { burstReleasesOf } from './prove-burst.ts'
 import {
   armRouteSettlements,
   settleUniversalSet,
@@ -74,7 +75,7 @@ export async function settleRound(
   const shared: SettleTranscript = { kind: 'shared_transcript', roundPlaintexts: usedPlaintexts }
   // One universal pass over the round's CURRENT transcript (sealed facts and candidates re-derived on every pass).
   const pass = async () => {
-    const facts = sealedRoundFactsOf(state, core.personaMap)
+    const facts = sealedRoundFactsOf(state, core.personaMap, burstReleasesOf(state))
     // Per-candidate isolation: each candidate consumes its own copy of the round's used plaintexts.
     const plaintexts = new Map<string, Set<string>>()
     const deferredOf = new Map<string, DeferredOpenGoal>()

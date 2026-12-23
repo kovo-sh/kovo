@@ -197,7 +197,7 @@ export interface CodingProveHostOptions {
   readonly dbSnapshots: ProveDbSnapshotPort
   /** P8B-1: the lab ext SMTP / HTTP-sink capture planes cross-plane binds read (`unavailable`: binds fail closed). */
   readonly planeCaptures: ProvePlaneCapturePort
-  /** P5C: the lab fork universe `kovo.fork` / `kovo.raceFork` check out (`unavailable`: both fail closed). */
+  /** P5C: the lab fork universe `kovo.fork` / `kovo.prove({ twins })` check out (`unavailable`: both fail closed). */
   readonly forkUniverse: ProveForkUniversePort
 }
 

@@ -2,11 +2,13 @@
  * `terminal` route settlement (`layer: verify`), also the settlement of an unrouted oracle no per-oracle module claims
  * (`prove-host-settlement.ts`): the same-surface revocation mode settles through causal kernel `evaluateCausalProof`
  * (`prove-temporal-revocation-settlement.ts`), `browser_csrf` through its per-oracle handler (`evaluateBrowserCsrf` over
- * the round's `kovo.crossSite` recording), every other round through the terminal / OOB fallback
+ * the round's `kovo.crossSite` recording), `economic_conservation` race twins through the live conservation producer
+ * (`prove-conservation-producer.ts`), every other round through the terminal / OOB fallback
  * (`prove-terminal-settlement.ts`).
  */
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import type { RouteSettle } from '../oracle-module-contract.ts'
+import { settleEconomicConservation, settlesLiveConservation } from '../prove-conservation-producer.ts'
 import { settleCrossSiteRound, settlesCrossSite } from '../prove-cross-site-settlement.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
@@ -32,6 +34,7 @@ export async function settleTerminalRound(
     return settleTemporalSameSurface(core, state, input)
   }
   if (settlesCrossSite(input)) return settleCrossSiteRound(core, state, input)
+  if (settlesLiveConservation(input, state)) return settleEconomicConservation(core, state, input)
   return settleTerminalFallback(core, state, input)
 }
 

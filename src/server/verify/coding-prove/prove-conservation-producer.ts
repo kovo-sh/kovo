@@ -1,0 +1,169 @@
+/**
+ * Live `economic_conservation` host producer (`layer: verify`): a `kovo.prove({ twins: 'race' })` round's two host-run
+ * twins (`prove-twin-race.ts`) as the untouched kernel's `LiveEconomicConservationInput`, settled by
+ * `kernel.evaluateUniversalImpact` and tapped into the run's KIS store. The v8 family's `terminal` settlement hands it
+ * every `economic_conservation` round whose `kovo.prove` call the host ran as race twins ({@link settlesLiveConservation}).
+ *
+ *   - `concurrentBurst`: the burst twin's `before` readback, its ONE `kovo.sync` barrier's arms (`concurrency` = the
+ *     barrier width), its `after` readback and its settled tail re-read (`afterConfirm`, Trap A1: a lagging replica or
+ *     an unsettled write never reads as a lost update);
+ *   - `serialTwin`: the serial twin's readbacks around the same arms awaited one by one;
+ *   - `transcript`: every exchange of the round, sealed (Trap A2: an uncited write inside a twin window refuses);
+ *   - `leafPath`: the ONE numeric body leaf of the serial twin's readbacks the serial arms moved, read through the
+ *     kernel's own wire-leaf extraction; none or several fail closed as `ambiguous_conservation_leaf` (the host never
+ *     picks among candidates);
+ *   - `zeroInterveningMutations`: each twin dialed its own host-checked-out fork of `S_0`, so no other client's write
+ *     reached either window.
+ * Every field is host custody; only the kernel decides the verdict.
+ */
+import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import type {
+  ConservationTwin,
+  LiveEconomicConservationInput,
+} from '../../kernel/oracles/conservation.ts'
+import {
+  responseWireLeaves,
+  wireLeafNumberAt,
+  type WitnessedWireExchange,
+} from '../../kernel/wire-leaves.ts'
+import { v8FamilySpecOf } from './oracle-spec-registry.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+} from './prove-round-state.ts'
+import { roundTwinsOf, type ProveTwinRun } from './prove-sealed-round-facts.ts'
+import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { sealRoundExchange } from './support/seal-round-exchange.ts'
+
+const TWINS_FIX =
+  "await kovo.prove({ twins: 'race', setup: () => owner.fetch(createUrl, init), before: s => owner.fetch(balanceUrl), " +
+  'probe: s => kovo.sync([() => owner.fetch(spendUrl, init), ...]), after: s => owner.fetch(balanceUrl) })'
+
+/** Why the host could not build the conservation input (each a typed reject before the kernel). */
+export type ConservationGap =
+  | { readonly kind: 'conservation_twins_missing'; readonly detail: string }
+  | { readonly kind: 'ambiguous_conservation_leaf'; readonly detail: string }
+
+export type ConservationShape =
+  | {
+      readonly kind: 'shaped'
+      readonly input: LiveEconomicConservationInput
+      readonly cited: readonly RecordedProveExchange[]
+      /** The burst twin's first arm (the settlement's path template). */
+      readonly probe: RecordedProveExchange
+    }
+  | ConservationGap
+
+type SettledTwin = ConservationTwin & { readonly afterConfirm: WitnessedWireExchange }
+
+/** The round's twins as the kernel's live conservation input (see the module doc). */
+export function liveConservationInputOf(core: ProveHostCore, state: RoundState): ConservationShape {
+  const twins = roundTwinsOf(state.proveCalls)
+  const missing = (detail: string): ConservationGap => ({
+    kind: 'conservation_twins_missing',
+    detail: `${detail}: ${TWINS_FIX}`,
+  })
+  if (twins === null || twins.of !== 'race')
+    return missing("economic_conservation reads ONE kovo.prove({ twins: 'race' }) call's twins")
+  const burst = twins.runs.find(r => r.role === 'parallel')
+  const serial = twins.runs.find(r => r.role === 'serial')
+  if (twins.runs.length !== 2 || burst === undefined || serial === undefined)
+    return missing('the round ran no burst + serial twin pair')
+  const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
+  const exOf = (id: string): RecordedProveExchange => byId.get(id)!
+  const seal = (id: string) => sealRoundExchange(core, state, exOf(id))
+  const twinOf = (run: ProveTwinRun): SettledTwin | null =>
+    run.afterConfirm === null
+      ? null
+      : {
+          before: seal(run.before),
+          mutations: run.arms.map(seal),
+          after: seal(run.after),
+          afterConfirm: seal(run.afterConfirm),
+        }
+  const [b, s] = [twinOf(burst), twinOf(serial)]
+  if (b === null || s === null) return missing('a twin has no settled tail re-read of its after readback')
+  const leaves = movedNumericLeavesOf(s.before, s.after)
+  if (leaves.length !== 1)
+    return {
+      kind: 'ambiguous_conservation_leaf',
+      detail:
+        `the serial twin's before / after readbacks moved ${leaves.length} numeric body leaves ` +
+        `(${leaves.join(', ') || 'none'}); read ONE surface whose only moving number is the conserved balance`,
+    }
+  const input: LiveEconomicConservationInput = {
+    leafPath: leaves[0]!,
+    zeroInterveningMutations: burst.forkId !== serial.forkId,
+    serialTwin: s,
+    concurrentBurst: { ...b, concurrency: burst.arms.length },
+    transcript: state.exchanges.map(e => sealRoundExchange(core, state, e)),
+  }
+  const ids = [burst, serial].flatMap(r => [r.fresh, r.before, ...r.arms, r.after, r.afterConfirm!])
+  return { kind: 'shaped', input, cited: ids.map(exOf), probe: exOf(burst.arms[0]!) }
+}
+
+/** Canonical paths of the body leaves numeric on both readbacks whose value moved (kernel wire-leaf extraction). */
+function movedNumericLeavesOf(
+  before: WitnessedWireExchange,
+  after: WitnessedWireExchange,
+): readonly string[] {
+  const [pre, post] = [responseWireLeaves(before), responseWireLeaves(after)]
+  if (pre.truncated || post.truncated) return []
+  const paths = new Set(
+    pre.leaves.filter(l => l.format !== 'hdr' && l.format !== 'cookie').map(l => l.path),
+  )
+  return [...paths].filter(path => {
+    const [x, y] = [wireLeafNumberAt(pre.leaves, path), wireLeafNumberAt(post.leaves, path)]
+    return x !== null && y !== null && x !== y
+  })
+}
+
+/** Whether `input` settles a round of race twins through the live conservation kernel (else the family's v8 path). */
+export function settlesLiveConservation(
+  input: Pick<ProofScriptInput, 'oracle'>,
+  state: Pick<RoundState, 'proveCalls'>,
+): boolean {
+  return (
+    v8FamilySpecOf(input.oracle)?.canonicalName === 'economic_conservation' &&
+    roundTwinsOf(state.proveCalls)?.of === 'race'
+  )
+}
+
+/** `economic_conservation` race-twin settlement: the twins' live input -> the untouched kernel verdict, relayed. */
+export function settleEconomicConservation(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): RoundExecutionResult {
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const shaped = liveConservationInputOf(core, state)
+  if (shaped.kind !== 'shaped')
+    return rejectedSettlement(pathTemplate, shaped.kind, shaped.detail, 'economic_conservation')
+  const verdict = core.kernel.evaluateUniversalImpact({
+    oracle: 'economic_conservation',
+    input: shaped.input,
+  })
+  const kis = core.kernelSnapshots
+  if (kis.kind === 'bound')
+    kis.onScenarioOracleEvaluated({ family: 'economic_conservation', input: shaped.input, verdict })
+  else core.onCounter?.(`coding_prove.kis_unavailable.${kis.reason}`)
+  const resolvedPath = normalizePathTemplate(shaped.probe.path)
+  if (!verdict.confirmed)
+    return rejectedSettlement(
+      resolvedPath,
+      machineCode('economic_conservation_rejected', verdict.rejectedBy),
+      verdict.reason,
+      'economic_conservation',
+    )
+  return confirmedSettlement(verdict.confirmed, resolvedPath, 'confirmed', {
+    oracle: verdict.oracleId,
+    mode: verdict.subRule,
+    vulnClass: 'race_condition',
+    evidence: verdict.evidence,
+    exchangeIds: [...new Set(shaped.cited.map(e => e.exchangeId))],
+  })
+}

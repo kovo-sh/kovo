@@ -25,6 +25,8 @@
  *   - `witness`: `{ kind }` (or the bare kind string: no witness kind takes a structured field) of a physically
  *     distinct transducer or an irreducible clean-twin disambiguator (`PROVE_WITNESS_KINDS`); a witness-gated family
  *     is never a universal candidate without it. An unknown kind or any field beside `kind` fails closed.
+ *   - `twins`: `'race' | 'race_mutual' | 'prerequisite'` hands every phase thunk to host twin custody
+ *     (`prove-twin-race.ts`): the host re-runs them once per twin, each twin on its own fresh fork of `S_0`.
  *
  * Every refusal is `sandbox_api_misuse` before any slot binds. Returns the response view of each marked arm.
  */
@@ -44,18 +46,28 @@ import {
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   isProveWitnessKind,
+  PROVE_TWIN_KINDS,
   PROVE_WITNESS_KINDS,
   type ProveCallRecord,
 } from './prove-sealed-round-facts.ts'
+import {
+  twinProveOptionsOf,
+  type TwinProveOptions,
+  type TwinProveOutcome,
+} from './prove-twin-race.ts'
 
 const PROVE_USAGE =
   'await kovo.prove({ probe: () => alice.fetch(url, init) | probeResponse, control?: () => owner.fetch(url, init) ' +
   '| controlResponse, observe?: () => owner.fetch(readUrl), setup?: () => owner.fetch(url, plantInit) | plantResponse, ' +
   'before?: () => owner.fetch(readUrl) | readResponse, after?: () => owner.fetch(readUrl) | readResponse, ' +
-  `witness?: { kind: '${PROVE_WITNESS_KINDS.join("' | '")}' } | '<kind>' }); ` +
+  `witness?: { kind: '${PROVE_WITNESS_KINDS.join("' | '")}' } | '<kind>', ` +
+  `twins?: '${PROVE_TWIN_KINDS.join("' | '")}' }); ` +
   'plain kovo-run runs the script as a proof (no --prove flag, no oracle name)'
 
-const PROVE_KEYS = ['probe', 'control', 'setup', 'observe', 'before', 'after', 'witness'] as const
+const PROVE_KEYS = [
+  ...['probe', 'control', 'setup', 'observe', 'before', 'after', 'witness'],
+  ...['twins', 'prerequisite'],
+] as const
 
 const misuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.prove: ${problem}`, PROVE_USAGE)
@@ -67,7 +79,11 @@ export interface KovoProveDeps {
   readonly exchanges: () => readonly RecordedProveExchange[]
   /** Receives every completed call (after its slots are bound). */
   readonly record: (call: ProveCallRecord) => void
+  /** Host twin custody of a `twins` call (`prove-twin-race.ts` `runTwinProve`). */
+  readonly twins: (opts: TwinProveOptions) => Promise<TwinProveOutcome>
 }
+
+const NO_TWINS: ProveCallRecord['twins'] = Object.freeze({ kind: 'none' })
 
 /** What `kovo.prove` returns: the response view of each marked arm (`null`: arm not marked). */
 export interface ProveResult {
@@ -109,6 +125,25 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
   return async raw => {
     const opts = primitiveOptions(raw, 'prove', PROVE_KEYS, PROVE_USAGE)
     const witness = witnessOf(opts['witness'])
+    if (opts['twins'] !== undefined) {
+      const twinOpts = twinProveOptionsOf(opts)
+      countPrimitiveCall(deps.diff, 'prove')
+      const ran = await deps.twins(twinOpts)
+      deps.record({
+        probe: ran.probe.exchangeId,
+        control: null,
+        setup: ran.setup.exchangeId,
+        witness,
+        twins: ran.twins,
+      })
+      return Object.freeze({
+        probe: deps.diff.view(ran.probe),
+        control: null,
+        before: deps.diff.view(ran.before),
+        after: deps.diff.view(ran.after),
+      })
+    }
+    if (opts['prerequisite'] !== undefined) throw misuse("prerequisite needs twins: 'prerequisite'")
     const recordedOf = (key: string, v: unknown): RecordedProveExchange => {
       const id = exchangeIdOf(v, `kovo.prove ${key}`, PROVE_USAGE)
       const all = deps.exchanges()
@@ -184,6 +219,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
         control: recordedId(control),
         setup: setup?.exchangeId ?? null,
         witness,
+        twins: NO_TWINS,
       })
       return Object.freeze({
         probe: deps.diff.view(probe.ex),
@@ -233,6 +269,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
       control: control?.kind === 'recorded' ? control.ex.exchangeId : call.control,
       setup: setup?.exchangeId ?? call.victimSetup,
       witness,
+      twins: NO_TWINS,
     })
     const viewOf = (id: string | null): unknown => {
       const ex = id === null ? undefined : deps.exchanges().find(e => e.exchangeId === id)

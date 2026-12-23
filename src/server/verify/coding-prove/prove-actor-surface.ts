@@ -41,6 +41,8 @@ keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when
  * (`burst_over_ceiling`); a `5xx` / `429` arm voids the barrier (`burst_arm_unstable`). After a release, replaying one
  * of its state-changing arms serially in the same round (a post-burst serial twin on the mutated object) fails closed
  * (`burst_serial_twin_after_release`): run the serial twin BEFORE `kovo.sync`, or on an independently seeded object.
+ * Inside a `kovo.prove({ twins })` serial twin (host-only {@link SyncTwinMode}, never script-set) the same barrier
+ * awaits its arms one by one, in thunk order or reversed, on that twin's own fresh fork of `S_0`.
  * `Promise.all` stays the untouched language intrinsic.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -469,6 +471,59 @@ export function assertNoPostSyncSerialTwin(state: RoundState, arm: ProveBurstArm
   )
 }
 
+/**
+ * How `kovo.sync` releases its arms inside one `kovo.prove({ twins })` twin: `barrier` (one host release, the burst
+ * twin) or `serial` (each arm awaited before the next, in thunk order or reversed: the sequential twins).
+ */
+export type SyncTwinMode =
+  | { readonly kind: 'barrier' }
+  | { readonly kind: 'serial'; readonly order: 'forward' | 'reverse' }
+
+/** Round-scoped: the active twin's mode (absent outside a twin: a plain barrier). */
+const syncTwinModeByRound = new WeakMap<RoundState, SyncTwinMode>()
+
+/**
+ * Run one twin's `body` under `mode`. A twin dials its own fresh fork of `S_0` that no earlier barrier reached, so the
+ * round's released-arm ledger restarts with it (a serial twin's arm is never a post-burst replay on a mutated object).
+ */
+export async function withSyncTwinMode<T>(
+  state: RoundState,
+  mode: SyncTwinMode,
+  body: () => Promise<T>,
+): Promise<T> {
+  releasedArmsByRound.delete(state)
+  syncTwinModeByRound.set(state, mode)
+  try {
+    return await body()
+  } finally {
+    syncTwinModeByRound.delete(state)
+    releasedArmsByRound.delete(state)
+  }
+}
+
+/** A serial twin's barrier: every arm awaited one by one (exactly one recorded request each), results in thunk order. */
+async function runSerialTwinSync(
+  thunks: readonly unknown[],
+  order: 'forward' | 'reverse',
+  deps: KovoSyncDeps,
+): Promise<readonly unknown[]> {
+  const indexes = thunks.map((_t, i) => i)
+  if (order === 'reverse') indexes.reverse()
+  const out: unknown[] = new Array(thunks.length)
+  for (const i of indexes) {
+    const from = deps.state.exchanges.length
+    out[i] = await deps.callScript(thunks[i] as (...a: unknown[]) => unknown, [])
+    const sent = deps.state.exchanges.length - from
+    if (sent !== 1)
+      throw syncMisuse(
+        `serial twin arm ${i} recorded ${sent} requests; every arm issues exactly one request`,
+        'burst_partial_arms',
+      )
+  }
+  deps.onCounter?.('coding_prove.sync.serial_twin')
+  return Object.freeze(out)
+}
+
 export interface KovoSyncDeps {
   readonly state: RoundState
   /** Run one realm thunk (watchdog-bounded `scope.call`); rejects with the thunk's own error. */
@@ -499,6 +554,8 @@ export async function runKovoSync(
     if (typeof t !== 'function') throw syncMisuse(`arm ${i} must be a thunk () => user.fetch(...)`)
   })
   deps.onCounter?.('coding_prove.sync.called')
+  const mode = syncTwinModeByRound.get(deps.state)
+  if (mode?.kind === 'serial') return runSerialTwinSync(thunks, mode.order, deps)
   const slots: SyncSlot[] = thunks.map((_t, index) => ({
     phase: 'capturing',
     index,

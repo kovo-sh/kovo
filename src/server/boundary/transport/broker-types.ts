@@ -138,7 +138,7 @@ export interface BrokerHttpRequest {
    */
   frozenForkFromJarId?: string
   /**
-   * KOVO-NEXT-P5C host-only (a prove round inside `kovo.fork` / `kovo.raceFork`; never on the caller plane): the hop's
+   * KOVO-NEXT-P5C host-only (a prove round inside `kovo.fork` / `kovo.prove({ twins })`; never on the caller plane): the hop's
    * socket dials this lab fork universe's loopback forwarder while every layer keeps the canonical `origin`
    * (`exchangeOriginRemapOf`, `preserve_logical` headers). Absent = the canonical dial.
    */

@@ -400,7 +400,7 @@ interface ProveForkPort {
 /**
  * KOVO-NEXT-P5C: the run's lab fork universe (`LabRunner.forkPortFor`): every `fork(signal)` checks out a fresh copy of
  * the booted target (its own primary on a DB fork of the frozen `S_0`, behind its own host loopback forwarder) a
- * `kovo.fork` / `kovo.raceFork` round dials. `unavailable`: no lab (a retest, a read-only re-adjudication, an
+ * `kovo.fork` / `kovo.prove({ twins })` round dials. `unavailable`: no lab (a retest, a read-only re-adjudication, an
  * in-process cell): every fork request fails closed as `fork_unavailable`.
  */
 export type ProveForkUniversePort =

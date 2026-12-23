@@ -54,7 +54,7 @@ export type CsrfSurfaceOutcome =
 
 /**
  * Round -> (universe, origin) -> warm-up (released with the round object; one warm-up per origin per universe per round).
- * A `kovo.fork` / `kovo.raceFork` round warms on the fork its hop dials: a pair the live target (or a sibling fork)
+ * A `kovo.fork` / `kovo.prove({ twins })` round warms on the fork its hop dials: a pair the live target (or a sibling fork)
  * minted is unknown to the fork's own `S_0` copy, so its token refusal would pass as an anonymous denial.
  */
 const SURFACES = new WeakMap<RoundState, Map<string, Promise<CsrfSurfaceOutcome>>>()

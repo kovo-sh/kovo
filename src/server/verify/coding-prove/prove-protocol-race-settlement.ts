@@ -29,6 +29,7 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import { servedFreshStateValue } from './prove-race-fresh-state.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { forkFreshStateOf, type ForkScopedExchange } from './prove-fork-universe.ts'
+import { roundTwinsOf, type ProveTwinKind } from './prove-sealed-round-facts.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
 type MixedOpRaceInput = Extract<ProtocolStateOracleRequest, { oracle: 'mixed_op_race' }>['input']
@@ -104,7 +105,7 @@ export const mutationCanariesOf = (state: RoundState): ReadonlyMap<string, strin
 /**
  * The fresh-state identity a `role:'freshState'` setup minted: the host-minted `mutationCanary` handle its request
  * carried, else the ONE value its own 2xx JSON response served that every race arm of its run transmits
- * (`servedFreshStateValue`). P5C: a run wholly on one `kovo.raceFork` twin fork is identified by that host-checked-out
+ * (`servedFreshStateValue`). P5C: a run wholly on one `kovo.prove({ twins })` twin fork is identified by that host-checked-out
  * fork (`fork:<forkId>`, the token unchanged); a run straddling universes binds nothing (`forkFreshStateOf`).
  */
 export function freshStateOf(
@@ -140,10 +141,15 @@ function ownFreshStateOf(
   return served === null ? null : { id: `served:${served}`, token: served }
 }
 
+/** The one host twin custody that runs a race's twins (the host stamps every slot below itself). */
+const TWINS_RACE_FIX =
+  "await kovo.prove({ twins: 'race', setup: () => owner.fetch(createUrl, init), before: s => owner.fetch(readUrl), " +
+  'probe: s => kovo.sync([() => owner.fetch(opUrl, init), ...]), after: s => owner.fetch(readUrl) }) runs the burst ' +
+  'twin and its serial twin on fresh target copies'
+
 const FRESH_STATE_FIX =
-  "each twin needs its own freshState setup (kovo.bind({ freshState: res })) carrying a fresh kovo.mint('mutationCanary') " +
-  "handle (or whose 2xx JSON response serves ONE value every arm of the twin sends), sent before the twin's beforeRead " +
-  '(kovo.bind({ beforeRead: res }))'
+  `${TWINS_RACE_FIX}; setup's last request is each twin's fresh state (a fresh kovo.mint('mutationCanary') handle, or a ` +
+  '2xx JSON response serving ONE value every arm of the twin sends)'
 
 /** Twin custody: each burst's bracketing readbacks and the fresh state its own setup minted (handle or adopt). */
 export function shapeSerialTwinRace(
@@ -160,8 +166,8 @@ export function shapeSerialTwinRace(
   ]
   if (emptyBurst.length > 0) {
     const gap =
-      `no ${emptyBurst.join(' / ')} burst exchange was recorded (bind every burst request: ` +
-      `${emptyBurst.map(slot => `kovo.bind({ ${slot}: [res, ...] })`).join(' / ')})`
+      `no ${emptyBurst.join(' / ')} burst exchange was recorded: ${TWINS_RACE_FIX} (the probe fires ` +
+      'its race as ONE kovo.sync([...]) barrier)'
     return { kind: 'burst_missing', gap }
   }
   const built = raceTranscriptOf(core, xs)
@@ -189,7 +195,7 @@ export function shapeSerialTwinRace(
       t.fresh
         ? `the ${side} twin's freshState ${t.fresh.exchangeId} carried no host-minted mutationCanary ` +
           'handle and its response served no one value every arm sends'
-        : `the ${side} twin has no freshState exchange (kovo.bind({ freshState: res })) before its burst`,
+        : `the ${side} twin has no freshState exchange before its burst`,
     ]
   })
   if (unbound.length > 0)
@@ -232,9 +238,24 @@ const SERIAL_RUNS: Readonly<Record<MixedInvariant['invariant'], number>> = {
   mutually_exclusive_ops: 2,
 }
 
+/** The invariant a host twin custody's run shape is (`race`: one serial twin, `race_mutual`: A->B and B->A). */
+const TWIN_INVARIANTS: Readonly<Record<ProveTwinKind, MixedInvariant['invariant'] | null>> = {
+  race: 'count_exceeds_serial',
+  race_mutual: 'mutually_exclusive_ops',
+  prerequisite: null,
+}
+
 function mixedInvariantOf(state: RoundState): MixedInvariant | RaceShapeGap {
   const params = effectiveProveArgs(state.bindings)
-  const inv = params['invariant']
+  const twins = roundTwinsOf(state.proveCalls)
+  const ran = twins === null ? undefined : (TWIN_INVARIANTS[twins.of] ?? undefined)
+  // A twins round's run shape IS its invariant: a declared param must agree with it.
+  if (ran !== undefined && params['invariant'] !== undefined && params['invariant'] !== ran)
+    return {
+      kind: 'param_malformed',
+      gap: `param invariant ${JSON.stringify(params['invariant'])}: twins '${twins!.of}' runs ${ran}`,
+    }
+  const inv = ran ?? params['invariant']
   if (inv === 'mutually_exclusive_ops') return { invariant: inv }
   // A non-integer / absent limit reaches the kernel as NaN, which refuses it (`invalid_limit`).
   const limit = params['allowedLimit']
@@ -285,9 +306,8 @@ function raceArmOf(arm: ProtocolReadArm): ProtocolReadArm {
 }
 
 const MIXED_RUN_FIX =
-  'one freshState setup per run (kovo.bind({ freshState: res })), then its race arms (kovo.bind({ parallel: [...] }) ' +
-  'released together by ONE kovo.sync([...]) barrier, or kovo.bind({ serial: [...] }) awaited one by one, before the ' +
-  'barrier), then its afterRead GET readback (kovo.bind({ afterRead: res }))'
+  `${TWINS_RACE_FIX} (twins: 'race_mutual' adds the reversed serial order; count_exceeds_serial reads ` +
+  "params.allowedLimit); every probe arm carries ONE own kovo.mint('mutationCanary') handle"
 
 /**
  * `mixed_op_race` custody over the round's runs (`timed` = the settlement's host-timed kernel arm of one exchange).

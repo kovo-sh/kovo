@@ -289,7 +289,7 @@ export interface RoundState {
   /** DJ-DBDIFF: the round's host DB row-diff bracket around its write probe (`prove-db-row-bracket.ts`). */
   readonly dbRowSnapshots: RoundDbSnapshotLedger
   /**
-   * P5C: the round's `kovo.fork` / `kovo.raceFork` ledger (`prove-fork-universe.ts`): where new hops dial and which
+   * P5C: the round's `kovo.fork` / `kovo.prove({ twins })` ledger (`prove-fork-universe.ts`): where new hops dial and which
    * recorded exchanges dialed a fork. A ledger only: the fork port itself is `ProveHostCore.forkUniverse`.
    */
   readonly fork: RoundForkLedger

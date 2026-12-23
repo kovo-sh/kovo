@@ -147,8 +147,8 @@ import {
   exploreForkStateOf,
   newRoundForkLedger,
   runInFork,
-  runRaceFork,
 } from './prove-fork-universe.ts'
+import { runTwinProve } from './prove-twin-race.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
 
@@ -579,6 +579,7 @@ export function openRoundSandbox(
     diff: diffDeps,
     exchanges: () => state.exchanges,
     record: call => state.proveCalls.push(call),
+    twins: opts => runTwinProve({ ...choreography, core, state, bind: bindRound }, opts),
   })
   const bind = (raw: unknown) =>
     bindRound(resolveBindSetup(raw, state.exchanges, diffDeps.isOwnerCanary))
@@ -639,12 +640,9 @@ export function openRoundSandbox(
         maskMinted: t => scrubMintedSecretsFromBody(t, state),
         plane: chainPlaneBindPortsOf(core, state),
       }),
-    // P5C: `kovo.fork` / `kovo.raceFork` run the callback's hops on fresh lab forks of the booted target.
+    // P5C: `kovo.fork` runs the callback's hops on a fresh lab fork of the booted target.
     fork: (fn: unknown) =>
-      callGate(async () =>
-        unboxRealmValue(await runInFork(core, state, fn, f => callScript(f, []))),
-      ),
-    raceFork: (fn: unknown) => callGate(() => runRaceFork(core, state, fn, callScript)),
+      callGate(async () => unboxRealmValue(await runInFork(core, state, fn, f => callScript(f, [])))),
     browser: roundBrowserApi(
       core.browser,
       op => callGate(() => (assertCanonicalUniverse(state, 'kovo.browser'), op())),

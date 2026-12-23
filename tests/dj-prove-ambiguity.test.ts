@@ -105,9 +105,11 @@ function facts(opts: {
         control: opts.marked?.control ?? null,
         setup: opts.marked?.setup ?? null,
         witness,
+        twins: { kind: 'none' },
       })),
     },
     PERSONAS,
+    [],
   )
 }
 
@@ -639,6 +641,7 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
       diff: {} as never,
       exchanges: () => [],
       record: call => recorded.push(call),
+      twins: () => assert.fail('no twins call'),
     })
     for (const witness of [
       { kind: 'handle_squat', handle: 'x' },
