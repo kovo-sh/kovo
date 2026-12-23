@@ -7,13 +7,14 @@
  * reaches it only through the registry's explicit `identity_binding` mode (or its `identity_binding` /
  * `password_recovery` route aliases), never by sniffing a foreign owner canary out of a plain `auth_state_machine`
  * round; a mode-selected round without a canary minted by another persona than the self-read's fails closed.
- * OPUS56 E1a: every settlement captures the run's host-signed mock IdP issuance ledger (`core.planeCaptures` `oidc`
- * plane) and counts its read as `coding_prove.identity_binding.idp_issuance.<label>`; it is not yet a kernel input.
+ * OPUS56 E1a: every settlement captures the run's host-signed mock IdP issuance ledger (`core.planeCaptures`
+ * `oidc` plane) and counts a captured read as `coding_prove.identity_binding.idp_issuance.<label>`; a run with no
+ * ext host emits no counter (unchanged). The capture is not yet a kernel input.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   captureIdpIssuanceLedger,
-  idpIssuanceCaptureLabel,
+  idpIssuanceReadLabel,
 } from '../../runtime/lab/ext-oidc-issuance-ledger.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assertNever } from '../../run-status.ts'
@@ -103,9 +104,10 @@ export function settleIdentityBindingCall(
   input: ProofScriptInput,
 ): RoundExecutionResult {
   const idpIssuance = captureIdpIssuanceLedger(core.planeCaptures)
-  core.onCounter?.(
-    `coding_prove.identity_binding.idp_issuance.${idpIssuanceCaptureLabel(idpIssuance)}`,
-  )
+  if (idpIssuance.kind === 'captured')
+    core.onCounter?.(
+      `coding_prove.identity_binding.idp_issuance.${idpIssuanceReadLabel(idpIssuance.read)}`,
+    )
   const contracts = oracleModeContractsOf(input.oracle, IDENTITY_BINDING_MODE)
   const arms = {
     probe: firstRoleArm(state.exchanges, contracts, 'probe'),

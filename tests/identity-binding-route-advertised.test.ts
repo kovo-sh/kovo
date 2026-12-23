@@ -109,6 +109,7 @@ function roundOf(c: IdentityBindingCase): { core: ProveHostCore; state: RoundSta
     kernel: createProveHostKernel(),
     evidence: { kind: 'recorded', factLog, recordedIds: new Set<string>() },
     personaMap: new Map(),
+    planeCaptures: { kind: 'unavailable', reason: 'test_no_lab_ext' },
     onCounter: undefined,
   } as unknown as ProveHostCore
   const canaries = [{ handle: HANDLE, kind: 'victimCanary', plaintext: c.claim.canary }]

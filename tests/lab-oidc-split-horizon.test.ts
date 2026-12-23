@@ -445,11 +445,11 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
             endpoints: runEndpoints,
             canonical: [{ service: 'oidc', origin: 'http://idp.example.com:8080' }],
             planeCaptures: {
-            smtp: runHost.smtp,
-            http: runHost.http,
-            sensors: runHost.sensors,
-            oidc: idpIssuanceLedgerPlane(runHost.oidc),
-          },
+              smtp: runHost.smtp,
+              http: runHost.http,
+              sensors: runHost.sensors,
+              oidc: idpIssuanceLedgerPlane(runHost.oidc),
+            },
             attachSensors: () =>
               Promise.reject(new Error('a refused binding never attaches sensors')),
             close: () => runHost.close(),

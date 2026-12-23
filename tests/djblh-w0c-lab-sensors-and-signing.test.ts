@@ -30,7 +30,10 @@ import { getSharedLabRunner } from '../src/server/lab-runner.ts'
 import { bindRunLabSensors } from '../src/server/orchestration/run-lab-sensors.ts'
 import { runRunSession, type RunSession } from '../src/server/orchestration/run-session.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
-import { EMPTY_ISSUANCE_LEDGER, idpIssuanceLedgerPlane } from '../src/server/runtime/lab/ext-oidc-issuance-ledger.ts'
+import {
+  EMPTY_ISSUANCE_LEDGER,
+  idpIssuanceLedgerPlane,
+} from '../src/server/runtime/lab/ext-oidc-issuance-ledger.ts'
 import type { LabExtPlaneCapturePort } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import {
   LabPhysicalSensorJournal,

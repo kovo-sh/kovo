@@ -18,7 +18,10 @@ import { bindRunLabSensors } from '../src/server/orchestration/run-lab-sensors.t
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { MockHttpSink } from '../src/server/runtime/lab/ext-mock-http.ts'
 import { MockSmtpInbox } from '../src/server/runtime/lab/ext-mock-smtp.ts'
-import { EMPTY_ISSUANCE_LEDGER, idpIssuanceLedgerPlane } from '../src/server/runtime/lab/ext-oidc-issuance-ledger.ts'
+import {
+  EMPTY_ISSUANCE_LEDGER,
+  idpIssuanceLedgerPlane,
+} from '../src/server/runtime/lab/ext-oidc-issuance-ledger.ts'
 import type { LabExtPlaneCapturePort } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import {
   LabPhysicalSensorJournal,

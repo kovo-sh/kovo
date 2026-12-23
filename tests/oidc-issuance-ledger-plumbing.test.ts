@@ -97,10 +97,8 @@ async function boundCaptures(oidc: IdpIssuanceLedgerPlane): Promise<ProvePlaneCa
     { containers: [], docker: async () => '' },
   )
   const captures = services.planeCapturesFor('run-e1a')
-  assert.equal(captures.kind, 'bound')
-  return captures.kind === 'bound'
-    ? captures
-    : { kind: 'unavailable', reason: captures.reason }
+  if (captures.kind !== 'bound') return assert.fail(captures.reason)
+  return captures
 }
 
 const tampered = (
@@ -198,7 +196,17 @@ function settleBoth(planeCaptures: ProvePlaneCapturePort): string[] {
   const counters: string[] = []
   const core = testProveHostCore({ planeCaptures, onCounter: name => counters.push(name) })
   const input = { oracle: 'auth_state_machine', script: '', mode: IDENTITY_BINDING_MODE }
-  const { state } = openRoundSandbox(core, 1, 1, input, new Set(), new Map(), [], PROOF_ROUND_IO, null)
+  const { state } = openRoundSandbox(
+    core,
+    1,
+    1,
+    input,
+    new Set(),
+    new Map(),
+    [],
+    PROOF_ROUND_IO,
+    null,
+  )
   const identity = settleIdentityBindingCall(core, state, input)
   assert.equal(identity.confirmed, false)
   const probe = recorded('p', 4, { Authorization: 'Bearer a', authorization: 'Bearer b' })
@@ -227,17 +235,18 @@ describe('identity-binding settlement and causal JWT producer capture the signed
     const idp = issuingProvider()
     const plane = idpIssuanceLedgerPlane(idp)
     const foreign = idpIssuanceLedgerPlane(idp)
-    const reKeyed: IdpIssuanceLedgerPlane = { signedSnapshot: () => foreign.signedSnapshot(), read: plane.read }
+    const reKeyed: IdpIssuanceLedgerPlane = {
+      signedSnapshot: () => foreign.signedSnapshot(),
+      read: plane.read,
+    }
     assert.deepEqual(settleBoth(await boundCaptures(reKeyed)), [
       'coding_prove.identity_binding.idp_issuance.rejected.signature_mismatch',
       'coding_prove.causal_jwt.idp_issuance.rejected.signature_mismatch',
     ])
   })
 
-  it('a run with no ext host bound captures unbound and settles as before', () => {
+  it('a run with no ext host bound counts nothing and settles as before', () => {
     assert.deepEqual(settleBoth({ kind: 'unavailable', reason: 'test_no_lab_ext' }), [
-      'coding_prove.identity_binding.idp_issuance.unbound',
-      'coding_prove.causal_jwt.idp_issuance.unbound',
     ])
   })
 })

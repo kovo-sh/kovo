@@ -43,6 +43,8 @@ export function oidcSeedView(
   const plane = idpIssuanceLedgerPlane(host.oidc)
   const read = plane.read(plane.signedSnapshot())
   if (read.kind === 'rejected')
-    throw new Error(`SEED_RECIPE_DRIFT: the mock IdP issuance ledger failed its host read (${read.code}).`)
+    throw new Error(
+      `SEED_RECIPE_DRIFT: the mock IdP issuance ledger failed its host read (${read.code}).`,
+    )
   return { issuer: host.oidc.issuer, subjects, issuances: read.ledger }
 }

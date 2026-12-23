@@ -185,9 +185,7 @@ export function captureIdpIssuanceLedger(
   return { kind: 'captured', signed, read: captures.port.oidc.read(signed) }
 }
 
-/** Counter suffix of a capture: `unbound`, `admitted.<complete|truncated>`, or `rejected.<code>`. */
-export function idpIssuanceCaptureLabel(capture: IdpIssuanceCapture): string {
-  if (capture.kind === 'unbound') return 'unbound'
-  const { read } = capture
+/** Counter suffix of a captured read: `admitted.<complete|truncated>` or `rejected.<code>`. */
+export function idpIssuanceReadLabel(read: IdpIssuanceLedgerRead): string {
   return read.kind === 'admitted' ? `admitted.${read.status}` : `rejected.${read.code}`
 }
