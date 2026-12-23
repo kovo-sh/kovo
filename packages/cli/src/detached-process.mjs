@@ -10,6 +10,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { redactText } from './fix-prompt.mjs'
 import { CliError } from './util.mjs'
+import { windowsExe } from './windows-exe.mjs'
 
 /** Win32_ProcessStartup.CreateFlags: Detached_Process (8) | Create_New_Process_Group (512), like Node's `detached`. */
 const WIN32_CREATE_FLAGS = 8 + 512
@@ -66,7 +67,7 @@ function startWithoutInheritedHandles(ports, args, env) {
       .map(([name, value]) => `${name}=${value}`),
   }
   const result = ports.spawnSync(
-    'powershell.exe',
+    windowsExe('powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(WIN32_LAUNCH_SCRIPT, 'utf16le').toString('base64')],
     {
       input: Buffer.from(JSON.stringify(request), 'utf8').toString('base64'),

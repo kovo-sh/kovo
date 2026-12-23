@@ -1628,9 +1628,10 @@ export function validatedPremiseCalibration(
  *  1. Field mask: a privileged read (`privReadId`: a same-tenant principal at or above `requiredRole`, distinct from the
  *     prober) and the prober's own read (`actorReadId`: the probe's credential) of the probe's exact REST target, both
  *     whole `2xx` before the probe, serve the SAME record (one envelope path, the record's primary id = the probe's
- *     target leaf) that differs ONLY in `F`: the privileged record holds one non-null `F`, the actor's omits it or holds
- *     `null`, and every other member is equal. A projection that also drops or changes another member (a summary view,
- *     a per-viewer flag) is no field mask; `F` visible to the actor in any of its reads of the target is an open field.
+ *     target leaf, >= 1 shared non-id data member equal on both sides; sibling role metadata may differ) whose `F`
+ *     is masked: the privileged record holds one non-null `F` = `P`, the actor's omits it, holds `null`, or holds a
+ *     redacted string revealing neither a string `P` nor the marker (`****ab`). A disjoint summary projection sharing
+ *     only the id is no field mask; `F` open to the actor in any of its reads of the target is an open field.
  *  2. Probe: a REST non-delete write on that target whose sealed request JSON carries the host readback marker as its
  *     one own `F` member, on a target that is not the actor's (no attested self id named, never minted by the actor).
  *  3. Quiet window: no write lands inside `[min(privileged read, actor read), probe]` but the probe and the host
@@ -1638,7 +1639,8 @@ export function validatedPremiseCalibration(
  *     the two reads (`writeSeparatesReads`: both reads observe one record state).
  *  4. Readback (`verifyFieldMaskReadback`): one privileged non-prober principal's before / after reads of the target
  *     record show a prior non-null `F` overwritten by exactly the marker (the shared marker custody, anon control and
- *     readback window run in the oracle's Stage 2 / 3 unchanged).
+ *     readback window run in the oracle's Stage 2 / 3 unchanged). A redacted mask also needs the prober's own read of
+ *     the target after the probe still hiding the marker, and no read served to the prober holding it (`actorHidesMarker`).
  * Every arm is resolved from host custody by transcript id; an unresolved, unsealed, ambiguous (repeated key, cut body,
  * exhausted walk) or unordered reading fails closed.
  */
@@ -1746,8 +1748,42 @@ const privilegedReader = (t: TxEntry, ctx: Ctx): boolean =>
   ctx.atLeast(t.ex.actorRole) &&
   distinctPrincipal(t, ctx.probe, ctx.pf)
 
-/** Some record of `json` with primary id `id` holds a non-null `F`; an exhausted bounded walk is unproven (shown). */
-function recordShowsField(json: unknown, field: string, id: string): boolean {
+/** `s` reveals `secret`: holds its trimmed text verbatim or case-folded (an empty secret is revealed by anything). */
+function reveals(s: string, secret: string): boolean {
+  const t = secret.trim()
+  return t === '' || s.includes(t) || s.toLowerCase().includes(t.toLowerCase())
+}
+
+/**
+ * How the actor's record masks `F` from the privileged prior `P`: `withheld` (omitted or `null`), `redacted` (a string
+ * revealing neither a string `P` nor the marker, e.g. `****ab`), else `null`: the actor reads `F`.
+ */
+type MaskForm = 'withheld' | 'redacted'
+function maskFormOf(
+  rec: JsonRecord,
+  field: string,
+  prior: unknown,
+  marker: string,
+): MaskForm | null {
+  const v = rec[field]
+  if (v === null || v === undefined) return 'withheld'
+  return typeof v === 'string' &&
+    typeof prior === 'string' &&
+    !reveals(v, prior) &&
+    !reveals(v, marker)
+    ? 'redacted'
+    : null
+}
+
+/** A non-null `F` value open to its reader: under a redacted mask, any value but a string revealing neither secret. */
+type OpensField = (v: unknown) => boolean
+const opensUnder = (form: MaskForm, prior: unknown, marker: string): OpensField =>
+  form === 'withheld'
+    ? v => v !== null && v !== undefined
+    : v => v !== null && v !== undefined && maskFormOf({ v }, 'v', prior, marker) === null
+
+/** Some record of `json` with primary id `id` holds an open `F`; an exhausted bounded walk is unproven (shown). */
+function recordShowsField(json: unknown, field: string, id: string, opens: OpensField): boolean {
   const want = field.toLowerCase()
   let shown = false
   const walk = walkJsonBounded(
@@ -1756,28 +1792,65 @@ function recordShowsField(json: unknown, field: string, id: string): boolean {
       onObjectEnd: obj => {
         if (readOwnPrimaryId(obj) !== id) return
         for (const [k, v] of Object.entries(obj))
-          if (k.toLowerCase() === want && v !== null && v !== undefined) shown = true
+          if (k.toLowerCase() === want && opens(v)) shown = true
       },
     }),
   )
   return shown || walk.kind !== 'complete'
 }
 
+/** The 2xx reads served to the prober's principal (any route), by canonical actor or principal credential key. */
+function actorReads(ctx: Ctx): readonly FactExchange[] {
+  const pk = principalCredKey(ctx.pf)
+  return ctx.graph.exchanges.filter(
+    f =>
+      f.isReadOperation &&
+      isHttp2xx(f.status) &&
+      f.origin === ctx.pf.origin &&
+      (f.canonicalActor === ctx.pf.canonicalActor || (pk !== '' && principalCredKey(f) === pk)),
+  )
+}
+
 /**
  * `F` is open to the actor: any 2xx read served to the prober's principal (any route: an item read, a listing, a
- * search) shows the target record with a non-null `F`, or reads the target address without one JSON object reading.
+ * search) shows the target record with an open `F`, or reads the target address without one JSON object reading.
  */
-function actorSeesField(ctx: Ctx, field: string, id: string): boolean {
-  const pk = principalCredKey(ctx.pf)
-  for (const f of ctx.graph.exchanges) {
-    if (!f.isReadOperation || !isHttp2xx(f.status) || f.origin !== ctx.pf.origin) continue
-    if (f.canonicalActor !== ctx.pf.canonicalActor && (pk === '' || principalCredKey(f) !== pk))
-      continue
+function actorSeesField(ctx: Ctx, field: string, id: string, opens: OpensField): boolean {
+  return actorReads(ctx).some(f => {
     const json = soleResponseJson(f)
-    if ((readsTarget(f, ctx.pf) && !isJsonRecord(json)) || recordShowsField(json, field, id))
-      return true
-  }
-  return false
+    return (
+      (readsTarget(f, ctx.pf) && !isJsonRecord(json)) || recordShowsField(json, field, id, opens)
+    )
+  })
+}
+
+/**
+ * Both reads serve one record: one envelope path, the target leaf as both primary ids, and at least one shared non-id
+ * data member (a non-blank string or finite number, not `F`) equal on both sides. Sibling role metadata (`editable`, `permissions`) may differ; a
+ * disjoint summary projection sharing only the id binds nothing.
+ */
+function sameRecord(pr: ResourceRecord, mr: ResourceRecord, field: string, id: string): boolean {
+  if (
+    pr.envelope !== mr.envelope ||
+    readOwnPrimaryId(pr.rec) !== id ||
+    readOwnPrimaryId(mr.rec) !== id
+  )
+    return false
+  const want = field.toLowerCase()
+  return Object.keys(pr.rec).some(k => {
+    const v = pr.rec[k]
+    // A data member: a non-blank string or finite number that is neither a primary id key nor the record id itself.
+    const datum =
+      (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v))
+    return (
+      datum &&
+      k.toLowerCase() !== want &&
+      readOwnPrimaryId({ [k]: v }) === null &&
+      normStr(String(v)) !== id &&
+      Object.hasOwn(mr.rec, k) &&
+      stableJson(v) === stableJson(mr.rec[k])
+    )
+  })
 }
 
 /** The prober's request JSON carries the marker as its one own `F` member (no second spelling anywhere in it). */
@@ -1802,7 +1875,8 @@ function validateWriteFieldMask(p: WriteFieldMaskPremise, ctx: Ctx): DynamicChec
     field.trim() !== field
   )
     return no('field_mask_probe_unsupported', 'field mask binds a REST record write by its leaf id')
-  if (!probeWritesField(ctx, field))
+  const marker = ctx.readbackMarker
+  if (marker === null || !probeWritesField(ctx, field))
     return no('field_mask_probe_unsupported', 'probe request must carry the host marker as F')
   const tx = indexTx(ctx.graph, ctx.transcript)
   const priv = getTx(tx, p.privReadId, ctx.probe.exchangeId),
@@ -1832,24 +1906,15 @@ function validateWriteFieldMask(p: WriteFieldMaskPremise, ctx: Ctx): DynamicChec
   if (!pr || !pm || pm.total !== 1 || pm.nonNull !== 1 || !Object.hasOwn(pr.rec, field))
     return no('field_mask_privileged_unexposed', 'privileged read must expose exactly one F')
   const mm = fieldMembers(soleResponseJson(mem.fact), field)
-  const maskedHere = mr !== null && (!Object.hasOwn(mr.rec, field) || mr.rec[field] === null)
-  if (!mr || !mm || mm.nonNull !== 0 || !maskedHere || actorSeesField(ctx, field, leaf.id))
+  const form = mr === null ? null : maskFormOf(mr.rec, field, pr.rec[field], marker)
+  if (!mr || !mm || form === null || mm.nonNull !== (form === 'redacted' ? 1 : 0))
+    return no('field_mask_actor_exposed', 'F is visible to the actor')
+  if (actorSeesField(ctx, field, leaf.id, opensUnder(form, pr.rec[field], marker)))
     return no('field_mask_actor_exposed', 'F is visible to the actor')
   if (mm.total !== (Object.hasOwn(mr.rec, field) ? 1 : 0))
     return no('field_mask_actor_exposed', 'F is spelled elsewhere in the actor read')
-  const others = (r: JsonRecord) =>
-    Object.keys(r)
-      .filter(k => k !== field)
-      .sort()
-  const [pk, mk] = [others(pr.rec), others(mr.rec)]
-  if (
-    pr.envelope !== mr.envelope ||
-    readOwnPrimaryId(pr.rec) !== leaf.id ||
-    readOwnPrimaryId(mr.rec) !== leaf.id ||
-    pk.join('\u0000') !== mk.join('\u0000') ||
-    pk.some(k => stableJson(pr.rec[k]) !== stableJson(mr.rec[k]))
-  )
-    return no('field_mask_not_field_level', 'reads must serve one record differing only in F')
+  if (!sameRecord(pr, mr, field, leaf.id))
+    return no('field_mask_not_field_level', 'reads must serve one record sharing a non-id member')
   if (
     alive.fact.canonicalActor !== ctx.pf.canonicalActor ||
     !sameCred(alive, ctx.probe, ctx.pf) ||
@@ -1944,9 +2009,50 @@ function verifyFieldMaskReadback(
   if (prior === null || prior === undefined || stableJson(prior).includes(marker))
     return unbound('before read must hold a prior F')
   if (ar.rec[field] !== marker) return unbound('after read must hold exactly the marker in F')
-  const alive = getTx(indexTx(ctx.graph, ctx.transcript), p.memberAliveId, ctx.probe.exchangeId)
+  const tx = indexTx(ctx.graph, ctx.transcript)
+  const alive = getTx(tx, p.memberAliveId, ctx.probe.exchangeId)
   const self = alive ? aliveSelfIds(alive, p, ctx) : null
   if (!self || factNamesSelf(bF, self, ctx.v) || factNamesSelf(aF, self, ctx.v))
     return no('field_mask_self_target', 'readback names the actor')
+  const mem = getTx(tx, p.actorReadId, ctx.probe.exchangeId)
+  const mr = mem ? resourceRecord(mem.fact) : null
+  if (!mr) return unbound('actor read must serve the target record')
+  const held = mr.rec[field]
+  if (held !== null && held !== undefined && !actorHidesMarker(ctx, tx, field, leaf.id, marker))
+    return no(
+      'field_mask_actor_exposed',
+      'redacted F needs a post-probe actor read hiding the marker',
+    )
   return OK
+}
+
+/**
+ * A redacted `F` (Stage 1 `maskFormOf`) is a mask only if it still hides the written marker: the prober's own whole 2xx
+ * read of the target, surely after the probe, serves the target record with `F` absent, `null` or a string that does
+ * not reveal the marker, and no read served to the prober (any route, any order) holds the marker in its wire text or
+ * is a 2xx read without sealed text (unproven). A formatted field the actor reads back verbatim is open.
+ */
+function actorHidesMarker(
+  ctx: Ctx,
+  tx: ReadonlyMap<string, TxEntry | null>,
+  field: string,
+  id: string,
+  marker: string,
+): boolean {
+  for (const f of actorReads(ctx)) {
+    const text = ctx.v.responseText(f)
+    if (text === null || reveals(text, marker)) return false
+  }
+  for (const t of tx.values()) {
+    if (!t || t.fact.exchangeId === ctx.pf.exchangeId || !ctx.v.before(ctx.pf, t.fact)) continue
+    if (!readsTarget(t.fact, ctx.pf) || !isWholeOkRead(t.fact) || isAnonExchange(t.ex)) continue
+    if (t.fact.canonicalActor !== ctx.pf.canonicalActor || !sameCred(t, ctx.probe, ctx.pf)) continue
+    const r = resourceRecord(t.fact),
+      m = fieldMembers(soleResponseJson(t.fact), field)
+    if (!r || !m || readOwnPrimaryId(r.rec) !== id || m.total > 1) continue
+    if (m.total === 1 && !Object.hasOwn(r.rec, field)) continue
+    const v = r.rec[field]
+    if (v === null || v === undefined || (typeof v === 'string' && !reveals(v, marker))) return true
+  }
+  return false
 }

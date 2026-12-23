@@ -22,6 +22,7 @@ import { isCredentialScopeHost, isIpLiteralHost, normalizeHostname } from '../..
 import type { PlaywrightStorageState } from '../custody/vault.ts'
 import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
 import type { EgressLoopbackProxy, EgressPolicy } from '../egress/gateway.ts'
+import type { LoopbackForwardHop } from '../egress/gateway-types.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import { isRefreshRequestAllowed } from './observed-custody-manifest.ts'
@@ -689,6 +690,14 @@ export interface AuthPolicyCell {
   current: AuthOriginPolicy
 }
 
+/** A request must still pass the live policy at its dial; a tunnel was admitted by `connectAllowed` and is unreadable. */
+async function admitAuthForward(cell: AuthPolicyCell, hop: LoopbackForwardHop): Promise<void> {
+  if (hop.kind === 'tunnel') return
+  const { method, url } = hop
+  const verdict = cell.current.evaluateEgress({ origin: url.origin, method, url })
+  if (!verdict.allowed) throw new Error(verdict.reason)
+}
+
 /**
  * The ONE auth loopback proxy (`EgressGateway.createLoopbackProxy`): every HTTP request and CONNECT tunnel is
  * admitted by `cell.current`. `credential_fetch` dials through `egressFetch` and never opens a browser proxy.
@@ -711,6 +720,8 @@ export async function createAuthLoopbackProxy(
       cell.current.connectAllowed(hostname, port),
     allowOrigin: (origin: string, method: string, url: URL) =>
       cell.current.evaluateEgress({ origin, method, url }),
+    // Asked again right before the dial: the policy cell may have changed while the host resolved.
+    admitForward: (hop: LoopbackForwardHop) => admitAuthForward(cell, hop),
     ...(opts.resolveHost ? { resolveHost: opts.resolveHost } : {}),
     timeoutMs: opts.timeoutMs,
     ...(opts.onDenied ? { onDenied: opts.onDenied } : {}),

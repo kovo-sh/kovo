@@ -308,7 +308,7 @@ export function toBrokerRequest(
   timeoutMs?: number,
 ): { brokerReq: BrokerHttpRequest & { readonly assignmentId: string }; usePersona: boolean } {
   const persona = req.principalId ? e.grant.personas?.get(req.principalId) : undefined
-  const usePersona = Boolean(req.principalId && !req.capabilityId && persona)
+  const usePersona = Boolean(req.principalId && persona)
   const method = normalizeHttpMethod(req.method)
   // Synthetic opKey suffixes (`#gql:` / `#next-action:` / ...) never reach the wire, with or without a query record.
   const rawPath = typeof req.path === 'string' ? req.path : ''
@@ -606,7 +606,6 @@ function recordV9Exchange(
     principalId: req.principalId ?? null,
     principalTier,
     sentRequestHeaders: callerHeaders,
-    capabilityId: req.capabilityId ?? null,
     sentPathAndQuery: sent.pathAndQuery,
     secrets,
     requestBody: sentBody,

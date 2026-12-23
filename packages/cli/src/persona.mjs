@@ -2,9 +2,8 @@
 // (`subscribe` is in persona-subscribe.mjs).
 // Secrets come only from stdin (`--secret-stdin`) or a hidden TTY prompt (`--secret-prompt`): never argv, never echoed.
 import { randomUUID } from 'node:crypto'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
-import { labProjectName, readLabRecord } from './lab-boot.mjs'
 import { describeSignInObservation, parseSignInObservation, signInObservationFix } from './persona-sign-in-observed.mjs'
 import { clerkTestAddress, createClerkUser, newClerkPassword, personaClerk, registerLabSignIn } from './lab-clerk.mjs'
 import { normalizeOrigin } from './live-target.mjs'
@@ -14,7 +13,8 @@ import {
 } from './persona-duplicates.mjs'
 import { personaCoverage, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { RpcServerError, resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
-import { agentCommand, labForCwd } from './runs.mjs'
+import { resolveProject } from './project-resolve.mjs'
+import { agentCommand } from './runs.mjs'
 import { userKovoCommand, userShellQuote } from './user-command.mjs'
 import { CliError, table } from './util.mjs'
 
@@ -25,7 +25,7 @@ import { CliError, table } from './util.mjs'
  * @typedef {{ readStdin: () => Promise<StdinRead>, prompt: (label: string) => Promise<PromptRead>,
  *   fetch: import('./lab-clerk.mjs').ClerkFetch }} SecretIo `fetch`: Clerk's Backend API for `--create-in-clerk`
  * @typedef {{ kind: 'secret', value: string } | { kind: 'missing', reason: string }} SecretRead
- * @typedef {{ projectId: string, source: 'flag' | 'lab' }} PersonaProject
+ * @typedef {{ projectId: string, source: 'flag' | 'lab' | 'running_url' }} PersonaProject
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -67,21 +67,30 @@ export function connect(ctx, flags) {
 }
 
 /**
- * The project the command acts on: `--project <id>`, else the lab `kovo lab boot` registered for the repo holding
- * the cwd.
- * @returns {PersonaProject}
+ * The project the command acts on: `--project <id>`, else the lab Kovo booted for the current folder, else the app
+ * `kovo setup` chose (`project-resolve.mjs`).
+ * @returns {Promise<PersonaProject>}
  */
-export function personaProject(ctx, flags) {
+export async function personaProject(ctx, flags) {
   if (flags.project !== undefined) {
     if (!UUID_RE.test(flags.project)) throw usage('--project must be a project id (UUID).', 'kovo runs list --json')
     return { projectId: flags.project, source: 'flag' }
   }
-  const lab = labForCwd(resolveHome(ctx, flags.dir), ctx.cwd)
-  if (lab !== null && UUID_RE.test(lab.projectId)) return { projectId: lab.projectId, source: 'lab' }
+  const found = await resolveProject(ctx, resolveHome(ctx, flags.dir))
+  switch (found.kind) {
+    case 'lab':
+    case 'running_url':
+      if (UUID_RE.test(found.projectId)) return { projectId: found.projectId, source: found.kind }
+      break
+    case 'none':
+      break
+    default:
+      throw new Error(`Unknown project kind: ${JSON.stringify(found)}`)
+  }
   throw usage(
     'No project: pass --project <id> (project ids are in kovo runs list --json), or run this in the repo of a lab '
       + 'Kovo booted.',
-    'kovo lab boot --json',
+    'kovo runs list --json',
   )
 }
 
@@ -135,7 +144,7 @@ function signInCell(signIn) {
 export function cmdPersonaList(ctx, flags, positionals) {
   return agentCommand(ctx, flags, 'persona list', async emit => {
     noPositionals(positionals)
-    const project = personaProject(ctx, flags)
+    const project = await personaProject(ctx, flags)
     const personas = personaViews(await rpcCall(ctx, connect(ctx, flags), 'projectData', { projectId: project.projectId }))
     const coverage = personaCoverage(personas, project.projectId)
     const data = { projectId: project.projectId, projectSource: project.source, personas, coverage }
@@ -293,29 +302,25 @@ function checkLoginUrlOrigin(loginUrl, origins) {
 }
 
 /**
- * The lab booted from the repo holding the cwd, when it is the persona's project (null otherwise).
- * @param {string} home @param {string} cwd @param {PersonaProject} project
- * @returns {{ repo: string, name: string } | null} `name`: the lab's compose project
+ * The lab a command here acts on (`project-resolve.mjs`), when it is the persona's project (null otherwise).
+ * @param {{ cwd: string, platform: string, now: () => number }} ctx @param {string} home @param {PersonaProject} project
+ * @returns {Promise<import('./project-resolve.mjs').ProjectLab | null>}
  */
-export function personaLab(home, cwd, project) {
-  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-    const name = labProjectName(dir)
-    const record = readLabRecord(home, name)
-    if (record !== null) return record.projectId === project.projectId ? { repo: dir, name } : null
-    if (dirname(dir) === dir) return null
-  }
+export async function personaLab(ctx, home, project) {
+  const found = await resolveProject(ctx, home)
+  return found.kind === 'lab' && found.projectId === project.projectId ? found.lab : null
 }
 
 /**
- * The lab's Clerk (`lab-clerk.mjs`) when the persona's project is the lab booted from the repo holding the cwd: its
+ * The lab's Clerk (`lab-clerk.mjs`) when the persona's project is the lab a command here acts on: its
  * Frontend API is (re)registered as the project's sign-in provider (the server attaches it to the persona as an
  * auth-only origin, never one of the persona's origins), and `--create-in-clerk` creates the user with the lab's
  * secret key.
- * @param {string} home @param {string} cwd @param {PersonaProject} project
- * @returns {import('./lab-clerk.mjs').PersonaClerk}
+ * @param {Parameters<typeof personaLab>[0]} ctx @param {string} home @param {PersonaProject} project
+ * @returns {Promise<import('./lab-clerk.mjs').PersonaClerk>}
  */
-function labClerk(home, cwd, project) {
-  const lab = personaLab(home, cwd, project)
+async function labClerk(ctx, home, project) {
+  const lab = await personaLab(ctx, home, project)
   return lab === null ? { kind: 'none' } : personaClerk(home, lab.name, lab.repo)
 }
 
@@ -384,7 +389,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const emit = agentEmit ?? textEmit(ctx)
     noPositionals(positionals)
     const kind = checkAddFlags(flags)
-    const project = personaProject(ctx, flags)
+    const project = await personaProject(ctx, flags)
     const conn = connect(ctx, flags)
     const detail = await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId })
     const origins = flags.origin?.length
@@ -392,7 +397,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       : (detail?.assets ?? []).filter(a => !a?.thirdParty && typeof a?.origin === 'string').map(a => a.origin)
     if (!origins.length) throw usage(`Project ${project.projectId} has no origins yet: pass --origin <url>.`, 'kovo persona add --help')
     checkLoginUrlOrigin(flags['login-url'], origins)
-    const clerk = labClerk(resolveHome(ctx, flags.dir), ctx.cwd, project)
+    const clerk = await labClerk(ctx, resolveHome(ctx, flags.dir), project)
     if (flags['create-in-clerk'] && clerk.kind === 'none') {
       throw usage('--create-in-clerk needs a lab that runs Clerk in test mode (`kovo lab vendor clerk --use test`, then '
         + '`kovo lab boot --json`): run it in that lab\'s repo.', 'kovo lab boot --json')
@@ -475,7 +480,7 @@ export function cmdPersonaRemove(ctx, flags, positionals) {
   return agentCommand(ctx, flags, 'persona remove', async agentEmit => {
     const emit = agentEmit ?? textEmit(ctx)
     const ref = personaRef(positionals, 'remove')
-    const project = personaProject(ctx, flags)
+    const project = await personaProject(ctx, flags)
     const conn = connect(ctx, flags)
     const persona = await findPersona(ctx, conn, project, ref)
     await rpcCall(ctx, conn, 'removePersona', { requestId: randomUUID(), projectId: project.projectId, personaId: persona.id })
@@ -630,8 +635,12 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
   if (check.outcome === 'inconclusive') {
     const message = `Persona ${persona.handle} reached ${where}, but the page looks the same signed out, so Kovo cannot `
       + 'tell whether the sign-in worked. Retry with a page only signed-in users can open (--verify-path /<path>).'
+      + (persona.authKind === 'login' ? " If the app's API does not read the browser session, a token account works." : '')
     return { status: 'inconclusive', message, check, fixes: [
       { text: `Retry with a page only signed-in users can open: ${again} --verify-path /<path>`, command: null },
+      ...(persona.authKind === 'login'
+        ? [{ text: `If the API takes only a token in a header, add a token account: ${TOKEN_ACCOUNTS}`, command: null }]
+        : []),
     ], facts: null }
   }
   if (check.outcome === 'refused') {
@@ -756,7 +765,7 @@ export function cmdPersonaTest(ctx, flags, positionals) {
     const emit = agentEmit ?? textEmit(ctx)
     personaRef(positionals, 'test')
     checkVerifyPath(flags['verify-path'], 'kovo persona test --help')
-    const project = personaProject(ctx, flags)
+    const project = await personaProject(ctx, flags)
     const conn = connect(ctx, flags)
     const detail = await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId })
     const named = positionals.map(ref => pickPersona(detail, project, String(ref)))

@@ -9,6 +9,7 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { WIN32_LAUNCH_TIMEOUT_MS } from './detached-process.mjs'
+import { windowsExe } from './windows-exe.mjs'
 
 /**
  * @typedef {{ kind: 'running', identity: string } | { kind: 'gone' } | { kind: 'unknown' }} IdentityReading
@@ -62,7 +63,7 @@ function readWindows(pid, port) {
     'else { [Console]::Out.Write([string]$found.CreationDate.ToUniversalTime().Ticks) }',
   ].join('\n')
   const result = port.spawnSync(
-    'powershell.exe',
+    windowsExe('powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
     { encoding: 'utf8', windowsHide: true, timeout: WIN32_LAUNCH_TIMEOUT_MS },
   )

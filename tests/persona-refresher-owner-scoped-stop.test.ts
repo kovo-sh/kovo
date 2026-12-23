@@ -43,6 +43,7 @@ class HeldLoginManager extends PersonaAuthManager {
             handle: 'user-a',
             adapterUsed: 'browser_session',
             headerType: 'cookie',
+            pageGets: [],
           }),
         reject: () => reject(new Error('persona login endpoint returned 401')),
       })

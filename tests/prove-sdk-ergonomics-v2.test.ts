@@ -22,7 +22,7 @@ import {
   createProveBrowserApi,
   type ProveBrowserPort,
 } from '../src/server/verify/coding-prove/prove-browser.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { openTestWriteSeal, testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import {
   normalizeProveHttpCall,
   ProveSandboxApiMisuseError,
@@ -31,7 +31,6 @@ import {
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { normalizeProveWsCall } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
@@ -270,7 +269,7 @@ describe('kovo.browser.session C-8 options', () => {
     await api(seen).session('alice', '/app', steps, { attestationNonce: nonce, timeoutMs: 900 })
     await api(seen).visit('alice', '/app', { attestationNonce: nonce, timeoutMs: 900 })
     await api(seen).session('alice', '/app', steps)
-    const requestGuard = UNGUARDED_REQUESTS
+    const { requestGuard } = openTestWriteSeal()
     assert.deepEqual(seen[0], {
       attest: true,
       attestationNonce: nonce,

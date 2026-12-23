@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { GATE_IMAGE } from './lab-egress.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { windowsExe } from './windows-exe.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -125,8 +126,7 @@ export function windowsRoutes(text) {
  */
 export function readHostRoutes() {
   if (process.platform === 'win32') {
-    const route = process.env.SystemRoot ? join(process.env.SystemRoot, 'System32', 'route.exe') : 'route.exe'
-    const res = spawnSync(route, ['print', '-4'], { encoding: 'utf8', windowsHide: true })
+    const res = spawnSync(windowsExe('route.exe'), ['print', '-4'], { encoding: 'utf8', windowsHide: true })
     if (res.error || res.status !== 0) {
       const why = res.error?.message ?? lastLine({ code: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' })
       return { kind: 'failed', reason: `Kovo could not read this machine's routes (route print -4): ${why}` }

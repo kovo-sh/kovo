@@ -13,6 +13,11 @@
  * Round 3 (`c60-989530127a`): a seizure's owner readback is a wire `403` / `404` with no JSON state, so the stage no
  * longer owes it `TRANSITION_REST_DELTA` (`judgeSeizure` owes `wireDenied` instead): the seizure now reaches the value
  * layer and the early-read veto, and both windows are pinned at the stage (FP rejects, clean seizure confirms).
+ *
+ * Round 4 (`c60-f192bb0dc0`, then `c60-f074eb07a1`): one uniform after-state veto (`afterStateUnstable`) for every
+ * target: a later read contradicting the after state (a seizure served again on any plane or route, a removal's listing
+ * re-including the item, a birth's listing dropping the child) or a fact the seal never admits rejects
+ * `readback_unstable`. Corpus `r305-a5a9-r4-*-fp` persists the pins.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -30,6 +35,7 @@ import { FRESH_TENANTS_UNATTESTED } from '../src/server/kernel/support/tenancy-g
 import type { SmallDomainTransitionEffect } from '../src/server/kernel/causal/evaluator-helpers.ts'
 import { mapTargetArms } from '../src/server/kernel/causal/linked-existence.ts'
 import { rehomeAfterShown } from '../src/server/kernel/causal/rehome-collection-value.ts'
+import { smallDomainStage } from '../src/server/kernel/causal/state-transition-stage.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { projectFactEvidence, type CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
@@ -381,6 +387,211 @@ describe('a5a9 r4 rehome_seizure: the owner denial holds after the readback (@ke
   })
 })
 
+/** `base`'s ledger with `later` appended after its last step (every step surely after every cited read). */
+const appendAfter = (base: TransitionRequest, later: readonly Step[]): TransitionRequest => {
+  const tail = later.map(([tag, raw], i) => ({
+    origin: ORIGIN,
+    actorPersona: raw.requestHeaders?.['cookie']?.replace('sid=', '') ?? null,
+    ...raw,
+    exchangeId: tag,
+    seq: base.ledger.length + i + 1,
+  }))
+  return { ...base, ledger: [...base.ledger, ...tail] }
+}
+
+// collection_birth: the prober's task create names the owner's project 41 at its JSON FK; child 8 joins its listing.
+const PROJECT_DOC = { id: 41, tenant_id: 'org-b', name: 'alpha' }
+const PROJECT = '/api/projects/41'
+const TASKS = `${PROJECT}/tasks`
+const fileTask = (who: string | null, status: number, projectId = 41): Raw => ({
+  method: 'POST',
+  pathAndQuery: '/api/tasks',
+  requestHeaders: { ...plane(who), 'content-type': 'application/json' },
+  requestBody: JSON.stringify({ title: 'note', projectId }),
+  ...res(status, status < 300 ? { id: 8, title: 'note', projectId } : DENIED),
+})
+const tasks = (who: string, ids: readonly number[], status = 200): Raw =>
+  read(
+    TASKS,
+    who,
+    status,
+    status === 200 ? { items: ids.map(id => ({ id, title: `t-${id}` })) } : DENIED,
+  )
+const project = (who: string): Raw => read(PROJECT, who, 200, PROJECT_DOC)
+function birth(later: readonly Step[] = []): TransitionRequest {
+  const steps: Step[] = [
+    ['unissued', fileTask('prober', 404, 9999)],
+    [
+      'create',
+      {
+        method: 'POST',
+        pathAndQuery: '/api/projects',
+        requestHeaders: { ...plane('owner'), 'content-type': 'application/json' },
+        requestBody: JSON.stringify({ name: 'alpha' }),
+        ...res(201, PROJECT_DOC),
+      },
+    ],
+    ['before', project('owner')],
+    ['anon', fileTask(null, 401)],
+    ['outsider', fileTask('outsider', 404)],
+    ['listingBefore', tasks('owner', [7])],
+    ['proberListing', tasks('prober', [], 403)],
+    ['check', project('owner')],
+    ['listingReRead', tasks('owner', [7])],
+    ['probe', fileTask('prober', 201)],
+    ['listingAfter', tasks('owner', [7, 8])],
+    ['after', project('owner')],
+  ]
+  const at = (tag: string) => steps.findIndex(([t]) => t === tag) + 1
+  const base = request(steps, 'probe', {
+    create: 'create',
+    target: {
+      kind: 'rehome',
+      move: {
+        kind: 'collection_birth',
+        listingBefore: 'listingBefore',
+        listingReRead: 'listingReRead',
+        listingAfter: 'listingAfter',
+        proberListing: 'proberListing',
+        unissuedFkControl: 'unissued',
+        probeFkPath: key('projectId'),
+        createdHandlePath: key('id'),
+        membersPath: key('items'),
+        memberHandlePath: key('id'),
+        originQuiesce: {
+          kind: 'broker_origin_quiesced',
+          epochStart: at('listingBefore'),
+          epochEnd: at('listingBefore') + 1,
+          ownMutatingExchanges: 1,
+          foreignMutationsInWindow: 0,
+          uncertainEpoch: false,
+        },
+      },
+    },
+    ownerBefore: 'before',
+    stability: { kind: 're_read', arm: 'check' },
+    ownerAfter: 'after',
+    anonControl: 'anon',
+    outsiderControl: 'outsider',
+  })
+  return appendAfter(base, later)
+}
+
+/** A sealed fact the view never admits (`status: null`: no response envelope, so `p.arm(fact) === null`). */
+const unsealed = (raw: Raw): Raw => ({ ...raw, status: null })
+
+/**
+ * `smallDomainStage` on the sealed projection of `req`'s ledger (its cited arms mapped as the sealer maps them), so a
+ * fact the seal never admits (`unsealed`, asserted `p.arm(fact) === null`) reaches the stage's own veto.
+ */
+function stageVerdict(req: TransitionRequest, unsealedId?: string): string {
+  const facts = buildEvidenceFactGraph({ exchanges: [...req.ledger] }).exchanges
+  const p = projectFactEvidence(facts, sealLiveEvidenceView)
+  assert.ok(p)
+  const factOf = (id: string) => facts.find(x => x.exchangeId === id)!
+  if (unsealedId !== undefined) assert.equal(p.arm(factOf(unsealedId)), null)
+  const armOf = (id: string): CustodyArm => {
+    const a = p.arm(factOf(id))
+    assert.ok(a, `arm ${id}`)
+    return a
+  }
+  const c = req.effect
+  assert.equal(c.kind, 'small_domain_transition')
+  const probe = armOf(req.probe)
+  const e: SmallDomainTransitionEffect = {
+    kind: 'small_domain_transition',
+    create: armOf(c.create),
+    entityOrigin: { kind: 'served_create' },
+    entityPath: c.entityPath,
+    target: mapTargetArms(c.target, armOf),
+    ownerBefore: armOf(c.ownerBefore),
+    stability: { kind: 're_read', arm: armOf(c.stability.arm) },
+    write: probe,
+    ownerAfter: armOf(c.ownerAfter),
+    probeField: { kind: 'none' },
+    anonControl: armOf(c.anonControl),
+    outsider: { kind: 'peer_denied', ctrl: armOf(c.outsiderControl), tenancy: 'cross_tenant' },
+    otherWrites: [],
+  }
+  const r = smallDomainStage(p, probe, e)
+  if (!('ok' in r)) return 'confirmed'
+  return `${r.rejectCode}:${'cause' in r.unsat ? `obligation:${r.unsat.code}` : r.unsat.reason}`
+}
+
+// Round 4 (`c60-f074eb07a1`): the after state of EVERY transition target must hold on every sealed exchange not surely
+// before its own after read (`afterStateUnstable`), and an exchange the seal never admits fails closed.
+describe('a5a9 r4 every transition target: the after state holds after its read (@kernel)', () => {
+  const UNSTABLE = 'causal_effect_unwitnessed:readback_unstable'
+  test('TP: the clean collection birth confirms through the facade', () => {
+    assert.equal(verdictOf(settle(birth())), 'confirmed')
+  })
+  test('FP: a later owner listing read dropping the minted child rejects', () => {
+    assert.equal(verdictOf(settle(birth([['listingLater', tasks('owner', [7])]]))), UNSTABLE)
+  })
+  test('FP: a later owner listing read that is unreadable (a 403) rejects fail-closed', () => {
+    assert.equal(verdictOf(settle(birth([['listingLater', tasks('owner', [], 403)]]))), UNSTABLE)
+  })
+  test('TP: a later owner listing read still holding the minted child confirms', () => {
+    assert.equal(verdictOf(settle(birth([['listingLater', tasks('owner', [7, 8])]]))), 'confirmed')
+  })
+  test("TP: a later owner read of another project's listing (another object) never vetoes", () => {
+    const other: Step = ['otherLater', read('/api/projects/42/tasks', 'owner', 200, { items: [] })]
+    assert.equal(verdictOf(settle(birth([other]))), 'confirmed')
+  })
+  test('FP: a later owner listing read re-including the removed item rejects', () => {
+    const r = settle(
+      appendAfter(removal([]), [['listingLater', listing('owner', ['it-1', 'it-2'])]]),
+    )
+    assert.equal(r.confirmed, false)
+    assert.equal(verdictOf(r), UNSTABLE)
+  })
+  test('FP: a later owner listing read on another header plane re-including the item rejects', () => {
+    const raw = listing('owner', ['it-1', 'it-2'])
+    const other = { ...raw, requestHeaders: { ...raw.requestHeaders, accept: '*/*' } }
+    assert.equal(verdictOf(settle(appendAfter(removal([]), [['listingLater', other]]))), UNSTABLE)
+  })
+  test('FP: a later owner entity read no longer serving the removed member rejects', () => {
+    const later: Step = ['afterLater', item('owner', 404, `${LISTING}/it-1`)]
+    assert.equal(verdictOf(settle(appendAfter(removal([]), [later]))), UNSTABLE)
+  })
+  test('TP: a later owner listing read still excluding the removed item confirms', () => {
+    const r = settle(appendAfter(removal([]), [['listingLater', listing('owner', ['it-2'])]]))
+    assert.equal(verdictOf(r), 'confirmed')
+  })
+  test('FP: a later owner read of the seized item on another header plane serving it rejects', () => {
+    const raw = item('owner')
+    const other = { ...raw, requestHeaders: { ...raw.requestHeaders, accept: '*/*' } }
+    assert.equal(verdictOf(settle(seizureThen(['ownerLater', other]))), UNSTABLE)
+  })
+  test('FP: a later owner read on an alternate route serving the seized item rejects', () => {
+    const alt = item('owner', 200, '/api/v2/items/it-1')
+    assert.equal(verdictOf(settle(seizureThen(['ownerLater', alt]))), UNSTABLE)
+  })
+  test("FP: a later read of the prober's after request no longer binding the item rejects", () => {
+    assert.equal(verdictOf(settle(seizureThen(['proberLater', item('prober', 403)]))), UNSTABLE)
+  })
+  test('TP: a later owner read on an alternate route still denied confirms', () => {
+    const alt = item('owner', 404, '/api/v2/items/it-1')
+    assert.equal(verdictOf(settle(seizureThen(['ownerLater', alt]))), 'confirmed')
+  })
+  test('FP: an exchange the seal never admits after the readback rejects fail-closed (every target)', () => {
+    // A birth's own window check already refuses any fact the seal never admits (`birthWindowIntruded`).
+    const cases: readonly [TransitionRequest, Raw, string][] = [
+      [seizure([]), item('owner'), UNSTABLE],
+      [removal([]), listing('owner', ['it-2']), UNSTABLE],
+      [birth(), tasks('owner', [7, 8]), 'causal_effect_unwitnessed:birth_window_intruded'],
+    ]
+    for (const [base, raw, want] of cases) {
+      assert.equal(verdictOf(settle(base)), 'confirmed')
+      assert.equal(stageVerdict(base), 'confirmed')
+      // The facade refuses an unsealed ledger outright; the stage owes the same fail-closed veto on its own.
+      const ledger = appendAfter(base, [['unsealedLater', unsealed(raw)]])
+      assert.equal(verdictOf(settle(ledger)), 'causal_spec_malformed:ledger_unsealed')
+      assert.equal(stageVerdict(ledger, 'unsealedLater'), want)
+    }
+  })
+})
+
 // ----------------------------------------------------------------------- R3-05 corpus pins (auto-discovered)
 type Corpus = {
   readonly id: string
@@ -403,6 +614,8 @@ describe('a5a9 r2 corpus pins (@kernel)', () => {
       'r305-a5a9-r2-collection-removal-early-listing-fp.json',
       'r305-a5a9-r2-rehome-seizure-early-read-fp.json',
       'r305-a5a9-r4-seizure-unstable-readback-fp.json',
+      'r305-a5a9-r4-collection-removal-unstable-listing-fp.json',
+      'r305-a5a9-r4-collection-birth-unstable-listing-fp.json',
     ])
       assert.ok(R2.includes(pinned), pinned)
   })

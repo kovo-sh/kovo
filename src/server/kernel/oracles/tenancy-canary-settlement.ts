@@ -67,6 +67,7 @@ import {
   type TenancyCanaryVerdict,
 } from './tenancy-canary-primitives.ts'
 import { consAnon } from './tenancy-canary-admission.ts'
+import { missingControlUnsat, type MissingControl } from '../primitives/missing-control-unsat.ts'
 import type { ProbedClaim } from './tenancy-canary-probe.ts'
 
 function evaluateBoundWitness(
@@ -91,6 +92,16 @@ function evaluateBoundWitness(
   return first
 }
 const witnessMsg = (w: BoundaryWitnessVerdict) => `boundary witness ${w.exchangeId ?? 'absent'}`
+/** W0C: a rejected E1 / E2 witness's citation plus its E1 anon-window UNSAT diff (lifted, never re-derived). */
+const witnessSlots = (ev: Partial<TenancyCanaryEvidence>, w: BoundaryWitnessVerdict) =>
+  w.unsat ? { ...witnessed(ev, w), unsat: w.unsat } : witnessed(ev, w)
+/** W0C: `ev` carrying the UNSAT of reject `code` whose `control` the transcript never recorded for `probe`. */
+const missing = (
+  ev: Partial<TenancyCanaryEvidence>,
+  code: string,
+  control: MissingControl,
+  probe: TenancyCanaryExchange,
+) => ({ ...ev, unsat: missingControlUnsat(code, [control], [probe.exchangeId]) })
 /** R3-05 review (QA d3b9c4fcf): E1's anon control must also bind the probe's single decoded query & body reading
  * (`sameQueryReading` + `sameBodyReading`). `query` re-judges E1 over the strict pool; non-null only when that fails. */
 function evaluateE1Witness(
@@ -224,8 +235,10 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
   // A CWE-306 anon probe is never its own publicness control: a DISTINCT anon exchange must exist and alone feeds that veto.
   const anonCtl = allAnon.filter(a => oracleFactId(a) !== probeKey)
   const evRefl = { ...ev, antiReflectionPassed: true }
-  if (!anonCtl.some(a => !isStaleGenerationEvidence(a)))
-    return fail('missing_publicness_control', 'anonymous control required', evRefl)
+  if (!anonCtl.some(a => !isStaleGenerationEvidence(a))) {
+    const code = 'missing_publicness_control'
+    return fail(code, 'anonymous control required', missing(evRefl, code, 'anon_replay', probe))
+  }
   const stateInert = anonStateRefusal(graph, input, mode, isBaseline, anchor, probeFact, pending)
   // P0 (R3-05): like E1, only a replay of the probe's decoded operation on its concrete object is ever inert; a side
   // action elsewhere on the object (another sub-path / method) may queue a commit the owner repeat cannot see.
@@ -272,7 +285,7 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
   })
   // Conservation never waives E1: E1 must deny the very post-probe anon replay conservation credited (consAnon).
   if (wit.code && !(unauth && wit.code === 'missing_same_object_anon_control'))
-    return fail(wit.code, witnessMsg(wit), witnessed(evPub, wit))
+    return fail(wit.code, witnessMsg(wit), witnessSlots(evPub, wit))
   const peerCode = peer
     ? assessBoundPeer({
         input,
@@ -290,8 +303,11 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
   if (peerCode) return fail(peerCode, 'peer control', evPub)
   if (mode === 'write' || mode === 'delete') {
     const after = input.afterReadExchange
-    if (!after || isAnonExchange(after) || normStr(after.actorTenant) !== victimTenant)
-      return fail('missing_or_invalid_after_readback', 'no afterRead', evPub)
+    const noAfter = 'missing_or_invalid_after_readback'
+    if (!after)
+      return fail(noAfter, 'no afterRead', missing(evPub, noAfter, 'persistence_readback', probe))
+    if (isAnonExchange(after) || normStr(after.actorTenant) !== victimTenant)
+      return fail(noAfter, 'no afterRead', evPub)
     if (normStr(after.actorPersona) !== normStr(anchor.actorPersona))
       return fail('after_readback_persona_mismatch', 'afterRead persona mismatch', evPub)
     if (isStaleGenerationEvidence(after))
@@ -366,16 +382,18 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
           inert,
           isBaseline,
         ))
+  // B10a's strictly post-probe named denial stays the tenancy rejection-armer's (no W0C UNSAT: one host path).
   if (!controlId && seedCollection && !isBaseline)
     return fail('collection_audience_unscoped', 'no named third-tenant denial (B10a)', evPub)
-  if (!controlId || !pending.every(x => x.exchangeId !== controlId || sb(x)))
-    return fail('missing_same_operation_denied_control', `no denied control`, {
-      ...evPub,
-      controlExchangeId: null,
-      interveningShareFree: true,
-    })
+  if (!controlId || !pending.every(x => x.exchangeId !== controlId || sb(x))) {
+    const code = 'missing_same_operation_denied_control'
+    const ev = { ...evPub, controlExchangeId: null, interveningShareFree: true }
+    // W0C: an absent denial is a missing third-tenant control (unauth: its setup / tenant denial split is untyped).
+    const typed = !controlId && !unauth ? missing(ev, code, 'third_tenant_control', probe) : ev
+    return fail(code, `no denied control`, typed)
+  }
   if (!unauth && wit.query?.code)
-    return fail(wit.query.code, witnessMsg(wit.query), witnessed(evPub, wit.query))
+    return fail(wit.query.code, witnessMsg(wit.query), witnessSlots(evPub, wit.query))
   return {
     confirmed: true,
     oracleId: 'tenancy_canary',

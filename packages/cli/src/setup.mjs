@@ -10,6 +10,7 @@ import { purgeLabClerk } from './lab-clerk.mjs'
 import { stopLabJob } from './lab-lock.mjs'
 import { planLab } from './lab-plan.mjs'
 import { saveLabEntry } from './lab-state.mjs'
+import { crlfScripts, withCrlfWarning } from './line-endings.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { askLabVendors, scopeVendorQuestions } from './lab-vendors.mjs'
 import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
@@ -133,7 +134,7 @@ function explicitApp(flags) {
 
 /**
  * Pick and resolve a repo, folder, GitHub checkout or running origin.
- * @returns {Promise<{kind:'selected', app:SetupApp} | {kind:'needs_human', reason:string, fixes:object[], candidates:object[]}>}
+ * @returns {Promise<{kind:'selected', app:SetupApp, crlfScripts:string[]} | {kind:'needs_human', reason:string, fixes:object[], candidates:object[]}>}
  */
 async function pickApp(ctx, flags, deps, interactive) {
   let choice = explicitApp(flags)
@@ -186,7 +187,9 @@ async function pickApp(ctx, flags, deps, interactive) {
       : choice.kind === 'github'
         ? { kind: 'github', url: choice.url, path: result.app.path }
         : { kind: result.app.kind, path: result.app.path }
-  return { kind: 'selected', app }
+  // Kovo's own clone has the repository's bytes; a folder the user checked out may not.
+  const scripts = app.kind === 'repo' || app.kind === 'folder' ? await deps.crlfScripts(ctx, app.path) : []
+  return { kind: 'selected', app, crlfScripts: scripts }
 }
 
 const winCtx = ctx => ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: () => ctx.homedir })
@@ -205,6 +208,7 @@ const setupDeps = {
   readStagedModel,
   listCandidates,
   resolveChoice,
+  crlfScripts,
   gitTopLevel,
   labDown,
   stopLabJob,
@@ -346,7 +350,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   if (keyChoice === 'skip') deps.stopSignInListener(home)
   const chosen = await chooseLinuxRuntime(ctx, flags, deps, home, state)
   state = chosen.state
-  const emit = withNote(recordEmit, chosen.note)
+  let emit = withNote(recordEmit, chosen.note)
   const requestedApp = explicitApp(flags)
   if (requestedApp !== undefined && isPassed(state.steps.app) && state.app !== null)
     await assertSameApp(ctx, requestedApp, state.app, deps.gitTopLevel)
@@ -449,8 +453,10 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
       }
       case 'app': {
         const result = state.app
-          ? { kind: 'selected', app: state.app }
+          ? { kind: 'selected', app: state.app, crlfScripts: [] }
           : await pickApp(local, flags, deps, interactive)
+        if (result.kind === 'selected' && result.app.kind !== 'url')
+          emit = withCrlfWarning(emit, ctx, result.app.path, result.crlfScripts)
         outcome =
           result.kind === 'selected'
             ? { kind: 'done', app: result.app }

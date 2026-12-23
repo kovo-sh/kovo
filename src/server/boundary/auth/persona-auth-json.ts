@@ -528,6 +528,7 @@ export async function jsonLoginStrategy(
     handle: persona.handle,
     adapterUsed: 'json',
     headerType,
+    pageGets: [],
     session,
     ...(headerType === 'bearer' ? { expiresAt } : {}),
     ...refresh,

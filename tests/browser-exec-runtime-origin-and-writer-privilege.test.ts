@@ -8,6 +8,7 @@
  *   - the REAL `CodingProveHost` settles an admin-authored stored render as `xss_stored_privileged_writer` (0 FP)
  *     while the same render planted by a declared member keeps confirming.
  */
+import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
@@ -158,6 +159,7 @@ describe('kovo.browser records every callback tuple and the document load', () =
         resolveText: t => t,
         exchangeCount: () => 0,
         remainingRoundMs: () => null,
+        openWriteSeal: openTestWriteSeal,
         recordNavigation: nav => void recorded.push(nav),
       },
     })

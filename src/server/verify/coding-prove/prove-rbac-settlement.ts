@@ -689,6 +689,8 @@ export async function settleProveIntraTenantRbac(
           ? { facts: topology }
           : {}),
       ...(verdict.citations ? { citations: verdict.citations } : {}),
+      // W0C: the kernel's typed missing control (role-denial witness + member-alive, or the afterRead).
+      ...(verdict.obligationUnsat ? { obligationUnsat: verdict.obligationUnsat } : {}),
       hint:
         (gap
           ? missingPremiseHint(

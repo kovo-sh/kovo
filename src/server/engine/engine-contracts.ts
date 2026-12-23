@@ -90,7 +90,6 @@ export interface EngineHttpRequest {
   /** Isolated cookie/CSRF jar key (`explore:N`, prove rounds): exchanges sharing a key share one jar. */
   readonly session?: string
   readonly principalId?: string
-  readonly capabilityId?: string
   readonly arm?: NonProbeArm
 }
 

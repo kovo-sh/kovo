@@ -49,7 +49,7 @@ export interface SelfPrincipalExchange {
 }
 
 /** Every path segment (raw + decoded) and query value the request names. */
-function namedValues(pathAndQuery: string): Set<string> {
+export function namedValues(pathAndQuery: string): Set<string> {
   const qi = pathAndQuery.indexOf('?')
   const path = qi >= 0 ? pathAndQuery.slice(0, qi) : pathAndQuery
   const out = new Set<string>()

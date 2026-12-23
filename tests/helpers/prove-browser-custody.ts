@@ -4,10 +4,19 @@
  * recorded armed navigation collected in `navigations`; plus the `roundBrowserCustody` trace custody
  * (`BrowserTraceCustody`) bound to a fresh recording `HostFactLog`, or explicitly unbound.
  */
+import type { BrowserRequestGuard } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import type { ProveBrowserCustody } from '../../src/server/verify/coding-prove/prove-browser.ts'
 import type { BrowserTraceCustody } from '../../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import type { BrowserAttestationRecord } from '../../src/server/verify/coding-prove/prove-round-state.ts'
+
+const ADMIT_ALL: BrowserRequestGuard = { kind: 'admitted', admit: async () => undefined }
+
+/** A seal that admits every request (no fork, no attested principal). */
+export const openTestWriteSeal: ProveBrowserCustody['openWriteSeal'] = () => ({
+  requestGuard: ADMIT_ALL,
+  refused: () => null,
+})
 
 export function testBrowserCustody(remainingRoundMs: number | null = null): ProveBrowserCustody & {
   readonly navigations: Omit<BrowserAttestationRecord, 'navigationId'>[]
@@ -19,6 +28,7 @@ export function testBrowserCustody(remainingRoundMs: number | null = null): Prov
     resolveText: text => text,
     exchangeCount: () => 0,
     remainingRoundMs: () => remainingRoundMs,
+    openWriteSeal: openTestWriteSeal,
     recordNavigation: nav => void navigations.push(nav),
   }
 }

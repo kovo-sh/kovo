@@ -26,6 +26,7 @@ import {
   validateDynamicPremise,
 } from '../causal/rbac-dynamic-premise-eval.ts'
 import { namesProber } from './intra-tenant-rbac-twin.ts'
+import { missingControlUnsat } from '../primitives/missing-control-unsat.ts'
 import { jsonPathLeaves } from '../support/response-leaves.ts'
 import { sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
@@ -472,11 +473,22 @@ export function admitRbacClaim(custody: TranscriptCustody): AdmittedRbacClaim {
       (prem.code === 'missing_role_restriction_premise' ||
         prem.code === 'unverified_role_restriction_premise') &&
       hasCrossTenantDenial(graph, controls, tenant, probeFact.operationKey)
+    // W0C: an absent premise is the missing role-denial witness of the probe persona plus its member-alive read.
+    const absent =
+      !crossOnly && prem.code === 'missing_role_restriction_premise'
+        ? {
+            obligationUnsat: missingControlUnsat(
+              prem.code,
+              ['role_denial_witness', 'member_alive'],
+              [probe.exchangeId],
+            ),
+          }
+        : {}
     return reject(
       crossOnly ? 'cross_tenant_denial_not_role_premise' : prem.code,
       crossOnly ? 'cross-tenant denial is not a role premise' : prem.reason,
       { tenant, actorRole, premiseKind: input.premise?.kind ?? null },
-      windowed(prem),
+      { ...windowed(prem), ...absent },
     )
   }
   const premiseKind = input.premise!.kind,

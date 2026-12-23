@@ -59,26 +59,6 @@ export function decodeRecordedResponseJson(
   return parsed !== undefined ? parsed : extractNextActionFlightData(headers, body, origin)
 }
 
-/** Recorded v9 exchange plus the consumed `cap:` handles read by the transcript adjudicator. */
-type V9RecordedExchange = RecordedRequestExchange & {
-  readonly consumedCapabilities?: readonly string[]
-}
-
-/** Canonical `cap:`-prefixed capability handle key ('' for a blank handle). */
-function normalizeCapabilityHandleKey(handle: string): string {
-  const t = handle.trim()
-  if (!t) return ''
-  return t.startsWith('cap:') ? t : `cap:${t}`
-}
-
-/** Capability-authenticated send (`capabilityId`, never persona-injected): the consumed `cap:` handle. */
-function capabilityCustody(
-  capabilityId: string | null | undefined,
-): Pick<V9RecordedExchange, 'consumedCapabilities'> {
-  const handle = typeof capabilityId === 'string' ? normalizeCapabilityHandleKey(capabilityId) : ''
-  return handle ? { consumedCapabilities: [handle] } : {}
-}
-
 const lowerKeys = (headers: Readonly<Record<string, string>>): Record<string, string> =>
   Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]))
 
@@ -88,8 +68,6 @@ export function captureV9ExchangeCustody(input: {
   readonly usePersona: boolean
   readonly principalId?: string | null
   readonly principalTier?: string | null
-  /** Engine `capabilityId` (vault id or `cap:` handle) whose value the send carried; stamped as `consumedCapabilities`. */
-  readonly capabilityId?: string | null
   /** Filtered headers actually passed to broker (`brokerReq.headers`, already stripped of persona-owned headers when `usePersona`). */
   readonly sentRequestHeaders?: Readonly<Record<string, string>>
   /** Pre-redaction `brokerReq.pathAndQuery` (D2a). When set, it is recorded on the trace plane with exact named secrets scrubbed. */
@@ -115,7 +93,7 @@ export function captureV9ExchangeCustody(input: {
     readonly wireCredentialProvenance?: WireCredentialProvenance
     readonly egressIp?: string | null
   }
-}): { readonly recorded: V9RecordedExchange; readonly meta: HostExchangeCustodyMeta } {
+}): { readonly recorded: RecordedRequestExchange; readonly meta: HostExchangeCustodyMeta } {
   const { brokerResult: res, usePersona, principalId, principalTier } = input
   const secrets = input.secrets ?? []
   // C1: Modern-SaaS custody keeps STRICTLY broker-observed res.reqHeaders (never overlays model req.headers).
@@ -157,7 +135,7 @@ export function captureV9ExchangeCustody(input: {
     egressIp: res.egressIp ?? null,
     brokerReqHeaders,
   }
-  const recorded: V9RecordedExchange = {
+  const recorded: RecordedRequestExchange = {
     exchangeId: input.exchangeId,
     origin: res.origin,
     method: res.method,
@@ -172,7 +150,6 @@ export function captureV9ExchangeCustody(input: {
     responseBody: input.responseBody,
     ...(input.responseJson !== undefined ? { responseJson: input.responseJson } : {}),
     timestampMs: input.timestampMs,
-    ...capabilityCustody(input.capabilityId),
   }
   return { recorded, meta }
 }

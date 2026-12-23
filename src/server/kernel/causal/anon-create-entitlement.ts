@@ -112,6 +112,10 @@ import {
   prgRedirectPair,
   type AnonReadbackEntry,
 } from './anon-read-entitlement.ts'
+import {
+  missingControlUnsat,
+  type MissingControlUnsat,
+} from '../primitives/missing-control-unsat.ts'
 export { isMissingAuthenticationLabel } from '../support/missing-authentication-anon-carriers.ts'
 export type {
   MissingAuthenticationRejectCode,
@@ -510,7 +514,10 @@ function pickArm(
 /** Fail-closed `missing_authentication` (`CWE-306`) auth-state differential; see the module header for the rules. */
 export function assessMissingAuthenticationDifferential(
   input: MissingAuthenticationInput,
-): MissingAuthenticationAssessment {
+): MissingAuthenticationAssessment & {
+  /** W0C: a `missing_non_public_premise` reject's missing sibling guard (additive; never confirms). */
+  readonly obligationUnsat?: MissingControlUnsat<'missing_non_public_premise'> | undefined
+} {
   const control = pickArm(input, 'control'),
     probe = pickArm(input, 'probe')
   if (!control || !probe || control.exchangeId === probe.exchangeId) {
@@ -648,14 +655,18 @@ export function assessMissingAuthenticationDifferential(
   }
   const guard = findSiblingAuthGuard(input.entries, probe, anon)
   if (!guard) {
-    return reject(
-      'missing_non_public_premise',
+    const code = 'missing_non_public_premise'
+    // W0C: no recorded guarded sibling is a missing non-public baseline control, never a contradicting fact.
+    const unsat = missingControlUnsat(code, ['non_public_baseline'], [probe.exchangeId])
+    const rejected = reject(
+      code,
       'no host-recorded credential-free 401/403 or login redirect, proven auth-dependent by an authenticated 2xx ' +
         'replay of that same request, on another route under ' +
         `${parentOf(route)} (a namespace of at least ` +
         'two non-version segments; only a same-verb direct sibling) proves it is guarded.',
       { ...base, ...persisted.evidence },
     )
+    return { ...rejected, obligationUnsat: unsat }
   }
   // D4: a sent or re-issued anonymous session must be witnessed still anonymous after the probe, on the guard request.
   // ABN R8: on either cookie plane (the live seam's custody atoms and `minted` transitions included).

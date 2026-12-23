@@ -6,6 +6,7 @@
  *     before both legs are destroyed (never a silent close);
  *   - `LoopbackProxyContextBinding.severAll()` / `unregister()` close only that binding's sockets.
  */
+import { admitAnyForward } from './helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer as createHttpServer } from 'node:http'
@@ -94,6 +95,7 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
     const ks = new GlobalKillSwitch()
     const denials: EgressDenialEvent[] = []
     const proxy = await createLoopbackProxy({
+      admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       allowConnectPort: port => port === echo.port,
@@ -133,6 +135,7 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
     const ks = new GlobalKillSwitch()
     const denials: EgressDenialEvent[] = []
     const proxy = await createLoopbackProxy({
+      admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       resolveHost: async () => ['127.0.0.1'],
@@ -171,6 +174,7 @@ describe('loopback proxy tunnel lifetime ceiling', () => {
     let clientClosed = false
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const proxy = await createLoopbackProxy({
+      admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       allowConnectPort: port => port === echo.port,
@@ -206,9 +210,10 @@ describe('loopback proxy tunnel lifetime ceiling', () => {
 describe('loopback proxy per-binding socket isolation', () => {
   test('A.severAll() closes A tunnels within 100ms while B keeps echoing; unregister severs too', async t => {
     const echo = await startRecordingEcho(t)
-    const proxy = await createLoopbackProxy({ allowLocalLab: false })
+    const proxy = await createLoopbackProxy({ admitForward: admitAnyForward, allowLocalLab: false })
     t.after(() => proxy.close())
     const ctxPolicy = {
+      admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
       allowConnectPort: (port: number) => port === echo.port,

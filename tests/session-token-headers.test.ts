@@ -22,7 +22,6 @@ import type { CapturedExchange } from '../src/server/boundary/auth/credential-pr
 import { issuedSessionHeaders } from '../src/server/boundary/auth/issued-session-headers.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
-import type { PlaywrightFormBrowserLike } from '../src/server/boundary/auth/persona-auth-types.ts'
 import {
   buildPersonaHeader,
   createProjectPersona,
@@ -33,7 +32,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { scriptedSignInBrowser, type PageScript } from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const EMAIL = 'ada@app-a.test'
@@ -90,19 +89,6 @@ async function tokenHeaderApp(t: TestContext, limited: { retryAfterSec: number |
   }
 }
 
-type Send = (
-  method: string,
-  path: string,
-  headers: Record<string, string>,
-  body?: string,
-) => Promise<{ res: Response; body: string }>
-
-/** What an app's own script does once its sign-in answered, and the cookies the browser then holds. */
-interface PageScript {
-  readonly signedIn: (send: Send, answer: { res: Response; body: string }) => Promise<unknown>
-  readonly cookies: ReadonlyArray<{ name: string; value: string }>
-}
-
 const TOKEN_PAGE: PageScript = {
   signedIn: (send, { res, body }) => {
     const { data } = JSON.parse(body) as { data: { workspace: string } }
@@ -116,93 +102,6 @@ const TOKEN_PAGE: PageScript = {
     })
   },
   cookies: [],
-}
-
-/** A sign-in page over real HTTP: submitting the password form runs the app's script (sign in, then its API calls). */
-function tokenHeaderBrowser(
-  origin: string,
-  script: PageScript,
-): () => Promise<PlaywrightFormBrowserLike> {
-  return async () => {
-    const listeners: Array<(value: unknown) => void> = []
-    const filled = new Map<string, string>()
-    let signedIn = false
-    const send: Send = async (method, path, headers, body) => {
-      const res = await fetch(origin + path, { method, headers, ...(body ? { body } : {}) })
-      const text = await res.text()
-      const request = {
-        ...{ url: () => origin + path, method: () => method, resourceType: () => 'fetch' },
-        ...{ headers: () => headers, allHeaders: async () => headers },
-        ...{ postData: () => body ?? null, isNavigationRequest: () => false, frame: () => null },
-      }
-      const respHeaders = Object.fromEntries(res.headers)
-      const response = {
-        ...{ url: () => origin + path, status: () => res.status, request: () => request },
-        ...{ headers: () => respHeaders, allHeaders: async () => respHeaders },
-        ...{ text: async () => text, frame: () => null },
-      }
-      for (const listener of listeners) listener(response)
-      return { res, body: text }
-    }
-    const submit = async () => {
-      const { res, body } = await send(
-        'POST',
-        '/auth/sign_in',
-        { 'content-type': 'application/json', 'x-build': 'b-19Fk3Qz8Wm' },
-        JSON.stringify({ email: filled.get('email'), password: filled.get('password') }),
-      )
-      if (!res.ok) return
-      signedIn = true
-      await script.signedIn(send, { res, body })
-    }
-    const locator = (selector: string) => {
-      const field = selector.includes('one-time-code')
-        ? null
-        : selector.includes('type="password"') || selector.includes('current-password')
-          ? 'password'
-          : selector.includes('email')
-            ? 'email'
-            : null
-      const shown = () => field !== null && !signedIn
-      const self = {
-        count: async () => (shown() ? 1 : 0),
-        ...{ first: () => self, and: () => self, filter: () => self },
-        isVisible: async () => shown(),
-        waitFor: async ({ state }: { state: string }) => {
-          if (shown() !== (state === 'visible')) throw new Error(`not ${state}`)
-        },
-        fill: async (value: string) => void filled.set(field!, value),
-        click: submit,
-        press: submit,
-      }
-      return self
-    }
-    const page = {
-      goto: async () => null,
-      waitForTimeout: async () => {},
-      waitForLoadState: async () => {},
-      url: () => `${origin}/${signedIn ? 'app' : ''}`,
-      ...{ locator, getByRole: () => fakeRoleButtons(), mainFrame: () => null, frames: () => [] },
-      on: (event: string, listener: (value: unknown) => void) => {
-        if (event === 'response') listeners.push(listener)
-      },
-      evaluate: async () => [],
-      close: async () => {},
-    }
-    const cookies = script.cookies.map(cookie => ({
-      ...cookie,
-      ...{ domain: new URL(origin).hostname, path: '/', expires: -1 },
-      ...{ httpOnly: true, secure: false, sameSite: 'Lax' },
-    }))
-    const context = {
-      ...{ route: async () => {}, addInitScript: async () => {}, routeWebSocket: async () => {} },
-      ...{ newPage: async () => page, cookies: async () => cookies, close: async () => {} },
-    }
-    return {
-      newContext: async () => context,
-      close: async () => {},
-    } as unknown as PlaywrightFormBrowserLike
-  }
 }
 
 function lab(
@@ -227,7 +126,7 @@ function lab(
     loginConfig: { adapter: 'browser_session', email: EMAIL, ...verify },
   })
   const options = (origin: string, script = TOKEN_PAGE) => ({
-    ...{ launchBrowser: tokenHeaderBrowser(origin, script), timeoutMs: 2_000 },
+    ...{ launchBrowser: scriptedSignInBrowser(origin, script), timeoutMs: 2_000 },
     resolveHost: async () => ['127.0.0.1'],
   })
   const broker = new RequestBroker({ rejectUnauthorized: false })

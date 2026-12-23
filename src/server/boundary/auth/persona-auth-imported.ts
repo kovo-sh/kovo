@@ -144,6 +144,7 @@ export async function importedLoginStrategy(
           ),
         }
       : {}),
+    pageGets: [],
     session: initial.session,
   }
 }

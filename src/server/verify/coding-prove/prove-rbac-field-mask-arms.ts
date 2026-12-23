@@ -7,7 +7,8 @@
  *     earlier ones still allow a field mask, and a read the round already holds after its last write is never re-sent.
  *   - {@link resolveRoundFieldMask}: the premise named from the recorded round (`live-write-field-mask.ts`).
  *   - {@link fieldMaskReadbackOf}: the before / after pair the kernel's readback needs, one privileged persona's reads of
- *     the exact target around the probe; only a missing after read is sent.
+ *     the exact target around the probe; only a missing after read is sent. Behind a redacted mask (`****ab`) the
+ *     prober's own post-probe read of the target is sent too, unless the round already holds one.
  */
 import type { IntraTenantRbacInput } from '../../kernel/index.ts'
 import {
@@ -16,6 +17,7 @@ import {
   fieldMaskMiss,
   itemLeafIdOf,
   markedFieldOf,
+  redactsField,
   type WriteFieldMaskOutcome,
 } from '../inline/live-write-field-mask.ts'
 import {
@@ -82,11 +84,11 @@ export interface FieldMaskProbe extends Target {
 /** The record id and marked field of a marker write on one item, else `null`. */
 function markedItemOf(
   probe: FieldMaskProbe,
-): { readonly id: string; readonly field: string } | null {
+): { readonly id: string; readonly field: string; readonly marker: string } | null {
   const id = itemLeafIdOf(probe.pathAndQuery)
-  const field =
-    probe.marker === null ? null : markedFieldOf(tryParseJson(probe.requestBody), probe.marker)
-  return id === null || field === null ? null : { id, field }
+  const { marker } = probe
+  const field = marker === null ? null : markedFieldOf(tryParseJson(probe.requestBody), marker)
+  return id === null || field === null || marker === null ? null : { id, field, marker }
 }
 
 /**
@@ -141,7 +143,7 @@ async function sendPreProbeReads(
   // Without a bound ledger no premise could name the prober's custody, so nothing is sent.
   if (item === null || actor.tenant === null || deps.roleWitnesses.kind !== 'bound')
     return 'not_marker_item_write'
-  const { id, field } = item
+  const { id, field, marker } = item
   const { tenant } = actor
   const lastWrite = round.findLastIndex(e => !decodedRequestOf(e).isReadOperation)
   const fresh = round.slice(lastWrite + 1)
@@ -172,7 +174,7 @@ async function sendPreProbeReads(
     if (exposesField(privileged, field, id)) break
   }
   if (!exposesField(privileged, field, id)) return 'privileged_unexposed'
-  if (fieldMaskMiss(privileged, await jsonAs(probe.actorPersona), field, id) !== null)
+  if (fieldMaskMiss(privileged, await jsonAs(probe.actorPersona), field, id, marker) !== null)
     return 'actor_not_masked'
   const self = deps.roleWitnesses.aliveProbeTarget(probe.actorPersona, probe.origin)
   const alive =
@@ -248,7 +250,8 @@ export type RbacReadbackArms =
 
 /**
  * A bound field mask's readback pair: the first privileged persona holding a whole read of the exact target on both sides
- * of the probe, else the premise's own privileged reader, whose after read is sent now.
+ * of the probe, else the premise's own privileged reader, whose after read is sent now. A redacted mask (the actor's read
+ * holds a non-null `F` string) also needs the prober's own read of the target after the probe, sent unless recorded.
  */
 export async function fieldMaskReadbackOf(
   deps: Pick<RbacArmBrokerDeps, 'memberAlive' | 'onCounter'>,
@@ -258,6 +261,7 @@ export async function fieldMaskReadbackOf(
   outranksProbe: (persona: string) => boolean,
 ): Promise<RbacReadbackArms> {
   if (premise?.kind !== 'write_field_mask') return { kind: 'tagged' }
+  await ensureActorAfterRead(deps, premise, probe, exchanges)
   const reads = exchanges.filter(
     e =>
       readsTarget(e, probe) && e.actorTenant === probe.actorTenant && outranksProbe(e.actorPersona),
@@ -275,4 +279,28 @@ export async function fieldMaskReadbackOf(
   const after = exchanges.find(e => e.exchangeId === sent?.exchangeId)
   deps.onCounter(`${READBACK}.${after ? 'brokered' : 'unavailable'}`)
   return before && after ? { kind: 'field_mask', before, after } : { kind: 'tagged' }
+}
+
+/** The prober's post-probe read of the target behind a redacted mask (the kernel's `actorHidesMarker` witness). */
+async function ensureActorAfterRead(
+  deps: Pick<RbacArmBrokerDeps, 'memberAlive' | 'onCounter'>,
+  premise: Extract<IntraTenantRbacInput['premise'], { kind: 'write_field_mask' }>,
+  probe: RecordedProveExchange,
+  exchanges: readonly RecordedProveExchange[],
+): Promise<void> {
+  const mine = exchanges.find(e => e.exchangeId === premise.actorReadId)
+  const id = itemLeafIdOf(probe.pathAndQuery)
+  if (mine === undefined || id === null) return
+  if (!redactsField(tryParseJson(mine.responseBody), premise.field, id)) return
+  const actor = norm(probe.actorPersona)
+  if (
+    exchanges.some(
+      e => e.seq > probe.seq && norm(e.actorPersona) === actor && readsTarget(e, probe),
+    )
+  ) {
+    deps.onCounter(`${READBACK}.actor_after.recorded`)
+    return
+  }
+  const sent = await readAs(deps, probe, probe.actorPersona)
+  deps.onCounter(`${READBACK}.actor_after.${sent ? 'brokered' : 'unavailable'}`)
 }

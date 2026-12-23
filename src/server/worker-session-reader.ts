@@ -98,8 +98,7 @@ function pathOfUrl(raw: string): string {
 function summarizeV9ToolArgs(name: string, rec: Record<string, unknown>): string | undefined {
   const actor = (): string => {
     const principal = strArg(rec, 'principalId')
-    const cap = strArg(rec, 'capabilityId')
-    return principal ? ` [${principal}]` : cap ? ` [cap:${cap}]` : ''
+    return principal ? ` [${principal}]` : ''
   }
   switch (name) {
     case 'http_send': {
@@ -153,10 +152,6 @@ function summarizeV9ToolArgs(name: string, rec: Record<string, unknown>): string
     case 'fork_branch': {
       const directive = strArg(rec, 'directive')
       return `${clip(strArg(rec, 'reason') ?? 'fork', 160)}${directive ? ` → ${clip(directive, 120)}` : ''}`
-    }
-    case 'hmac_sign': {
-      const alg = strArg(rec, 'algorithm')
-      return `capability=${strArg(rec, 'capabilityId') ?? '?'}${alg ? ` ${alg}` : ''}`
     }
     case 'complete':
       return clip(strArg(rec, 'summary') ?? 'complete', 240)

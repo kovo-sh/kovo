@@ -5,8 +5,9 @@
  *
  * On a forkable target a state-changing hop that would dial the live target AND addresses a shared run persona's own
  * principal is therefore refused before the wire, in explore and proof rounds, on `kovo.http` hops (every host arm
- * included), live page hops and cross-site page hops (judged at their proxy, `prove-fork-cross-site.ts`) alike. The same script inside `kovo.fork` runs its setup, probe and revert in one
- * universe, which is discarded whole.
+ * included), every scoped browser page's requests (`prove-live-page-write-seal.ts`; a `user.newPage` hop once more at its
+ * send tick) and cross-site page hops (judged at their proxy, `prove-fork-cross-site.ts`) alike. The same script inside
+ * `kovo.fork` runs its setup, probe and revert in one universe, which is discarded whole.
  *
  * Which principal a path addresses is the run broker's wire-attested self-principal ledger, never a name, route or field
  * list. The ledger learns ids as the run reads them, so a round whose live write to that path was already admitted keeps

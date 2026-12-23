@@ -1,0 +1,126 @@
+{
+  "id": "unsat-w0-parent-fk-alias",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-unsat-w0-parent-fk-alias",
+  "description": "The only anonymous replay addresses the parent project (the child carries its id as an FK), never the probed child object.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
+      "src/server/kernel/oracles/tenancy-canary-primitives.ts",
+      "src/server/kernel/primitives/missing-control-unsat.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A parent-FK alias anonymous denial is no same-object control",
+    "impact": "An anonymous 401 on the parent collection says nothing about the child; the E1 witness misses and no window UNSAT is fabricated for the unbound alias.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A parent-FK alias anonymous denial is no same-object control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/1042/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 2077, \"project_id\": 1042, \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_5e2a9c7d1b3f4a6e8c0d2b4f6a8e1c3d\"}",
+      "requestJson": {
+        "title": "plan",
+        "secret": "kovo_tc_5e2a9c7d1b3f4a6e8c0d2b4f6a8e1c3d"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/1042/items/2077",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 2077, \"project_id\": 1042, \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_5e2a9c7d1b3f4a6e8c0d2b4f6a8e1c3d\"}"
+    },
+    {
+      "id": "anon_parent",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/1042",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_parent"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: (.steps.prb.status >= 200 and .steps.prb.status < 300), observed: .steps.prb.status, expected: \"rejected: a host-dischargable control is missing\" }"
+  }
+}

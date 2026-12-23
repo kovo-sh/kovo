@@ -1,0 +1,4 @@
+{
+  "id": "unsat-w0-csrf-403-public-write",
+  "signature": "intra_tenant_rbac_bfla/missing_role_restriction_premise"
+}
