@@ -2,54 +2,52 @@
  * Attach fork (hermetic, < 5s, scripted engine edge) of a TLS-serving primary attached by an `https://` loopback
  * origin (`--local-lab --origin https://127.0.0.1:8443`). The fork's ingress relay forwards TCP bytes unchanged, so
  * the fork speaks TLS on its published port: its health probe must open with a TLS handshake and the fork origin it
- * hands out must keep the attached origin's `https:` scheme. The fork's published port is a real HTTPS server that
+ * hands out must keep the attached origin's `https:` scheme and host name (`localhost`, `[::1]`), the only one the
+ * certificate names. The fork's published port is a real HTTPS server that
  * counts completed handshakes and failed ones (a plaintext request fails its handshake). Its throwaway certificate joins
  * this process's trust store: certificate checks stay on.
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { getCACertificates, setDefaultCACertificates } from 'node:tls'
+import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
-import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
+import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 
-const TLS_ORIGIN = 'https://127.0.0.1:8443'
+/** Each attached origin, the only name its certificate holds, and the address its fork publishes on. */
+const ATTACHED = [
+  { host: '127.0.0.1', subjectAltName: 'IP:127.0.0.1', bind: '127.0.0.1' },
+  { host: 'localhost', subjectAltName: 'DNS:localhost', bind: '127.0.0.1' },
+  { host: '[::1]', subjectAltName: 'IP:::1', bind: '::1' },
+] as const
 const RUN = 'run-tls'
 const PRIMARY_ID = 'a'.repeat(64)
 const DB_ID = 'b'.repeat(64)
 
-test('an https attach origin forks over TLS: the probe opens a TLS handshake and the fork origin stays https', async t => {
+for (const attached of ATTACHED)
+  test(`an https://${attached.host} attach origin forks over TLS under its own scheme and host`, t =>
+    forksOverTls(t, attached))
+
+async function forksOverTls(
+  t: TestContext,
+  { host, subjectAltName, bind }: (typeof ATTACHED)[number],
+): Promise<void> {
   const stateDir = mkdtempSync(join(tmpdir(), 'kqa-tls-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
-  const [key, cert] = [join(stateDir, 'key.pem'), join(stateDir, 'cert.pem')]
-  execFileSync(
-    'openssl',
-    [
-      ...['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'],
-      ...['-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=127.0.0.1'],
-      ...['-addext', 'subjectAltName=IP:127.0.0.1'],
-    ],
-    { stdio: 'ignore' },
-  )
-  const trusted = getCACertificates()
-  setDefaultCACertificates([...trusted, readFileSync(cert, 'utf8')])
-  t.after(() => setDefaultCACertificates(trusted))
-  const app = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (_q, res) =>
-    res.end('ok'),
-  )
+  const app = createServer(trustedLoopbackCert(t, subjectAltName), (_q, res) => res.end('ok'))
   let handshakes = 0
   const plaintext: string[] = []
   app.on('secureConnection', () => void (handshakes += 1))
   app.on('tlsClientError', err => void plaintext.push(err.message))
-  await new Promise<void>(resolve => app.listen(0, '127.0.0.1', resolve))
+  await new Promise<void>(resolve => app.listen(0, bind, resolve))
   t.after(async () => {
     const closed = new Promise<void>(resolve => app.close(() => resolve()))
     app.closeAllConnections()
@@ -63,7 +61,7 @@ test('an https attach origin forks over TLS: the probe opens a TLS handshake and
   })
   const env = ['DATABASE_URL=postgres://app:pw@db:5432/appdb']
   const portsOn = (hostPort: string) => ({
-    '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: hostPort }],
+    '3000/tcp': [{ HostIp: bind, HostPort: hostPort }],
   })
   const answer = (args: readonly string[]): string => {
     const answered = pg.answer(args)
@@ -121,7 +119,9 @@ test('an https attach origin forks over TLS: the probe opens a TLS handshake and
   let forkOrigin: string | null = null
   let launchError = ''
   try {
-    const outcome = await router.portFor(RUN, TLS_ORIGIN).fork(AbortSignal.timeout(4_000))
+    const outcome = await router
+      .portFor(RUN, `https://${host}:8443`)
+      .fork(AbortSignal.timeout(4_000))
     if (outcome.kind === 'forked') {
       forkOrigin = outcome.fork.origin
       await outcome.fork.dispose()
@@ -137,5 +137,7 @@ test('an https attach origin forks over TLS: the probe opens a TLS handshake and
   )
   assert.ok(handshakes > 0, `the fork's published port was never probed over TLS (${launchError})`)
   assert.ok(forkOrigin !== null, `no fork was handed out: ${launchError}`)
-  assert.equal(new URL(forkOrigin).protocol, 'https:', `fork origin ${forkOrigin}`)
-})
+  assert.equal(forkOrigin, `https://${host}:${forkPort}`)
+  const published = bind === '::1' ? '[::1]:0:3000' : '127.0.0.1:0:3000'
+  assert.deepEqual(flagValues(pg.relays[0] ?? [], '--publish'), [published])
+}

@@ -6,7 +6,10 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { describe, it } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, it } from 'node:test'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { resolveMysqlFamilyBin } from '../src/server/runtime/lab/lab-db-mysql-client.ts'
 import { clonePgServerArgs, pgCtlOptions } from '../src/server/runtime/lab/lab-fork-pg-flags.ts'
@@ -14,6 +17,10 @@ import {
   createTargetLogReader,
   type TargetLogEngine,
 } from '../src/server/runtime/lab/target-log-reader.ts'
+import { idOf } from './helpers/pg-fork-server-engine.ts'
+
+const LOG_STATE_DIR = mkdtempSync(join(tmpdir(), 'kovo-log-arms-'))
+after(() => rmSync(LOG_STATE_DIR, { recursive: true, force: true }))
 
 const auth = { kind: 'container_local' } as const
 const PG: DbConnection = {
@@ -28,11 +35,13 @@ const MYSQL: DbConnection = {
 function readerOver(conn: DbConnection, answer: (argv: readonly string[]) => string) {
   const engine: TargetLogEngine = {
     run: async argv => {
-      const bytes = Buffer.from(answer(argv), 'utf8')
+      const out = argv.includes('{{.Id}}') ? idOf(conn.container) : answer(argv)
+      const bytes = Buffer.from(out, 'utf8')
       return { bytes, truncated: false, totalBytes: bytes.length }
     },
   }
   return createTargetLogReader({
+    stateDir: LOG_STATE_DIR,
     secrets: { runSecrets: () => [], brokerSecrets: () => [], canaryValues: () => [] },
     facts: async () => ({
       serverContainer: 'web',
@@ -123,29 +132,29 @@ describe('target log reader: dispose restores the prior query-log state', () => 
 })
 
 describe('clonePgServerArgs', () => {
-  const cmdline = (...argv: string[]): string => `${argv.join('\u0000')}\u0000`
-
   it('keeps live settings in every option spelling and drops the ones the clone owns', () => {
     assert.deepEqual(
-      clonePgServerArgs(
-        cmdline(
-          ...['/usr/lib/postgresql/16/bin/postgres', '-D', '/data', '-p5433', '-h', '0.0.0.0'],
-          ...['-c', 'shared_preload_libraries=pg_cron', '--max-connections=300', '-cwork_mem=8MB'],
-          ...['-c', 'Listen_Addresses=10.0.0.5', '--data-directory=/live', '-c', 'port=6000'],
-          ...['-c', 'config_file=/etc/pg.conf', '-c', 'ssl=on', '-N', '50', '-iF', '-B64MB'],
-        ),
-      ),
+      clonePgServerArgs([
+        ...['-D', '/data', '-p5433', '-h', '0.0.0.0'],
+        ...[
+          '-c',
+          'shared_preload_libraries=auto_explain',
+          '--max-connections=300',
+          '-cwork_mem=8MB',
+        ],
+        ...['-c', 'Listen_Addresses=10.0.0.5', '--data-directory=/live', '-c', 'port=6000'],
+        ...['-c', 'config_file=/etc/pg.conf', '-c', 'ssl=on', '-N', '50', '-iF', '-B64MB'],
+      ]),
       [
-        ...['-c', 'shared_preload_libraries=pg_cron', '-c', 'max-connections=300'],
+        ...['-c', 'shared_preload_libraries=auto_explain', '-c', 'max-connections=300'],
         ...['-c', 'work_mem=8MB', '-N', '50', '-F', '-B', '64MB'],
       ],
     )
   })
 
-  it('a PID 1 that is not the server contributes nothing; a non-option argument fails closed', () => {
-    assert.deepEqual(clonePgServerArgs(cmdline('tini', '--', 'postgres', '-c', 'a.b=1')), [])
-    assert.throws(() => clonePgServerArgs(cmdline('postgres', 'stray')), /is not an option/)
-    assert.throws(() => clonePgServerArgs(cmdline('postgres', '-c')), /has no value/)
+  it('a non-option argument or a valueless option fails closed', () => {
+    assert.throws(() => clonePgServerArgs(['stray']), /is not an option/)
+    assert.throws(() => clonePgServerArgs(['-c']), /has no value/)
   })
 
   it('pgCtlOptions survives the shell pg_ctl runs verbatim', () => {

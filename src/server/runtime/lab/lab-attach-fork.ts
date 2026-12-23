@@ -29,7 +29,7 @@
  *     `fork_peers_unreachable`; asked again right before `docker run` and before a standby is handed over.
  *   - Container: `--cap-drop ALL`, `no-new-privileges`, a non-root numeric `--user`, ONLY its own `--internal` bridge
  *     (never the stack's network or `host`; no live alias) behind a one-way ingress relay on the stack's network that
- *     publishes `127.0.0.1:0:<port>` (an ephemeral loopback host port), every primary mount (named or
+ *     publishes `127.0.0.1:0:<port>` (`[::1]` for an `[::1]` origin; an ephemeral loopback host port), every primary mount (named or
  *     anonymous volume, host bind) its own per-fork clone, `readonly` where the primary's is (a read-only volume
  *     with no writer is shared as is, `lab-fork-app-mounts.ts`), the run's FS
  *     sentinel write bind its own private dir, every tmpfs its own, zero compose labels, every argv admitted by
@@ -97,6 +97,7 @@ import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state
 import type { LabForkLaunchOutcome } from './lab-fork-run-state.ts'
 import { discoverLabForkLiveDbs, forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
+import { forkOriginAt, forkOriginBase, type LoopbackBind } from './lab-fork-origin.ts'
 import { installForkSqliteSnapshot } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
@@ -447,7 +448,7 @@ export class LabAttachForkRouter {
       tmpfs,
       networks: Object.keys(asRecord(settings.Networks)),
       internalPort,
-      originScheme: url.protocol === 'https:' ? 'https' : 'http',
+      originBase: forkOriginBase(origin),
     }
   }
 
@@ -714,14 +715,14 @@ export class LabAttachForkRouter {
       writeAheadAttachFork(supervisor, runId, { kind: 'container', name: containerName })
       named = true
       await this.#deps.exec.run(argv, signal)
-      const { internalPort, originScheme } = started.template
+      const { internalPort, originBase } = started.template
       const relay = {
         runId,
         liveNetwork: started.network,
         forkNetwork: isolation.network,
         target: containerName,
         port: internalPort,
-        exposure: { kind: 'loopback_publish' },
+        exposure: { kind: 'loopback_publish', bind: originBase.bind },
         image: this.#deps.relayImage,
         readyTimeoutMs,
         signal,
@@ -731,8 +732,8 @@ export class LabAttachForkRouter {
         if (db.kind !== 'pool') throw new Error(`lab attach fork ${forkId}: no clone connections`)
         connections = stagedConnection === null ? db.handle.connections : [stagedConnection]
       }
-      const port = await this.#publishedPort(published, internalPort, signal)
-      const origin = `${originScheme}://127.0.0.1:${port}`
+      const port = await this.#publishedPort(published, internalPort, originBase.bind, signal)
+      const origin = forkOriginAt(originBase, port)
       const { healthPath } = started
       const health = { origin, healthPath, timeoutMs: this.#deps.healthTimeoutMs, containerName }
       await waitForForkHealthOrExit(this.#docker, health, signal)
@@ -767,6 +768,7 @@ export class LabAttachForkRouter {
   async #publishedPort(
     container: string,
     internalPort: number,
+    bind: LoopbackBind,
     signal: AbortSignal,
   ): Promise<number> {
     const raw = await this.#run(
@@ -776,7 +778,7 @@ export class LabAttachForkRouter {
     const bindings = asRecord(JSON.parse(raw.trim()) as unknown)[`${internalPort}/tcp`]
     const ports = (Array.isArray(bindings) ? bindings : [])
       .map(b => asRecord(b))
-      .filter(b => asString(b.HostIp) === '127.0.0.1')
+      .filter(b => asString(b.HostIp) === bind)
       .map(b => Number(asString(b.HostPort)))
     const [port] = ports
     if (ports.length !== 1 || port === undefined || !Number.isInteger(port) || port <= 0)

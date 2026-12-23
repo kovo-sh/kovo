@@ -773,6 +773,7 @@ test('sandbox rule admits only an ephemeral loopback --publish on run', () => {
   ]
   assertSandboxRuleArgv(run('127.0.0.1:0:3000'), 'lab')
   assertSandboxRuleArgv(run('127.0.0.1:0:3000/tcp'), 'lab')
+  assertSandboxRuleArgv(run('[::1]:0:3000'), 'lab')
   for (const bad of [
     '0.0.0.0:0:3000',
     '127.0.0.1:8080:3000',
@@ -780,6 +781,9 @@ test('sandbox rule admits only an ephemeral loopback --publish on run', () => {
     ':0:3000',
     '127.0.0.1:0:3000-3001',
     '127.0.0.1:0:3000/udp',
+    '[::]:0:3000',
+    '[::1]:8080:3000',
+    '[::1]:3000',
   ])
     assert.throws(() => assertSandboxRuleArgv(run(bad), 'lab'), /publish/, bad)
 })

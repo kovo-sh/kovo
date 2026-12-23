@@ -9,15 +9,10 @@
  *     container, its compose project's DB logins (`labDbConnections`) and the env values of every lab / DB container
  *     (`labContainerEnvValues`); its sanitizer registers them beside the run's own secrets. A fact the engine cannot
  *     answer withholds every line (`read_error`), never a weaker redaction;
- *   - SQL: those lab DB logins upgraded to admin (`resolveAdminDbConnection`) arm the engine's
- *     own statement log on the first SQL read and restore it on `dispose()`:
- *       Postgres `ALTER SYSTEM SET log_statement = 'all'` + `pg_reload_conf()` (prior system value saved), read from the DB
- *       container's stderr; Kovo's own sessions run `PGAPPNAME=kovo` with `log_statement = 'none'`;
- *       MySQL / MariaDB `SET GLOBAL log_output = 'TABLE'` + `general_log = ON` (prior values saved), read from
- *       `mysql.general_log` under `sql_log_off = 1` (Kovo's reads are never logged), restored on dispose (and truncated,
- *       unless the server already logged to tables);
- *       SQLite has no server query log (`sqlite_no_server_query_log`).
- *     The restore owed is recorded BEFORE the arm statement runs (write-ahead), so a half-armed engine is restored too.
+ *   - SQL: those lab DB logins arm the engine's own statement log on the first SQL read and `dispose()` restores it
+ *     (`target-log-sql-arm.ts`, crash-safe). Postgres logs to the DB container's stderr, MySQL / MariaDB to
+ *     `mysql.general_log`, and Kovo's own sessions are never logged; SQLite has no server query log
+ *     (`sqlite_no_server_query_log`).
  * Fail closed: no sanitizer is `sanitizer_unavailable`, no resolvable target `no_lab_target`, a timed-out engine call
  * `read_timeout`, any other engine failure `read_error`; a caller abort propagates.
  */
@@ -41,8 +36,6 @@ import {
 } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { runEngineArgvTail, type EngineArgvTail } from './container-engine-runner.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
-import { resolveMysqlFamilyBin } from './lab-db-mysql-client.ts'
-import { resolveAdminDbConnection } from './lab-db-anchor.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { composeProjectLabels, labDbConnections } from './lab-db-plant-startup.ts'
 import {
@@ -55,16 +48,8 @@ import {
   type TargetLogSecretSources,
 } from './log-sanitizer.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-import {
-  PRIOR_MYSQL_GENERAL_LOG_SQL,
-  PRIOR_PG_LOG_STATEMENT_SQL,
-  parsePriorMysqlGeneralLog,
-  parsePriorPgLogStatement,
-  restoreMysqlGeneralLogSql,
-  restorePgLogStatementSql,
-  type PriorMysqlGeneralLog,
-  type PriorPgLogStatement,
-} from './target-log-prior-state.ts'
+import { createSqlLogArms, mysqlArgv, type ArmedSqlLog } from './target-log-sql-arm.ts'
+import { sharedWork } from './until-aborted.ts'
 
 export type { TargetLogReaderPort }
 
@@ -117,6 +102,8 @@ export interface TargetLogReaderInput {
   /** Resolves the target's facts once per reader (live: `discoverTargetLogFacts`); a throw withholds every line. */
   readonly facts: (exec: DbPlantExecutor, signal: AbortSignal) => Promise<TargetLogFacts>
   readonly engine: TargetLogEngine
+  /** The lab state dir: a restore owed to a DB server is ledgered there before its statement log is armed. */
+  readonly stateDir: string
 }
 
 /** A log channel: the server's stdout / stderr or the DB engine's statement log. */
@@ -419,75 +406,6 @@ function assertNever(value: never): never {
   throw new Error(`Unhandled target log target ${JSON.stringify(value)}`)
 }
 
-// ------------------------------------------------------------------------------------------------ SQL query logs
-
-type ServerConn = Extract<DbConnection, { readonly engine: 'postgres' | 'mysql' | 'mariadb' }>
-type MysqlConn = ServerConn & { readonly engine: 'mysql' | 'mariadb' }
-
-/** What `dispose()` owes one DB container (recorded before its arm statement runs). */
-type ArmedSqlLog =
-  | {
-      readonly kind: 'postgres'
-      readonly conn: ServerConn
-      readonly armedAtNs: bigint
-      readonly prior: PriorPgLogStatement
-    }
-  | {
-      readonly kind: 'mysql'
-      readonly conn: MysqlConn
-      readonly armedAtNs: bigint
-      readonly prior: PriorMysqlGeneralLog
-    }
-
-function authEnv(conn: ServerConn, envName: string): string[] {
-  return conn.auth.kind === 'password_env' ? ['--env', `${envName}=${conn.auth.password}`] : []
-}
-
-/** `psql` running each of `commands` in order; the first silences this session's statement log. */
-function psqlArgv(conn: ServerConn, ...commands: string[]): string[] {
-  return [
-    'exec',
-    ...authEnv(conn, 'PGPASSWORD'),
-    '--env',
-    'PGAPPNAME=kovo',
-    conn.container,
-    'psql',
-    '--no-psqlrc',
-    '--quiet',
-    '--tuples-only',
-    '--no-align',
-    '--set=ON_ERROR_STOP=1',
-    `--username=${conn.user}`,
-    `--dbname=${conn.database}`,
-    "--command=SET log_statement = 'none'",
-    ...commands.map(c => `--command=${c}`),
-  ]
-}
-
-/**
- * The MySQL / MariaDB client (`resolveMysqlFamilyBin`: the binary the container ships) running `sql` with this session's
- * general log off (Kovo's own reads never log).
- */
-async function mysqlArgv(
-  exec: DbPlantExecutor,
-  conn: MysqlConn,
-  sql: string,
-  signal: AbortSignal,
-): Promise<string[]> {
-  return [
-    'exec',
-    ...authEnv(conn, 'MYSQL_PWD'),
-    conn.container,
-    await resolveMysqlFamilyBin(exec, conn.container, conn.engine, 'client', signal),
-    '--batch',
-    '--raw',
-    '--skip-column-names',
-    `--user=${conn.user}`,
-    `--database=${conn.database}`,
-    `--execute=SET SESSION sql_log_off = 1; ${sql}`,
-  ]
-}
-
 // ------------------------------------------------------------------------------------------------ reader
 
 /**
@@ -497,9 +415,6 @@ async function mysqlArgv(
  */
 export function createTargetLogReader(input: TargetLogReaderInput): TargetLogReaderPort {
   const { engine, secrets } = input
-  const armed = new Map<string, ArmedSqlLog>()
-  /** DB containers whose arm statement failed: their SQL channel stays unavailable (a restore may still be owed). */
-  const failedArms = new Set<string>()
   const exec: DbPlantExecutor = {
     run: async (argv, signal) => {
       const out = await engine.run(argv, signal, TARGET_LOG_SPILL_MAX_BYTES)
@@ -507,27 +422,23 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       return out.bytes.toString('utf8')
     },
   }
-  /** The resolved facts and the sanitizer over them plus the run's secrets; a failed resolution is retried. */
-  let resolved: Promise<{ facts: TargetLogFacts; sanitizer: LogSanitizerPort }> | null = null
+  const arms = createSqlLogArms(exec, input.stateDir)
+  /** The target's facts, shared by concurrent reads (a failed discovery is retried by the next one). */
+  const resolveFacts = sharedWork(signal => input.facts(exec, signal))
+  /** The resolved facts and the sanitizer over them plus the run's secrets. */
   const resolve = async (
     runSources: RunLogSecretSources,
     signal: AbortSignal,
   ): Promise<{ facts: TargetLogFacts; sanitizer: LogSanitizerPort }> => {
-    resolved ??= input.facts(exec, signal).then(facts => ({
-      facts,
-      sanitizer: createTargetLogSanitizer({
-        ...runSources,
-        dbConnections: () => facts.dbConnections,
-        containerEnvValues: () => facts.containerEnvValues,
-      }),
-    }))
-    try {
-      return await resolved
-    } catch (err) {
-      resolved = null
-      throw err
-    }
+    const facts = await resolveFacts(signal)
+    sanitizer ??= createTargetLogSanitizer({
+      ...runSources,
+      dbConnections: () => facts.dbConnections,
+      containerEnvValues: () => facts.containerEnvValues,
+    })
+    return { facts, sanitizer }
   }
+  let sanitizer: LogSanitizerPort | null = null
 
   /** `logs --timestamps --tail <n>` of `container`, sanitized per line through `sanitize`. */
   const containerLines = async (
@@ -552,64 +463,8 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
     }
   }
 
-  /** Runs `arm`; a failed arm statement leaves its write-ahead restore in place and the channel unavailable. */
-  const guardedArm = async (
-    container: string,
-    signal: AbortSignal,
-    arm: () => Promise<SqlStatus | null>,
-  ): Promise<SqlStatus | null> => {
-    try {
-      return await arm()
-    } catch (err) {
-      signal.throwIfAborted()
-      if (!armed.has(container)) throw err
-      failedArms.add(container)
-      return { status: 'unavailable', reason: 'query_log_arm_failed' }
-    }
-  }
-
-  const armPostgres = async (conn: ServerConn, signal: AbortSignal): Promise<SqlStatus | null> => {
-    const shown = (await run(exec, psqlArgv(conn, 'SHOW logging_collector'), signal))
-      .trim()
-      .split('\n')
-    if (shown.at(-1)?.trim() !== 'off')
-      return { status: 'unavailable', reason: 'postgres_logging_collector_on' }
-    const prior = parsePriorPgLogStatement(
-      await run(exec, psqlArgv(conn, PRIOR_PG_LOG_STATEMENT_SQL), signal),
-    )
-    if (prior === null) return { status: 'unavailable', reason: 'postgres_log_settings_unreadable' }
-    const armedAtNs = BigInt(Date.now()) * NS_PER_MS
-    armed.set(conn.container, { kind: 'postgres', conn, armedAtNs, prior })
-    await run(exec, psqlArgv(conn, "ALTER SYSTEM SET log_statement = 'all'"), signal)
-    await run(exec, psqlArgv(conn, 'SELECT pg_reload_conf()'), signal)
-    return null
-  }
-
-  const armMysql = async (conn: MysqlConn, signal: AbortSignal): Promise<SqlStatus | null> => {
-    const priorArgv = await mysqlArgv(exec, conn, PRIOR_MYSQL_GENERAL_LOG_SQL, signal)
-    const prior = parsePriorMysqlGeneralLog(await run(exec, priorArgv, signal))
-    if (prior === null) return { status: 'unavailable', reason: 'mysql_log_settings_unreadable' }
-    armed.set(conn.container, {
-      kind: 'mysql',
-      conn,
-      armedAtNs: BigInt(Date.now()) * NS_PER_MS,
-      prior,
-    })
-    await run(
-      exec,
-      await mysqlArgv(
-        exec,
-        conn,
-        "SET GLOBAL log_output = 'TABLE'; SET GLOBAL general_log = 'ON'",
-        signal,
-      ),
-      signal,
-    )
-    return null
-  }
-
   const readMysql = async (
-    log: Extract<ArmedSqlLog, { kind: 'mysql' }>,
+    log: ArmedSqlLog,
     sanitizer: LogSanitizerPort,
     tail: number,
     signal: AbortSignal,
@@ -666,24 +521,13 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
     const lines: TimedLine[] = []
     let truncated = false
     for (const conn of servers) {
-      if (failedArms.has(conn.container))
-        return { status: 'unavailable', reason: 'query_log_arm_failed' }
-      if (!armed.has(conn.container)) {
-        const admin = await resolveAdminDbConnection(conn, exec, signal)
-        if (admin.kind === 'refused')
-          return { status: 'unavailable', reason: 'db_admin_login_refused' }
-        const adminConn = admin.conn
-        const refusal = await guardedArm(conn.container, signal, () =>
-          adminConn.engine === 'postgres'
-            ? armPostgres(adminConn, signal)
-            : armMysql({ ...adminConn, engine: adminConn.engine }, signal),
-        )
-        if (refusal !== null) return refusal
-        status = 'armed_now'
-      }
-      const log = armed.get(conn.container)!
+      const fresh = !arms.isArmed(conn)
+      const outcome = await arms.arm(conn, signal)
+      if (outcome.kind === 'unavailable') return { status: 'unavailable', reason: outcome.reason }
+      if (fresh) status = 'armed_now'
+      const { log } = outcome
       const read =
-        log.kind === 'postgres'
+        conn.engine === 'postgres'
           ? await containerLines(conn.container, tail, 'sql', sqlLineSanitize(sanitizer), signal)
           : await readMysql(log, sanitizer, tail, signal)
       lines.push(...read.lines.filter(l => l.ns >= log.armedAtNs))
@@ -736,30 +580,5 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
     }
   }
 
-  const dispose = async (): Promise<void> => {
-    const failures: unknown[] = []
-    for (const [container, log] of [...armed]) {
-      const signal = AbortSignal.timeout(TARGET_LOG_READ_TIMEOUT_MS)
-      try {
-        if (log.kind === 'postgres') {
-          await run(exec, psqlArgv(log.conn, restorePgLogStatementSql(log.prior)), signal)
-          await run(exec, psqlArgv(log.conn, 'SELECT pg_reload_conf()'), signal)
-        } else {
-          const restore = restoreMysqlGeneralLogSql(log.prior)
-          await run(exec, await mysqlArgv(exec, log.conn, restore, signal), signal)
-        }
-        armed.delete(container)
-        failedArms.delete(container)
-      } catch (err) {
-        failures.push(err)
-      }
-    }
-    if (failures.length > 0)
-      throw new AggregateError(
-        failures,
-        `target log reader: ${failures.length} DB query-log restore(s) failed`,
-      )
-  }
-
-  return { read, dispose }
+  return { read, dispose: arms.dispose }
 }

@@ -11,13 +11,16 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import {
   createTargetLogReader,
   discoverTargetLogFacts,
 } from '../src/server/runtime/lab/target-log-reader.ts'
+
+const LOG_STATE_DIR = mkdtempSync(join(tmpdir(), 'kovo-log-arms-'))
+after(() => rmSync(LOG_STATE_DIR, { recursive: true, force: true }))
 
 const ENV_SECRET = 'envSecret-Q7x91kLmZ3'
 const PG_PASSWORD = 'pgpass-Secret-4471zz'
@@ -135,12 +138,14 @@ describe('discoverTargetLogFacts + reader: a lab target registers its DB secrets
     })
 
     const reader = createTargetLogReader({
+      stateDir: LOG_STATE_DIR,
       secrets: runSecrets,
       facts: async () => ({ ...facts, dbConnections: [pgConn] }),
       engine: {
         run: async argv => {
-          const out =
-            argv[0] === 'inspect'
+          const out = argv.includes('{{.Id}}')
+            ? `${'d'.repeat(64)}\n`
+            : argv[0] === 'inspect'
               ? 'json-file\n'
               : argv[0] === 'logs'
                 ? `${stamp(0)} FATAL: password authentication failed: ${PG_PASSWORD} / ${ENV_SECRET}\n`

@@ -5,14 +5,16 @@
  *
  *   - `inspectEngine`: the live server's own `SHOW port`, `SHOW data_directory`,
  *     `SHOW unix_socket_directories`, its live `pg_hba.conf` (`SHOW hba_file`, network-independent), its bootstrap role
- *     and whether its identity reads `pg_authid`, and PID 1's own server flags (`lab-fork-pg-flags.ts`), beside the engine-attested container facts.
+ *     and whether its identity reads `pg_authid`, and its own settings (`lab-fork-live-primary.ts`: `config_file` with
+ *     its includes, `postgresql.auto.conf`, PID 1's flags; `lab-fork-pg-flags.ts` drops what a clone must not run),
+ *     beside the engine-attested container facts.
  *   - `stageS0`: `pg_dumpall` (roles, every sibling database) restored into the labelled `S_0` volume by
  *     the init container on the server's own image, which then installs the live `pg_hba.conf` (`lab-fork-pg-hba.ts`):
  *     the clone admits exactly whom the live server admits. Role password hashes ride the dump when the live identity
  *     reads `pg_authid`; otherwise each attested identity's own password is set on its role (every other role keeps
  *     none, so no password method admits it). The clone's `initdb` runs as the live bootstrap role (its grants restore
  *     as live), local `trust` only offline.
- *   - Each clone serves `postgres <live flags> -D <data_directory> -p <port> -c listen_addresses=*`, ready once `pg_isready` says so.
+ *   - Each clone serves `postgres <live settings> -D <data_directory> -p <port> -c listen_addresses=*`, ready once `pg_isready` says so.
  *   - A fork whose primary shares a socket dir or mount source with a live server is refused by the caller
  *     (`lab-fork-pg-mounts.ts`).
  */
@@ -21,8 +23,10 @@ import { join } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import { sqlRunner } from './db-plant-sql-client.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { authEnv } from './db-plant-read-session.ts'
-import { clonePgServerArgs, pgCtlOptions } from './lab-fork-pg-flags.ts'
+import { authEnv, type SqlRun } from './db-plant-read-session.ts'
+import { rowsOf, str } from './db-plant-reads.ts'
+import { snapshotLivePrimary } from './lab-fork-live-primary.ts'
+import { clonePgServerArgs, pgCtlOptions, restorePgServerArgs } from './lab-fork-pg-flags.ts'
 import { assertNetworkIndependentHba } from './lab-fork-pg-hba.ts'
 import { PACKAGED_PG_SOCKET_DIRS } from './lab-fork-pg-mounts.ts'
 import {
@@ -68,8 +72,11 @@ interface PgEngineFacts {
   readonly rolePasswords: PgRolePasswords
   /** The live `pg_hba.conf` (`SHOW hba_file`), verbatim and network-independent: the clone installs it. */
   readonly hba: string
-  /** PID 1's own server flags, minus every setting the clone owns; the `S_0` restore server starts with them too. */
+  /** The live server binary (PID 1's `argv[0]`). */
+  readonly serverBin: string
+  /** The live settings each clone starts with, and the ones the offline `S_0` restore server starts with. */
   readonly passthroughArgs: readonly string[]
+  readonly restoreArgs: readonly string[]
 }
 
 /** One live PostgreSQL server as the engine and the server itself attest it. */
@@ -156,6 +163,42 @@ function s0EpilogueSql(spec: PgServerSpec, identities: readonly PgLiveConnection
   return `\n${statements.join('\n')}\n`
 }
 
+/**
+ * Every setting of the live `config_file` (its includes too) and `postgresql.auto.conf`, in file order. A line the
+ * server does not run (an edit pending a restart) yields the value it does run. Raw file values otherwise: a custom
+ * `app.x` placeholder appears in no other view.
+ */
+const PG_CONFIG_SETTINGS_SQL =
+  "SELECT COALESCE(json_agg(json_build_object('n', f.name, 'v', " +
+  "CASE WHEN f.applied OR s.name IS NULL THEN f.setting ELSE s.setting END) ORDER BY f.seqno), '[]'::json) " +
+  'FROM (SELECT DISTINCT ON (lower(name)) * FROM pg_catalog.pg_file_settings ' +
+  'WHERE name IS NOT NULL AND setting IS NOT NULL ORDER BY lower(name), seqno DESC) f ' +
+  'LEFT JOIN pg_catalog.pg_settings s ON lower(s.name) = lower(f.name)'
+
+/** The live config files' settings as server arguments; an identity that may not read them is named, never silent. */
+async function pgConfigArgs(
+  live: PgLiveConnection,
+  sql: SqlRun,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const readable = "SELECT has_table_privilege('pg_catalog.pg_file_settings', 'SELECT')"
+  const privilege = (await sql(readable, 'read', signal)).trim()
+  if (privilege === 'f') {
+    console.warn(
+      `[lab] fork of ${live.container}: ${live.user} may not read pg_file_settings, ` +
+        'so its clone starts without the live config file settings',
+    )
+    return []
+  }
+  if (privilege !== 't')
+    throw new Error(`lab fork pg: pg_file_settings privilege answered ${JSON.stringify(privilege)}`)
+  const rows = rowsOf(await sql(PG_CONFIG_SETTINGS_SQL, 'read', signal), 'pg_file_settings')
+  return rows.flatMap(row => [
+    '-c',
+    `${str(row, 'n', 'pg_file_settings')}=${str(row, 'v', 'pg_file_settings')}`,
+  ])
+}
+
 /** The server's own settings, its `pg_hba.conf`, bootstrap role and `pg_authid` privilege; any odd answer throws. */
 async function inspectPgEngine(input: {
   readonly exec: DbPlantExecutor
@@ -190,10 +233,17 @@ async function inspectPgEngine(input: {
     throw new Error(`lab fork pg: bootstrap role answered ${JSON.stringify(bootstrapRole)}`)
   const rolePasswords: PgRolePasswords =
     authid === 't' ? { kind: 'dumped_hashes' } : { kind: 'attested_identities' }
-  const passthroughArgs = clonePgServerArgs(
-    await input.run(['exec', live.container, 'cat', '/proc/1/cmdline']),
-  )
-  const facts: PgEngineFacts = { bootstrapRole, rolePasswords, hba, passthroughArgs }
+  const { serverBin, args } = await snapshotLivePrimary({
+    run: input.run,
+    container: live.container,
+    serverBins: ['postgres', 'postmaster'],
+    configArgs: await pgConfigArgs(live, sql, signal),
+  })
+  const facts: PgEngineFacts = {
+    ...{ bootstrapRole, rolePasswords, hba, serverBin },
+    passthroughArgs: clonePgServerArgs(args),
+    restoreArgs: restorePgServerArgs(args),
+  }
   return { port, dataDirectory, socketDirs, facts }
 }
 
@@ -233,7 +283,7 @@ async function stagePgS0(
       `KOVO_PGDATA=${spec.dataDirectory}`,
       `KOVO_PGPORT=${spec.port}`,
       `KOVO_PGSU=${spec.bootstrapRole}`,
-      `KOVO_PGOPTIONS=${pgCtlOptions(spec.passthroughArgs)}`,
+      `KOVO_PGOPTIONS=${pgCtlOptions(spec.restoreArgs)}`,
     ],
     files: [
       { source: dumpFile, target: S0_DUMP_TARGET },
@@ -260,7 +310,7 @@ export const PG_ADAPTER: ClonedServerAdapter<PgLiveConnection, PgEngineFacts> = 
   inspectEngine: inspectPgEngine,
   stageS0: stagePgS0,
   serverCommand: spec => ({
-    entrypoint: 'postgres',
+    entrypoint: spec.serverBin,
     args: [
       ...spec.passthroughArgs,
       ...['-D', spec.dataDirectory, '-p', String(spec.port), '-c', 'listen_addresses=*'],

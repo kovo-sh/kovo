@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { resolveMysqlFamilyBin } from './lab-db-mysql-client.ts'
+import type { LoopbackBind } from './lab-fork-origin.ts'
 import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
 import {
   LAB_PATHS,
@@ -100,7 +101,7 @@ export async function waitForLabProxySocket(
 export function createLoopbackSocketForwarder(
   socketPath: string,
 ): Promise<{ server: TcpServer; port: number }> {
-  return bindLoopbackForwarder(socketPath, { kind: 'live' })
+  return bindLoopbackForwarder(socketPath, { kind: 'live' }, '127.0.0.1')
 }
 
 /**
@@ -123,9 +124,10 @@ const labForkTargetFile = (forkId: string): string => {
 export function createForkLoopbackForwarder(
   proxyDir: string,
   forkId: string,
+  bind: LoopbackBind,
 ): Promise<{ server: TcpServer; port: number }> {
   labForkTargetFile(forkId)
-  return bindLoopbackForwarder(join(proxyDir, LAB_FORK_SOCKET_FILE), { kind: 'fork', forkId })
+  return bindLoopbackForwarder(join(proxyDir, LAB_FORK_SOCKET_FILE), { kind: 'fork', forkId }, bind)
 }
 
 /** Atomically point fork `forkId` at `<host>:<port>` (`0o644`, rename-into-place; same host/port rules as the live target). */
@@ -143,6 +145,7 @@ type LoopbackRoute = { readonly kind: 'live' } | { readonly kind: 'fork'; readon
 function bindLoopbackForwarder(
   socketPath: string,
   route: LoopbackRoute,
+  bind: LoopbackBind,
 ): Promise<{ server: TcpServer; port: number }> {
   return new Promise((resolvePromise, reject) => {
     const server = createTcpServer(clientSocket => {
@@ -180,7 +183,7 @@ function bindLoopbackForwarder(
       })
     })
     server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(0, bind, () => {
       const addr = server.address() as AddressInfo | null
       if (!addr || typeof addr.port !== 'number') {
         server.close()
