@@ -4,10 +4,12 @@
  * that addressed one of its actor's OWN host-sealed rows (`sealedPlantedRowOf`: a lab plant, or an owner-FK-walk
  * adopted seed row) is a `WriteReplayCandidate`, deduplicated by `(actor, METHOD, origin + path template, address)`:
  *
- * - `pk` address: exactly ONE decoded request-target segment equals the row's primary key, and no other sealed row
- *   shares that key; the key is an address key (`isAddressKey`): high-entropy (`isValidBaselineObjectId`, the kernel's
- *   own address judge) or a canonical small positive integer (`isSmallIntFkId`), the latter admitted only because the
- *   row itself is host-sealed DB custody (never a wire guess) and the slot is one exact segment;
+ * - `pk` address: exactly ONE decoded request-target segment equals the row's primary key, no other sealed row of the
+ *   same table shares that key, and no other own row (any table) is named by it: small-int keys repeat across tables, so
+ *   another principal's row of another table never blocks the address; the key is an address key (`isAddressKey`):
+ *   high-entropy (`isValidBaselineObjectId`, the kernel's own address judge) or a canonical small positive integer
+ *   (`isSmallIntFkId`), the latter admitted only because the row itself is host-sealed DB custody (never a wire guess)
+ *   and the slot is one exact segment;
  * - `parent_fk` address: exactly ONE request-target segment or JSON body leaf (a string leaf, or an integer leaf of a
  *   canonical small-int key) equals the parent key of one of the row's sealed FK edges (`fkParents`: the plant's own
  *   `DbSchemaGraph.foreignKeys` walk), never a column-name match.
@@ -144,6 +146,9 @@ type AddressResolution =
   | { readonly kind: 'unaddressable'; readonly row: SealedPlantedRow }
   | { readonly kind: 'unreferenced' }
 
+/** A sealed row's `(table, pk)` identity: a bare small-int pk repeats across tables. */
+const tablePkOf = (r: SealedPlantedRow): string => `${r.table}\u0000${r.pk}`
+
 /** A key a write's slot may address by exact equality: high-entropy, or a canonical small positive integer. */
 const isAddressKey = (k: string): boolean => isValidBaselineObjectId(k) || isSmallIntFkId(k)
 
@@ -192,22 +197,28 @@ function leafPathsOf(v: unknown, value: string, at: (string | number)[] = []): J
 
 /**
  * The ONE own-row address of a write: `addressed`, else `unaddressable` (a slot names an own row's key yet no unique
- * address resolves: several slots or rows, a shared or non-address key; fail closed), else `unreferenced`.
+ * address resolves: several slots or rows, a shared or non-address key; fail closed), else `unreferenced`. An own pk
+ * named in one slot but shared within its table refuses the whole write: dropping only that hit would leave another own
+ * row the same key names (another table) as a falsely unique address.
  */
 function addressOf(
   e: PlantedReadbackExchange,
   own: readonly SealedPlantedRow[],
+  /** Sealed rows per `(table, pk)` (`tablePkOf`), over every persona. */
   allPks: ReadonlyMap<string, number>,
 ): AddressResolution {
   const segments = segmentsOf(e)
   const json = jsonBodyOf(e)
   const hits: WriteReplayAddress[] = []
   let named: SealedPlantedRow | null = null
+  let sharedPk = false
   for (const row of own) {
     const at = row.pk === '' ? [] : indicesOf(segments, s => s === row.pk)
     if (at.length > 0) named ??= row
-    if (isAddressKey(row.pk) && at.length === 1 && allPks.get(row.pk) === 1)
-      hits.push({ kind: 'pk', row, segment: at[0]! })
+    if (isAddressKey(row.pk) && at.length === 1) {
+      if (allPks.get(tablePkOf(row)) === 1) hits.push({ kind: 'pk', row, segment: at[0]! })
+      else sharedPk = true
+    }
     for (const edge of row.fkParents) {
       const seg = edge.parentPk === '' ? [] : indicesOf(segments, s => s === edge.parentPk)
       const leaves = leafPathsOf(json, edge.parentPk)
@@ -221,7 +232,7 @@ function addressOf(
       hits.push({ kind: 'parent_fk', row, edge, slot })
     }
   }
-  if (hits.length === 1) return { kind: 'addressed', address: hits[0]! }
+  if (hits.length === 1 && !sharedPk) return { kind: 'addressed', address: hits[0]! }
   return named === null ? { kind: 'unreferenced' } : { kind: 'unaddressable', row: named }
 }
 
@@ -313,7 +324,7 @@ function candidatesOf(input: WriteReplayPlanInput): {
   const sealedKeys = new Set<string>()
   for (const p of input.personas)
     for (const r of sealedRowsOf(p)) {
-      allPks.set(r.pk, (allPks.get(r.pk) ?? 0) + 1)
+      allPks.set(tablePkOf(r), (allPks.get(tablePkOf(r)) ?? 0) + 1)
       for (const k of [r.pk, ...r.fkParents.map(f => f.parentPk)]) sealedKeys.add(k)
     }
   const isKey = (v: string): boolean => isAddressKey(v) || sealedKeys.has(v)
