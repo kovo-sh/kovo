@@ -3,16 +3,20 @@
  * `--model` / DAG `"model"` validation and by wave-ledger launch plans, so a plan never approves a model the
  * dispatcher would reject.
  *
- * Claude aliases (kovo-dispatch.mjs MODEL_MAP: opus, fable and their Tier-1.5 cyber twins), every codex / agy
+ * Claude aliases (kovo-dispatch.mjs MODEL_MAP: opus, opus-56, fable and the Tier-1.5 cyber twins), every codex / agy
  * local-CLI alias or passthrough id (dispatch-agy.mts isLocalCliModel), and the Tier-5 opencode fallback.
  */
 import { isLocalCliModel } from './dispatch-agy.mts'
 import { CYBER_MODELS } from './dispatch-cyber-env.mts'
-import { OPENCODE_TIER } from './kovo-dispatch-escalation.mts'
+import { OPENCODE_TIER, OPUS56_MODEL } from './kovo-dispatch-escalation.mts'
 
-/** Claude-backed aliases: the only models that may touch kernel files (R3-05) or take a Claude `--effort`. */
+/**
+ * Claude-backed aliases: the only models that may touch kernel files (R3-05) or take a Claude `--effort`. `opus-56`
+ * takes an effort but never a kernel / review lane (validateDispatchJobs refuses it: OPUS56_LANE_REFUSED).
+ */
 export const CLAUDE_DISPATCH_MODELS: readonly string[] = Object.freeze([
   'opus',
+  OPUS56_MODEL,
   'fable',
   ...CYBER_MODELS,
 ])

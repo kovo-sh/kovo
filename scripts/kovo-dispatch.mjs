@@ -122,7 +122,7 @@ import { preGateOxfmtShaLine } from './lib/pre-gate-oxfmt-sha.mts'
 import {
   SYNC_KERNEL_REVIEW_REASON_FLAG, SYNC_KERNEL_REVIEW_REASON_KEY, syncKernelReviewReasonTypeProblem,
 } from './lib/kovo-dispatch-sync-kernel-review.mts'
-import { validateDispatchJobs } from './lib/kovo-dispatch-job-validate.mts'
+import { NO_CLI_KERNEL_LANE, cliKernelLaneOf, defaultsToOpus56, validateDispatchJobs } from './lib/kovo-dispatch-job-validate.mts'
 import { parseJobDoneResultV1 } from './lib/harness-contracts.mts'
 import { branchStartTip, rescueWipSubject, SEAM_CONTRACT_PREAMBLE, withSeamContractPreamble } from './lib/kovo-dispatch-velocity.mjs'
 import {
@@ -177,6 +177,7 @@ import { POOL_UNAVAILABLE_EXIT_CODE, resolveLogDir } from './run-batch.mjs'
 import { recordDispatchRejection, streamsFromArgv } from './lib/dispatch-rejections.mts'
 import { recordJobDoneHookFailure, recoverJobDoneHookFailure } from './lib/merge-queue-silent-failures.mts'
 import { NO_AUTO_ESCALATE_FLAG, OPENCODE_TIER, OPENCODE_WORKER_TIER_ARGS, createAutoEscalation, opencodeModeError } from './lib/kovo-dispatch-escalation.mts'
+import { OPUS56_MODEL } from './lib/kovo-dispatch-escalation.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG, ALLOW_PROACTIVE_CYBER_KEY, PROACTIVE_CYBER_OPT_IN_REQUIRED } from './lib/dispatch-proactive-cyber.mts'
 import { opusCyber56SeatRefusal, proactiveCyberRefusal } from './lib/dispatch-proactive-cyber.mts'
 import { OPUS_CYBER_56_MODEL } from './lib/dispatch-cyber-env.mts'
@@ -196,6 +197,8 @@ export const USAGE_EXIT_CODE = 2
 
 export const MODEL_MAP = Object.freeze({
   opus: Object.freeze({ alias: 'opus', expectedModel: 'claude-opus-5-5' }),
+  // OPUS56-NONCYBER-PHASE-IN: default of a non-kernel implement job (defaultsToOpus56); never a kernel/review lane.
+  [OPUS56_MODEL]: Object.freeze({ alias: OPUS56_MODEL, expectedModel: 'claude-opus-5-6' }),
   fable: Object.freeze({ alias: 'fable', expectedModel: 'claude-fable-5-2' }),
   // Tier 1.5: dispatch-worker `--model opus-cyber|fable-cyber` loads the cyber env file on the node
   // (KOVO_CYBER_OPUS_MODEL / KOVO_CYBER_FABLE_MODEL pin it); plain opus / fable never read that file.
@@ -204,6 +207,7 @@ export const MODEL_MAP = Object.freeze({
   // OPUS56-REDTEAM-SEAT: research-only claude-opus-5-6 seat (opusCyber56SeatRefusal); never an escalation/review hop.
   [OPUS_CYBER_56_MODEL]: Object.freeze({ alias: OPUS_CYBER_56_MODEL, expectedModel: 'claude-opus-5-6', workerModel: OPUS_CYBER_56_MODEL }),
 })
+/** Explicit `--model opus` and every kernel / review / research job; a non-kernel implement job defaults to opus-56. */
 export const DEFAULT_MODEL = 'opus'
 export const DISPATCH_MODES = Object.freeze(['implement', 'research', 'review', OPS_MODE])
 /** No-commit modes: run in the repo root (or a mirror), relay their final text to --out. */
@@ -292,7 +296,10 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
 
   --stream <name>        Stream name ([A-Za-z0-9._-], max 64). implement writes branch agents/<name>.
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
-  --model opus|fable     opus -> claude-opus-5-5 (default); fable -> claude-fable-5-2; ${OPENCODE_TIER}: Tier-5 implement fallback;
+  --model opus|${OPUS56_MODEL}|fable  opus -> claude-opus-5-5 (default for kernel / review / research / ops); ${OPUS56_MODEL} ->
+                         claude-opus-5-6 (default for a non-kernel implement job; never --allow-kernel / --kernel-review /
+                         --sync-kernel-review / --mode review: OPUS56_LANE_REFUSED; escalates to opus on exit 42 / quota);
+                         fable -> claude-fable-5-2; ${OPENCODE_TIER}: Tier-5 implement fallback;
                          ${OPUS_CYBER_MODEL} / ${FABLE_CYBER_MODEL}: Tier-1.5 cyber-verified Opus / Fable proxy (the node's
                          anthropic-cyber.env custody file). ${OPUS_CYBER_56_MODEL} -> claude-opus-5-6: research-only red-team
                          seat (needs --mode research ${ALLOW_PROACTIVE_CYBER_FLAG}; never --allow-kernel / --kernel-review).
@@ -485,8 +492,11 @@ function choice(flag, value, choices) {
   return value
 }
 
-/** Validate + normalize one pure-data job. `baseDir` resolves relative paths. */
-export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {}) {
+/**
+ * Validate + normalize one pure-data job. `baseDir` resolves relative paths; `cliKernelLane` (a launch's CLI-wide
+ * --allow-kernel / --kernel-review / --sync-kernel-review) keeps a model-less job on its kernel lane's `opus`.
+ */
+export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job', cliKernelLane = NO_CLI_KERNEL_LANE } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new KovoDispatchUsageError(`${where} must be an object`)
   const unknown = Object.keys(raw).filter((k) => !JOB_KEYS.has(k))
   if (unknown.length) throw new KovoDispatchUsageError(`${where} has unknown key(s): ${unknown.join(', ')} (allowed: ${[...JOB_KEYS].join(', ')})`)
@@ -500,7 +510,8 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     throw new KovoDispatchUsageError(`${where}: ${err?.message ?? err}`)
   }
   if (typeof promptFile !== 'string' || !promptFile.trim()) throw new KovoDispatchUsageError(`${where} (${stream}): promptFile is required`)
-  const model = modelChoice(`${where} (${stream}) model`, raw.model ?? DEFAULT_MODEL)
+  const defaultModel = defaultsToOpus56({ ...raw, mode: raw.mode ?? DEFAULT_MODE }, cliKernelLane) ? OPUS56_MODEL : DEFAULT_MODEL
+  const model = modelChoice(`${where} (${stream}) model`, raw.model ?? defaultModel)
   const mode = choice(`${where} (${stream}) mode`, raw.mode ?? DEFAULT_MODE, DISPATCH_MODES)
   if (localCliModeError(model, mode)) throw new KovoDispatchUsageError(`${where} (${stream}): ${localCliModeError(model, mode)}`)
   if (opencodeModeError(model, mode)) throw new KovoDispatchUsageError(`${where} (${stream}): ${opencodeModeError(model, mode)}`)
@@ -723,6 +734,7 @@ export function parseDispatchArgs(
   const effortError = opts.effort === undefined ? null : effortChoiceError('--effort', opts.effort)
   const reviewEffortError = opts.reviewEffort === undefined ? null : effortChoiceError('--review-effort', opts.reviewEffort)
   if (effortError || reviewEffortError) throw new KovoDispatchUsageError(effortError ?? reviewEffortError)
+  const cliKernelLane = cliKernelLaneOf(opts) // model-less jobs on a CLI kernel lane keep DEFAULT_MODEL
   if (manifest !== undefined) {
     if (Object.keys(single).length) {
       const flags = Object.keys(single).map((k) => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`)
@@ -733,24 +745,24 @@ export function parseDispatchArgs(
     const read = readDispatchManifest(manifest, { readFile, cwd, UsageError: KovoDispatchUsageError })
     const { path, list, waveTitle, allowDeepDagReason } = read
     opts.waveTitle ||= waveTitle
-    opts.dag = parseDagManifest(list, { baseDir: dirname(path), normalizeJob, UsageError: KovoDispatchUsageError })
+    const laneJob = (raw, at) => normalizeJob(raw, { ...at, cliKernelLane }) // model-less jobs see the CLI kernel lane
+    opts.dag = parseDagManifest(list, { baseDir: dirname(path), normalizeJob: laneJob, UsageError: KovoDispatchUsageError })
     applyDagSignoffOrigin(opts.dag, read.signoffOrigin, KovoDispatchUsageError) // manifest-wide originRoom/milestoneId
     opts.allowDeepDagReason ??= allowDeepDagReason // the CLI flag wins over the manifest's
     opts.dagCriticalPath = gateDagParallelism(opts, notice)
     opts.jobs = opts.dag.filter((n) => n.job).map((n) => n.job)
   } else {
     if (!single.stream || !single.promptFile) throw new KovoDispatchUsageError('need --stream <name> --prompt-file <path>, or --dag <file>')
-    const job = normalizeJob(opts.allowPlanDoc ? { ...single, allowPlanDoc: true } : single, { baseDir: cwd, where: 'job' })
+    const job = normalizeJob(opts.allowPlanDoc ? { ...single, allowPlanDoc: true } : single, { baseDir: cwd, where: 'job', cliKernelLane })
     const drum = opts.drum === undefined ? undefined : drumIdOf(opts.drum, '--drum')
     opts.jobs.push(drum === undefined ? job : { ...job, drum }) // the plan forwards it to the merge-train ticket
   }
   const lanes = { mergePriority: opts.mergePriority, priority: opts.priority, waveTitle: opts.waveTitle || undefined }
   for (const line of applyDispatchDrumAutoTag(opts.jobs, { ...lanes, active: activeDrum })) notice?.(line)
   for (const job of opts.jobs) jobMergeLane(job, opts) // every drum vs its enqueued lane before any node runs
-  // The one per-job validator --append also runs (agent-docs leases, sync-review reason + audit, sign-off origin).
-  const { syncKernelReview, syncKernelReviewReason } = opts
+  // The one per-job validator --append also runs (agent-docs leases, sync-review reason + audit, sign-off origin, opus-56).
   validateDispatchJobs(opts.dag ?? opts.jobs.map((job) => ({ job })), {
-    origin: { kind: 'launch', syncKernelReview, syncKernelReviewReason },
+    origin: { kind: 'launch', ...cliKernelLane, syncKernelReviewReason: opts.syncKernelReviewReason }, // OPUS56_LANE_REFUSED too
     readFile, UsageError: KovoDispatchUsageError, notice: (line) => notice?.(line),
   })
   if (opts.effort !== undefined && opts.jobs.length && opts.jobs.every((j) => isLocalCliModel(j.model))) {
@@ -1470,7 +1482,7 @@ export async function runWorkerExec(argv, deps = {}) {
   const node = env.KOVO_POOL_NODE || (remote ? env.KOVO_POOL_HOST || 'remote' : 'local')
   const { alias, expectedModel, backend, workerModel } = resolveModel(o.model, o.serviceTier)
   // opus-cyber / fable-cyber pin their model inside dispatch-worker (`--model`); the claude spawn keeps the plain Opus seam.
-  const spawnAlias = workerModel ? 'opus' : alias
+  const spawnAlias = workerModel ? 'opus' : alias // opus-56: dispatch-worker spawns `claude --model <expectedModel>`
 
   // One Node-pin preflight for every backend (claude, fable seam, codex, agy): a host without the pinned Node gets the
   // typed exit-78 refusal here, before any worker-env build (resolveWorkerEnv throws NODE_RUNTIME_MISMATCH).
@@ -2299,7 +2311,9 @@ export async function runKovoDispatch(argv, deps = {}) {
       promote: (o, code) => promoteTargetToMain(o, code, { repoRoot, env, deps, say }),
     })
     const appendWindowSec = opts.appendWindowSec ?? APPEND_WINDOW_SEC
-    const live = { env, repo: mainRepo, waveTitle: opts.waveTitle ?? '', appendWindowSec, normalizeJob, say }
+    const cliKernelLane = cliKernelLaneOf(opts)
+    const laneJob = (raw, at) => normalizeJob(raw, { ...at, cliKernelLane }) // appended nodes inherit the launch lane
+    const live = { env, repo: mainRepo, waveTitle: opts.waveTitle ?? '', appendWindowSec, normalizeJob: laneJob, cliKernelLane, say }
     live.UsageError = KovoDispatchUsageError
     const signoffs = createDispatchSignoffs(opts.jobs, { env, say })
     host.openLiveRun = (p) => {
