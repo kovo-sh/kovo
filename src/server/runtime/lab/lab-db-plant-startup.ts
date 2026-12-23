@@ -48,7 +48,7 @@ import {
   type DbPlantRefusal,
   type DbSchemaGraph,
 } from './db-plant.ts'
-import { listOtherPostgresDatabases } from './lab-db-server-siblings.ts'
+import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
 import { randomSequenceFloorBase, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
 import {
   discoverSqliteFiles,
@@ -616,23 +616,13 @@ export async function runLabDbPlantStartup(
   }
   for (const conn of conns) {
     const primary = await plantOne(conn)
-    if (conn.engine !== 'postgres' || primary === 'unreachable') continue
+    if (primary === 'unreachable') continue
     if (typeof primary !== 'string' && primary.rows.some(r => r.status === 'planted')) continue
-    // The image's `POSTGRES_DB` holds no plantable row: the app schema may live in another database of the server.
-    let others: string[]
-    try {
-      others = await listOtherPostgresDatabases({ ...conn, engine: 'postgres' }, exec, signal)
-    } catch (err) {
-      signal.throwIfAborted()
-      unreachableDb(`postgres@${shortId(conn.container)} databases: ${errText(err)}`)
-      continue
-    }
-    for (const database of others) {
-      // psql reads a `--dbname` holding `=` or a URI scheme as a connection string: never a plain database name.
-      if (database.includes('=') || database.includes('://'))
-        unreachableDb(`postgres@${shortId(conn.container)}: database name ${database} is not plain`)
-      else await plantOne({ ...conn, database })
-    }
+    // The image's default database (`POSTGRES_DB`, `MYSQL_DATABASE` / `MARIADB_DATABASE`) holds no plantable row: the
+    // app schema may live in another database of the same server (the one sibling expander; sqlite has none).
+    const siblings = await expandServerSiblingDatabases([conn], exec, signal)
+    for (const gap of siblings.gaps) unreachableDb(gap)
+    for (const sibling of siblings.conns) if (sibling !== conn) await plantOne(sibling)
   }
   if (databases.length === 0) {
     const scanned = `${containers} container(s) in compose project ${found.project}`

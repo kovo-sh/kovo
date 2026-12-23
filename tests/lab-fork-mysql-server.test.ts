@@ -10,6 +10,8 @@
  *   `root@localhost` last), the MySQL `caching_sha2_password` hash kept verbatim as hex, role holders created first.
  * - Accounts: `%` / `localhost` / `127.0.0.1` / `::1` restore and MariaDB's self-only `root@<@@hostname>` stays out;
  *   any network-spelled host refuses; a non-admin login restores only its attested identities (or throws).
+ *   A server whose `@@hostname` is itself `localhost` still keeps `root@localhost` (restored last, never dropped).
+ * - Readiness: a booted MariaDB 11.4 / MySQL 8.x sidecar is pinged by the admin binary its image ships, on its port.
  * - Mounts: a primary on a packaged socket dir or a writable shared data volume refuses; a mutually read-only config
  *   bind does not. The init container is hardened and stops its server by `SIGTERM`; teardown is idempotent.
  */
@@ -35,6 +37,7 @@ import {
   type MysqlLiveConnection,
 } from '../src/server/runtime/lab/lab-fork-mysql-server.ts'
 import { hasSharedServerMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { waitForContainerPort } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   MYSQL_FORK_ENGINE_HOSTNAME,
@@ -526,3 +529,39 @@ test('isolation: clones only on the fork bridge answering live names; stop --tim
     'no volume outlives the run',
   )
 })
+
+test('@@hostname `localhost`: root@localhost stays the live bootstrap account, restored last (never dropped)', async t => {
+  const { staged } = await freeze(t, 'mariadb', { hostname: 'localhost' })
+  const post = lines(staged.get('/kovo-my-post-grants.sql'))
+  assert.deepEqual(post.slice(-2), [
+    'FLUSH PRIVILEGES;',
+    `ALTER USER \`root\`@\`localhost\` IDENTIFIED BY PASSWORD ${mariaHash('root')};`,
+  ])
+  assert.ok(!post.some(l => l.startsWith('DROP USER IF EXISTS `root`@`localhost`')))
+})
+
+for (const [flavor, admin] of [
+  ['mariadb', 'mariadb-admin'],
+  ['mysql', 'mysqladmin'],
+] as const) {
+  test(`booted ${flavor} readiness: pinged by \`${admin}\` (the image's own admin binary) on its port`, async () => {
+    const calls: string[][] = []
+    const docker: DockerRunner = async args => {
+      assertSandboxRuleArgv(args, 'lab')
+      calls.push([...args])
+      const [, ctr, bin] = args
+      assert.equal(ctr, 'kovo-lab-sidecar-db')
+      // A MariaDB 11.4 image ships only `mariadb*`, MySQL 8.x only `mysql*`.
+      if (bin !== admin) throw new Error(`exec: "${bin}": executable file not found in $PATH`)
+      return args.at(-1) === '--version' ? `${bin} Ver 10.0\n` : ''
+    }
+    await waitForContainerPort(docker, 'kovo-lab-sidecar-db', 3307, {
+      kind: flavor,
+      timeoutMs: 2_000,
+    })
+    const pings = calls.filter(a => a.includes('ping'))
+    assert.deepEqual(pings, [
+      ['exec', 'kovo-lab-sidecar-db', admin, 'ping', '-h', '127.0.0.1', '-P', '3307', '--silent'],
+    ])
+  })
+}

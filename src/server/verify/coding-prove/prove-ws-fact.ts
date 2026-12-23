@@ -27,6 +27,8 @@ import {
   type WsOutboundMessage,
   wsFrameText,
 } from '../../boundary/transport/broker-ws.ts'
+import type { WsCredentialAttestation } from '../../boundary/transport/broker-ws-plane1-custody.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeHeaders } from '../../boundary/transport/broker-types.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { foldHeaderLines } from '../../boundary/transport/transport-websocket.ts'
@@ -97,6 +99,30 @@ export function wsHostHooksOf(req: WsHostHooks): WsHostHooks {
 /** Joined frame texts of one direction (the recorded body of a `kovo.ws` conversation). */
 export function wsFrameTexts(res: BrokerWebsocketResult, dir: 'sent' | 'received'): string[] {
   return res.frames.filter(f => f.direction === dir).map(f => f.data)
+}
+
+/** The broker's terminal mid-stream credential downgrade of one conversation (`broker-ws-plane1-custody.ts`). */
+export type WsUnattestedCustody = Extract<WsCredentialAttestation, { readonly kind: 'unattested' }>
+
+/**
+ * The broker's `unattested` custody downgrade of a settled conversation, else `null` (attested, anonymous, or a broker
+ * port that projected no upgrade custody). A `c2s` frame changed the principal mid-stream, so the conversation is
+ * attributable to no persona: the ONE reader every recorder of a `kovo.ws` result goes through, never dropped.
+ */
+export function wsUnattestedCustodyOf(
+  res: Pick<BrokerWebsocketResult, 'credentialCustody'>,
+): WsUnattestedCustody | null {
+  const attestation = res.credentialCustody?.attestation
+  if (attestation === undefined) return null
+  switch (attestation.kind) {
+    case 'unattested':
+      return attestation
+    case 'anonymous':
+    case 'attested':
+      return null
+    default:
+      return assertNever(attestation, 'WsCredentialAttestation')
+  }
 }
 
 /** Who sent one conversation, and how its recorded strings are scrubbed of persona secrets. */

@@ -97,6 +97,8 @@ export function mysqlForkEngine(input: {
   readonly rootPassword?: string | null
   /** The login's own `CURRENT_USER()` (default `root@localhost` with a root password, else `app@%`). */
   readonly currentUser?: string
+  /** The server's `@@hostname` (default {@link MYSQL_FORK_ENGINE_HOSTNAME}). */
+  readonly hostname?: string
   /** PID 1's argv (default: the image's own server, no flags). */
   readonly cmdline?: readonly string[]
   /** Sibling databases the `SCHEMATA` listing answers (default `app2`). */
@@ -173,7 +175,7 @@ export function mysqlForkEngine(input: {
           `${MYSQL_FORK_ENGINE_DATA_DIR}/`,
           socket,
           input.lowerCaseTableNames ?? '0',
-          MYSQL_FORK_ENGINE_HOSTNAME,
+          input.hostname ?? MYSQL_FORK_ENGINE_HOSTNAME,
         ],
       ])
     if (sql === "SHOW VARIABLES WHERE Variable_name = 'mysqlx_socket'")
