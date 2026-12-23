@@ -3,7 +3,6 @@
  * and `operation-ir.ts` import, so `src/server/protocol/` stays acyclic. `operation-ir.ts` re-exports every type here,
  * so external callers keep importing from `operation-ir.ts`. Types only — no runtime values.
  */
-import type { AuthSinkCustody } from '../core/http/auth-sink-custody.ts'
 import type { CanonicalOperationKey } from './operation-key-serializer.ts'
 
 export type GraphqlWsSubprotocol = 'graphql-transport-ws' | 'subscriptions-transport-ws'
@@ -79,8 +78,6 @@ export interface ProtocolResponseInput {
   readonly headers?: Readonly<Record<string, string>> | undefined
   readonly body?: string | undefined
   readonly json?: unknown
-  /** Host-custodied auth sinks of this operation (`custodyAuthSinkBasis`); absent = positional auth-redirect floor only. */
-  readonly authSinks?: AuthSinkCustody | undefined
 }
 
 /** Normalized request view handed to codecs (lowercased headers, merged query, parsed JSON body). */
@@ -102,8 +99,6 @@ export interface ProtocolResponseView {
   readonly headers: Readonly<Record<string, string>>
   readonly bodyText?: string
   readonly json?: unknown
-  /** Host-custodied auth sinks every codec reads a `Location` / redirect directive against. */
-  readonly authSinks?: AuthSinkCustody
 }
 
 /** Codec request decode before the IR assembles the {@link OperationKey}; `method`/`pathTemplate` override the wire values. */

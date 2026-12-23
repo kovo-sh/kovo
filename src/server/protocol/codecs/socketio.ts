@@ -375,7 +375,7 @@ export function decodeSocketIoResponse(
   req: SocketIoRequestFacts,
 ): CodecResponseDecode {
   const location = headerCI(res.headers, 'location')
-  if (res.status >= 300 && res.status < 400 && isAuthRedirect(location, res.authSinks)) {
+  if (res.status >= 300 && res.status < 400 && isAuthRedirect(location)) {
     return { outcome: 'denied', denialReason: 'auth_redirect', hasSubstantiveData: false }
   }
   const text = res.bodyText ?? ''
