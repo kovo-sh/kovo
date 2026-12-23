@@ -31,8 +31,8 @@ import {
   exploreAutoMatrixConfirmationsOf,
 } from './host-confirmation-boarding.ts'
 import { RoundProjections } from './round-projections.ts'
-import { messagesPast } from './board-read-cursors.ts'
-import { leadRouteOf, renderSwarmBoardEvent, type SwarmBoard } from './swarm-board.ts'
+import { leadRouteOf, renderSwarmBoardEvent } from './swarm-board.ts'
+import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import * as role from './root-session.ts'
 import { PREFIX_CACHE_HIT_TURNS_COUNTER } from './types.ts'
 import { buildWorkerSystemPrompt, modelRoleOf, sessionKindOf } from './swarm-prompt-doctrine.ts'
@@ -120,7 +120,14 @@ export interface SwarmRunLedger extends SwarmFloorLedger {
 
 export function createSwarmRunLedger(): SwarmRunLedger {
   const shell = emptyShellHealthTally()
-  return { ...emptySendTally(), turns: 0, ok2xxOps: new Set(), confirmedByOracle: {}, shell }
+  return {
+    ...emptySendTally(),
+    turns: 0,
+    ok2xxOps: new Set(),
+    floorSightings: [],
+    confirmedByOracle: {},
+    shell,
+  }
 }
 
 /** One kernel-settled confirmation a worker scored (receipt-bearing; `subject`: its method-exact operation, or `null`). */
@@ -280,15 +287,7 @@ class MinimalCodingWorker {
         stopReason = 'aborted'
         break
       }
-      const delta = role.unseenBoardEvents(this.o, session.seenSeq, this.swarmCounter)
-      if (delta.events.length > 0) {
-        const title = `Board update (#${session.seenSeq + 1}..#${delta.cursor}):`
-        await session.append({
-          role: 'user',
-          content: [title, ...delta.events.map(renderSwarmBoardEvent)].join('\n'),
-        })
-      }
-      session.seenSeq = delta.cursor
+      await this.deliverBoardDelta()
       await session.checkpointIfOverflowing()
       if (session.checkpointResets !== this.seenResets) await this.appendResumeFacts()
       if (!this.o.admitTurn()) {
@@ -382,9 +381,10 @@ class MinimalCodingWorker {
         }
         if (textOnly.kind === 'reply') {
           this.leads.finalReply(res.text) // persisted before the session ends
-          // A Root message landed while this reply was generated: the loop's next board delta delivers it.
-          if (messagesPast(this.o.board, workerId, session.seenSeq).length > 0) {
-            this.counter('message.read_before_finish')
+          // A note or confirmation landed while this reply was generated: the child reads it before it may exit.
+          const late = await this.deliverBoardDelta()
+          if (late.some(e => e.kind !== 'lifecycle')) {
+            this.counter('board.read_before_finish')
             this.turnShape.holdReply()
             continue
           }
@@ -400,6 +400,19 @@ class MinimalCodingWorker {
     const counts = { turns, toolCalls, spills, checkpointResets: session.checkpointResets }
     const summary = this.turnShape.exitSummary()
     return { workerId, area: o.area, ...counts, confirmed, stopReason, summary }
+  }
+
+  /** Append the role's unseen board events (one `user` message) and advance the session's board cursor. */
+  private async deliverBoardDelta(): Promise<readonly SwarmBoardEvent[]> {
+    const { session } = this
+    const { cursor, events } = role.unseenBoardEvents(this.o, session.seenSeq, this.swarmCounter)
+    if (events.length > 0) {
+      const title = `Board update (#${session.seenSeq + 1}..#${cursor}):`
+      const content = [title, ...events.map(renderSwarmBoardEvent)].join('\n')
+      await session.append({ role: 'user', content })
+    }
+    session.seenSeq = cursor
+    return events
   }
 
   /** One served turn, appended verbatim with its usage. */

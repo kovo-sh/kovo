@@ -11,6 +11,7 @@ import type {
 import { callerWorkerIdOf } from './seam-worker-identity.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
 import type { RouteLedgerDelta, RouteSighting, SwarmRouteLedger } from './swarm-route-ledger.ts'
+import type { RouteLedgerRepeat } from './swarm-route-ledger-types.ts'
 
 const sightingOf = (s: RouteSighting): string =>
   `${s.persona} ${s.status} ${s.workerId}:${s.roundId}`
@@ -26,18 +27,26 @@ export function renderRouteLedgerDiff(delta: RouteLedgerDelta): string | null {
     .join('; ')
 }
 
-/** Raw round footer facts: the round's personas and their host-attested role tags. */
+/** Raw round footer facts: the round's personas, their host-attested role tags and its repeats of earlier rounds. */
 export interface RoundRawFacts {
   readonly roundId: string
   readonly personas: readonly string[]
   readonly roleTags: readonly string[]
+  readonly seenBefore: readonly RouteLedgerRepeat[]
 }
 
 const listOrNone = (xs: readonly string[]): string => (xs.length > 0 ? xs.join(',') : 'none')
 
+/** ` · seen_before=GET /api/b (member 403 w1:r1); ...`: where each repeated answer was first drawn (`''`: none). */
+const renderSeenBefore = (rows: readonly RouteLedgerRepeat[]): string =>
+  rows.length === 0
+    ? ''
+    : ` · seen_before=${rows.map(r => `${r.op} (${r.firstSightings.map(sightingOf).join(', ')})`).join('; ')}`
+
 /** `[r2 facts] personas=member · role_tags=none` (raw facts only: no count of absent cells, no placeholder command). */
 export function renderRoundRawFacts(f: RoundRawFacts): string {
-  return `[${f.roundId} facts] personas=${listOrNone(f.personas)} · role_tags=${listOrNone(f.roleTags)}`
+  const head = `[${f.roundId} facts] personas=${listOrNone(f.personas)} · role_tags=${listOrNone(f.roleTags)}`
+  return `${head}${renderSeenBefore(f.seenBefore)}`
 }
 
 /**
@@ -73,6 +82,7 @@ export function foldExploreRound(o: {
     roundId,
     personas,
     roleTags,
+    seenBefore: delta.seenBefore,
   })
   return {
     ...o.outcome,

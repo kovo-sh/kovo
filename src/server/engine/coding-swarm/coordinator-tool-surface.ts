@@ -84,7 +84,8 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
       lead: {
         type: 'integer',
         description:
-          'Optional board seq of a kovo-board lead (#N) the worker follows up; its area must overlap the lead area.',
+          'Optional board seq of a kovo-board lead (#N) the worker follows up: any area for a lead that ' +
+          'names a route, else one overlapping the lead area.',
       },
       attempt: {
         type: 'object',

@@ -50,6 +50,15 @@ export function unsentWriteSiblingsOf(
   return unprobedRoutes.filter(op => isStateChangingOp(op) && shapes.has(opShapeOf(op)))
 }
 
+/**
+ * Whether the wire answers of an explored route retire it from `unprobedRoutes`: any answer retires a read, but a
+ * state-changing route every sighting of which was a `4xx` (a malformed body, a refused persona, a missing id) never
+ * reached its effect, so it stays owed.
+ */
+export const wireRetiresRoute = (e: ObservedRouteEntry): boolean =>
+  !isStateChangingMethod(e.method) ||
+  [...e.sightings.values()].some(s => s.status < 400 || s.status >= 500)
+
 /** One wire-observed `GET` id route with no state-changing method sent on its shape (a `RouteStrataGap` row). */
 export interface ObservedReadOnlyIdRouteGap {
   readonly kind: 'observed_read_only_id_route'
@@ -67,8 +76,9 @@ interface ObservedRouteEntry {
 const ID_WRITE_CLASSES: readonly (readonly string[])[] = [['PUT', 'PATCH'], ['DELETE']]
 
 /**
- * RECALL-UNLOCK S1 + W3-2: the spec-less write-sibling fact (`observed_read_only_id_routes`). With no discovered write
- * route (no spec / wire-index write), the method-exact join above is vacuous, so the raw wire fact is every live-`2xx`
+ * RECALL-UNLOCK S1 + W3-2: the spec-less write-sibling fact (`observed_read_only_id_routes`). On a shape with no
+ * discovered write route (the caller drops the others) the method-exact join above is vacuous, so the raw wire fact is
+ * every live-`2xx`
  * `GET` on an object-id shape (`{id}` segment, the canonical route normalizer's fold) whose shape no prove named a
  * state-changing op on and on which explore rounds have not yet sent BOTH an update (`PUT` / `PATCH`) and a `DELETE`
  * (any status): method-exact, so a refused `PATCH` never silences an unsent `DELETE`. One row per shape, ledger order.

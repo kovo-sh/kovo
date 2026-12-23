@@ -56,9 +56,10 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   untested_strata_ops: 'operations missing a configured (tenant, role) stratum',
   unprobed_routes:
     'declared-spec/wire/served-spec METHOD /template no explore round sent, no prove named',
-  unprobed_write_routes: 'unprobed_routes not GET / HEAD / OPTIONS',
+  unprobed_write_routes: 'unprobed_routes not GET / HEAD / OPTIONS (only-4xx writes stay)',
   notfound_only_routes: 'explored routes that only ever answered 404',
-  no_write_sibling: 'GET collections with no POST/PUT/PATCH/DELETE sent on them or their /:id',
+  no_write_sibling:
+    'live GETs whose POST/PUT/PATCH/DELETE (own path or /:id) are unsent or only 4xx',
   prove_thrash_max: '<n>(<op>) the never-confirmed operation with the most proves',
   route_coverage:
     'path of route-coverage.json: full unprovedLive2xxOps, routeStrataGaps, untouchedDirs, unprobedRoutes, ' +
@@ -74,7 +75,8 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
 export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
-    'Each [host progress] line appends your footer: the first carries every fact, later ones only changed facts ' +
+    'Each [host progress] line appends your footer: the first carries every fact, later ones only left, ' +
+    'idle_worker_slots, unprobed_write_routes and changed facts ' +
     '(one that drops out reads <key>=none: now zero / cleared); zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`
   )

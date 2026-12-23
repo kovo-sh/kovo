@@ -290,6 +290,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     const wireLeads = { rt: srt, board: ctx.board, workerId: HOST_ID, area: ROOT_AREA }
     const onAnomaly = (a: Parameters<typeof postWireFactLead>[1]) => postWireFactLead(wireLeads, a)
     const routeLedger = new SwarmRouteLedger({ target: cfg.target, counter, personas, onAnomaly })
+    routeLedger.foldProveSightings(FLOOR_ID, FLOOR_ID, ctx.ledger.floorSightings)
     const kernel: MinimalSwarmRuntime['kernel'] = {
       ...srt.kernel,
       runProofScript: async input => {

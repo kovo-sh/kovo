@@ -248,6 +248,9 @@ export function canonicalLeaseArea(raw: string): string | null {
 /** W5-5: the whole-target wildcard area (the Root's own and its host wire-fact leads'): it overlaps every area. */
 export const WHOLE_TARGET_LEASE_AREA = 'whole-target'
 
+/** The area of a host lead no worker's delta carries: only the Root (a full-board reader) sees it. */
+export const ROOT_ONLY_LEAD_AREA = 'root-only'
+
 /** Is `area` the whole-target wildcard (canonical or trimmed legacy text)? */
 export const isWholeTargetArea = (area: string): boolean =>
   (canonicalLeaseArea(area) ?? area.trim()) === WHOLE_TARGET_LEASE_AREA
@@ -739,7 +742,8 @@ export class SwarmBoard {
     const overlapsOwn = (area: string | undefined): boolean =>
       area !== undefined && own.some(a => leaseAreasOverlap(a, area))
     const verifies = this.spawnModes.get(workerId) !== 'audit'
-    const leadReaches = (targetArea: string): boolean => verifies && overlapsOwn(targetArea)
+    const leadReaches = (targetArea: string): boolean =>
+      verifies && targetArea !== ROOT_ONLY_LEAD_AREA && overlapsOwn(targetArea)
     const relevant = (e: SwarmBoardEvent): boolean => {
       if (e.kind === 'note') return noteReaches(e, workerId, leadReaches)
       if (e.workerId === workerId) return false

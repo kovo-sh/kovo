@@ -199,17 +199,18 @@ describe('composite (area, lens, attempt slot) leases', () => {
     )
   })
 
-  it('follows one board lead (#seq) whose area overlaps the spawn; refuses a non-lead or disjoint seq', async () => {
+  it('follows one board lead (#seq): any area when it names a route, else an overlapping one; refuses a non-lead', async () => {
     const { spawn, board, launched } = harness()
     board.postNote('w9', 'plain note')
     board.postLead('w9', 'src/items', 'owner check skipped', {
       route: 'GET /items/1',
       oracle: 'bola',
     })
+    board.postLead('w9', 'src/items', 'free-text hunch')
     assert.match(await spawn({ area: 'src/items', lead: 1 }), /board #1 is not a kovo-board lead/)
     assert.match(
-      await spawn({ area: 'src/web', lead: 2 }),
-      /does not overlap lead #2 area 'src\/items'/,
+      await spawn({ area: 'src/web', lead: 3 }),
+      /does not overlap lead #3 area 'src\/items'/,
     )
     assert.match(
       await spawn({ area: 'src/items', lead: 2, attempt: { group: 'L2', k: 2 } }),

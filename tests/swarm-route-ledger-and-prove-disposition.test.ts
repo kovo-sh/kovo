@@ -259,6 +259,7 @@ describe('(b) foldExploreRound host notes', () => {
         roundId: 'r1',
         personas: ['admin'],
         roleTags: ['owner'],
+        seenBefore: [],
       }),
       '[r1 facts] personas=admin · role_tags=owner',
     )
