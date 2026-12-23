@@ -152,7 +152,6 @@ function frozenListArray(node: ts.Node): ts.ArrayLiteralExpression | null {
   return ts.isArrayLiteralExpression(inner) && literalArrayCount(inner) > 0 ? inner : null
 }
 
-
 function isMapEntries(node: ts.Node): boolean {
   if (
     !ts.isNewExpression(node) ||
