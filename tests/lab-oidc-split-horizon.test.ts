@@ -1,7 +1,7 @@
 /**
  * c57 M2 split-horizon resolver: one `LabExtResolverMap` drives Chromium's reach of `mock-idp:8080` (loopback-proxy
- * virtual upstreams, `virtualUpstreams()`, wired into the Mode 2 cross-site proxy; no `--host-resolver-rules`), the host
- * Node transport (`PersonaAuthManager` egress), and sandbox `--add-host` entries, so the OIDC `iss` the container
+ * virtual upstreams, `virtualUpstreams()`, wired into the Mode 2 cross-site proxy; no `--host-resolver-rules`) and the
+ * host Node transport (`PersonaAuthManager` egress), so the OIDC `iss` the container
  * back-channel sees over the AF_UNIX relay is byte-identical to what host clients see over `mock-idp:8080`.
  */
 import assert from 'node:assert/strict'
@@ -25,7 +25,6 @@ import { idpIssuanceLedgerPlane } from '../src/server/runtime/lab/ext-oidc-issua
 import { LabExtResolverMap } from '../src/server/runtime/lab/lab-ext-resolver.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import type { LabExternalEndpoints } from '../src/server/runtime/lab/lab-external-host.ts'
-import { withLabExtHostEntries } from '../src/server/runtime/sandbox/worker-backend-docker.ts'
 
 const ISSUER = 'http://mock-idp:8080'
 const EXT_ORIGIN = 'http://kovo-ext:8081'
@@ -85,7 +84,7 @@ function viaSocket(path: string): Promise<Buffer> {
 }
 
 describe('LabExtResolverMap renders one mapping for every client', () => {
-  test('Chromium virtual upstreams, sandbox add-host entries, and the Node transport agree on alias -> 127.0.0.1', () => {
+  test('Chromium virtual upstreams and the Node transport agree on alias -> 127.0.0.1', () => {
     const idpPort = endpoints.oidc.loopback?.port
     const extPort = endpoints.http.loopback?.port
     assert.deepEqual(
@@ -98,17 +97,8 @@ describe('LabExtResolverMap renders one mapping for every client', () => {
     const chromium = [...map.virtualUpstreams()].map(
       ([key, upstream]) => `${new URL(key).hostname}=${upstream.host}`,
     )
-    const addHost = map.sandboxAddHostArgs()
-    assert.deepEqual(addHost, [
-      '--add-host',
-      'mock-idp:127.0.0.1',
-      '--add-host',
-      'kovo-ext:127.0.0.1',
-    ])
-    const sandbox = addHost.filter((_, i) => i % 2 === 1).map(entry => entry.replace(':', '='))
     const node = map.bindings().map(b => `${b.alias}=${b.address}`)
     assert.deepEqual(chromium, node)
-    assert.deepEqual(sandbox, node)
     assert.ok(map.handles(new URL(`${ISSUER}/x`)))
     assert.ok(!map.handles(new URL('http://example.com:8080/')))
   })
@@ -144,44 +134,6 @@ describe('LabExtResolverMap renders one mapping for every client', () => {
     await assert.rejects(
       map.fetch(new URL('http://example.com:8080/'), {}, LIMITS),
       /not a bound lab HTTP alias/,
-    )
-  })
-
-  test('sandbox create args keep --network none and gain only the alias entries', () => {
-    const base = [
-      'container',
-      'create',
-      '--network',
-      'none',
-      '--user',
-      '10001:10001',
-      '--cap-drop',
-      'ALL',
-      'img',
-    ]
-    assert.deepEqual(withLabExtHostEntries(base, map), [
-      'container',
-      'create',
-      '--network',
-      'none',
-      '--add-host',
-      'mock-idp:127.0.0.1',
-      '--add-host',
-      'kovo-ext:127.0.0.1',
-      '--user',
-      '10001:10001',
-      '--cap-drop',
-      'ALL',
-      'img',
-    ])
-    assert.throws(
-      () => withLabExtHostEntries(['container', 'create', '--network', 'host', 'img'], map),
-      /network none/,
-    )
-    assert.throws(() => withLabExtHostEntries(['container', 'create', 'img'], map), /network none/)
-    assert.throws(
-      () => withLabExtHostEntries([...base.slice(0, -1), '--add-host', 'x:10.0.0.1', 'img'], map),
-      /network none/,
     )
   })
 })

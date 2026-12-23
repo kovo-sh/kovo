@@ -8,7 +8,6 @@ import {
   releaseLabNetworkSubnet,
 } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import {
-  acquireLabNetworkLivenessLock,
   createLabSocketDir,
   probeAndCleanupStaleUnixSocket,
 } from '../src/server/runtime/lab/lab-socket-dir.ts'
@@ -165,49 +164,35 @@ test('socket dirs stay under 64B so child sockets fit AF_UNIX sun_path', t => {
   assert.equal(existsSync(owner.dir), false)
 })
 
-test('the kernel-held liveness lock blocks a second holder and releases cleanly', async t => {
+test('the stale-socket probe reports a live holder without unlinking it', async t => {
   const dir = createLabSocketDir({ baseDir: shortBase(t), access: { kind: 'owner_only' } })
-  const lockPath = dir.socketPath('net.lock.sock')
-  const host = fromTest(t)
-  const first = await acquireLabNetworkLivenessLock(lockPath, host)
-  assert.equal(first.staleRecovered, 0)
-  assert.equal(lstatSync(lockPath).mode & 0o777, 0o600)
-  assert.deepEqual(await probeAndCleanupStaleUnixSocket(lockPath), { kind: 'live' })
-  await assert.rejects(
-    acquireLabNetworkLivenessLock(lockPath, host),
-    (err: Error & { code?: string }) => {
-      assert.equal(err.code, 'LAB_NETWORK_LOCK_HELD')
-      return true
-    },
-  )
-  assert.ok(existsSync(lockPath), 'a refused acquirer never unlinks the live holder')
-  await first.release()
-  await first.release()
-  assert.equal(existsSync(lockPath), false, 'release unlinks the lock socket')
-  assert.deepEqual(await probeAndCleanupStaleUnixSocket(lockPath), { kind: 'absent' })
-  const second = await acquireLabNetworkLivenessLock(lockPath, host)
-  await second.release()
+  const socketPath = dir.socketPath('oob.sock')
+  const holder = await listenDisposable(fromTest(t), (_req, res) => res.end(), { socketPath })
+  assert.deepEqual(await probeAndCleanupStaleUnixSocket(socketPath), { kind: 'live' })
+  assert.ok(existsSync(socketPath), 'a probe never unlinks the live holder')
+  await holder.close()
+  assert.deepEqual(await probeAndCleanupStaleUnixSocket(socketPath), { kind: 'absent' })
 })
 
-test("a dead holder's stale socket (ECONNREFUSED) is unlinked and the lock re-acquired", async t => {
+test("a dead holder's stale socket (ECONNREFUSED) is unlinked; a non-socket never is", async t => {
   const dir = createLabSocketDir({ baseDir: shortBase(t), access: { kind: 'owner_only' } })
-  const lockPath = dir.socketPath('net.lock.sock')
+  const socketPath = dir.socketPath('oob.sock')
   // Simulate a holder that died without unlinking: hard-link a bound socket inode, then close its listener.
   const dying = await listenDisposable(fromTest(t), (_req, res) => res.end(), {
     socketPath: dir.socketPath('dying.sock'),
   })
-  linkSync(dying.socketPath, lockPath)
+  linkSync(dying.socketPath, socketPath)
   await dying.close()
-  assert.ok(lstatSync(lockPath).isSocket(), 'stale socket inode left behind')
-
-  const lock = await acquireLabNetworkLivenessLock(lockPath, fromTest(t))
-  assert.equal(lock.staleRecovered, 1)
-  assert.deepEqual(await probeAndCleanupStaleUnixSocket(lockPath), { kind: 'live' })
-  await lock.release()
+  const stale = lstatSync(socketPath)
+  assert.ok(stale.isSocket(), 'stale socket inode left behind')
+  assert.deepEqual(await probeAndCleanupStaleUnixSocket(socketPath), {
+    kind: 'stale_removed',
+    inode: stale.ino,
+  })
+  assert.equal(existsSync(socketPath), false, 'dead leftover cleared for the next bind')
 
   const plain = dir.socketPath('plain.sock')
   writeFileSync(plain, 'not a socket')
   await assert.rejects(probeAndCleanupStaleUnixSocket(plain), /not an AF_UNIX socket inode/)
-  await assert.rejects(acquireLabNetworkLivenessLock(plain, fromTest(t)), /not an AF_UNIX socket/)
   assert.ok(existsSync(plain), 'a non-socket file is never removed')
 })
