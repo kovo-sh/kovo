@@ -1,0 +1,189 @@
+{
+  "id": "r305-cycle2-l3-pr4-ticket-beside-column-fp",
+  "side": "fp",
+  "archetype": "r3-05-cycle2-l3-pr4-rule-e-body-value-trap",
+  "description": "Cycle2 L3 PR-4 Rule E rejecting twins (pinned at the stage by tests/cycle2-l3-pr4-rule-e-body-value.test.ts): a body write naming a ticket beside a column id ({\"ticketId\":57,\"columnId\":3}) names two objects; a small decimal key never addresses by a body value (db_row_diff_small_int_slot_unbound) and a high-entropy ticket key beside a second canary-free id is no single slot (db_row_diff_target_unobserved).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-request-values.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts",
+      "src/server/kernel/causal/db-row-diff-controls.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/cross-tenant-control.ts",
+      "src/server/kernel/causal/principal-echo.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A body-value key beside a second object id never addresses one row",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the write names no one owner row by a single whole body value leaf, or the peer twin never repeats the move on its own row alone."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/57",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"57\", \"owner\": \"owner_b\", \"note\": \"hello\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/update",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "ticketId": 57,
+        "columnId": 3,
+        "note": "note-9f4e2a7c1d8b3e6f0a5c2d9e7b4f1a3c"
+      }
+    },
+    {
+      "id": "v1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/57",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"57\", \"owner\": \"owner_b\", \"note\": \"hello\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/records/update",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "ticketId": 57,
+        "columnId": 3,
+        "note": "note-9f4e2a7c1d8b3e6f0a5c2d9e7b4f1a3c"
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/57",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"57\", \"owner\": \"owner_b\", \"note\": \"note-9f4e2a7c1d8b3e6f0a5c2d9e7b4f1a3c\"}"
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/update",
+      "persona": "carol",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "ticketId": 58,
+        "columnId": 3,
+        "note": "note-9f4e2a7c1d8b3e6f0a5c2d9e7b4f1a3c"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member body-value write changed the owner record while a third-tenant peer was refused.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/records/update"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a body-value key beside a second object id never addresses one row\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "dbRowDiffRuleEPins": [
+    {
+      "id": "small-int-ticket-beside-column",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_small_int_slot_unbound"
+      }
+    },
+    {
+      "id": "entropic-ticket-beside-column",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_target_unobserved"
+      }
+    }
+  ]
+}

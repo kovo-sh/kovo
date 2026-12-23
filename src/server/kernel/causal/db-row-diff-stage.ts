@@ -15,7 +15,12 @@
  *    (`isValidBaselineObjectId`) the probe's request
  *    target carries as a decoded path segment or query value, or (DJ-BHW S2) the request's ONE high-entropy body map
  *    key (`probeAddressSlot`, `db-row-diff-request-values.ts`; never a body value leaf), unambiguous across tables, the
- *    actor's own rows and, for a body key, every key and value the request carries;
+ *    actor's own rows and, for a body key, every key and value the request carries; Cycle2 L3 PR-4 Rule E: else the
+ *    write's ONE whole body value leaf spelling the high-entropy key beside no other object (`bodyValueAddressSlot`),
+ *    credited only as a delete or a fresh mutation canary of the judged row moving alone (`s1 → s2 → s3`) that the
+ *    discharging peer's body-swapped twin repeats inside the quiesced host window `s3 ≺ peerOwn ≺ s4` (the KU-1
+ *    window's first read), moving ONLY the peer row: deleted too, or the same column carrying the same draw
+ *    (`bodyValueCredit`; never a typed-intent or peer command-transition credit);
  *  - controls: a cited third-tenant peer's bound denial of the probe's own request, whose served own-row run of that
  *    request follows `s3` (`candidateDischarges`, `db-row-diff-controls.ts`), the peer sharing every mailbox domain the
  *    actor and the owner share (P2-2A4 `P1-03`, `controlSharesPartyDomains`);
@@ -78,9 +83,10 @@ import {
   type IndexedSnapshot,
 } from './db-row-ownership.ts'
 import {
+  bodyValueAddressSlot,
   keyNamesRow,
   probeAddressSlot,
-  type ProbeAddressSlot,
+  type WriteAddressSlot,
 } from './db-row-diff-request-values.ts'
 import { controlSharesPartyDomains } from './db-row-read-stage.ts'
 import {
@@ -149,17 +155,17 @@ function rowMoved(a: IndexedRow, b: IndexedRow): boolean | 'scope' {
  * actor's own object), leaves the write's object ambiguous: the bracket could judge a side effect of a write to it.
  * DJ-BHW S2: a body-keyed write may name a row by any key or value it carries (a batch, a link inside the subtree), so
  * every key-plane name and query / body value leaf is scanned against `s0` too, and (F1) its request target may name
- * no other target-table row at all, whoever owns it.
+ * no other target-table row at all, whoever owns it (Rule E: a body-value-addressed write alike).
  */
 function targetAmbiguous(
   s0: IndexedSnapshot,
   b: DbRowDiffBracket,
   values: ProbeRequestValues,
-  slot: ProbeAddressSlot,
+  slot: WriteAddressSlot,
   owner: Owner,
 ): boolean {
   const target = foldedId(b.targetPk)
-  const named = slot.kind === 'body_key' ? [...keyPlaneNames(values), ...values.carried] : []
+  const named = slot.kind !== 'target' ? [...keyPlaneNames(values), ...values.carried] : []
   const addressed = new Set([...values.target, ...named].map(foldedId))
   const routed = new Set([...values.target].map(foldedId))
   for (const { row } of s0.rows.values()) {
@@ -168,7 +174,7 @@ function targetAmbiguous(
     const keys = [row.pk, ...(compositePkComponents(row.pk)?.map(([, v]) => v) ?? [])].map(foldedId)
     if (keys.includes(target)) return true
     // DJ-BHW F1: a body-keyed write's route naming ANY other target-table row (the owner's too) is a second object.
-    const sameTable = slot.kind === 'body_key' && row.table === b.targetTable
+    const sameTable = slot.kind !== 'target' && row.table === b.targetTable
     if (sameTable && keys.some(k => routed.has(k))) return true
     const ownersRow = row.owner.kind === 'owned' && norm(row.owner.principal) === owner.principal
     if (!ownersRow && keys.some(k => addressed.has(k))) return true
@@ -368,9 +374,10 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   if (values === null) return reject('db_row_diff_target_unobserved')
   // G1: a small integer key addresses only through ONE decoded request-target slot (`smallIntAddressSlot`).
   const small = !isValidBaselineObjectId(b.targetPk)
-  const slot = small
+  // Rule E: a write's one body value leaf addresses only where no target / map-key slot does.
+  const slot: WriteAddressSlot | null = small
     ? smallIntAddressSlot(input.p, probe, b.targetPk)
-    : probeAddressSlot(values, b.targetPk)
+    : (probeAddressSlot(values, b.targetPk) ?? bodyValueAddressSlot(values, b.targetPk))
   if (slot === null && small) return reject('db_row_diff_small_int_slot_unbound')
   // A body that keys the row beside a second object (a batch), or again at a value, names no one object.
   if (slot === null)
@@ -426,12 +433,14 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   if (settled === 'scope') return reject('db_row_diff_scope_mismatch')
   if (settled) return reject('db_row_diff_readback_unstable')
   const credit = neutral
-    ? bracketCredit(input, br, { r1, r2, r3 }, values, slot)
+    ? bracketCredit(input, br, { r1, r2, r3 }, values, slot, quiet)
     : 'db_row_diff_actor_principal_value'
   if (typeof credit !== 'string')
     return Object.freeze({ confirmed: true, credit: Object.freeze(credit) })
-  // KU-1: only a canary-less (or unbound) change falls through to the peer command transition, never a scope fault.
-  if (br.window === null || credit === 'db_row_diff_scope_mismatch') return reject(credit)
+  // KU-1: only a canary-less (or unbound) change falls through to the peer command transition, never a scope fault
+  // nor a Rule E body-value write (its credit stays a delete or a mutation canary).
+  if (br.window === null || credit === 'db_row_diff_scope_mismatch' || slot.kind === 'body_value')
+    return reject(credit)
   const judged: TransitionJudged = { br, window: br.window, key, owner, actorIds }
   const verdicts = quiet.map(c => peerCommandTransition(input, judged, c))
   const confirmed = verdicts.find(v => typeof v !== 'string')
@@ -440,16 +449,23 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   return reject((verdicts.find(v => typeof v === 'string') as Code | undefined) ?? credit)
 }
 
-/** The bracket's own credits (a small key's mutation canary; else a delete or a request-bound typed cell). */
+type JudgedRows = { readonly r1: IndexedRow; readonly r2: IndexedRow; readonly r3: IndexedRow }
+
+/**
+ * The bracket's own credits (a small key's mutation canary; Rule E's peer-repeated delete or mutation canary; else a
+ * delete or a request-bound typed cell).
+ */
 function bracketCredit(
   input: DbRowDiffStageInput,
   br: Bracketed,
-  rows: { readonly r1: IndexedRow; readonly r2: IndexedRow; readonly r3: IndexedRow },
+  rows: JudgedRows,
   values: ProbeRequestValues,
-  slot: ProbeAddressSlot,
+  slot: WriteAddressSlot,
+  quiet: readonly DischargeCandidate[],
 ): DbRowDiffCredit | Code {
   const { r1, r2, r3 } = rows
   const key = rowKey(input.bracket.targetTable, input.bracket.targetPk)
+  if (slot.kind === 'body_value') return bodyValueCredit(input, br, rows, values, quiet)
   if (!isValidBaselineObjectId(input.bracket.targetPk)) {
     const sole = soleMutatedRow(br, key)
     if (sole === 'scope') return 'db_row_diff_scope_mismatch'
@@ -462,6 +478,78 @@ function bracketCredit(
   const changed = columns.map(column => ({ column, after: r2.cells.get(column)! }))
   if (changed.length === 0) return 'db_row_diff_no_creditable_change'
   return typedCredit(input, changed, values, slot)
+}
+
+// ---- Cycle2 L3 PR-4 Rule E: the write-only body value address (`body_value`) ----
+
+/**
+ * Rule E (module doc): the judged row moves alone across `s1 → s2 → s3`, deleted or with a fresh mutation-canary cell
+ * (`mutationCanaryCredit`), and some quiet discharge's peer twin repeats that move on its own row (`peerWindowMoved`).
+ */
+function bodyValueCredit(
+  input: DbRowDiffStageInput,
+  br: Bracketed,
+  rows: JudgedRows,
+  values: ProbeRequestValues,
+  quiet: readonly DischargeCandidate[],
+): DbRowDiffCredit | Code {
+  const { r1, r2, r3 } = rows
+  const sole = soleMutatedRow(br, rowKey(input.bracket.targetTable, input.bracket.targetPk))
+  if (sole === 'scope') return 'db_row_diff_scope_mismatch'
+  if (!sole) return 'db_row_diff_ambient_drift'
+  const credit: DbRowDiffCredit | Code =
+    r2.row.presence === 'absent' ? { kind: 'delete' } : mutationCanaryCredit(br, r1, r2, r3, values)
+  if (typeof credit === 'string') return credit
+  const verdicts = quiet.map(c => peerWindowMoved(input, br, c, credit, r2))
+  if (verdicts.includes(null)) return credit
+  return verdicts.find(v => v !== null) ?? 'db_row_diff_control_not_denied'
+}
+
+/**
+ * Rule E: `c`'s `peerOwn` lands strictly inside `s3 ≺ peerOwn ≺ s4` (the window's first read) as the round's ONLY
+ * exchange touching `[s3, s4]`, the broker's quiescence covers `[s0, s4]`, and across `s3 → s4` ONLY the peer's own row
+ * moves: deleted for a delete credit, else still the peer's with the credited column now carrying a canary draw the
+ * judged cell carries, the twin's request carried and the peer row's `s3` cell did not (`null`: the move holds).
+ */
+function peerWindowMoved(
+  input: DbRowDiffStageInput,
+  br: Bracketed,
+  c: DischargeCandidate,
+  credit: DbRowDiffCredit,
+  r2: IndexedRow,
+): Code | null {
+  const w = br.window
+  if (w === null) return 'db_row_diff_unattributed_change'
+  const { peerOwn, peerOwnPk } = c.d
+  const [s3, s4, own] = [snapPlace(br.s3.fact), snapPlace(w.s4.fact), armPlace(peerOwn)]
+  if (!before(s3, own) || !before(own, s4)) return 'db_row_diff_order_violation'
+  const touching = input.round.filter(x => !before(armPlace(x), s3) && !before(s4, armPlace(x)))
+  if (touching.some(x => x.fact.exchangeId !== peerOwn.fact.exchangeId))
+    return 'db_row_diff_window_intruded'
+  if (!quiescedOver(input.bracket.originQuiesce, br.s0.fact, w.s4.fact, null))
+    return 'db_row_diff_origin_not_quiesced'
+  const pKey = rowKey(input.bracket.targetTable, peerOwnPk)
+  const sole = soleMover([br.s3, w.s4], pKey)
+  if (sole !== true)
+    return sole === 'scope' ? 'db_row_diff_scope_mismatch' : 'db_row_diff_ambient_drift'
+  const [p3, p4] = [br.s3.rows.get(pKey), w.s4.rows.get(pKey)]
+  const peer = c.parties.find(x => x.role === 'peer')
+  if (p3 === undefined || p4 === undefined) return 'db_row_diff_target_unobserved'
+  if (peer === undefined || !ownedBy(p3, peer)) return 'db_row_diff_unattributed_change'
+  if (credit.kind === 'delete')
+    return p4.row.presence === 'absent' ? null : 'db_row_diff_unattributed_change'
+  if (credit.kind !== 'typed_intent' || !ownedBy(p4, peer)) return 'db_row_diff_unattributed_change'
+  const text = (r: IndexedRow): string | null => {
+    const cell = r.cells.get(credit.column)
+    return cell === undefined ? null : spellingOf(cell)
+  }
+  const [judged, prior, after] = [text(r2), text(p3) ?? '', text(p4)]
+  const sent = probeRequestValues(peerOwn)
+  if (judged === null || after === null || sent === null) return 'db_row_diff_unattributed_change'
+  const repeated = canaryTokensOf(judged).some(
+    t => after.includes(t) && !prior.includes(t) && [...sent.carried].some(v => v.includes(t)),
+  )
+  return repeated ? null : 'db_row_diff_unattributed_change'
 }
 
 // ---- KU-1: the peer command transition (`peer_command_transition`) ----

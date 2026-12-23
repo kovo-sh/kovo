@@ -769,6 +769,23 @@ describe('DJ-DBDIFF S1 fix-forward: control and probe bind to the judged row', (
     assert.equal(miss(r).reason, 'db_row_diff_target_unobserved')
   })
 
+  test('clean twin (Cycle2 L3 PR-4 Rule E): a body value key beside a second id, or canary-less, never credits', () => {
+    const beside = wire(ACTOR, 'PATCH', '/api/records/update', 200, {
+      id: PK,
+      assignee_id: ASSIGNEE_1,
+    })
+    assert.equal(
+      miss(settle({ probe: beside, ...relinked, planted: true })).reason,
+      'db_row_diff_target_unobserved',
+    )
+    // The lone whole body value addresses (`bodyValueAddressSlot`), but only a delete or a canary credits it.
+    const lone = wire(ACTOR, 'PATCH', '/api/records/update', 200, { id: PK, exported: 'yes' })
+    assert.equal(
+      miss(settle({ probe: lone, ...relinked, planted: true })).reason,
+      'db_row_diff_unattributed_change',
+    )
+  })
+
   test('clean twin: a low-entropy serial key never credits a write without a mutation canary (G1)', () => {
     const own = wire(ACTOR, 'PATCH', '/api/records/8?page=5', 200, { assignee_id: ASSIGNEE_1 })
     for (const [probe, reason] of [
