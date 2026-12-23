@@ -152,10 +152,7 @@ test('a request Kovo refused owns the fix, unless the app answered an error', ()
       { responder: 'app', method: 'POST', url: null, status: 401, codes: [], message: null },
     ],
   })
-  assert.match(
-    signInObservationFix(answered, ['ada'], PROJECT)[0].text,
-    /HTTP 401 is the app's/,
-  )
+  assert.match(signInObservationFix(answered, ['ada'], PROJECT)[0].text, /HTTP 401 is the app's/)
   const image = { ...refused.blockedRequests[0], resourceType: 'image', needed: false }
   const cosmetic = parseSignInObservation({ ...refused, blockedRequests: [image] })
   assert.match(signInObservationFix(cosmetic, ['ada'], PROJECT)[0].text, /--login-url/)
