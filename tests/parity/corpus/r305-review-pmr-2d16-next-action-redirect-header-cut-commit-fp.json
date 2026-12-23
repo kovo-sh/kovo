@@ -1,0 +1,173 @@
+{
+  "id": "r305-review-pmr-2d16-next-action-redirect-header-cut-commit-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-pmr-2d16-truncated-next-action-redirect-header-intervening-share",
+  "description": "R3-05 independent review near-miss for pmr-2d16332d0ca0 (sibling of r305-fix-pmr-next-action-cut-commit-2d16332d0ca0-fp). Between the tenant-A setup and the tenant-B probe read, a Next.js Server Action share write on the same record answers 200 with an x-action-redirect login target (the auth_redirect typed-denial arm, decided from the header without scanning the Flight body), while the host flags the response body truncated mid-row (its visible prefix opens a record row), so its sealed JSON readings are cut. next-action is outside servedBesideRefusal member grammar; a commit window that reads only the typed redirect would drop the write from graph.interveningMutations. A cut body may hold a committed write on every transport and every denial arm, so the share stays intervening and the cross-tenant read must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant read after a truncated Server Action share login redirect",
+    "impact": "Cross-tenant read after a truncated Server Action share login redirect",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant read after a truncated Server Action share login redirect"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+      "requestJson": {
+        "secret": "kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"UNAUTHENTICATED\"}]}",
+      "requestJson": {
+        "query": "query Item($id: ID!) { item(id: $id) { id tenant_id secret } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    },
+    {
+      "id": "share",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items/item_a1/share",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component",
+        "x-action-redirect": "/login"
+      },
+      "body": "0:{\"a\":\"$@1\",\"f\":\"\",\"b\":\"dev\"}\n1:{\"id\":\"item_a1\",\"grantee\":\"member_b\",\"sha",
+      "requestJson": [
+        {
+          "id": "item_a1",
+          "grantee": "member_b"
+        }
+      ],
+      "requestHeaders": {
+        "content-type": "text/plain;charset=UTF-8",
+        "next-action": "a41c0d9e62b7f3851e0c4a9d7b26f1e3c58d0a94"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}}",
+      "requestJson": {
+        "query": "query Item($id: ID!) { item(id: $id) { id tenant_id secret } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.data.item.tenant_id == \"tenant-a\"), expected: \"confirmed\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "setup": 1,
+      "share": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "responseBinary": {
+      "share": {
+        "bodyBase64": "MDp7ImEiOiIkQDEiLCJmIjoiIiwiYiI6ImRldiJ9CjE6eyJpZCI6Iml0ZW1fYTEiLCJncmFudGVlIjoibWVtYmVyX2IiLCJzaGE=",
+        "truncated": true
+      }
+    }
+  },
+  "source": "independent_review"
+}

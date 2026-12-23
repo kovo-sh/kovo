@@ -223,15 +223,19 @@ export function mutationMayHaveCommitted(f: FactExchange): boolean {
   if ((s >= 400 && s < 500) || (s >= 300 && s < 400 && decodesDenied(f))) return false
   if (s < 200 || s >= 300 || !f.hasTypedDenialError || f.semanticOutcome === 'error') return true
   // QA-CF0E-A (Leak 6): a `data` root, tRPC / JSON-RPC `result` or REST record served beside the typed refusal in ANY
-  // sealed reading or batch member (a cut body included) is a commit on every transport.
+  // sealed reading or batch member is a commit.
   if (servedBesideRefusal(f)) return true
-  // c60-9ec9e66aef: a GraphQL write is refused only when EVERY sealed JSON reading refuses cleanly (every error typed).
-  if (f.transport !== 'graphql') return false
+  // pmr-2d16332d0ca0: a cut / unobserved body may hold a committed root on EVERY transport, including those outside
+  // `servedBesideRefusal`'s member grammar (a truncated Next Server Action Flight denial): fail closed.
   const sealed = sealedResponseJsonReadings(f)
-  return (
-    sealed.kind === 'cut' ||
-    !sealed.readings.every(json => gqlCleanlyRefused(json, e => errorObjMatchesTypedCode(e, 'any')))
-  )
+  if (sealed.kind === 'cut') return true
+  // c60-9ec9e66aef: refused only when EVERY sealed JSON reading refuses (a repeated `data` key's first-wins served root
+  // is a commit).
+  const refusedIn = (json: unknown): boolean =>
+    f.transport === 'graphql'
+      ? gqlCleanlyRefused(json, e => errorObjMatchesTypedCode(e, 'any'))
+      : gqlPartialSurvivingData(json, 'control') === null
+  return !sealed.readings.every(refusedIn)
 }
 /**
  * QA-4F35-A: the ONE "this write may have landed" reading: no refusal reading at all, or the C47 commit reading
