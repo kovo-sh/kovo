@@ -2,7 +2,7 @@
  "id": "r305-seven-link-s2-k11-mixed-race-per-run-target-fp",
  "side": "fp",
  "archetype": "r305-seven-link-s2-k11-mixed-race-per-run-target-fp",
- "description": "Rejecting FP (K11): count_exceeds_serial binds one target per run and one origin + HTTP method across runs; the route may differ across runs only by each run's own attested fresh-state id (folded out of twin identity, operation identity still bound). Parallel arms on mixed state ids, a serial twin on a distinct route, a serial run carrying the parallel run's token (fresh_state_reused), and a serial run on another method or origin never confirm; the confirming twin runs each batch on its own fresh-state id route.",
+ "description": "Rejecting FP (K11): count_exceeds_serial binds one target per run, and across runs the token-folded twin signature plus bindTwins (decoded operation: method, path template, origin); the route may differ across runs only by each run's own attested fresh-state id (folded out of twin identity, operation identity still bound). Parallel arms on mixed state ids, a serial twin on a distinct route, a serial run carrying the parallel run's token (fresh_state_reused), and a serial run on another method or origin never confirm; the confirming twin runs each batch on its own fresh-state id route.",
  "covers": {
   "files": [
    "src/server/kernel/oracles/protocol-state-mixed-race.ts"
@@ -1556,7 +1556,7 @@
    },
    "expected": {
     "confirmed": false,
-    "reasonCode": "mixed_op_race_target_mismatch"
+    "reasonCode": "mixed_op_race_twin_request_mismatch"
    }
   },
   {
@@ -1854,7 +1854,7 @@
    },
    "expected": {
     "confirmed": false,
-    "reasonCode": "mixed_op_race_target_mismatch"
+    "reasonCode": "mixed_op_race_fresh_state_unattested"
    }
   }
  ]

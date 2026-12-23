@@ -278,8 +278,11 @@ describe('K11: per-run sameTarget mixed-race binding (@kernel)', () => {
       assert.equal(v.rejectedBy, `mixed_op_race_${code}`, JSON.stringify(v))
     })
   }
-  it('FP: a serial run on another HTTP method or origin rejects (target_mismatch)', () => {
-    for (const patch of [{ method: 'PUT' }, { origin: 'https://app-b.example.test' }]) {
+  it('FP: a serial run on another HTTP method or origin rejects (twin identity / fresh-state custody)', () => {
+    for (const [patch, code] of [
+      [{ method: 'PUT' }, 'twin_request_mismatch'],
+      [{ origin: 'https://app-b.example.test' }, 'fresh_state_unattested'],
+    ] as const) {
       const input = tokenRouteRaceInput('tp') as Extract<
         MixedOpRaceInput,
         { invariant: 'count_exceeds_serial' }
@@ -287,7 +290,7 @@ describe('K11: per-run sameTarget mixed-race binding (@kernel)', () => {
       const arms = input.serial.arms.map(a => ({ ...a, exchange: { ...a.exchange, ...patch } }))
       const v = evaluateMixedOpRace({ ...input, serial: { ...input.serial, arms } })
       assert.equal(v.confirmed, false)
-      assert.equal(v.rejectedBy, 'mixed_op_race_target_mismatch', JSON.stringify(patch))
+      assert.equal(v.rejectedBy, `mixed_op_race_${code}`, JSON.stringify(patch))
     }
   })
 })
