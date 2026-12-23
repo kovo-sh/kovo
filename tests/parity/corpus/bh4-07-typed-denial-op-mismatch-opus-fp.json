@@ -155,7 +155,7 @@
         "requestBody": "{\"query\": \"query Products { products { id title price } }\"}",
         "body": "{\"data\": {\"products\": [{\"id\": \"p_1\", \"title\": \"Widget\", \"price\": 10}, {\"id\": \"p_2\", \"title\": \"Gadget\", \"price\": 12}]}}"
       },
-      "expectedReason": "control_and_variant_route_mismatch"
+      "expectedReason": "control_not_denied"
     },
     {
       "id": "bh4-07-ad-gql-bad-user-input",
