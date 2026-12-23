@@ -1,0 +1,30 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sign in</title></head>
+<body>
+<form id="sign-in" novalidate>
+  <button type="submit" aria-hidden="true" tabindex="-1" style="position:absolute;width:1px;height:1px;opacity:0"></button>
+  <button type="submit" style="display:none">hidden</button>
+  <label>Email address <input name="identifier" type="email" autocomplete="username"></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+  <button type="button" aria-label="Show password" id="toggle">👁</button>
+  <button id="continue">Continue</button>
+</form>
+<script>
+  const form = document.getElementById('sign-in')
+  // The decoys and Enter submit the form; the form's own submit does nothing (only "Continue" signs in).
+  form.addEventListener('submit', event => event.preventDefault())
+  document.getElementById('toggle').addEventListener('click', () => {
+    const input = form.elements.password
+    input.type = input.type === 'password' ? 'text' : 'password'
+  })
+  document.getElementById('continue').addEventListener('click', async event => {
+    event.preventDefault()
+    const res = await fetch('/api/sign-in', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: form.elements.identifier.value, password: form.elements.password.value }),
+    })
+    if (res.ok) location.assign('/home')
+  })
+</script>
+</body></html>

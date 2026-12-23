@@ -1,14 +1,17 @@
 /**
  * What a failed browser sign-in saw, for the operator (`kovo persona test`): the step it was on, the page it was on,
- * the sign-in page's HTTP status and which sign-in inputs the page rendered. Secret-free by construction: `origin +
- * pathname` only (never query, fragment, userinfo, headers, body or any typed value).
+ * the sign-in page's HTTP status, which sign-in inputs the page rendered and the error answers the app or its identity
+ * provider gave to what the browser typed (`login-observation.ts`). Secret-free by construction: `origin + pathname`
+ * only (never query, fragment, userinfo, headers, body or any typed value).
  */
+import type { SignInErrorResponse } from './login-observation.ts'
 import type { PlaywrightFormPage } from './persona-auth-types.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
 /**
- * The browser sign-in step a failure happened on: opening the sign-in page and finding its form, after the identifier
- * submit (identifier-first), after the password submit, the one-time-code step, or the completion check.
+ * The browser sign-in step a failure happened on, set when the step starts: opening the sign-in page and finding its
+ * form, the identifier step (fill, submit, wait for what follows), the password step, the one-time-code step, or the
+ * completion check.
  */
 export type SignInStep = 'open_sign_in' | 'identifier' | 'password' | 'one_time_code' | 'completion'
 
@@ -28,6 +31,8 @@ export interface SignInObservation {
   readonly httpStatus: number | null
   /** null when the page could no longer be read (closed or crashed), never a guess of what it rendered. */
   readonly inputs: SignInInputs | null
+  /** HTTP error answers to requests that carried a typed sign-in value, in wire order (empty when there were none). */
+  readonly errorResponses: readonly SignInErrorResponse[]
 }
 
 /** The selectors the sign-in strategy looks for, so the observation reports exactly what the strategy searched. */
@@ -52,6 +57,7 @@ export async function observeSignInPage(
   step: SignInStep,
   httpStatus: number | null,
   selectors: SignInSelectors,
+  errorResponses: readonly SignInErrorResponse[],
 ): Promise<SignInObservation> {
   const present = async (selector: string): Promise<boolean> =>
     (await page.locator(selector).first().count()) > 0
@@ -71,5 +77,5 @@ export async function observeSignInPage(
     )
     return null
   })
-  return { step, url: sanitizedOriginPath(page.url()), httpStatus, inputs }
+  return { step, url: sanitizedOriginPath(page.url()), httpStatus, inputs, errorResponses }
 }

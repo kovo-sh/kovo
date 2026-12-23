@@ -48,6 +48,7 @@ import { ExecutionPersonaCustody } from '../src/server/orchestration/execution-p
 import { Store } from '../src/server/store.ts'
 import { loopbackLoginProject } from './helpers/persona-loopback-login-lab.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
+import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -574,6 +575,8 @@ function formLoginBrowser(appOrigin: string): PlaywrightFormBrowserLike {
       count: async () => (present() ? 1 : 0),
       waitFor: settledWaitFor(async () => (present() ? 1 : 0)),
       first: () => locator,
+      and: () => locator,
+      filter: () => locator,
       isVisible: async () => present(),
       fill: async (v: string) => fill?.(v),
       click: async () => click?.(),
@@ -594,6 +597,7 @@ function formLoginBrowser(appOrigin: string): PlaywrightFormBrowserLike {
       if (selector === LOGIN_AFFORDANCES.submitControls[0]) return field(onForm, undefined, submit)
       return field(() => false)
     },
+    getByRole: fakeRoleButtons,
     frames: () => [],
     evaluate: async <T>() => [] as T,
     close: async () => {},

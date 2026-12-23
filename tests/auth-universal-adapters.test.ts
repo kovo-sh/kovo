@@ -40,6 +40,7 @@ import { defaultAuthAdapterRegistry } from '../src/server/boundary/auth/registry
 import { createProjectPersona, updateProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
+import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
 const b64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const jwt = (claims: Record<string, unknown>) =>
@@ -221,6 +222,8 @@ test('browser_session: French login page logs in structurally; cookie provenance
         count: async () => (hit ? 1 : 0),
         waitFor: settledWaitFor(async () => (hit ? 1 : 0)),
         first: () => locator,
+        and: () => locator,
+        filter: () => locator,
         isVisible: async () => Boolean(hit),
         async fill(value: string) {
           if (hit?.attrs.name) fields[hit.attrs.name] = value
@@ -230,6 +233,7 @@ test('browser_session: French login page logs in structurally; cookie provenance
       }
       return locator
     },
+    getByRole: fakeRoleButtons,
     frames: () => [],
     evaluate: async <T>() => ({ captcha: false }) as T,
     async close() {},

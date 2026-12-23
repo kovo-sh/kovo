@@ -1,0 +1,24 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sign in</title></head>
+<body>
+<div>
+  <input id="email" type="email" autocomplete="email">
+  <input id="password" type="password">
+  <p>Press Enter to sign in</p>
+</div>
+<script>
+  // No form and no button: the password field signs in on Enter.
+  document.getElementById('password').addEventListener('keydown', async event => {
+    if (event.key !== 'Enter') return
+    const res = await fetch('/api/sign-in', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        identifier: document.getElementById('email').value,
+        password: document.getElementById('password').value,
+      }),
+    })
+    if (res.ok) location.assign('/home')
+  })
+</script>
+</body></html>

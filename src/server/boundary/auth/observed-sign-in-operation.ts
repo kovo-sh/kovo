@@ -52,7 +52,7 @@ function jsonLeafSlots(value: unknown, pointer: string, out: Array<[RequestSlot,
 }
 
 /** The request body's string value slots: urlencoded form fields, or the string leaves of a JSON document. */
-function bodySlots(exchange: CapturedExchange): Array<[RequestSlot, string]> {
+export function requestBodySlots(exchange: CapturedExchange): Array<[RequestSlot, string]> {
   const body = exchange.requestBody
   if (!body) return []
   if (hasMediaType(exchange.requestHeaders, 'application/x-www-form-urlencoded')) {
@@ -126,7 +126,7 @@ export function deriveSignInOperation(
   const trace = traceCredentialProvenance(transcript)
   const signIns: Array<{ index: number; slots: RequestSlot[] }> = []
   transcript.forEach((exchange, index) => {
-    const slots = bodySlots(exchange)
+    const slots = requestBodySlots(exchange)
       .filter(([, value]) => value === vaultSecret)
       .map(([slot]) => slot)
     if (slots.length === 0) return
@@ -140,7 +140,7 @@ export function deriveSignInOperation(
   const template = transcript[signIn.index]!
   const target = routeOf(template)
   if (!target) return { kind: 'refused', reason: 'no_match' }
-  for (const [, value] of bodySlots(template)) {
+  for (const [, value] of requestBodySlots(template)) {
     if (value === vaultSecret || credentialShape(value) === null) continue
     if (!hasEarlierSource(transcript, signIn.index, value))
       return { kind: 'refused', reason: 'unrefreshable' }

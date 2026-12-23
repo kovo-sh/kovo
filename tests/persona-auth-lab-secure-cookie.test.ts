@@ -34,6 +34,7 @@ import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
+import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
 const SESSION_LINE = 'sid=lab_session_0123456789abcdef; Path=/; HttpOnly; Secure; SameSite=Lax'
 const HOST_PREFIXED_LINE = '__Host-csrf=lab_csrf_0123456789; Path=/; Secure'
@@ -210,6 +211,8 @@ async function signInDroppingCookie(
       count: async () => (present ? 1 : 0),
       waitFor: settledWaitFor(async () => (present ? 1 : 0)),
       first: () => self,
+      and: () => self,
+      filter: () => self,
       isVisible: async () => present,
       fill: async () => {},
       click: submit,
@@ -233,6 +236,7 @@ async function signInDroppingCookie(
           selector === LOGIN_AFFORDANCES.password ||
           selector === LOGIN_AFFORDANCES.submitControls[0],
       ),
+    getByRole: fakeRoleButtons,
     frames: () => [],
     evaluate: async <T>() => [] as T,
     async close() {},

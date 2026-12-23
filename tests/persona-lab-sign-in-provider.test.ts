@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
+import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
 const DATA = mkdtempSync(join(tmpdir(), 'kovo-lab-sign-in-data-'))
 process.env.KOVO_DATA_DIR = DATA
@@ -503,6 +504,12 @@ function clerkSignInBrowser(
     first() {
       return this
     },
+    and() {
+      return this
+    },
+    filter() {
+      return this
+    },
     waitFor: async ({ state, timeout }: { state: string; timeout: number }) => {
       const deadline = Date.now() + timeout
       const want = state === 'attached' || state === 'visible'
@@ -542,6 +549,7 @@ function clerkSignInBrowser(
     evaluate: async (fn: () => unknown) =>
       /localStorage|sessionStorage/.test(fn.toString()) ? {} : [],
     locator,
+    getByRole: fakeRoleButtons,
     close: async () => undefined,
   }
   const context = {
@@ -697,6 +705,7 @@ test('a sign-in form that never renders fails at the sign-in step budget with wh
     url: `${LAB_ORIGIN}/`,
     httpStatus: 200,
     inputs: { identifier: false, password: false, oneTimeCode: false, ssoLink: false },
+    errorResponses: [],
   })
   assert.deepEqual(filled, [], 'nothing is typed into a page without a form')
 })
@@ -738,6 +747,7 @@ test('persona test returns what the failed sign-in saw: the step, the page, its 
     url: `${LAB_ORIGIN}/`,
     httpStatus: 200,
     inputs: none,
+    errorResponses: [],
   })
   assert.match(noForm.authHint, /Could not locate an email\/username or password input/)
 

@@ -84,9 +84,13 @@ export interface PlaywrightFormCookie {
   expires?: number
 }
 
-interface PlaywrightFormLocator {
+export interface PlaywrightFormLocator {
   count(): Promise<number>
   first(): PlaywrightFormLocator
+  /** Playwright `locator.and`: matches of both locators (the submit choice intersects with `getByRole`). */
+  and(other: PlaywrightFormLocator): PlaywrightFormLocator
+  /** Playwright `locator.filter({ visible: true })`: only the visible matches. */
+  filter(options: { visible: true }): PlaywrightFormLocator
   isVisible?(options?: { timeout?: number }): Promise<boolean>
   /** Playwright `locator.waitFor`: resolves once the first match reaches `state`, rejects on `timeout`. */
   waitFor(options: {
@@ -95,7 +99,7 @@ interface PlaywrightFormLocator {
   }): Promise<void>
   fill(value: string, options?: { timeout?: number }): Promise<void>
   click(options?: { timeout?: number }): Promise<void>
-  press?(key: string, options?: { timeout?: number }): Promise<void>
+  press(key: string, options?: { timeout?: number }): Promise<void>
 }
 
 export interface PlaywrightFormPage {
@@ -110,6 +114,8 @@ export interface PlaywrightFormPage {
   ): Promise<void>
   url(): string
   locator(selector: string): PlaywrightFormLocator
+  /** Playwright `page.getByRole`: accessible, non-hidden buttons (the sign-in submit choice). */
+  getByRole(role: 'button', options: { disabled: false }): PlaywrightFormLocator
   frames?(): Array<{ url(): string }>
   mainFrame?(): unknown
   /** Playwright page events: the auth wire observer records `response` custody exchanges through it. */
