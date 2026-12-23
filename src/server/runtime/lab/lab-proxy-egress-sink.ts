@@ -32,6 +32,7 @@ import { readCanaryRelayConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { listenDisposable } from '../disposable-handles.ts'
+import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 
@@ -92,10 +93,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function addressIp(raw: unknown): string {
-  return typeof raw === 'string' ? (raw.split('/')[0] ?? '') : ''
-}
-
 /**
  * Resolve `peerIp` to exactly one container across `networks` (every network the sensor's listener is reachable on) and
  * require this run's host-stamped lab labels; the egress sink, the `kovo-db-tap` and the `kovo-net-sinkhole` host
@@ -121,15 +118,11 @@ export async function attestLabNetworkPeer(
         ['network', 'inspect', '--format', '{{json .Containers}}', network],
         AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
       )
-      const members: unknown = JSON.parse(raw.trim() || 'null')
-      if (!isRecord(members))
-        return fail('attestation_failed', `network ${network} has no container map`)
-      for (const [id, m] of Object.entries(members)) {
-        if (!isRecord(m)) continue
-        if (addressIp(m.IPv4Address) !== input.peerIp && addressIp(m.IPv6Address) !== input.peerIp)
-          continue
-        hits.push({ network, id, name: typeof m.Name === 'string' ? m.Name : '' })
-      }
+      const members = parseNetworkInspectContainers(raw)
+      if (members.kind === 'malformed')
+        return fail('attestation_failed', `network ${network}: ${members.detail}`)
+      for (const m of members.members)
+        if (m.ips.includes(input.peerIp)) hits.push({ network, id: m.id, name: m.name })
     }
     const [hit] = hits
     if (hits.length !== 1 || !hit) {

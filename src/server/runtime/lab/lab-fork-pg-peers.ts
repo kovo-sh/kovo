@@ -27,6 +27,7 @@
 import type { DbPlantExecutor } from './db-plant.ts'
 import { shortId } from './lab-db-anchor.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
+import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import { LAB_LABELS, LAB_RELAY_ROLES } from './lab-proxy-spec.ts'
 import { isPlainHostAlias } from './sandbox-rule-add-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
@@ -83,6 +84,31 @@ async function inspectMember(
   }
 }
 
+/**
+ * The member's endpoint on `networkName`: keyed by network name (Docker, Podman) or, when the caller holds the network's
+ * id, the one endpoint whose `NetworkID` is it. None, or several, is `missing` (the member's live names are unknown).
+ */
+function networkEndpoint(
+  doc: Record<string, unknown>,
+  networkName: string,
+): { readonly kind: 'endpoint'; readonly ep: Record<string, unknown> } | { readonly kind: 'missing' } {
+  const networks = asRecord(asRecord(doc.NetworkSettings).Networks)
+  const byName = networks[networkName]
+  if (byName !== null && typeof byName === 'object' && !Array.isArray(byName))
+    return { kind: 'endpoint', ep: asRecord(byName) }
+  const byId = Object.values(networks)
+    .map(asRecord)
+    .filter(ep => asString(ep.NetworkID) === networkName)
+  const [only] = byId
+  return byId.length === 1 && only !== undefined ? { kind: 'endpoint', ep: only } : { kind: 'missing' }
+}
+
+/** The engine's own container name (Docker answers `/name`, Podman `name`). */
+const inspectedName = (doc: Record<string, unknown>): string => {
+  const raw = asString(doc.Name)
+  return raw.startsWith('/') ? raw.slice(1) : raw
+}
+
 /** Classify every live-network member an isolated fork of `primary` over `servers` would otherwise lose. */
 export async function attestPgForkPeers(
   exec: DbPlantExecutor,
@@ -95,33 +121,42 @@ export async function attestPgForkPeers(
   },
 ): Promise<PgForkPeerAttestation> {
   const { networkName, primary, signal } = input
-  const members = asRecord(
-    await inspectJson(
-      exec,
-      ['network', 'inspect', '--format', '{{json .Containers}}', networkName],
-      signal,
-    ),
-  )
+  const argv = ['network', 'inspect', '--format', '{{json .Containers}}', networkName]
+  assertSandboxRuleArgv(argv, 'lab')
+  const listed = parseNetworkInspectContainers(await exec.run(argv, signal))
+  if (listed.kind === 'malformed')
+    throw new Error(`network inspect ${networkName}: ${listed.detail}`)
   const cloned = new Set(input.servers.flatMap(s0 => s0.spec.aliases))
   const servers = new Set(input.servers.map(s0 => s0.spec.live.container))
+  // The primary itself or a frozen server (each replaced by its clone on the fork bridge).
+  const replaced = (known: readonly string[]): boolean =>
+    known.includes(primary.id) || known.includes(primary.name) || known.some(n => servers.has(n))
   const bridgeable: PgForkBridgePeer[] = []
   const unreachable: string[] = []
-  for (const [id, raw] of Object.entries(members)) {
-    const name = asString(asRecord(raw).Name)
-    const known = [id, name, shortId(id)]
-    if (known.includes(primary.id) || known.includes(primary.name)) continue
-    if (known.some(n => servers.has(n))) continue
-    const label = name === '' ? shortId(id) : name
+  for (const member of listed.members) {
+    const { id } = member
+    if (replaced([id, member.name, shortId(id)])) continue
     const inspected = await inspectMember(exec, id, signal)
     if (inspected.kind === 'uninspectable') {
+      const label = member.name === '' ? shortId(id) : member.name
       unreachable.push(`${label} (uninspectable: ${inspected.detail})`)
       continue
     }
     const { doc } = inspected
+    // An engine whose member map omits the name still names the container in its own inspect.
+    const name = member.name === '' ? inspectedName(doc) : member.name
+    const known = [id, name, shortId(id)]
+    if (name !== member.name && replaced(known)) continue
+    const label = name === '' ? shortId(id) : name
+    const endpoint = networkEndpoint(doc, networkName)
+    if (endpoint.kind === 'missing') {
+      unreachable.push(`${label} (no endpoint on ${networkName})`)
+      continue
+    }
+    const { ep } = endpoint
     const labels = asRecord(asRecord(doc.Config).Labels)
     const kovo = labels[LAB_LABELS.lab] === '1'
     const ours = kovo && labels[LAB_LABELS.run] === input.runId
-    const ep = asRecord(asRecord(asRecord(doc.NetworkSettings).Networks)[networkName])
     const own = new Set(known)
     const served = [
       ...new Set([...asStrings(ep.Aliases), ...asStrings(ep.DNSNames)].filter(n => !own.has(n))),
