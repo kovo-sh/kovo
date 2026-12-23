@@ -251,7 +251,9 @@ describe('mock OIDC issuance ledger', () => {
       )
       host.oidc.upsertClient({ clientId: 'web', clientSecret: 's3cret', redirectUris: [REDIRECT] })
       const emails = new Map([['alice', 'alice@lab.test']])
-      const view = oidcSeedView(host, [{ handle: 'alice' }, { handle: 'bob' }], h => emails.get(h))
+      const view = oidcSeedView(host, { personas: [{ handle: 'alice' }, { handle: 'bob' }] }, h =>
+        emails.get(h),
+      )
       assert.deepEqual(Object.keys(view.subjects), ['alice'])
       const ticket = view.subjects['alice']?.consentTicket ?? ''
       authorize(host.oidc, { login_hint: ticket })
@@ -260,7 +262,7 @@ describe('mock OIDC issuance ledger', () => {
         snapshot.records.map(r => [r.kind, r.sub, r.consent, r.consentPersona]),
         [['code', 'alice', 'consent_ticket', 'alice']],
       )
-      const again = oidcSeedView(host, [{ handle: 'alice' }], h => emails.get(h))
+      const again = oidcSeedView(host, { personas: [{ handle: 'alice' }] }, h => emails.get(h))
       assert.equal(again.issuances.records.length, 1)
       assert.notEqual(again.subjects['alice']?.consentTicket, ticket)
       await host.persist()

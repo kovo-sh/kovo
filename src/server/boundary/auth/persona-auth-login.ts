@@ -69,6 +69,7 @@ import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
+import { answerLabIdp, hasLabIdp, LAB_IDP_FORM, labIdpRequest } from './lab-idp-sign-in.ts'
 
 /** One-time-code input by its HTML autofill token / OTP field name (never by label copy). */
 const OTP_INPUT = 'input[autocomplete="one-time-code"], input[name*="otp" i]'
@@ -328,65 +329,79 @@ export async function browserLoginStrategy(
     const hasCredentialInput = async (): Promise<boolean> =>
       (await page!.locator(emailSelector).first().count()) > 0 ||
       (await page!.locator(passwordSelector).first().count()) > 0
-    await firstReached(
-      page,
-      [renders(emailSelector), renders(passwordSelector), renders(SSO_HANDOFF_LINK)],
-      deps.timeoutMs,
-    )
+    // A lab with Kovo's fake sign-in provider: its page is one more way a sign-in starts (`lab-idp-sign-in.ts`).
+    const { vendorRoutes } = labSignIn
+    const labIdp = hasLabIdp(vendorRoutes)
+    const signInInputs = [
+      renders(emailSelector),
+      renders(passwordSelector),
+      ...(labIdp ? [renders(LAB_IDP_FORM)] : []),
+    ]
+    const atLabIdp = () => labIdpRequest(vendorRoutes, page!.url())
+    await firstReached(page, [...signInInputs, renders(SSO_HANDOFF_LINK)], deps.timeoutMs)
     // A page with no credential inputs that links into an authorization endpoint is an SSO hand-off; a page
     // that already renders a login form is never derailed into a side IdP link (e.g. a social sign-in button).
-    if (!(await hasCredentialInput())) {
+    if (atLabIdp() === null && !(await hasCredentialInput())) {
       const ssoLink = page.locator(SSO_HANDOFF_LINK).first()
-      if ((await ssoLink.count()) > 0) {
-        await ssoLink.click({ timeout: 5_000 })
+      // In such a lab the hand-off may also be the page's one submit button (a "continue with the provider" form).
+      const only = labIdp
+        ? await chooseSubmitControl(page, LOGIN_AFFORDANCES.submitControls)
+        : ({ kind: 'press_enter' } as const)
+      const handOff =
+        (await ssoLink.count()) > 0 ? ssoLink : only.kind === 'click' ? only.control : null
+      if (handOff !== null) {
+        await handOff.click({ timeout: 5_000 })
+        await firstReached(page, signInInputs, deps.timeoutMs)
+      }
+    }
+    const labRequest = atLabIdp()
+    if (labRequest !== null) {
+      step = 'identifier'
+      const account = { email, password }
+      await answerLabIdp(page, vendorRoutes, labRequest, account, deps.timeoutMs)
+    } else {
+      await assertDeclaredFieldRendered(emailField, 'emailField')
+      if (!(await hasCredentialInput())) {
+        throw new PersonaAuthError(
+          'AUTH_FAILED',
+          `Could not locate an email/username or password input on ${validatedLoginUrl}.`,
+        )
+      }
+
+      const emailInput = page.locator(emailSelector).first()
+      if ((await emailInput.count()) > 0) {
+        step = 'identifier'
+        await type(emailInput, email)
+        // Identifier-first IdPs reveal the password step only after submitting the identifier; a single-page
+        // form already renders it, so both fields are filled and submitted once (never an empty password).
+        if (!(await isRenderedInput(page.locator(passwordSelector).first()))) {
+          // A rendered password input is a single-page form, not an identifier-first step: a declared password
+          // field it lacks fails closed here, before any submit could send an empty password.
+          if (
+            passwordField.kind === 'declared' &&
+            (await isRenderedInput(page.locator(LOGIN_AFFORDANCES.password).first()))
+          ) {
+            await assertDeclaredFieldRendered(passwordField, 'passwordField')
+          }
+          await submit(page, emailInput)
+          // The next step is the password page, or an email-code page for a passwordless identifier.
+          await firstReached(page, [renders(passwordSelector), renders(OTP_INPUT)], deps.timeoutMs)
+        }
+      }
+
+      await assertDeclaredFieldRendered(passwordField, 'passwordField')
+      const passwordInput = page.locator(passwordSelector).first()
+      if ((await passwordInput.count()) > 0) {
+        step = 'password'
+        await type(passwordInput, password)
+        await submit(page, passwordInput)
+        // The password page goes away (signed in, or on to a code step) or the code step renders on it.
         await firstReached(
           page,
-          [renders(emailSelector), renders(passwordSelector)],
+          [renders(OTP_INPUT), { selector: passwordSelector, state: 'hidden' }],
           deps.timeoutMs,
         )
       }
-    }
-    await assertDeclaredFieldRendered(emailField, 'emailField')
-    if (!(await hasCredentialInput())) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `Could not locate an email/username or password input on ${validatedLoginUrl}.`,
-      )
-    }
-
-    const emailInput = page.locator(emailSelector).first()
-    if ((await emailInput.count()) > 0) {
-      step = 'identifier'
-      await type(emailInput, email)
-      // Identifier-first IdPs reveal the password step only after submitting the identifier; a single-page
-      // form already renders it, so both fields are filled and submitted once (never an empty password).
-      if (!(await isRenderedInput(page.locator(passwordSelector).first()))) {
-        // A rendered password input is a single-page form, not an identifier-first step: a declared password
-        // field it lacks fails closed here, before any submit could send an empty password.
-        if (
-          passwordField.kind === 'declared' &&
-          (await isRenderedInput(page.locator(LOGIN_AFFORDANCES.password).first()))
-        ) {
-          await assertDeclaredFieldRendered(passwordField, 'passwordField')
-        }
-        await submit(page, emailInput)
-        // The next step is the password page, or an email-code page for a passwordless identifier.
-        await firstReached(page, [renders(passwordSelector), renders(OTP_INPUT)], deps.timeoutMs)
-      }
-    }
-
-    await assertDeclaredFieldRendered(passwordField, 'passwordField')
-    const passwordInput = page.locator(passwordSelector).first()
-    if ((await passwordInput.count()) > 0) {
-      step = 'password'
-      await type(passwordInput, password)
-      await submit(page, passwordInput)
-      // The password page goes away (signed in, or on to a code step) or the code step renders on it.
-      await firstReached(
-        page,
-        [renders(OTP_INPUT), { selector: passwordSelector, state: 'hidden' }],
-        deps.timeoutMs,
-      )
     }
 
     await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
