@@ -94,14 +94,22 @@ describe('(a) a read prove never retires the state-changing methods on the same 
     settleRejected(ledger, 'GET /api/items/1')
     assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/items'])
     settleRejected(ledger, 'DELETE /api/items/1')
-    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/items'], 'one refused actor settles no write')
+    assert.deepEqual(
+      ledger.unprobedRouteFamilies(),
+      ['/api/items'],
+      'one refused actor settles no write',
+    )
     ledger.settleProve(
       proveDispositionOf(
         { oracle: 'cross_tenant_read', opId: 'DELETE /api/items/1' },
         { confirmed: false, reasonCode: 'not_applicable' },
       ),
     )
-    assert.deepEqual(ledger.unprobedRouteFamilies(), [], 'a settled write prove names the write class')
+    assert.deepEqual(
+      ledger.unprobedRouteFamilies(),
+      [],
+      'a settled write prove names the write class',
+    )
   })
 
   test('diversity order: GET attempts on a family never sort its unsent DELETE behind other families', () => {

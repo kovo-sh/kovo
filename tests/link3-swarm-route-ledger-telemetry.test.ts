@@ -84,7 +84,9 @@ const ex = (
   foreignCanaryHits: [],
 })
 
-function harness(onAnomaly: ConstructorParameters<typeof SwarmRouteLedger>[0]['onAnomaly'] = () => {}) {
+function harness(
+  onAnomaly: ConstructorParameters<typeof SwarmRouteLedger>[0]['onAnomaly'] = () => {},
+) {
   const ledger = new SwarmRouteLedger({
     target: TARGET,
     counter: () => {},
@@ -205,7 +207,10 @@ describe('(b) seen_before round footer', () => {
       res.end('{}')
     })
     await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-    t.after(() => server.close())
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
     const target = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     const { rt } = chaosRuntime({ runId: 'link3-floor', target, llm: scripted(() => 'unused') })
     const runLedger = createSwarmRunLedger()
@@ -270,7 +275,10 @@ describe('(d) standing Root footer facts', () => {
       state = next.state
     }
     const cleared = renderRootFooterDelta(footer(''), state)
-    assert.equal(cleared.text, 'left=$1.00 (50%) / 9s idle_worker_slots=2 unprobed_write_routes=none')
+    assert.equal(
+      cleared.text,
+      'left=$1.00 (50%) / 9s idle_worker_slots=2 unprobed_write_routes=none',
+    )
     const later = renderRootFooterDelta(footer(''), cleared.state)
     assert.equal(later.text, 'left=$1.00 (50%) / 9s idle_worker_slots=2')
   })
@@ -297,7 +305,9 @@ describe('(e) browser coverage leads', () => {
     writeFileSync(wireIndexFile, `${JSON.stringify({ ...frame, visit: 'v1', line: 1 })}\n`)
     ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile })
     const leads = () =>
-      board.readDeltaSince(0).events.flatMap(e => (e.kind === 'note' && e.audience === 'lead' ? [e] : []))
+      board
+        .readDeltaSince(0)
+        .events.flatMap(e => (e.kind === 'note' && e.audience === 'lead' ? [e] : []))
     assert.deepEqual(
       leads().map(l => [l.targetArea, l.route]),
       [[ROOT_ONLY_LEAD_AREA, 'GET /api/exports/:id']],
@@ -309,7 +319,11 @@ describe('(e) browser coverage leads', () => {
     assert.ok(typeof focus !== 'string' && focus.lead?.route === 'GET /api/exports/:id')
 
     round('r2', [ex('alice', 'GET', '/api/x/1', 200), ex('bob', 'GET', '/api/x/1', 500)])
-    assert.deepEqual([leadsSeenBy('w1'), leadsSeenBy('w2')], [1, 1], 'a wire differential still fans out')
+    assert.deepEqual(
+      [leadsSeenBy('w1'), leadsSeenBy('w2')],
+      [1, 1],
+      'a wire differential still fans out',
+    )
 
     const free = board.postLead('w1', 'src/api', 'free-text hunch').event.seq
     assert.match(String(parseSpawnFocus({ lead: free }, true, 'web', board)), /does not overlap/)

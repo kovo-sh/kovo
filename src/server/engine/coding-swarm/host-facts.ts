@@ -56,8 +56,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   untested_strata_ops: 'operations missing a configured (tenant, role) stratum',
   unprobed_routes:
     'declared-spec/wire/served-spec METHOD /template no explore round sent, no prove named',
-  unprobed_write_routes:
-    'unprobed_routes not GET / HEAD / OPTIONS (only-4xx writes stay)',
+  unprobed_write_routes: 'unprobed_routes not GET / HEAD / OPTIONS (only-4xx writes stay)',
   notfound_only_routes: 'explored routes that only ever answered 404',
   no_write_sibling:
     'live GETs whose POST/PUT/PATCH/DELETE (own path or /:id) are unsent or only 4xx',

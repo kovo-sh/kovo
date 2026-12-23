@@ -40,7 +40,12 @@ const outcomeOf = (autoSettle: ExploreAutoSettle): ExploreScriptOutcome => ({
   notes: [
     {
       label: 'host.round_facts',
-      detail: renderRoundRawFacts({ roundId: 'r3', personas: ['bob'], roleTags: [], seenBefore: [] }),
+      detail: renderRoundRawFacts({
+        roundId: 'r3',
+        personas: ['bob'],
+        roleTags: [],
+        seenBefore: [],
+      }),
     },
   ],
   exchanges: [

@@ -120,7 +120,14 @@ export interface SwarmRunLedger extends SwarmFloorLedger {
 
 export function createSwarmRunLedger(): SwarmRunLedger {
   const shell = emptyShellHealthTally()
-  return { ...emptySendTally(), turns: 0, ok2xxOps: new Set(), floorSightings: [], confirmedByOracle: {}, shell }
+  return {
+    ...emptySendTally(),
+    turns: 0,
+    ok2xxOps: new Set(),
+    floorSightings: [],
+    confirmedByOracle: {},
+    shell,
+  }
 }
 
 /** One kernel-settled confirmation a worker scored (receipt-bearing; `subject`: its method-exact operation, or `null`). */

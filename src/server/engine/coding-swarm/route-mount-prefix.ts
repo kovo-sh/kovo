@@ -156,7 +156,8 @@ export function discoveredWriteShapeMatcher(
     methods.some(method => {
       const key = routeShapeKeyOf(`${method} ${pathTemplate}`)
       return (
-        writes.has(key) || mountSplitsOf(key, mapPrefixes).some(({ suffix }) => mapShapes.has(suffix))
+        writes.has(key) ||
+        mountSplitsOf(key, mapPrefixes).some(({ suffix }) => mapShapes.has(suffix))
       )
     })
 }
