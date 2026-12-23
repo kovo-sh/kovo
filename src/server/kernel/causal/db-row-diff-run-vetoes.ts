@@ -152,8 +152,14 @@ export function quiescedOver(
   d: PeerDischarge | null,
 ): boolean {
   const done = d === null ? close.span.endOrder : d.peerOwn.fact.hostOrder?.done
+  // DB-BINDING S1: every broker counter is a non-negative safe integer (replayed JSON may carry anything).
+  const tick = (n: unknown): boolean => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
   return (
     q.kind === 'broker_origin_quiesced' &&
+    tick(q.windowStartOrder) &&
+    tick(q.windowEndOrder) &&
+    tick(q.ownMutatingExchanges) &&
+    tick(q.epochDelta) &&
     !q.uncertainEpoch &&
     q.foreignMutationsInWindow === 0 &&
     q.epochDelta === q.ownMutatingExchanges &&

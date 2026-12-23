@@ -124,6 +124,7 @@ function aliasOf(s: Scenario = {}): string | null {
     fallbackId: null,
     pending: pool,
     priorRun: buildOracleFactGraph([]),
+    dbCreate: { kind: 'unattested' as const },
   }
   const shape = { isBaseline: false, unauth: false, peer: false }
   const bind = victimNodeBinding(graph, i, node, shape, VICTIM_NODE_PORT)

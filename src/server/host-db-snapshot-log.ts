@@ -93,9 +93,24 @@ export type DbSnapshotCapture =
 
 /**
  * The bracket slot a snapshot was read for: a write bracket's four reads (and, KU-1, its peer command-transition
- * window's three: `s4` / `s5` after the peer's own-row run, `s6` after its repeat), or a read bracket's two.
+ * window's three: `s4` / `s5` after the peer's own-row run, `s6` after its repeat), a read bracket's two, or an owner
+ * create span's reads (DB-BINDING: `sCreatePre` / `sCreatePost` around the owner's create, `sPreProbe` / `sPostProbe`
+ * around the probe).
  */
-export type DbSnapshotPhase = 's0' | 's1' | 's2' | 's3' | 's4' | 's5' | 's6' | 'sPre' | 'sPost'
+export type DbSnapshotPhase =
+  | 's0'
+  | 's1'
+  | 's2'
+  | 's3'
+  | 's4'
+  | 's5'
+  | 's6'
+  | 'sPre'
+  | 'sPost'
+  | 'sCreatePre'
+  | 'sCreatePost'
+  | 'sPreProbe'
+  | 'sPostProbe'
 
 /**
  * One host-signed snapshot: its read span on the round's host counter, catalog scope and capture. `phase` (when the

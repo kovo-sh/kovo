@@ -423,6 +423,33 @@ function derivePlanted(
   return ok({ observation, cites: [r.value.s] })
 }
 
+/**
+ * DB-BINDING S1: the host's DB span of an owner create `create` and a probe: the create is a recorded owner create, the
+ * probe a host-stamped exchange sent after it completed. The kernel re-judges every DB read (`attestDbOwnerCreate`).
+ */
+function deriveDbCreate(
+  l: BindingLedger,
+  c: Extract<BindingObservationClaim, { readonly kind: 'db_create_span' }>,
+): Derived {
+  const { createExchangeId: create, probeExchangeId: probe } = c.span
+  const m = ownedSend(l, create, false)
+  if (!m.ok) return m
+  const known = recordedCreate(l, create, m.value.owner)
+  if (!known.ok) return known
+  const p = stampedOf(l, probe)
+  if (!p.ok) return p
+  if (!precedes(m.value.s, p.value))
+    return no('not_host_ordered', `probe ${probe} was not sent after create ${create} completed`)
+  const observation = {
+    kind: 'db_create_span' as const,
+    owner: m.value.owner,
+    create,
+    probe,
+    span: c.span,
+  }
+  return ok({ observation, cites: [m.value.s, p.value] })
+}
+
 function derive(l: BindingLedger, c: BindingObservationClaim): Derived {
   switch (c.kind) {
     case 'owner_create':
@@ -437,6 +464,8 @@ function derive(l: BindingLedger, c: BindingObservationClaim): Derived {
       return deriveContainment(l, c)
     case 'planted_row_custody':
       return derivePlanted(l, c)
+    case 'db_create_span':
+      return deriveDbCreate(l, c)
     default:
       return assertNever(c, 'BindingObservationClaim')
   }
@@ -469,6 +498,7 @@ const KIND_RANK: Readonly<Record<BindingObservation['kind'], number>> = {
   bracket_span: 3,
   containment_edge: 4,
   planted_row_custody: 5,
+  db_create_span: 6,
 }
 
 const compareEntries = (a: BindingLedgerEntry, b: BindingLedgerEntry): number => {
@@ -523,6 +553,8 @@ function citedIds(o: BindingObservation): readonly string[] {
       return [o.container, o.child]
     case 'planted_row_custody':
       return [o.readback]
+    case 'db_create_span':
+      return [o.create, o.probe]
     default:
       return assertNever(o, 'BindingObservation')
   }

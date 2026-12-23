@@ -327,10 +327,14 @@ function freshAt(input: PartySource, x: CustodyArm, t: string): boolean {
  * path, query or body (never a header or cookie), fresh at that send (`freshAt`): a value the owner chose, never an id
  * the application issued another party.
  */
-function ownerOriginated(input: PartySource, parties: readonly Party[]): ReadonlySet<string> {
+function ownerOriginated(
+  input: PartySource,
+  parties: readonly Party[],
+  scope: PartyMatchScope,
+): ReadonlySet<string> {
   const out = new Set<string>()
   for (const x of input.run) {
-    const s = senderOf(x, parties)
+    const s = senderOf(x, parties, scope)
     if (s.kind !== 'party' || s.party.role !== 'owner') continue
     for (const v of wholeWire(x)?.request ?? [])
       if (v.plane !== 'request_header' && v.plane !== 'cookie')
@@ -344,21 +348,27 @@ function ownerOriginated(input: PartySource, parties: readonly Party[]): Readonl
  * discharging `peerOwn`): never an issuer of identity, nor is a byte-exact replay of one. DJ-DB-OWNERSHIP-PLANE G3a: a
  * non-owner's served leaf that is (whole, or as its tail after the last `_`) a draw the owner itself sent fresh
  * (`ownerOriginated`: a prior round's disclosed canary) is the owner's value shown to it, never an id issued to it.
+ * DB-BINDING S1: under `principal_only` (a same-tenant peer claim) the shared tenant is no identity of either party
+ * (it names both), so it joins neither `ids` nor `names`, and rows and senders match by principal alone.
  */
 export function partyIdentitiesOf(
   input: PartySource,
   party: Party,
   parties: readonly Party[],
   judged: ReadonlySet<string>,
+  scope: PartyMatchScope = 'principal_or_tenant',
 ): PartyIdentities {
   const s0 = input.first.capture
   const rows = s0.kind === 'complete' ? s0.rows : []
-  const own = rows.filter(r => holds(r, party))
+  const own = rows.filter(r => holds(r, party, scope))
   const others = parties.filter(o => o.role !== party.role)
   const foreignKeys = new Set(
-    rows.filter(r => !holds(r, party) && others.some(o => holds(r, o))).map(r => foldedId(r.pk)),
+    rows
+      .filter(r => !holds(r, party, scope) && others.some(o => holds(r, o, scope)))
+      .map(r => foldedId(r.pk)),
   )
-  const high = [party.principal, party.tenant, ...own.map(r => r.pk)]
+  const tenantIds = scope === 'principal_or_tenant' ? [party.tenant] : []
+  const high = [party.principal, ...tenantIds, ...own.map(r => r.pk)]
   if (party.role === 'peer') high.push(party.ownPk)
   const ids = new Set(high.filter(v => isValidBaselineObjectId(v)).map(foldedId))
   let mailboxes: Set<string> | null = new Set<string>()
@@ -368,12 +378,13 @@ export function partyIdentitiesOf(
   for (const r of own) for (const c of r.cells) if (c.value.kind === 'text') add(c.value.spelling)
   const attested = new Set(mailboxes)
   const judgedArms = input.run.filter(a => judged.has(a.fact.exchangeId))
-  const fromOwner = party.role === 'owner' ? new Set<string>() : ownerOriginated(input, parties)
+  const fromOwner =
+    party.role === 'owner' ? new Set<string>() : ownerOriginated(input, parties, scope)
   const ownerDraw = (v: string): boolean =>
     fromOwner.has(v) || fromOwner.has(v.slice(v.lastIndexOf('_') + 1))
   for (const x of input.run) {
     if (judged.has(x.fact.exchangeId)) continue
-    const s = senderOf(x, parties)
+    const s = senderOf(x, parties, scope)
     if (s.kind !== 'party' || s.party.role !== party.role) continue
     const w = wholeWire(x)
     if (w === null) mailboxes = null
@@ -391,7 +402,7 @@ export function partyIdentitiesOf(
   return {
     ids: [...ids],
     lowEntropyKeys: new Set(own.map(r => norm(r.pk))),
-    names: new Set([party.principal, party.tenant].filter(v => v !== '')),
+    names: new Set([party.principal, ...tenantIds].filter(v => v !== '')),
     mailboxes,
     // A lossy wire may have shown the party any mailbox: no mailbox is exempt then (fail closed).
     ownMailboxes: mailboxes === null ? new Set<string>() : attested,

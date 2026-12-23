@@ -77,7 +77,22 @@ export interface VictimNodeCase {
   readonly pending: readonly TenancyCanaryExchange[]
   /** OB-B1: the prior-run grants' OWN fact graph (an independent timeline, sealed apart, never merged into `graph`). */
   readonly priorRun: EvidenceFactGraph
+  /** DB-BINDING S1: the host DB span's attestation of the fallback id (`tenancy-db-create-credit.ts`). */
+  readonly dbCreate: DbCreateAttestation
 }
+
+/**
+ * DB-BINDING S1: `db_create_attested`: the sealed DB span of the claim's own owner create bound `id` (the fresh row the
+ * create's sender owns, spelled as the probe spells it); `mutatedInBoundRow`: a write claim's post-probe read shows the
+ * mutation draw newly in that row and the owner's sealed readback serves it. `unattested`: no span credits.
+ */
+export type DbCreateAttestation =
+  | {
+      readonly kind: 'db_create_attested'
+      readonly id: string
+      readonly mutatedInBoundRow: boolean
+    }
+  | { readonly kind: 'unattested' }
 
 /** The claim shape: a baseline id (no wire mint), a credential-free probe (CWE-306), a same-tenant peer probe. */
 export interface VictimClaimShape {
@@ -206,13 +221,19 @@ const GRAPH_CODE_ROLE = {
  *     final): a read (any non-write, non-delete effect) has no principal_b object binding. A write's or delete's refused PRG is already final in the oracle's
  *     W10 created-object binding (`prgNodeBinding`), and the ladder surfaces it after its earlier gates (a missing
  *     same-object anonymous control is a re-suppliable gap, never pre-empted by a refutation), so it is left there.
+ *     DB-BINDING S1: a start node the host's DB span attested (`dbBound`) is bound by the DB, never by the PRG leg, so
+ *     its `prg_unbound` alone is no refutation; `foreign_held`, the graph refutation and every later gate still run.
  */
-function vetoCode(veto: BoundObjectVeto, effect: EffectClaim): ObjectBindingRejectCode | null {
+function vetoCode(
+  veto: BoundObjectVeto,
+  effect: EffectClaim,
+  dbBound: boolean,
+): ObjectBindingRejectCode | null {
   switch (veto) {
     case 'foreign_held':
       return 'probe_target_object_mismatch'
     case 'prg_unbound':
-      return effect.kind === 'write' || effect.kind === 'delete'
+      return effect.kind === 'write' || effect.kind === 'delete' || dbBound
         ? null
         : 'victim_object_binding_missing'
     case 'not_addressed':
@@ -226,9 +247,13 @@ function vetoCode(veto: BoundObjectVeto, effect: EffectClaim): ObjectBindingReje
 }
 
 /** The selector's veto refutation of the claim, or `null` (a selection, or a veto the oracle's gates decide). */
-function vetoRefutation(leg: BoundObjectLeg, effect: EffectClaim): VictimNodeRefutation | null {
+function vetoRefutation(
+  leg: BoundObjectLeg,
+  effect: EffectClaim,
+  dbBound: boolean,
+): VictimNodeRefutation | null {
   if (leg.kind !== 'vetoed') return null
-  const code = vetoCode(leg.veto, effect)
+  const code = vetoCode(leg.veto, effect, dbBound)
   return code === null
     ? null
     : { kind: 'refuted', code, detail: `object-binding selector ${leg.veto}: ${leg.detail}` }
@@ -256,6 +281,8 @@ export function victimNodeBinding(
   }
   const inner = port.anchor.innermostRecord(graph, c.anchor, input)
   const start = inner ?? c.fallbackId
+  const dbBound =
+    inner === null && c.dbCreate.kind === 'db_create_attested' && start === c.dbCreate.id
   const inputs =
     start === null
       ? null
@@ -289,7 +316,7 @@ export function victimNodeBinding(
   const refuted =
     unauth || bind.id === null || inputs === null || leg === null
       ? null
-      : (vetoRefutation(leg, inputs.effect) ??
+      : (vetoRefutation(leg, inputs.effect, dbBound) ??
         graphRefutation(input, inputs, replayOf(inputs, leg, bind.id)))
   return refuted ?? { kind: 'bound', ...bind }
 }

@@ -5,6 +5,7 @@
  * No runtime code: every observation is re-checked by the host ledger before it is sealed.
  */
 import type { SealedPlantedRow } from '../../../domain/persona.ts'
+import type { DbOwnerCreateSpan } from '../causal/db-row-diff-types.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 
 /** A host order span of one exchange (`sentOrder < doneOrder`, both host stamps). */
@@ -54,6 +55,14 @@ export type BindingObservation =
       readonly row: SealedPlantedRow
       readonly readback: string
     }
+  | {
+      /** DB-BINDING S1: the host's DB span around the owner's create and the probe (`db-row-create-binding.ts`). */
+      readonly kind: 'db_create_span'
+      readonly owner: PrincipalCustodyKey
+      readonly create: string
+      readonly probe: string
+      readonly span: DbOwnerCreateSpan
+    }
 
 /** What a host caller claims; the ledger re-derives the principal and every wire fact itself. */
 export type BindingObservationClaim =
@@ -78,6 +87,7 @@ export type BindingObservationClaim =
       readonly child: string
     }
   | { readonly kind: 'planted_row_custody'; readonly plaintext: string; readonly readback: string }
+  | { readonly kind: 'db_create_span'; readonly span: DbOwnerCreateSpan }
 
 export type BindingLedgerRefusalCode =
   | 'exchange_unknown'

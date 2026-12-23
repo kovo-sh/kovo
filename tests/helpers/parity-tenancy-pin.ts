@@ -82,8 +82,8 @@ export interface TenancyPin {
   /**
    * OB R6: the round's recorded sealed host binding ledger (`TenancyCanaryInput.bindingLedger`, re-sealed on replay).
    * Only `containment_edge` (R6-1 `derived_copy`), `owner_create` / `bracket_span` (R6-2 creation bracket) and DJ6 G4
-   * `planted_row_custody` (an exact-shape sealed `owned` row)
-   * observations with exact keys, host order spans, exact-shape principals and empty refusals validate.
+   * `planted_row_custody` (an exact-shape sealed `owned` row) and DB-BINDING S1 `db_create_span` (an exact-shape owner
+   * create DB span; the kernel re-judges every signed read) observations with exact keys, host order spans, exact-shape principals and empty refusals validate.
    */
   bindingLedger?: SealedHostBindingLedger
   /**
@@ -279,7 +279,50 @@ function isPinnedPlantedRow(r: unknown): boolean {
   )
 }
 
+const DB_SPAN_READS = ['sCreatePre', 'sCreatePost', 'sPreProbe'] as const
+const SNAPSHOT_KEYS = ['snapshotId', 'epochId', 'phase', 'ownershipDigest', 'span', 'catalogDigest']
+/** One host-signed DB read (`HostDbRowSnapshotFact`) by shape: the kernel re-checks its digest and signature. */
+const isPinnedSnapshot = (f: unknown): boolean =>
+  isPlainObject(f) &&
+  hasExactKeys(f, [...SNAPSHOT_KEYS, 'tables', 'capture', 'hostSignature']) &&
+  SNAPSHOT_KEYS.every(k => k === 'span' || typeof f[k] === 'string') &&
+  isPlainObject(f.span) &&
+  hasExactKeys(f.span, ['startOrder', 'endOrder']) &&
+  isOrderStamp(f.span.startOrder) &&
+  isOrderStamp(f.span.endOrder) &&
+  isStringArray(f.tables) &&
+  isPlainObject(f.capture) &&
+  typeof f.hostSignature === 'string'
+
+/** DB-BINDING S1: one exact-shape owner-create DB span (`DbOwnerCreateSpan`). */
+function isPinnedDbCreateSpan(s: unknown): boolean {
+  const ids = ['canary', 'createExchangeId', 'probeExchangeId'] as const
+  if (!isPlainObject(s) || s.kind !== 'db_owner_create') return false
+  const keys = ['kind', ...ids, ...DB_SPAN_READS, 'sPostProbe', 'originQuiesce']
+  const post = s.sPostProbe
+  const postOk =
+    isPlainObject(post) &&
+    ((post.kind === 'absent' && hasExactKeys(post, ['kind'])) ||
+      (post.kind === 'read' && hasExactKeys(post, ['kind', 'fact']) && isPinnedSnapshot(post.fact)))
+  return (
+    hasExactKeys(s, keys) &&
+    ids.every(k => typeof s[k] === 'string') &&
+    DB_SPAN_READS.every(k => isPinnedSnapshot(s[k])) &&
+    postOk &&
+    isPlainObject(s.originQuiesce) &&
+    typeof s.originQuiesce.kind === 'string'
+  )
+}
+
 function isPinnedObservation(o: unknown): boolean {
+  if (isPlainObject(o) && o.kind === 'db_create_span')
+    return (
+      hasExactKeys(o, ['kind', 'owner', 'create', 'probe', 'span']) &&
+      typeof o.owner === 'string' &&
+      typeof o.create === 'string' &&
+      typeof o.probe === 'string' &&
+      isPinnedDbCreateSpan(o.span)
+    )
   if (isPlainObject(o) && o.kind === 'planted_row_custody')
     return (
       hasExactKeys(o, ['kind', 'holders', 'row', 'readback']) &&

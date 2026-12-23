@@ -36,7 +36,7 @@ export interface FrameRead {
 const isOwnershipDigest = (d: unknown): d is string => typeof d === 'string' && isSha256Hex(d)
 
 /** Two reads of one frontier row agree on presence, owner custody and every cell's class and exact spelling. */
-function frontierRowStable(a: FrameRow, b: FrameRow): boolean {
+export function frontierRowStable(a: FrameRow, b: FrameRow): boolean {
   if (a.row.presence !== b.row.presence || a.cells.size !== b.cells.size) return false
   if (JSON.stringify(a.row.owner) !== JSON.stringify(b.row.owner)) return false
   return [...a.cells].every(([column, c]) => {

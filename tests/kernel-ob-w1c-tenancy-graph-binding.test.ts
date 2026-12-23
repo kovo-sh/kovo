@@ -110,7 +110,16 @@ function round(r: Round) {
     },
   ])
   const node = { anchor: setup, mintedFactKey: oracleFactId(setup), fallbackId: null }
-  return { input, graph, node: { ...node, pending: pool, priorRun: buildOracleFactGraph([]) } }
+  return {
+    input,
+    graph,
+    node: {
+      ...node,
+      pending: pool,
+      priorRun: buildOracleFactGraph([]),
+      dbCreate: { kind: 'unattested' as const },
+    },
+  }
 }
 
 /** The legacy anchor port binding `REC` exactly (the graph replays whatever the legacy chain bound). */

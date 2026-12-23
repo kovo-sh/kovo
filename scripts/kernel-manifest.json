@@ -71,6 +71,7 @@
     "src/server/kernel/causal/cross-tenant-control-helpers.ts",
     "src/server/kernel/causal/cross-tenant-control.ts",
     "src/server/kernel/causal/db-row-actor-reach.ts",
+    "src/server/kernel/causal/db-row-create-binding.ts",
     "src/server/kernel/causal/db-row-diff-controls.ts",
     "src/server/kernel/causal/db-row-diff-evaluation.ts",
     "src/server/kernel/causal/db-row-diff-parties.ts",
@@ -431,6 +432,7 @@
     "src/server/kernel/support/structured-text-parse.ts",
     "src/server/kernel/support/tenancy-anchor-volatile-records.ts",
     "src/server/kernel/support/tenancy-context-helpers.ts",
+    "src/server/kernel/support/tenancy-db-create-credit.ts",
     "src/server/kernel/support/tenancy-form-write-leg.ts",
     "src/server/kernel/support/tenancy-grant-provenance.ts",
     "src/server/kernel/support/tenancy-grant-scalars.ts",
@@ -825,6 +827,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -1184,6 +1187,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
@@ -1335,11 +1339,11 @@
     {
       "file": "src/server/host-db-snapshot-log.ts",
       "reasons": [
-        "re_export_target"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/db-row-diff-types.ts::re-export"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
@@ -1394,12 +1398,11 @@
     {
       "file": "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts",
       "reasons": [
-        "kernel_directory",
-        "re_export_target"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/adapters/authz-causal-bridge.ts::re-export"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
@@ -1416,12 +1419,11 @@
     {
       "file": "src/server/kernel/causal/adapters/authz-wire-helpers.ts",
       "reasons": [
-        "kernel_directory",
-        "re_export_target"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts::re-export"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
@@ -1683,6 +1685,16 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/causal/db-row-create-binding.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
       "file": "src/server/kernel/causal/db-row-diff-controls.ts",
       "reasons": [
         "kernel_directory"
@@ -1701,34 +1713,31 @@
     {
       "file": "src/server/kernel/causal/db-row-diff-parties.ts",
       "reasons": [
-        "kernel_directory",
-        "re_export_target"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/db-row-ownership.ts::re-export"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
       "file": "src/server/kernel/causal/db-row-diff-request-values.ts",
       "reasons": [
-        "kernel_directory",
-        "re_export_target"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/db-row-diff-run-vetoes.ts::re-export"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
       "file": "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
       "reasons": [
-        "kernel_directory",
-        "re_export_target"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/db-row-diff-stage.ts::re-export"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
@@ -1758,10 +1767,12 @@
     {
       "file": "src/server/kernel/causal/db-row-ownership.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
     },
     {
       "file": "src/server/kernel/causal/db-row-prior-replay.ts",
@@ -1972,10 +1983,12 @@
     {
       "file": "src/server/kernel/causal/frame-stable.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
     },
     {
       "file": "src/server/kernel/causal/grant-window.ts",
@@ -5221,12 +5234,11 @@
     {
       "file": "src/server/kernel/support/key-address-planes.ts",
       "reasons": [
-        "kernel_directory",
-        "re_export_target"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/support/object-address-planes.ts::re-export"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
@@ -6291,6 +6303,16 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/tenancy-db-create-credit.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/tenancy-form-write-leg.ts",
       "reasons": [
         "call_graph_reachable"
@@ -6740,10 +6762,12 @@
     {
       "file": "src/server/kernel/support/uniform-span-bits.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
     },
     {
       "file": "src/server/kernel/support/v8-family-evidence.ts",

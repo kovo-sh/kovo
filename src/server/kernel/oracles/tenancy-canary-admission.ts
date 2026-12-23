@@ -23,6 +23,8 @@ import * as boundary from '../support/tenant-boundary-relation.ts'
 import * as locationId from './tenancy-location-id.ts'
 import { victimNodeBinding } from '../support/tenancy-graph-binding.ts'
 import { bracketCreditedId } from '../support/object-binding-bracket-credit.ts'
+import { dbCreateCreditedId } from '../support/tenancy-db-create-credit.ts'
+import type { DbCreateAttestation } from '../support/tenancy-graph-binding.ts'
 import { canaryEntityIds, canaryOwnershipVeto, responseLeaf } from './tenancy-context-swap.ts'
 import { baselineNotProber } from './tenancy-peer-binding.ts'
 import type { ConservationVerdict } from './boundary-witness.ts'
@@ -93,6 +95,8 @@ export interface AdmittedFacts {
   readonly subId: string | null
   readonly made: ReturnType<typeof createdObjectBinding>
   readonly bind: AnchorBinding & { readonly ownIds: readonly string[] }
+  /** DB-BINDING S1: the host DB span's attestation of the fallback start node (`unattested`: none). */
+  readonly dbCreate: DbCreateAttestation
 }
 /** The four legal claim shapes: a credential-free seed read (CWE-306), a same-tenant peer / holder-custody seed claim,
  * a cross-tenant seed claim, and a cross-tenant baseline-id read (no wire mint). */
@@ -400,8 +404,12 @@ export function admitTenancyClaim(
     pending,
     priorRun: buildOracleFactGraph(input.priorRunGrants ?? []), // OB-B1: sealed apart
   }
-  const fallbackId = n.fallbackId ?? bracketCreditedId(graph, input, n, shape, VICTIM_NODE_PORT) // OB R7-3
-  const bind = victimNodeBinding(graph, input, { ...n, fallbackId }, shape, VICTIM_NODE_PORT)
+  const credited = n.fallbackId ?? bracketCreditedId(graph, input, n, shape, VICTIM_NODE_PORT) // OB R7-3
+  const dbCreate: DbCreateAttestation =
+    credited === null ? dbCreateCreditedId(graph, input, n, shape) : { kind: 'unattested' } // DB-BINDING S1
+  const fallbackId = credited ?? (dbCreate.kind === 'db_create_attested' ? dbCreate.id : null)
+  const node = { ...n, fallbackId, dbCreate }
+  const bind = victimNodeBinding(graph, input, node, shape, VICTIM_NODE_PORT)
   if (bind.kind === 'refuted') return no(bind.code, bind.detail, ev) // OB-W1C: graph refutation
   const kind = unauth
     ? 'unauth'
@@ -435,6 +443,7 @@ export function admitTenancyClaim(
     subId,
     made,
     bind,
+    dbCreate,
   }
   return { kind, ...facts }
 }
