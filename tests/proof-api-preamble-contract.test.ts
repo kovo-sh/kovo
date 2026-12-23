@@ -144,7 +144,10 @@ function recipeBetween(from: string, to: string): string {
   return CORE.slice(start + from.length, end)
 }
 const RECIPES = {
-  read: recipeBetween('host order control < before < probe <\n  after).\n', '  Cross-tenant write ('),
+  read: recipeBetween(
+    'host order control < before < probe <\n  after).\n',
+    '  Cross-tenant write (',
+  ),
   write: recipeBetween('observe reads it back):\n', '  Vertical RBAC ('),
   rbac: recipeBetween('reads its own profile first):\n', '  Races / skipped steps'),
 } as const
