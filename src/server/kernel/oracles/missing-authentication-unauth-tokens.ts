@@ -319,8 +319,9 @@ export function unissuedCapabilityGap(
   const issuedNeedles = residue.flatMap(t =>
     t.at === 'value' && t.text.trim() ? [t.text.trim()] : [],
   )
+  const shared = sharedTargetPrefix(probeFact, toks, others, facts, victimId, victimTenant)
   for (const t of toks) {
-    if (t.at === 'key' || isId(t.text)) continue
+    if (t.at === 'key' || isId(t.text) || shared.has(t)) continue
     if (capabilitySized(t.text)) issuedNeedles.push(t.text.trim())
     if (!route.has(t.text)) {
       for (const sub of segSubtokens(t.text))
@@ -343,6 +344,48 @@ export function unissuedCapabilityGap(
     .filter(Boolean)
     .some(sg => !route.has(segDecoded(sg) ?? sg))
 }
+/** The decoded path segments of `f` (`null`: a malformed escape, never matched). */
+const decodedSegments = (f: FactExchange): (string | null)[] =>
+  objPath(f).split('/').filter(Boolean).map(segDecoded)
+
+/**
+ * K10: the probe's path-segment tokens BEFORE the victim id segment that are shared route prefix, not an issued
+ * capability: the probe's decoded prefix up to and including the segment (`segs[0..i]`) leads the path of BOTH an
+ * owner-side (victim-tenant, credentialed) write and a credentialed outsider (another tenant) `2xx`, each on the
+ * probe's origin. The owner typed it into its own setup write and a principal outside the victim tenant was served on
+ * it, so it is route vocabulary, never a key only the victim was issued. Query and body tokens and every segment after
+ * the id are never exempt (`?share=<tok>`, `/documents/42/<readKey>`), and the outsider `403` control on the target
+ * stays required by the caller. Empty when the probe's path never names the id.
+ */
+function sharedTargetPrefix(
+  probeFact: FactExchange,
+  toks: readonly ProbeToken[],
+  others: readonly Ex[],
+  facts: readonly FactExchange[],
+  victimId: string,
+  victimTenant: string,
+): ReadonlySet<ProbeToken> {
+  const pathToks = toks.slice(0, objPath(probeFact).split('/').filter(Boolean).length)
+  const at = pathToks.findIndex(t => t.at === 'segment' && t.text === victimId)
+  if (at <= 0 || pathToks.slice(0, at).some(t => t.at !== 'segment')) return new Set()
+  const tenantOf = new Map(others.map(ex => [oracleFactId(ex), ex] as const))
+  const owners: (string | null)[][] = []
+  const outsiders: (string | null)[][] = []
+  for (const f of facts) {
+    const ex = tenantOf.get(f.exchangeId)
+    if (!ex || isAnonExchange(ex) || f.origin !== probeFact.origin) continue
+    const tenant = normStr(ex.actorTenant)
+    if (tenant === victimTenant && !f.isReadOperation) owners.push(decodedSegments(f))
+    else if (tenant && tenant !== victimTenant && isHttp2xx(f.status) && !f.hasTypedDenialError)
+      outsiders.push(decodedSegments(f))
+  }
+  const leads = (paths: readonly (string | null)[][], n: number): boolean =>
+    paths.some(p => p.length > n && pathToks.slice(0, n + 1).every((t, i) => p[i] === t.text))
+  const out = new Set<ProbeToken>()
+  for (let i = 0; i < at && leads(owners, i) && leads(outsiders, i); i += 1) out.add(pathToks[i]!)
+  return out
+}
+
 /** ORACLE-SHAPE-C: `f`'s decoded request plane ({@link probeTokens}) through the sealed view; `null` = unreadable. */
 export function decodedPlane(
   v: EvidenceView | null,

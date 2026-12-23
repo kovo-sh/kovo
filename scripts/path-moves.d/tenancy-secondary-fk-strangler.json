@@ -58,7 +58,7 @@
       "wave": "W5",
       "shimExpiresWave": "W5",
       "kind": "split",
-      "symbols": ["VerifiedSecondaryFkReadback", "verifySecondaryFkReadback"],
+      "symbols": ["VerifiedSecondaryFkReadback", "verifySecondaryFkReadback", "smallIntFkResponseShown"],
       "liveShimUntil": "c95-s4"
     },
     {
