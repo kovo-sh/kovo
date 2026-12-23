@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
 import {
-  evaluateEconomicConservation,
+  evaluateLegacyEquationConservation,
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
 import {
@@ -29,7 +29,7 @@ const rec = (id: string, ts: number, json: unknown): HostSignedRecord => ({
   json,
 })
 const mintingVerdict = (before: unknown, after: unknown, authorizedDeposits = 0) =>
-  evaluateEconomicConservation({
+  evaluateLegacyEquationConservation({
     equation: 'balance_minting',
     baselineReadback: rec('l-base', 1000, {}),
     actions: [

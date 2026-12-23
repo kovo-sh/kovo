@@ -34,6 +34,9 @@ export const CONSERVATION_REJECT_CODES: OracleRejectCodes = {
     missing_concurrent_burst: 'flash_suppliable',
     burst_not_concurrent: 'flash_suppliable',
     twin_windows_interleave: 'flash_suppliable',
+    // R305-CW-CRITICAL: a sequential "burst" or an unsettled tail read (lagging replica) is a scheduling artifact.
+    burst_not_overlapping: 'flash_suppliable',
+    after_read_unsettled: 'flash_suppliable',
     invalid_leaf_path: 'integrity',
     twin_size_out_of_bounds: 'integrity',
     read_surface_mismatch: 'integrity',

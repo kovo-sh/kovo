@@ -88,10 +88,10 @@ export type {
   UnderpaidFulfillmentInput,
   IneligibleDiscountInput,
   QuantityConservationInput,
-  EconomicConservationInput,
+  LegacyEquationConservationInput,
 } from './kernel/oracles/family-5.ts'
 export {
-  evaluateEconomicConservation,
+  evaluateLegacyEquationConservation,
   evaluateCryptographicScopeReplay,
   evaluateParserCacheDifferential,
   evaluateV8OracleFamily,

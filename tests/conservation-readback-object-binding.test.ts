@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  evaluateEconomicConservation,
+  evaluateLegacyEquationConservation,
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
 import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
@@ -31,7 +31,7 @@ const buy = rec('buy', 3000, {
   status: 201,
 })
 const conserve = (base: HostSignedRecord, fin: HostSignedRecord) =>
-  evaluateEconomicConservation({
+  evaluateLegacyEquationConservation({
     equation: 'quantity_conservation',
     quantitySelector: '$.qty',
     controlDelta: -1,

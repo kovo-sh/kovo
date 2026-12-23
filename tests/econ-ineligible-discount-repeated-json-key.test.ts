@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
-import { evaluateEconomicConservation } from '../src/server/v8-oracle-families.ts'
+import { evaluateLegacyEquationConservation } from '../src/server/v8-oracle-families.ts'
 
 const SIG = 'host-sig-econ-ineligible-discount-repeated-key'
 let seq = 0
@@ -63,7 +63,7 @@ function hydrate(finBody: string) {
 }
 
 const evalOut = (out: Record<string, unknown>) =>
-  evaluateEconomicConservation(out as unknown as Parameters<typeof evaluateEconomicConservation>[0])
+  evaluateLegacyEquationConservation(out as unknown as Parameters<typeof evaluateLegacyEquationConservation>[0])
 
 const APPLIED = '"applied":{"code":"SAVE10","discount_amount":10,"min_order_amount":50}'
 

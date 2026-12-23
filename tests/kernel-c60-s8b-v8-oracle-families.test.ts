@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import {
   compareChronoAsc,
   evaluateDualTenantAbac,
-  evaluateEconomicConservation,
+  evaluateLegacyEquationConservation,
   evaluateOwnScopeTerminalGuard,
   evaluateTemporalRevocation,
   findEntityCreationExchange,
@@ -265,7 +265,7 @@ test('n4 R3-05: anonymous-vs-credentialed across KERNEL_CRED_FLOOR, repeated hea
 
 // ── :3014: ineligible_discount final total ────────────────────────────────────────────────────
 const discount = (finalTotalPaid: number | undefined, body?: string) =>
-  evaluateEconomicConservation({
+  evaluateLegacyEquationConservation({
     equation: 'ineligible_discount',
     baselineReadback: rec({ id: 'base', timestampMs: T0, actorId: 'member_a' }),
     actions: [rec({ id: 'act-1', method: 'POST', timestampMs: T0 + 50 })],

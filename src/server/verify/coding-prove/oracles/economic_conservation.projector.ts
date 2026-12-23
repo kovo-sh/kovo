@@ -16,6 +16,7 @@ export const projector = defineGraphProjector<'economic_conservation', EconomicC
     zeroInterveningMutations: 'required',
     serialTwin: 'required',
     concurrentBurst: 'required',
+    transcript: 'optional',
   },
   pointers: {},
   sdkAliases: {},

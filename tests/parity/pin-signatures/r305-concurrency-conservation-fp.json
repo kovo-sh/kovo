@@ -1,0 +1,4 @@
+{
+  "id": "r305-concurrency-conservation-fp",
+  "signature": "universal_impact/economic_conservation:after_read_unsettled+burst_not_overlapping+intervening_mutations_not_excluded"
+}

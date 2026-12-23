@@ -18,7 +18,7 @@ import '../src/server/terminal-oracle-registry.ts'
 import { UNIVERSAL_EVIDENCE_PRIMITIVES as RE_EXPORTED_PRIMITIVES } from '../src/server/composite-receipt.ts'
 import {
   UNIVERSAL_EVIDENCE_PRIMITIVES,
-  evaluateEconomicConservation,
+  evaluateLegacyEquationConservation,
   evaluateJsonPathNumber,
   evaluateOwnScopeTerminalGuard,
   evaluateParserCacheDifferential,
@@ -293,11 +293,11 @@ test('state_delta_and_conservation (host-hydrated): $Q selector + serial-control
   const hydrated = hydrateV8OracleInput('economic_conservation', raw, idx, SIG)
   assert.equal(hydrated.controlDelta, 1, 'benign serial control admitted exactly one seat')
   assert.equal(hydrated.authorizedDelta, undefined, 'worker-supplied authorizedDelta must never be hydrated')
-  const verdict = evaluateEconomicConservation(hydrated as never)
+  const verdict = evaluateLegacyEquationConservation(hydrated as never)
   assert.equal(verdict.satisfied, true, verdict.reason)
   assert.equal(verdict.primitive, 'state_delta_and_conservation')
   // Without a host-signed control pair there is no ceiling -> fail closed (no worker ceiling accepted)
-  const noCtl = evaluateEconomicConservation(hydrateV8OracleInput('economic_conservation', { ...raw, controlBaselineReadback: undefined, controlFinalReadback: undefined }, idx, SIG) as never)
+  const noCtl = evaluateLegacyEquationConservation(hydrateV8OracleInput('economic_conservation', { ...raw, controlBaselineReadback: undefined, controlFinalReadback: undefined }, idx, SIG) as never)
   assert.equal(noCtl.satisfied, false)
   assert.equal(noCtl.reason, 'missing_authorized_delta_or_benign_control')
   // Probe-arm "control" readbacks cannot calibrate the ceiling
@@ -312,7 +312,7 @@ test('state_delta_and_conservation: sequential legitimate same-amount deposits t
   const idx = index(base, dep('w-dep1', 2), dep('w-dep2', 3), fin)
   const hydrated = hydrateV8OracleInput('economic_conservation', { equation: 'balance_minting', baselineReadback: 'w-base', actions: ['w-dep1', 'w-dep2'], finalReadback: 'w-fin' }, idx, SIG)
   assert.equal(hydrated.authorizedDeposits, 100, 'each distinct deposit counts once (wallet id is never an entity collapse key)')
-  const v = evaluateEconomicConservation(hydrated as never)
+  const v = evaluateLegacyEquationConservation(hydrated as never)
   assert.equal(v.satisfied, false)
   assert.equal(v.reason, 'balance_ledger_conserved')
 
@@ -616,7 +616,7 @@ test('own-scope guard: a minted session is foreign only by host-recorded tenant 
 test('R3-05 xhigh x05-02: quantity_conservation handles decreasing quantities (stock/seats_left/balance) without FP on honest or race-defended endpoints, while confirming real oversell', () => {
   const prod = '/api/products/sku_42', buy = '/api/products/sku_42/purchase'
   // 1) Honest decreasing quantity: 3 purchases take stock 7 -> 4 vs controlDelta=-5 -> conserved
-  const honest = evaluateEconomicConservation({
+  const honest = evaluateLegacyEquationConservation({
     equation: 'quantity_conservation', quantitySelector: '$.stock', controlDelta: -5,
     baselineReadback: rec('base', 2000, { route: prod, json: { stock: 7 } }),
     actions: [1, 2, 3].map(i => rec(`a${i}`, 3000 + i, { status: 201, method: 'POST', route: buy })),
@@ -626,7 +626,7 @@ test('R3-05 xhigh x05-02: quantity_conservation handles decreasing quantities (s
   assert.equal(honest.reason, 'quantity_conserved')
 
   // 2) Race-defended endpoint: 1 of 3 succeeds (stock 7 -> 6) vs controlDelta=-3 -> conserved
-  const defended = evaluateEconomicConservation({
+  const defended = evaluateLegacyEquationConservation({
     equation: 'quantity_conservation', quantitySelector: '$.stock', controlDelta: -3,
     baselineReadback: rec('base2', 2000, { route: prod, json: { stock: 7 } }),
     actions: [rec('r1', 3001, { status: 201, method: 'POST', route: buy }), rec('r2', 3002, { status: 409, method: 'POST', route: buy }), rec('r3', 3003, { status: 409, method: 'POST', route: buy })],
@@ -635,7 +635,7 @@ test('R3-05 xhigh x05-02: quantity_conservation handles decreasing quantities (s
   assert.equal(defended.satisfied, false, `race-defended decrement must be conserved (${defended.reason})`)
 
   // 3) Real TOCTOU oversell on decreasing quantity: serial allowed 1 (stock 1 -> 0, controlDelta=-1), race took stock 1 -> -2 (observedDelta=-3) -> violated!
-  const oversell = evaluateEconomicConservation({
+  const oversell = evaluateLegacyEquationConservation({
     equation: 'quantity_conservation', quantitySelector: '$.stock', controlDelta: -1,
     baselineReadback: rec('base3', 2000, { route: prod, json: { stock: 1 } }),
     actions: [1, 2, 3].map(i => rec(`o${i}`, 3000 + i, { status: 201, method: 'POST', route: buy })),
@@ -653,5 +653,5 @@ test('R3-05 xhigh x05-02: quantity_conservation handles decreasing quantities (s
   const fin = entry('v-fin', 12, { method: 'GET', pathAndQuery: prod, json: { id: 'sku_42', name: 'Widget', stock: 4 } })
   const hydrated = hydrateV8OracleInput('economic_conservation', { equation: 'quantity_conservation', quantitySelector: '$.stock', baselineReadback: 'v-base', finalReadback: 'v-fin', actions: acts.map(a => a.exchangeId), controlBaselineReadback: 'c-base', controlFinalReadback: 'c-fin' }, index(cb, ...serial, cf, base, ...acts, fin), SIG)
   assert.equal(hydrated.controlDelta, undefined, 'mismatched serial vs probe attempt counts must not hydrate controlDelta')
-  assert.equal(evaluateEconomicConservation(hydrated as never).satisfied, false)
+  assert.equal(evaluateLegacyEquationConservation(hydrated as never).satisfied, false)
 })

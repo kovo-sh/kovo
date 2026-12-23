@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  evaluateEconomicConservation,
+  evaluateLegacyEquationConservation,
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
 
@@ -23,7 +23,7 @@ const rec = (o: Partial<HostSignedRecord> & { id: string }): HostSignedRecord =>
 })
 
 const discount = (body: string | undefined) =>
-  evaluateEconomicConservation({
+  evaluateLegacyEquationConservation({
     equation: 'ineligible_discount',
     baselineReadback: rec({ id: 'base', actorId: 'member_a' }),
     actions: [rec({ id: 'act-1', method: 'POST', timestampMs: T0 + 50 })],

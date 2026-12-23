@@ -4,6 +4,7 @@
  * mutual exclusion). Effects count ONLY through a host-minted witness: a canary observed persisted in a GET readback,
  * or a server-minted artifact the host redeemed while a forged never-issued twin artifact was refused.
  */
+import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
@@ -250,20 +251,9 @@ const FORGED_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-forged-c
  * protocol-state arm (raw wire bodies win over pre-parsed records); the race view orders arms and carries no bodies.
  */
 function sealedBodyRefusal(ex: H.ProtocolExchange): boolean {
-  let view: EvidenceView
-  try {
-    view = sealLiveEvidenceView({
-      kind: 'protocol_state_arms',
-      epoch: FORGED_EPOCH,
-      custody: 'legacy_host_window',
-      exchanges: [ex],
-    })
-  } catch (err) {
-    if (err instanceof TypeError) return false
-    throw err
-  }
-  const ref = view.ref(ex.exchangeId)
-  if ('kind' in ref) return false
+  const s = sealAlone(ex)
+  if (s === null) return false
+  const { view, ref } = s
   const sealed = foldSealedOutcome(view, ref)
   switch (sealed.kind) {
     case 'ok':
@@ -280,6 +270,59 @@ function sealedBodyRefusal(ex: H.ProtocolExchange): boolean {
       return assertNeverSealed(sealed)
   }
 }
+
+/** One exchange sealed on its own as a protocol-state arm (`null` = unsealable: fail closed). */
+function sealAlone(
+  ex: H.ProtocolExchange,
+): { readonly view: EvidenceView; readonly ref: AttestedExchangeRef } | null {
+  let view: EvidenceView
+  try {
+    view = sealLiveEvidenceView({
+      kind: 'protocol_state_arms',
+      epoch: FORGED_EPOCH,
+      custody: 'legacy_host_window',
+      exchanges: [ex],
+    })
+  } catch (err) {
+    if (err instanceof TypeError) return null
+    throw err
+  }
+  const ref = view.ref(ex.exchangeId)
+  return 'kind' in ref ? null : { view, ref }
+}
+
+/**
+ * D6: the sealed raw-wire response JSON of one exchange (`json: undefined` = a recorded non-JSON or empty body);
+ * `null` when unobserved (unsealable, cut, lossy, or a repeated JSON key). Never the host's pre-parsed `responseJson`.
+ */
+function sealedResponseJson(ex: H.ProtocolExchange): { readonly json: unknown } | null {
+  const s = sealAlone(ex)
+  if (s === null) return null
+  const raw = s.view.rawBodyText(s.ref, 'response')
+  if ('kind' in raw) return raw.suffix === 'envelope_absent' ? { json: undefined } : null
+  const walk = s.view.walkPayload(s.ref, 'response', null)
+  if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted') return null
+  const json = s.view.responseJson(s.ref)
+  return { json: 'kind' in json ? undefined : s.view.read(json) }
+}
+
+/**
+ * D6 credit-side sealed acceptance: the sealed raw-wire fold is a whole `ok` (no partial multiplexed data beside an
+ * error) and the sealed response JSON carries no structured failure envelope; an unsealed fold never credits.
+ */
+function sealedAccepted(ex: H.ProtocolExchange): boolean {
+  const s = sealAlone(ex)
+  if (s === null) return false
+  const o = foldSealedOutcome(s.view, s.ref)
+  if (o.kind !== 'ok' || o.payload === 'partial') return false
+  const r = sealedResponseJson(ex)
+  return r !== null && !H.isStructuredFailure(r.json)
+}
+
+/** D6 veto side: `v` is a response leaf on the sealed raw wire or the pre-parsed record (either reading vetoes). */
+const responseLists = (ex: H.ProtocolExchange, v: string): boolean =>
+  H.leafPathsEqual(ex.responseJson, v).length > 0 ||
+  H.leafPathsEqual(sealedResponseJson(ex)?.json, v).length > 0
 
 function assertNeverSealed(o: never): never {
   throw new Error(`protocol-state-mixed-race: unhandled sealed outcome ${JSON.stringify(o)}`)
@@ -366,7 +409,7 @@ function armEffects(
       const [t, t0r] = [H.targetOf(rb)!, H.targetOf(rb0)!]
       if (!H.isGet(t) || !H.sameTarget(t, t0r) || H.requestText(rb) !== H.requestText(rb0))
         return 'readback_mismatch'
-      if (!H.isAccepted(rb)) return 'readback_failed'
+      if (!sealedAccepted(rb)) return 'readback_failed'
       if (cs.some(c => H.requestCarries(rb, c))) return 'after_readback_echo'
       // QA-00a3229a9: the sealed readback payload only; a cut, lossy or repeated-key body is unobserved, never "no effect".
       const payload = readbackPayloadOf(rb)
@@ -384,7 +427,7 @@ function armEffects(
     const fa = H.cleanStr(f?.forgedArtifact)
     if (fa.length < MIN_WITNESS_CHARS) return 'weak_canary'
     if (!H.targetOf(f.exchange)) return 'missing_arm'
-    const leaked = all.some(a => H.leafPathsEqual(a.exchange.responseJson, fa).length > 0)
+    const leaked = all.some(a => responseLists(a.exchange, fa))
     if (leaked || carriedByArm(fa)) return 'forged_artifact_issued'
     if (H.isAccepted(f.exchange)) return 'forged_redemption_accepted'
     const kind = foldStatus(f.exchange.status).kind
@@ -401,12 +444,11 @@ function armEffects(
       continue
     }
     if (v.length < MIN_WITNESS_CHARS) return 'weak_canary'
-    if (H.leafPathsEqual(a.exchange.responseJson, v).length === 0) return 'artifact_not_minted'
+    // D6: the mint is credited only from the sealed raw-wire response, never the pre-parsed record.
+    const minted = sealedResponseJson(a.exchange)
+    if (minted === null || H.leafPathsEqual(minted.json, v).length === 0) return 'artifact_not_minted'
     // Minted by THIS arm: a value another (non-citing) arm's response also lists is pre-existing state, not a mint.
-    const elsewhere = all.some(
-      o =>
-        H.cleanStr(o.witnessValue) !== v && H.leafPathsEqual(o.exchange.responseJson, v).length > 0,
-    )
+    const elsewhere = all.some(o => H.cleanStr(o.witnessValue) !== v && responseLists(o.exchange, v))
     if (elsewhere) return 'artifact_not_minted'
     if (carriedByArm(v)) return 'artifact_echoed'
     if (forged.some(f => H.cleanStr(f.forgedArtifact) === v)) return 'forged_artifact_issued'
@@ -416,7 +458,7 @@ function armEffects(
     }
     const red = H.requestTextModulo(a.redemption, v)
     if (red === null || !twins.has(red)) return 'redemption_unbound'
-    out.set(a, H.isAccepted(a.redemption) ? v : null)
+    out.set(a, sealedAccepted(a.redemption) ? v : null)
   }
   // R3-05: each forged refusal shares the fresh state of an accepted twin redemption: after that run's arms (state
   // provisioned) and before the redemption (no consumed limit), so out-of-state 401/404s never certify a redeemer.
@@ -474,7 +516,7 @@ function crossRun(
   return view
 }
 
-/** Host transcript: no uncited mutation inside any run window; no uncited mutation carrying any witness value. */
+/** Host transcript: no uncited mutation inside any run window; no uncited exchange carrying any witness value. */
 function transcriptVeto(
   fail: H.Fail<MixedCode>,
   transcript: unknown,
@@ -491,8 +533,9 @@ function transcriptVeto(
   }
   // `windowMutation` already failed closed on any entry aliasing a cited id with another seq: ids identify citations.
   const ids = new Set(cited.map(x => H.cleanStr(x.exchangeId)))
+  // Trap A4: any method counts (a `GET /redeem?code=` redeems), so a non-mutating uncited writer is never skipped.
   for (const ex of transcript as readonly H.ProtocolExchange[]) {
-    if (ids.has(H.cleanStr(ex.exchangeId)) || !H.isMutating(H.targetOf(ex)!)) continue
+    if (ids.has(H.cleanStr(ex.exchangeId))) continue
     if (values.some(val => H.requestCarries(ex, val)))
       return fail('uncited_witness_writer', { writer: ex.exchangeId })
   }

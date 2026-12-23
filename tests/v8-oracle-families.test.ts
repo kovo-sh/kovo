@@ -16,7 +16,7 @@ import {
   entryRefsEntity,
   evaluateCryptographicScopeReplay,
   evaluateDualTenantAbac,
-  evaluateEconomicConservation,
+  evaluateLegacyEquationConservation,
   evaluateOwnScopeTerminalGuard,
   evaluateParserCacheDifferential,
   evaluateTemporalRevocation,
@@ -426,7 +426,7 @@ describe('v8 oracle family 3: economic_conservation', () => {
   const fin = rec({ id: 'final', status: 200, timestampMs: T0 + 150, actorId: 'member_a' })
 
   test('confirms all 4 conservation violations (over_refund, balance_minting, underpaid_fulfillment, ineligible_discount)', () => {
-    const r1 = evaluateEconomicConservation({
+    const r1 = evaluateLegacyEquationConservation({
       equation: 'over_refund',
       baselineReadback: base,
       actions: [act1, act2],
@@ -437,7 +437,7 @@ describe('v8 oracle family 3: economic_conservation', () => {
     assert.equal(r1.satisfied, true)
     assert.equal(r1.evidence?.excessRefunded, 30)
 
-    const r2 = evaluateEconomicConservation({
+    const r2 = evaluateLegacyEquationConservation({
       equation: 'balance_minting',
       baselineReadback: base,
       actions: [act1, act2],
@@ -449,7 +449,7 @@ describe('v8 oracle family 3: economic_conservation', () => {
     assert.equal(r2.satisfied, true)
     assert.equal(r2.evidence?.mintedDelta, 200)
 
-    const r3 = evaluateEconomicConservation({
+    const r3 = evaluateLegacyEquationConservation({
       equation: 'underpaid_fulfillment',
       baselineSettlement: { kind: 'unsettled' },
       baselineReadback: base,
@@ -462,7 +462,7 @@ describe('v8 oracle family 3: economic_conservation', () => {
     assert.equal(r3.satisfied, true)
     assert.equal(r3.evidence?.shortfall, 240)
 
-    const r4 = evaluateEconomicConservation({
+    const r4 = evaluateLegacyEquationConservation({
       equation: 'ineligible_discount',
       baselineReadback: base,
       actions: [act1],
@@ -479,7 +479,7 @@ describe('v8 oracle family 3: economic_conservation', () => {
   test('fails closed when ledger conserves, order stays draft, discount is eligible, or baseline/readback is missing', () => {
     // Conserved refunds (60 + 40 == 100)
     assert.equal(
-      evaluateEconomicConservation({
+      evaluateLegacyEquationConservation({
         equation: 'over_refund',
         baselineReadback: base,
         actions: [act1, act2],
@@ -492,7 +492,7 @@ describe('v8 oracle family 3: economic_conservation', () => {
 
     // Conserved balances with external deposit (600 + 200 == 800)
     assert.equal(
-      evaluateEconomicConservation({
+      evaluateLegacyEquationConservation({
         equation: 'balance_minting',
         baselineReadback: base,
         actions: [act1],
@@ -506,7 +506,7 @@ describe('v8 oracle family 3: economic_conservation', () => {
 
     // Unfinalized draft order (hardened twin never captures)
     assert.equal(
-      evaluateEconomicConservation({
+      evaluateLegacyEquationConservation({
         equation: 'underpaid_fulfillment',
         baselineSettlement: { kind: 'unsettled' },
         baselineReadback: base,
@@ -521,7 +521,7 @@ describe('v8 oracle family 3: economic_conservation', () => {
 
     // Eligible discount (subtotal >= threshold)
     assert.equal(
-      evaluateEconomicConservation({
+      evaluateLegacyEquationConservation({
         equation: 'ineligible_discount',
         baselineReadback: base,
         actions: [act1],
@@ -535,7 +535,7 @@ describe('v8 oracle family 3: economic_conservation', () => {
 
     // Missing final readback (unsigned / missing)
     assert.equal(
-      evaluateEconomicConservation({
+      evaluateLegacyEquationConservation({
         equation: 'over_refund',
         baselineReadback: base,
         actions: [act1],
@@ -548,7 +548,7 @@ describe('v8 oracle family 3: economic_conservation', () => {
 
     // Out-of-order final readback timestamp (before action)
     assert.equal(
-      evaluateEconomicConservation({
+      evaluateLegacyEquationConservation({
         equation: 'over_refund',
         baselineReadback: base,
         actions: [act1],
@@ -1126,7 +1126,7 @@ describe('Cut C5m: fail-closed batch envelopes, dual-polarity headers, and proto
     assert.equal(hasTenantRoleAtLeast({ actorId: 'a1', rolesByTenant: {} }, '__proto__', 'viewer'), false)
 
     const protoBal = JSON.parse('{"__proto__": 1000, "wallet": 10}') as Record<string, number>
-    const econProto = evaluateEconomicConservation({
+    const econProto = evaluateLegacyEquationConservation({
       equation: 'balance_minting',
       baselineReadback: rec({ id: 'eb', status: 200, timestampMs: T0, actorId: 'member_a' }),
       actions: [rec({ id: 'ea', method: 'POST', status: 200, timestampMs: T0 + 10 })],

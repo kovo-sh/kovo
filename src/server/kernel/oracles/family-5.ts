@@ -620,7 +620,7 @@ export interface QuantityConservationInput extends EconomicBase {
   controlSuccessCount?: number
   authorizedDelta?: number
 }
-export type EconomicConservationInput =
+export type LegacyEquationConservationInput =
   | OverRefundInput
   | BalanceMintingInput
   | UnderpaidFulfillmentInput
@@ -635,7 +635,7 @@ const econOp = (
   ev: Record<string, unknown>,
 ) => ({ before, after, auth, cons, viol, ev })
 type EconOps = ReturnType<typeof econOp>
-export function economicOperands(input: EconomicConservationInput): EconOps | string {
+export function economicOperands(input: LegacyEquationConservationInput): EconOps | string {
   if (input.equation === 'over_refund') {
     const { paidAmount: paid, refundedAmounts: amts } = input
     // QA-55351BC6B n2: an unobserved baseline refund is never `0`: it raises no ceiling, and the hydrator emits a
