@@ -36,6 +36,7 @@ function harness() {
   const sends: RuntimeHttpRequest[] = []
   const forks: string[] = []
   const port: LabForkPort = {
+    prewarm: async () => {},
     fork: async () => {
       const forkId = `kovo_fork_${String(forks.length + 1).padStart(16, '0')}`
       forks.push(forkId)

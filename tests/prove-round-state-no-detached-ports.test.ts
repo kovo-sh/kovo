@@ -51,7 +51,10 @@ test('the kovo SDK surface advertises kovo.fork / kovo.raceFork only over the li
     'used',
   ])
   assert.equal(fork.active.kind, 'canonical')
-  const port: LabForkPort = { fork: async () => ({ kind: 'unavailable', reason: 'no_lab_db' }) }
+  const port: LabForkPort = {
+    prewarm: async () => {},
+    fork: async () => ({ kind: 'unavailable', reason: 'no_lab_db' }),
+  }
   const bound = runForkUniverseBinding({ forkPortFor: () => port }, 'run-1', { kind: 'lab' })
   assert.equal(bound.kind === 'bound' && bound.port, port)
   assert.deepEqual(runForkUniverseBinding(undefined, 'run-1', { kind: 'lab' }), {

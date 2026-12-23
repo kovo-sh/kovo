@@ -366,7 +366,8 @@ async function routerHarness(
   }
   await listen(t, onFork, { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) })
   // ONE `S_0` per Postgres universe (its frozen server): the warm DB pool is never started nor checked out.
-  const universe: Pick<LabUniversePort, 'start' | 'checkout'> = {
+  const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
+    disposeRun: async () => {},
     start: () => assert.fail('a Postgres universe never starts the warm DB pool'),
     checkout: () => assert.fail('a Postgres fork never checks out a pool fork'),
   }
