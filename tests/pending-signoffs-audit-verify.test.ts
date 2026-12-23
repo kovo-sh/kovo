@@ -5,7 +5,7 @@
  * run-batch -> worker-exec -> dispatch-worker -> job-done); only the `claude` binary is a shim.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -15,7 +15,6 @@ import { loadPendingSignoffs, main, registerPendingSignoff } from '../scripts/pe
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
-const LEDGER_CLI = join(REPO, 'scripts', 'pending-signoffs.mts')
 const DISPATCH = join(REPO, 'scripts', 'kovo-dispatch.mjs')
 const T0 = Date.parse('2026-01-01T00:00:00.000Z')
 const at = (minutes: number): string => new Date(T0 + minutes * 60_000).toISOString()
@@ -23,23 +22,28 @@ const at = (minutes: number): string => new Date(T0 + minutes * 60_000).toISOStr
 type Audit = { status: string; stream: string; model: string; report: string; verifier: string }
 type Overdue = { reason: string; record: Audit }
 
+/** The ledger CLI's own `main` in-process, output captured; `pending-signoffs-ledger.test.ts` spawns the real CLI. */
+function ledgerMain(
+  args: readonly string[],
+  opts: Pick<NonNullable<Parameters<typeof main>[1]>, 'env' | 'cwd' | 'now'>,
+) {
+  const io = { stdout: '', stderr: '' }
+  const code = main(args, {
+    ...opts,
+    stdout: { write: (s: string) => (io.stdout += s) },
+    stderr: { write: (s: string) => (io.stderr += s) },
+  })
+  return { code, ...io }
+}
+
 function sandbox(t: TestContext) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'audit-verify-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const file = join(dir, 'pending-signoffs.jsonl')
   const env = { PATH: process.env.PATH ?? '', HOME: dir, KOVO_PENDING_SIGNOFFS_PATH: file }
   /** The CLI's own `main` with the clock set to T0 + `minutes`. */
-  const cli = (minutes: number, ...args: string[]) => {
-    const io = { stdout: '', stderr: '' }
-    const code = main(args, {
-      stdout: { write: (s: string) => (io.stdout += s) },
-      stderr: { write: (s: string) => (io.stderr += s) },
-      env,
-      cwd: dir,
-      now: () => at(minutes),
-    })
-    return { code, ...io }
-  }
+  const cli = (minutes: number, ...args: string[]) =>
+    ledgerMain(args, { env, cwd: dir, now: () => at(minutes) })
   const overdue = (minutes: number, ...extra: string[]) =>
     JSON.parse(cli(minutes, 'overdue', '--json', ...extra).stdout) as Overdue[]
   const lines: string[] = []
@@ -157,7 +161,7 @@ out({ type: 'assistant', message: { model: 'claude-opus-5-6', content: [{ type: 
 out({ type: 'result', subtype: 'success', is_error: false, result: text })
 `
 
-test('kovo-dispatch records a finished opus-56 research job; the CLI closes it (real processes)', async t => {
+test('kovo-dispatch (real processes) records a finished opus-56 research job; the CLI main closes it', async t => {
   const s = sandbox(t)
   const repo = join(s.dir, 'repo')
   mkdirSync(repo)
@@ -191,8 +195,7 @@ test('kovo-dispatch records a finished opus-56 research job; the CLI closes it (
   })
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
   assert.equal(readFileSync(out, 'utf8'), 'audit report\n')
-  const cli = (...args: string[]) =>
-    spawnSync(process.execPath, [LEDGER_CLI, ...args], { cwd: repo, env, encoding: 'utf8' })
+  const cli = (...args: string[]) => ledgerMain(args, { env, cwd: repo })
   const [late] = JSON.parse(cli('overdue', '--minutes', '0', '--json').stdout) as Overdue[]
   assert.equal(late?.reason, 'audit_unverified')
   assert.deepEqual(
@@ -200,6 +203,6 @@ test('kovo-dispatch records a finished opus-56 research job; the CLI closes it (
     ['audit-x', 'opus-56', out],
   )
   const done = cli('verify-audit', '--stream', 'audit-x', '--verifier', 'neon-high')
-  assert.equal(done.status, 0, done.stderr)
+  assert.equal(done.code, 0, done.stderr)
   assert.equal(cli('overdue', '--minutes', '0').stdout, 'no overdue sign-offs\n')
 })
