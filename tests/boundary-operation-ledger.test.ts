@@ -62,7 +62,9 @@ function wireBroker(body = '{"items":[{"id":1}]}') {
     const cookie = Object.entries(options?.headers ?? {}).find(([k]) => k.toLowerCase() === 'cookie')?.[1] ?? ''
     const persona = cookie.includes(ADMIN_SESSION) ? { persona: 'admin' } : {}
     calls.push({ origin: url.origin, method: options?.method ?? 'GET', pathAndQuery: `${url.pathname}${url.search}`, ...persona })
-    return { status: 200, headers: { 'content-type': 'application/json' }, body, bodyBytes: Buffer.byteLength(body) }
+    // RFC 6265 §5.3: the app's session-end handler deletes the session cookie (whatever its path is called).
+    const ended = url.pathname === '/api/session/logout' ? { 'set-cookie': ['sid=; Path=/; Max-Age=0'] } : {}
+    return { status: 200, headers: { 'content-type': 'application/json', ...ended }, body, bodyBytes: Buffer.byteLength(body) }
   }
   return { broker: new RequestBroker({ resolve: async () => [publicAddr], transport }), calls }
 }
@@ -254,36 +256,44 @@ describe('boundary WireTap -> Operation Ledger', () => {
   })
 
   test('readOnlyPrivileged guard: reads pass, mutations / overrides / session-destroying GETs are denied', () => {
+    const sessionEndRoutes = ['/logout', '/account/signOut'].map(path => ({ origin: APP, method: 'GET', path }))
     const guard = (method: string, pathAndQuery: string, extra: { body?: string; headers?: Record<string, string>; readOperation?: boolean } = {}) =>
-      evaluateReadOnlyPrivilegedGuard({ method, pathAndQuery, readOperation: extra.readOperation ?? false, ...(extra.body ? { body: extra.body } : {}), ...(extra.headers ? { headers: extra.headers } : {}) }).reason
+      evaluateReadOnlyPrivilegedGuard({
+        method, origin: APP, pathAndQuery, sessionEndRoutes, readOperation: extra.readOperation ?? false,
+        ...(extra.body ? { body: extra.body } : {}), ...(extra.headers ? { headers: extra.headers } : {}),
+      }).reason
     assert.equal(guard('GET', '/api/users?sort=name'), null)
     assert.equal(guard('GET', '/assets/reset.css'), null)
     assert.equal(guard('POST', '/graphql', { body: '{"query":"query { me { id } }"}', readOperation: true }), null)
     assert.equal(guard('GET', '/logout'), 'privileged_side_effect_get')
     assert.equal(guard('GET', '/account/signOut'), 'privileged_side_effect_get')
-    assert.equal(guard('GET', '/auth/log-out'), 'privileged_side_effect_get')
+    assert.equal(guard('GET', '/auth/log-out'), null, 'no wire attestation: a path spelling never refuses')
     assert.equal(guard('GET', '/admin/users/7?action=impersonate'), 'privileged_side_effect_get')
     assert.equal(guard('GET', '/api/tokens/revokeAll'), 'privileged_side_effect_get')
     assert.equal(guard('POST', '/api/users', { body: '{"name":"x"}' }), 'privileged_mutation')
     assert.equal(guard('GET', '/api/users', { headers: { 'X-HTTP-Method-Override': 'DELETE' } }), 'privileged_mutation')
   })
 
-  test('readOnlyPrivileged WireTap: persona SPA logout XHR is denied + recorded; the explicitly requested navigation is exempt', async () => {
+  test('readOnlyPrivileged WireTap: wire-attested persona logout XHR is denied + recorded; requested navigation exempt', async () => {
     const runId = `run-${randomUUID()}`
     const { broker, calls } = wireBroker()
     const primaryHref = `${APP}/account/delete-confirm`
     const { site } = makeSite({ runId, broker, tier: 2, persona: 'admin', readOnlyPrivileged: { primaryHref } })
+    // The first logout is unobserved: it reaches the wire, whose cookie deletion attests the route a session end.
+    const first = await tap(site, { url: `${APP}/api/session/logout`, resourceType: 'fetch' })
+    assert.equal(first.fulfilled?.status, 200)
+    assert.deepEqual(broker.sessionEndRoutes(runId, site.grant), [{ origin: APP, method: 'GET', path: '/api/session/logout' }])
     const logout = await tap(site, { url: `${APP}/api/session/logout`, resourceType: 'fetch' })
     assert.equal(logout.aborted, 'blockedbyclient')
     const nav = await tap(site, { url: primaryHref, resourceType: 'document' })
     assert.equal(nav.fulfilled?.status, 200)
-    const read = await tap(site, { url: `${APP}/api/me`, resourceType: 'fetch' })
-    assert.equal(read.fulfilled?.status, 200)
-    assert.deepEqual(calls.map(c => `${c.pathAndQuery}:${c.persona}`), ['/account/delete-confirm:admin', '/api/me:admin'])
+    assert.deepEqual(calls.map(c => `${c.pathAndQuery}:${c.persona}`), ['/api/session/logout:admin', '/account/delete-confirm:admin'])
     const rows = operationLedgerForRun(runId).snapshot().rows
     assert.deepEqual(rows.map(r => `${r.disposition}:${r.denyReason ?? ''}:${r.persona}`), [
-      'denied_policy:privileged_side_effect_get:admin', 'sent::admin', 'sent::admin',
+      'sent::admin', 'denied_policy:privileged_side_effect_get:admin', 'sent::admin',
     ])
+    broker.disposeRun(runId)
+    assert.deepEqual(broker.sessionEndRoutes(runId, site.grant), [])
   })
 
   test('byte-bounded ledger reports ledger_truncated telemetry and is disposed with its run', () => {

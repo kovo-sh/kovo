@@ -221,6 +221,8 @@ test('refreshBrowserSession & PersonaAuthManager perform 100% generic zero-IdP-c
     v: 1,
     capturedAt: Date.now(),
     refreshTuples: [{ origin, method: 'POST', path: '/api/auth/refresh' }],
+    loginEntryRoutes: [],
+    sessionEndRoutes: [],
     truncated: false,
   }
 

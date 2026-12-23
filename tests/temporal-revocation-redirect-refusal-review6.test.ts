@@ -1,7 +1,7 @@
 // @kernel
 /**
  * R3-05 independent review runner for `r305-c10v16-p14-review6-caps-dup-nested-hash-fp`:
- * pins four bypass classes closed in `session-end-token.ts` and `temporal-revocation.ts`:
+ * pins four bypass classes closed in `temporal-revocation.ts` (session ends are wire-attested: `session-end-wire.ts`):
  *   1. ALLCAPS-to-lowercase session-end verbs (`/LOGout`, `/SIGNout`, `/LOGoff`, `/SIGNoff`, `/doLOGout`,
  *      `/userSIGNout`, `/LOGoutAll`, `/SIGNoutAll`, `/doLOGoff`, `/doSIGNoff`, `/v2LOGout`, `/LOGout;v=1/all`,
  *      `/doLOG%6fut`) previously split across the verb by unconditional acronym-edge splitting;
@@ -19,7 +19,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { hasSessionEndToken } from '../src/server/core/http/session-end-token.ts'
 import {
   settleLegacyTemporalPin,
   TEMPORAL_CAUSAL_ADAPTER,
@@ -68,25 +67,4 @@ describe('R3-05 review 6: temporal_revocation mixed-case session-end, dup/mixed 
       assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}`)
     })
   }
-
-  it('session-end tokenizer catches ALLCAPS-to-lowercase session-end spellings without breaking acronym or clean-twin paths', () => {
-    for (const p of [
-      '/LOGout',
-      '/SIGNout',
-      '/LOGoff',
-      '/SIGNoff',
-      '/doLOGout',
-      '/userSIGNout',
-      '/LOGoutAll',
-      '/SIGNoutAll',
-      '/doLOGoff',
-      '/doSIGNoff',
-      '/v2LOGout',
-      '/LOGout.php',
-      '/doLOGout.php',
-      '/SSOLogout',
-      '/LOGOUTAll',
-    ])
-      assert.equal(hasSessionEndToken(p), true, p)
-  })
 })

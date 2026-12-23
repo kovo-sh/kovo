@@ -72,6 +72,10 @@ export interface ObservedCustodyManifest {
   capturedAt: number
   refreshTuples: CustodyTuple[]
   expRefresh?: ExpRefreshPoint | undefined
+  /** `GET` documents whose page issued a request to a captured minter (its `Referer`): the login form entry pages. */
+  loginEntryRoutes: CustodyTuple[]
+  /** Routes the capture's wire attested to end a session (`core/http/session-end-wire.ts`); never login routes. */
+  sessionEndRoutes: CustodyTuple[]
   /** Capture dropped exchanges/bodies over `CREDENTIAL_PROVENANCE_BUDGET` (unrecorded minters are never admitted). */
   truncated: boolean
 }

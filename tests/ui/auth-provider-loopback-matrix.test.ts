@@ -361,6 +361,8 @@ describe(
         v: 1 as const,
         capturedAt: Date.now(),
         refreshTuples: [{ origin, method: 'POST', path: '/auth/v1/token' }],
+        loginEntryRoutes: [],
+        sessionEndRoutes: [],
         truncated: false,
       }
       const refreshed = await refresh(origin, '/app', storageState, bundlePath, { custodyManifest })

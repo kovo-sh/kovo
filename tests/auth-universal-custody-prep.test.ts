@@ -610,6 +610,8 @@ test('refresh schedules exp from a cookie-held JWT and keeps the prior exp point
     capturedAt: 1_000,
     refreshTuples: [],
     expRefresh: priorExp,
+    loginEntryRoutes: [],
+    sessionEndRoutes: [],
     truncated: false,
   }
   const refresh = (freshState: PlaywrightStorageState) =>

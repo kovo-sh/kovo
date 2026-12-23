@@ -1,7 +1,7 @@
 // @kernel
 /**
  * R3-05 independent review runner for `r305-c10v16-p14-review5-acronym-matrix-frag-route-fp`:
- * pins three bypass classes closed in `temporal-revocation.ts` and `session-end-token.ts`:
+ * pins three bypass classes closed in `temporal-revocation.ts` (session ends are wire-attested: `session-end-wire.ts`):
  *   1. Acronym-before-TitleCase and ALLCAPS-before-TitleCase session-end protocol-challenge paths
  *      (`/SSOLogout`, `/SAMLLogout`, `/OIDCLogout`, `/IDPSignOut`, `/SSOLogOff`, `/LOGOUTAll`, `/SIGNOUTAll`);
  *   2. Per-segment matrix parameters splitting a camelCase / acronym session-end pair across segments
@@ -16,7 +16,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { hasSessionEndToken } from '../src/server/core/http/session-end-token.ts'
 import {
   settleLegacyTemporalPin,
   TEMPORAL_CAUSAL_ADAPTER,
@@ -65,21 +64,4 @@ describe('R3-05 review 5: temporal_revocation acronym/matrix session-end and SPA
       assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}`)
     })
   }
-
-  it('session-end tokenizer splits acronym-before-TitleCase edges and matrix-split segment pairs without substring FP', () => {
-    for (const p of [
-      '/SSOLogout',
-      '/SAMLLogout',
-      '/OIDCLogout',
-      '/IDPSignOut',
-      '/SSOLogOff',
-      '/SSOSignOff',
-      '/LOGOUTAll',
-      '/SIGNOUTAll',
-      '/LOGOut',
-      '/SIGNOut',
-      '/OAuth2Logout',
-    ])
-      assert.equal(hasSessionEndToken(p), true, p)
-  })
 })
