@@ -7,11 +7,13 @@
  * - `delete_anon_control`: a tenancy `delete` probe's same-object anonymous control (afterwards the object is gone),
  *   for an owner object held as a `victimCanary` mint, an `adoptRecordedValue` binding or an operator `grant_seed`
  *   (RBAC: an HTTP `DELETE` probe, or a disposable-twin form `POST` probe with its `twin_disposal_read`);
+ * - RBAC role-restriction witness (`brokerPreProbeRoleRestriction`): a REST write probe's parent collection read by an
+ *   outranking persona, then by the probe persona itself, on the round's own jar (authenticated, never the `control` jar);
  * - `attacker_baseline`: a tenancy `read` / `write` peer pair (the probe persona in the resource owner's tenant, a
  *   distinct persona): the probe persona's REST parent-collection read (no query, no body) the kernel requires;
  * - `owner_second_read`: a 2nd independent owner read of an HTML / PRG-created owner object (Residual Heuristic).
  *
- * Every arm rides the shared round-local sandwich (`prove-arm-sandwich.ts`): one dispatch per demand per round, R1/R2
+ * Every other arm rides the shared round-local sandwich (`prove-arm-sandwich.ts`): one dispatch per demand per round, R1/R2
  * isolated, zero numeric cap. Anonymous replays keep the probe's structured wire body (multipart / base64 bytes).
  *
  * The probe hop is a `kovo.diff` probe phase's first hop (`claimDiffProbeHop`) or a host arm tagged `probe`.
@@ -32,6 +34,9 @@ import {
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { rbacRunScopedDeps } from './prove-authz-peer-retarget.ts'
+import { memberAliveProbeOf } from './prove-rbac-alive-send.ts'
+import { brokerPreProbeRoleRestriction } from './prove-rbac-arm-broker.ts'
 import { rbacTwinProbeArms } from './prove-rbac-twin-arms.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
@@ -77,9 +82,22 @@ export async function brokerPreProbeArms(
   })
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   const arms = armsOf(core, state, hop, decoded, intent, onCounter)
-  if (arms.length === 0) return
   const plan: ArmPlan = { intent, arms, onCounter }
-  await runArmSandwich(state.exchanges, plan, dispatch)
+  if (arms.length > 0) await runArmSandwich(state.exchanges, plan, dispatch)
+  // Last before the probe: no write (a destructive control included) may lie between the role witness and the probe.
+  if (
+    intent.kind === 'intra_tenant_rbac' &&
+    decoded.transport === 'rest' &&
+    !decoded.isReadOperation
+  )
+    await brokerPreProbeRoleRestriction(
+      { ...rbacRunScopedDeps(core), memberAlive: memberAliveProbeOf(core, state) },
+      {
+        origin: hop.resolvedUrl.origin,
+        pathAndQuery: `${hop.resolvedUrl.pathname}${hop.resolvedUrl.search}`,
+        actorPersona: hop.persona,
+      },
+    )
 }
 
 function armsOf(
