@@ -14,6 +14,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import {
   personaLabelOf,

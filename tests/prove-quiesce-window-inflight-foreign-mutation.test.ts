@@ -13,6 +13,7 @@
  *
  * Defensive QA verification only: benign loopback requests against a host-owned fixture.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -117,6 +118,7 @@ function liveTransport(origin: string, factLog: HostFactLog) {
   let n = 0
   const egress = {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker: new RequestBroker({
         rejectUnauthorized: false,

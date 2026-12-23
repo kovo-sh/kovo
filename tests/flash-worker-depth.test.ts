@@ -27,6 +27,7 @@ import {
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -79,6 +80,7 @@ async function runWorker(
   }
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
+    hostRuntime: liveRuntimeAtWall(() => 0),
     allowedOrigins: [TARGET],
     personas: [],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
@@ -114,7 +116,6 @@ async function runWorker(
     admitTurn: () => true,
     contextWindow: 64_000,
     toolOutputMaxBytes: 16_384,
-    nowMs: () => 0,
     ...extra,
   })
   return { result, requests, board, sourceLeads, counters }

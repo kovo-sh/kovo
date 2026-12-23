@@ -14,6 +14,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
@@ -157,7 +158,7 @@ function seamProveSend(runId: string, broker: RequestBroker, grant: Grant, factL
   }
   const st = {
     runId,
-    seam: { v9Transport },
+    seam: { hostRuntime: liveHostRuntime, v9Transport },
     counters: new Map<string, number>(),
     refusals: new Map<string, number>(),
     visited: new Set<string>(),

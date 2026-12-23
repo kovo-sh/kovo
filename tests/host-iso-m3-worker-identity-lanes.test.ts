@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type {
   KernelExploreInput,
   ProofScriptInput,
@@ -193,6 +194,7 @@ describe('SwarmWorkerPool: byte-identical prefix, per-worker lane brief', () => 
     }
     const rt = {
       allowedOrigins: ['http://127.0.0.1:9'],
+      hostRuntime: liveHostRuntime,
       personas: ROSTER,
       repo: null,
       kernel: {
@@ -231,7 +233,6 @@ describe('SwarmWorkerPool: byte-identical prefix, per-worker lane brief', () => 
       failRun: err => {
         throw err
       },
-      now: () => 1_000_000,
     })
     for (const id of ['w1', 'w2', 'w3']) {
       assert.equal(board.claimArea(id, `area-${id}`), true)

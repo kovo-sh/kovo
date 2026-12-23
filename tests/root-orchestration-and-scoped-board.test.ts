@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { resolveMaxSubWorkers } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
 import type { KovoConcurrencyTopology } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { boardLeadRows } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
@@ -484,7 +485,10 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     const counters: string[] = []
     const pool = new SwarmWorkerPool({
       // No worker is launched: the pool only reads the board.
-      rt: { telemetry: { recordCounter: () => {} } } as unknown as MinimalSwarmRuntime,
+      rt: {
+        hostRuntime: liveHostRuntime,
+        telemetry: { recordCounter: () => {} },
+      } as unknown as MinimalSwarmRuntime,
       llm: {
         model: 'm',
         complete: async () => assert.fail('no LLM call expected'),
@@ -507,7 +511,6 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       failRun: err => {
         throw err
       },
-      now: Date.now,
     })
     const idle = { slots: 'idle' } as RootIdleSurfaceFacts
     const busy = { slots: 'busy', noWriteSiblingOps: [] } as unknown as RootIdleSurfaceFacts

@@ -14,6 +14,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { resolveSwarmSessionBriefMaxBytes } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import type {
   KovoEngineConfig,
@@ -43,9 +44,10 @@ import {
 } from '../src/server/engine/coding-swarm/worker-checkpoint.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 
-function gateRuntime(spendUsd = 0) {
+function gateRuntime(wallNow: () => number, spendUsd = 0) {
   const counters = new Map<string, number>()
   const rt = {
+    hostRuntime: liveRuntimeAtWall(wallNow),
     telemetry: {
       recordCounter: (n: string, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => spendUsd,
@@ -63,8 +65,8 @@ const cfg = (over: Partial<KovoEngineConfig> = {}): KovoEngineConfig => ({
 
 describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {
   it('records only the first trip and aborts every child', () => {
-    const { rt, counters } = gateRuntime()
-    const gate = new RunStopGate(rt, cfg(), () => 0)
+    const { rt, counters } = gateRuntime(() => 0)
+    const gate = new RunStopGate(rt, cfg())
     assert.equal(gate.open(), true)
     assert.equal(gate.stop('worker_failed'), false)
     gate.stop('root_failed')
@@ -75,8 +77,8 @@ describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {
 
   it('a spent budget closes admission without aborting; the deadline behind it still does', async () => {
     for (const trip of ['usd_budget', 'turn_budget'] as const) {
-      const { rt, counters } = gateRuntime(trip === 'usd_budget' ? 1 : 0)
-      const gate = new RunStopGate(rt, cfg({ deadlineMs: Date.now() + 50 }), Date.now)
+      const { rt, counters } = gateRuntime(Date.now, trip === 'usd_budget' ? 1 : 0)
+      const gate = new RunStopGate(rt, cfg({ deadlineMs: Date.now() + 50 }))
       if (trip === 'turn_budget') gate.stop(trip)
       assert.equal(gate.open(), false)
       assert.equal(gate.open(), false, 'admission stays closed')
@@ -89,8 +91,8 @@ describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {
   })
 
   it('dispose() aborts a stragglers signal without any stop_gate counter (no run_end trip)', () => {
-    const { rt, counters } = gateRuntime()
-    const gate = new RunStopGate(rt, cfg({ deadlineMs: 10_000 }), () => 0)
+    const { rt, counters } = gateRuntime(() => 0)
+    const gate = new RunStopGate(rt, cfg({ deadlineMs: 10_000 }))
     gate.dispose()
     assert.equal(gate.signal.aborted, true)
     assert.equal(gate.first, null)
@@ -105,18 +107,18 @@ describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {
       budgetUsd: 1,
       deadlineMs: 5,
     })
-    const zero = gateRuntime()
-    const gate = new RunStopGate(zero.rt, cfg({ budgetUsd: 0 }), () => Number.MAX_SAFE_INTEGER)
+    const zero = gateRuntime(() => Number.MAX_SAFE_INTEGER)
+    const gate = new RunStopGate(zero.rt, cfg({ budgetUsd: 0 }))
     assert.equal(gate.open(), false)
     assert.equal(gate.first, 'usd_budget')
-    const usdOnly = new RunStopGate(gateRuntime().rt, cfg(), () => Number.MAX_SAFE_INTEGER)
+    const usdOnly = new RunStopGate(gateRuntime(() => Number.MAX_SAFE_INTEGER).rt, cfg())
     assert.equal(usdOnly.open(), true, 'no deadline without an operator deadline')
     usdOnly.dispose()
   })
 
   it('a passed deadline trips at construction', () => {
-    const { rt, counters } = gateRuntime()
-    const gate = new RunStopGate(rt, cfg({ deadlineMs: 100 }), () => 100)
+    const { rt, counters } = gateRuntime(() => 100)
+    const gate = new RunStopGate(rt, cfg({ deadlineMs: 100 }))
     assert.equal(gate.first, 'deadline')
     assert.equal(counters.get('coding_swarm.stop_gate.deadline'), 1)
   })

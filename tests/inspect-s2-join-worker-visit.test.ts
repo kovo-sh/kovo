@@ -10,6 +10,7 @@
  *
  * Real loopback: a production `RequestBroker` against one host-owned 127.0.0.1 fixture; defensive QA only.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -78,6 +79,7 @@ function egressCtx(rows: RecordedRow[]): V9EgressCtx {
   })
   return {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker,
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },

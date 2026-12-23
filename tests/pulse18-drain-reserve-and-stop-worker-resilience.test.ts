@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type {
   ProofScriptInput,
   ProofScriptOutcome,
@@ -72,6 +73,7 @@ function simulateCliRun(
     hardStop,
   )
   const horizon = createStallCreditedRunTimeHorizon({
+    runtime: liveHostRuntime,
     baseDeadlineMs,
     maxDurationMs: engineDurationMs,
     signal: new AbortController().signal,
@@ -295,7 +297,6 @@ function settlementPool(deadlineMs: () => number | null) {
     scratchRoot,
     counter: (n, d = 1) => count(`coding_swarm.${n}`, d),
     failRun: err => assert.fail(String(err)),
-    now: Date.now,
   })
   assert.equal(board.claimArea('w1', 'items'), true)
   board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'items' })

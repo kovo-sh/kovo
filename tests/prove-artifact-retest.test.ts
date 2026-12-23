@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import {
   createSeamKernelPort,
@@ -166,6 +167,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
       runId,
       bump,
       seam: {
+        hostRuntime: liveHostRuntime,
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,

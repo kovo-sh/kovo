@@ -27,6 +27,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const ORIGIN = 'http://app.test'
@@ -82,6 +83,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
     const exchanges = [exchange(1, 200), exchange(2, 403), exchange(3, 200)]
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
+      hostRuntime: liveRuntimeAtWall(() => NOW),
       allowedOrigins: [ORIGIN],
       llm,
       personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
@@ -131,7 +133,6 @@ describe('P1-A: source reads are not live-probe progress', () => {
       toolOutputMaxBytes: 16_384,
       budgetUsd: 0.35,
       deadlineMs: NOW + 160_000,
-      nowMs: () => NOW,
     })
     // Turn 4: a child's prose reply ends its session (no host nudge).
     assert.equal(r.turns, 4)

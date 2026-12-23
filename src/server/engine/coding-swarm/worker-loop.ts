@@ -178,7 +178,6 @@ export interface MinimalWorkerOptions {
   /** Run USD budget + absolute deadline (epoch ms): when either is bound, each turn appends a host progress line. */
   readonly budgetUsd?: number
   readonly deadlineMs?: number
-  readonly nowMs?: () => number
 }
 
 /** `empty_response`: the provider kept returning empty turns (0 tool calls, 0 text) past the glitch retries. */
@@ -239,7 +238,7 @@ class MinimalCodingWorker {
     this.outputsDir = join(o.scratchDir, 'outputs')
     this.scratch = new WorkerScratch(o.scratchDir, o.workspace)
     this.systemPrompt = buildWorkerSystemPrompt(o.rt, o.target, sessionKindOf(o.role))
-    this.now = o.nowMs ?? Date.now
+    this.now = o.rt.hostRuntime.wallNow
     this.leads = new SourceLeadEmitter(o)
     this.shellExec = new SessionShell({
       scratch: this.scratch,

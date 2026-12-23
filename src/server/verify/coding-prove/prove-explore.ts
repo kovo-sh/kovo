@@ -624,7 +624,7 @@ export async function runExploreRound(
       realm: round.vmContext,
       clock: round.clock,
     })
-    await closeAndDrainScope(round.scope, timeoutMs, onCounter)
+    await closeAndDrainScope(round.clock.runtime, round.scope, timeoutMs, onCounter)
   }
   const clipped = (what: string) => () => onCounter?.(`coding_prove.explore_${what}_clipped`)
   const error = 'error' in settled ? settled.error : undefined

@@ -26,6 +26,7 @@ import type { NamedSecret } from '../redact.ts'
 import type { FrontierBacking } from '../storage/repos/frontier-store.ts'
 import { latestRunCoverageSummary } from '../storage/repos/run-coverage-reads.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
+import type { ProviderTestSeams } from '../runtime/llm/provider-core-options.ts'
 import type { LabExtResolverMap } from '../runtime/lab/lab-ext-resolver.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import type { Assignment, Run, Store } from '../store.ts'
@@ -72,6 +73,8 @@ export interface V9LiveMetrics {
 export interface LiveRunConfig {
   readonly maxDurationMs: number
   readonly turnTimeouts: V9TurnTimeoutOverrides
+  /** Provider wire seams of the run's turn driver (`noProviderTestSeams`: the egress gateway). */
+  readonly providerSeams: ProviderTestSeams
   /** The outer abort timer's hard stop the run's driver owns (CLI `--timeout-sec`); `null`: none (never clamped). */
   readonly hardStop: RunHardStop | null
 }

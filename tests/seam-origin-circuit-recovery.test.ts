@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   BrokerCircuitOpen,
   BrokerThrottled,
@@ -168,7 +169,10 @@ describe('createSeamSend: the prove hop waits, the explore send stays immediate'
     const counters = new Map<string, number>()
     return {
       runId: 'run-r19',
-      seam: { v9Transport: transport } as unknown as V9Option7ExecutionSeam,
+      seam: {
+        hostRuntime: liveHostRuntime,
+        v9Transport: transport,
+      } as unknown as V9Option7ExecutionSeam,
       counters,
       refusals: new Map(),
       visited: new Set(),

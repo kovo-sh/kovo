@@ -15,6 +15,7 @@
  * `resolveCodingSwarmSeamContract` projects the live `V9Option7ExecutionSeam` onto the bridge-level contract ONCE, so
  * the runtime bridge reads only these ADTs (never the seam's optional fields directly).
  */
+import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { KovoEngineConfig } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ScopedBrowserRuntime } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
@@ -71,6 +72,8 @@ export function createStallCreditedRunTimeHorizon(input: {
   readonly maxDurationMs: number | undefined
   readonly signal: AbortSignal
   readonly hardStop?: RunHardStop
+  /** Clock `remainingMs` reads (the run's; the deadline is epoch ms). */
+  readonly runtime: Pick<HostRuntime, 'wallNow'>
 }): StallCreditedRunTimeHorizon {
   const ledger = createProviderStallCreditLedger(input)
   const hardStop = input.hardStop ?? null
@@ -81,7 +84,7 @@ export function createStallCreditedRunTimeHorizon(input: {
     get deadlineMs() {
       return deadline()
     },
-    remainingMs: (nowMs = Date.now()) => deadline() - nowMs,
+    remainingMs: (nowMs = input.runtime.wallNow()) => deadline() - nowMs,
     creditStall: attempt => {
       const grant = ledger.credit(attempt)
       if (grant === null) return null

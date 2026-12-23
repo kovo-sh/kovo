@@ -30,6 +30,10 @@ import type { RunHardStop } from '../../engine/provider-stall-credit.ts'
 import { resolveRunCapturedWireVault } from '../../engine/run-world-state.ts'
 import { liveRunScope, registerRunDisposer } from '../../run-disposers.ts'
 import type { ResolvedModelProfile } from '../../runtime/llm/model-settings.ts'
+import {
+  noProviderTestSeams,
+  type ProviderTestSeams,
+} from '../../runtime/llm/provider-core-options.ts'
 import type { WorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
 import { disposeRunVaultPoolSlots } from '../../verify/coding-prove/prove-disposable-pool.ts'
@@ -53,6 +57,8 @@ export interface RunComposeDeps {
   readonly permitted: (run: Run, origin: string) => boolean
   readonly hostTimeouts?: HostTimeoutOptions
   readonly turnTimeouts?: V9TurnTimeoutOverrides
+  /** Provider wire seams of an in-process embedder (default `noProviderTestSeams`: the egress gateway). */
+  readonly providerSeams?: ProviderTestSeams
   /** The CLI's `--timeout-sec` hard stop armed at wake (`Execution.armRunHardStop`); absent: no outer abort timer. */
   readonly hardStop?: RunHardStop
   readonly claimLiveAssignment?: (assignment: Assignment) => (() => void) | null
@@ -128,6 +134,7 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     config: Object.freeze({
       maxDurationMs: effectiveV9DurationMs(run, deps.maxDurationMs),
       turnTimeouts: deps.turnTimeouts ?? {},
+      providerSeams: deps.providerSeams ?? noProviderTestSeams,
       hardStop: deps.hardStop ?? null,
     }),
     storage,

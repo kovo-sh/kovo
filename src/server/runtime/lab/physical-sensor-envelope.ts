@@ -102,6 +102,11 @@ export function processHostOrderClock(): HostOrderClock {
   return processClock
 }
 
+/** A run's order clock: the process one its lab sensors stamp on, or a run-scoped one over an injected runtime. */
+export function runHostOrderClock(runtime: HostRuntime): HostOrderClock {
+  return runtime === liveHostRuntime ? processHostOrderClock() : createHostOrderClock(runtime)
+}
+
 /** One lab's shared physical sensor journal: one bounded ring per sensor kind under one host order. */
 export class LabPhysicalSensorJournal {
   readonly #rings: SensorRings

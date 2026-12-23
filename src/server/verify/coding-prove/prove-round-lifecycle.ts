@@ -12,6 +12,7 @@
  * round queues behind a foreign origin quiesce hold.
  */
 import { roundProbeAnchorOf } from './prove-round-probe.ts'
+import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { type Context, Script } from 'node:vm'
 import { type ProveRoundClock, settleFromRealm } from './prove-realm-microtasks.ts'
@@ -116,19 +117,23 @@ function isHostRoundCancellation(err: unknown): boolean {
 type Counter = ((name: string, delta?: number) => void) | undefined
 
 /** Resolves `true` when `p` settles (fulfilled or rejected) within `ms`, else `false`. */
-async function settlesWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined
+async function settlesWithin(
+  runtime: HostRuntime,
+  p: Promise<unknown>,
+  ms: number,
+): Promise<boolean> {
+  let timer: HostTimer | undefined
   const settled = p.then(
     () => true,
     () => true,
   )
   const expired = new Promise<false>(resolve => {
-    timer = setTimeout(() => resolve(false), ms)
+    timer = runtime.schedule(ms, () => resolve(false), 'ref')
   })
   try {
     return await Promise.race([settled, expired])
   } finally {
-    clearTimeout(timer)
+    timer?.dispose()
   }
 }
 
@@ -184,7 +189,7 @@ export async function runRoundScriptWithTimeout(opts: {
       opts.abort.abort(err)
       const kind = cancelled ? 'cancel' : 'timeout'
       opts.onCounter?.(`coding_prove.${kind}_aborted_inflight`)
-      if (!(await settlesWithin(opts.scope.drain(), opts.timeoutMs))) {
+      if (!(await settlesWithin(clock.runtime, opts.scope.drain(), opts.timeoutMs))) {
         opts.onCounter?.(`coding_prove.${kind}_drain_grace_exceeded`)
       }
     } else {
@@ -192,7 +197,7 @@ export async function runRoundScriptWithTimeout(opts: {
       // `timeoutMs`) BEFORE cleanups run, so no `afterEach` write overlaps a probe still on the wire. The script
       // exception itself (with its line) stays the round's reason; host settlement never runs on a thrown round.
       opts.onCounter?.('coding_prove.script_threw_inflight')
-      if (!(await settlesWithin(opts.scope.drain(), opts.timeoutMs))) {
+      if (!(await settlesWithin(clock.runtime, opts.scope.drain(), opts.timeoutMs))) {
         opts.abort.abort(err)
         opts.onCounter?.('coding_prove.script_threw_drain_grace_exceeded')
       }
@@ -463,12 +468,13 @@ export async function runDeferredCleanups(
 
 /** Stop accepting host calls and wait (bounded by `graceMs`) for in-flight ones before lease release. */
 export async function closeAndDrainScope(
+  runtime: HostRuntime,
   scope: Pick<VmRejectionScope, 'drain' | 'close'>,
   graceMs: number,
   onCounter: Counter,
 ): Promise<void> {
   scope.close()
-  if (!(await settlesWithin(scope.drain(), graceMs))) {
+  if (!(await settlesWithin(runtime, scope.drain(), graceMs))) {
     onCounter?.('coding_prove.close_drain_grace_exceeded')
   }
 }

@@ -11,6 +11,7 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { resolveSwarmSessionBriefMaxBytes } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { codeGraphOpeningLine } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
 import { createSeamSurface } from '../src/server/engine/coding-swarm/seam-surface.ts'
@@ -114,6 +115,7 @@ const liveSeam = (repoRoot: string, seedThrows = false) => {
   const counters: Counters = {}
   const bump = (name: string, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta)
   const surface = createSeamSurface({
+    runtime: liveHostRuntime,
     repoRoot,
     externalReport: null,
     runtimeSpecRows: [],

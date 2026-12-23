@@ -12,6 +12,8 @@
  *      (`coding_swarm.opening.repo_topology_bytes > 0`) and no Turn-0 wire-index frame count; the host summary reports
  *      the wire-index frames a scout wrote, at settlement.
  */
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import assert from 'node:assert/strict'
@@ -62,6 +64,7 @@ after(() => {
 /** The minimal live seam the bridge binds, carrying the run's ONE stall-credited horizon. */
 function horizonSeam(horizon: ReturnType<typeof createStallCreditedRunTimeHorizon>) {
   const seam = {
+    hostRuntime: liveHostRuntime,
     storage: {
       event: () => undefined,
       listEndpoints: () => [],
@@ -125,8 +128,9 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
   })
 }
 
-const gateRuntime = (): KovoScanRuntime =>
+const gateRuntime = (wallNow: () => number): KovoScanRuntime =>
   ({
+    hostRuntime: liveRuntimeAtWall(wallNow),
     telemetry: { recordCounter: () => undefined, spendUsd: () => 0, elapsedSec: () => 0 },
   }) as unknown as KovoScanRuntime
 
@@ -142,6 +146,7 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
   it('a +240s stall credit advances the engine config, RunStopGate and secondsLeft() identically', async () => {
     const T0 = Date.now()
     const horizon = createStallCreditedRunTimeHorizon({
+      runtime: liveHostRuntime,
       baseDeadlineMs: T0 + 60_000,
       maxDurationMs: 3_600_000,
       signal: new AbortController().signal,
@@ -149,7 +154,10 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
     const bridge = buildCodingSwarmRuntimeFromSeam(horizonSeam(horizon), { id: 'run-horizon' })
     const cfg = bridge.config
     let clock = T0
-    const gate = new RunStopGate(gateRuntime(), cfg, () => clock)
+    const gate = new RunStopGate(
+      gateRuntime(() => clock),
+      cfg,
+    )
     try {
       const root = rootFacts(cfg, () => clock)
       assert.equal(cfg.deadlineMs, T0 + 60_000)
@@ -185,6 +193,7 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
   it('the reactive deadline timer re-arms past a credited deadline, then aborts without any poll', async () => {
     const T0 = Date.now()
     const horizon = createStallCreditedRunTimeHorizon({
+      runtime: liveHostRuntime,
       baseDeadlineMs: T0 + 60,
       maxDurationMs: 3_600_000,
       signal: new AbortController().signal,
@@ -196,7 +205,7 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
         signal: { value: horizon.signal, enumerable: true },
       },
     )
-    const gate = new RunStopGate(gateRuntime(), cfg, Date.now)
+    const gate = new RunStopGate(gateRuntime(Date.now), cfg)
     try {
       horizon.creditStall(stall(T0, 160)) // deadline T0 + 60 -> T0 + 220
       await new Promise(r => setTimeout(r, 120))

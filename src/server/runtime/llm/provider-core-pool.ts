@@ -573,7 +573,7 @@ export function providerPoolWithHost(
   // W1-C: `ModelPool` owns ordering, sticky affinity, anti-bounce cooldown overrides, and retry planning.
   const runtime = options.runtime ?? liveHostRuntime
   const governorFor = (profileId: string) =>
-    options.governor ?? llmConcurrencyGovernorFor(profileId)
+    options.governor ?? llmConcurrencyGovernorFor(profileId, runtime)
   const pool = new ModelPool(profiles, { roleAffinity: options.roleAffinity, runtime })
   // V9-A5: sticky-session circuit breaker over `ModelPool` ordering.
   const circuitRouter =

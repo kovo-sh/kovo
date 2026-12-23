@@ -6,6 +6,7 @@
  *     repeated keys, a broker-cut body or a non-typed transport;
  * Defensive QA verification only: benign loopback GETs and synthetic recorded exchanges.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -62,6 +63,7 @@ describe('live egress fact-log host clock stamp', () => {
     let n = 0
     const ctx = {
       host: {
+        runtime: liveHostRuntime,
         signal: new AbortController().signal,
         broker,
         storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },

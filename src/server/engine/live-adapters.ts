@@ -21,7 +21,7 @@ import {
   resolveProviderRuntimePolicy,
 } from '../provider-runtime-policy.ts'
 import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
-import { processHostOrderClock } from '../runtime/lab/physical-sensor-envelope.ts'
+import { runHostOrderClock } from '../runtime/lab/physical-sensor-envelope.ts'
 import { readExternalReportIntake } from '../discovery/external-report-intake.ts'
 import { readSeedManifestIntake } from './coding-swarm/seed-manifest-intake.ts'
 import { projectSpecOpenapiRowsOf } from './coding-swarm/served-openapi-ops.ts'
@@ -247,6 +247,7 @@ export function buildV9LiveSeam(
     maxDurationMs,
     signal: host.signal,
     ...(hardStop === null ? {} : { hardStop }),
+    runtime: host.runtime,
   })
   const v9Llm = bindLiveSeamLlm(llm, session, horizon, onEvent)
   const recordedExchanges: RecordedRequestExchange[] = []
@@ -271,8 +272,8 @@ export function buildV9LiveSeam(
     deriveObservedAuthCustodyFacts({ manifest: persona.custodyManifest ?? null, exchanges: [] }),
   )
   const factLog = createHostFactLog({
-    // P8B-1: exchanges stamp the ONE process host-order clock the lab sensor journal stamps (cross-plane binds).
-    orderClock: processHostOrderClock(),
+    // P8B-1: exchanges stamp the ONE host-order clock the lab sensor journal stamps (cross-plane binds).
+    orderClock: runHostOrderClock(host.runtime),
     signingKey: session.labSensors.signingKey, // W0-C: the run's fresh 256-bit key signs every exchange
     authCustodyFacts: mergeAuthCustodyFacts([
       deriveVaultAuthCustodyFacts(grantPersonas),
@@ -319,7 +320,7 @@ export function buildV9LiveSeam(
         costUsd: 0,
         tokens: 0,
         confirmedPersisted: 0,
-        startedAt: Date.now(),
+        startedAt: host.runtime.wallNow(),
         terminationReason: 'completed',
       },
       deadlineMs: deadline,
@@ -417,6 +418,7 @@ export function buildV9LiveSeam(
 
   return {
     storage: host.storage,
+    hostRuntime: host.runtime,
     v9Transport,
     v9AdjudicatorTransportOf,
     v9Llm,
@@ -482,7 +484,7 @@ export function buildV9LiveSeam(
     signal: host.signal,
     horizon,
     onEvent, // the ONE stall-credited horizon (engine stop gate + runway)
-    getMetrics: () => ({ ...metrics, elapsedMs: Date.now() - metrics.startedAt }),
+    getMetrics: () => ({ ...metrics, elapsedMs: host.runtime.wallNow() - metrics.startedAt }),
     transcript: { directory: host.storage.directory, sessionId: assignment.sessionId, secrets },
     onTurn: record => {
       try {
@@ -539,6 +541,8 @@ function bindLiveTurnDriver(
     deps =>
       createV9TurnDriver({
         storage: host.storage,
+        runtime: host.runtime,
+        providerSeams: host.config.providerSeams,
         signal: host.signal,
         run,
         secrets,

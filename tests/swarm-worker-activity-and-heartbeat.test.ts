@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import {
   SWARM_EMPTY_RESPONSE_RETRIES,
   SWARM_WAIT_HEARTBEAT_MAX_MS,
@@ -51,6 +52,7 @@ function parkedPool(deadline: number | null) {
     complete: () => pending,
   }
   const rt = {
+    hostRuntime: liveRuntimeAtWall(() => T0),
     allowedOrigins: ['http://127.0.0.1:9'],
     personas: [],
     repo: null,
@@ -87,7 +89,6 @@ function parkedPool(deadline: number | null) {
     failRun: err => {
       throw err
     },
-    now: () => T0,
   })
   assert.equal(board.claimArea('w1', 'area'), true)
   board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'area' })

@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
 import { after, test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
@@ -105,6 +106,7 @@ test('SE-01: the seam topology reaches the engine config and is counted', async 
   assert.deepEqual(fields.concurrencyTopology, { explicitOverride: 3 })
   assert.equal(fields.v9ProveRoundBroker?.workerId, ASSIGNMENT)
   const seam = cast<V9Option7ExecutionSeam>({
+    hostRuntime: liveHostRuntime,
     storage: {
       event: () => {},
       run: (id: string) => ({ id, approvedPersonaIds: [], budgetUsd: 5, spentUsd: 0 }),
@@ -139,6 +141,7 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
     secrets: [],
   })
   const st = stateOf({
+    hostRuntime: liveHostRuntime,
     storage: { event: () => {} },
     v9Transport: async (req: V9EngineHttpRequest) => {
       const { brokerReq } = toBrokerRequest(egress, req, () => {})

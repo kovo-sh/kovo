@@ -12,6 +12,7 @@
  * Teardown is `dispose()`: it clears the timer and aborts the controller WITHOUT a trip, so a run that ended on its own
  * records no spurious `coding_swarm.stop_gate.*` counter (the retired `run_end` trip).
  */
+import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import type { PersonaAuthHealthEvent } from '../../boundary/transport/persona-auth-custody.ts'
 import type {
   KovoEngineConfig,
@@ -80,14 +81,14 @@ export class RunStopGate {
   private readonly rt: KovoScanRuntime
   private readonly cfg: KovoEngineConfig
   private readonly budget: OperatorBudget
-  private readonly now: () => number
-  private timer: ReturnType<typeof setTimeout> | null = null
+  private readonly runtime: HostRuntime
+  private timer: HostTimer | null = null
 
-  constructor(rt: KovoScanRuntime, cfg: KovoEngineConfig, now: () => number) {
+  constructor(rt: KovoScanRuntime, cfg: KovoEngineConfig) {
     this.rt = rt
     this.cfg = cfg
     this.budget = operatorBudgetOf(cfg)
-    this.now = now
+    this.runtime = rt.hostRuntime
     this.armDeadline()
   }
   get signal(): AbortSignal {
@@ -123,7 +124,7 @@ export class RunStopGate {
     if (this.first !== null || this.signal.aborted) return false
     if (!this.withinBudget()) return this.stop('usd_budget')
     const deadline = this.deadlineMs()
-    return deadline !== null && this.now() >= deadline ? this.stop('deadline') : true
+    return deadline !== null && this.runtime.wallNow() >= deadline ? this.stop('deadline') : true
   }
   /** The live deadline (`cfg.deadlineMs` moves with every credited provider stall); `null` without one. */
   private deadlineMs(): number | null {
@@ -141,15 +142,19 @@ export class RunStopGate {
     this.timer = null
     const deadline = this.deadlineMs()
     if (deadline === null || this.signal.aborted) return
-    const waitMs = deadline - this.now()
+    const waitMs = deadline - this.runtime.wallNow()
     if (waitMs <= 0) {
       this.stop('deadline')
       return
     }
-    this.timer = setTimeout(() => this.armDeadline(), Math.min(waitMs, NODE_TIMER_MAX_DELAY_MS))
+    this.timer = this.runtime.schedule(
+      Math.min(waitMs, NODE_TIMER_MAX_DELAY_MS),
+      () => this.armDeadline(),
+      'ref',
+    )
   }
   private clearDeadline(): void {
-    if (this.timer !== null) clearTimeout(this.timer)
+    this.timer?.dispose()
     this.timer = null
   }
 }

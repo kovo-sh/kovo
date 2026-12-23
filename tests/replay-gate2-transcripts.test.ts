@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   evaluateTenancyCanary,
   type TenancyCanaryExchange,
@@ -208,6 +209,7 @@ function liveSeam(recordEvent: (kind: string, detail: unknown) => void): {
     workerMaxTurns: 1,
   })
   const seam: V9Option7ExecutionSeam = {
+    hostRuntime: liveHostRuntime,
     ...seamFieldsFor(createTestCodingSwarmSeam()),
     storage,
     v9AdjudicatorTransportOf: () => {

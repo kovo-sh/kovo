@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import test, { type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import {
@@ -41,6 +42,7 @@ async function harness(t: TestContext, run: AbortController) {
     {
       runId: 'proof-abort-signal',
       seam: {
+        hostRuntime: liveHostRuntime,
         browser: null,
         deadlineMs: Date.now() + 60_000,
         signal: run.signal,

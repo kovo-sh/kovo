@@ -39,6 +39,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -88,6 +89,7 @@ const bashCall = (n: number): AssistantContentPart => ({
 function workerRuntime(): MinimalSwarmRuntime {
   return {
     ...inertScanRuntimePorts(),
+    hostRuntime: liveRuntimeAtWall(() => 0),
     allowedOrigins: [TARGET],
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
@@ -188,7 +190,6 @@ describe('multi-turn worker history -> responses wire body', () => {
       admitTurn: () => true,
       contextWindow: 128_000,
       toolOutputMaxBytes: 16_384,
-      nowMs: () => 0,
     })
     assert.equal(r.stopReason, 'finished')
     assert.equal(bodies.length, 3)

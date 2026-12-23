@@ -17,6 +17,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { RuntimeProveResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -113,6 +114,7 @@ function seamHarness(record: (factLog: HostFactLog) => void) {
     {
       runId: 'run-1',
       seam: {
+        hostRuntime: liveHostRuntime,
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,

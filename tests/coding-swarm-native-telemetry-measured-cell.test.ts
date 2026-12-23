@@ -185,7 +185,6 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       scratchRoot: tempDir('kovo-c46-pool-'),
       counter: swarmCounter,
       failRun: err => assert.fail(String(err)),
-      now: Date.now,
     })
     // Admitted the way the Root's orchestrator admits it: lease + `spawned` first, then the launch.
     assert.equal(board.claimArea('w1', 'items'), true)

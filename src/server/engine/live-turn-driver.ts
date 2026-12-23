@@ -19,13 +19,12 @@ import { recordProfileFailure, recordProfileSuccess, type ResolvedModelProfile }
 import {
   BudgetExceededError, classifyProviderFailure, ProviderFailureError, providerPool,
 } from '../runtime/llm/provider.ts'
-import { defaultTransportRetryBaseMs } from '../runtime/llm/provider-core-options.ts'
+import { defaultTransportRetryBaseMs, noProviderTestSeams, type ProviderTestSeams } from '../runtime/llm/provider-core-options.ts'
 import { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
 import type { Run, Store } from '../store.ts'
 import { createKvPrefixGuard, type KvPrefixTelemetry } from './live-turn-kv-prefix.ts'
 import { createCassetteRecorder } from './cassette.ts'
 import { computeProviderRetryBackoffMs } from '../runtime/llm/retry-backoff.ts'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { v9SessionKey } from './v9-session-key.ts'
 import type { ContextTurnUsage } from './swarm-worker.ts'
 import { estimatePromptTokens } from './prompt-budget.ts'
@@ -51,6 +50,7 @@ import {
   emitFailbackEvents, type FailbackTelemetrySink, noteFailbackDemotedLead, noteFailbackPinReleased,
 } from './live-turn-failback-telemetry.ts'
 import { PROVIDER_FAILOVER_WINDOW_BOUNDS, resolveActiveStreamTotalTimeoutMs } from '../core/budgets/run-safety-budgets-llm.ts'
+import type { HostRuntime, HostTimer } from '../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { createLlmSpendLedger, LLM_SPEND_PERSIST_FAILED_COUNTER, type LlmSpendLedger } from './llm-spend-ledger.ts'
 import { PROVIDER_STALL_CREDIT_COUNTER } from './provider-stall-credit.ts'
@@ -90,6 +90,10 @@ export const ASSISTANT_OUTPUT_TRUNCATED_COUNTER = 'swarm.turn.assistant_output_t
 
 export interface V9TurnDriverDeps {
   readonly storage: Store
+  /** The run's clock + timer source: every guard, backoff, cooldown and stamp of a turn. */
+  readonly runtime: HostRuntime
+  /** Transport seams of the provider wire (default `noProviderTestSeams`: the egress gateway). */
+  readonly providerSeams?: ProviderTestSeams
   readonly signal: AbortSignal
   readonly run: Run
   readonly pool: readonly ResolvedModelProfile[]
@@ -281,19 +285,19 @@ async function runCandidateAttempt(
   })
   // The hard guard arms at the AIMD permit grant: time queued behind the local permit is not provider time. A stream
   // emitting substantive output extends it once to the active-stream total (still run-horizon bounded).
-  let hardTimer: ReturnType<typeof setTimeout> | undefined
+  let hardTimer: HostTimer | undefined
   let guardExtended = false
   const armHardGuard = (permitAtMs: number, totalMs: number) => {
-    clearTimeout(hardTimer)
-    const hardGuardMs = Math.max(100, Math.min(remainingMs - (Date.now() - attemptStartMs), permitAtMs + totalMs + 500 - Date.now()))
-    hardTimer = setTimeout(() => {
+    hardTimer?.dispose()
+    const nowMs = deps.runtime.wallNow()
+    const hardGuardMs = Math.max(100, Math.min(remainingMs - (nowMs - attemptStartMs), permitAtMs + totalMs + 500 - nowMs))
+    hardTimer = deps.runtime.schedule(hardGuardMs, () => {
       turnController.abort(new ProviderFailureError('The v9 model turn timed out.', { kind: 'stall', emitted: false, retryable: true, hard: false, profileId: candidate.id }))
-    }, hardGuardMs)
-    hardTimer.unref?.()
+    }, 'unref')
   }
   const onPermitGranted = () => {
     if (attempt.permitAtMs !== null) return // a same-call transport re-send keeps the first grant's guard
-    attempt.permitAtMs = Date.now()
+    attempt.permitAtMs = deps.runtime.wallNow()
     armHardGuard(attempt.permitAtMs, timeouts.totalTimeoutMs)
   }
   const attemptSignal = AbortSignal.any(req.signal ? [deps.signal, turnController.signal, req.signal] : [deps.signal, turnController.signal])
@@ -301,7 +305,7 @@ async function runCandidateAttempt(
 
   try {
     const { models, model } = providerPool([candidate], 'v9-option7', providerOptionsFor(deps.run.id, effectiveRole, 'worker', {
-      signal: attemptSignal, secrets: deps.secrets, maxCalls: 2, maxTransportRetries: 0,
+      runtime: deps.runtime, signal: attemptSignal, secrets: deps.secrets, maxCalls: 2, maxTransportRetries: 0,
       // An aborted / preempted attempt bills this profile's warm served prefix at the cached rate, not the full prompt.
       ...(prefill.cachedPromptTokens > 0 ? { estimatedCachedInputTokens: prefill.cachedPromptTokens } : {}),
       timeouts: {
@@ -334,7 +338,7 @@ async function runCandidateAttempt(
         profileFailureRecorded = true
         try { recordProfileFailure(id, err, hard, deps.storage) } catch { /* ignore */ }
       },
-    }))
+    }), deps.providerSeams ?? noProviderTestSeams)
     const replay = toV9PiMessages(req.messages, model, callOrigins.of(sessionKey))
     const { systemPrompt, piMessages, assistantTextPreserved, failoverSanitized } = replay
     if (assistantTextPreserved > 0) bumpTraceCounter(deps, ASSISTANT_TEXT_PRESERVED_COUNTER)
@@ -348,13 +352,15 @@ async function runCandidateAttempt(
       if (!attempt.live && type !== 'start' && type !== 'error' && type !== 'done') attempt.live = true
     }
     const result = await stream.result()
-    const elapsedMs = Date.now() - attemptStartMs
+    const elapsedMs = deps.runtime.wallNow() - attemptStartMs
+    const failed = result.stopReason === 'aborted' || result.stopReason === 'error'
+    // Every provider window clamps to the run deadline, so at the deadline the provider's own timeout may report first.
+    if (failed && (deps.signal.aborted || deps.horizon.remainingMs() <= 0)) {
+      const expired = deps.horizon.remainingMs() <= 0
+      if (deps.metrics.terminationReason === 'completed') deps.metrics.terminationReason = expired ? 'timed_out' : 'aborted'
+      return { ok: false, terminated: true, elapsedMs }
+    }
     if (result.stopReason === 'aborted') {
-      if (deps.signal.aborted || deps.horizon.remainingMs() <= 0) {
-        const expired = deps.horizon.remainingMs() <= 0
-        if (deps.metrics.terminationReason === 'completed') deps.metrics.terminationReason = expired ? 'timed_out' : 'aborted'
-        return { ok: false, terminated: true, elapsedMs }
-      }
       if (req.signal?.aborted) return { ok: false, terminated: true, elapsedMs } // stage-scoped cap: never a provider failure, never a run stop
       if (attempt.preempted) return preemptedOutcome(elapsedMs)
       return { ok: false, terminated: false, failureKind: 'stall_timeout', failureMessage: 'The v9 model turn timed out.', retryable: true, hard: false, profileFailureRecorded, elapsedMs }
@@ -379,7 +385,7 @@ async function runCandidateAttempt(
     const served = attachTurnStopReason(usage ? attachTurnUsage(actions, usage) : actions, turnStopReasonOf(result.stopReason))
     return { ok: true, terminated: false, actions: served, elapsedMs }
   } catch (err) {
-    const elapsedMs = Date.now() - attemptStartMs
+    const elapsedMs = deps.runtime.wallNow() - attemptStartMs
     if (err instanceof BudgetExceededError) { deps.metrics.terminationReason = 'budget_exhausted'; return { ok: false, terminated: true, elapsedMs } }
     if (deps.signal.aborted || deps.horizon.remainingMs() <= 0) {
       deps.metrics.terminationReason = deps.horizon.remainingMs() <= 0 ? 'timed_out' : 'aborted'
@@ -396,7 +402,7 @@ async function runCandidateAttempt(
       profileFailureRecorded, providerFailure: typed, elapsedMs,
     }
   } finally {
-    clearTimeout(hardTimer)
+    hardTimer?.dispose()
   }
 }
 
@@ -424,9 +430,9 @@ async function waitSingleProfileRetry(
   if (waitMs <= 0) return 0
   const signal = AbortSignal.any(req.signal ? [deps.signal, req.signal] : [deps.signal])
   try {
-    await sleep(waitMs, undefined, { signal })
+    await deps.runtime.sleep(waitMs, signal)
   } catch (err) {
-    if (!(err instanceof Error && err.name === 'AbortError')) throw err
+    if (!signal.aborted) throw err
   }
   return waitMs
 }
@@ -459,7 +465,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         knownOrigins: cassetteOrigins, secrets: deps.secrets, runId: deps.run.id, manifest: { mode: 'v9-option7' },
       })
     : null
-  const circuitRouter = runProviderCircuit(deps.run.id)
+  const circuitRouter = runProviderCircuit(deps.run.id, { now: deps.runtime.wallNow })
   /** Wire each served call id came from: same-wire history replays verbatim, cross-wire failover replays portable ids. */
   const callOrigins = createServedCallOrigins()
   const kvPrefix = createKvPrefixGuard()
@@ -476,7 +482,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
   const isRoutable = (profileId: string): boolean => circuitRouter.getProviderState(profileId) !== 'OPEN' && !hardFailed.excludes(profileId)
   let lastAllCoolingEventMs = 0
   const noteAllCooling = (req: Option7TurnRequest, profileIds: readonly string[]): void => {
-    const now = Date.now()
+    const now = deps.runtime.wallNow()
     if (now - lastAllCoolingEventMs < 30_000) return
     lastAllCoolingEventMs = now
     try {
@@ -489,7 +495,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
   // Swarm-start turn window: pre-swarm wall clock never shrinks the turn ceiling (the deadline still stops each turn).
   const turnBudgetUsd = deps.budgetUsd ?? Number(deps.run.budgetUsd)
   const { window: turnWindow, maxTurns: maxGlobalTurns } = resolveSwarmGlobalTurnCeiling({
-    maxDurationMs: deps.maxDurationMs, deadlineMs: deps.horizon.deadlineMs, nowMs: Date.now(), budgetUsd: turnBudgetUsd,
+    maxDurationMs: deps.maxDurationMs, deadlineMs: deps.horizon.deadlineMs, nowMs: deps.runtime.wallNow(), budgetUsd: turnBudgetUsd,
   })
   const turnWindowMs = turnWindow.windowMs
   if (turnWindow.preSwarmShrinkAbsorbed) {
@@ -591,7 +597,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       const candidate = plan[i]!
       tried.add(candidate.id)
       const attempt: InFlightAttempt = {
-        controller: new AbortController(), startedAtMs: Date.now(), preemptible: !oneShotPlanner,
+        controller: new AbortController(), startedAtMs: deps.runtime.wallNow(), preemptible: !oneShotPlanner,
         failoverProfileIds: single ? [] : plan.slice(i + 1).map(c => c.id), live: false, preempted: false, permitAtMs: null,
       }
       const siblings = inFlight.get(candidate.id) ?? new Set<InFlightAttempt>()
@@ -642,7 +648,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       const queuedAbort = permitAtMs === null && kind === 'stall_timeout'
       let siblingsPreempted = 0
       if (!isolatePlannerFailure && !outcome.preempted && !queuedAbort) {
-        const failureAtMs = Date.now()
+        const failureAtMs = deps.runtime.wallNow()
         // Episode stamp = when the request reached the provider: one sent before the latest trip never re-trips it.
         emitFailbackEvents(failback, req, circuitRouter.recordFailure(candidate.id, {
           kind, status: outcome.status ?? null, retryAfterMs: outcome.retryAfterMs ?? null,

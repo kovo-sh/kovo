@@ -193,6 +193,7 @@ function judgedSession(
     personas: new Map(),
     maxDurationMs: 60_000,
     graph: {
+      runtime: liveHostRuntime,
       storage: overlay(storage, {
         event: (id: string, kind: string, message: string, detail?: Record<string, unknown>) => {
           events.push(kind)

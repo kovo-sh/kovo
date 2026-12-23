@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   bindHostReceiptPersistence,
   hostReceiptTargetOf,
@@ -106,6 +107,7 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean' = 'vulnerabl
     {
       runId: 'run-1',
       seam: {
+        hostRuntime: liveHostRuntime,
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,

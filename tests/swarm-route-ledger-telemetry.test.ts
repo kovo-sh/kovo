@@ -375,7 +375,6 @@ describe('(f) a child re-reads the board before it exits', () => {
       scratchRoot: tempDir(),
       counter: () => {},
       failRun: err => assert.fail(String(err)),
-      now: Date.now,
     })
     const [workerId, area] = ['w1', 'src/api']
     assert.equal(board.claimArea(workerId, area), true)

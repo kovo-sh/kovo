@@ -22,6 +22,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { buildArenaCellTelemetry, createArenaTranscriptSink } from '../scripts/lib/arena-cell-runtime.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { Store } from '../src/server/store.ts'
 import type { KovoEngine, KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -137,6 +138,7 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
       let completed: { swarm: { turnsUsed: number; durableTranscriptTurns: number; transcriptInvariantOk: boolean } } | undefined
       let seq = 0
       const seam = createTestExecutionSeam({
+        hostRuntime: liveHostRuntime,
         storage,
         v9AdjudicatorTransportOf: () => () => Promise.reject(new Error('fixture: no adjudicator egress')),
         v9Transport: async (req: EngineHttpRequest): Promise<EngineHttpResponse> => ({

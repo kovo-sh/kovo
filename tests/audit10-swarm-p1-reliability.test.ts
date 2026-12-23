@@ -23,6 +23,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type {
   ExploreScriptOutcome,
@@ -136,7 +137,6 @@ function poolOf(o: {
     scratchRoot: tempDir(),
     counter: (n, d = 1) => rt.telemetry.recordCounter(`coding_swarm.${n}`, d),
     failRun: err => assert.fail(String(err)),
-    now: Date.now,
   })
   const launch = (workerId: string, lead: LeadAnchor = UNANCHORED_LEAD, group?: string): void => {
     const lane =
@@ -234,7 +234,7 @@ describe('A10-07: an attempt cancels only siblings whose lead it settled', () =>
 describe('A10-08: no deadline is unbounded grace', () => {
   it('defers the abort to the round in flight and arms no timer', async () => {
     const counters: string[] = []
-    const grace = new WorkerSettlementGrace(n => void counters.push(n))
+    const grace = new WorkerSettlementGrace(n => void counters.push(n), liveHostRuntime)
     const round = Promise.withResolvers<void>()
     const { rt } = chaosRuntime({
       runId: 'grace',
@@ -249,7 +249,7 @@ describe('A10-08: no deadline is unbounded grace', () => {
     })
     const proof = grace.wrap(rt).kernel.runProofScript({ oracle: 'bola', script: 's' })
     let aborted = false
-    grace.requestStop(() => void (aborted = true), null, Date.now())
+    grace.requestStop(() => void (aborted = true), null)
     await new Promise(r => setImmediate(r))
     assert.equal(aborted, false)
     round.resolve()

@@ -87,7 +87,7 @@ export function splitmix64(x: bigint): bigint {
 }
 
 /** Mulberry32 over one 32-bit state: the per-step stream. */
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0
   return () => {
     a = (a + 0x6d2b_79f5) >>> 0
@@ -227,11 +227,14 @@ const flushMicrotasks = (): Promise<void> => new Promise(resolve => setImmediate
  */
 export class DeterministicScheduler implements VirtualClock {
   readonly #pick: (n: number) => number
+  readonly #settle: () => Promise<void>
   readonly #timers = new TimerHeap()
   #nowMs = 0
   #nextTimerId = 0
-  constructor(pick: (n: number) => number) {
+  /** `settle` resolves once nothing outside this scheduler can still wake a task (default: one event-loop turn). */
+  constructor(pick: (n: number) => number, settle: () => Promise<void> = flushMicrotasks) {
     this.#pick = pick
+    this.#settle = settle
   }
 
   nowMs(): number {
@@ -267,7 +270,7 @@ export class DeterministicScheduler implements VirtualClock {
         .finally(() => done.add(index))
     })
     for (;;) {
-      await flushMicrotasks()
+      await this.#settle()
       if (failure !== null) throw (failure as { readonly err: unknown }).err
       if (done.size === tasks.length) return
       const runnable = this.#runnables(parked)

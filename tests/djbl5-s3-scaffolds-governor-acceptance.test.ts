@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { isSensitiveHttpHeaderName, SENSITIVE_HTTP_HEADER_RE } from '../src/secret-redaction.ts'
 import { RUN_SHARED_COOLDOWN_POLICY } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import {
@@ -123,6 +124,7 @@ function seamHarness(onComplete: (result: unknown) => void): V9Option7ExecutionS
   const dir = mkdtempSync(join(tmpdir(), 'djbl5-s3-seam-'))
   dirs.push(dir)
   const seam = {
+    hostRuntime: liveHostRuntime,
     storage: {
       event: () => undefined,
       run: (id: string) => ({ id, approvedPersonaIds: ['victim'], budgetUsd: 5, spentUsd: 0 }),

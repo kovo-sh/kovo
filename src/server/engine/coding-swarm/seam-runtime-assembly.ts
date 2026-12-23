@@ -303,7 +303,7 @@ export function createSeamSend(
   observe: (exchange: ResponseExchange, hop: RouteHop | null) => void,
   transport: V9BrokerHttpTransport,
 ): { send: SeamSend; proveSend: SeamProveSend } {
-  const recoveryFor = resolveOriginRecoveryPolicies(st.runId)
+  const recoveryFor = resolveOriginRecoveryPolicies(st.runId, st.seam.hostRuntime)
   const refuse = (refusal: SeamBrokerRefusal): never => {
     st.refusals.set(refusal.error, (st.refusals.get(refusal.error) ?? 0) + 1)
     st.bump(`broker.refused.${refusal.error}`)
@@ -567,6 +567,7 @@ export function openSeamTranscriptWriter(
     )
   }
   return createV9DurableTranscriptWriter({
+    runtime: seam.hostRuntime,
     directory: t.directory,
     sessionId: t.sessionId,
     ...(t.secrets ? { secrets: t.secrets } : {}),

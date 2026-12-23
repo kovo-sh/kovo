@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   createSeamSurface,
   OPENAPI_ROUTES_DOC,
@@ -202,6 +203,7 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
   ) => {
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
+      runtime: liveHostRuntime,
       repoRoot,
       externalReport: null,
       runtimeSpecRows: rows,

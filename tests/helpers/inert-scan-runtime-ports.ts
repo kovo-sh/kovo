@@ -3,6 +3,7 @@
  * (no obligations, `coverage_converged`, no source-module progress), a hop tap no send feeds and a no-op transcript sink. Production hosts
  * always supply the real ledger + transcript (`seam-runtime-bridge.ts`); doubles spread this first and override.
  */
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type {
   ObligationOutcome,
   OpenFrontierSnapshot,
@@ -31,12 +32,13 @@ const EMPTY_SUMMARY: RuntimeCoverageSummary = {
 
 export function inertScanRuntimePorts(): Pick<
   MinimalSwarmRuntime,
-  'coverage' | 'getCoverageSummary' | 'hopTap' | 'transcript'
+  'hostRuntime' | 'coverage' | 'getCoverageSummary' | 'hopTap' | 'transcript'
 > {
   const unused = (op: string): never => {
     throw new Error(`inert test coverage ledger: ${op} is not supported`)
   }
   return {
+    hostRuntime: liveHostRuntime,
     coverage: {
       register: () => unused('register'),
       settle: () => unused('settle'),

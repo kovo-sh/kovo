@@ -151,16 +151,28 @@ export function createLlmConcurrencyGovernor(
   }
 }
 
-// Process-wide: one governor per model profile id, shared by every pool / run calling that profile.
+// Process-wide: one governor per model profile id, shared by every pool / run calling that profile. A run on its own
+// clock gets its own set: a governor's windows are only meaningful in its callers' timebase.
 const governorsByProfile = new Map<string, LlmConcurrencyGovernor>()
+const governorsByRuntime = new WeakMap<HostRuntime, Map<string, LlmConcurrencyGovernor>>([
+  [liveHostRuntime, governorsByProfile],
+])
 
-/** The process-wide governor for one model profile (created lazily with the default bounds). */
-export function llmConcurrencyGovernorFor(profileId: string): LlmConcurrencyGovernor {
+/** The governor for one model profile on `runtime`'s clock: process-wide on the live one (created lazily, default bounds). */
+export function llmConcurrencyGovernorFor(
+  profileId: string,
+  runtime: HostRuntime = liveHostRuntime,
+): LlmConcurrencyGovernor {
   const key = profileId.trim() || 'default'
-  let governor = governorsByProfile.get(key)
+  let governors = governorsByRuntime.get(runtime)
+  if (!governors) {
+    governors = new Map()
+    governorsByRuntime.set(runtime, governors)
+  }
+  let governor = governors.get(key)
   if (!governor) {
-    governor = createLlmConcurrencyGovernor()
-    governorsByProfile.set(key, governor)
+    governor = createLlmConcurrencyGovernor({ runtime })
+    governors.set(key, governor)
   }
   return governor
 }

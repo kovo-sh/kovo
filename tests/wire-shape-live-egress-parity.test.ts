@@ -34,6 +34,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
@@ -263,6 +264,7 @@ function liveEgress(
   let n = 0
   const ctx = {
     host: {
+      runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker: new RequestBroker({
         rejectUnauthorized: false,

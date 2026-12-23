@@ -98,6 +98,7 @@ function seamHarness() {
   const st: SeamBridgeState = {
     runId: RUN,
     seam: cast<V9Option7ExecutionSeam>({
+      hostRuntime: liveHostRuntime,
       storage: { event: () => {} },
       v9Transport: async (req: V9EngineHttpRequest) => {
         const { brokerReq } = toBrokerRequest(egress, req, () => {})

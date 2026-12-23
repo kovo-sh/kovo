@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
 import type {
   HopCustody,
@@ -163,7 +164,10 @@ describe('createSeamSend: a prove hop forwards its own custody, never a default'
     }
     const st: SeamBridgeState = {
       runId: `seam-${randomUUID()}`,
-      seam: { v9Transport: transport } as unknown as V9Option7ExecutionSeam,
+      seam: {
+        hostRuntime: liveHostRuntime,
+        v9Transport: transport,
+      } as unknown as V9Option7ExecutionSeam,
       counters,
       refusals: new Map(),
       visited: new Set(),
