@@ -227,6 +227,12 @@ export function describeLoginAdapter(
   return custody.length ? `${LOGIN_ADAPTER_LABELS[adapterUsed]} · ${custody.join(', ')}` : LOGIN_ADAPTER_LABELS[adapterUsed]
 }
 
+/** Operator-facing hint of a check that reused the stored session an adapter (`MintedPersonaSession.adapterUsed`) minted. */
+export function describeHeldSession(adapterUsed: string): string {
+  const label = Object.entries(LOGIN_ADAPTER_LABELS).find(([adapter]) => adapter === adapterUsed)?.[1]
+  return [label, 'reused the session Kovo already holds (no new sign-in)'].filter(Boolean).join(' · ')
+}
+
 /** Arguments of an extracted login strategy after its injected `PersonaAuthStrategyDeps`. */
 type StrategyArgs<F> = F extends (deps: PersonaAuthStrategyDeps, ...args: infer A) => unknown ? A : never
 

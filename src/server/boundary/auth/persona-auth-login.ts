@@ -59,6 +59,7 @@ import { detectInteractiveProxyResponseError } from './browser-session-auth-inte
 import { isLabCredentialOrigin, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
+import { issuedSessionHeaders } from './issued-session-headers.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
@@ -430,30 +431,58 @@ export async function browserLoginStrategy(
     }
 
     const cookieRecords = personaCookieRecords(await context.cookies([...persona.originAllowlist]))
+    // The app's own token headers, as its signed-in page sent them.
+    const issuedHeaders = issuedSessionHeaders({
+      exchanges: seen.exchanges,
+      typed,
+      issuesSessions: origin => responderOf(origin) !== null,
+      receivesCredentials: origin => isOriginInScope(origin, persona.originAllowlist),
+    })
+    const issuedValues = [...issuedHeaders.values()].flatMap(headers => Object.values(headers))
+    const storage = await harvestStorageTokenCandidates(page)
+    const storageTokens = storage.map(candidate => candidate.value)
+    // Token headers seen on the wire are that origin's credential: its storage never adds a guessed bearer beside them.
     const loginBearers = selectLoginWireTruthBearers(
       targetOrigin,
       observer.snapshot().wireBearers,
-      await harvestStorageTokenCandidates(page),
+      storage.filter(candidate => !issuedHeaders.has(candidate.origin)),
     )
-    const { storageTokens, primary: bearerToken } = loginBearers
+    const { primary: bearerToken } = loginBearers
     const headersByOrigin = new Map<string, Record<string, string>>()
     if (ext.headers && typeof ext.headers === 'object') {
       for (const origin of allowlistOrigins(persona.originAllowlist)) {
         headersByOrigin.set(origin, { ...ext.headers })
       }
     }
+    // An operator-declared header keeps its declared value.
+    const declared = new Set(Object.keys(ext.headers ?? {}).map(name => name.toLowerCase()))
+    for (const [origin, headers] of issuedHeaders) {
+      const added = Object.entries(headers).filter(([name]) => !declared.has(name.toLowerCase()))
+      headersByOrigin.set(origin, {
+        ...headersByOrigin.get(origin),
+        ...Object.fromEntries(added),
+      })
+      console.info(
+        JSON.stringify({
+          type: 'auth.session_headers.captured',
+          persona: persona.handle,
+          origin,
+          names: added.map(([name]) => name),
+        }),
+      )
+    }
     const storageByOrigin = await captureStorageSnapshot(page, persona.originAllowlist)
 
-    if (!cookieRecords.length && !bearerToken) {
+    if (!cookieRecords.length && !bearerToken && issuedHeaders.size === 0) {
       await assertNoDroppedSecureCookie()
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
-        `Browser login on ${validatedLoginUrl} produced no session cookies or Bearer JWT for allowlisted origins.`,
+        `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.`,
       )
     }
 
     let session: MintedPersonaSession
-    if (!cookieRecords.length && bearerToken) {
+    if (!cookieRecords.length && bearerToken && issuedHeaders.size === 0) {
       const claims = decodeJwtPayload(bearerToken)
       session = {
         headerType: 'bearer',
@@ -474,15 +503,15 @@ export async function browserLoginStrategy(
         fallbackOrigin: loginTarget.url.origin,
       })
       session = { ...imported.session, adapterUsed: 'browser_session' }
-      if (bearerToken)
-        session.scrubTokens = [
-          ...new Set([
-            ...(session.scrubTokens ?? []),
-            bearerToken,
-            ...storageTokens,
-            ...observer.snapshot().interceptedBearers,
-          ]),
-        ]
+      session.scrubTokens = [
+        ...new Set([
+          ...(session.scrubTokens ?? []),
+          ...issuedValues,
+          ...(bearerToken
+            ? [bearerToken, ...storageTokens, ...observer.snapshot().interceptedBearers]
+            : []),
+        ]),
+      ]
     }
     // Value-flow sign-in custody: the capture exchange that carried the vault password into a consumed credential.
     const capture = await observer.settleCustody()
@@ -507,9 +536,10 @@ export async function browserLoginStrategy(
       adapterUsed: 'browser_session',
       headerType: session.headerType,
       ...(claims?.exp ? { expiresAt: claims.exp * 1000 } : {}),
-      // Same wire credentials the session carries: the bearer + jar cookie values (JWT-shaped ones schedule).
+      // Same wire credentials the session carries: the bearer, token headers + jar cookie values (JWT-shaped ones schedule).
       ...passwordLoginCadence(config, [
         ...(bearerToken ? [bearerToken] : []),
+        ...issuedValues,
         ...cookieRecords.map(c => c.value),
       ]),
       session,
@@ -544,6 +574,9 @@ export async function browserLoginStrategy(
     // A request Kovo itself refused is said first, and never reads as a refusal of the credentials.
     const blocked = blockedSignInReason(blockedRequests, errorResponses)
     const lead = blocked === null ? '' : `${blocked} `
+    // The throttled sign-in request itself stays rate limiting, whatever else was refused beside it.
+    if (error instanceof PersonaRateLimitedError)
+      throw new PersonaRateLimitedError(`${lead}${error.message}`, error.retryAfterSec, observation)
     // A throttled request explains the failure at any step, and never reads as a refusal of the credentials. An MFA or
     // origin-policy stop is its own verdict.
     const limited =
