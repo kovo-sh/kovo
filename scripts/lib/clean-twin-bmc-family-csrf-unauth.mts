@@ -442,7 +442,7 @@ export const browserCsrfBmcFamily: BmcFamilySpec<BrowserCsrfCell, BrowserCsrfWir
       guard: 'browser_csrf_request_refused',
       summary:
         'one Location line folding two values with LF counts as one lossless line, and the URL parser drops the LF, ' +
-        'so a 302 / 303 with an ambiguous target reads as a same-origin PRG (browser-csrf.ts:153, typed-outcome.ts:414)',
+        'so a 302 / 303 with an ambiguous target reads as a same-origin PRG (browser-csrf.ts:153, typed-outcome.ts:426)',
     },
   ],
   enumerate: csrfCells,

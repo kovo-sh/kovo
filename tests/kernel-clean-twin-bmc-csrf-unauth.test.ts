@@ -220,9 +220,7 @@ describe('seeded regressions are caught, shrunk and pinned', () => {
       const v = missingAuthBmcFamily.evaluate(t)
       return v.confirmed || v.rejectCode !== guard
         ? v
-        : missingAuthBmcFamily.evaluate(
-            withArm(t, 'anon', { origin: armOf(t, 'create')!.origin! }),
-          )
+        : missingAuthBmcFamily.evaluate(withArm(t, 'anon', { origin: armOf(t, 'create')!.origin! }))
     })
     // Both denials are caught on their own, and the shrinker lowers a `403` to the `401` of the same family.
     assert.deepEqual(
