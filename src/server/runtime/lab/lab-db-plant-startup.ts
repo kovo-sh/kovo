@@ -302,6 +302,7 @@ async function composeContainers(
   project: string,
   runtime: LabContainerRuntime,
   signal: AbortSignal,
+  excludeContainerIds: ReadonlySet<string>,
 ): Promise<{
   readonly metas: ContainerMeta[]
   readonly anchored: ContainerMeta[]
@@ -319,7 +320,7 @@ async function composeContainers(
   const metas = (
     await Promise.all([...ids].map(id => inspectContainerMeta(exec, id, signal)))
   ).filter((meta): meta is ContainerMeta => meta !== null)
-  const { anchored, gaps } = await dsnAliasAnchors(exec, metas, signal)
+  const { anchored, gaps } = await dsnAliasAnchors(exec, metas, signal, excludeContainerIds)
   return { metas, anchored, gaps }
 }
 
@@ -511,17 +512,21 @@ export type LabDbConnections =
     }
   | { readonly kind: 'skipped'; readonly reason: LabDbPlantSkipReason; readonly detail: string }
 
-/** Detect every candidate lab DB connection of `scope` (the ONE discovery path of plant and seed adoption). */
+/**
+ * Detect every candidate lab DB connection of `scope` (the ONE discovery path of plant and seed adoption).
+ * `excludeContainerIds`: host-attested bridge sidecars a DSN alias never anchors (`dsnAliasAnchors`).
+ */
 export async function labDbConnections(
   exec: DbPlantExecutor,
   scope: LabDbScope,
   signal: AbortSignal,
+  excludeContainerIds: ReadonlySet<string> = new Set(),
 ): Promise<LabDbConnections> {
   if (scope.kind === 'outside_lab')
     return { kind: 'skipped', reason: 'outside_lab_provenance', detail: scope.reason }
   let found: Awaited<ReturnType<typeof composeContainers>>
   try {
-    found = await composeContainers(exec, scope.project, scope.runtime, signal)
+    found = await composeContainers(exec, scope.project, scope.runtime, signal, excludeContainerIds)
   } catch (err) {
     signal.throwIfAborted()
     return { kind: 'skipped', reason: 'engine_unavailable', detail: errText(err) }
@@ -567,9 +572,10 @@ export async function labDbConnections(
  */
 export async function runLabDbPlantStartup(
   input: LabDbPlantStartupInput,
+  excludeContainerIds: ReadonlySet<string> = new Set(),
 ): Promise<LabDbPlantStartupOutcome> {
   const { exec, personas, signal } = input
-  const found = await labDbConnections(exec, input.scope, signal)
+  const found = await labDbConnections(exec, input.scope, signal, excludeContainerIds)
   if (found.kind === 'skipped') return found
   const { conns, unreachable, unsearchable, containers } = found
   const gaps: LabDbGap[] = [...found.gaps]
@@ -655,23 +661,22 @@ export async function runLabDbPlantStartup(
   }
 }
 
-/** The startup plant port of a running compose lab (`project === null`: not a compose service, nothing to plant). */
+/** The startup plant port of a running compose lab (`project === null`: no compose service to plant). */
 export function composeLabDbPlantPort(
   exec: DbPlantExecutor,
   project: string | null,
   runtime: LabContainerRuntime,
+  bridgePeers: ReadonlySet<string>,
 ): LabDbPlantStartupPort {
   if (project === null)
     return { kind: 'unavailable', reason: 'the lab origin is not published by a compose service' }
   return {
     kind: 'available',
     plant: (personas, signal) =>
-      runLabDbPlantStartup({
-        exec,
-        scope: { kind: 'compose_project', project, runtime },
-        personas,
-        signal,
-      }),
+      runLabDbPlantStartup(
+        { exec, scope: { kind: 'compose_project', project, runtime }, personas, signal },
+        bridgePeers,
+      ),
   }
 }
 

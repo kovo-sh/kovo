@@ -54,7 +54,11 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<
     modes: ['prove'],
   },
   mode: { arg: '<mode>', help: 'oracle mode (needs --oracle <o>)', modes: ['prove'] },
-  from: { arg: 'r<N>', help: 'replay explore script r<N> as the proof script', modes: ['prove'] },
+  from: {
+    arg: 'r<N>',
+    help: "replay your explore round r<N> (or any worker's: w<N>:r<M>) as the proof script, on the kovo.state it left",
+    modes: ['prove'],
+  },
   op: { arg: '<opId>', help: 'operation id the proof targets', modes: ['prove'] },
   path: { arg: '<targetPath>', help: 'target path the proof targets', modes: ['prove'] },
   hypothesis: { arg: '<text>', help: 'claimed impact recorded with the verdict', modes: ['prove'] },

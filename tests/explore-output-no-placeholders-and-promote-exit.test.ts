@@ -44,6 +44,7 @@ const outcomeOf = (autoSettle: ExploreAutoSettle): ExploreScriptOutcome => ({
         roundId: 'r3',
         personas: ['bob'],
         roleTags: [],
+        universes: [],
         seenBefore: [],
       }),
     },

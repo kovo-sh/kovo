@@ -1,0 +1,279 @@
+/**
+ * DSN-alias anchoring skips sidecars that are no database of the lab (hermetic, < 5s, no Docker; the engine CLI is the
+ * wire boundary, answering `ps` / `inspect` from container documents by rendering the requested Go template):
+ *
+ *   - Kovo's own lab sidecar (`dev.kovo.lab=1`) and an operator-attested bridge sidecar (`KOVO_LAB_SENSORS_FILE`
+ *     `bridgePeers`), each answering a non-DB env alias, anchor nothing and never count towards `alias_ambiguous`;
+ *   - a genuine outside DB container still anchors, and an unattested engine-less one still fails closed;
+ *   - the attestation reaches the anchor from both producers: `LabRunner` attach forks and the `kovo seed` attach plant.
+ */
+import assert from 'node:assert/strict'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { createSeedLabPort } from '../src/server/app/cli/seed-cli-ports.ts'
+import { LabRunner } from '../src/server/lab-runner.ts'
+import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import { dsnAliasAnchors, inspectContainerMeta } from '../src/server/runtime/lab/lab-db-anchor.ts'
+import {
+  labDbConnections,
+  runLabDbPlantStartup,
+} from '../src/server/runtime/lab/lab-db-plant-startup.ts'
+import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
+import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
+import {
+  LAB_SENSORS_FILE_ENV,
+  LabSensorsHandoffError,
+} from '../src/server/runtime/lab/lab-sensors-handoff.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+const dir = mkdtempSync(join(tmpdir(), 'kovo-p33-'))
+after(() => rmSync(dir, { recursive: true, force: true }))
+
+const ORIGIN = 'http://127.0.0.1:18090'
+const PROJECT = { 'com.docker.compose.project': 'app-a' }
+const NET = 'net-app-a'
+const APP = 'a'.repeat(64)
+const RELAY = 'b'.repeat(64)
+const RELAY_2 = 'c'.repeat(64)
+const PG = 'd'.repeat(64)
+const scope = { kind: 'compose_project', project: 'app-a', runtime: 'docker' } as const
+const signal = (): AbortSignal => AbortSignal.timeout(4_000)
+
+interface Ctr {
+  readonly id: string
+  readonly aliases: readonly string[]
+  readonly env?: readonly string[]
+  readonly labels?: Readonly<Record<string, string>>
+  readonly published?: boolean
+}
+
+const app = (...env: string[]): Ctr => ({
+  id: APP,
+  aliases: ['web'],
+  env,
+  labels: PROJECT,
+  published: true,
+})
+const relay = (id = RELAY, labels: Readonly<Record<string, string>> = {}): Ctr => ({
+  id,
+  aliases: ['mail-relay'],
+  labels,
+})
+const KOVO = { 'dev.kovo.lab': '1' }
+const pg: Ctr = {
+  id: PG,
+  aliases: ['db'],
+  env: ['POSTGRES_USER=app', 'POSTGRES_PASSWORD=lab-pw', 'POSTGRES_DB=app'],
+}
+
+/** The engine's own container document. */
+const documentOf = (c: Ctr): Record<string, unknown> => ({
+  Id: c.id,
+  Name: `/ctr-${c.id.slice(0, 4)}`,
+  Image: `sha256:${'e'.repeat(64)}`,
+  State: { StartedAt: '2026-01-01T00:00:00Z' },
+  Config: {
+    Env: c.env ?? [],
+    WorkingDir: '/srv',
+    User: '1000:1000',
+    Cmd: ['serve'],
+    Labels: c.labels ?? null,
+  },
+  Mounts: [],
+  NetworkSettings: {
+    Networks: { 'app-a_default': { NetworkID: NET, Aliases: c.aliases, DNSNames: null } },
+    Ports: c.published ? { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18090' }] } : {},
+  },
+})
+
+/** `{{json .A.B}}` rendered over `doc`. */
+const render = (format: string, doc: unknown): string =>
+  format
+    .split('{{json ')
+    .map((part, i) => {
+      if (i === 0) return part
+      const end = part.indexOf('}}')
+      let at = doc
+      for (const key of part.slice(0, end).split('.'))
+        if (key !== '') at = (at as Record<string, unknown>)[key]
+      return JSON.stringify(at) + part.slice(end + 2)
+    })
+    .join('')
+
+function engine(...ctrs: readonly Ctr[]): DbPlantExecutor {
+  return {
+    async run(argv) {
+      assertSandboxRuleArgv(argv, 'lab')
+      const [verb] = argv
+      if (verb === 'ps') {
+        const filter = argv.includes('--filter') ? argv[argv.indexOf('--filter') + 1]! : ''
+        const [kind, key, value] = filter.split('=')
+        return ctrs
+          .filter(c => {
+            if (kind === 'label') return c.labels?.[key!] === value
+            if (kind === 'publish') return c.published === true
+            return kind !== 'network' || key === NET
+          })
+          .map(c => c.id)
+          .join('\n')
+      }
+      if (verb === 'inspect') {
+        const at = argv.indexOf('--format')
+        return argv
+          .slice(at + 2)
+          .map(id => render(argv[at + 1]!, documentOf(ctrs.find(c => c.id === id)!)))
+          .join('\n')
+      }
+      if (verb === 'exec' && argv[2] === 'find') return '' // no SQLite file in any container
+      throw new Error(`no such command: ${argv.join(' ')}`)
+    },
+  }
+}
+
+async function anchorsOf(ctrs: readonly Ctr[], excluded?: ReadonlySet<string>) {
+  const exec = engine(...ctrs)
+  const project = [(await inspectContainerMeta(exec, APP, signal()))!]
+  const { anchored, gaps } = await dsnAliasAnchors(exec, project, signal(), excluded)
+  return { anchored: anchored.map(m => m.id), gaps: gaps.map(g => g.reason) }
+}
+
+const mailApp = app('SMTP_HOST=mail-relay')
+const fullApp = app('SMTP_HOST=mail-relay', 'DATABASE_URL=postgres://app:lab-pw@db:5432/app')
+const attested: ReadonlySet<string> = new Set([RELAY])
+
+describe('dsnAliasAnchors', () => {
+  test('a dev.kovo.lab=1 sidecar answering a non-DB alias anchors nothing', async () => {
+    assert.deepEqual(await anchorsOf([mailApp, relay(RELAY, KOVO)]), { anchored: [], gaps: [] })
+  })
+
+  test('an attested sidecar anchors nothing, by its full or 12-char engine id', async () => {
+    for (const ids of [attested, new Set([RELAY.slice(0, 12)])])
+      assert.deepEqual(await anchorsOf([mailApp, relay()], ids), { anchored: [], gaps: [] })
+  })
+
+  test('an unattested sidecar, or another stamp value, still anchors', async () => {
+    const other = new Set([RELAY_2])
+    assert.deepEqual((await anchorsOf([mailApp, relay()], other)).anchored, [RELAY])
+    const stamped = relay(RELAY, { 'dev.kovo.lab': '0' })
+    assert.deepEqual((await anchorsOf([mailApp, stamped])).anchored, [RELAY])
+  })
+
+  test('skipped sidecars never count towards alias_ambiguous; two genuine holders still do', async () => {
+    const front: Ctr = { id: RELAY, aliases: ['db'], labels: KOVO }
+    assert.deepEqual(await anchorsOf([fullApp, front, pg]), { anchored: [PG], gaps: [] })
+    assert.deepEqual(await anchorsOf([mailApp, relay(), relay(RELAY_2)]), {
+      anchored: [],
+      gaps: ['alias_ambiguous'],
+    })
+  })
+})
+
+describe('discovery and startup plant', () => {
+  test('a genuine outside DB stays anchored beside both kinds of sidecar', async () => {
+    const exec = engine(fullApp, relay(), relay(RELAY_2, KOVO), pg)
+    const direct = await labDbConnections(exec, scope, signal(), attested)
+    assert.equal(direct.kind, 'connections')
+    const { conns, gaps } = await discoverKovoLabDbConnections(exec, scope, signal(), attested)
+    assert.deepEqual(
+      gaps.filter(g => g.reason === 'no_engine_env'),
+      [],
+    )
+    assert.deepEqual(
+      conns.map(c => [c.engine, c.container]),
+      [['postgres', PG]],
+    )
+    assert.deepEqual(direct.kind === 'connections' && direct.conns, conns)
+  })
+
+  test('the attached stack resolves through its origin with the same exclusion', async () => {
+    const exec = engine(mailApp, relay())
+    const origin = { kind: 'attach_origin', origin: ORIGIN } as const
+    const open = await discoverLabForkLiveDbs(exec, origin, signal())
+    assert.equal(open.kind === 'gaps' && open.reason, 'db_discovery_incomplete')
+    assert.match(open.kind === 'gaps' ? open.gaps.join() : '', /no_engine_env/)
+    assert.deepEqual(await discoverLabForkLiveDbs(exec, origin, signal(), attested), {
+      kind: 'discovered',
+      conns: [],
+    })
+  })
+
+  test('runLabDbPlantStartup never scans the attested sidecar', async () => {
+    const input = { exec: engine(mailApp, relay()), scope, personas: [], signal: signal() }
+    const open = await runLabDbPlantStartup(input)
+    assert.match(open.kind === 'skipped' ? open.detail : '', /dsn alias@bbbbbbbbbbbb/)
+    const skipped = await runLabDbPlantStartup(input, attested)
+    assert.equal(skipped.kind, 'skipped')
+    assert.doesNotMatch(skipped.kind === 'skipped' ? skipped.detail : '', /dsn alias/)
+  })
+})
+
+describe('attestation producers', () => {
+  async function forkReason(t: TestContext, peers: ReadonlySet<string>): Promise<string> {
+    const exec = engine(mailApp, relay())
+    const runner = new LabRunner({
+      docker: (args, s) => exec.run([...args], s ?? signal()),
+      stateDir: mkdtempSync(join(dir, 'state-')),
+    })
+    t.after(() => runner.stopAll())
+    runner.attestAttachBridgePeers('run-p33', peers)
+    const port = runner.forkPortFor('run-p33', { kind: 'attach_origin', origin: ORIGIN })
+    const outcome = await port.fork(signal())
+    return outcome.kind === 'unavailable' ? outcome.reason : outcome.kind
+  }
+
+  test('LabRunner attach fork: the attested sidecar no longer refuses the fork', async t => {
+    assert.equal(await forkReason(t, new Set()), 'db_discovery_incomplete')
+    // This app has no database at all: the next gate is the DB selection itself.
+    assert.equal(await forkReason(t, attested), 'no_lab_db')
+  })
+
+  function descriptor(origin: string): string {
+    const path = join(mkdtempSync(join(dir, 'sensors-')), 'descriptor.json')
+    writeFileSync(path, JSON.stringify({ origin, bridgePeers: [RELAY] }), { mode: 0o600 })
+    chmodSync(path, 0o600)
+    return path
+  }
+
+  async function seedPlantDetail(t: TestContext, env: NodeJS.ProcessEnv): Promise<string> {
+    const exec = engine(mailApp, relay())
+    const runner = new LabRunner({
+      docker: async () => '',
+      stateDir: mkdtempSync(join(dir, 'state-')),
+    })
+    t.after(() => runner.stopAll())
+    const lab = createSeedLabPort({
+      runner,
+      docker: { output: (args, s) => exec.run([...args], s), status: async () => 1 },
+      env,
+    })
+    assert.equal(env[LAB_SENSORS_FILE_ENV], undefined, 'the env entry is consumed')
+    const target = { repo: dir, composeFile: join(dir, 'compose.yml'), composeNetwork: null }
+    const endpoint = { socketPath: join(dir, 'unused.sock'), loopback: null }
+    const ext = { oidc: endpoint, smtp: endpoint, http: endpoint } // dialled only with a compose network
+    const stack = await lab.attach({ target, origin: ORIGIN, ext, signal: signal() })
+    t.after(() => stack.dispose())
+    const plant = stack.dbPlant
+    if (plant.kind !== 'available') return assert.fail(plant.reason)
+    const outcome = await plant.plant([], signal())
+    return outcome.kind === 'skipped' ? outcome.detail : assert.fail(outcome.kind)
+  }
+
+  test('kovo seed attach: the descriptor excludes its sidecars from the plant', async t => {
+    assert.match(await seedPlantDetail(t, {}), /dsn alias@bbbbbbbbbbbb/)
+    const env = { [LAB_SENSORS_FILE_ENV]: descriptor(ORIGIN) }
+    assert.doesNotMatch(await seedPlantDetail(t, env), /dsn alias/)
+  })
+
+  test('kovo seed attach: a descriptor pinned to another origin fails closed', async t => {
+    const env = { [LAB_SENSORS_FILE_ENV]: descriptor('http://127.0.0.1:1') }
+    await assert.rejects(
+      seedPlantDetail(t, env),
+      (err: unknown) => err instanceof LabSensorsHandoffError && err.code === 'origin_mismatch',
+    )
+  })
+})

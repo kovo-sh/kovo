@@ -292,7 +292,7 @@ export class LabRunner extends LabRunnerBase {
     relayImage: labForkRelayImage(this.env),
     fsSentinelFor: id => this.fsSentinelMountFor(id),
     env: this.env,
-    discover: (origin, signal) => discoverAttachLiveDbs(this.forkExec, origin, signal),
+    discover: (origin, signal, peers) => discoverAttachLiveDbs(this.forkExec, origin, signal, peers),
   })
   /** The run's fork port: its booted / adopted lab's router, else (attach scope, no lab booted) the attach router. */
   forkPortFor(runId: string, scope: LabRunAttachScope): LabForkPort {

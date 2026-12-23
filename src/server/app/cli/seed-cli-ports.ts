@@ -49,6 +49,7 @@ import {
   type LabDbPlantStartupPort,
 } from '../../runtime/lab/lab-db-plant-startup.ts'
 import { LAB_LABELS } from '../../runtime/lab/lab-proxy-spec.ts'
+import { attestedBridgePeersOf, takeLabSensorsFile } from '../../runtime/lab/lab-sensors-handoff.ts'
 import { parseLabCompose } from '../../runtime/lab/lab-runner-boot.ts'
 import type { LabTargetHandle, StartLabTargetParams } from '../../runtime/lab/lab-runner-types.ts'
 import { assertSandboxRuleArgv } from '../../runtime/lab/sandbox-rule.ts'
@@ -502,8 +503,11 @@ export async function observeSeedOriginBootGeneration(
 export function createSeedLabPort(input: {
   runner: SeedLabRunner
   docker: SeedDockerCli
+  /** Operator env; its `KOVO_LAB_SENSORS_FILE` entry (the attached stack's attested sidecars) is consumed. */
+  env: NodeJS.ProcessEnv
 }): SeedLabPort {
   const { runner, docker } = input
+  const sensorsFile = takeLabSensorsFile(input.env)
   return {
     observePin: ({ target, signal }) => observePin(docker, target, signal),
     bootFresh: async ({ target, recipe, discoveryTimeoutMs, signal }): Promise<SeedLabStack> => {
@@ -538,6 +542,7 @@ export function createSeedLabPort(input: {
     attach: async ({ target, origin, ext, signal }): Promise<SeedLabStack> => {
       const boot = await observeSeedOriginBootGeneration(docker, origin, signal)
       const baseOrigin = new URL(origin).origin
+      const bridgePeers = attestedBridgePeersOf(sensorsFile, baseOrigin)
       // Attached: the operator's lab keeps running; dispose only removes the sidecar this port started.
       const dispose =
         target.composeNetwork === null
@@ -563,6 +568,7 @@ export function createSeedLabPort(input: {
           { run: (argv, s) => docker.output([...argv], s) },
           boot.composeProject,
           'docker',
+          bridgePeers,
         ),
         dispose,
       }

@@ -140,7 +140,7 @@ async function runCliSeed(argv: readonly string[]): Promise<0 | 1 | 2> {
   process.once('SIGTERM', abort)
   try {
     const labRunner = getSharedLabRunner()
-    const lab = createSeedLabPort({ runner: labRunner, docker: cliLabDocker(labRunner) })
+    const lab = createSeedLabPort({ runner: labRunner, docker: cliLabDocker(labRunner), env: process.env })
     return await runSeedCli(argv, createSeedCliDeps({
       lab, signal: operator.signal, stdout: line => console.log(line), stderr: line => console.error(line),
     }))

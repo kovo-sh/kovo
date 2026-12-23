@@ -68,7 +68,7 @@ const latestCheckout = new WeakMap<BoundForkUniverse, RefusedWriteForkFact>()
 
 /**
  * The prove host's view of the seam's fork universe with every checkout outcome recorded against that universe (a
- * thrown checkout records its redacted `checkout failed: <every cause>` and rethrows), so {@link forkFactOf} reads what
+ * thrown checkout records its redacted `checkout failed: <every cause>`, or `aborted: ...`, and rethrows), so {@link forkFactOf} reads what
  * the host saw. `onUnavailable` persists each refused or failed checkout's reason (the counters carry only its head).
  */
 export function recordingForkUniverse(
@@ -90,7 +90,7 @@ export function recordingForkUniverse(
           else record({ kind: 'fork_unavailable', reason: out.reason })
           return out
         } catch (err) {
-          record({ kind: 'fork_unavailable', reason: checkoutFailureReasonOf(err) })
+          record({ kind: 'fork_unavailable', reason: checkoutFailureReasonOf(err, signal) })
           throw err
         }
       },

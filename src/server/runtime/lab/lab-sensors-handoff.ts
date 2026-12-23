@@ -187,6 +187,31 @@ export type LabSensorsHandoff =
       close(): Promise<void>
     }
 
+/** Consume `env[KOVO_LAB_SENSORS_FILE]` (no sandbox or grandchild inherits it): the descriptor path, or null. */
+export function takeLabSensorsFile(env: NodeJS.ProcessEnv): string | null {
+  const path = env[LAB_SENSORS_FILE_ENV]?.trim()
+  delete env[LAB_SENSORS_FILE_ENV]
+  return path ? path : null
+}
+
+/** The validated descriptor at `path`, pinned to the primary origin `expected` (`origin_mismatch` otherwise). */
+function readPinnedDescriptor(path: string, expected: string | undefined) {
+  const descriptor = readLabSensorsDescriptor(path)
+  const origin = normalizeOrigin(descriptor.origin) ?? ''
+  if ((expected ? normalizeOrigin(expected) : undefined) !== origin)
+    throw new LabSensorsHandoffError(
+      'origin_mismatch',
+      `descriptor origin ${origin} is not the scan origin.`,
+    )
+  const bridgePeers: ReadonlySet<string> = new Set(descriptor.bridgePeers ?? [])
+  return { origin, extHost: descriptor.extHost, bridgePeers }
+}
+
+/** The bridge sidecars the descriptor at `path` attests for `origin` (none without one); binds no listener. */
+export function attestedBridgePeersOf(path: string | null, origin: string): ReadonlySet<string> {
+  return path === null ? new Set() : readPinnedDescriptor(path, origin).bridgePeers
+}
+
 /**
  * Consume `env[KOVO_LAB_SENSORS_FILE]`; when set, validate the descriptor against the scan's primary origin
  * (`origins[0]`), rehydrate the ext host from a private copy of its state under `workBaseDir`, and start its listeners
@@ -198,19 +223,9 @@ export async function openLabSensorsHandoff(input: {
   workBaseDir: string
   signal: AbortSignal
 }): Promise<LabSensorsHandoff> {
-  const path = input.env[LAB_SENSORS_FILE_ENV]?.trim()
-  delete input.env[LAB_SENSORS_FILE_ENV]
-  if (!path) return { kind: 'unset' }
-  const descriptor = readLabSensorsDescriptor(path)
-  const origin = normalizeOrigin(descriptor.origin) ?? ''
-  const primary = input.origins[0] ? normalizeOrigin(input.origins[0]) : undefined
-  if (primary !== origin)
-    throw new LabSensorsHandoffError(
-      'origin_mismatch',
-      `descriptor origin ${origin} is not the scan origin.`,
-    )
-  const bridgePeers: ReadonlySet<string> = new Set(descriptor.bridgePeers ?? [])
-  const { extHost } = descriptor
+  const path = takeLabSensorsFile(input.env)
+  if (path === null) return { kind: 'unset' }
+  const { origin, extHost, bridgePeers } = readPinnedDescriptor(path, input.origins[0])
   if (extHost === undefined)
     return { kind: 'opened', origin, extHost: { kind: 'none' }, bridgePeers, close: async () => {} }
   const workDir = mkdtempSync(join(input.workBaseDir, 'kovo-lab-sensors-'))

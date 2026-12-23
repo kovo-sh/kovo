@@ -211,6 +211,7 @@ describe('WorkerSession: the Root brief survives a checkpoint reset', () => {
       o: {
         rt,
         board: new SwarmBoard(() => {}),
+        ledger: createSwarmRunLedger(),
         workerId: 'w1',
         area: 'src/api',
         sessionId: 'run:w1',

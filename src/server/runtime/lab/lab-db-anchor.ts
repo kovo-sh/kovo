@@ -9,7 +9,9 @@
  *     wholly `host[:port]`, so `HOST=db`, `postgres://u:p@db:5432/x` and `jdbc:postgresql://db/x` anchor `db`, while the
  *     scheme, user, password, database path and query of a DSN anchor nothing. An alias some project container also answers
  *     anchors nothing new (the project already owns it); one answered by two or more outside containers is the typed
- *     `alias_ambiguous` gap (fail closed: the engine DNS may answer either, so no candidate is guessed);
+ *     `alias_ambiguous` gap (fail closed: the engine DNS may answer either, so no candidate is guessed). Kovo's own lab
+ *     sidecars (`dev.kovo.lab=1`) and the operator-attested bridge sidecars are no DB of the lab: they never anchor
+ *     nor count as an answering container;
  *   - `serverConnection`: the official-image `<KEY>` / `<KEY>_FILE` login contract, where a `_FILE` secret is read
  *     only from a normalized path whose deepest covering mount is a read-only `.Mounts` entry under `/run/`
  *     (`admitSecretFile`); anything else is the typed `secret_file_refused` gap and nothing is read;
@@ -21,6 +23,7 @@
 import { posix } from 'node:path'
 import type { DbClientAuth, DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { type ContainerMount, parseMounts } from './lab-db-discovery.ts'
+import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /**
@@ -78,6 +81,14 @@ function parseEndpoints(raw: unknown): NetworkEndpoint[] {
     const names = [...new Set([...stringList(endpoint.Aliases), ...stringList(endpoint.DNSNames)])]
     return { network: endpoint.NetworkID, names: names.sort() }
   })
+}
+
+/** Whether `inspect {{json .Config.Labels}}` (null / absent: no labels) carries the host's own lab stamp. */
+function isKovoLabSidecar(raw: unknown): boolean {
+  if (raw === null || raw === undefined) return false
+  if (typeof raw !== 'object' || Array.isArray(raw))
+    throw new Error('container engine: .Config.Labels is not an object')
+  return (raw as Record<string, unknown>)[LAB_LABELS.lab] === '1'
 }
 
 /** One container's metadata through ONE admitted `inspect --format` argv. */
@@ -163,24 +174,29 @@ function dsnHosts(value: string): Set<string> {
  * The DB containers outside the compose project that a project container's env names by a DNS alias on a shared
  * network (module doc), each inspected in full, plus the typed `alias_ambiguous` gaps. Lists each project network's
  * containers by ONE `ps --filter network=<id>` and reads the outside ones' endpoints by ONE batched `inspect`; an
- * unreadable listing refuses every outside anchor (fail closed).
+ * unreadable listing refuses every outside anchor (fail closed). `excludeContainerIds` are the host-attested bridge
+ * sidecars (`KOVO_LAB_SENSORS_FILE` `bridgePeers`; the engine's full ids, or their 12-char short form).
  */
 export async function dsnAliasAnchors(
   exec: DbPlantExecutor,
   project: readonly ContainerMeta[],
   signal: AbortSignal,
+  excludeContainerIds: ReadonlySet<string> = new Set(),
 ): Promise<{ readonly anchored: ContainerMeta[]; readonly gaps: LabDbGap[] }> {
   const projectIds = new Set(project.map(m => m.id))
   const networks = [...new Set(project.flatMap(m => m.endpoints.map(e => e.network)))].sort()
   const outside = new Set<string>()
   for (const network of networks) {
     const argv = ['ps', '-q', '--no-trunc', '--filter', `network=${network}`]
-    for (const id of (await run(exec, argv, signal)).split('\n'))
-      if (id.trim().length > 0 && !projectIds.has(id.trim())) outside.add(id.trim())
+    for (const line of (await run(exec, argv, signal)).split('\n')) {
+      const id = line.trim()
+      if (id.length === 0 || projectIds.has(id)) continue
+      if (!excludeContainerIds.has(id) && !excludeContainerIds.has(shortId(id))) outside.add(id)
+    }
   }
   if (outside.size === 0) return { anchored: [], gaps: [] }
   const ids = [...outside].sort()
-  const format = '[{{json .Id}},{{json .NetworkSettings.Networks}}]'
+  const format = '[{{json .Id}},{{json .NetworkSettings.Networks}},{{json .Config.Labels}}]'
   let neighbours: { readonly id: string; readonly endpoints: readonly NetworkEndpoint[] }[]
   try {
     const out = await run(
@@ -191,11 +207,11 @@ export async function dsnAliasAnchors(
     neighbours = out
       .split('\n')
       .filter(line => line.trim().length > 0)
-      .map(line => {
-        const [id, nets] = JSON.parse(line) as [unknown, unknown]
+      .flatMap(line => {
+        const [id, nets, labels] = JSON.parse(line) as [unknown, unknown, unknown]
         if (typeof id !== 'string' || !outside.has(id))
           throw new Error('container engine: an inspected network neighbour has no listed Id')
-        return { id, endpoints: parseEndpoints(nets) }
+        return isKovoLabSidecar(labels) ? [] : [{ id, endpoints: parseEndpoints(nets) }]
       })
   } catch (err) {
     signal.throwIfAborted()

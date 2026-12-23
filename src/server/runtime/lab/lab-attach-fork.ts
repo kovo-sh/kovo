@@ -216,14 +216,19 @@ export function discoverAttachLiveDbs(
   exec: DbPlantExecutor,
   origin: string,
   signal: AbortSignal,
+  bridgePeerIds: ReadonlySet<string>,
 ): Promise<LabForkLiveDbDiscovery> {
-  return discoverLabForkLiveDbs(exec, { kind: 'attach_origin', origin }, signal)
+  return discoverLabForkLiveDbs(exec, { kind: 'attach_origin', origin }, signal, bridgePeerIds)
 }
 
 export interface LabAttachForkDeps {
   readonly exec: DbPlantExecutor
-  /** The attached stack's candidate live DBs (live: {@link discoverAttachLiveDbs}). */
-  readonly discover: (origin: string, signal: AbortSignal) => Promise<LabForkLiveDbDiscovery>
+  /** The attached stack's candidate live DBs, its attested sidecars excluded (live: {@link discoverAttachLiveDbs}). */
+  readonly discover: (
+    origin: string,
+    signal: AbortSignal,
+    bridgePeerIds: ReadonlySet<string>,
+  ) => Promise<LabForkLiveDbDiscovery>
   readonly supervisor: Pick<
     ContainerSupervisor,
     'stateDir' | 'ownerPid' | 'ownerExtraLabels' | 'removeContainerOutcome'
@@ -349,12 +354,12 @@ export class LabAttachForkRouter {
     const resolved = await resolveAttachContainersByOrigin(exec, origin, signal)
     if (resolved.kind === 'unresolved') return { kind: 'unavailable', reason: 'no_lab_target' }
     const template = await this.#inspectPrimary(resolved.server, origin, signal)
-    const discovery = await this.#deps.discover(origin, signal)
+    const bridgePeerIds = this.#bridgePeers.get(runId) ?? new Set<string>()
+    const discovery = await this.#deps.discover(origin, signal, bridgePeerIds)
     if (discovery.kind === 'gaps') return { kind: 'unavailable', reason: discovery.reason }
     const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') return selected
     const { live } = selected
-    const bridgePeerIds = this.#bridgePeers.get(runId) ?? new Set<string>()
     const network = await resolveAttachForkNetwork(exec, { template, live, bridgePeerIds, signal })
     if (network === null) return { kind: 'unavailable', reason: 'attach_network_ambiguous' }
     // Several selected DBs are all server engines (`selectForkDbConnections`): only a lone SQLite DB has primary data.

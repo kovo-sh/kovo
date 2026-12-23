@@ -31,13 +31,15 @@ export type LabForkLiveDbDiscovery =
  * A fork's candidate live DBs in `scope`: a booted run's own lab DBs (`kovo_lab`: every container stamped
  * `dev.kovo.run=<runId>`) or an attached stack's (`attach_origin`), each DB server expanded to its sibling
  * databases (`expandServerSiblingDatabases`); any discovery or listing gap fails closed, before any sibling listing.
+ * `excludeContainerIds` (host-attested bridge sidecars) are never anchored as DBs, so they leave no discovery gap.
  */
 export async function discoverLabForkLiveDbs(
   exec: DbPlantExecutor,
   scope: KovoLabDbScope,
   signal: AbortSignal,
+  excludeContainerIds: ReadonlySet<string> = new Set(),
 ): Promise<LabForkLiveDbDiscovery> {
-  const found = await discoverKovoLabDbConnections(exec, scope, signal)
+  const found = await discoverKovoLabDbConnections(exec, scope, signal, excludeContainerIds)
   if (found.gaps.length > 0) {
     const gaps = found.gaps.map(gap => `${gap.reason}: ${gap.detail}`)
     return { kind: 'gaps', reason: 'db_discovery_incomplete', gaps }

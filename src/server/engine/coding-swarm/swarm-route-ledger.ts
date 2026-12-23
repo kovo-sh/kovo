@@ -543,7 +543,11 @@ export class SwarmRouteLedger {
     const touched = new Set<string>()
     const repeats = new RoundRepeats(fold)
     const ids = fold.exchanges.map(ex => ex.exchangeId)
-    const { byExchange, prior } = this.priors.claimRound(fold.workerId, fold.roundId, ids)
+    const { byExchange, prior, universes } = this.priors.claimRound(
+      fold.workerId,
+      fold.roundId,
+      ids,
+    )
     for (const ex of fold.exchanges) {
       const hop = byExchange.get(ex.exchangeId)
       let url: URL
@@ -608,7 +612,7 @@ export class SwarmRouteLedger {
     }
     if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
     for (const f of facts) if (f.kind !== 'status_split') openFact(f)
-    return { roundId: fold.roundId, facts, seenBefore: repeats.rows(), prior }
+    return { roundId: fold.roundId, facts, seenBefore: repeats.rows(), prior, universes }
   }
 
   /**
@@ -747,13 +751,13 @@ function renderSighting(s: RouteSighting): string {
 
 /**
  * The host-authored board lead text of one anomaly: kind, route, raw detail, the exchange ids it rests on and the
- * replay handle (`--from r<N>` of the worker round that showed it, or the browser capture line).
+ * replay handle (`--from w<N>:r<M>`, the worker round that showed it, or the browser capture line).
  */
 export function renderWireAnomaly(a: WireAnomaly): string {
   const head = `[wire_fact ${a.kind}] ${a.method} ${a.pathTemplate} · ${a.detail} · exchanges=${a.exchangeIds.join(',')}`
   switch (a.origin.kind) {
     case 'round':
-      return `${head} · round ${a.origin.workerId}:${a.origin.roundId} · a proof replays it with --from ${a.origin.roundId}`
+      return `${head} · round ${a.origin.workerId}:${a.origin.roundId} · a proof replays it with --from ${a.origin.workerId}:${a.origin.roundId}`
     case 'browser':
       return `${head} · capture ${a.origin.visit}#L${a.origin.line} (never sent by an explore round)`
     default:
