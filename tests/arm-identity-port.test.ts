@@ -17,7 +17,8 @@ import {
 
 /** A run-scoped broker key and its HMACs, minted the way the broker mints them (one key per broker instance). */
 function brokerDomain(key: string) {
-  const mac = (v: string) => createHmac('sha256', key).update(v, 'utf8').digest('hex') as WireBindingHmac
+  const mac = (v: string) =>
+    createHmac('sha256', key).update(v, 'utf8').digest('hex') as WireBindingHmac
   return { domain: mac('kovo/hmac-domain/v1') as string as HmacDomainId, mac }
 }
 
@@ -25,15 +26,29 @@ const A = brokerDomain('broker-key-a')
 const B = brokerDomain('broker-key-b')
 
 /** Canonical raw (recorded-shape) persona arm: one vault session cookie plus one jar `current_org` cookie. */
-function rawPersonaArm(d = A, persona = 'member_a', overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function rawPersonaArm(
+  d = A,
+  persona = 'member_a',
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
   const vault = d.mac('session-s1')
   return {
     kind: 'attested',
     domain: d.domain,
     principal: { kind: 'persona', handle: persona, tenant: 'org-a', vaultAtomHmacs: [vault] },
     atoms: [
-      { carrier: 'cookie', name: 'sid', valueHmac: vault, source: { kind: 'persona_vault', persona } },
-      { carrier: 'cookie', name: 'current_org', valueHmac: d.mac('org-a'), source: { kind: 'jar_entry', guest: false } },
+      {
+        carrier: 'cookie',
+        name: 'sid',
+        valueHmac: vault,
+        source: { kind: 'persona_vault', persona },
+      },
+      {
+        carrier: 'cookie',
+        name: 'current_org',
+        valueHmac: d.mac('org-a'),
+        source: { kind: 'jar_entry', guest: false },
+      },
     ],
     ...overrides,
   }
@@ -56,25 +71,52 @@ describe('arm-identity-port: freezeHostArmIdentity', () => {
   it('absent reads as legacy_snapshot; recorded unattested reasons round-trip; unknown reasons fail closed', () => {
     assert.equal(reasonOf(freezeHostArmIdentity(undefined)), 'legacy_snapshot')
     assert.equal(reasonOf(freezeHostArmIdentity(null)), 'legacy_snapshot')
-    assert.equal(reasonOf(freezeHostArmIdentity({ kind: 'unattested', reason: 'broker_unprojected' })), 'broker_unprojected')
-    assert.equal(reasonOf(freezeHostArmIdentity({ kind: 'unattested', reason: 'trust_me' })), 'malformed_record')
+    assert.equal(
+      reasonOf(freezeHostArmIdentity({ kind: 'unattested', reason: 'broker_unprojected' })),
+      'broker_unprojected',
+    )
+    assert.equal(
+      reasonOf(freezeHostArmIdentity({ kind: 'unattested', reason: 'trust_me' })),
+      'malformed_record',
+    )
     assert.equal(reasonOf(freezeHostArmIdentity({ kind: 'attested_ish' })), 'malformed_record')
   })
 
   it('vaultAtomHmacs is non-empty by construction (type) and empty / phantom / omitted vault sets fail closed', () => {
     const vault = A.mac('session-s1')
+    const noVault: Extract<AttestedArmPrincipal, { kind: 'persona' }>['vaultAtomHmacs'][] = []
     // @ts-expect-error an attested persona with zero vault atoms is unrepresentable
-    const _empty: AttestedArmPrincipal = { kind: 'persona', handle: 'p', tenant: null, vaultAtomHmacs: [] }
-    void _empty
-    const principal = (vaultAtomHmacs: unknown) => ({ kind: 'persona', handle: 'member_a', tenant: 'org-a', vaultAtomHmacs })
-    assert.equal(reasonOf(freezeHostArmIdentity(rawPersonaArm(A, 'member_a', { principal: principal([]) }))), 'malformed_record')
+    noVault.push([])
+    const principal = (vaultAtomHmacs: unknown) => ({
+      kind: 'persona',
+      handle: 'member_a',
+      tenant: 'org-a',
+      vaultAtomHmacs,
+    })
+    assert.equal(
+      reasonOf(freezeHostArmIdentity(rawPersonaArm(A, 'member_a', { principal: principal([]) }))),
+      'malformed_record',
+    )
     const phantom = principal([vault, A.mac('never-on-wire')])
-    assert.equal(reasonOf(freezeHostArmIdentity(rawPersonaArm(A, 'member_a', { principal: phantom }))), 'malformed_record')
+    assert.equal(
+      reasonOf(freezeHostArmIdentity(rawPersonaArm(A, 'member_a', { principal: phantom }))),
+      'malformed_record',
+    )
     const vaultFree = rawPersonaArm(A, 'member_a', {
-      atoms: [{ carrier: 'cookie', name: 'current_org', valueHmac: A.mac('org-a'), source: { kind: 'jar_entry', guest: false } }],
+      atoms: [
+        {
+          carrier: 'cookie',
+          name: 'current_org',
+          valueHmac: A.mac('org-a'),
+          source: { kind: 'jar_entry', guest: false },
+        },
+      ],
     })
     assert.equal(reasonOf(freezeHostArmIdentity(vaultFree)), 'malformed_record')
-    assert.equal(reasonOf(freezeHostArmIdentity(rawPersonaArm(A, 'member_a', { principal: principal('x') }))), 'malformed_record')
+    assert.equal(
+      reasonOf(freezeHostArmIdentity(rawPersonaArm(A, 'member_a', { principal: principal('x') }))),
+      'malformed_record',
+    )
   })
 
   it('keeps distinct HmacDomainIds isolated and rejects a domain-less or non-HMAC domain', () => {
@@ -88,14 +130,23 @@ describe('arm-identity-port: freezeHostArmIdentity', () => {
     const _domain: HmacDomainId = A.mac('session-s1')
     void _domain
     for (const domain of [undefined, '', 'broker-a', A.domain.toUpperCase()]) {
-      assert.equal(reasonOf(freezeHostArmIdentity(rawPersonaArm(A, 'member_a', { domain }))), 'malformed_record', String(domain))
+      assert.equal(
+        reasonOf(freezeHostArmIdentity(rawPersonaArm(A, 'member_a', { domain }))),
+        'malformed_record',
+        String(domain),
+      )
     }
   })
 
   it('projects duplicate (carrier, name) atoms as duplicate_carrier, never as a dual flag on attested', () => {
     const raw = rawPersonaArm()
     const atoms = raw.atoms as unknown[]
-    const dup = { carrier: 'cookie', name: 'current_org', valueHmac: A.mac('org-b'), source: { kind: 'jar_entry', guest: false } }
+    const dup = {
+      carrier: 'cookie',
+      name: 'current_org',
+      valueHmac: A.mac('org-b'),
+      source: { kind: 'jar_entry', guest: false },
+    }
     const id = freezeHostArmIdentity({ ...raw, atoms: [...atoms, dup] })
     assert.deepEqual(id, { kind: 'unattested', reason: 'duplicate_carrier' })
   })
@@ -110,12 +161,20 @@ describe('arm-identity-port: freezeHostArmIdentity', () => {
     })
     assert.equal(reasonOf(freezeHostArmIdentity(foreign)), 'ambiguous_source')
     for (const kind of ['anonymous', 'caller_principal']) {
-      assert.equal(reasonOf(freezeHostArmIdentity(rawPersonaArm(A, 'member_a', { principal: { kind } }))), 'ambiguous_source')
+      assert.equal(
+        reasonOf(freezeHostArmIdentity(rawPersonaArm(A, 'member_a', { principal: { kind } }))),
+        'ambiguous_source',
+      )
     }
     const unknown = rawPersonaArm(A, 'member_a', {
       atoms: [
         ...(rawPersonaArm().atoms as unknown[]),
-        { carrier: 'header', name: 'x-cap', valueHmac: A.mac('c'), source: { kind: 'consumed_capability' } },
+        {
+          carrier: 'header',
+          name: 'x-cap',
+          valueHmac: A.mac('c'),
+          source: { kind: 'consumed_capability' },
+        },
       ],
     })
     assert.equal(reasonOf(freezeHostArmIdentity(unknown)), 'ambiguous_source')
@@ -123,19 +182,51 @@ describe('arm-identity-port: freezeHostArmIdentity', () => {
 
   it('confines query / body atoms to host custody, jar atoms to cookies, header names to lowercase', () => {
     const anonWith = (atom: Record<string, unknown>) =>
-      freezeHostArmIdentity({ kind: 'attested', domain: A.domain, principal: { kind: 'caller_principal' }, atoms: [atom] })
+      freezeHostArmIdentity({
+        kind: 'attested',
+        domain: A.domain,
+        principal: { kind: 'caller_principal' },
+        atoms: [atom],
+      })
     const caller: WireAtomSource = { kind: 'caller_supplied', observedInRun: false }
     const v = A.mac('v')
-    assert.equal(anonWith({ carrier: 'header', name: 'authorization', valueHmac: v, source: caller }).kind, 'attested')
-    assert.equal(reasonOf(anonWith({ carrier: 'query', name: 'token', valueHmac: v, source: caller })), 'malformed_record')
-    assert.equal(reasonOf(anonWith({ carrier: 'body', name: '/otp', valueHmac: v, source: caller })), 'malformed_record')
+    assert.equal(
+      anonWith({ carrier: 'header', name: 'authorization', valueHmac: v, source: caller }).kind,
+      'attested',
+    )
+    assert.equal(
+      reasonOf(anonWith({ carrier: 'query', name: 'token', valueHmac: v, source: caller })),
+      'malformed_record',
+    )
+    assert.equal(
+      reasonOf(anonWith({ carrier: 'body', name: '/otp', valueHmac: v, source: caller })),
+      'malformed_record',
+    )
     const jar = { kind: 'jar_entry', guest: true }
-    assert.equal(reasonOf(anonWith({ carrier: 'header', name: 'x-org', valueHmac: v, source: jar })), 'malformed_record')
-    assert.equal(reasonOf(anonWith({ carrier: 'header', name: 'Authorization', valueHmac: v, source: caller })), 'malformed_record')
-    assert.equal(reasonOf(anonWith({ carrier: 'cookie', name: 'sid', valueHmac: '[redacted]', source: caller })), 'malformed_record')
+    assert.equal(
+      reasonOf(anonWith({ carrier: 'header', name: 'x-org', valueHmac: v, source: jar })),
+      'malformed_record',
+    )
+    assert.equal(
+      reasonOf(
+        anonWith({ carrier: 'header', name: 'Authorization', valueHmac: v, source: caller }),
+      ),
+      'malformed_record',
+    )
+    assert.equal(
+      reasonOf(
+        anonWith({ carrier: 'cookie', name: 'sid', valueHmac: '[redacted]', source: caller }),
+      ),
+      'malformed_record',
+    )
     const vaultQuery = rawPersonaArm()
     const vq = A.mac('query-token')
-    ;(vaultQuery.atoms as unknown[]).push({ carrier: 'query', name: 'token', valueHmac: vq, source: { kind: 'persona_vault', persona: 'member_a' } })
+    ;(vaultQuery.atoms as unknown[]).push({
+      carrier: 'query',
+      name: 'token',
+      valueHmac: vq,
+      source: { kind: 'persona_vault', persona: 'member_a' },
+    })
     ;(vaultQuery.principal as { vaultAtomHmacs: unknown[] }).vaultAtomHmacs.push(vq)
     assert.equal(freezeHostArmIdentity(vaultQuery).kind, 'attested')
   })
@@ -157,7 +248,10 @@ describe('arm-identity-port: freezeHostArmIdentity', () => {
     }
     const id = freezeHostArmIdentity(rawPersonaArm())
     assert.ok(id.kind === 'attested')
-    assert.deepEqual(id.atoms.map(a => label(a.source)), ['vault:member_a', 'jar:false'])
+    assert.deepEqual(
+      id.atoms.map(a => label(a.source)),
+      ['vault:member_a', 'jar:false'],
+    )
   })
 })
 

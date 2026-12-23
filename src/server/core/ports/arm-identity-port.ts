@@ -69,7 +69,6 @@ export type HostArmIdentity =
     }
   | { readonly kind: 'unattested'; readonly reason: ArmIdentityUnattestedReason }
 
-const HMAC_HEX_RE = /^[0-9a-f]{64}$/
 const UNATTESTED_REASONS: ReadonlySet<string> = new Set<ArmIdentityUnattestedReason>([
   'legacy_snapshot',
   'fact_log_unbound',
@@ -78,7 +77,12 @@ const UNATTESTED_REASONS: ReadonlySet<string> = new Set<ArmIdentityUnattestedRea
   'ambiguous_source',
   'malformed_record',
 ])
-const CARRIERS: ReadonlySet<string> = new Set<AttestedWireAtomCarrier>(['header', 'cookie', 'query', 'body'])
+const CARRIERS: ReadonlySet<string> = new Set<AttestedWireAtomCarrier>([
+  'header',
+  'cookie',
+  'query',
+  'body',
+])
 
 function assertNever(value: never): never {
   throw new Error(`unhandled WireAtomSource variant: ${JSON.stringify(value)}`)
@@ -97,9 +101,13 @@ function isHostCustodySource(source: WireAtomSource): boolean {
   }
 }
 
-type Decoded<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: ArmIdentityUnattestedReason }
+type Decoded<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly reason: ArmIdentityUnattestedReason }
 
-const fail = (reason: ArmIdentityUnattestedReason): { readonly ok: false; readonly reason: ArmIdentityUnattestedReason } => ({
+const fail = (
+  reason: ArmIdentityUnattestedReason,
+): { readonly ok: false; readonly reason: ArmIdentityUnattestedReason } => ({
   ok: false,
   reason,
 })
@@ -109,7 +117,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 function isHmacHex(v: unknown): v is string {
-  return typeof v === 'string' && HMAC_HEX_RE.test(v)
+  // @syntactic-regex: wire-grammar RFC 4648 base16 of an RFC 2104 HMAC-SHA256 digest — the `WireBindingHmac` encoding
+  return typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
 }
 
 function isNonEmptyString(v: unknown): v is string {
@@ -120,7 +129,10 @@ function decodeSource(raw: unknown): Decoded<WireAtomSource> {
   if (!isRecord(raw)) return fail('malformed_record')
   if (raw.kind === 'persona_vault') {
     if (!isNonEmptyString(raw.persona)) return fail('malformed_record')
-    return { ok: true, value: Object.freeze({ kind: 'persona_vault', persona: raw.persona as PersonaHandle }) }
+    return {
+      ok: true,
+      value: Object.freeze({ kind: 'persona_vault', persona: raw.persona as PersonaHandle }),
+    }
   }
   if (raw.kind === 'jar_entry') {
     if (typeof raw.guest !== 'boolean') return fail('malformed_record')
@@ -128,13 +140,17 @@ function decodeSource(raw: unknown): Decoded<WireAtomSource> {
   }
   if (raw.kind === 'caller_supplied') {
     if (typeof raw.observedInRun !== 'boolean') return fail('malformed_record')
-    return { ok: true, value: Object.freeze({ kind: 'caller_supplied', observedInRun: raw.observedInRun }) }
+    return {
+      ok: true,
+      value: Object.freeze({ kind: 'caller_supplied', observedInRun: raw.observedInRun }),
+    }
   }
   return fail('ambiguous_source')
 }
 
 function decodeAtom(raw: unknown): Decoded<AttestedWireAtom> {
-  if (!isRecord(raw) || typeof raw.carrier !== 'string' || !CARRIERS.has(raw.carrier)) return fail('malformed_record')
+  if (!isRecord(raw) || typeof raw.carrier !== 'string' || !CARRIERS.has(raw.carrier))
+    return fail('malformed_record')
   const carrier = raw.carrier as AttestedWireAtomCarrier
   if (!isNonEmptyString(raw.name) || !isHmacHex(raw.valueHmac)) return fail('malformed_record')
   if (carrier === 'header' && raw.name !== raw.name.toLowerCase()) return fail('malformed_record')
@@ -142,12 +158,21 @@ function decodeAtom(raw: unknown): Decoded<AttestedWireAtom> {
   if (!source.ok) return source
   // A jar holds cookies only; query / body atoms exist for host-custodied values only.
   if (source.value.kind === 'jar_entry' && carrier !== 'cookie') return fail('malformed_record')
-  if ((carrier === 'query' || carrier === 'body') && !isHostCustodySource(source.value)) return fail('malformed_record')
-  const atom: AttestedWireAtom = { carrier, name: raw.name, valueHmac: raw.valueHmac as WireBindingHmac, source: source.value }
+  if ((carrier === 'query' || carrier === 'body') && !isHostCustodySource(source.value))
+    return fail('malformed_record')
+  const atom: AttestedWireAtom = {
+    carrier,
+    name: raw.name,
+    valueHmac: raw.valueHmac as WireBindingHmac,
+    source: source.value,
+  }
   return { ok: true, value: Object.freeze(atom) }
 }
 
-function decodePrincipal(raw: unknown, atoms: readonly AttestedWireAtom[]): Decoded<AttestedArmPrincipal> {
+function decodePrincipal(
+  raw: unknown,
+  atoms: readonly AttestedWireAtom[],
+): Decoded<AttestedArmPrincipal> {
   if (!isRecord(raw)) return fail('malformed_record')
   const vaultAtoms = atoms.filter(a => a.source.kind === 'persona_vault')
   if (raw.kind === 'anonymous' || raw.kind === 'caller_principal') {
@@ -167,10 +192,16 @@ function decodePrincipal(raw: unknown, atoms: readonly AttestedWireAtom[]): Deco
   // `vaultAtomHmacs` is exactly the multiset of this arm's vault atom HMACs (no phantom or omitted vault atom).
   const sortedVault = vaultAtoms.map(a => a.valueHmac).sort()
   const sortedClaim = [first, ...rest].sort()
-  if (sortedVault.length !== sortedClaim.length || sortedVault.some((h, i) => h !== sortedClaim[i])) {
+  if (
+    sortedVault.length !== sortedClaim.length ||
+    sortedVault.some((h, i) => h !== sortedClaim[i])
+  ) {
     return fail('malformed_record')
   }
-  const vaultAtomHmacs: NonEmptyReadonlyArray<WireBindingHmac> = Object.freeze([first, ...rest] as const)
+  const vaultAtomHmacs: NonEmptyReadonlyArray<WireBindingHmac> = Object.freeze([
+    first,
+    ...rest,
+  ] as const)
   return {
     ok: true,
     value: Object.freeze({
@@ -188,7 +219,8 @@ function decodePrincipal(raw: unknown, atoms: readonly AttestedWireAtom[]): Deco
  * attestation.
  */
 export function freezeHostArmIdentity(raw: unknown): Readonly<HostArmIdentity> {
-  const unattested = (reason: ArmIdentityUnattestedReason): HostArmIdentity => Object.freeze({ kind: 'unattested', reason })
+  const unattested = (reason: ArmIdentityUnattestedReason): HostArmIdentity =>
+    Object.freeze({ kind: 'unattested', reason })
   if (raw === undefined || raw === null) return unattested('legacy_snapshot')
   if (!isRecord(raw)) return unattested('malformed_record')
   if (raw.kind === 'unattested') {
