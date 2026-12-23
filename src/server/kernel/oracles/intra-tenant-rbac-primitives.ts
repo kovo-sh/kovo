@@ -31,6 +31,7 @@ import {
 } from '../support/rbac-wire-premise-kit.ts'
 import { isLossyWireJson } from '../support/wire-collision.ts'
 import type { DynamicRolePremise } from '../causal/rbac-dynamic-premise-eval.ts'
+import type { MissingControlUnsat } from '../primitives/missing-control-unsat.ts'
 import type { HostCanaryMintRecord } from '../support/tenancy-types.ts'
 import type { KernelCitations } from './tenancy-prior-grant-scope.ts'
 import { sealFactTranscript, sealedRequestBody } from './tenancy-location-id.ts'
@@ -174,9 +175,14 @@ export interface IntraTenantRbacVerdict {
   readonly citations?: KernelCitations | undefined
   /** C74 M2: an `intervening_role_mutation` inside the premise's witness -> probe window (no named exchange). */
   readonly windowMutation?: true | undefined
+  /** W0C: the host-dischargable control a reject's evidence lacks (`missingControlUnsat`; additive, never confirms). */
+  readonly obligationUnsat?: MissingControlUnsat | undefined
 }
 /** C74 M2: the additive typed fields a reject carries beside its machine code and reason. */
-export type TypedReject = Pick<IntraTenantRbacVerdict, 'citations' | 'windowMutation'>
+export type TypedReject = Pick<
+  IntraTenantRbacVerdict,
+  'citations' | 'windowMutation' | 'obligationUnsat'
+>
 export const cited = (id: string): TypedReject => ({
   citations: { exchangeIds: [id], role: 'intervening' },
 })
