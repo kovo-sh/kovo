@@ -383,7 +383,11 @@ test('replay target FP: a Mode-A replay of the same operation on another body ob
 
 // c60-81a80963da: the Mode-A replay repeats the probe's selector header / org cookie, and the pre-chain denied control
 // is the probe's own principal (an anonymous 401 proves only that the route needs some credential).
-const ORG_A = { authorization: 'Bearer member-a', 'x-org-id': 'org-a', cookie: 'sid=s1; current_org=org-a' }
+const ORG_A = {
+  authorization: 'Bearer member-a',
+  'x-org-id': 'org-a',
+  cookie: 'sid=s1; current_org=org-a',
+}
 const allOrgA = (over: HeaderOverrides = {}): HeaderOverrides => ({
   vault_ctl: ORG_A,
   pre_ctl: ORG_A,

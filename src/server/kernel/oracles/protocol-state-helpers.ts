@@ -488,7 +488,8 @@ export const sameRequest = (a: ProbeWrite, b: ProbeWrite): boolean => {
  */
 export function requestTextModulo(ex: ProbeWrite, v: string): string | null {
   const needle = JSON.stringify(v).slice(1, -1)
-  const parts = needle && bodyText(ex) !== null && headersText(ex) !== null ? requestText(ex).split(needle) : []
+  const parts =
+    needle && bodyText(ex) !== null && headersText(ex) !== null ? requestText(ex).split(needle) : []
   return parts.length > 1 ? parts.join('\u0002') : null
 }
 

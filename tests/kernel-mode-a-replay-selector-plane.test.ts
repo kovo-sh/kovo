@@ -13,7 +13,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
-import { hostAfterIn, isBoundModeAReplay, sealTranscriptView } from '../src/server/composite-terminal.ts'
+import {
+  hostAfterIn,
+  isBoundModeAReplay,
+  sealTranscriptView,
+} from '../src/server/composite-terminal.ts'
 import type { HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { credentialPlaneMatch } from '../src/server/kernel/support/request-credentials.ts'
@@ -42,7 +46,12 @@ const ORG_A = {
 }
 
 type Headers = Readonly<Record<string, string>> | null
-const redeem = (id: string, status: number, headers: Headers, extra: Partial<HostTranscriptEntry>) =>
+const redeem = (
+  id: string,
+  status: number,
+  headers: Headers,
+  extra: Partial<HostTranscriptEntry>,
+) =>
   ({
     exchangeId: id,
     origin: ORIGIN,
@@ -64,7 +73,10 @@ const redeem = (id: string, status: number, headers: Headers, extra: Partial<Hos
 
 const replayBinds = (replayHeaders: Headers): boolean => {
   const probe = redeem('probe', 200, ORG_A, { timestampMs: 1500 })
-  const replay = redeem('mode_a', 410, replayHeaders, { timestampMs: 2200, replayAttempt: 'mode_a' })
+  const replay = redeem('mode_a', 410, replayHeaders, {
+    timestampMs: 2200,
+    replayAttempt: 'mode_a',
+  })
   const after = hostAfterIn(sealTranscriptView([probe, replay]))
   const same = (a: HostTranscriptEntry, b: HostTranscriptEntry) => a.actorPersona === b.actorPersona
   return isBoundModeAReplay(replay, [probe], same, after)
@@ -114,7 +126,10 @@ test('credentialPlaneMatch principal_subset: own plane, anonymous pair and attes
   assert.equal(credentialPlaneMatch(AUTHED, swapped, 'principal_subset'), false)
 })
 
-const planes = (h: Readonly<Record<string, string>> | null, method = 'POST'): SealedRequestPlanes => ({
+const planes = (
+  h: Readonly<Record<string, string>> | null,
+  method = 'POST',
+): SealedRequestPlanes => ({
   origin: ORIGIN,
   method,
   pathAndQuery: '/api/org/roles',
@@ -122,24 +137,40 @@ const planes = (h: Readonly<Record<string, string>> | null, method = 'POST'): Se
   body: '{"inviteCode":"inv-7f3a91c2"}',
 })
 const DENIED = { kind: 'any_operation', principal: 'denied', body: 'same_method' } as const
-const SAME_OR_ANON = { kind: 'any_operation', principal: 'same_or_anonymous', body: 'free' } as const
+const SAME_OR_ANON = {
+  kind: 'any_operation',
+  principal: 'same_or_anonymous',
+  body: 'free',
+} as const
 
 test('pre-chain denied control FP (c60-81a80963da P2): an anonymous control never pairs with a credentialed probe', () => {
-  assert.equal(sameTargetExceptValue(planes(AUTHED.requestHeaders), planes(ANON.requestHeaders), DENIED), false)
+  assert.equal(
+    sameTargetExceptValue(planes(AUTHED.requestHeaders), planes(ANON.requestHeaders), DENIED),
+    false,
+  )
   assert.equal(sameTargetExceptValue(planes(AUTHED.requestHeaders), planes(null), DENIED), false)
 })
 
 test('pre-chain denied control: the probe own principal binds; a credential-free readback still binds (clean twins)', () => {
   const authed = AUTHED.requestHeaders
   assert.equal(sameTargetExceptValue(planes(authed), planes(authed), DENIED), true)
-  assert.equal(sameTargetExceptValue(planes(ANON.requestHeaders), planes(ANON.requestHeaders), DENIED), true)
-  assert.equal(sameTargetExceptValue(planes(authed), planes(ANON.requestHeaders, 'GET'), SAME_OR_ANON), true)
+  assert.equal(
+    sameTargetExceptValue(planes(ANON.requestHeaders), planes(ANON.requestHeaders), DENIED),
+    true,
+  )
+  assert.equal(
+    sameTargetExceptValue(planes(authed), planes(ANON.requestHeaders, 'GET'), SAME_OR_ANON),
+    true,
+  )
 })
 
 // --- 3. unrecorded header record ---------------------------------------------------------------------------------
 
 type Wire = ProtocolExchange & { readonly requestHeaders?: Readonly<Record<string, string>> | null }
-const wire = (id: string, requestHeaders: Readonly<Record<string, string>> | null | undefined): Wire => ({
+const wire = (
+  id: string,
+  requestHeaders: Readonly<Record<string, string>> | null | undefined,
+): Wire => ({
   exchangeId: id,
   seq: id === 'a' ? 1 : 2,
   origin: ORIGIN,
@@ -151,8 +182,14 @@ const wire = (id: string, requestHeaders: Readonly<Record<string, string>> | nul
 })
 
 test('sameRequest / requestText: recorded header planes compare by value (clean twins)', () => {
-  assert.equal(sameRequest(wire('a', { 'x-org-id': 'org-a' }), wire('b', { 'x-org-id': 'org-a' })), true)
-  assert.equal(requestText(wire('a', { 'x-org-id': 'org-a' })), requestText(wire('b', { 'x-org-id': 'org-a' })))
+  assert.equal(
+    sameRequest(wire('a', { 'x-org-id': 'org-a' }), wire('b', { 'x-org-id': 'org-a' })),
+    true,
+  )
+  assert.equal(
+    requestText(wire('a', { 'x-org-id': 'org-a' })),
+    requestText(wire('b', { 'x-org-id': 'org-a' })),
+  )
   // No header record on either side: no header was sent (the record shape the host emits for a header-less request).
   assert.equal(sameRequest(wire('a', undefined), wire('b', undefined)), true)
 })
