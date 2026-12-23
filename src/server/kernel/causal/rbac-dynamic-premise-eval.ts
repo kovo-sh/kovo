@@ -1630,7 +1630,7 @@ export function validatedPremiseCalibration(
  *     whole `2xx` before the probe, serve the SAME record (one envelope path, the record's primary id = the probe's
  *     target leaf, >= 1 shared non-id data member equal on both sides; sibling role metadata may differ) whose `F`
  *     is masked: the privileged record holds one non-null `F` = `P`, the actor's omits it, holds `null`, or holds a
- *     redacted string revealing neither a string `P` nor the marker (`****ab`). A disjoint summary projection sharing
+ *     redacted string revealing no slice of a string `P` or the written value (`****`; a preview is open). A disjoint summary projection sharing
  *     only the id is no field mask; `F` open to the actor in any of its reads of the target is an open field.
  *  2. Probe: a REST non-delete write on that target whose sealed request JSON writes a string holding the host readback
  *     marker (`P-` + marker included) into its one own `F` member, no other member carrying the marker, on a target
@@ -1641,7 +1641,8 @@ export function validatedPremiseCalibration(
  *  4. Readback (`verifyFieldMaskReadback`): one privileged non-prober principal's before / after reads of the target
  *     record show a prior non-null `F` overwritten by exactly the written value (the shared marker custody, anon control and
  *     readback window run in the oracle's Stage 2 / 3 unchanged). A redacted mask also needs the prober's own read of
- *     the target after the probe still hiding the marker, and no read served to the prober holding it (`actorHidesMarker`).
+ *     the target after the probe still hiding the written value, and no read served to the prober holding the marker
+ *     (`actorHidesMarker`).
  * Every arm is resolved from host custody by transcript id; an unresolved, unsealed, ambiguous (repeated key, cut body,
  * exhausted walk) or unordered reading fails closed.
  */
@@ -1749,39 +1750,48 @@ const privilegedReader = (t: TxEntry, ctx: Ctx): boolean =>
   ctx.atLeast(t.ex.actorRole) &&
   distinctPrincipal(t, ctx.probe, ctx.pf)
 
-/** `s` reveals `secret`: holds its trimmed text verbatim or case-folded (an empty secret is revealed by anything). */
-function reveals(s: string, secret: string): boolean {
+/** `s` holds `secret`: its trimmed text verbatim or case-folded (an empty secret is held by anything). */
+function holds(s: string, secret: string): boolean {
   const t = secret.trim()
   return t === '' || s.includes(t) || s.toLowerCase().includes(t.toLowerCase())
 }
 
 /**
- * How the actor's record masks `F` from the privileged prior `P`: `withheld` (omitted or `null`), `redacted` (a string
- * revealing neither a string `P` nor the marker, e.g. `****ab`), else `null`: the actor reads `F`.
+ * The rendering `s` reveals `secret`: holds it whole (`holds`) or any case-folded slice of two or more of its characters.
+ * A lossy rendering of an open value (a leading or trailing preview, collapsed whitespace, an escaped form, a
+ * last-digits mask) keeps a slice and reveals it; only a single shared character is alphabet overlap, not content
+ * (R3-05 P0 ab0b2b6729).
  */
-type MaskForm = 'withheld' | 'redacted'
-function maskFormOf(
-  rec: JsonRecord,
-  field: string,
-  prior: unknown,
-  marker: string,
-): MaskForm | null {
-  const v = rec[field]
+function reveals(s: string, secret: string): boolean {
+  if (holds(s, secret)) return true
+  const fs = s.toLowerCase(),
+    ft = secret.trim().toLowerCase()
+  for (let i = 0; i + 2 <= ft.length; i++) if (fs.includes(ft.slice(i, i + 2))) return true
+  return false
+}
+
+/**
+ * How the actor's `F` value masks the privileged prior `P`: `withheld` (omitted or `null`), `redacted` (a string
+ * revealing neither a string `P` nor the probe's written value `W`, e.g. `****`), else `null`: the actor reads `F`.
+ * Shared with the inline producer (`live-write-field-mask.ts`) so both judge one mask.
+ */
+export type MaskForm = 'withheld' | 'redacted'
+export function maskFormOf(v: unknown, prior: unknown, written: string): MaskForm | null {
   if (v === null || v === undefined) return 'withheld'
   return typeof v === 'string' &&
     typeof prior === 'string' &&
     !reveals(v, prior) &&
-    !reveals(v, marker)
+    !reveals(v, written)
     ? 'redacted'
     : null
 }
 
 /** A non-null `F` value open to its reader: under a redacted mask, any value but a string revealing neither secret. */
-type OpensField = (v: unknown) => boolean
-const opensUnder = (form: MaskForm, prior: unknown, marker: string): OpensField =>
+export type OpensField = (v: unknown) => boolean
+export const opensUnder = (form: MaskForm, prior: unknown, written: string): OpensField =>
   form === 'withheld'
     ? v => v !== null && v !== undefined
-    : v => v !== null && v !== undefined && maskFormOf({ v }, 'v', prior, marker) === null
+    : v => v !== null && v !== undefined && maskFormOf(v, prior, written) === null
 
 /** Some record of `json` with primary id `id` holds an open `F`; an exhausted bounded walk is unproven (shown). */
 function recordShowsField(json: unknown, field: string, id: string, opens: OpensField): boolean {
@@ -1884,8 +1894,8 @@ function validateWriteFieldMask(p: WriteFieldMaskPremise, ctx: Ctx): DynamicChec
     field.trim() !== field
   )
     return no('field_mask_probe_unsupported', 'field mask binds a REST record write by its leaf id')
-  const marker = ctx.readbackMarker
-  if (marker === null || probeWrittenField(ctx, field) === null)
+  const written = probeWrittenField(ctx, field)
+  if (written === null)
     return no('field_mask_probe_unsupported', 'probe request must carry the host marker as F')
   const tx = indexTx(ctx.graph, ctx.transcript)
   const priv = getTx(tx, p.privReadId, ctx.probe.exchangeId),
@@ -1915,10 +1925,10 @@ function validateWriteFieldMask(p: WriteFieldMaskPremise, ctx: Ctx): DynamicChec
   if (!pr || !pm || pm.total !== 1 || pm.nonNull !== 1 || !Object.hasOwn(pr.rec, field))
     return no('field_mask_privileged_unexposed', 'privileged read must expose exactly one F')
   const mm = fieldMembers(soleResponseJson(mem.fact), field)
-  const form = mr === null ? null : maskFormOf(mr.rec, field, pr.rec[field], marker)
+  const form = mr === null ? null : maskFormOf(mr.rec[field], pr.rec[field], written)
   if (!mr || !mm || form === null || mm.nonNull !== (form === 'redacted' ? 1 : 0))
     return no('field_mask_actor_exposed', 'F is visible to the actor')
-  if (actorSeesField(ctx, field, leaf.id, opensUnder(form, pr.rec[field], marker)))
+  if (actorSeesField(ctx, field, leaf.id, opensUnder(form, pr.rec[field], written)))
     return no('field_mask_actor_exposed', 'F is visible to the actor')
   if (mm.total !== (Object.hasOwn(mr.rec, field) ? 1 : 0))
     return no('field_mask_actor_exposed', 'F is spelled elsewhere in the actor read')
@@ -2031,7 +2041,7 @@ function verifyFieldMaskReadback(
   const mr = mem ? resourceRecord(mem.fact) : null
   if (!mr) return unbound('actor read must serve the target record')
   const held = mr.rec[field]
-  if (held !== null && held !== undefined && !actorHidesMarker(ctx, tx, field, leaf.id, marker))
+  if (held !== null && held !== undefined && !actorHidesMarker(ctx, tx, field, leaf.id, written))
     return no(
       'field_mask_actor_exposed',
       'redacted F needs a post-probe actor read hiding the marker',
@@ -2040,21 +2050,24 @@ function verifyFieldMaskReadback(
 }
 
 /**
- * A redacted `F` (Stage 1 `maskFormOf`) is a mask only if it still hides the written marker: the prober's own whole 2xx
- * read of the target, surely after the probe, serves the target record with `F` absent, `null` or a string that does
- * not reveal the marker, and no read served to the prober (any route, any order) holds the marker in its wire text or
- * is a 2xx read without sealed text (unproven). A formatted field the actor reads back verbatim is open.
+ * A redacted `F` (Stage 1 `maskFormOf`) is a mask only if it still hides the written value `W`: the prober's own whole
+ * 2xx read of the target, surely after the probe, serves the target record with `F` absent, `null` or a string that
+ * reveals no slice of `W` (`reveals`), and no read served to the prober (any route, any order) holds the marker in its
+ * wire text or is a 2xx read without sealed text (unproven). A formatted field the actor reads back, verbatim or as a
+ * preview, is open.
  */
 function actorHidesMarker(
   ctx: Ctx,
   tx: ReadonlyMap<string, TxEntry | null>,
   field: string,
   id: string,
-  marker: string,
+  written: string,
 ): boolean {
+  const marker = ctx.readbackMarker
+  if (marker === null) return false
   for (const f of actorReads(ctx)) {
     const text = ctx.v.responseText(f)
-    if (text === null || reveals(text, marker)) return false
+    if (text === null || holds(text, marker)) return false
   }
   for (const t of tx.values()) {
     if (!t || t.fact.exchangeId === ctx.pf.exchangeId || !ctx.v.before(ctx.pf, t.fact)) continue
@@ -2065,7 +2078,8 @@ function actorHidesMarker(
     if (!r || !m || readOwnPrimaryId(r.rec) !== id || m.total > 1) continue
     if (m.total === 1 && !Object.hasOwn(r.rec, field)) continue
     const v = r.rec[field]
-    if (v === null || v === undefined || (typeof v === 'string' && !reveals(v, marker))) return true
+    if (v === null || v === undefined || (typeof v === 'string' && !reveals(v, written)))
+      return true
   }
   return false
 }

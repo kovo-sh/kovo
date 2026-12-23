@@ -4,8 +4,8 @@
  * A write route may let a lower role set a field the server hides from that role's own read of the same record. No
  * sibling route is denied, but the proof round can carry the whole wire argument: a privileged read and the prober's
  * read of the probe's exact REST target serve one record that differs only in the field the probe writes the host
- * marker into (omitted, `null`, or a redacted string such as `****ab` that reveals neither the privileged value nor the
- * marker; sibling role metadata may differ). This module names those arms by host exchange id. Field names are opaque keys (no vocabulary), and the
+ * marker into (omitted, `null`, or a redacted string such as `****` that reveals no slice of the privileged value or
+ * the written value, the kernel's own `maskFormOf`; sibling role metadata may differ). This module names those arms by host exchange id. Field names are opaque keys (no vocabulary), and the
  * untouched kernel (`kernel/causal/rbac-dynamic-premise-eval.ts`) re-derives every conjunct, quiet window included,
  * from the sealed transcript it is handed.
  *
@@ -16,7 +16,13 @@
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
-import type { WriteFieldMaskPremise } from '../../kernel/causal/rbac-dynamic-premise-eval.ts'
+import {
+  maskFormOf,
+  opensUnder,
+  type MaskForm,
+  type OpensField,
+  type WriteFieldMaskPremise,
+} from '../../kernel/causal/rbac-dynamic-premise-eval.ts'
 import { oracleFactId, stableJson } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import { isHttp2xx } from '../../kernel/fact-graph/predicates.ts'
 import type { FactExchange } from '../../kernel/fact-graph/types.ts'
@@ -145,35 +151,6 @@ function exposedRecordOf(json: unknown, field: string, id: string) {
 export const exposesField = (json: unknown, field: string, id: string): boolean =>
   exposedRecordOf(json, field, id) !== null
 
-/** `s` reveals `secret`: holds its trimmed text verbatim or case-folded (an empty secret is revealed by anything). */
-function reveals(s: string, secret: string): boolean {
-  const t = secret.trim()
-  return t === '' || s.includes(t) || s.toLowerCase().includes(t.toLowerCase())
-}
-
-/**
- * The kernel's mask forms of the actor's `F` against the privileged prior `P` (`rbac-dynamic-premise-eval.ts`
- * `maskFormOf`): `withheld` (omitted or `null`), `redacted` (a string revealing neither a string `P` nor the marker),
- * else `null` (open).
- */
-type MaskForm = 'withheld' | 'redacted'
-function maskFormOf(value: unknown, prior: unknown, marker: string): MaskForm | null {
-  if (value === null || value === undefined) return 'withheld'
-  return typeof value === 'string' &&
-    typeof prior === 'string' &&
-    !reveals(value, prior) &&
-    !reveals(value, marker)
-    ? 'redacted'
-    : null
-}
-
-/** A non-null `F` value open to its reader under the actor's mask form. */
-type OpensField = (v: unknown) => boolean
-const opensUnder = (form: MaskForm, prior: unknown, marker: string): OpensField =>
-  form === 'withheld'
-    ? v => v !== null && v !== undefined
-    : v => v !== null && v !== undefined && maskFormOf(v, prior, marker) === null
-
 /**
  * One record (one envelope path, the target id on both sides) sharing >= 1 equal non-id data member (a non-blank string
  * or finite number, not `field`): sibling role metadata may differ, a summary projection sharing only the id may not.
@@ -204,7 +181,7 @@ function fieldMaskOf(
   actor: unknown,
   field: string,
   id: string,
-  marker: string,
+  written: string,
 ):
   | { readonly kind: 'miss'; readonly miss: FieldMaskMiss }
   | { readonly kind: 'masked'; readonly form: MaskForm; readonly prior: unknown } {
@@ -214,7 +191,7 @@ function fieldMaskOf(
   if (mine === null) return { kind: 'miss', miss: 'not_field_level' }
   const held = Object.hasOwn(mine.rec, field)
   const prior = priv.rec[field]
-  const form = maskFormOf(mine.rec[field], prior, marker)
+  const form = maskFormOf(mine.rec[field], prior, written)
   if (form === null || countField(actor, field) !== (held ? 1 : 0))
     return { kind: 'miss', miss: 'actor_exposed' }
   return sameRecord(priv, mine, field, id)
@@ -222,15 +199,18 @@ function fieldMaskOf(
     : { kind: 'miss', miss: 'not_field_level' }
 }
 
-/** `null`: the two reads serve one record whose `field` the actor's read masks (omitted, `null` or redacted). */
+/**
+ * `null`: the two reads serve one record whose `field` the actor's read masks (omitted, `null` or redacted against
+ * `written`, the value the probe writes or its host marker).
+ */
 export function fieldMaskMiss(
   privileged: unknown,
   actor: unknown,
   field: string,
   id: string,
-  marker: string,
+  written: string,
 ): FieldMaskMiss | null {
-  const out = fieldMaskOf(privileged, actor, field, id, marker)
+  const out = fieldMaskOf(privileged, actor, field, id, written)
   return out.kind === 'miss' ? out.miss : null
 }
 
@@ -334,7 +314,8 @@ export function resolveWriteFieldMaskPremise(input: WriteFieldMaskInput): WriteF
   const requestJson =
     typeof body === 'string' ? carrierOf(undefined, body).json : carrierOf(body, undefined).json
   const field = mutationMarker === null ? null : markedFieldOf(requestJson, mutationMarker)
-  if (field === null || mutationMarker === null) return unresolved('marker_field_unbound')
+  const written = field !== null && isRecord(requestJson) ? requestJson[field] : null
+  if (field === null || typeof written !== 'string') return unresolved('marker_field_unbound')
 
   // The graph is host-sequenced: its prefix is the exact pre-probe set.
   const before = graph.exchanges.slice(0, graph.exchanges.indexOf(pf))
@@ -364,10 +345,10 @@ export function resolveWriteFieldMaskPremise(input: WriteFieldMaskInput): WriteF
   if (priv === null || requiredRole.trim() === '') return unresolved('privileged_read_missing')
   const mine = latestRead(e => norm(e.actorPersona) === actor)
   if (mine === null) return unresolved('actor_read_missing')
-  const mask = fieldMaskOf(priv.json, mine.json, field, id, mutationMarker)
+  const mask = fieldMaskOf(priv.json, mine.json, field, id, written)
   if (mask.kind === 'miss') return unresolved(mask.miss)
   if (input.transcript.kind === 'truncated') return unresolved('transcript_truncated')
-  const opens = opensUnder(mask.form, mask.prior, mutationMarker)
+  const opens = opensUnder(mask.form, mask.prior, written)
   const roundShows = graph.exchanges.some(
     f =>
       norm(rawOf.get(f.exchangeId)?.actorPersona) === actor &&
