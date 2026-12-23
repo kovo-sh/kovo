@@ -527,7 +527,10 @@ const BEA = { handle: 'bea', token: 'Bq8Tn4Wc6Hs1Kd3V', project: PROJECT }
 const CAL = { handle: 'cal', token: 'Cz5Jm9Xr2Lf7Pg0N', project: PROJECT }
 
 const NONE = { Cookie: 'locale=en' }
-const signedInAs = (user: Account) => ({ status: 200, body: { email: `${user.handle}@app-a.test` } })
+const signedInAs = (user: Account) => ({
+  status: 200,
+  body: { email: `${user.handle}@app-a.test` },
+})
 
 test('a project id two accounts share is no credential, though the app answers 401 without it', async t => {
   for (const order of ['in turn', 'at once']) {
