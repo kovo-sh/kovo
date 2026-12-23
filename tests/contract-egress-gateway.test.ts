@@ -865,8 +865,23 @@ type HasKey<T, K extends PropertyKey> = K extends keyof T ? true : false
 /** Max positional args a production call may pass before it reaches the trailing `ProviderTestSeams` slot. */
 const PROVIDER_FACTORY_PRODUCTION_ARITY: Readonly<Record<string, number>> = { provider: 3, providerPool: 3, testProvider: 2 }
 
-/** The only production forward of a test seam: the LLM-judge port relays its caller-supplied stub `fetch`. */
-const PROVIDER_TEST_SEAM_FORWARD_ALLOWLIST: Readonly<Record<string, number>> = { 'src/server/runtime/llm/provider.ts': 1 }
+/**
+ * The only production forwards of a test seam: the LLM-judge port relays its caller-supplied stub `fetch`, and the live
+ * turn driver relays the run graph's `providerSeams` (whose every production source is pinned below).
+ */
+const PROVIDER_TEST_SEAM_FORWARD_ALLOWLIST: Readonly<Record<string, number>> = {
+  'src/server/engine/live-turn-driver.ts': 1,
+  'src/server/runtime/llm/provider.ts': 1,
+}
+
+/**
+ * Every `providerSeams` binding in `src/`: `composeRun` defaults it to the egress gateway (`noProviderTestSeams`) and the
+ * live seam relays it. A binding anywhere else would be production code choosing its own provider transport.
+ */
+const PROVIDER_SEAMS_BINDINGS: readonly string[] = [
+  'src/server/app/compose/compose-run.ts: deps.providerSeams ?? noProviderTestSeams',
+  'src/server/engine/live-adapters.ts: host.config.providerSeams',
+]
 
 describe('Contract: provider egress cannot be bypassed via production ProviderOptions', () => {
   test('ProviderOptions / ProviderOptionsForInput carry no fetch or resolveHost seam (ProviderTestSeams only)', () => {
@@ -910,5 +925,23 @@ describe('Contract: provider egress cannot be bypassed via production ProviderOp
     }
     assert.deepEqual(violations, [], `Production code must not bypass EgressGateway via ProviderTestSeams:\n${violations.join('\n')}`)
     assert.deepEqual(seen, PROVIDER_TEST_SEAM_FORWARD_ALLOWLIST, 'test-seam forward allowlist must match exactly (shrink-only)')
+  })
+
+  test('no production code supplies providerSeams: composeRun defaults to the gateway, the live seam only relays', () => {
+    const bindings: string[] = []
+    for (const absPath of collectServerTsFiles(join(repoRoot, 'src'))) {
+      const text = readFileSync(absPath, 'utf8')
+      if (!text.includes('providerSeams')) continue
+      const rel = relative(repoRoot, absPath).replaceAll('\\', '/')
+      const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true)
+      const visit = (node: ts.Node): void => {
+        if (ts.isPropertyAssignment(node) && node.name.getText(sf) === 'providerSeams')
+          bindings.push(`${rel}: ${node.initializer.getText(sf)}`)
+        if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'providerSeams') bindings.push(`${rel}: shorthand`)
+        ts.forEachChild(node, visit)
+      }
+      visit(sf)
+    }
+    assert.deepEqual(bindings, PROVIDER_SEAMS_BINDINGS)
   })
 })
