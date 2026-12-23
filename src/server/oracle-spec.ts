@@ -1553,20 +1553,20 @@ export function buildImpactClassLabels(): Record<
   string,
   { vulnClass: string; cwe: string; category: string }
 > {
-  const out: Record<string, { vulnClass: string; cwe: string; category: string }> = {}
-  for (const { evidenceAlignment: ea } of DEFAULT_ORACLE_SPEC_REGISTRY.list()) {
-    if (ea) out[ea.key] = { vulnClass: ea.vulnClass, cwe: ea.cwe, category: ea.category }
-  }
-  return out
+  return Object.fromEntries(
+    DEFAULT_ORACLE_SPEC_REGISTRY.list().flatMap(({ evidenceAlignment: ea }) =>
+      ea ? [[ea.key, { vulnClass: ea.vulnClass, cwe: ea.cwe, category: ea.category }] as const] : [],
+    ),
+  )
 }
 
 /** Derived `IMPACT_CLASS_CWES` for `oracle-invariants.ts`. */
 export function buildImpactClassCwes(): Record<string, number[]> {
-  const out: Record<string, number[]> = {}
-  for (const { evidenceAlignment: ea } of DEFAULT_ORACLE_SPEC_REGISTRY.list()) {
-    if (ea) out[ea.key] = [...ea.cweNumbers]
-  }
-  return out
+  return Object.fromEntries(
+    DEFAULT_ORACLE_SPEC_REGISTRY.list().flatMap(({ evidenceAlignment: ea }) =>
+      ea ? [[ea.key, [...ea.cweNumbers]] as const] : [],
+    ),
+  )
 }
 
 // Registered claim-evaluator dispatch table (read by `terminal-oracle-registry.ts`; the claim-engine registrar and
