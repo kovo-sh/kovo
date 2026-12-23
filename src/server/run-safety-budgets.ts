@@ -379,12 +379,6 @@ export const UUID_V4_VICTIM_SEED_RANDOM_BITS = 122
 // the bar nothing is admitted, so the veto stays (fail closed). Every other reference reader reads the whole body
 // (pinned behaviorally by `tests/pre-creation-control-reader-reach.test.ts`).
 
-/**
- * ZIP end-of-central-directory backward-scan window (PKWARE APPNOTE 4.3.16): the 22-byte minimum EOCD record plus the
- * 65,535-byte maximum u16 archive comment. An EOCD signature absent from this tail means the bytes are not a ZIP archive.
- */
-export const MAX_ZIP_EOCD_SCAN_BYTES = 22 + 65_535 // kovo-cap: physical: ZIP APPNOTE EOCD record + u16 comment ceiling
-
 // ---- C57 W0: persona canary marker byte ceiling (`src/domain/persona.ts`, isomorphic shared leaf) ----
 /**
  * Total UTF-8 bytes of one persona's canary markers (replaces the retired 16-marker count cap). Defined in the shared

@@ -12,7 +12,6 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { MAX_REFRESH_CHAIN_HOPS } from '../src/server/core/budgets/run-safety-budgets-authz.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
   evaluateSelfRoleGrant,
@@ -455,8 +454,8 @@ describe('C59 self role grant: rejecting FP pins', () => {
       'twin_not_fresh',
     )
   })
-  test('the refresh-chain hop ceiling mirrors the registered budget', () => {
-    assert.equal(KERNEL_MAX_REFRESH_CHAIN_HOPS, MAX_REFRESH_CHAIN_HOPS)
+  test('the refresh-chain hop ceiling is pinned at 3 and a longer chain is rejected', () => {
+    assert.equal(KERNEL_MAX_REFRESH_CHAIN_HOPS, 3)
     const hops = Array(KERNEL_MAX_REFRESH_CHAIN_HOPS + 1).fill('alive0')
     rejected(input({ sessionBridgeIds: hops }), 'session_bridge_too_long')
   })

@@ -11,6 +11,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { LoginHeaderRefError } from '../src/server/boundary/custody/vault-login-headers.ts'
 import { jsonLoginStrategy } from '../src/server/boundary/auth/persona-auth-json.ts'
 import type {
   PersonaAuthStrategyDeps,
@@ -212,4 +213,62 @@ test('a configured User-Agent (any case) is preserved once on login and refresh'
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+function loginRequestSeen(): SeenRequest {
+  const req = seen.find(entry => entry.path === '/api/auth/login')
+  assert.ok(req, 'login request reached the loopback server')
+  return req
+}
+
+test('configured login headers ride the JSON login request only, over the transport defaults', async () => {
+  seen.length = 0
+  await login({
+    csrfPrefetchUrl: `${origin}/api/csrf`,
+    verifyPath: '/api/me',
+    headers: {
+      'X-Client-Key': 'public-key-1',
+      accept: 'application/vnd.lab+json',
+      'x-CSRF-token': 'stale',
+      'user-agent': '',
+    },
+  })
+  const req = loginRequestSeen()
+  assert.equal(req.headers['x-client-key'], 'public-key-1')
+  assert.equal(req.headers.accept, 'application/vnd.lab+json')
+  assert.equal(req.headers['content-type'], 'application/json')
+  assert.equal(req.headers.origin, origin)
+  assert.equal(req.headers['x-csrf-token'], 'csrf-1')
+  const [userAgent, ...duplicates] = userAgentValues(req)
+  assert.ok(userAgent, 'a blank configured User-Agent falls back to the default')
+  assert.deepEqual(duplicates, [])
+  for (const other of seen.filter(entry => entry !== req))
+    assert.equal(other.headers['x-client-key'], undefined, other.path)
+})
+
+test('login Content-Type names the real body encoding', async () => {
+  const form = 'application/x-www-form-urlencoded; charset=utf-8'
+  for (const [configured, sent] of [
+    [form, form],
+    ['multipart/form-data', 'application/json'],
+  ]) {
+    seen.length = 0
+    await login({ headers: { 'content-type': configured } })
+    assert.equal(loginRequestSeen().headers['content-type'], sent)
+  }
+})
+
+test('a capture slot in a login header fails closed before any request is sent', async () => {
+  seen.length = 0
+  await assert.rejects(
+    login({
+      csrfPrefetchUrl: `${origin}/api/csrf`,
+      headers: { 'X-Workspace': '$ref(capture:workspace_id)' },
+    }),
+    (err: unknown) =>
+      err instanceof LoginHeaderRefError &&
+      err.code === 'capture_ref_in_login_request' &&
+      err.header === 'X-Workspace',
+  )
+  assert.deepEqual(seen, [])
 })

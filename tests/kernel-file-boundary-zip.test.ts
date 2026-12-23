@@ -24,7 +24,6 @@ import {
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import { parseZipBoundary } from '../src/server/kernel/wire-archive-leaves.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
-import { MAX_ZIP_EOCD_SCAN_BYTES } from '../src/server/run-safety-budgets.ts'
 
 const CORPUS = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -439,10 +438,11 @@ describe('file_boundary archive_entry_traversal: inline adversarial variants', (
 })
 
 describe('zip-boundary-parse: structural fail-closed parsing', () => {
-  it('scans the full registered EOCD window (max u16 comment) and rejects trailing bytes', () => {
-    assert.equal(MAX_ZIP_EOCD_SCAN_BYTES, 22 + 65_535)
-    const max = parseZipBoundary(buildZip(BENIGN, { comment: 65_535 }))
-    assert.equal(max.ok, true)
+  it('scans the full 22 + 65_535 byte EOCD window (max u16 comment) and rejects trailing bytes', () => {
+    const zip = buildZip(BENIGN, { comment: 65_535 })
+    // The EOCD record starts exactly 22 + 65_535 bytes before the end: the first byte of the scan window.
+    assert.equal(zip.lastIndexOf(Buffer.from('PK\x05\x06', 'latin1')), zip.length - (22 + 65_535))
+    assert.equal(parseZipBoundary(zip).ok, true)
     const trailing = parseZipBoundary(Buffer.concat([buildZip(BENIGN), Buffer.from([0])]))
     assert.equal(trailing.ok, false)
   })
