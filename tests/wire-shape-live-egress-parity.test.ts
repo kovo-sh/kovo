@@ -21,6 +21,9 @@
  *     CSRF broker persona carrier, 302 / 303 PRG hop, parallel admin noise) over a strength-3 covering array: the
  *     vulnerable arm confirms 100% and three clean twins reject 0.0% FP on host-attested persona custody.
  *
+ *  13. fork === live universe: the seeded mutations of case 12 record the same facts and verdict in a lab fork; a plane the
+ *      fork dial does not reroute (WebSocket, browser, login handshake) refuses with zero hops.
+ *
  * Synthetic (labelled) inputs the loopback cannot produce: the Playwright sink navigation custody (cases 2-3), the
  * broker persona wire-auth custody overlay (live anonymous egress carries none) and the OOB broker receipts (cases
  * 4-5), each stamped on the REAL wire clock of the live exchanges. Defensive QA verification only: loopback fixture.
@@ -82,6 +85,13 @@ import {
   browserSinkCustody,
   SINK_NONCE,
 } from './helpers/browser-sink-custody.ts'
+import {
+  assertUniverseParity,
+  seededMutation,
+  universeProve,
+  type UniverseRun,
+} from './helpers/fork-live-universe.ts'
+import { PROTOCOLS } from './helpers/protocol-matrix-target.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   codecRoute,
@@ -188,22 +198,40 @@ function route(req: IncomingMessage, body: string, res: ServerResponse): void {
   json(404, '{"error":"not found"}')
 }
 
-const server = createServer((req, res) => {
-  let body = ''
-  req.on('data', (c: Buffer) => (body += c.toString('utf8')))
-  req.on('end', () => route(req, body, res))
-})
+/** One universe of `app-a`, recording the `Host` of every request it served. */
+function appUniverse() {
+  const hosts: string[] = []
+  const http = createServer((req, res) => {
+    let body = ''
+    hosts.push(req.headers.host ?? '')
+    req.on('data', (c: Buffer) => (body += c.toString('utf8')))
+    req.on('end', () => route(req, body, res))
+  })
+  const listen = async (): Promise<string> => {
+    await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
+    return `http://127.0.0.1:${(http.address() as AddressInfo).port}`
+  }
+  const close = async (): Promise<void> => {
+    http.closeAllConnections()
+    await new Promise<void>(resolve => http.close(() => resolve()))
+  }
+  return { hosts, listen, close }
+}
+const live = appUniverse()
+/** The lab fork universe of `app-a` (case 13): dialed only by a `forkDial` hop. */
+const fork = appUniverse()
 let origin = ''
+let forkOrigin = ''
 const disposers: (() => unknown)[] = []
 
 before(async () => {
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  origin = await live.listen()
+  forkOrigin = await fork.listen()
 })
 after(async () => {
   for (const d of disposers.splice(0)) await d()
-  server.closeAllConnections()
-  await new Promise<void>(resolve => server.close(() => resolve()))
+  await live.close()
+  await fork.close()
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -217,7 +245,10 @@ interface Egress {
   ) => Promise<HostExchangeFact>
 }
 
-function liveEgress(personas: Grant['personas'] = new Map()): Egress {
+function liveEgress(
+  personas: Grant['personas'] = new Map(),
+  dial: Pick<V9EngineHttpRequest, 'forkDial'> = {},
+): Egress {
   const factLog = new HostFactLog()
   const grant: Grant = {
     origin,
@@ -267,6 +298,7 @@ function liveEgress(personas: Grant['personas'] = new Map()): Egress {
         method: 'GET',
         headers: {},
         followRedirects: false,
+        ...dial,
         ...req,
       })
       const fact = factLog.getExchange(res.exchangeId)
@@ -817,8 +849,11 @@ const attested = (f: HostExchangeFact): Raw => ({
 })
 
 /** One stored round on one persona egress; background noise rides the same fact log and joins the ledger in host order. */
-async function metaRound(spec: MetaRoundSpec): Promise<MetaRound> {
-  const e = liveEgress(metaPersonas(origin, spec.carrier))
+async function metaRound(
+  spec: MetaRoundSpec,
+  dial: Pick<V9EngineHttpRequest, 'forkDial'> = {},
+): Promise<MetaRound> {
+  const e = liveEgress(metaPersonas(origin, spec.carrier), dial)
   const background = Promise.all(spec.noise.map(n => e.send(n)))
   const twin = await e.send(spec.twin)
   const write = await e.send(spec.write)
@@ -840,7 +875,7 @@ describe('case 12: composable metamorphic loopback transforms over persona egres
   const sweep = async (arm: MetaArm): Promise<readonly string[]> => {
     const off: string[] = []
     for (const { name, scenario } of META_SCENARIOS) {
-      const verdict = await metamorphicArm(metaRound, scenario, arm)
+      const verdict = await metamorphicArm(spec => metaRound(spec), scenario, arm)
       if (verdict !== arm.expect) off.push(`${name}: ${verdict}`)
     }
     return off
@@ -851,5 +886,133 @@ describe('case 12: composable metamorphic loopback transforms over persona egres
   for (const arm of META_CLEAN_TWINS)
     test(`clean twin (0.0% FP): ${arm.title} under every composition`, async () => {
       assert.deepEqual(await sweep(arm), [], `every composition rejects ${arm.expect}`)
+    })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Case 13: fork === live universe. The same seeded round (HTTP writes, viewer page loads, Bearer / cookie + CSRF personas)
+// dials the live target, then its lab fork; planes the fork dial does not reroute refuse before any hop.
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('case 13: fork === live universe under seeded mutations', () => {
+  const inFork = (): Pick<V9EngineHttpRequest, 'forkDial'> => ({
+    forkDial: {
+      forkId: 'kovo_fork_00000000000000c1',
+      loopbackOrigin: forkOrigin,
+      canonicalOrigin: origin,
+    },
+  })
+  for (const seed of [1, 2, 3, 4]) {
+    const { name, scenario, arms } = seededMutation(seed)
+    for (const arm of arms)
+      test(`seed ${seed} (${name}): ${arm.title}`, async () => {
+        const rounds: MetaRound[] = []
+        const keep = async (round: Promise<MetaRound>): Promise<MetaRound> => {
+          rounds.push(await round)
+          return rounds.at(-1)!
+        }
+        const servedBy = [live, fork].map(u => u.hosts.length)
+        const [liveServed, forkServed] = servedBy as [number, number]
+        assert.equal(await metamorphicArm(s => keep(metaRound(s)), scenario, arm), arm.expect)
+        const hops = live.hosts.length - liveServed
+        assert.ok(hops >= 3, 'the live round reached the live target')
+        assert.equal(fork.hosts.length, forkServed, 'a live round never reaches the fork')
+        assert.equal(
+          await metamorphicArm(s => keep(metaRound(s, inFork())), scenario, arm),
+          arm.expect,
+        )
+        assert.equal(live.hosts.length, liveServed + hops, 'a fork round never reaches live')
+        assert.deepEqual(
+          fork.hosts.slice(forkServed),
+          Array.from({ length: hops }, () => new URL(origin).host),
+          'the fork served every hop under the canonical Host',
+        )
+        assertUniverseParity(rounds[0]!, rounds[1]!, arm.title)
+      })
+  }
+
+  const protocolOf = (name: string) =>
+    PROTOCOLS.find(p => p.name === name) ?? assert.fail(`no ${name} protocol`)
+  const READ = { oracle: 'cross_tenant_read', mode: 'read' } as const
+  const IDOR = `
+    const canary = kovo.mint('victimCanary')
+    const created = await call('alice', 'record.create', { note: canary })
+    const id = await idOf(created)
+    await call('anonymous', 'record.get', { id })
+    await call('alice', 'record.get', { id })
+    await kovo.prove({ setup: created, probe: await call('bob', 'record.get', { id }) })
+  `
+  const LIVE_VULNERABLE: UniverseRun = { universe: 'live', twin: 'vulnerable' }
+  const FORK_VULNERABLE: UniverseRun = { universe: 'fork', twin: 'vulnerable' }
+
+  test('clean twin: a tenant-scoped read rejects alike live and in kovo.fork, beside a vulnerable other universe', async t => {
+    for (const universe of ['live', 'fork'] as const) {
+      const p = await universeProve(
+        t,
+        protocolOf('REST JSON'),
+        { universe, twin: 'clean' },
+        READ,
+        IDOR,
+      )
+      const out = await p.run()
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', `${universe}: ${out.hint}`)
+      const want = universe === 'fork' ? 1 : 0
+      assert.deepEqual(p.forks, { checkedOut: want, disposed: want })
+    }
+  })
+
+  // Shrink-only recall gap: the host sends its own same-object boundary witness after the script, when the round's fork is
+  // already disposed, so a forked cross-tenant read never confirms (it fails closed; the live round confirms).
+  test('recall gap: a forked cross-tenant read lacks the host boundary witness and fails closed', async t => {
+    const liveRun = await universeProve(t, protocolOf('REST JSON'), LIVE_VULNERABLE, READ, IDOR)
+    assert.equal((await liveRun.run()).confirmed, true)
+    const forkRun = await universeProve(t, protocolOf('REST JSON'), FORK_VULNERABLE, READ, IDOR)
+    const out = await forkRun.run()
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'missing_same_object_anon_control', JSON.stringify(out))
+  })
+
+  // Shrink-only: for a body-addressed (POST) read the same late host arm throws out of the prove host instead of settling
+  // as a typed rejection. No verdict and no live hop leaks, but the agent sees a host error.
+  test('recall gap: a forked GraphQL read ends in the fork refusal, never a live hop or a verdict', async t => {
+    const p = await universeProve(t, protocolOf('GraphQL'), FORK_VULNERABLE, READ, IDOR)
+    await assert.rejects(p.run(), /fork_scope_unsupported/)
+    assert.equal(p.hops(), 4, 'only the script hops were sent')
+    assert.deepEqual(p.forks, { checkedOut: 1, disposed: 1 })
+  })
+
+  const PLANES = [
+    {
+      plane: 'WebSocket (kovo.ws)',
+      protocol: 'WebSocket',
+      liveHops: 1,
+      body: "await call('alice', 'audit.list', {})",
+    },
+    {
+      plane: 'browser (kovo.browser.visit)',
+      protocol: 'REST JSON',
+      liveHops: 1,
+      body: "await kovo.browser.visit('carol', '/comments/1')",
+    },
+    {
+      plane: 'auth handshake (loginAs)',
+      protocol: 'REST JSON',
+      liveHops: 1,
+      body: "await kovo.users.anon.loginAs({ label: 'idp', steps: [{ request: { method: 'POST', url: '/login' } }] })",
+    },
+  ] as const
+  for (const { plane, protocol, liveHops, body } of PLANES)
+    test(`${plane}: sends live, refuses fork_scope_unsupported in a fork with zero hops`, async t => {
+      const proof = { oracle: 'universal' }
+      const liveRun = await universeProve(t, protocolOf(protocol), LIVE_VULNERABLE, proof, body)
+      assert.notEqual((await liveRun.run()).reasonCode, 'fork_scope_unsupported')
+      assert.equal(liveRun.hops(), liveHops, 'the plane is live outside a fork')
+      const forkRun = await universeProve(t, protocolOf(protocol), FORK_VULNERABLE, proof, body)
+      const out = await forkRun.run()
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'fork_scope_unsupported', JSON.stringify(out))
+      assert.equal(forkRun.hops(), 0, 'no hop reached either universe')
+      assert.deepEqual(forkRun.forks, { checkedOut: 1, disposed: 1 })
     })
 })
