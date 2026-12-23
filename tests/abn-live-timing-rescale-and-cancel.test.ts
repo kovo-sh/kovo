@@ -1,8 +1,8 @@
 /**
  * ABN-H1-TIMING live-autopsy host gaps (Rung-1, < 5s, loopback-free doubles):
  *  - `timingDoseRescaledSchedule`: an over-ceiling quantized schedule is rescaled to the largest fitting unit
- *    `u* = floor(0.8 * budget / levelSum / quantum) * quantum`, keeping the exact send order; an unquantized mechanism
- *    or a `u*` under the spread-free floor (one quantum) still refuses;
+ *    `u* = floor(0.8 * budget / levelSum / quantum) * quantum` (quantum = the dose-literal encoder's 1 ms, every
+ *    mechanism), keeping the exact send order; a `u*` under the spread-free floor (one quantum) still refuses;
  *  - `settleTimingDose`: a `u = 2` mint over the budget runs the rescaled schedule in mint order and emits
  *    `coding_prove.timing_dose.unit_rescaled`; a non-fitting one still sends no trial;
  *  - `ProveRoundCancelledError` keeps the upstream `cancel.reason` (standard `cause` + message).
@@ -40,45 +40,39 @@ const scheduleOf = (unit: number) => ORDER.map(k => k * unit)
 describe('timingDoseRescaledSchedule', () => {
   it('u = 2 over a 30 s budget rescales to u* in the exact send order, inside the ceiling', () => {
     assert.equal(timingDoseSchedulePlan(scheduleOf(2), 30_000).kind, 'over_ceiling')
-    // pg_sleep (0.05 s quantum): floor(0.8 * 30 / 18 / 0.05) * 0.05 = 1.3 s.
-    const pg = timingDoseRescaledSchedule('pg_sleep', scheduleOf(2), 30_000)
+    // 1 ms encoder quantum: floor(0.8 * 30_000 / 18 / 1) * 1 ms = 1.333 s.
+    const pg = timingDoseRescaledSchedule(scheduleOf(2), 30_000)
     assert.equal(pg.kind, 'rescaled')
     if (pg.kind !== 'rescaled') return
     assert.equal(pg.fromUnitSeconds, 2)
-    assert.equal(pg.unitSeconds, 1.3)
+    assert.equal(pg.unitSeconds, 1.333)
     assert.deepEqual(
       pg.schedule,
-      ORDER.map(k => Number((k * 1.3).toFixed(3))),
+      ORDER.map(k => (k * 1333) / 1000),
     )
     const dosed = pg.schedule.reduce((a, b) => a + b, 0) * 1000
     assert.ok(dosed <= 30_000 * TIMING_DOSE_DEADLINE_CEILING_RATIO, String(dosed))
     const sum = pg.trialDeadlinesMs.reduce((a, b) => a + b, 0)
     assert.ok(Math.abs(sum - 30_000) < 1e-6, String(sum))
     for (const [i, d] of pg.schedule.entries()) assert.ok(pg.trialDeadlinesMs[i]! > d * 1000)
-    // mysql_sleep (1 s quantum): floor(24 / 18) = 1 s.
-    const my = timingDoseRescaledSchedule('mysql_sleep', scheduleOf(2), 30_000)
-    assert.equal(my.kind, 'rescaled')
-    if (my.kind === 'rescaled') assert.deepEqual(my.schedule, scheduleOf(1))
+    // Fractional units survive: the encoder emits millisecond literals, so a 1 s grid is never imposed.
+    const fine = timingDoseRescaledSchedule(scheduleOf(2), 20_000)
+    assert.equal(fine.kind, 'rescaled')
+    if (fine.kind === 'rescaled') assert.equal(fine.unitSeconds, 0.888)
   })
 
-  it('fails closed: unquantized mechanism, u* under the floor, exhausted budget, no positive dose', () => {
-    assert.deepEqual(timingDoseRescaledSchedule('shell_sleep', scheduleOf(2), 30_000), {
-      kind: 'unquantized_mechanism',
-    })
-    assert.deepEqual(timingDoseRescaledSchedule('not_a_mechanism', scheduleOf(2), 30_000), {
-      kind: 'unquantized_mechanism',
-    })
-    // mysql_sleep at 20 s: floor(16 / 18) = 0 quanta < the 1 s floor.
-    assert.deepEqual(timingDoseRescaledSchedule('mysql_sleep', scheduleOf(2), 20_000), {
+  it('fails closed: u* under the floor, exhausted budget, no positive dose', () => {
+    // 20 ms budget: floor(16 / 18) = 0 quanta < the one-quantum (1 ms) floor.
+    assert.deepEqual(timingDoseRescaledSchedule(scheduleOf(2), 20), {
       kind: 'no_fitting_unit',
       unitSeconds: 0,
-      floorSeconds: 1,
+      floorSeconds: 0.001,
     })
     for (const budget of [0, -1, Number.NaN]) {
-      const r = timingDoseRescaledSchedule('pg_sleep', scheduleOf(2), budget)
+      const r = timingDoseRescaledSchedule(scheduleOf(2), budget)
       assert.equal(r.kind, 'no_fitting_unit', String(budget))
     }
-    assert.equal(timingDoseRescaledSchedule('pg_sleep', [0, 0, 0], 30_000).kind, 'no_fitting_unit')
+    assert.equal(timingDoseRescaledSchedule([0, 0, 0], 30_000).kind, 'no_fitting_unit')
   })
 })
 
@@ -141,17 +135,17 @@ async function settle(mechanism: string, unitSeconds: number, budgetMs: number) 
 
 describe('settleTimingDose unit rescale', () => {
   it('a u = 2 mint over the budget runs u* in mint order and emits unit_rescaled', async () => {
-    // pg_sleep at 2 s: floor(0.8 * 2 / 18 / 0.05) = 1 quantum -> u* = 0.05 s.
+    // 2 s budget: floor(0.8 * 2_000 / 18 / 1) = 88 quanta -> u* = 0.088 s.
     const { out, minted, doses, counters } = await settle('pg_sleep', 2, 2_000)
     assert.notEqual(out.reasonCode, 'timing_dose_schedule_over_budget', String(out.hint))
     assert.deepEqual(counters, [RESCALED])
     assert.deepEqual(
       doses,
-      minted.map(d => String(Number(((d / 2) * 0.05).toFixed(3)))),
+      minted.map(d => String(((d / 2) * 88) / 1000)),
     )
     // Instant replays carry no dose response: the untouched kernel rejects, and the hint names the rescale.
     assert.equal(out.confirmed, false)
-    assert.match(String(out.hint), /rescaled unitSeconds 2 -> 0\.05/)
+    assert.match(String(out.hint), /rescaled unitSeconds 2 -> 0\.088/)
   })
 
   it('a within-ceiling mint runs verbatim and never emits unit_rescaled', async () => {
@@ -160,9 +154,9 @@ describe('settleTimingDose unit rescale', () => {
     assert.deepEqual(doses, minted.map(String))
   })
 
-  it('u* under the floor and an unquantized mechanism still refuse before any trial', async () => {
+  it('u* under the floor still refuses before any trial, for every mechanism', async () => {
     for (const mechanism of ['mysql_sleep', 'shell_sleep']) {
-      const { out, doses, counters } = await settle(mechanism, 2, 20_000)
+      const { out, doses, counters } = await settle(mechanism, 2, 20)
       assert.equal(out.confirmed, false, mechanism)
       assert.equal(out.reasonCode, 'timing_dose_schedule_over_budget', mechanism)
       assert.deepEqual(doses, [], mechanism)

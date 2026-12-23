@@ -99,7 +99,7 @@ function runSchedule(
   const plan = timingDoseSchedulePlan(minted, budgetMs)
   if (plan.kind === 'within_ceiling')
     return { kind: 'run', schedule: minted, trialDeadlinesMs: plan.trialDeadlinesMs, note: '' }
-  const rescale = timingDoseRescaledSchedule(mechanism, minted, budgetMs)
+  const rescale = timingDoseRescaledSchedule(minted, budgetMs)
   if (rescale.kind === 'rescaled') {
     onCounter?.(UNIT_RESCALED_COUNTER)
     const { schedule, trialDeadlinesMs } = rescale
@@ -112,10 +112,8 @@ function runSchedule(
     `The dose schedule needs ${Math.round(plan.scheduleDoseMs)} ms of dosed time but the settlement budget's ` +
     `deadline ceiling is ${Math.round(plan.ceilingMs)} ms`
   const why =
-    rescale.kind === 'unquantized_mechanism'
-      ? `: mint a smaller unitSeconds.`
-      : ` and the largest fitting unit ${rescale.unitSeconds} s is under the ${mechanism} floor of ` +
-        `${rescale.floorSeconds} s: retry with more settlement budget.`
+    ` and the largest fitting unit ${rescale.unitSeconds} s is under the ${mechanism} floor of ` +
+    `${rescale.floorSeconds} s: retry with more settlement budget.`
   return { kind: 'refused', hint: `${over}${why} ${TIMING_DOSE_HINT}` }
 }
 
@@ -233,7 +231,7 @@ function unitFloorNote(
   const zero = trials.flatMap(t =>
     t.doseSeconds === 0 && t.completed && t.latencyMs < t.trialDeadlineMs ? [t.latencyMs] : [],
   )
-  const floor = timingDoseUnitFloor(mechanism, zero)
+  const floor = timingDoseUnitFloor(zero)
   const unit = Math.min(...schedule.filter(d => d > 0))
   if (floor.kind !== 'floor' || !(unit < floor.unitSeconds)) return ''
   const spread = Math.round(floor.zeroDoseSpreadMs)
