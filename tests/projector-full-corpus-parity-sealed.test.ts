@@ -139,6 +139,9 @@ function hydrateFlowCanary(p: Pin): FlowCanaryInput {
           : {}),
       } as FlowCanaryFact
     }),
+    ...(Array.isArray(input.probeIdentifiers)
+      ? { probeIdentifiers: input.probeIdentifiers as readonly string[] }
+      : {}),
   }
 }
 
