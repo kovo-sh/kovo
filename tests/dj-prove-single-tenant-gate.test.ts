@@ -52,6 +52,7 @@ function candidatesOf(
     {
       mints: new Map([['h0', { kind: 'mutationCanary' }]]),
       oobMints: [],
+      settleSeries: [],
       browserExecNonces: [],
       exchanges,
       proveCalls: [{ probe: 'p', control: null, setup: null, witness }],

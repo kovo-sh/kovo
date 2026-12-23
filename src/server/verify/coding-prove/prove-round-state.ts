@@ -54,6 +54,7 @@ import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
 import type { RoundSettlementIntent } from './prove-arm-plan.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
 import { ProveWsRequestError } from './prove-ws-external.ts'
+import type { SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { RegisteredRejectCode } from '../leads/reject-codes/types.ts'
 import type {
   RolePremiseGapFacts,
@@ -277,6 +278,8 @@ export interface RoundState {
   chain: RoundChainState
   /** Completed `kovo.prove` calls of the round (`prove-prove-api.ts`): the universal set settlement's witnesses. */
   readonly proveCalls: ProveCallRecord[]
+  /** Every finished `kovo.settle` series of the round, in host order (`runRoundSettlePoll` seals each). */
+  readonly settleSeries: SettleSeriesRecord[]
   /** What the round settles, from its declared oracle + resolved mode (the only input to host pre-probe arms). */
   readonly settlementIntent: RoundSettlementIntent
   /** Broker Retry-After policy of every hop of the round (`raw_429`: a rate-limit route's proof round). */
@@ -353,6 +356,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'openWsSockets'
   | 'chain'
   | 'proveCalls'
+  | 'settleSeries'
   | 'dbRowSnapshots'
   | 'fork'
 > => ({
@@ -362,6 +366,7 @@ export const newRoundExecLedgers = (): Pick<
   openWsSockets: new Set(),
   chain: { kind: 'undeclared' },
   proveCalls: [],
+  settleSeries: [],
   dbRowSnapshots: {
     epochId: randomUUID(),
     signingKey: randomBytes(32).toString('hex'),

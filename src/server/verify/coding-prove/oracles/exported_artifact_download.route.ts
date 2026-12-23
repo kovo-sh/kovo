@@ -1,6 +1,10 @@
 /** The `exported_artifact_download` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { minted, ownedSettleSeries, singleProbe, unwitnessed } from '../prove-sealed-round-facts.ts'
+
+/** The owner arms a role-tagged round binds (`kovo.bind`), beside its probe. */
+const EXPORT_ARMS = ['plant', 'sourceReadBefore', 'exportTrigger', 'sourceReadAfter'] as const
 
 export const spec: RouteRow = {
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
@@ -11,7 +15,11 @@ export const spec: RouteRow = {
   summary:
     "A credential-free GET downloads the file b's export made from b's private record (the host sends every anon and other-tenant control).",
   defaultMode: 'sub_capability',
-  note: "Record a's own served export (a's own record) before the plant: the host's other-tenant export replay needs it.",
+  note:
+    "Record a's own served export (a's own record): the host's other-tenant export replay needs it (before the plant " +
+    'for a credential-free probe; after the probe when a downloads, else it intrudes the grant window). A queued ' +
+    "export (202 + job): poll the job with kovo.settle(() => b's GET job, { until }) between exportTrigger and " +
+    'sourceReadAfter; the host seals that series as the job polls.',
   modes: [
     {
       spec: 'exported_artifact_sub_capability sub_capability | mutationCanary +anonprobe | plant > sourceReadBefore > exportTrigger > sourceReadAfter > probe',
@@ -40,7 +48,13 @@ kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + (await index.json()).fi
 }
 
 /**
- * Universal `kovo-run --prove` candidate: Never a universal candidate: its owner arms are role-tagged
- * (`--prove exported_artifact_download`).
+ * Universal `kovo-run --prove` candidate: an unwitnessed round with one read probe and an owner canary whose role tags
+ * name every export arm, or whose `kovo.prove({ setup, probe })` brackets an owned `kovo.settle` series (a queued
+ * export's job polls: the variant derives the owner arms from the host ledger). The kernel judges the rest.
  */
-export const canSettle: RouteCanSettle = () => false
+export const canSettle: RouteCanSettle = f =>
+  unwitnessed(f) &&
+  minted(f, 'mutationCanary') &&
+  singleProbe(f)?.read === true &&
+  (EXPORT_ARMS.every(r => f.boundSlots.has(r)) ||
+    (f.arms.kind === 'one' && f.arms.setup !== null && ownedSettleSeries(f)))

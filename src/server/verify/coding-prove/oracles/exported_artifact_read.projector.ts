@@ -1,7 +1,10 @@
 /**
  * P27-KU4 `exported_artifact_read` projector (auto-discovered by `scripts/gen-oracle-module-index.mts`): every owner,
  * probe and control arm is cited by exchange id; the host-minted canary, the target custody (an `anon_index` listing's
- * id inside it) and the host-declared other writes are sealed custody. The request's `ledger` is the round's host
+ * id inside it), the export's mint custody (`exportMint`: a queued export's `pollSeries` / `jobPoll` ids, from the
+ * round's sealed `kovo.settle` series), the probe custody (`probeCustody`: an `outsider_tenant` probe's host-sent
+ * `anonProbeDenied` replay id and the vault-attested tenant edges) and the host-declared other writes are sealed
+ * custody, never id slots the script fills. The request's `ledger` is the round's host
  * facts in host order. Settled by the untouched `kernel.evaluateCausalProof` and captured by the existing causal KIS
  * codec. Data only.
  */

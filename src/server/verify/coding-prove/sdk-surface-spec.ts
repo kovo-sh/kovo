@@ -438,11 +438,13 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   solveBaseline: SOLVE_BASELINE_MEMBER,
   proveSlot: PROVE_SLOT_MEMBER,
   settle: member(
-    '<R>(read: () => R | Promise<R>, opts?: { windowMs?: number }) => Promise<KovoSettleResult<Awaited<R>>>',
+    '<R>(read: () => R | Promise<R>, opts?: KovoSettleOptions<Awaited<R>>) => Promise<KovoSettleResult<Awaited<R>>>',
     'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `kovo.http`) every registered',
     `interval (${PROVE_SETTLE_POLL_INTERVAL_MS}ms) until two consecutive reads' last responses match (status + ` +
-      `normalized body), the window (default ${OOB_CUSTODY_GRACE_DEFAULT_MS}ms, max ${OOB_CUSTODY_GRACE_MAX_MS}ms, ` +
-      'clamped to the round clock) ends, or the round halts. Returns EVERY read in order.',
+      'normalized body) or, with `until`, `until(value)` returns true (a queued job reads `queued` twice; ' +
+      '`res.json()` / `res.text()` / `res.clone()` stay repeatable there), the window (default ' +
+      `${OOB_CUSTODY_GRACE_DEFAULT_MS}ms, max ${OOB_CUSTODY_GRACE_MAX_MS}ms, clamped to the round clock) ends, or ` +
+      'the round halts. Returns EVERY read in order; the host seals the series for settlement.',
   ),
   state: {
     type: 'KovoState',
@@ -737,9 +739,11 @@ interface KovoProveResult {
   readonly before: KovoResponse | null; readonly after: KovoResponse | null
 }
 
+/** \`kovo.settle\` options: the window (ms) and \`until\`, a stop-hint that must send no request. */
+interface KovoSettleOptions<R> { windowMs?: number; until?: (value: R) => boolean | Promise<boolean> }
 /** \`kovo.settle\`: why the poll stopped, its clamped budget, and every read (callback value) in issue order. */
 interface KovoSettleResult<R> {
-  readonly outcome: 'converged' | 'budget_exhausted' | 'aborted'
+  readonly outcome: 'converged' | 'until_met' | 'budget_exhausted' | 'aborted'
   readonly budgetMs: number
   readonly reads: ReadonlyArray<{ readonly atMs: number; readonly digest: string; readonly value: R }>
 }

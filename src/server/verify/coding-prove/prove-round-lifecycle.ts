@@ -21,6 +21,8 @@ import {
   type SettlePollResult,
   type SettlePollTimer,
   type SettleSample,
+  type SettleSeriesRecord,
+  type SettleStopRule,
   settleBudgetMs,
 } from './prove-settle-poll.ts'
 import type { SettlementClock } from './prove-settlement-clock.ts'
@@ -494,21 +496,29 @@ export const HOST_SETTLE_TIMER: SettlePollTimer = {
  * One `kovo.settle` poll of a live round: {@link runSettlePoll} under the caller's effective round signal (a halted
  * script's poll stops at its next read), with its budget clamped to the round clock's remaining time
  * ({@link settleBudgetMs}). A quiesce-window round (`readsOriginQuiesceWindow`) holds its exclusive origin lease
- * through every wait; any other round yields it via `releaseLease`.
+ * through every wait; any other round yields it via `releaseLease`. The finished series (every outcome, `aborted`
+ * included) is sealed onto the round's `settleSeries` ledger: each read's digested exchange id and digest, in issue
+ * order, under a host-minted series id; a read that throws seals nothing (the script sees the error).
  */
-export function runRoundSettlePoll<T>(opts: {
+export async function runRoundSettlePoll<T>(opts: {
   readonly clock: ProveRoundClock
   readonly scriptSignal: AbortSignal
   readonly windowMs: number | undefined
+  readonly until: SettleStopRule<T>
   readonly readsOriginQuiesceWindow: boolean
   readonly releaseLease: () => void
   readonly read: (signal: AbortSignal) => Promise<T>
   readonly project: (value: T) => SettleSample
+  /** The recorded exchange a read's digest was computed over (sealed as the series member). */
+  readonly exchangeIdOf: (value: T) => string
+  /** The round's sealed settle-series ledger (`RoundState.settleSeries`). */
+  readonly settleSeries: SettleSeriesRecord[]
   readonly onCounter: Counter
 }): Promise<SettlePollResult<T>> {
-  return runSettlePoll({
+  const res = await runSettlePoll({
     read: opts.read,
     project: opts.project,
+    until: opts.until,
     budgetMs: settleBudgetMs(opts.windowMs, opts.clock.drainTimeoutMs()),
     signal: effectiveRoundSignal(opts.scriptSignal),
     timer: HOST_SETTLE_TIMER,
@@ -516,4 +526,14 @@ export function runRoundSettlePoll<T>(opts: {
     releaseLease: opts.releaseLease,
     onCounter: opts.onCounter,
   })
+  opts.settleSeries.push(
+    Object.freeze({
+      seriesId: `settle-${opts.settleSeries.length + 1}`,
+      exchangeIds: Object.freeze(res.reads.map(r => opts.exchangeIdOf(r.value))),
+      digests: Object.freeze(res.reads.map(r => r.digest)),
+      outcome: res.outcome,
+      budgetMs: res.budgetMs,
+    }),
+  )
+  return res
 }

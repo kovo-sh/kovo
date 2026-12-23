@@ -17,6 +17,7 @@ import type {
   RoundExecutionResult,
   RoundLedgerMintKind,
 } from './prove-round-state.ts'
+import type { SettleOutcome, SettleSeriesRecord } from './prove-settle-poll.ts'
 
 /**
  * The `kovo.mint(kind)` a composite mint's per-arm ledger entry came from: a composite mint (`mathChallenge`,
@@ -99,6 +100,18 @@ export type SealedProveArms =
  */
 export type SealedRoundTenancy = 'single' | 'cross' | 'unknown'
 
+/**
+ * One sealed `kovo.settle` series, as a candidate predicate reads it: its host-minted id, its recorded member exchanges
+ * in issue order, why it stopped, and whether every member was sent by an authenticated persona (`ownedReads`: a
+ * credential-free poll never anchors an owner-side queued job).
+ */
+export interface SealedSettleSeries {
+  readonly seriesId: string
+  readonly exchangeIds: readonly string[]
+  readonly outcome: SettleOutcome
+  readonly ownedReads: boolean
+}
+
 export interface SealedRoundFacts {
   /** Kinds of every host mint of the round (`victimCanary`, `mathChallenge`, `browserExecNonce`, ...). */
   readonly mintKinds: ReadonlySet<string>
@@ -112,6 +125,8 @@ export interface SealedRoundFacts {
   /** The arms of the round's single `kovo.prove` call. */
   readonly arms: SealedProveArms
   readonly tenancy: SealedRoundTenancy
+  /** Every `kovo.settle` series of the round, in host order (`RoundState.settleSeries`). */
+  readonly settleSeries: readonly SealedSettleSeries[]
 }
 
 /** The host state a {@link SealedRoundFacts} is sealed from (a finished round, never script values). */
@@ -121,6 +136,7 @@ export interface SealedRoundSource {
   readonly browserExecNonces: readonly unknown[]
   readonly exchanges: readonly RecordedProveExchange[]
   readonly proveCalls: readonly ProveCallRecord[]
+  readonly settleSeries: readonly SettleSeriesRecord[]
 }
 
 export function sealedRoundFactsOf(
@@ -158,8 +174,31 @@ export function sealedRoundFactsOf(
     probe,
     arms: proveArmsOf(state),
     tenancy: tenancyOf(state.exchanges, personas),
+    settleSeries: state.settleSeries.map(series => sealedSeriesOf(series, state, personas)),
   }
 }
+
+/** {@link SealedSettleSeries} of one recorded series (a member the round did not record is never owned). */
+function sealedSeriesOf(
+  series: SettleSeriesRecord,
+  state: SealedRoundSource,
+  personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
+): SealedSettleSeries {
+  const members = series.exchangeIds.map(id => state.exchanges.find(e => e.exchangeId === id))
+  const ownedReads =
+    members.length > 0 &&
+    members.every(e => e !== undefined && personas.get(e.actorPersona)?.authenticated === true)
+  return Object.freeze({
+    seriesId: series.seriesId,
+    exchangeIds: series.exchangeIds,
+    outcome: series.outcome,
+    ownedReads,
+  })
+}
+
+/** Whether the round sealed at least one `kovo.settle` series every read of which an authenticated persona sent. */
+export const ownedSettleSeries = (f: SealedRoundFacts): boolean =>
+  f.settleSeries.some(s => s.ownedReads)
 
 /** {@link SealedRoundTenancy} of a round's exchanges (an anonymous / unconfigured persona carries no tenant). */
 function tenancyOf(

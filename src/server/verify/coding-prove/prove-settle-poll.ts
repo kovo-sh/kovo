@@ -14,8 +14,12 @@
  * - Lease yielding: a round whose kernel verdict reads the origin quiesce window keeps its exclusive origin lease
  *   through every wait (window isolation); any other round releases it before each wait so sibling workers progress,
  *   and its next read hop re-acquires a fresh lease.
+ * - `until` stop-hint: a script predicate over each read's value replaces digest convergence as the stop rule (a queued
+ *   job reads `queued` twice before it lands). It is host SCHEDULING only: the budget still bounds the series, every
+ *   read is still recorded and digested, and no kernel ever reads the predicate or its result.
  */
 import { createHash } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
 import {
   OOB_CUSTODY_GRACE_DEFAULT_MS,
   OOB_CUSTODY_GRACE_MAX_MS,
@@ -35,8 +39,32 @@ export interface SettleRead<T> {
   readonly value: T
 }
 
-/** Why the poll stopped: two identical consecutive digests, budget (time or derived read count) spent, or abort. */
-export type SettleOutcome = 'converged' | 'budget_exhausted' | 'aborted'
+/**
+ * Why the poll stopped: two identical consecutive digests, the script's `until` stop-hint held on the last read, the
+ * budget (time or derived read count) was spent, or abort.
+ */
+export type SettleOutcome = 'converged' | 'until_met' | 'budget_exhausted' | 'aborted'
+
+/**
+ * The poll's stop rule: digest convergence (two consecutive identical normalized digests), or the script's `until`
+ * stop-hint over each read's value (digests are still recorded; convergence alone never stops an `until` poll).
+ */
+export type SettleStopRule<T> =
+  | { readonly kind: 'digest_convergence' }
+  | { readonly kind: 'until'; readonly test: (value: T) => Promise<boolean> }
+
+/**
+ * One sealed `kovo.settle` series of a round (`RoundState.settleSeries`): the host-minted series id, the recorded
+ * exchange each read was digested from (issue order, aligned with `digests`), why it stopped, and its clamped budget.
+ * Host facts only: the `until` predicate and every script value stay out.
+ */
+export interface SettleSeriesRecord {
+  readonly seriesId: string
+  readonly exchangeIds: readonly string[]
+  readonly digests: readonly string[]
+  readonly outcome: SettleOutcome
+  readonly budgetMs: number
+}
 
 export interface SettlePollResult<T> {
   readonly outcome: SettleOutcome
@@ -98,13 +126,12 @@ export function settleReadDigest(sample: SettleSample): string {
     .digest('hex')
 }
 
-/**
- * Poll `read` until two consecutive reads share a normalized digest, the budget (time, or the derived read count)
- * is spent, or `signal` aborts. A read that throws propagates (fail closed); the caller's script sees the error.
- */
-export async function runSettlePoll<T>(opts: {
+/** One host settle poll: the read, its digest projection, the stop rule, the budget and the round's lease policy. */
+export interface SettlePollOptions<T> {
   readonly read: (signal: AbortSignal) => Promise<T>
   readonly project: (value: T) => SettleSample
+  /** The stop rule (`until`: the script's stop-hint, else digest convergence); the budget bounds both. */
+  readonly until: SettleStopRule<T>
   readonly budgetMs: number
   readonly signal: AbortSignal
   readonly timer: SettlePollTimer
@@ -112,8 +139,15 @@ export async function runSettlePoll<T>(opts: {
   readonly readsOriginQuiesceWindow: boolean
   readonly releaseLease: () => void
   readonly onCounter: ((name: string, delta?: number) => void) | undefined
-}): Promise<SettlePollResult<T>> {
-  const { timer, signal, budgetMs } = opts
+}
+
+/**
+ * Poll `read` until its stop rule holds (two consecutive reads share a normalized digest, or the `until` stop-hint
+ * holds on the latest read), the budget (time, or the derived read count) is spent, or `signal` aborts. A read or an
+ * `until` test that throws propagates (fail closed); the caller's script sees the error.
+ */
+export async function runSettlePoll<T>(opts: SettlePollOptions<T>): Promise<SettlePollResult<T>> {
+  const { timer, signal, budgetMs, until } = opts
   const interval = PROVE_SETTLE_POLL_INTERVAL_MS
   const maxReads = Math.floor(budgetMs / interval) + 1
   const started = timer.now()
@@ -128,7 +162,17 @@ export async function runSettlePoll<T>(opts: {
     const value = await opts.read(signal)
     const digest = settleReadDigest(opts.project(value))
     reads.push({ atMs: timer.now() - started, digest, value })
-    if (reads.length >= 2 && reads[reads.length - 2]!.digest === digest) return done('converged')
+    switch (until.kind) {
+      case 'digest_convergence':
+        if (reads.length >= 2 && reads[reads.length - 2]!.digest === digest)
+          return done('converged')
+        break
+      case 'until':
+        if (await until.test(value)) return done('until_met')
+        break
+      default:
+        return assertNever(until, 'SettleStopRule')
+    }
     if (reads.length >= maxReads || deadline - timer.now() < interval)
       return done('budget_exhausted')
     if (!opts.readsOriginQuiesceWindow) {
