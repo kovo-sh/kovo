@@ -101,6 +101,8 @@ import {
   type TemporalCorruption,
   type TextExportKind,
 } from './generators.ts'
+import { cswshCase, cswshTpSeeds } from './cswsh-cases.ts'
+import { evaluateBrowserCswsh } from '../../src/server/kernel/oracles/browser-cswsh.ts'
 
 /** Fixed default seed (100% deterministic in CI); `KOVO_KERNEL_PROP_SEED` re-seeds every stream for local exploration. */
 const SEED = Number.parseInt(process.env.KOVO_KERNEL_PROP_SEED ?? '', 10) || 0x5eed_2026
@@ -111,8 +113,8 @@ const SUITE_START = performance.now()
 // Case accounting + verification harness
 // ---------------------------------------------------------------------------------------------------------------------
 
-type Family = 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6'
-const CASES: Record<Family, number> = { F1: 0, F2: 0, F3: 0, F4: 0, F5: 0, F6: 0 }
+type Family = 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7'
+const CASES: Record<Family, number> = { F1: 0, F2: 0, F3: 0, F4: 0, F5: 0, F6: 0, F7: 0 }
 const count = (f: Family, n = 1): void => { CASES[f] += n }
 /** TODO(R3-05) known-gap subtype hits (documented recall gaps; never false confirmations). */
 const KNOWN_GAP_HITS = { deepSubstanceStub: 0, nonCommaTextExport: 0 }
@@ -690,6 +692,23 @@ describe('Counterexample minimizer: minimizeReceiptCase + formatParityCorpusSnip
 })
 
 // =====================================================================================================================
+// Property Family 7 — browser_cswsh cross-site WebSocket soundness (>= 1,000 cases; `cswsh-cases.ts`)
+// =====================================================================================================================
+
+describe('Property Family 7: browser_cswsh clean-twin soundness', () => {
+  it('benign host-axis transforms keep a confirming TP; any 1-3 breaking forgeries never confirm (0 FP)', () => {
+    const seeds = cswshTpSeeds(), base = familyRng(7)
+    assert.ok(seeds.length > 0, 'no browserCswshPins TP seeds in the corpus')
+    for (let i = 0; i < 1_200; i++) {
+      const c = cswshCase(seeds, base.fork(i))
+      const v = evaluateBrowserCswsh(c.input)
+      assert.equal(v.confirmed, c.expectConfirmed, `F7#${i} ${c.label}: ${v.reasonCode} ${v.reason}`)
+      count('F7')
+    }
+  })
+})
+
+// =====================================================================================================================
 // Case accounting
 // =====================================================================================================================
 
@@ -700,6 +719,7 @@ describe('Case accounting', () => {
     assert.ok(CASES.F3 >= 2_000, `F3=${CASES.F3}`)
     assert.ok(CASES.F4 >= 1_500, `F4=${CASES.F4}`)
     assert.ok(CASES.F5 >= 1_000, `F5=${CASES.F5}`)
+    assert.ok(CASES.F7 >= 1_000, `F7=${CASES.F7}`)
     assert.ok(totalCases() >= 10_000, `total=${totalCases()}`)
   })
 })

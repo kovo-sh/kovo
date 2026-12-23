@@ -14,6 +14,8 @@
  * - Initiator: the origin of the document COMMITTED in the issuing frame when the request was sent (`Page.frameNavigated`
  *   / `Page.getFrameTree`): CDP reports no initiator origin for a navigation, the frame's committed document is it.
  * - Host span: host clock (`performance`, sub-ms) at `requestWillBeSent` receipt and at `loadingFinished` receipt.
+ * - WebSockets: their `Network.webSocket*` events go to the page's WS recorder (`cross-site-ws-recorder.ts`), never
+ *   into an HTTP exchange record (a socket emits no ExtraInfo and no `loadingFinished`).
  *
  * Custody: cookie values never leave this module (each becomes `HMAC-SHA256(sessionKey, value)`; the `Cookie` /
  * `Set-Cookie` lines keep names, values replaced by their HMACs). The proxy hop's own `Proxy-*` lines
@@ -24,6 +26,7 @@
 import { createHmac } from 'node:crypto'
 import type { PlaywrightBrowserContext, PlaywrightLivePage } from './launch.ts'
 import { CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
+import { createCrossSiteWsRecorder, type CrossSiteWsRecord } from './cross-site-ws-recorder.ts'
 
 /** One raw header line as Chromium put it on the wire (credential values replaced by their HMACs). */
 export interface CrossSiteHeaderLine {
@@ -81,7 +84,9 @@ export interface CrossSiteRecordedWireExchange {
 export interface CrossSiteWireRecorder {
   /** Every CDP exchange recorded so far (in insertion order, sealed iff complete + lossless). */
   exchanges(): readonly CrossSiteRecordedWireExchange[]
-  /** Wait for every started navigation and in-flight wire request on this page to finish and seal. */
+  /** Every WebSocket Chromium opened on this page (`cross-site-ws-recorder.ts`), in creation order. */
+  webSockets(): readonly CrossSiteWsRecord[]
+  /** Wait for every started navigation, in-flight wire request and WebSocket handshake on this page to settle. */
   drain(signal: AbortSignal): Promise<void>
 }
 
@@ -144,6 +149,16 @@ const fresh = (redirectFollowUp = false): MutableRecord => ({
 const CROSS_SITE_EXTRA_INFO_GRACE_MS = 250
 // kovo-cap: physical:CROSS_SITE_WIRE_RESPONSE_BODY — per-exchange response entity retained (over-ceiling = truncated).
 const CROSS_SITE_WIRE_RESPONSE_MAX_BYTES = 256 * 1024
+
+const WS_EVENTS = [
+  'Network.webSocketCreated',
+  'Network.webSocketWillSendHandshakeRequest',
+  'Network.webSocketHandshakeResponseReceived',
+  'Network.webSocketFrameSent',
+  'Network.webSocketFrameReceived',
+  'Network.webSocketFrameError',
+  'Network.webSocketClosed',
+] as const
 
 const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : '')
 
@@ -239,6 +254,7 @@ export async function attachCrossSiteWireRecorder(
   const bodyReads = new Set<Promise<void>>()
   const waiters = new Set<() => void>()
   let overflowed = false
+  let mainFrameId: string | null = null
   const wake = () => {
     for (const w of [...waiters]) w()
   }
@@ -253,13 +269,25 @@ export async function attachCrossSiteWireRecorder(
     records.set(requestId, r)
     return r
   }
+  // WebSockets never become HTTP exchange records: their handshake and frames are the WS recorder's custody.
+  const ws = createCrossSiteWsRecorder({
+    browserContextId,
+    hmac,
+    headerLines: raw => headerLines(raw, hmac),
+    hostNow: crossSiteHostNow,
+    initiatorOrigin: () => (mainFrameId === null ? '' : (committed.get(mainFrameId) ?? '')),
+  })
   const cdp = await context.newCDPSession(page)
   const send = async (method: string, params?: Json): Promise<Json> =>
     obj(await Reflect.apply(cdp.send, cdp, [method, params]))
   const on = (event: string, listener: (p: Json) => void): void => {
     Reflect.apply(cdp.on, cdp, [event, (payload: unknown) => listener(obj(payload))])
   }
-  let mainFrameId: string | null = null
+  for (const event of WS_EVENTS)
+    on(event, p => {
+      ws.ingest(event, p)
+      wake()
+    })
   on('Page.frameStartedLoading', p => {
     const id = str(p.frameId)
     if (id !== null && (mainFrameId === null || id === mainFrameId)) loadingFrames.add(id)
@@ -282,7 +310,7 @@ export async function attachCrossSiteWireRecorder(
   })
   on('Network.requestWillBeSent', p => {
     const id = str(p.requestId)
-    if (id === null) return
+    if (id === null || ws.isWebSocket(id) || str(p.type) === 'WebSocket') return
     const hop = obj(p.redirectResponse)
     const prior = records.get(id)
     const isRedirect = p.redirectResponse !== undefined && prior !== undefined
@@ -312,7 +340,7 @@ export async function attachCrossSiteWireRecorder(
   })
   on('Network.requestWillBeSentExtraInfo', p => {
     const id = str(p.requestId)
-    const r = id === null ? null : recordOf(id)
+    const r = id === null || ws.isWebSocket(id) ? null : recordOf(id)
     if (r === null) return
     r.requestLines = headerLines(p.headers, hmac)
     r.attached = list(p.associatedCookies).flatMap(raw => {
@@ -328,7 +356,7 @@ export async function attachCrossSiteWireRecorder(
   })
   on('Network.responseReceivedExtraInfo', p => {
     const id = str(p.requestId)
-    const r = id === null ? null : recordOf(id)
+    const r = id === null || ws.isWebSocket(id) ? null : recordOf(id)
     if (r === null) return
     r.status = num(p.statusCode)
     r.responseLines = headerLines(p.headers, hmac)
@@ -386,10 +414,12 @@ export async function attachCrossSiteWireRecorder(
     mainFrameId !== null && r.frameId !== null && r.frameId !== mainFrameId
   const allCompleted = (): boolean =>
     loadingFrames.size === 0 &&
+    ws.pendingCount() === 0 &&
     bodyReads.size === 0 &&
     [...records.values()].every(r => isForeignFrame(r) || r.done !== null || r.responseAt !== null)
   const allSealed = (): boolean =>
     loadingFrames.size === 0 &&
+    ws.pendingCount() === 0 &&
     bodyReads.size === 0 &&
     [...records.values()].every(
       r =>
@@ -422,5 +452,5 @@ export async function attachCrossSiteWireRecorder(
       exchange: sealedOf(r, browserContextId, overflowed),
       redirectFollowUp: r.redirectFollowUp,
     }))
-  return { exchanges, drain }
+  return { exchanges, webSockets: () => ws.webSockets(), drain }
 }
