@@ -28,10 +28,6 @@ import type {
   PeerCommandTransitionWindow,
 } from '../../src/server/kernel/causal/db-row-diff-types.ts'
 import type { HostDeltaMint } from '../../src/server/kernel/causal/delta-witness.ts'
-import type {
-  BarrierOverlap,
-  HostCanaryMint,
-} from '../../src/server/kernel/causal/effects/event-plane-race-effect.ts'
 import type { CodecPath } from '../../src/server/kernel/causal/entity-binding.ts'
 import type { PersonaRoleOrder } from '../../src/server/kernel/causal/evaluator-helpers.ts'
 import type { PersonaTenancy } from '../../src/server/kernel/causal/neg-control.ts'
@@ -110,35 +106,39 @@ export interface CausalTenancyRbacWireFacts {
       }
     | { readonly kind: 'existence' }
 }
-/** One run of a race: its fresh state and its slots, each a role of `BoundedTrace.arms` (ticks ride the exchanges). */
-export interface StateRaceRunFacts {
-  readonly runId: string
-  readonly freshStateId: string
-  readonly baselineRole: string
-  readonly settledRole: string
-  readonly slots: readonly {
-    readonly role: string
-    /** The host canary this slot alone writes (`null`: a conserved-quantity slot carries none). */
-    readonly canary: HostCanaryMint | null
-  }[]
-}
-/** Host custody of one mixed-operation race: the barrier it released, the burst and its strictly sequential twins. */
+/**
+ * Host custody of one small-domain state transition and the races around it. Every cited arm rides `BoundedTrace.arms`; an
+ * exchange no arm names is an intervening event, so its place is read off the exchanges' host spans, never declared here.
+ */
 export interface StateRaceWireFacts {
   readonly family: 'state_race'
-  readonly invariant:
-    | { readonly kind: 'single_winner' }
-    | { readonly kind: 'conserved_quantity'; readonly path: CodecPath }
-  readonly barrierOverlap: BarrierOverlap
-  readonly burst: StateRaceRunFacts
-  readonly sequential: readonly StateRaceRunFacts[]
+  /** `cross_tenant` names the entity's own tenant custody; `intra_tenant_role` an outranking same-tenant peer. */
+  readonly boundary:
+    | { readonly kind: 'cross_tenant'; readonly entityTenant: EntityTenantBinding }
+    | { readonly kind: 'intra_tenant_role' }
+  readonly entityPath: CodecPath
+  readonly target:
+    | {
+        readonly kind: 'field'
+        readonly fieldPath: CodecPath
+        readonly domain: SmallFieldDomain
+        /** The probe body's leaf the claim binds (another key than `fieldPath`: a cross-key claim). */
+        readonly intentPath: CodecPath
+      }
+    | { readonly kind: 'existence' }
 }
 /** The host's signed DB row bracket around one cross-tenant probe (snapshot reads ride the exchanges' host counter). */
 export interface DbBracketWireFacts {
   readonly family: 'db_bracket'
   readonly ownerTenancy: PersonaTenancy
   readonly originQuiesce: DbRowDiffOriginQuiesce
-  /** Whether the host seals planted-row custody of the judged row (the seal itself is minted at evaluation). */
-  readonly grantPremise: 'host_planted_row' | 'unattested'
+  /**
+   * What rules out a pre-run grant on the judged row: the host's planted-row seal (minted at evaluation), a fresh-tenant
+   * record no host boundary sealed (the kernel holds that seal and releases it to no producer), or nothing.
+   */
+  readonly grantPremise: 'host_planted_row' | 'fresh_tenant_claim' | 'unattested'
+  /** Roles of the exchanges an earlier round of the run recorded (their stamps are another counter's ticks). */
+  readonly priorRunRoles: readonly string[]
   /** Roles of the controls the host ran between the first snapshot and the probe. */
   readonly preWindowControlRoles: readonly string[]
   readonly bracket:
