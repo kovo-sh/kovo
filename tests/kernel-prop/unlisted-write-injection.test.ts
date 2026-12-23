@@ -161,3 +161,39 @@ describe('CO-T3: the count-dose width floor (hi - lo >= 2)', () => {
     assert.equal(v.ok, true, JSON.stringify(v))
   })
 })
+
+describe('CO-T3: the R3-05 rejecting FP pins (r305-co-t3-unlisted-write-and-dose-fp)', () => {
+  interface FpPin {
+    readonly id: string
+    readonly side: 'fp'
+    readonly request: FamilyRequest
+    readonly expected: {
+      readonly confirmed: false
+      readonly rejectCode: string
+      readonly reason: string
+    }
+  }
+  const doc = JSON.parse(
+    readFileSync(join(CORPUS, 'r305-co-t3-unlisted-write-and-dose-fp.json'), 'utf8'),
+  ) as { readonly id: string; readonly side: string; readonly causalSealerPins: readonly FpPin[] }
+
+  it('is a rejecting FP case covering every floored family and the 1-bit draw', () => {
+    assert.equal(doc.side, 'fp')
+    for (const f of FAMILIES)
+      assert.ok(
+        doc.causalSealerPins.some(p => p.request.family === f),
+        f,
+      )
+    assert.ok(doc.causalSealerPins.some(p => p.expected.reason === 'dose_support_invalid'))
+  })
+
+  for (const pin of doc.causalSealerPins)
+    it(`fp ${pin.id}: ${pin.expected.rejectCode} / ${pin.expected.reason}`, () => {
+      const v = kernel.evaluateCausalProof(pin.request)
+      assert.equal(v.ok, false, JSON.stringify(v))
+      if (v.ok) return
+      assert.equal(v.rejectCode, pin.expected.rejectCode)
+      const miss = v.unsat as { readonly code?: string; readonly reason?: string }
+      assert.equal(miss.code ?? miss.reason, pin.expected.reason)
+    })
+})
