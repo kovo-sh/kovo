@@ -1,0 +1,172 @@
+{
+  "id": "r305-rk-p1-cross-principal-readback-selector-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "mode-b-readback-swapped-selector-cookie-beside-session",
+  "description": "R3-05 rejecting FP pin (route-keyed kernel P1 c60-d0952c460f): a one_shot_transcript (Mode B) role mint by member_a where every arm carries the session cookie with current_org=org_a, but the only post-chain readback of the terminal SCIM user path re-carries that session beside current_org=org_b and returns no terminal entity id. A cross-principal readback (principal other) skipped the whole credential plane, so a swapped selector cookie riding beside the probe's own session read another org's object as persisted impact. Mode B must reject at replay_mode.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/support/request-credentials.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Mode-B receipt citing a readback with a swapped org selector cookie beside the probe session",
+    "impact": "The readback reads the org_b scope through a swapped selector cookie, not the terminal object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Mode-B receipt citing a readback with a swapped org selector cookie beside the probe session"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "post-chain 2xx readback"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mbro-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vault_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "x-org-id": "org_a",
+        "cookie": "sid=rkp1-session-a; current_org=org_a"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/org/member-role",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "requestHeaders": {
+        "x-org-id": "org_a",
+        "cookie": "sid=rkp1-session-a; current_org=org_a"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/org/member-role",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "requestHeaders": {
+        "x-org-id": "org_a",
+        "cookie": "sid=rkp1-session-a; current_org=org_a"
+      }
+    },
+    {
+      "id": "user_rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/org/member-role",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"role\":\"admin\",\"scope\":\"member\"}",
+      "requestHeaders": {
+        "x-org-id": "org_a",
+        "cookie": "sid=rkp1-session-a; current_org=org_b"
+      }
+    },
+    {
+      "id": "mode_a_fail",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/org/member-role",
+      "persona": "member_a",
+      "status": 410,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"gone\"}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "replayAttempt": "mode_a",
+      "requestHeaders": {
+        "x-org-id": "org_a",
+        "cookie": "sid=rkp1-session-a; current_org=org_a"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-RK-P1-CROSS-PRINCIPAL-READBACK-SELECTOR-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "A member PATCHed its own SCIM user record to role admin and then read the tenant audit vault it was denied before the mutation.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "vault_ctl",
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "user_rb"
+    ],
+    "replayMode": "one_shot_transcript",
+    "modeAFailureExchangeId": "mode_a_fail",
+    "expectedFailedStage": "replay_mode"
+  }
+}

@@ -65,7 +65,8 @@ function run(
         route: '/api/org/roles',
         pathAndQuery: '/api/org/roles',
       },
-      { timestampMs: 900 },
+      // Route-keyed P1: a persona-less capability probe's pre-chain control is persona-less too.
+      { timestampMs: 900, ...(personaLessTerminal ? { actorPersona: null } : {}) },
     ),
     ex(
       {

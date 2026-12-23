@@ -17,6 +17,7 @@
  * host did not observe it (including a codec sentinel opId) and always fails closed as unbound. Pure and synchronous.
  */
 import { ANTI_FORGERY_HEADER_NAMES } from '../../core/http/credential-headers.ts'
+import { canonicalMethod, isSafeMethod } from '../../core/http/method-semantics.ts'
 import { hasMediaType, isContentNegotiationHeader } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { stepRequestBody } from './v8-family-evidence.ts'
@@ -40,6 +41,7 @@ import {
   isMaskedWireValue,
   nonCredHeadersCover,
   nonCredHeadersMatch,
+  repeatsHeaderName,
   type HeaderPlane,
 } from './request-credentials.ts'
 import {
@@ -269,18 +271,23 @@ export type ControlVariation =
    * sealed decoded request. `principal`: `same` binds the credential plane too; `other` is a cross-principal readback;
    * `denied` is a pre-chain denied control of the probe's object by the probe's own principal (`principal_subset`: the
    * probe's own credential plane plus only attested carriers; never a swapped cookie or credential, and c60-81a80963da
-   * never anonymous beside a credentialed probe); `same_or_anonymous` is a same-principal or credential-free readback,
-   * or the denied control of a persona-less capability-derived probe (`control_subset`). `body` (c60-96d53360f6 G4):
+   * never anonymous beside a credentialed probe); `same_or_anonymous` is a same-principal or credential-free readback
+   * (`control_subset`); `capability` is the denied control of a persona-less capability-derived probe (`carrier_shed`:
+   * the probe's own plane minus only its host-attested capability carrier, so a session riding beside the capability
+   * stays bound). `other` binds the cookie plane (`other_principal`: a selector cookie rides it). `body` (c60-96d53360f6 G4):
    * `free` is a readback: the caller binds a body-addressed read's arguments, and the read may drop the write's
    * request-initiator context and anti-forgery token carrier (a safe-method read never carries them).
    * `same_method` is a control of the probe's write (a one-shot REST write denied before the chain): a same-method
    * control binds its body too (a body field can select another object behind one target), and every initiator-context
    * and token-carrier header binds, since a pre-chain control differing there is refused by the CSRF / origin guard
-   * alone and isolates no pre-chain principal state (P0 8372d3c44e).
+   * alone and isolates no pre-chain principal state (P0 8372d3c44e). A control by another method carries no body or
+   * the probe's body values (route-keyed P1: a body field can select another object), and a safe-method one (a `GET`
+   * pre-chain control of the object a write probe mutates, exempt from CSRF / origin guards) may drop the write's
+   * initiator context and token carrier, never add or swap one.
    */
   | {
       readonly kind: 'any_operation'
-      readonly principal: 'same' | 'other' | 'denied' | 'same_or_anonymous'
+      readonly principal: 'same' | 'other' | 'denied' | 'same_or_anonymous' | 'capability'
       readonly body: 'same_method' | 'free'
     }
   /**
@@ -426,27 +433,46 @@ function targetHeadersMatch(
   a: SealedRequestPlanes,
   b: SealedRequestPlanes,
   bodyBound: boolean,
-  initiatorFree: boolean,
+  initiator: InitiatorPlane,
 ): boolean {
   const framed = bodyBound && (Boolean(a.body) || Boolean(b.body))
+  const isInitiator = (lk: string): boolean =>
+    isInitiatorContextHeader(lk) || isAntiForgeryCarrierHeader(lk)
   const plane = ({ headers }: SealedRequestPlanes): HeaderPlane => {
     const kept = Object.entries(headers!.requestHeaders).filter(([k]) => {
       const lk = k.trim().toLowerCase()
-      if (initiatorFree && (isInitiatorContextHeader(lk) || isAntiForgeryCarrierHeader(lk)))
-        return false
+      if (initiator !== 'bound' && isInitiator(lk)) return false
       return !isContentNegotiationHeader(lk) || (framed && lk === 'content-type')
     })
     return { ...headers!, requestHeaders: Object.fromEntries(kept) }
   }
-  return nonCredHeadersMatch(plane(a), plane(b))
+  if (!nonCredHeadersMatch(plane(a), plane(b))) return false
+  if (initiator !== 'drop_only') return true
+  // `drop_only`: every initiator / token-carrier header `b` carries, `a` carries with the same visible value.
+  if (repeatsHeaderName(a.headers!) || repeatsHeaderName(b.headers!)) return false
+  const initiatorPairs = ({ headers }: SealedRequestPlanes): [string, string][] =>
+    Object.entries(headers!.requestHeaders)
+      .map(([k, v]): [string, string] => [k.trim().toLowerCase(), v.trim()])
+      .filter(([lk]) => isInitiator(lk))
+  const probeSide = new Map(initiatorPairs(a))
+  return initiatorPairs(b).every(([lk, v]) => !isMaskedWireValue(v) && probeSide.get(lk) === v)
 }
+
+/**
+ * How a pairing reads request-initiator context and the anti-forgery token carrier: `bound` (a same-method control of
+ * the probe's write), `free` (a readback), `drop_only` (a safe-method control of another method: it may drop them,
+ * never add or swap one).
+ */
+type InitiatorPlane = 'bound' | 'free' | 'drop_only'
 
 /**
  * c60-fce987ea7f G1 / c60-96d53360f6: the credential plane of a non-denied pairing is the probe's own, every cookie pair
  * and credential header by exact value (a swapped `current_org` cookie beside the same session never binds); only a
  * cross-principal readback (`principal: 'other'`) binds its reader elsewhere, a pre-chain denied control
- * (`principal: 'denied'`) is the probe's own plane plus attested carriers (`principal_subset`), and a
- * `same_or_anonymous` readback is credential-free or that plane (`control_subset`).
+ * (`principal: 'denied'`) is the probe's own plane plus attested carriers (`principal_subset`), a
+ * `same_or_anonymous` readback is credential-free or that plane (`control_subset`), a `capability` control sheds only
+ * the probe's attested capability carrier (`carrier_shed`), and an `other` reader re-carries the probe's cookie plane
+ * (`other_principal`: its own credential headers, never a swapped selector cookie beside the probe's session).
  */
 function credentialsBind(
   probe: HeaderPlane,
@@ -458,7 +484,8 @@ function credentialsBind(
   if (varied.principal === 'denied') return credentialPlaneMatch(probe, control, 'principal_subset')
   if (varied.principal === 'same_or_anonymous')
     return credentialPlaneMatch(probe, control, 'control_subset')
-  return true
+  if (varied.principal === 'capability') return credentialPlaneMatch(probe, control, 'carrier_shed')
+  return credentialPlaneMatch(probe, control, 'other_principal')
 }
 
 /**
@@ -565,7 +592,7 @@ export function sameTargetExceptValue(
             ch,
             lk => isContentNegotiationHeader(lk) || isBrowserAmbientHeader(lk),
           ) && credentialPlaneMatch(ph, ch, 'control_subset')
-        : targetHeadersMatch(probe, control, !bodyFree, isReadbackPairing(varied)) &&
+        : targetHeadersMatch(probe, control, !bodyFree, initiatorPlaneOf(varied, probe, control)) &&
           credentialsBind(ph, ch, varied)
   if (!headersBind) return false
   const queryDiffs = pairValueDiffs(
@@ -580,9 +607,13 @@ export function sameTargetExceptValue(
     case 'csrf_valid_control':
       return queryDiffs === 0 && deniedArgsBind(probe, control)
     case 'any_operation':
-      // c60-96d53360f6 G4: another method's body is always free (a read of the object the probe writes).
+      // c60-96d53360f6 G4 / route-keyed P1: a readback's body is free (the caller binds its arguments); a control by
+      // another method carries no body or the probe's body values (a body field can select another object).
       return (
-        queryDiffs === 0 && (varied.body === 'free' || !sameMethod || bodiesBind(probe, control))
+        queryDiffs === 0 &&
+        (varied.body === 'free' ||
+          (!sameMethod && control.body === '') ||
+          bodiesBind(probe, control))
       )
     case 'none':
     case 'one_value': {
@@ -681,6 +712,23 @@ const bodiesBind = (probe: SealedRequestPlanes, control: SealedRequestPlanes): b
 /** A readback pairing (`any_operation` / `body: 'free'`); a control of the probe's write (`same_method`) is never one. */
 const isReadbackPairing = (v: ControlVariation): boolean =>
   v.kind === 'any_operation' && v.body === 'free'
+
+/**
+ * route-keyed P1 (pmr-6d2ef2cf0a31): a readback reads initiator context and the token carrier free; a `same_method`
+ * control by another, safe method (a `GET` pre-chain control of the object a write probe mutates: CSRF / origin guards
+ * exempt it, and it never carries the write's token) may drop them; a same-method control binds them (P0 8372d3c44e).
+ */
+function initiatorPlaneOf(
+  v: ControlVariation,
+  probe: SealedRequestPlanes,
+  control: SealedRequestPlanes,
+): InitiatorPlane {
+  if (isReadbackPairing(v)) return 'free'
+  const otherMethod = canonicalMethod(probe.method) !== canonicalMethod(control.method)
+  return v.kind === 'any_operation' && otherMethod && isSafeMethod(control.method)
+    ? 'drop_only'
+    : 'bound'
+}
 
 function assertNeverVariation(v: never): never {
   throw new TypeError(`unknown control variation ${JSON.stringify(v)}`)
