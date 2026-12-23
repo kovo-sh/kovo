@@ -133,10 +133,7 @@ import {
   recordCrossSiteRound,
   recordExchangeHostSpan,
 } from './prove-cross-site-settlement.ts'
-import {
-  recordScopedExchange,
-  type ChoreographyDeps,
-} from './prove-exchange-scope.ts'
+import { recordScopedExchange, type ChoreographyDeps } from './prove-exchange-scope.ts'
 import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
 import { roundLiveEntry } from './prove-live-nav-arms.ts'
 import { withLiveWitnessEntry } from './prove-browser-exec-live-witness.ts'

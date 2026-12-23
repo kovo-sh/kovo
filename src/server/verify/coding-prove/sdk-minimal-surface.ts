@@ -81,8 +81,9 @@ const MINIMAL_KOVO_MEMBERS: readonly MinimalMember[] = [
   {
     name: 'settle',
     doc: 'Poll a read thunk until the target state settles (async jobs, eventual consistency).',
+    // Rendered pre-wrapped exactly as oxfmt prints it (the generated d.ts is format-checked).
     declaration:
-      'settle<R>(read: () => R | Promise<R>, opts?: KovoSettleOptions<Awaited<R>>): ' +
+      'settle<R>(\n    read: () => R | Promise<R>,\n    opts?: KovoSettleOptions<Awaited<R>>,\n  ): ' +
       'Promise<KovoSettleResult<Awaited<R>>>',
   },
 ]
@@ -199,7 +200,11 @@ export interface KovoSettleOptions<R> {
 export interface KovoSettleResult<R> {
   readonly outcome: 'converged' | 'until_met' | 'budget_exhausted' | 'aborted'
   readonly budgetMs: number
-  readonly reads: ReadonlyArray<{ readonly atMs: number; readonly digest: string; readonly value: R }>
+  readonly reads: ReadonlyArray<{
+    readonly atMs: number
+    readonly digest: string
+    readonly value: R
+  }>
 }
 `
 

@@ -68,7 +68,8 @@ function app(mode: AppMode) {
     }
     if (who === null) return [401, { error: 'login' }]
     if (who === 'outsider') {
-      if (method === 'POST' && path === '/api/records/77/export') return [202, { job: '/api/export-jobs/own' }]
+      if (method === 'POST' && path === '/api/records/77/export')
+        return [202, { job: '/api/export-jobs/own' }]
       return [404, { error: 'none' }]
     }
     if (path === '/api/settings') {
@@ -160,7 +161,10 @@ function universalScript(c: Choreography): string {
   return script(c)
     .replace('kovo.bind({ plant: await', 'const plant = (await')
     .replace("{ format: 'slug' }) } }) })", "{ format: 'slug' }) } }))")
-    .replace(/kovo\.bind\(\{ (sourceReadBefore|sourceReadAfter): (await kovo\.http\([^\n]*\)) \}\)/g, '$2')
+    .replace(
+      /kovo\.bind\(\{ (sourceReadBefore|sourceReadAfter): (await kovo\.http\([^\n]*\)) \}\)/g,
+      '$2',
+    )
     .replace('kovo.bind({ exportTrigger: ex })', '')
     .replace('kovo.bind({ probe: await', 'const probe = (await')
     .replace(/(GET ' \+ file[^\n]*\)) \}\)/, '$1)\nawait kovo.prove({ setup: plant, probe })')
@@ -223,7 +227,10 @@ describe('S2-B async cross-tenant exported artifact (real host -> live egress ->
   })
 
   for (const [label, toggle] of [
-    ['a write', "await kovo.http('owner', 'PATCH /api/settings', { json: { exportsPublic: true } })"],
+    [
+      'a write',
+      "await kovo.http('owner', 'PATCH /api/settings', { json: { exportsPublic: true } })",
+    ],
     ['a GET ?flag setter', "await kovo.http('owner', 'GET /api/settings?exportsPublic=1')"],
   ] as const) {
     it(`FP-3 trap: a pre-plant owner toggle (${label}) publishes exports -> artifact_grant_window_intruded`, async t => {

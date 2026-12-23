@@ -1,12 +1,7 @@
 /** The `exported_artifact_download` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import {
-  minted,
-  ownedSettleSeries,
-  singleProbe,
-  unwitnessed,
-} from '../prove-sealed-round-facts.ts'
+import { minted, ownedSettleSeries, singleProbe, unwitnessed } from '../prove-sealed-round-facts.ts'
 
 /** The owner arms a role-tagged round binds (`kovo.bind`), beside its probe. */
 const EXPORT_ARMS = ['plant', 'sourceReadBefore', 'exportTrigger', 'sourceReadAfter'] as const

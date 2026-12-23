@@ -9,7 +9,7 @@
  *   closed), and no kernel reads it; the window still bounds the series.
  * - Inside a role-scoped `kovo.diff` arm every read carries that arm's role.
  */
-import { beginScopedSeries, runExchangeScope } from './prove-exchange-scope.ts'
+import { beginScopedSeries, primitiveOptions, runExchangeScope } from './prove-exchange-scope.ts'
 import { releaseRoundQuiesce, type ProveHostCore } from './prove-host-core.ts'
 import { runRoundSettlePoll } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -22,7 +22,7 @@ const KOVO_SETTLE_USAGE =
   '{ windowMs?: number, until?: async res => (await res.json()).state === "done" }) -> { outcome, budgetMs, reads }'
 const SETTLE_READ_SCOPE = { seriesRead: true } as const
 const UNTIL_SCOPE = { seriesRead: false } as const
-const SETTLE_OPTION_KEYS: ReadonlySet<string> = new Set(['windowMs', 'until'])
+const SETTLE_OPTION_KEYS = ['windowMs', 'until'] as const
 
 type ScriptFn = (...a: unknown[]) => unknown
 
@@ -38,12 +38,7 @@ interface SettleOptions {
 /** `kovo.settle` options: `windowMs` (finite, non-negative ms) and `until` (a function); anything else is misuse. */
 function settleOptionsOf(raw: unknown): SettleOptions {
   if (raw === undefined) return { windowMs: undefined, until: null }
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw settleMisuse('options must be a plain object')
-  }
-  const unknownKeys = Object.keys(raw).filter(k => !SETTLE_OPTION_KEYS.has(k))
-  if (unknownKeys.length > 0) throw settleMisuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
-  const { windowMs, until } = raw as { windowMs?: unknown; until?: unknown }
+  const { windowMs, until } = primitiveOptions(raw, 'settle', SETTLE_OPTION_KEYS, KOVO_SETTLE_USAGE)
   if (
     windowMs !== undefined &&
     (typeof windowMs !== 'number' || !Number.isFinite(windowMs) || windowMs < 0)

@@ -261,7 +261,9 @@ function exportMintOf(
 }
 
 /** Whose download the probe is: credential-free, or an authenticated principal (module doc). */
-type ProbeSide = { readonly kind: 'anonymous' } | { readonly kind: 'outsider'; readonly persona: string }
+type ProbeSide =
+  | { readonly kind: 'anonymous' }
+  | { readonly kind: 'outsider'; readonly persona: string }
 
 function probeSideOf(core: ProveHostCore, probe: RecordedProveExchange): ProbeSide {
   return personaInfoOf(core, probe.actorPersona).authenticated
@@ -278,7 +280,11 @@ function tenantEdgesOf(core: ProveHostCore) {
 
 /** Every uncited safe read whose target carries a query (a state-setting `GET ?flag=on`, C1). */
 function queryCarryingReads(
-  ledger: readonly { readonly exchangeId: string; readonly method: string; readonly pathAndQuery?: string | null }[],
+  ledger: readonly {
+    readonly exchangeId: string
+    readonly method: string
+    readonly pathAndQuery?: string | null
+  }[],
   cited: ReadonlySet<string>,
 ): readonly string[] {
   return ledger
@@ -292,7 +298,9 @@ function queryCarryingReads(
 }
 
 /** The host controls of one claim (every kernel control slot, plus an outsider probe's credential-free replay). */
-interface ArmedControls extends Readonly<Record<Exclude<ControlSlot, 'anonProbeDenied'>, RecordedProveExchange>> {
+interface ArmedControls extends Readonly<
+  Record<Exclude<ControlSlot, 'anonProbeDenied'>, RecordedProveExchange>
+> {
   readonly anonProbeDenied: RecordedProveExchange | null
 }
 

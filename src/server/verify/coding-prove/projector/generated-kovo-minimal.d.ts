@@ -271,7 +271,11 @@ export interface KovoSettleOptions<R> {
 export interface KovoSettleResult<R> {
   readonly outcome: 'converged' | 'until_met' | 'budget_exhausted' | 'aborted'
   readonly budgetMs: number
-  readonly reads: ReadonlyArray<{ readonly atMs: number; readonly digest: string; readonly value: R }>
+  readonly reads: ReadonlyArray<{
+    readonly atMs: number
+    readonly digest: string
+    readonly value: R
+  }>
 }
 
 /** The 8-member `kovo` global. */
@@ -291,5 +295,8 @@ export interface Kovo {
   /** Carry a value read at a JSON pointer of `res` into a later arm, recording its provenance. */
   chain(res: Response, pointer: string, opts: { from: KovoUser }): Promise<string>
   /** Poll a read thunk until the target state settles (async jobs, eventual consistency). */
-  settle<R>(read: () => R | Promise<R>, opts?: KovoSettleOptions<Awaited<R>>): Promise<KovoSettleResult<Awaited<R>>>
+  settle<R>(
+    read: () => R | Promise<R>,
+    opts?: KovoSettleOptions<Awaited<R>>,
+  ): Promise<KovoSettleResult<Awaited<R>>>
 }

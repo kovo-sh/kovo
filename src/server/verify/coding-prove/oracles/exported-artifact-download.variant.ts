@@ -40,7 +40,9 @@ const ARM_ROLES = [...OWNER_ROLES, 'probe'] as const
 function ledgerDerivedRound(state: Pick<RoundState, 'proveCalls' | 'exchanges'>): boolean {
   return (
     state.proveCalls.length > 0 &&
-    !state.exchanges.some(e => e.roleTag !== undefined && (OWNER_ROLES as readonly string[]).includes(e.roleTag))
+    !state.exchanges.some(
+      e => e.roleTag !== undefined && (OWNER_ROLES as readonly string[]).includes(e.roleTag),
+    )
   )
 }
 
@@ -96,9 +98,7 @@ async function settleExportedArtifactDownload(
   const tagged = ledger === null ? ARM_ROLES : (['probe'] as const)
   const roles = mode === 'anon_index' ? [...tagged, 'index'] : tagged
   const arms = new Map<string, RecordedProveExchange>(
-    ledger === null
-      ? []
-      : OWNER_ROLES.map(role => [role, ledger[role]] as const),
+    ledger === null ? [] : OWNER_ROLES.map(role => [role, ledger[role]] as const),
   )
   for (const role of roles) {
     const bound = armOf(state, role)
