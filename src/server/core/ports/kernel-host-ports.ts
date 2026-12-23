@@ -171,6 +171,9 @@ export interface KernelBrokerExchangePort {
  */
 export type WireBindingHmac = string & { readonly __brand: 'WireBindingHmac' }
 
+/** COUNCIL-ARM-IDENTITY W0: the per-arm identity ADTs (type-only; the decoder stays in its leaf port). */
+export type { HmacDomainId, HostArmIdentity, WireAtomSource } from './arm-identity-port.ts'
+
 /** Request plane one credential atom rode on. */
 export type WireCredentialCarrier = 'header' | 'cookie' | 'query'
 

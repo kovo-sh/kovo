@@ -6,6 +6,7 @@
  */
 import type { ArgSlot, ProtocolTransport, SemanticOutcome } from '../../protocol/operation-ir.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { SealedWireAuthCustody } from '../support/evidence-binding-types.ts'
 
 export type FactExchangeArm = 'setup' | 'probe' | 'control' | 'readback' | 'other'
@@ -64,6 +65,8 @@ export interface RawFactExchangeInput {
    * `projected` record seals as unattested, never as a partial attestation).
    */
   readonly wireAuthCustody?: WireAuthCustodyPlane | null
+  /** COUNCIL-ARM-IDENTITY W0: the broker's sealed per-arm identity (absent / `null` = `legacy_snapshot`, unattested). */
+  readonly armIdentity?: Readonly<HostArmIdentity> | null
   readonly requestBody?: string | null
   readonly requestJson?: unknown
   readonly responseHeaders?: Readonly<Record<string, string>> | null
