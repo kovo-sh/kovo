@@ -228,3 +228,63 @@ test('masked credential placeholders stay verbatim and sanitization is idempoten
   const once = sanitizeKernelInputSnapshot(snapshot(facts))
   assert.deepEqual(sanitizeKernelInputSnapshot(once), once)
 })
+
+test('DB-BINDING: db_create_span host-signed reads ride verbatim; every other ledger string still scrubs', () => {
+  // A host-signed read whose cell spelling is credential-shaped: redacting it would break `capture.digest`.
+  const read = (phase: string) => ({
+    snapshotId: `ep-1:${phase}`,
+    epochId: 'ep-1',
+    phase,
+    span: { startOrder: 1, endOrder: 2 },
+    catalogDigest: 'c'.repeat(64),
+    tables: ['notes'],
+    capture: {
+      kind: 'complete',
+      rows: [
+        {
+          table: 'notes',
+          pk: '43',
+          presence: 'present',
+          owner: { kind: 'owned', principal: 'alice', tenant: 't-a' },
+          cells: [{ column: 'api_token', valueClass: 'text', value: { kind: 'text', spelling: `Bearer ${JWT}` } }],
+        },
+      ],
+      rowCount: 1,
+      digest: 'd'.repeat(64),
+    },
+    hostSignature: 'e'.repeat(64),
+  })
+  const span = {
+    kind: 'db_owner_create',
+    canary: CANARY,
+    createExchangeId: 'x1',
+    probeExchangeId: 'x2',
+    sCreatePre: read('sCreatePre'),
+    sCreatePost: read('sCreatePost'),
+    sPreProbe: read('sPreProbe'),
+    sPostProbe: { kind: 'read', fact: read('sPostProbe') },
+    originQuiesce: { kind: 'unobserved' },
+  }
+  const anchor = { exchangeId: 'x2', sentOrder: 5, doneOrder: 6 }
+  const bindingLedger = {
+    entries: [
+      { observation: { kind: 'db_create_span', owner: 'alice', create: 'x1', probe: 'x2', span }, anchor },
+      { observation: { kind: 'owner_create', owner: 'alice', create: `x1 ${BEARER_B}` }, anchor },
+    ],
+    refusals: [
+      { claim: { kind: 'db_create_span', span }, code: 'not_host_ordered', detail: `saw ${BEARER_A}` },
+      { claim: { kind: 'owner_create', create: `x1 ${BEARER_B}` }, code: 'exchange_unknown', detail: 'x' },
+    ],
+    principals: [],
+  } as unknown as NonNullable<KernelInputSnapshotV1['bindingLedger']>
+  const out = sanitizeKernelInputSnapshot({ ...snapshot(facts), bindingLedger })
+  const l = out.bindingLedger!
+  const e0 = l.entries[0]!.observation
+  assert.ok(e0.kind === 'db_create_span')
+  assert.deepStrictEqual(e0.span, span, 'the host-signed span is byte-exact')
+  assert.deepStrictEqual(l.refusals[0]!.claim, { kind: 'db_create_span', span })
+  assert.ok(!l.refusals[0]!.detail.includes('opaque-alpha'), 'a refusal detail still scrubs')
+  assert.ok(!JSON.stringify(l.entries[1]).includes('opaque-beta'), 'other ledger entries still scrub')
+  assert.ok(!JSON.stringify(l.refusals[1]).includes('opaque-beta'), 'other refusals still scrub')
+  assert.deepStrictEqual(sanitizeKernelInputSnapshot(out), out, 'idempotent')
+})

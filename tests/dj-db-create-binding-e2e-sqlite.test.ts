@@ -13,6 +13,12 @@
  *     read cross-tenant (the span attests beside the disclosed canary);
  *   - TP-2: `POST /t-a/items/new -> 302 Location: /t-a/items/edit/<id>/?lang=en` (a short id), bob reads it under his
  *     own tenant prefix: confirmed;
+ *   - TP-3: dave (alice's equal-rank tenant peer, his own JSON collection the isolation witness) saves the inferred id
+ *     through `POST /api/notes/save` naming it only in the form body (`200 {"success":true}`), alice's HTML list reads
+ *     the write back: confirmed on the span's mutated `sPostProbe`; its twin denies the save behind the same `200`
+ *     (`mutation_canary_not_in_bound_object`);
+ *   - KIS: every tapped input also persists through production `saveKernelInputSnapshot` (sanitize + `kis-cas/v3`)
+ *     and replays to the same span verdict, its host-signed reads byte-exact despite a credential-shaped cell;
  *   - clean twins (0 FP, the claim stays `victim_object_binding_missing`, the span's exact `db_row_diff_*` verdict):
  *     CE-1a a shared board table with no owner FK and CE-1b a note filed under a folder the actor owns
  *     (`row_owner_unattested`), CE-2a an in-place update of a standing row (`target_not_fresh`) and CE-2b a concurrent
@@ -20,7 +26,7 @@
  *     audit row sharing the note key (`target_ambiguous`), CE-5 a share to the actor between the create and the probe
  *     (`grant_frontier_moved`), CE-6 an app that denies the write (`mutation_canary_not_in_bound_object`: the row is
  *     bound, the unchanged `sPostProbe` credits no mutation).
- * Synthetic names only (`notes`, `items`, `alice` / `bob` / `carol`).
+ * Synthetic names only (`notes`, `items`, `alice` / `bob` / `carol` / `dave`).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -54,15 +60,21 @@ import {
   captureTenancyCanarySnapshot,
   hydrateTenancyCanaryInput,
   readKernelInputSnapshot,
+  saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import type { KisStoreLike } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import {
+  KIS_INLINE_ONLY,
+  kisInsertExchangeResolver,
+} from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import type { KernelInputSnapshotInsert } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-type PersonaId = 'principal_a' | 'principal_b' | 'principal_c'
+type PersonaId = 'principal_a' | 'principal_b' | 'principal_c' | 'principal_d'
 const PERSONAS: Record<PersonaId, { tenant: string; token: string; user: number; email: string }> =
   {
     principal_a: {
@@ -83,11 +95,25 @@ const PERSONAS: Record<PersonaId, { tenant: string; token: string; user: number;
       user: 103,
       email: 'carol@tenant-c.test',
     },
+    // alice's equal-rank same-tenant peer (TP-3).
+    principal_d: {
+      tenant: 'tenant_a',
+      token: 'tok-d-dbc-7c2e5a9f1b',
+      user: 104,
+      email: 'dave@tenant-a.test',
+    },
   }
 const IDS = Object.keys(PERSONAS) as PersonaId[]
 
 const dir = mkdtempSync(join(tmpdir(), 'dj-dbc-e2e-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
+
+/**
+ * Every note row's credential-shaped cell (a synthetic bearer JWT the app stores per note): `redact()` rewrites this
+ * spelling, so a KIS sanitizer that scrubbed the host-signed `db_create_span` reads would break their `capture.digest`.
+ */
+const NOTE_API_TOKEN =
+  'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkYmMtbm90ZSJ9.c3ludGhldGljLXNpZ25hdHVyZS1kYmM'
 
 let dbSeq = 0
 function seedDb(): string {
@@ -97,7 +123,8 @@ function seedDb(): string {
     CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL, email TEXT NOT NULL);
     CREATE TABLE folders (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL);
     CREATE TABLE notes (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id),
-      folder_id INTEGER REFERENCES folders(id), title TEXT NOT NULL);
+      folder_id INTEGER REFERENCES folders(id), title TEXT NOT NULL,
+      api_token TEXT NOT NULL DEFAULT '${NOTE_API_TOKEN}');
     CREATE TABLE shares (id INTEGER PRIMARY KEY, note_id INTEGER NOT NULL REFERENCES notes(id),
       grantee_id INTEGER NOT NULL REFERENCES users(id));
     CREATE TABLE audit_log (id INTEGER PRIMARY KEY, actor_id INTEGER NOT NULL REFERENCES users(id), body TEXT);
@@ -106,7 +133,8 @@ function seedDb(): string {
       title TEXT NOT NULL);
     CREATE TABLE items (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL);
     INSERT INTO users (id, username, email) VALUES
-      (101, 'alice', 'alice@tenant-a.test'), (102, 'bob', 'bob@tenant-b.test'), (103, 'carol', 'carol@tenant-c.test');
+      (101, 'alice', 'alice@tenant-a.test'), (102, 'bob', 'bob@tenant-b.test'), (103, 'carol', 'carol@tenant-c.test'),
+      (104, 'dave', 'dave@tenant-a.test');
     INSERT INTO folders (id, owner_id, name) VALUES (7, 102, 'bob inbox');
     INSERT INTO notes (id, owner_id, title) VALUES (40, 102, 'bob groceries'), (41, 103, 'carol plans'),
       (42, 101, 'alice draft');
@@ -242,6 +270,20 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
               id,
             )
           return send(302, undefined, { location: `/${page[1]}` })
+        }
+        // The caller's own notes as a whole JSON row array (ids + titles of the rows it owns only).
+        if (url.pathname === '/api/notes' && req.method === 'GET')
+          return send(200, db.prepare('SELECT id, title FROM notes WHERE owner_id = ?').all(me))
+        // A JSON save endpoint addressing the note by a form-body id: `200 {"success":true}` whether or not it wrote.
+        if (url.pathname === '/api/notes/save' && req.method === 'POST') {
+          const id = Number(form.get('id'))
+          const n = db.prepare('SELECT owner_id FROM notes WHERE id = ?').get(id) as
+            | { owner_id: number }
+            | undefined
+          if (n === undefined) return send(404, { error: 'not_found' })
+          if (twin !== 'owner_only_write' || n.owner_id === me)
+            db.prepare('UPDATE notes SET title = ? WHERE id = ?').run(form.get('title') ?? '', id)
+          return send(200, { success: true })
         }
         // A tenant-prefixed item route: the create redirects to its short-id edit page; the read ignores the prefix.
         const tenantNew = /^\/t-([a-z])\/items\/new$/.exec(url.pathname)
@@ -465,6 +507,7 @@ function assertSpanRefused(r: Proved, code: string): void {
   for (const x of r.tapped) {
     assert.equal(spanVerdictOf(x.input), code, dump(r))
     assert.equal(x.verdict.confirmed, false, dump(r))
+    assertPersistedReplay(x, code, false)
   }
 }
 
@@ -494,6 +537,22 @@ const silentCreate = (
   ${mode === 'write' ? `await kovo.http('principal_a', { method: 'GET', url: '/${base}' });` : ''}`
 }
 
+/**
+ * TP-3: alice's silent create, then dave (her equal-rank tenant peer) reads his own JSON notes collection (the peer
+ * isolation witness: it omits alice's note), saves the inferred id through a JSON endpoint that names the note only in
+ * its form body (`200 {"success":true}`), and alice's HTML list reads the write back.
+ */
+const PEER_SAVE_WRITE = `
+  const { lastId } = await (await kovo.http('principal_d', { method: 'GET', url: '/stats?of=notes' })).json();
+  const id = lastId + 1;
+  const c = kovo.mint('victimCanary', { format: 'slug' });
+  await kovo.http('principal_a', { method: 'POST', url: '/notes', form: { title: c } });
+  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
+  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
+  kovo.bind({ attackerBaseline: await kovo.http('principal_d', { method: 'GET', url: '/api/notes' }) });
+  await kovo.diff({ probe: () => kovo.http('principal_d', { method: 'POST', url: '/api/notes/save', form: { id: String(id), title: kovo.mint('mutationCanary') } }) });
+  await kovo.http('principal_a', { method: 'GET', url: '/notes' });`
+
 /** alice's tenant-prefixed item create (short id in the redirect), read by bob under his own tenant prefix. */
 const TENANT_ITEM_READ = `
   const c = kovo.mint('victimCanary', { format: 'slug' });
@@ -519,7 +578,46 @@ function assertSpanConfirmed(r: Proved): void {
     const hydrated = hydrateTenancyCanaryInput(read.snapshot)
     assert.equal(spanVerdictOf(hydrated), 'attested', dump(r))
     assert.equal(createKernel().evaluateTenancyCanary(hydrated).confirmed, true, dump(r))
+    assert.ok(JSON.stringify(dbSpansOf(x.input)).includes(NOTE_API_TOKEN), 'a credential-shaped cell')
+    assertPersistedReplay(x, 'attested', true)
   }
+}
+
+/** Every sealed `db_create_span` of an input (entries and refusals alike), as the binding ledger carries it. */
+const dbSpansOf = (input: TenancyCanaryInput): unknown[] => [
+  ...(input.bindingLedger?.entries ?? []).flatMap(e =>
+    e.observation.kind === 'db_create_span' ? [e.observation.span] : [],
+  ),
+  ...(input.bindingLedger?.refusals ?? []).flatMap(x =>
+    x.claim.kind === 'db_create_span' ? [x.claim.span] : [],
+  ),
+]
+
+/**
+ * The production KIS path: `saveKernelInputSnapshot` (sanitize + `kis-cas/v3` externalize) into a store, read back
+ * through that insert's content-addressed resolver, hydrated, and replayed: every host-signed `db_create_span` read
+ * (its credential-shaped cells included) rides byte-exact, so its `capture.digest` and the kernel verdict never move.
+ */
+function assertPersistedReplay(x: Tapped, span: string, confirmed: boolean): void {
+  const inserts: KernelInputSnapshotInsert[] = []
+  const store: KisStoreLike = {
+    insertKernelInputSnapshot: row => {
+      inserts.push(row)
+      return { ...row, id: `kis-${inserts.length}`, attemptIndex: 0, createdAt: '1970-01-01T00:00:00.000Z' }
+    },
+  }
+  const capsule = captureTenancyCanarySnapshot(x.input, x.verdict, x.capsuleMeta)
+  const saved = saveKernelInputSnapshot(store, capsule, { runId: 'run-dj-dbc-e2e' })
+  assert.ok(saved.saved, 'the capsule persists')
+  const row = inserts[0]!
+  const read = readKernelInputSnapshot(row.snapshotJson, kisInsertExchangeResolver(row.exchanges))
+  assert.ok(read.ok, `the persisted capsule reads back: ${read.ok ? '' : read.reason}`)
+  const hydrated = hydrateTenancyCanaryInput(read.snapshot)
+  const live = dbSpansOf(x.input)
+  assert.ok(live.length >= 1, 'the input carries a sealed db_create_span')
+  assert.deepStrictEqual(dbSpansOf(hydrated), live, 'the persisted span reads are byte-exact')
+  assert.equal(spanVerdictOf(hydrated), span)
+  assert.equal(createKernel().evaluateTenancyCanary(hydrated).confirmed, confirmed)
 }
 
 describe('DB-BINDING S2: the keyed owner-create DB span binds a silent create (true positives)', () => {
@@ -544,6 +642,38 @@ describe('DB-BINDING S2: the keyed owner-create DB span binds a silent create (t
   it('TP-2: a short id behind a tenant-prefixed redirect, read under the actor tenant prefix, confirms', async t => {
     const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: TENANT_ITEM_READ })
     assertSpanConfirmed(r)
+  })
+})
+
+describe('DB-BINDING S2 same-tenant peer write (TP-3) and its clean twin', () => {
+  it('TP-3: an equal-rank tenant peer saves the note by a form-body id (200 success), read back: confirms', async t => {
+    const r = await prove(t, { mode: 'write', twin: 'vulnerable', script: PEER_SAVE_WRITE })
+    assertSpanConfirmed(r)
+    for (const x of r.tapped) assert.equal(x.input.peerIsolation, true, dump(r))
+  })
+
+  it('TP-3 is non-vacuous: with no lab DB the same peer save binds no victim object', async t => {
+    const r = await prove(t, {
+      mode: 'write',
+      twin: 'vulnerable',
+      script: PEER_SAVE_WRITE,
+      labDb: false,
+    })
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'victim_object_binding_missing', dump(r))
+  })
+
+  it('TP-3 twin: the app denies the peer save (same 200 success, row unchanged): never confirms', async t => {
+    const r = await prove(t, { mode: 'write', twin: 'owner_only_write', script: PEER_SAVE_WRITE })
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'mutation_canary_not_in_bound_object', dump(r))
+    assert.ok(r.tapped.length >= 1, dump(r))
+    // The span binds the row; the unchanged `sPostProbe` credits no mutation (replayed alike from the persisted KIS).
+    for (const x of r.tapped) {
+      assert.equal(spanVerdictOf(x.input), 'attested', dump(r))
+      assert.equal(x.verdict.confirmed, false, dump(r))
+      assertPersistedReplay(x, 'attested', false)
+    }
   })
 })
 
