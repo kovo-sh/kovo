@@ -17,6 +17,7 @@ import {
   type AnonControlSend,
 } from '../src/server/verify/coding-prove/auto-armer/anon-control.ts'
 import type { AnonControlPlan } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
@@ -75,6 +76,7 @@ function round(probe: RecordedProveExchange, extra: readonly RecordedProveExchan
     exchanges: [ownerRead, probe, ...extra],
     mints: new Map([[M_HANDLE, mint]]),
     canaries: [mint],
+    fork: newSharedRoundForkLedger(),
     settlementIntent: { kind: 'none', reason: 'non_tenancy_oracle' },
   } as unknown as RoundState
   const wire: { readonly who: string; readonly req: ProveHttpRequest }[] = []

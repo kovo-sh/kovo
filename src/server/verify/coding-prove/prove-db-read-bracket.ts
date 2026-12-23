@@ -66,6 +66,7 @@ import {
 } from './prove-db-bracket-scope.ts'
 import { isWireAttestedGraphqlRead } from './graphql-read-wire-attestation.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
+import { ROUND_DIAL } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
@@ -604,7 +605,7 @@ export async function replayBracketedDbRowRead(
     },
     demandKey: `${probe.actorPersona}\0${probe.method}\0${url.href}\0${body ?? ''}`,
   }
-  const dispatch = hostPreProbeArmDispatch(core, state, 'round')
+  const dispatch = hostPreProbeArmDispatch(core, state, 'round', ROUND_DIAL)
   // The replay's pre-window reuses this locate (one locate per replay), never a stale one past this dispatch.
   state.dbRowSnapshots.replayLocated = { located, target }
   const [sent] = await runArmSandwich(

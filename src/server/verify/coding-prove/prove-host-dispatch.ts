@@ -92,10 +92,12 @@ import { retryAfterWireOf } from './prove-rate-limit-probe.ts'
 import {
   forkDialWireOf,
   hopCustodyOf,
+  hopDialOf,
+  ROUND_DIAL,
   recordForkScope,
-  exploreHopDialOf,
   sendForkIsolatedDecoy,
   type HopDial,
+  type HopDialSource,
 } from './prove-fork-universe.ts'
 
 export async function dispatchExchange(
@@ -217,7 +219,8 @@ export async function prepareExchange(
   scriptReq: ProveHttpRequest,
   followRedirects: boolean,
 ): Promise<PreparedExchange> {
-  return prepareHop(core, state, requestedPersona, scriptReq, followRedirects, REFUSE_PLACEHOLDERS)
+  const plane = REFUSE_PLACEHOLDERS
+  return prepareHop(core, state, requestedPersona, scriptReq, followRedirects, plane, ROUND_DIAL)
 }
 
 const REFUSE_PLACEHOLDERS: HopSecretPlane = Object.freeze({ kind: 'refuse_placeholders' })
@@ -233,7 +236,7 @@ export function prepareJarExchange(
   scriptReq: ProveHttpRequest,
 ): Promise<PreparedExchange> {
   const plane: HopSecretPlane = { kind: 'substitute_vault', custody: roundSecretCustodyOf(owner) }
-  return prepareHop(core, state, ANONYMOUS_PERSONA, scriptReq, false, plane)
+  return prepareHop(core, state, ANONYMOUS_PERSONA, scriptReq, false, plane, ROUND_DIAL)
 }
 
 async function prepareHop(
@@ -243,6 +246,7 @@ async function prepareHop(
   scriptReq: ProveHttpRequest,
   followRedirects: boolean,
   secretPlane: HopSecretPlane,
+  dialSource: HopDialSource,
 ): Promise<PreparedExchange> {
   const rawReq = snapshotRealmInput(
     scriptReq,
@@ -328,7 +332,7 @@ async function prepareHop(
   }
   // The hop's universe, captured now: an auto-forked explore round checks its fork out on its first canonical hop; a
   // hop the fork does not serve re-checks its persona on the shared recon lane (`canonical_only`).
-  const dial = await exploreHopDialOf(core, state, resolvedUrl.origin)
+  const dial = await hopDialOf(core, state, resolvedUrl.origin, dialSource)
   if (state.explore && dial.kind === 'canonical')
     dispatchPersonaOf(core, state, persona, 'canonical_only')
   // Every host pre-hop leg below (pre-probe / control-first arms, CSRF warm-up, render twins) reads the placeholder
@@ -348,12 +352,12 @@ async function prepareHop(
   const query = queryRecordOf(resolvedUrl)
   const pre = { ...hop, query, resolvedBody, resolvedWireBody: resolved.resolvedWireBody }
   // C105 W0: the round's anonymous control jar is warmed before the round's first window opens on the origin.
-  await acquireSurfaceCsrfPreWindow(core, state, hop)
+  await acquireSurfaceCsrfPreWindow(core, state, { ...hop, dial })
   // Every pre-probe anonymous arm rides the round's isolated `control` jar (never the round jar: its replay would
   // present only the prober's foreign anti-forgery plane, whose token refusal is no anonymous denial), inside a bound
   // lab DB's bracket pre-window (`prove-host-dispatch-db.ts`).
   const plant = hopPlantOf(state.canaries, urlHandles, usedHandles)
-  const dbPreWindow = await brokerHopPreWindow(core, state, pre, signal, plant)
+  const dbPreWindow = await brokerHopPreWindow(core, state, pre, signal, plant, dial)
   // C94 M1: `principal_b`'s clean twins render BEFORE a sink-nonce-carrying write reaches the wire.
   await captureRenderSweepTwinsBeforeWrite(state, { ...pre, usedHandles }, () =>
     roundRenderSweepOf(core, state),
@@ -644,7 +648,8 @@ function hostRideAutoReauthOf(core: ProveHostCore, persona: string): 'broker' | 
  * One host-synthesized control send (anonymous control or brokered causal arm). An origin-down gateway flap (502–504,
  * edge 52x) is no control verdict, so it earns the registered resend budget (`HOST_CONTROL_ORIGIN_DOWN_RESENDS`;
  * never a loop; 2xx / 4xx / 500 stand). An anonymous send on the `control` jar rides the jar its origin's warm-up
- * left it ({@link anonControlJarOf}: the round's `unarmed` jar once that warm-up armed no anti-forgery pair).
+ * left it ({@link anonControlJarOf}: the round's `unarmed` jar once that warm-up armed no anti-forgery pair). A pre-probe
+ * arm inherits its probe hop's universe through `dialSource`; a settlement-time control resolves the round's.
  */
 async function sendHostControl(
   core: ProveHostCore,
@@ -652,10 +657,11 @@ async function sendHostControl(
   persona: string,
   req: ProveHttpRequest,
   jar: 'round' | RoundEphemeralJarClass,
+  dialSource: HopDialSource,
 ): Promise<RecordedRoundExchange> {
   const rides =
     jar === 'control' && persona === ANONYMOUS_PERSONA && URL.canParse(req.url)
-      ? await anonControlJarOf(state, new URL(req.url).origin)
+      ? await anonControlJarOf(state, new URL(req.url).origin, surfaceDialOf(state, dialSource))
       : jar
   // A persona's round control rides the round's ONE per-persona resolver (the session its script hops ride); an
   // anonymous round control keeps the round session, never keying the anonymous id into a persona session.
@@ -668,13 +674,17 @@ async function sendHostControl(
   return sendWithOriginDownResend(
     async () =>
       dispatchPreparedExchange(core, state, {
-        ...(await prepareExchange(core, state, persona, req, false)),
+        ...(await prepareHop(core, state, persona, req, false, REFUSE_PLACEHOLDERS, dialSource)),
         sessionKey,
       }),
     e => classifyTargetLoadStatus(e.status) === 'origin_down',
     () => core.onCounter?.('coding_prove.anon_control.origin_down_resend'),
   )
 }
+
+/** The universe whose CSRF warm-up a control reads: its probe hop's, else the round's current one. */
+const surfaceDialOf = (state: RoundState, source: HopDialSource): HopDial =>
+  source.kind === 'inherit' ? source.dial : state.fork.active
 
 /**
  * The round's causal-arm send on `jar` (the round's own, or an ephemeral class: the credential-free `control` jar):
@@ -685,16 +695,19 @@ const hostArmDispatch =
     core: ProveHostCore,
     state: RoundState,
     jar: 'round' | RoundEphemeralJarClass,
+    dialSource: HopDialSource,
   ): ArmDispatch<CausalArm> =>
   arm => {
     const { role: _priorTag, ...request } = arm.request
     const tagged = arm.role === null ? request : { ...request, role: arm.role }
-    return sendHostControl(core, state, arm.persona, tagged, jar).catch((err: unknown) => {
-      const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
-      if (arm.persona === ANONYMOUS_PERSONA)
-        core.onCounter?.(`coding_prove.anon_control_failed.${kind}`)
-      throw err
-    })
+    return sendHostControl(core, state, arm.persona, tagged, jar, dialSource).catch(
+      (err: unknown) => {
+        const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
+        if (arm.persona === ANONYMOUS_PERSONA)
+          core.onCounter?.(`coding_prove.anon_control_failed.${kind}`)
+        throw err
+      },
+    )
   }
 
 /**
@@ -705,8 +718,9 @@ const hostArmDispatch =
 function hostAnonControlArmDispatch(
   core: ProveHostCore,
   state: RoundState,
+  dialSource: HopDialSource,
 ): ArmDispatch<CausalArm> {
-  const send = hostArmDispatch(core, state, 'control')
+  const send = hostArmDispatch(core, state, 'control', dialSource)
   return async arm => {
     const { request } = arm
     if (isReplaySafeReadMethod(request.method ?? 'GET') || !URL.canParse(request.url))
@@ -714,6 +728,7 @@ function hostAnonControlArmDispatch(
     const plane = await withoutForeignAntiForgery(
       state,
       new URL(request.url).origin,
+      surfaceDialOf(state, dialSource),
       { headers: asRawCallerHeaders(request.headers ?? {}), body: request.body },
       name => core.onCounter?.(name),
     )
@@ -730,10 +745,11 @@ function hostAnonControlArmDispatch(
 export function hostControlFirstDispatch(
   core: ProveHostCore,
   state: RoundState,
+  dialSource: HopDialSource,
 ): ControlFirstDispatch {
   return {
-    round: hostArmDispatch(core, state, 'round'),
-    control: hostAnonControlArmDispatch(core, state),
+    round: hostArmDispatch(core, state, 'round', dialSource),
+    control: hostAnonControlArmDispatch(core, state, dialSource),
   }
 }
 
@@ -745,9 +761,10 @@ export function hostPreProbeArmDispatch(
   core: ProveHostCore,
   state: RoundState,
   personaJar: 'round' | RoundEphemeralJarClass,
+  dialSource: HopDialSource,
 ): ArmDispatch<CausalArm> {
-  const anon = hostAnonControlArmDispatch(core, state)
-  const persona = hostArmDispatch(core, state, personaJar)
+  const anon = hostAnonControlArmDispatch(core, state, dialSource)
+  const persona = hostArmDispatch(core, state, personaJar, dialSource)
   return arm => (arm.persona === ANONYMOUS_PERSONA ? anon(arm) : persona(arm))
 }
 
@@ -768,7 +785,7 @@ export async function ensureAnonControl(
     )
   }
   return runIsolatedAnonControl(core, state, probe, plan, (req, jar) =>
-    sendHostControl(core, state, ANONYMOUS_PERSONA, req, jar),
+    sendHostControl(core, state, ANONYMOUS_PERSONA, req, jar, ROUND_DIAL),
   )
 }
 
@@ -788,7 +805,7 @@ export function sendRoleAnonControl(
   return runIsolatedAnonControl(core, state, src, plan, (req, jar) => {
     const tagged = first ? { ...req, role } : req
     first = false
-    return sendHostControl(core, state, ANONYMOUS_PERSONA, tagged, jar)
+    return sendHostControl(core, state, ANONYMOUS_PERSONA, tagged, jar, ROUND_DIAL)
   })
 }
 

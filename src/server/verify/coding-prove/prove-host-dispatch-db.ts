@@ -21,6 +21,7 @@ import {
   captureRoundDbSnapshot,
   type DbWriteBracketOpening,
 } from './prove-db-row-bracket.ts'
+import type { HopDial, HopDialSource } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
   hostControlFirstDispatch,
@@ -49,12 +50,25 @@ export async function brokerHopPreWindow(
   pre: PreProbeHop,
   signal: AbortSignal,
   plant: HopPlantProvenance,
+  dial: HopDial,
 ): Promise<HopDbPreWindow> {
+  // Every arm rides the hop's own universe, never the one the round ledger points at when the arm is sent.
+  const inherit: HopDialSource = { kind: 'inherit', dial }
   const arms = async (): Promise<void> => {
-    await brokerPreProbeArms(core, state, pre, hostPreProbeArmDispatch(core, state, 'round'))
-    await brokerControlFirstWriteArms(core, state, pre, hostControlFirstDispatch(core, state))
+    await brokerPreProbeArms(
+      core,
+      state,
+      pre,
+      hostPreProbeArmDispatch(core, state, 'round', inherit),
+    )
+    await brokerControlFirstWriteArms(
+      core,
+      state,
+      pre,
+      hostControlFirstDispatch(core, state, inherit),
+    )
   }
-  const bracketArms = hostPreProbeArmDispatch(core, state, 'round')
+  const bracketArms = hostPreProbeArmDispatch(core, state, 'round', inherit)
   const write = await bracketDbRowPreWindow(core, state, pre, signal, arms, bracketArms, plant)
   // DB-BINDING S2: last before the wire (after every arm): the owner-create span's pre read or a candidate's `sPreProbe`.
   const createProbe = await bracketDbCreatePreWindow(core, state, pre, signal, plant)

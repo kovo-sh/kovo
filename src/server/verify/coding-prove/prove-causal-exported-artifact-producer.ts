@@ -230,7 +230,13 @@ async function anonReplay(
   const count = (name: string) => core.onCounter?.(name)
   const plane = isReplaySafeReadMethod(src.method)
     ? { headers, body }
-    : await withoutForeignAntiForgery(state, src.origin, { headers, body }, count)
+    : await withoutForeignAntiForgery(
+        state,
+        src.origin,
+        state.fork.active,
+        { headers, body },
+        count,
+      )
   return dispatchExchange(core, state, ANONYMOUS_PERSONA, {
     ...verbatim,
     headers: plane.headers,

@@ -58,6 +58,7 @@ import { proveOperationKeyOf } from '../prove-tenant-choreography.ts'
 import { ProveHttpTransportError } from '../prove-transport-error.ts'
 import { replayProveWireBody } from '../prove-wire-body.ts'
 import { ownerReadAnchorOf } from '../support/prove-armer-helpers.ts'
+import type { HopDial } from '../prove-fork-universe.ts'
 import { attestedRedirectTarget } from './attested-redirect.ts'
 import {
   acquireSurfaceCsrfForControl,
@@ -155,6 +156,7 @@ export async function runIsolatedAnonControl(
           await withoutForeignAntiForgery(
             state,
             probe.origin,
+            state.fork.active,
             { headers: asRawCallerHeaders(probe.requestHeaders), body: blank(probe.requestBody) },
             () => {},
           )
@@ -212,7 +214,13 @@ export async function runIsolatedAnonControl(
   if (swap !== null) count('coding_prove.anon_control.write_canary_swapped')
   const plane = read
     ? { headers, body: text }
-    : await withoutForeignAntiForgery(state, probe.origin, { headers, body: text }, count)
+    : await withoutForeignAntiForgery(
+        state,
+        probe.origin,
+        state.fork.active,
+        { headers, body: text },
+        count,
+      )
   const url = `${probe.origin}${pathAndQuery}`
   const body = plane.body === undefined ? {} : { body: plane.body }
   const req: ProveHttpRequest = {
@@ -237,7 +245,7 @@ export async function runIsolatedAnonControl(
 }
 
 /** The probe as the hop its control-time warm-up reads (its persona, method, target and recorded headers). */
-function controlWarmHopOf(probe: RecordedRoundExchange): CsrfSurfaceHop {
+function controlWarmHopOf(probe: RecordedRoundExchange): Omit<CsrfSurfaceHop, 'dial'> {
   return {
     persona: probe.actorPersona,
     method: probe.method,
@@ -305,10 +313,11 @@ export interface AntiForgeryReplayPlane {
 export async function withoutForeignAntiForgery(
   state: RoundState,
   origin: string,
+  dial: HopDial,
   plane: AntiForgeryReplayPlane,
   count: (name: string) => void,
 ): Promise<AntiForgeryReplayPlane> {
-  const surface = await csrfSurfaceOutcomeOf(state, origin)
+  const surface = await csrfSurfaceOutcomeOf(state, origin, dial)
   if (surface?.kind !== 'acquired') return plane
   const foreign = foreignCarrierOf(state)
   const kept = Object.entries(plane.headers).filter(
