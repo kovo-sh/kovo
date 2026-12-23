@@ -12,6 +12,10 @@ import { isVolatileStateKey } from '../support/volatile-state-keys.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import {
+  decodeUrlencodedPlane,
+  type UrlencodedPlaneReading,
+} from '../support/decoded-request-plane.ts'
+import {
   DYNAMIC_SEG_RE,
   compareChronoAsc,
   finiteNum,
@@ -105,9 +109,9 @@ export {
   type GuardChronoEntry,
 } from '../support/hydrated-entry-primitives.ts'
 
-/** BH46: concrete target (route + object): normalized path segments plus the raw query. */
+/** BH46: concrete target (route + object): dot-resolved decoded path segments, case and `;matrix` kept, plus raw query. */
 export const concreteTarget = (r: OriginBearing, pq = r.pathAndQuery ?? r.route): string =>
-  `${normalizeGuardPath(pq)}?${splitPq(pq)[1]}`
+  `${resolveGuardPath(pq, 'concrete')}?${splitPq(pq)[1]}`
 
 /** BH56: same method, concrete target (path + query) and decoded operation (`a` is the baseline arm). */
 export const sameRequest = (a: HRec, b: HRec): boolean =>
@@ -456,17 +460,25 @@ export const guardActorOf = (e: HEntry): string | null =>
   e.actorPersona !== undefined ? e.actorPersona : (e.step.actor.handle ?? null)
 export const guardJson = (e: HEntry | undefined): unknown =>
   e ? parseJsonOrBody(e.step.json, e.step.body) : undefined
-export function normalizeGuardPath(raw: string | null | undefined): string {
-  const base = (raw ?? '').split(/[?#]/, 1)[0]!.replace(/\/+$/, '').toLowerCase()
+/**
+ * `%XX`-decoded, dot-resolved path segments. `token`: case-folded, trimmed, `;matrix` params dropped (the segment-token
+ * reading). `concrete`: the object a case-sensitive, matrix-aware server addresses (`/a/ABC;v=2` is not `/a/abc`).
+ */
+function resolveGuardPath(raw: string | null | undefined, view: 'token' | 'concrete'): string {
+  const tok = view === 'token',
+    base = (raw ?? '').split(/[?#]/, 1)[0]!.replace(/\/+$/, '')
   if (!base) return ''
   const st: string[] = []
   for (const s of base.split('/')) {
-    const seg = tryDecodeSeg(s).split(';', 1)[0]!.trim().toLowerCase()
+    const seg = tok ? tryDecodeSeg(s).split(';', 1)[0]!.trim().toLowerCase() : tryDecodeSeg(s)
     if (!seg || seg === '.') continue
     if (seg === '..') st.pop()
     else st.push(seg)
   }
   return st.length > 0 ? `/${st.join('/')}` : '/'
+}
+export function normalizeGuardPath(raw: string | null | undefined): string {
+  return resolveGuardPath(raw, 'token')
 }
 export const ACCESS_EXEMPT_RE =
   /^(?:csrf|mass_assignment|signed_url_.*|.*_signed_url|presigned_url_.*|.*_presigned_url|azure_sas_mint)$/i
@@ -525,16 +537,24 @@ export function requestCitesOwnTenantToken(entry: HEntry, own: ReadonlySet<strin
 }
 const AUTHN_SECRET_KEY_RE =
   /^(?:password|passwd|pass|pwd|passphrase|client_?secret|otp|totp|mfa_?code)$/i
+const planeText = (r: UrlencodedPlaneReading): string =>
+  (r.kind === 'pairs' ? r.pairs : r.segmentPairs).map(([k, v]) => `${k}=${v}`).join('&')
 /**
  * Text of the state-changing requests in `es` (recorded body raw AND JSON-decoded, so a `\uXXXX` escape still reads as
- * written; target, headers), `%XX`-decoded, lowercased. `null` when a write's body is unreadable: nothing is unwritten.
+ * written; target, headers), lowercased, in every decoded reading: per-byte `%XX`, and the shared urlencoded plane's
+ * UTF-8 decode with form `+` as a space and literal. `null` when a write's body is unreadable: nothing is unwritten.
  */
 export function writtenText(es: readonly HEntry[]): string | null {
   const ws = es.filter(e => !stepReadsState(e.step)),
     bodies = ws.map(e => [stepRequestBody(e), JSON.stringify(reqJsonOf(e) ?? null)])
   if (bodies.some(([b]) => b === null)) return null
-  return `${ws.map((e, i) => `${bodies[i]} ${stepPq(e)} ${Object.values(e.step.requestHeaders ?? {})}`)}`
-    .replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
+  const t = `${ws.map((e, i) => `${bodies[i]} ${stepPq(e)} ${Object.values(e.step.requestHeaders ?? {})}`)}`
+  return [
+    t.replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16))),
+    planeText(decodeUrlencodedPlane(t, 'form')),
+    planeText(decodeUrlencodedPlane(t, 'literal')),
+  ]
+    .join('\n')
     .toLowerCase()
 }
 /** The recorded request body decoded as JSON (`undefined`: none, unreadable, or not JSON). */

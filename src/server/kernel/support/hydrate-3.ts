@@ -4,7 +4,11 @@ import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import { sameEntryOperation } from './observed-operation.ts'
 import { exchangeIsPostRedirectGet, foldStatus } from './typed-outcome.ts'
 import { responseDigestText } from './transcript-host-view.ts'
-import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../core/json/wire-json.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import {
   sha256Hex,
@@ -999,64 +1003,80 @@ export function hydrateCryptoScope(h: HCtx): void {
 }
 const fold = (t: string): string => t.trim().toLowerCase()
 /**
- * Case-folded non-empty string leaves of a decoded JSON value by exact path (JSON-encoded segments), plus its keys and
- * every node path it fills (any value type, containers included).
+ * Case-folded non-empty string AND number leaves of a {@link spelledJsonReading} by exact path (JSON-encoded segments),
+ * each value tagged with its wire type (`s`/`n`: a string `"5"` and a number `5` are different values at one path),
+ * the string leaf paths, every untagged spelling (a number also as its double reading), its keys and every node path
+ * it fills (any value type, containers included).
  */
 function jsonStringLeaves(root: unknown): {
   leaves: Map<string, string>
+  strs: Set<string>
+  spellings: Set<string>
   keys: Set<string>
   paths: Set<string>
 } {
   const leaves = new Map<string, string>(),
-    keys = new Set<string>(),
-    paths = new Set<string>(),
+    [strs, spellings, keys, paths] = [
+      new Set<string>(),
+      new Set<string>(),
+      new Set<string>(),
+      new Set<string>(),
+    ],
     stack: Array<readonly [unknown, readonly (string | number)[]]> = [[root, []]]
   while (stack.length > 0) {
     const [n, at] = stack.pop()!,
-      p = JSON.stringify(at)
+      p = JSON.stringify(at),
+      leaf = typeof n === 'string' ? readSpelledLeaf(n) : null
     paths.add(p)
-    if (typeof n === 'string' && fold(n)) leaves.set(p, fold(n))
-    else if (Array.isArray(n)) n.forEach((v, i) => stack.push([v, [...at, i]]))
+    if (leaf && fold(leaf.spelling)) {
+      const v = fold(leaf.spelling),
+        num = leaf.valueType === 'json_number'
+      leaves.set(p, `${num ? 'n' : 's'}${v}`)
+      spellings.add(v)
+      if (num) spellings.add(String(Number(v)))
+      else strs.add(p)
+    } else if (Array.isArray(n)) n.forEach((v, i) => stack.push([v, [...at, i]]))
     else if (n !== null && typeof n === 'object')
       for (const [k, v] of Object.entries(n)) {
         if (fold(k)) keys.add(fold(k))
         stack.push([v, [...at, k]])
       }
   }
-  return { leaves, keys, paths }
+  return { leaves, strs, spellings, keys, paths }
 }
 /**
- * One decoded reading of an entry's response JSON: its complete raw wire text, or the host's own pre-parsed record when
- * no text was kept (`responseDigestText`, the text a derived digest names). `null`: absent, cut or a repeated key.
+ * One spelled reading ({@link spelledJsonReading}) of an entry's response JSON: its complete raw wire text, or the
+ * host's own pre-parsed record when no text was kept (`responseDigestText`, the text a derived digest names). `null`:
+ * absent, cut or a repeated key.
  */
 function completeResponseJson(e: HEntry | undefined): { readonly value: unknown } | null {
-  const text = e ? responseDigestText(e) : null
-  return text === null ? null : creditReading(parseWireJsonText(text))
+  const wj = e ? parseWireJsonText(responseDigestText(e) ?? '') : null
+  return wj?.kind === 'unique' ? { value: spelledJsonReading(wj) } : null
 }
 /**
  * QA-A66FA24EF: whether `cache_primed`'s clean control already exposes the victim's data, judged on sealed wire only
  * (a body digest that differs by one dynamic field proves nothing). Clear (`false`) only when both responses are
  * complete JSON with one reading, the victim prime carries >= 1 string leaf at a path the control does not fill at all,
- * none of the differing victim values recurs anywhere in the control (leaf or key) — including leaves at control-filled
- * paths so reordered/relocated exposed data never escapes the veto — and the control never names the victim's
- * host-attested tenant. A path both bodies fill never clears, even with differing values: a per-response dynamic field
- * (render stamp, request id, token) differs there on the same victim data (pmr-6c1391696311). Any absent / cut / lossy
- * / ambiguous body, or no victim-only string leaf, is exposed.
+ * none of the differing victim values (string or number) recurs anywhere in the control (string or number leaf, or
+ * key) — including leaves at control-filled paths so reordered/relocated exposed data never escapes the veto — and the
+ * control never names the victim's host-attested tenant. A path both bodies fill never clears, even with differing
+ * values: a per-response dynamic field (render stamp, request id, token) differs there on the same victim data
+ * (pmr-6c1391696311). Any absent / cut / lossy / ambiguous body, or no victim-only string leaf, is exposed.
  */
 function cleanControlHoldsVictimData(ctrl: HEntry | undefined, prime: HEntry | undefined): boolean {
   const [c, p] = [completeResponseJson(ctrl), completeResponseJson(prime)]
   if (!c || !p || !prime) return true
   const [held, victim] = [jsonStringLeaves(c.value), jsonStringLeaves(p.value)]
-  const anywhere = new Set([...held.leaves.values(), ...held.keys])
+  const anywhere = new Set([...held.spellings, ...held.keys])
   const differing = [...victim.leaves].filter(([at, v]) => held.leaves.get(at) !== v)
-  const only = differing.filter(([at]) => !held.paths.has(at))
+  const only = differing.filter(([at]) => victim.strs.has(at) && !held.paths.has(at))
   const tenant =
     [prime.actorTenant, prime.step.actor.tenant, resolveEntryIdentity(prime).tenant]
       .map(t => (typeof t === 'string' ? fold(t) : ''))
       .find(Boolean) ?? ''
   return (
     only.length === 0 ||
-    differing.some(([, v]) => anywhere.has(v)) ||
+    differing.some(([, v]) => anywhere.has(v.slice(1))) ||
     (tenant !== '' && anywhere.has(tenant))
   )
 }

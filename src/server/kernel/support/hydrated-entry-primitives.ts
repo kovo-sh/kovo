@@ -42,9 +42,11 @@ export const tryDecodeSeg = (s: string): string => {
     return s
   }
 }
+/** Path and query of a target, split at the FIRST `?` (a later `?` is query text, never dropped); fragment cut. */
 export const splitPq = (raw: string | null | undefined): [string, string] => {
-  const [p = '', q = ''] = (raw ?? '').split('#', 1)[0]!.split('?', 2)
-  return [p, q]
+  const t = (raw ?? '').split('#', 1)[0]!,
+    q = t.indexOf('?')
+  return q < 0 ? [t, ''] : [t.slice(0, q), t.slice(q + 1)]
 }
 export const stepPq = (e: HEntry): string => e.step.pathAndQuery ?? e.step.route ?? ''
 export const uwords = (s: string): ReadonlySet<string> =>
