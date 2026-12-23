@@ -220,6 +220,7 @@ describe('lab fork run state: a claimed standby launch that fails is retried col
     const count = { launches: 0 }
     const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
       label: 'lab fork',
+      now: () => performance.now(),
       start: async (runId, signal) => {
         await universe.start(runId, [live], exec, signal)
         return { kind: 'ready' }

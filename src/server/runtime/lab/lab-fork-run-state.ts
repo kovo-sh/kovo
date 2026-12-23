@@ -9,24 +9,27 @@
  *     while the run holds no fork and no standby.
  *   - Disposal is single-flight, never a tombstone: while a run is `disposing`, `fork` answers `run_disposed` and
  *     `prewarm` returns at once; concurrent `disposeRun` calls share one promise. Teardown aborts the lifetime, waits
- *     for the start and every in-flight launch (so no engine snapshot races the drop), disposes the idle standby and
+ *     for the start and every in-flight launch (so no engine snapshot races the drop), disposes every idle standby and
  *     every registered fork, then drops what the start left (`dropStarted`), and removes the entry so the same run id
  *     starts cleanly again (pause / resume).
- *   - Depth-1 standby: `prewarm(signal)` keeps ONE ready fork while `signal` is live. `fork` takes a matching ready
- *     standby out of its slot synchronously and re-admits it (the live stack may have changed since it launched: a
- *     refused one is disposed and the caller launches cold, through a fresh admission), then refills it; it claims a
- *     matching unclaimed warming one, re-admitted likewise before it is handed over (a second concurrent caller
- *     launches cold: no cap on checked-out forks), and discards a standby launched for a stale template key. When the
- *     prewarm signal aborts, an unclaimed warming launch is cancelled and an idle ready one disposed. A standby launch
+ *   - Warm standby: `prewarm(signal)` keeps `resolveLabForkStandbyDepth` forks warm while `signal` is live: one, or two
+ *     once the run's latest fork boot measured slow (`LAB_FORK_STANDBY_BUDGET`), so back-to-back rounds overlap the
+ *     refill. A warming launch holds its slot until it settles, so ready + warming standbys never exceed the depth.
+ *     `fork` takes a matching ready standby out synchronously and re-admits it (the live stack may have changed since
+ *     it launched: a refused one is disposed and the next standby tried), then refills; else it claims the oldest
+ *     matching unclaimed warming one, re-admitted likewise before it is handed over; else it launches cold, through a
+ *     fresh admission (no cap on checked-out forks). Standbys launched for a stale template key are discarded. When the
+ *     prewarm signal aborts, unclaimed warming launches are cancelled and idle ready ones disposed. A standby launch
  *     that is `unavailable` or fails disables refill (never a spin loop): `prewarm` resolves that `unavailable` reason,
- *     or rejects with the failure; its claimant launches cold once, and the next fork launched cold re-enables refill.
- *     `prewarm` resolves `ready` only once a standby fork armed.
+ *     or rejects with the failure, unless another standby arms; its claimant launches cold once, and the next fork
+ *     launched cold re-enables refill. `prewarm` resolves `ready` once the first standby fork armed.
  *   - A cold launch is re-admitted likewise once healthy, before its caller gets it: the stack may have changed while it
  *     booted. A refused one is disposed and the refusal answered.
  *   - A launch whose volume clone failed ({@link LabVolumeCloneError}, already torn down) is the typed `unavailable`
  *     `fork_volume_clone_failed`, its engine error logged.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { resolveLabForkStandbyDepth } from '../../run-safety-budgets.ts'
 import type {
   LabForkOutcome,
   LabForkPrewarmOutcome,
@@ -61,6 +64,8 @@ export type LabForkLaunchOutcome = ({ readonly kind: 'forked' } & LaunchedFork) 
 export interface LabForkRunEngine<S extends LabForkStarted, K extends LabForkStandbyKey> {
   /** Teardown error prefix (`lab fork`, `lab attach fork`). */
   readonly label: string
+  /** Monotonic milliseconds: times each fork boot, which sets the run's standby depth. */
+  now(): number
   start(runId: string, signal: AbortSignal): Promise<S | LabForkUnavailable>
   /** The run's current launch template key, or `undefined` while it has no target. */
   keyOf(runId: string): K | undefined
@@ -77,7 +82,6 @@ export type StandbyClaimant = {
 }
 
 export type StandbySlot<K> =
-  | { readonly state: 'empty' }
   | {
       readonly state: 'warming'
       readonly key: K
@@ -88,8 +92,9 @@ export type StandbySlot<K> =
   | ({ readonly state: 'ready'; readonly key: K } & LaunchedFork)
 
 type WarmingSlot<K> = Extract<StandbySlot<K>, { state: 'warming' }>
+type ReadySlot<K> = Extract<StandbySlot<K>, { state: 'ready' }>
 
-/** How one standby launch settled: its fork armed the slot or went to a live claimant, else it was dropped. */
+/** How one standby launch settled: its fork armed or went to a live claimant, else it was dropped. */
 type StandbySettled = 'delivered' | 'dropped'
 
 /** The prewarm signal the standby is maintained for, armed with its abort listener. */
@@ -118,7 +123,10 @@ interface LiveRun<S extends LabForkStarted, K> {
   readonly inflight: Set<Promise<unknown>>
   /** Background teardown failures (stale / idle standby disposal), rethrown by `disposeRun`. */
   readonly failures: unknown[]
-  standby: StandbySlot<K>
+  /** Every standby, oldest first: at most the run's depth, each warming launch included until it settles. */
+  readonly standbys: Set<StandbySlot<K>>
+  /** How long the run's latest fork boot took (`null`: none finished yet). */
+  observedBootMs: number | null
   arm: StandbyArm
   refill: StandbyRefill
 }
@@ -127,7 +135,6 @@ type RunEntry<S extends LabForkStarted, K> =
   | LiveRun<S, K>
   | { readonly kind: 'disposing'; readonly promise: Promise<void> }
 
-const EMPTY = { state: 'empty' } as const
 const REFILL_ENABLED = { kind: 'enabled' } as const
 const READY = { kind: 'ready' } as const
 const ABORTED = { kind: 'aborted' } as const
@@ -168,7 +175,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
   }
 
   /**
-   * Start the run's single-flight universe and keep ONE ready standby fork while `standbySignal` is unaborted.
+   * Start the run's single-flight universe and keep its warm standby while `standbySignal` is unaborted.
    * Resolves `ready` once a standby fork armed (or went to a live claimant), `unavailable` when the start or a standby
    * launch cannot fork (or the run is disposed), `aborted` once the standby is released; rejects with a start or
    * standby launch failure. A later call re-arms the standby on its own signal.
@@ -191,20 +198,18 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
       if (standbySignal.aborted) return ABORTED
       if (!this.#live(runId, run)) return RUN_DISPOSED
       if (!this.#standbyLive(run)) return ABORTED // disarmed: a later prewarm's signal released the standby
-      if (run.refill.kind === 'disabled') return this.#disabledOutcome(runId, run.refill.cause)
       this.#refill(runId, run, started)
-      const slot = run.standby
-      switch (slot.state) {
-        case 'empty':
-          return NO_LAB_TARGET // live, armed and enabled: only a template-less run launches nothing
-        case 'ready':
-          return READY
-        case 'warming':
-          if ((await slot.promise) === 'delivered') return READY
-          continue
-        default:
-          return assertNever(slot)
+      const warming: Promise<StandbySettled>[] = []
+      for (const slot of run.standbys) {
+        if (slot.state === 'ready') return READY
+        warming.push(slot.promise)
       }
+      if (warming.length === 0) {
+        if (run.refill.kind === 'disabled') return this.#disabledOutcome(runId, run.refill.cause)
+        return NO_LAB_TARGET // live, armed and enabled: only a template-less run launches nothing
+      }
+      // A settled launch already left `standbys`, so a dropped one is never awaited twice.
+      if ((await Promise.race(warming)) === 'delivered') return READY
     }
   }
 
@@ -234,7 +239,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
   }
 
   /**
-   * Aborts the run's lifetime (start, every launch, the standby), waits for all of them to settle, disposes the idle
+   * Aborts the run's lifetime (start, every launch, the standby), waits for all of them to settle, disposes every idle
    * standby and every registered fork, then drops what the start left; concurrent calls share one teardown.
    */
   disposeRun(runId: string): Promise<void> {
@@ -267,15 +272,15 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
       forks: new Map(),
       inflight: new Set(),
       failures: [],
-      standby: EMPTY,
+      standbys: new Set(),
+      observedBootMs: null,
       arm: { kind: 'unarmed' },
       refill: REFILL_ENABLED,
     }
     this.#runs.set(runId, run)
     // A failed start launched nothing: the next caller retries it (each caller sees the rejection itself).
     run.started.catch(() => {
-      if (this.#runs.get(runId) !== run || run.forks.size > 0 || run.standby.state !== 'empty')
-        return
+      if (this.#runs.get(runId) !== run || run.forks.size > 0 || run.standbys.size > 0) return
       this.#disarm(run)
       this.#runs.delete(runId)
     })
@@ -306,25 +311,44 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     run.arm = { kind: 'unarmed' }
   }
 
-  /** The prewarm signal aborted: stop refilling, cancel an unclaimed warming launch, dispose an idle ready fork. */
+  /** The prewarm signal aborted: stop refilling, cancel unclaimed warming launches, dispose idle ready forks. */
   #onStandbyAbort(run: LiveRun<S, K>): void {
     this.#disarm(run)
-    const slot = run.standby
+    for (const slot of [...run.standbys]) this.#release(run, slot, 'lab fork standby released')
+  }
+
+  /** Drop one standby nobody claimed: cancel its warming launch or dispose its ready fork. */
+  #release(run: LiveRun<S, K>, slot: StandbySlot<K>, reason: string): void {
     switch (slot.state) {
-      case 'empty':
-        return
       case 'warming':
         if (slot.claimant !== null) return // the claimed launch finishes for its caller
-        run.standby = EMPTY
-        slot.cancel.abort(new Error('lab fork standby released'))
+        run.standbys.delete(slot)
+        slot.cancel.abort(new Error(reason))
         return
       case 'ready':
-        run.standby = EMPTY
+        run.standbys.delete(slot)
         this.#track(run, slot.fork.dispose())
         return
       default:
         return assertNever(slot)
     }
+  }
+
+  /** Take the oldest ready standby launched for `key` out of the run (synchronous: no two callers get one fork). */
+  #takeReady(run: LiveRun<S, K>, key: K): ReadySlot<K> | undefined {
+    for (const slot of run.standbys) {
+      if (slot.state !== 'ready' || slot.key.id !== key.id) continue
+      run.standbys.delete(slot)
+      return slot
+    }
+    return undefined
+  }
+
+  /** The oldest warming standby launched for `key` that no caller holds. */
+  #unclaimedWarming(run: LiveRun<S, K>, key: K): WarmingSlot<K> | undefined {
+    for (const slot of run.standbys)
+      if (slot.state === 'warming' && slot.claimant === null && slot.key.id === key.id) return slot
+    return undefined
   }
 
   /** Track a background teardown: `disposeRun` awaits it and rethrows its failure. */
@@ -347,44 +371,30 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     // Read after the (possibly long) universe start: a patch swap meanwhile retargets the template.
     const key = this.#engine.keyOf(runId)
     if (key === undefined) return NO_LAB_TARGET
-    const slot = run.standby
+    for (const slot of [...run.standbys])
+      if (slot.key.id !== key.id) this.#release(run, slot, 'lab fork standby template changed')
+    for (let slot = this.#takeReady(run, key); slot; slot = this.#takeReady(run, key)) {
+      if ((await this.#readmit(run, slot, signal)).kind === 'admitted') {
+        if (!this.#live(runId, run)) {
+          await slot.fork.dispose()
+          return RUN_DISPOSED
+        }
+        const fork = this.#register(run, slot.fork)
+        this.#refill(runId, run, started)
+        return { kind: 'forked', fork }
+      }
+      // No longer isolated: the next standby, or the cold launch below, answers its own admission.
+      this.#track(run, slot.fork.dispose())
+    }
     let claimed: ClaimedLaunch = NO_CLAIM
-    switch (slot.state) {
-      case 'empty':
-        break
-      case 'ready':
-        run.standby = EMPTY
-        if (
-          slot.key.id === key.id &&
-          (await this.#readmit(run, slot, signal)).kind === 'admitted'
-        ) {
-          if (!this.#live(runId, run)) {
-            await slot.fork.dispose()
-            return RUN_DISPOSED
-          }
-          const fork = this.#register(run, slot.fork)
-          this.#refill(runId, run, started)
-          return { kind: 'forked', fork }
-        }
-        // Launched for a stale template, or no longer isolated: the cold launch below answers a fresh admission.
-        this.#track(run, slot.fork.dispose())
-        break
-      case 'warming':
-        if (slot.claimant !== null) break // another caller holds it: launch cold
-        if (slot.key.id === key.id) {
-          claimed = await this.#claimLaunch(run, slot, signal)
-          if (claimed.kind === 'forked') return claimed.outcome
-          if (!this.#live(runId, run)) return RUN_DISPOSED
-          break
-        }
-        run.standby = EMPTY
-        slot.cancel.abort(new Error('lab fork standby template changed'))
-        break
-      default:
-        return assertNever(slot)
+    const warming = this.#unclaimedWarming(run, key)
+    if (warming !== undefined) {
+      claimed = await this.#claimLaunch(run, warming, signal)
+      if (claimed.kind === 'forked') return claimed.outcome
+      if (!this.#live(runId, run)) return RUN_DISPOSED
     }
     const launchSignal = AbortSignal.any([signal, run.lifetime.signal])
-    const outcome = await this.#launch(runId, started, key, launchSignal).catch(
+    const outcome = await this.#launch(runId, run, started, key, launchSignal).catch(
       (error: unknown) => {
         if (claimed.kind !== 'failed' || launchSignal.aborted) throw error
         const message = `${this.#engine.label}: standby launch and its cold retry both failed`
@@ -425,15 +435,20 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     }
   }
 
-  /** Launch one fork; a failed volume clone (the launch already tore itself down) is a typed refusal, never a throw. */
+  /** Launch one fork, timing its boot; a failed volume clone (the launch already tore itself down) is a typed refusal, never a throw. */
   async #launch(
     runId: string,
+    run: LiveRun<S, K>,
     started: S,
     key: K,
     signal: AbortSignal,
   ): Promise<LabForkLaunchOutcome> {
     try {
-      return await this.#engine.launch(runId, started, key, signal)
+      const startedAt = this.#engine.now()
+      const outcome = await this.#engine.launch(runId, started, key, signal)
+      // Only a fork that booted measures a boot: a refusal answers early, whatever the app's own boot costs.
+      if (outcome.kind === 'forked') run.observedBootMs = this.#engine.now() - startedAt
+      return outcome
     } catch (error) {
       if (!(error instanceof LabVolumeCloneError)) throw error
       console.warn(`[lab] ${this.#engine.label} of run ${runId} refused: ${error.message}`)
@@ -456,7 +471,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
   }
 
   /**
-   * Re-admit a just-launched warming standby for its claimant while the slot still holds it, so the claimant's abort
+   * Re-admit a just-launched warming standby for its claimant while the run still holds it, so the claimant's abort
    * keeps handing the launch back; a new claimant that took over meanwhile gets its own check.
    */
   async #readmitForClaimant(
@@ -477,7 +492,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     }
   }
 
-  /** Hand the warming standby to this caller; its abort hands the launch back to the slot. */
+  /** Hand the warming standby to this caller; its abort hands the launch back to the run. */
   #claim(run: LiveRun<S, K>, slot: WarmingSlot<K>, signal: AbortSignal): Promise<LabForkOutcome> {
     return new Promise<LabForkOutcome>((resolve, reject) => {
       if (signal.aborted) return reject(signal.reason as unknown)
@@ -485,10 +500,8 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
         if (slot.claimant !== claimant) return
         slot.claimant = null
         // Unclaimed again with no live prewarm signal: nothing wants the launch any more.
-        if (run.standby === slot && !this.#standbyLive(run)) {
-          run.standby = EMPTY
-          slot.cancel.abort(new Error('lab fork standby released'))
-        }
+        if (run.standbys.has(slot) && !this.#standbyLive(run))
+          this.#release(run, slot, 'lab fork standby released')
         reject(signal.reason as unknown)
       }
       const claimant: StandbyClaimant = {
@@ -507,20 +520,24 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     })
   }
 
-  /** Launch one standby fork when the slot is empty and the prewarm signal is live. */
+  /** Launch standby forks up to the run's depth while the prewarm signal is live. */
   #refill(runId: string, run: LiveRun<S, K>, started: S): void {
-    if (!this.#live(runId, run) || !this.#standbyLive(run)) return
-    if (run.refill.kind === 'disabled' || run.standby.state !== 'empty') return
+    if (!this.#live(runId, run) || !this.#standbyLive(run) || run.refill.kind === 'disabled') return
     const key = this.#engine.keyOf(runId)
     if (key === undefined) return
+    const depth = resolveLabForkStandbyDepth(run.observedBootMs)
+    while (run.standbys.size < depth) this.#launchStandby(runId, run, started, key)
+  }
+
+  #launchStandby(runId: string, run: LiveRun<S, K>, started: S, key: K): void {
     const cancel = new AbortController()
     const signal = AbortSignal.any([run.lifetime.signal, cancel.signal])
-    const promise = this.#launch(runId, started, key, signal).then(
+    const promise = this.#launch(runId, run, started, key, signal).then(
       outcome => this.#settleStandby(runId, run, started, slot, outcome),
       (error: unknown) => this.#failStandby(run, slot, error),
     )
     const slot: WarmingSlot<K> = { state: 'warming', key, cancel, promise, claimant: null }
-    run.standby = slot
+    run.standbys.add(slot)
     run.inflight.add(promise)
     void promise.finally(() => run.inflight.delete(promise))
   }
@@ -546,8 +563,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
         outcome = verdict
       }
     }
-    const current = run.standby === slot
-    if (current) run.standby = EMPTY
+    const current = run.standbys.delete(slot)
     const { claimant } = slot
     slot.claimant = null
     if (outcome.kind === 'unavailable') {
@@ -573,7 +589,8 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
       this.#standbyLive(run) &&
       this.#engine.keyOf(runId)?.id === slot.key.id
     ) {
-      run.standby = { state: 'ready', key: slot.key, fork, readmit: outcome.readmit }
+      run.standbys.add({ state: 'ready', key: slot.key, fork, readmit: outcome.readmit })
+      this.#refill(runId, run, started) // this boot may just have measured slow: arm the second standby
       return 'delivered'
     }
     await this.#disposeOrphan(run, fork)
@@ -581,7 +598,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
   }
 
   #failStandby(run: LiveRun<S, K>, slot: WarmingSlot<K>, error: unknown): StandbySettled {
-    if (run.standby === slot) run.standby = EMPTY
+    run.standbys.delete(slot)
     const { claimant } = slot
     slot.claimant = null
     if (claimant !== null) claimant.reject(error)
@@ -591,7 +608,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     return 'dropped'
   }
 
-  /** A standby fork nobody claimed and the slot no longer wants: tear it down, recording any failure. */
+  /** A standby fork nobody claimed and the run no longer wants: tear it down, recording any failure. */
   async #disposeOrphan(run: LiveRun<S, K>, fork: LabForkUniverse): Promise<void> {
     await fork.dispose().catch((error: unknown) => void run.failures.push(error))
   }
@@ -603,8 +620,9 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     await Promise.allSettled([run.started])
     // Settling launches may track more teardown: wait until nothing is in flight.
     while (run.inflight.size > 0) await Promise.allSettled([...run.inflight])
-    const idle = run.standby.state === 'ready' ? [run.standby.fork] : []
-    run.standby = EMPTY
+    // Every warming launch has settled, so only ready standbys are left.
+    const idle = [...run.standbys].flatMap(slot => (slot.state === 'ready' ? [slot.fork] : []))
+    run.standbys.clear()
     const settled = await Promise.allSettled(
       [...idle, ...run.forks.values()].map(fork => fork.dispose()),
     )

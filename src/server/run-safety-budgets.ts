@@ -461,6 +461,23 @@ export function resolveOriginRestartGraceMs(
 export const LAB_COLD_BOOT_DISCOVERY_MAX_MS = 300_000
 /** Lines of a lab container's log tail folded into an HTTP discovery timeout (byte-bounded by the exit diagnostic). */
 export const LAB_BOOT_LOG_TAIL_LINES = 40 // kovo-cap: physical: boot-failure diagnostic excerpt, byte-bounded downstream
+// ---- Lab warm fork standby depth (`runtime/lab/lab-fork-run-state.ts`) ----
+/**
+ * Idle warm fork universes one run keeps booted. Each is a whole container set (fork primary, relay, cloned servers), so
+ * `maxDepth` is the memory ceiling: at most `maxDepth` idle sets per run, every container under its own cgroup limit
+ * (`MAX_LAB_CONTAINER_MEMORY_BYTES`). A run whose latest fork boot took longer than `slowBootMs` keeps `maxDepth`, so
+ * back-to-back mutating rounds overlap the refill; any other run (nothing measured yet included) keeps `defaultDepth`.
+ * Checked-out forks are never counted or capped.
+ */
+// kovo-cap: physical:LAB_FORK_STANDBY (idle per-run fork container memory bound)
+export const LAB_FORK_STANDBY_BUDGET = { defaultDepth: 1, maxDepth: 2, slowBootMs: 30_000 } as const
+
+/** Warm standby depth for a run whose latest fork boot took `observedBootMs` (`null`: none measured yet). */
+export function resolveLabForkStandbyDepth(observedBootMs: number | null): number {
+  const { defaultDepth, maxDepth, slowBootMs } = LAB_FORK_STANDBY_BUDGET
+  return observedBootMs !== null && observedBootMs > slowBootMs ? maxDepth : defaultDepth
+}
+
 // ---- C57 Rung-3: lab service memory defaults (`lab-runner.ts`; clamped by MAX_LAB_CONTAINER_MEMORY_BYTES) ----
 /**
  * Physical `--memory` default of a lab stack's primary (app) container when neither compose (`mem_limit` /

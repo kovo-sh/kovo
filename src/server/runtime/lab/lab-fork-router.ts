@@ -194,7 +194,7 @@ export type LabForkPrewarmOutcome =
 /** A run's fork port (`LabRunner.forkPortFor`). */
 export interface LabForkPort {
   fork(signal: AbortSignal): Promise<LabForkOutcome>
-  /** Start single-flight S_0 freeze and maintain 1 hot standby fork while `signal` remains unaborted. */
+  /** Start single-flight S_0 freeze and keep the warm standby (a second fork on slow boots) while `signal` is unaborted. */
   prewarm(signal: AbortSignal): Promise<LabForkPrewarmOutcome>
 }
 
@@ -352,6 +352,7 @@ export class LabForkRouter {
     this.#deps = deps
     this.#state = new LabForkRunState<ReadyStart, TemplateKey>({
       label: 'lab fork',
+      now: () => performance.now(),
       start: (runId, signal) => this.#startUniverse(runId, signal),
       keyOf: runId => {
         const template = this.#deps.templateFor(runId)

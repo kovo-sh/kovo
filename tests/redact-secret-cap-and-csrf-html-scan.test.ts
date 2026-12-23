@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
 import { isRedactionPlaceholder } from '../src/secret-redaction.ts'
+import { CSRF_HTML_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { extractCsrfFromBody } from '../src/server/core/http/csrf-extract.ts'
 import {
   compileSecretMatcher,
@@ -51,23 +52,22 @@ describe('broker CSRF HTML scan', () => {
   }
 
   // A wall-clock budget measures the host, not the scan. Instead compare the hostile flood with a 128x smaller one:
-  // a linear scan of the bounded prefix costs ~9x, a quadratic scan of the prefix ~75x and an unbounded linear scan
-  // ~125x. Batches are sized to similar wall time and interleaved so both sides see the same load; the best of 30
-  // samples per side filters scheduler and GC noise.
-  test("'<meta '.repeat(170000) costs a bounded multiple of a 128x smaller flood (no super-linear scan)", () => {
+  // both fit the 1 MiB window, so a linear scan costs ~128x and a quadratic one ~16,000x. Batches are
+  // sized to similar wall time and interleaved so both sides see the same load; the best of 30 samples per side filters scheduler and GC noise.
+  test("'<meta '.repeat(170000) costs a linear multiple of a 128x smaller flood (no super-linear scan)", () => {
     const elements = 170_000
     const hostile = '<html>' + '<meta '.repeat(elements)
     const small = '<html>' + '<meta '.repeat(Math.floor(elements / 128))
-    batchCost(hostile, 4)
+    batchCost(hostile, 1)
     batchCost(small, 128)
     let hostileBest = Number.POSITIVE_INFINITY
     let smallBest = Number.POSITIVE_INFINITY
     for (let sample = 0; sample < 30; sample++) {
-      hostileBest = Math.min(hostileBest, batchCost(hostile, 4))
+      hostileBest = Math.min(hostileBest, batchCost(hostile, 1))
       smallBest = Math.min(smallBest, batchCost(small, 128))
     }
     const ratio = hostileBest / smallBest
-    assert.ok(ratio < 32, `hostile meta flood cost ${ratio.toFixed(1)}x a 128x smaller flood`)
+    assert.ok(ratio < 1_024, `hostile meta flood cost ${ratio.toFixed(1)}x a 128x smaller flood`)
   })
 
   test('meta and hidden-input CSRF tokens in the head are still harvested', () => {
@@ -79,6 +79,39 @@ describe('broker CSRF HTML scan', () => {
     })
     const input = '<form><input type="hidden" name="_xsrf_token" value="v42"></form>'
     assert.equal(extractCsrfFromBody('text/html', input)?.value, 'v42')
+  })
+})
+
+describe('broker CSRF HTML scan window', () => {
+  /** `chars` of ordinary rendered markup ahead of the token. */
+  const filler = (chars: number): string => {
+    const row = '<div class="row"><a href="/items/1">Item</a></div>\n'
+    return row.repeat(Math.ceil(chars / row.length))
+  }
+  const FIELD = '<form><input type="hidden" name="_csrf" value="late-field"></form>'
+
+  test('a 128 KiB page yields the meta and hidden-input tokens at its end, unclipped', () => {
+    const page = `<html><body>${filler(128 * 1024)}<meta name="csrf-token" content="late-meta">${FIELD}</body></html>`
+    assert.ok(page.length > 128 * 1024 && page.length < CSRF_HTML_SCAN_BUDGETS.maxScanChars)
+    assert.deepEqual(extractCsrfFromBody('text/html', page), {
+      value: 'late-meta',
+      sourceKind: 'meta',
+      detectedName: 'csrf-token',
+      formField: { value: 'late-field', detectedName: '_csrf' },
+    })
+  })
+
+  test('the window is 1 MiB: a token past it is not read and the clip is warned', async () => {
+    assert.equal(CSRF_HTML_SCAN_BUDGETS.maxScanChars, 1_048_576)
+    const warnings: (Error & { code?: string })[] = []
+    const onWarning = (warning: Error): void => void warnings.push(warning)
+    process.on('warning', onWarning)
+    const page = filler(CSRF_HTML_SCAN_BUDGETS.maxScanChars) + FIELD
+    assert.equal(extractCsrfFromBody('text/html', page), null)
+    await new Promise(resolve => setImmediate(resolve)) // `emitWarning` delivers on a later tick
+    process.off('warning', onWarning)
+    const clip = warnings.find(w => w.code === 'KOVO_CSRF_HTML_SCAN_TRUNCATED')
+    assert.equal(clip?.message, `CSRF HTML scan clipped to 1048576 of ${page.length} chars`)
   })
 })
 

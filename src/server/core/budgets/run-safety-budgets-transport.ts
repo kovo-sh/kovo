@@ -106,13 +106,13 @@ export { MAX_JSON_PARSE_CHARS } from '../../protocol/codecs/rest.ts'
 
 /**
  * Broker CSRF harvest from HTML responses (`boundary/transport/broker-exchange-stages.ts`): `<meta>` / `<input>` tags
- * are scanned only inside the first `maxScanChars` of the body, and the tag regexes bound each interior to
- * 1,024 chars (`[^<>]{0,1024}`), so a hostile body (`'<meta '.repeat(170_000)`) stays linear. Never silent: a clipped scan emits one process warning
+ * are read only inside the first `maxScanChars` (1 MiB) of the body by the linear-time `htmlTokens` tokenizer, so a
+ * hostile body (`'<meta '.repeat(170_000)`) stays linear. Never silent: a clipped scan emits one process warning
  * (`KOVO_CSRF_HTML_SCAN_TRUNCATED`) carrying the full body length.
  */
-// kovo-cap: physical:CSRF_HTML_SCAN_BUDGETS (bounded HTML prefix + tag interior; clipped scans warn with full length)
+// kovo-cap: physical:CSRF_HTML_SCAN_BUDGETS (bounded HTML prefix; clipped scans warn with full length)
 export const CSRF_HTML_SCAN_BUDGETS = Object.freeze({
-  maxScanChars: 64 * 1024,
+  maxScanChars: 1024 * 1024,
 } as const)
 
 /**
