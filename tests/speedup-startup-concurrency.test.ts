@@ -10,6 +10,7 @@
  *  - auth-overlapped repo-sync prefetch/join and one-time worker-concurrency persistence.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -248,6 +249,35 @@ test('scan-start repo sync: abort mid-fan-out still throws (never pins a partial
       return { fullName, commitSha: 'abc', defaultBranch: 'main', warnings: [], specsUnchanged: false }
     },
   }), /run paused/)
+})
+
+function gitInitCommit(repoDir: string, origin: string | null): string {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
+  const git = (...args: string[]) => execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8', env }).trim()
+  mkdirSync(repoDir, { recursive: true })
+  git('init', '-q', '-b', 'main')
+  if (origin) git('remote', 'add', 'origin', origin)
+  git('-c', 'user.name=QA', '-c', 'user.email=qa@example.test', 'commit', '-q', '--allow-empty', '-m', 'init')
+  return git('rev-parse', '--short', 'HEAD')
+}
+
+test('scan-start repo sync: cached HEAD pin ignores an inherited GIT_DIR (hook / worktree / rebase --exec)', async t => {
+  const { dir, store } = tempStore(t, 'kovo-speedup-reposync-gitdir-')
+  const project = store.createProject(newProject.parse({ requestId: randomUUID(), name: 'Org', seeds: ['https://app.example.test'] }))
+  const run = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'GIT_DIR QA' }))
+  const fullName = 'acme/svc-pin'
+  const innerSha = gitInitCommit(join(projectReposDir(dir, project.id), fullName), `https://github.com/${fullName}.git`)
+  const outerDir = join(dir, 'outer')
+  gitInitCommit(outerDir, null)
+  execFileSync('git', ['-C', outerDir, 'checkout', '-q', '-b', 'outer-branch'])
+  using _env = withEnv({ GIT_DIR: join(outerDir, '.git'), GIT_WORK_TREE: outerDir })
+  const outcome = await syncLinkedReposAtScanStart(store, { id: run.id, projectId: project.id }, {
+    env: {},
+    hasCredential: () => true,
+    resync: async () => { throw new Error('GitHub API GET failed (502)') },
+  })
+  assert.deepEqual(outcome.repos.map(r => [r.fullName, r.source, r.commitSha, r.branch]), [[fullName, 'cached', innerSha, 'main']])
+  assert.equal(outcome.warnings[0]?.fallbackCommitSha, innerSha)
 })
 
 // ---------------------------------------------------------------------------
