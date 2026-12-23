@@ -366,7 +366,12 @@ describe('cross-site-ws-recorder sealed CDP facts (real Chromium, write -> seal 
     const app = await startApp(mode)
     apps.push(app)
     const opened = await openCrossSiteLiveOrigin(
-      { targetOrigin: app.origin, upstreams: new Map(), signal: AbortSignal.timeout(30_000) },
+      {
+        targetOrigin: app.origin,
+        upstreams: new Map(),
+        custody: { kind: 'read_only' },
+        signal: AbortSignal.timeout(30_000),
+      },
       grantFor(app.origin, 'None'),
       () => [],
     )

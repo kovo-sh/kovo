@@ -17,6 +17,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { NamedSecret } from '../../redact.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
+import type { CrossSiteTargetCustody } from '../egress/exact-origin-proxy.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { parseCookieHeaderPairs } from '../transport/broker-jar.ts'
 import { principalLineage } from '../transport/broker-jar-types.ts'
@@ -431,6 +432,7 @@ export async function runCrossSiteRead(
         scheme: crossSiteVirtualScheme(target),
         extraUpstreams: new Map(),
         wsCookies: { kind: 'unobserved' },
+        custody: { kind: 'read_only' },
       },
       signal: req.signal,
     },
@@ -480,6 +482,8 @@ export interface CrossSiteLiveOriginRequest {
   readonly targetOrigin: string
   /** Extra loopback virtual upstreams the run's browser reaches (lab aliases); empty when none. */
   readonly upstreams: VirtualUpstreamMap
+  /** Judges every hop a page of this origin sends to the target, before it leaves the proxy. */
+  readonly custody: CrossSiteTargetCustody
   readonly signal: AbortSignal
 }
 
@@ -561,6 +565,7 @@ export async function openCrossSiteLiveOrigin(
             scheme,
             extraUpstreams: req.upstreams,
             wsCookies: { kind: 'sealed', hmac: v => crossSiteCookieHmac(sessionKey, v) },
+            custody: req.custody,
           },
           req.signal,
         ),

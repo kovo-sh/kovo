@@ -293,6 +293,7 @@ describe('loopback proxy virtual upstreams', () => {
         ],
       ]),
       { kind: 'unobserved' },
+      { kind: 'read_only' },
     )
     cleanups.push(() => proxy.close())
     const auth = `Proxy-Authorization: ${proxy.authorizationHeader}\n`
@@ -359,6 +360,7 @@ describe('Mode 2 cross-site Chromium session (real Chromium)', () => {
       origin: {
         scheme: crossSiteVirtualScheme(new URL(targetOrigin)),
         extraUpstreams: new Map(),
+        custody: { kind: 'read_only' },
         wsCookies: { kind: 'unobserved' },
       },
       signal: AbortSignal.timeout(30_000),

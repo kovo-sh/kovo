@@ -65,6 +65,16 @@ export type ProveCrossSitePort =
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
+/** A round's own opener: the raw port with the round's live-write guard already bound (`prove-fork-cross-site.ts`). */
+export type GuardedCrossSitePort =
+  | {
+      readonly kind: 'bound'
+      readonly open: (
+        req: Omit<CrossSiteLiveOriginRequest, 'upstreams' | 'custody'>,
+      ) => Promise<CrossSiteLiveOriginOutcome>
+    }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
 /** The run's brokered WebSocket port (`kovo.ws`); `unavailable` => every call fails closed. */
 export type ProveWebsocketPort =
   | { readonly kind: 'bound'; readonly send: CodingProveWsSend }

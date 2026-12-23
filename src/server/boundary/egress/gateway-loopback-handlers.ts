@@ -27,7 +27,7 @@ import {
   decideVirtualHttpUpstream,
 } from './gateway-virtual-upstream.ts'
 import type { VirtualUpstream, VirtualUpstreamDecision } from './gateway-virtual-upstream.ts'
-import type { EgressGatewayHost, PinnedAddress } from './gateway-types.ts'
+import type { EgressGatewayHost, LoopbackForwardHop, PinnedAddress } from './gateway-types.ts'
 import type { EgressPolicy, LoopbackProxyPolicy } from './gateway.ts'
 import type { ConnectTunnelTap } from './ws-handshake-wire-observer.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
@@ -210,6 +210,26 @@ function virtualDialTarget(url: URL, upstream: VirtualUpstream): ValidatedDial {
   return { url, hostname: url.hostname, addresses: [{ address: upstream.host, family: 4 }] }
 }
 
+/** Whether `hop` may dial now: the policy admitted it and its client is still there. A refusal severs the client. */
+async function forwardAdmitted(
+  state: LoopbackProxyPolicy,
+  hop: LoopbackForwardHop,
+  dial: ValidatedDial,
+  client: Duplex,
+): Promise<boolean> {
+  if (state.admitForward === undefined) return true
+  try {
+    await state.admitForward(hop)
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
+    const { href: url, origin } = dial.url
+    client.destroy()
+    state.onDenied?.({ url, origin, code: 'scope_denied', reason })
+    return false
+  }
+  return !client.destroyed
+}
+
 /** ScopePolicy + SSRF / DNS-pinning validation of a non-virtual target; `null` once a denial was written. */
 async function validateLoopbackHttpTarget(
   res: ServerResponse,
@@ -319,6 +339,9 @@ export async function handleLoopbackHttpRequest(
       ? virtualDialTarget(targetUrl, virtual.upstream)
       : await validateLoopbackHttpTarget(res, targetUrl, method, policy, scopePolicy)
   if (validated === null) return
+  const hop = { kind: 'request', method, url: targetUrl } as const
+  if (virtual.kind === 'not_virtual' && !(await forwardAdmitted(state, hop, validated, req.socket)))
+    return
 
   const pinned = validated.addresses[0]!
   announcePinnedDial(policy, validated.url, pinned)
@@ -646,6 +669,7 @@ export async function handleLoopbackConnect(
     return
   }
 
+  if (!(await forwardAdmitted(state, { kind: 'tunnel' }, validated, clientSocket))) return
   const tap = state.tapConnectTunnel?.(parsed.hostHeader) ?? null
   openLoopbackConnectTunnel(tunnel, validated, parsed.port, tap)
 }

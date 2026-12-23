@@ -306,7 +306,10 @@ describe('local-lab shared explore/recon hops never destroy seeded world state',
     )
     assert.doesNotMatch(unforkable, /fork/)
 
-    const fork = async () => ({ kind: 'unavailable' as const, reason: 'engine_unforkable' })
+    const fork = async () => ({
+      kind: 'unavailable' as const,
+      reason: 'engine_unforkable' as const,
+    })
     assert.equal(reconIsolatedAlternativeOf({ kind: 'bound', port: { fork } }), 'prove_or_fork')
     assert.equal(
       reconIsolatedAlternativeOf({ kind: 'unavailable', reason: 'run_no_lab_runner' }),

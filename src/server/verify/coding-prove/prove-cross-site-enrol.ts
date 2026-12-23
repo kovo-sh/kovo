@@ -35,6 +35,7 @@ import type { CrossSitePageRecord } from './prove-cross-site-settlement.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
 import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
+import { assertNoRefusedCrossSiteHop } from './prove-fork-cross-site.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -132,6 +133,7 @@ export async function enrolCrossSitePageExchanges(
     if (ENROLLED_PAGES.has(page)) continue
     ENROLLED_PAGES.add(page)
     await page.session.close()
+    assertNoRefusedCrossSiteHop(state)
     const actor = crossSiteContextActor(page.session.browserContextId)
     for (const { exchange } of page.session.exchanges()) {
       const e = enrolableOf(exchange, page.targetOrigin)

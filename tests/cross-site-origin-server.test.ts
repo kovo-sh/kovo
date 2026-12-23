@@ -58,7 +58,12 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
     const origin = await openCrossSiteOrigin(
       TARGET,
       host.toUpperCase(),
-      { scheme: 'http:', extraUpstreams: NO_EXTRA, wsCookies: { kind: 'unobserved' } },
+      {
+        scheme: 'http:',
+        extraUpstreams: NO_EXTRA,
+        wsCookies: { kind: 'unobserved' },
+        custody: { kind: 'read_only' },
+      },
       h => {
         seenHosts.push(h)
         return (_req, res) =>
@@ -82,7 +87,12 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
     const origin = await openCrossSiteOrigin(
       TARGET,
       host,
-      { scheme: 'http:', extraUpstreams: NO_EXTRA, wsCookies: { kind: 'unobserved' } },
+      {
+        scheme: 'http:',
+        extraUpstreams: NO_EXTRA,
+        wsCookies: { kind: 'unobserved' },
+        custody: { kind: 'read_only' },
+      },
       crossSiteCanaryHandler,
       AbortSignal.timeout(5000),
     )
@@ -105,7 +115,12 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
     const server = await openCrossSiteOriginServer(
       TARGET,
       host,
-      { scheme: 'http:', extraUpstreams: NO_EXTRA, wsCookies: { kind: 'unobserved' } },
+      {
+        scheme: 'http:',
+        extraUpstreams: NO_EXTRA,
+        wsCookies: { kind: 'unobserved' },
+        custody: { kind: 'read_only' },
+      },
       AbortSignal.timeout(5000),
     )
     try {
@@ -148,7 +163,12 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
       openCrossSiteOriginServer(
         TARGET,
         'kovo-xs-1.example',
-        { scheme: 'http:', extraUpstreams: NO_EXTRA, wsCookies: { kind: 'unobserved' } },
+        {
+          scheme: 'http:',
+          extraUpstreams: NO_EXTRA,
+          wsCookies: { kind: 'unobserved' },
+          custody: { kind: 'read_only' },
+        },
         AbortSignal.timeout(5000),
       ),
       /cross_site_virtual_host_invalid/,
