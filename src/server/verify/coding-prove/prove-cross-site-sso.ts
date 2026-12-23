@@ -248,7 +248,9 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
   }
   for (const page of pages) {
     for (const msg of page.session.witness.postMessages()) {
-      if (msg.target !== 'page' || msg.data === null) continue
+      // Both witness targets carry Chromium's own `isTrusted`: the root page and every instrumented cross-site OOPIF
+      // (an app posting a token into an embedded cross-site frame). The receiver is the reporting frame's own URL.
+      if ((msg.target !== 'page' && msg.target !== 'oopif') || msg.data === null) continue
       const receiverOrigin = URL.parse(msg.frameUrl)?.origin ?? page.origin
       // Reject self-origin postMessage (a cross-site page messaging itself is never a cross-site callback).
       if (msg.origin === receiverOrigin) continue

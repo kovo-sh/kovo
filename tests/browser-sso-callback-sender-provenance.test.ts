@@ -50,14 +50,21 @@ const bearerPins = (
   ) as PinCase
 ).browserSsoPins
 
-const postMessage = (origin: string, data: string, at: number): CrossSitePostMessage => ({
-  isTrusted: true,
+const postMessage = (
+  origin: string,
+  data: string,
+  at: number,
+  target: CrossSitePostMessage['target'] = 'page',
+  frameUrl = `${RECEIVER}/`,
+  isTrusted = true,
+): CrossSitePostMessage => ({
+  isTrusted,
   origin,
-  frameUrl: `${RECEIVER}/`,
+  frameUrl,
   dataType: 'string',
   data,
   receivedAt: at,
-  target: 'page',
+  target,
 })
 
 const navigation = (url: string, at: number, redirectFollowUp: boolean, status = 200) => {
@@ -213,6 +220,29 @@ describe('browser_sso 3A callback sender provenance', () => {
     )
     assert.ok(trustedCrossSiteCallbackArtifacts([viaRedirect]).has(TOKEN))
     assert.equal(judge(viaRedirect)?.judgement.confirmed, true)
+  })
+
+  it('a relying-party postMessage into a cross-site OOPIF confirms; forged, self-sent or RP-framed ones never do', () => {
+    // The RP page is the top frame; the witnessed message lands in the embedded cross-site frame (OOPIF target).
+    const intoOopif = page([postMessage(RP, bearerJson, 1500, 'oopif', `${RECEIVER}/widget`)])
+    assert.ok(trustedCrossSiteCallbackArtifacts([intoOopif]).has(TOKEN))
+    assert.equal(judge(intoOopif)?.judgement.confirmed, true)
+
+    const forged = page([postMessage(RP, bearerJson, 1500, 'oopif', `${RECEIVER}/widget`, false)])
+    assert.equal(trustedCrossSiteCallbackArtifacts([forged]).size, 0)
+    assert.equal(judge(forged)?.judgement.reasonCode, 'sso_callback_untrusted')
+
+    const selfSent = page([postMessage(RECEIVER, bearerJson, 1500, 'oopif', `${RECEIVER}/widget`)])
+    assert.equal(trustedCrossSiteCallbackArtifacts([selfSent]).size, 0)
+    assert.equal(judge(selfSent), null, 'a self-origin OOPIF message is never a callback receipt')
+
+    // An RP-origin OOPIF receiving the RP's own message is self-origin; a same-site RP frame is not cross-site.
+    const rpFrame = page([postMessage(RP, bearerJson, 1500, 'oopif', `${RP}/frame`)])
+    assert.equal(judge(rpFrame), null)
+    const sameSiteFrame = page([
+      postMessage(RP, bearerJson, 1500, 'oopif', 'http://127.0.0.1:4200/frame'),
+    ])
+    assert.equal(judge(sameSiteFrame)?.judgement.reasonCode, 'sso_receiver_not_cross_site')
   })
 
   it('a redemption whose wire request the broker did not attest, or extended, never confirms', () => {
