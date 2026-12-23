@@ -62,7 +62,6 @@ const KNOWN_SANITIZED_DRIFT: ReadonlyMap<string, string> = new Map([
   // Pre-existing sanitizer drift made visible when the `TENANCY_PINS` table moved into inline corpus `tenancyPin`
   // blocks (these capsules were outside `loadInlineTenancyCorpus` before; no kernel or sanitizer change).
   ['c47-fp08-review-bound-cookie-handle-html-issuer', GRANT_VETO],
-  ['c47-fp08-review8-graphql-field-directive-share-token', GRANT_VETO],
   ['c53-tenancy-anon-public-pre-run-share-query-fp', GRANT_VETO],
   ['r305-c10v15-review2-anon-login-cookie-query-fp', GRANT_VETO],
   ['r305-c10v15-review2-anon-refused-cookie-relay-fp', GRANT_VETO],

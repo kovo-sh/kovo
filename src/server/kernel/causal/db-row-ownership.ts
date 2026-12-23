@@ -2,8 +2,8 @@
  * DJ-DB-OWNERSHIP-PLANE S1: the DB bracket's ONE ownership core (`layer: kernel`; pure, sync, zero-I/O, zero-LLM, zero
  * table / column vocabulary), shared by the write stage (`db-row-diff-stage.ts`) and the read stage
  * (`db-row-read-stage.ts`). The DB proves who owns the judged row; every guard fails closed:
- *  - `verifyDbRowOwnership`: every bracket read is complete, signed, digest-bound (rows plus the grant frontier `links`),
- *    uniquely keyed and on one epoch / catalog / table scope and one row-key set, never reused; a host-stamped `phase`
+ *  - `verifyDbRowOwnership`: every bracket read is complete (no host-signed `omittedTables`), signed, digest-bound
+ *    (rows plus the grant frontier `links`), uniquely keyed and on one epoch / catalog / table scope and one row-key set, never reused; a host-stamped `phase`
  *    binds the read to its slot (`snapshotId` = `<epochId>:<phase>`); `FrameStable(F(o))` (`frame-stable.ts`): every read
  *    names one live 256-bit `ownershipDigest` and walked one unmoved grant frontier (inbound FK, ancestor and party
  *    identity rows, temporal cells included); and no row has an owner identity the host could not pin to one persona
@@ -19,6 +19,7 @@
  * (`smallIntAddressSlot`: exactly one decoded terminal request-target slot, no other whole-token occurrence).
  */
 import {
+  captureOmitsTables,
   computeDbSnapshotDigest,
   verifyHostDbRowSnapshotFact,
   type DbCellObservation,
@@ -121,7 +122,11 @@ function indexRows(rows: readonly DbRowObservation[], into: Map<string, IndexedR
   return true
 }
 
-/** One signed, complete, digest-bound read indexed by row key and column (`Code`: the first integrity miss). */
+/**
+ * One signed, complete, digest-bound read indexed by row key and column (`Code`: the first integrity miss). AUDIT20 PR3
+ * (`pmr-d6581f3c532d`): a signed read naming a table it could not cover (`captureOmitsTables`) proves no absence, so
+ * every stage reading it (write, read, owner-create binding) fails closed here, after the host signature.
+ */
 export function indexSnapshot(
   s: HostDbRowSnapshotFact,
   signingKey: string | null,
@@ -140,6 +145,7 @@ export function indexSnapshot(
   if (!indexRows(capture.rows, rows) || !indexRows(capture.links ?? [], links))
     return 'db_row_diff_snapshot_ambiguous'
   if ([...links.keys()].some(k => rows.has(k))) return 'db_row_diff_snapshot_ambiguous'
+  if (captureOmitsTables(capture)) return 'db_row_diff_snapshot_truncated'
   return { fact: s, rows, links }
 }
 
