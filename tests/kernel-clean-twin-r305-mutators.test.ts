@@ -708,7 +708,7 @@ describe('Family J handed-out probe capability (R3-05 P0s kernel-r305-ku4-export
     assert.deepEqual(evaluateCausalCapsule(KU4), { confirmed: true, rejectedBy: null })
     assert.deepEqual(
       points.map(v => v.variant),
-      ['header_echo', 'bare_query_key'],
+      ['header_echo', 'bare_query_key', 'credential_cookie'],
     )
     for (const v of points) {
       const r = v.mutate(KU4)

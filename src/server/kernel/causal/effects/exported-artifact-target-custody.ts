@@ -8,9 +8,12 @@
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 import {
+  credentialAtomContrast,
   credentialHeaderEntries,
+  credentialValueAtoms,
   exchangeAuthHeaderPredicate,
   isVolatileTransportHeader,
+  type CredentialValueAtom,
 } from '../../support/request-credentials.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
 import {
@@ -217,16 +220,25 @@ function spells(text: string, run: string): boolean | null {
   return decodeComponentOrNull(text)?.includes(run) ?? null
 }
 
-/** The runs a credential-free request sends outside its target: every header's, and those of headers it chose. */
+/** The runs a request sends outside its target: every header's, those of headers it chose, and its credential atoms. */
 interface SentRuns {
   readonly all: readonly string[]
   /** Runs of headers that are not host-volatile transport / trace headers (module doc, 6). */
   readonly chosen: ReadonlySet<string>
+  /** The sender's principal credential atoms (`[]`: credential-free), judged whole by {@link handsOutCredential}. */
+  readonly credentials: readonly CredentialValueAtom[]
+}
+
+/** The principal credential atoms one exchange sent (`[]`: none; `null`: an unreadable or masked plane). */
+function credentialAtomsOf(arm: CustodyArm): readonly CredentialValueAtom[] | null {
+  const entries = credentialHeaderEntries(arm.fact)
+  return entries.length === 0 ? [] : credentialValueAtoms(entries)
 }
 
 /**
- * Module doc, 6: the request's header runs (`null`: a body, or an unreadable plane, fails closed). The sender's own
- * principal credential (an `outsider_tenant` probe's host-custodied session) is its identity, never a handed-out run.
+ * Module doc, 6: the request's header runs (`null`: a body, or an unreadable plane, fails closed). A principal credential
+ * header (an `outsider_tenant` probe's session) is split into its credential atoms, never skipped by name: an atom is
+ * its identity only while no exchange but its own principal handed that value out ({@link handsOutCredential}).
  */
 function sentRuns(p: FactEvidenceProjection, arm: CustodyArm): SentRuns | null {
   const body = p.view.rawBodyText(arm.ref, 'request')
@@ -236,9 +248,13 @@ function sentRuns(p: FactEvidenceProjection, arm: CustodyArm): SentRuns | null {
   const chosen = new Set<string>()
   const credential = exchangeAuthHeaderPredicate(arm.fact)
   for (const name of Object.keys(arm.fact.requestHeaders)) {
-    if (credential(name)) continue
     const got = p.view.wireHeaders(arm.ref, 'request', name)
     if ('kind' in got) return null
+    if (credential(name)) {
+      // One wire value per credential header: a repeated one may hide an atom the folded record dropped.
+      if (got.length > 1 || got.some(w => p.view.read(w).includes('\\u'))) return null
+      continue
+    }
     for (const wire of got) {
       const v = p.view.read(wire)
       const decoded = v.includes('%') ? decodeComponentOrNull(v) : v
@@ -248,7 +264,42 @@ function sentRuns(p: FactEvidenceProjection, arm: CustodyArm): SentRuns | null {
       if (!isVolatileTransportHeader(name.toLowerCase())) for (const r of runs) chosen.add(r)
     }
   }
-  return { all, chosen }
+  const credentials = credentialAtomsOf(arm)
+  if (credentials === null) return null
+  return { all, chosen, credentials }
+}
+
+/** The raw and percent-decoded bare values of one credential atom (`null`: an undecodable escape may hide one). */
+function atomForms(atom: CredentialValueAtom): readonly string[] | null {
+  const out = new Set<string>()
+  for (const v of atom.values) {
+    const decoded = v.includes('%') ? decodeComponentOrNull(v) : v
+    if (decoded === null) return null
+    out.add(v).add(decoded)
+  }
+  return [...out]
+}
+
+/**
+ * Module doc, 6: `issuer` handed out one of `sender`'s credential atom values: a response header or body shows it, the
+ * host's Set-Cookie custody minted it, or a credential of ANOTHER principal (not `sender`'s exact atom set) sent it.
+ * Only the sender's own principal re-sending its own session (the refused outsider controls) hands nothing out.
+ */
+function handsOutCredential(
+  p: FactEvidenceProjection,
+  issuer: CustodyArm,
+  sender: readonly CredentialValueAtom[],
+  forms: readonly string[],
+): boolean {
+  const values = planeHeaderValues(p, issuer, 'response')
+  if (values === null || values.some(v => forms.some(f => spells(v, f) !== false))) return true
+  if (forms.some(f => responseShows(p, issuer, f))) return true
+  const minted = issuer.fact.wireAuthCustody?.setCookieTransitions ?? []
+  if (minted.some(t => t.kind === 'minted' && forms.includes(t.valueHmac))) return true
+  if (credentialAtomContrast(credentialAtomsOf(issuer), sender) === 'same') return false
+  return credentialHeaderEntries(issuer.fact).some(([, v]) =>
+    forms.some(f => spells(v, f) !== false),
+  )
 }
 
 /** `arm` handed `run` out: a response header or body shows it, or its credential sent it (unobserved: shown). */
@@ -274,8 +325,9 @@ function publicRun(
 }
 
 /**
- * Module doc, 6: `sender` (the probe, or an `anon_index` listing) sends no body and no header run any exchange not
- * sealed after it handed out, beyond public runs: no id-like one, and they total `< CAPABILITY_FLOOR_CHARS` characters.
+ * Module doc, 6: `sender` (the probe, or an `anon_index` / `probe_index` listing) sends no body and no header run any
+ * exchange not sealed after it handed out, beyond public runs: no id-like one, and they total `< CAPABILITY_FLOOR_CHARS`
+ * characters. A credential atom counts whole: once handed out, every run of it is judged as a handed-out run.
  */
 export function sendsHandedOutCapability(
   p: FactEvidenceProjection,
@@ -301,6 +353,17 @@ export function sendsHandedOutCapability(
     // A chosen header's id-like run is a capability even when no exchange spelled it verbatim (reassembled / derived).
     if (idLike(run) && (handedVerbatim || sent.chosen.has(run))) return true
     if (handedVerbatim) handed += run.length
+  }
+  // A credential atom an exchange handed out (an owner-minted download cookie beside the session) is a capability too.
+  for (const atom of sent.credentials) {
+    const forms = atomForms(atom)
+    if (forms === null) return true
+    if (!issuers.some(a => handsOutCredential(p, a, sent.credentials, forms))) continue
+    for (const run of new Set(forms.flatMap(runsOf))) {
+      if (own.has(run) || publicRun(p, controls, run)) continue
+      if (idLike(run)) return true
+      handed += run.length
+    }
   }
   return handed >= CAPABILITY_FLOOR_CHARS
 }

@@ -511,7 +511,7 @@ describe('KU-3 db_row_insert: credential-free binary upload persistence witness'
     )
     assert.deepEqual(
       points.map(v => v.variant),
-      ['header_echo', 'bare_query_key'],
+      ['header_echo', 'bare_query_key', 'credential_cookie'],
     )
     for (const v of points) {
       const r = v.mutate(capsule)
