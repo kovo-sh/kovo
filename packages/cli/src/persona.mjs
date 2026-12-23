@@ -9,7 +9,9 @@ import { describeSignInObservation, parseSignInObservation, signInObservationFix
 import { clerkTestAddress, createClerkUser, newClerkPassword, personaClerk, registerLabSignIn } from './lab-clerk.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
-import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, sentCredentialKey } from './persona-duplicates.mjs'
+import {
+  duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInEmail, sentCredentialKey,
+} from './persona-duplicates.mjs'
 import { personaCoverage, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { RpcServerError, resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand, labForCwd } from './runs.mjs'
@@ -559,11 +561,31 @@ function signInRemediation(outcome, persona, projectId, retry) {
 /**
  * @typedef {{ outcome: string, origin: string | null, path: string | null, httpStatus: number | null,
  *   retryAfterSec: number | null, signIn: import('./persona-sign-in-observed.mjs').SignInObservation | null }} SignInCheck
- *   `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
+ *   `path` and `httpStatus`: the check page and its own status, null when it was never opened (a sign-in that failed first
+ *   has its page and status in `signIn`); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
  * @typedef {{ status: 'ok' | 'inconclusive' | 'error', message: string, check: SignInCheck,
  *   fixes: { text: string, command: string | null }[], facts: string | null }} SignInVerdict
- *   `facts`: the message without its advice when that advice is about the secret, else null
+ *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
+ *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
+ * @typedef {{ waitedSec: number, retried: true }} RateLimitWait the app rate limited the first check, Kovo waited as long as
+ *   it asked and checked again (the verdict is the second check's)
+ * @typedef {{ persona: PersonaView, verdict: SignInVerdict, rateLimit: RateLimitWait | null }} CheckedPersona
  */
+
+/** A check that never opened a page. @param {string} outcome @returns {SignInCheck} */
+const unopenedCheck = outcome =>
+  ({ outcome, origin: null, path: null, httpStatus: null, retryAfterSec: null, signIn: null })
+
+/**
+ * The verdict of a persona whose sign-in email another persona already has: Kovo asks for no sign-in, which would only
+ * spend the app's own sign-in limit. Null for any other persona. {@link withDuplicate} adds the account and the fix.
+ * @param {PersonaView[]} personas @param {PersonaView} persona @returns {SignInVerdict | null}
+ */
+function knownRepeat(personas, persona) {
+  if (!repeatsSignInEmail(personas, persona)) return null
+  const facts = `Kovo did not sign ${persona.handle} in, because the project already has this account.`
+  return { status: 'error', message: facts, check: unopenedCheck('duplicate'), fixes: [], facts }
+}
 
 /**
  * Sign in as one persona on the server and say its verdict (`ok` signed in; `inconclusive` looked like anonymous;
@@ -586,10 +608,11 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
     // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
     if (!(error instanceof RpcServerError)) throw error
     // The server's words are said once, in the message.
-    const check = { outcome: 'failed', origin: null, path: null, httpStatus: null, retryAfterSec: null, signIn: null }
-    const facts = `Persona ${persona.handle} did not sign in: ${error.message}`
-    const message = `${facts} ${signInNextStep('failed', persona)}`
-    return { status: 'error', message, check, fixes: signInRemediation('failed', persona, project.projectId, retry), facts }
+    const message = `Persona ${persona.handle} did not sign in: ${error.message} ${signInNextStep('failed', persona)}`
+    return {
+      status: 'error', message, check: unopenedCheck('failed'),
+      fixes: signInRemediation('failed', persona, project.projectId, retry), facts: `Persona ${persona.handle} did not sign in.`,
+    }
   }
   const check = {
     outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
@@ -644,7 +667,9 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
       { text: `Otherwise test a page the browser session opens: ${again} --verify-path /<path>`, command: null },
     ], facts: null }
   }
-  const facts = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.${observed}${saw}`
+  // A check page that was never opened is not where the sign-in failed.
+  const at = check.httpStatus === null ? '' : ` at ${where}`
+  const facts = `Persona ${persona.handle} did not sign in (${check.outcome})${at}.${observed}${saw}`
   return {
     status: 'error', message: `${facts} ${signInNextStep(check.outcome, persona)}`, check,
     fixes: signInRemediation(check.outcome, persona, project.projectId, retry),
@@ -668,16 +693,16 @@ function withDuplicate(verdict, handle, duplicate, projectId) {
 /**
  * Which of the just-checked personas repeat an account, read from the checks the server has just recorded. A failed check
  * clears who the persona was, so a failed one keeps the identity its last good check proved.
- * @param {PersonaView[]} before @param {PersonaView[]} after @param {{ persona: PersonaView, verdict: SignInVerdict }[]} done
+ * @param {PersonaView[]} before @param {PersonaView[]} after @param {CheckedPersona[]} done
  * @param {string} projectId
  */
 function markDuplicates(before, after, done, projectId) {
   const failed = new Set(done.filter(({ verdict }) => verdict.status !== 'ok').map(({ persona }) => persona.id))
-  return done.map(({ persona, verdict }) => {
+  return done.map(({ persona, verdict, rateLimit }) => {
     const known = after.map(p => (p.id === persona.id && failed.has(p.id) ? before.find(b => b.id === p.id) ?? p : p))
     const duplicate = duplicateOf(known, persona.id)
     return {
-      persona, duplicateOf: duplicateHandles(duplicate),
+      persona, rateLimit, duplicateOf: duplicateHandles(duplicate),
       verdict: withDuplicate(verdict, persona.handle, duplicate, projectId),
     }
   })
@@ -686,35 +711,45 @@ function markDuplicates(before, after, done, projectId) {
 /**
  * Check several personas one after another, waiting as long as a rate-limiting server asks before the next sign-in. A
  * throttled persona is checked again after that wait; when the server throttles it even then, waiting as asked did not
- * help, so that is its verdict.
- * @param {PersonaView[]} personas @param {(persona: PersonaView) => Promise<SignInVerdict>} check
- * @returns {Promise<{ persona: PersonaView, verdict: SignInVerdict }[]>}
+ * help, so that is its verdict. A persona with a `known` verdict needs no sign-in, so nothing waits for it.
+ * @param {PersonaView[]} personas @param {(persona: PersonaView) => SignInVerdict | null} known
+ * @param {(persona: PersonaView) => Promise<SignInVerdict>} check @returns {Promise<CheckedPersona[]>}
  */
-async function checkInTurn(ctx, personas, check) {
+async function checkInTurn(ctx, personas, known, check) {
   const waitAsAsked = async (/** @type {number | null} */ seconds, /** @type {PersonaView} */ next) => {
     if (seconds === null) return
     ctx.err(`The app is rate limiting sign-ins: waiting ${seconds} s as it asked, then testing ${next.handle}.`)
     await ctx.sleep(seconds * 1000)
   }
+  /** @type {CheckedPersona[]} */
   const done = []
   /** @type {number | null} */
   let asked = null
   for (const persona of personas) {
+    const settled = known(persona)
+    if (settled !== null) {
+      done.push({ persona, verdict: settled, rateLimit: null })
+      continue
+    }
     await waitAsAsked(asked, persona)
     let verdict = await check(persona)
+    /** @type {RateLimitWait | null} */
+    let rateLimit = null
     if (verdict.check.retryAfterSec !== null) {
+      rateLimit = { waitedSec: verdict.check.retryAfterSec, retried: true }
       await waitAsAsked(verdict.check.retryAfterSec, persona)
       verdict = await check(persona)
     }
     asked = verdict.check.retryAfterSec
-    done.push({ persona, verdict })
+    done.push({ persona, verdict, rateLimit })
   }
   return done
 }
 
 /**
  * `kovo persona test <handle|id>... [--origin <url>] [--verify-path <path>]`: check that each named persona signs in.
- * One persona answers `data.check`; several answer `data.checks`, one entry each.
+ * One persona answers `data.check`; several answer `data.checks`, one entry each, with the wait of a rate-limited one in
+ * `rateLimit`. A persona whose sign-in email another one has is reported as its duplicate without a sign-in.
  */
 export function cmdPersonaTest(ctx, flags, positionals) {
   return agentCommand(ctx, flags, 'persona test', async agentEmit => {
@@ -728,11 +763,13 @@ export function cmdPersonaTest(ctx, flags, positionals) {
     const personas = [...new Map(named.map(p => [p.id, p])).values()]
     const words = agentEmit === null ? 'quote' : 'refer'
     const check = (/** @type {PersonaView} */ persona) => checkSignIn(ctx, conn, flags, project, persona, words)
+    const before = personaViews(detail)
+    const known = (/** @type {PersonaView} */ persona) => knownRepeat(before, persona)
     const checked = personas.length === 1
-      ? [{ persona: personas[0], verdict: await check(personas[0]) }]
-      : await checkInTurn(ctx, personas, check)
+      ? [{ persona: personas[0], verdict: known(personas[0]) ?? await check(personas[0]), rateLimit: null }]
+      : await checkInTurn(ctx, personas, known, check)
     const after = personaViews(await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId }))
-    const done = markDuplicates(personaViews(detail), after, checked, project.projectId)
+    const done = markDuplicates(before, after, checked, project.projectId)
     if (done.length === 1) {
       const [{ persona, verdict, duplicateOf: repeats }] = done
       const data = { projectId: project.projectId, persona, check: verdict.check, duplicateOf: repeats }
@@ -753,8 +790,8 @@ export function cmdPersonaTest(ctx, flags, positionals) {
     const message = agentEmit === null
       ? [summary, ...noted.map(({ verdict }) => verdict.message)].join('\n')
       : noted.length === 0 ? summary : `${summary} Read each message in data.checks.`
-    const checks = done.map(({ persona, verdict, duplicateOf: repeats }) => (
-      { persona, status: verdict.status, message: verdict.message, check: verdict.check, duplicateOf: repeats }))
+    const checks = done.map(({ persona, verdict, rateLimit, duplicateOf: repeats }) => (
+      { persona, status: verdict.status, message: verdict.message, check: verdict.check, rateLimit, duplicateOf: repeats }))
     return emit(status, message, { projectId: project.projectId, checks }, noted.flatMap(({ persona, verdict }) =>
       verdict.fixes.map(fix => ({ ...fix, text: `${persona.handle}: ${fix.text}` }))))
   })

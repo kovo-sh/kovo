@@ -131,16 +131,17 @@ async function kovo(t, personas, answer = () => ({})) {
 
 const removeEve = `kovo persona remove eve --project ${PROJECT} --json`
 
-test('a refused sign-in of a repeated account names the account and asks for a different user', async t => {
+test('an account that repeats a sign-in email is reported without a sign-in and asks for a different user', async t => {
   const people = [
     login('alice', 'alice@app-a.test', ok('credential:c1')),
     login('eve', 'ALICE@app-a.test', null, 'org-b'),
   ]
-  const cli = await kovo(t, people, () => ({ error: 'The broker sent no request.' }))
+  const cli = await kovo(t, people, () => assert.fail('no sign-in is asked for'))
   const env = await cli.test('eve')
   assert.equal(env.status, 'error')
   assert.deepEqual(env.data.duplicateOf, ['alice'])
-  assert.match(env.data.message, /The broker sent no request\. eve is the same account as alice/)
+  assert.equal(env.data.check.outcome, 'duplicate')
+  assert.match(env.data.message, /already has this account\. eve is the same account as alice/)
   assert.match(env.data.message, /replace eve with a different user/)
   assert.doesNotMatch(JSON.stringify(env), /with a fresh secret/)
   assert.deepEqual(

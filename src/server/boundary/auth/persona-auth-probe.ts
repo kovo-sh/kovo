@@ -87,8 +87,10 @@ interface PersonaAuthTestResult {
   ok: boolean
   outcome: PersonaAuthTestOutcome
   origin: string
+  /** The check page; a sign-in that failed first never opened it (its own page and status are in `signIn`). */
   path: string
-  status: number
+  /** The check page's HTTP status; null when it was never opened. */
+  status: number | null
   durationMs: number
   authHint: string
   /** What the browser sign-in saw when it failed (step, page, status, rendered inputs); null otherwise. */
@@ -300,7 +302,7 @@ async function signInAgain(
         outcome: 'refused',
         origin,
         path: initialPath,
-        status: 0,
+        status: null,
         durationMs: 0,
         authHint: scrub(err.message),
         signIn: null,
@@ -314,7 +316,7 @@ async function signInAgain(
         outcome: 'rate_limited',
         origin,
         path: initialPath,
-        status: err.observation?.httpStatus ?? 0,
+        status: null,
         durationMs: 0,
         authHint: scrub(err.message),
         signIn: err.observation,
@@ -329,7 +331,7 @@ async function signInAgain(
         outcome: 'rejected',
         origin,
         path: initialPath,
-        status: err.observation?.httpStatus ?? 0,
+        status: null,
         durationMs: 0,
         authHint: scrub(err.message),
         signIn: err.observation,
@@ -345,7 +347,7 @@ async function signInAgain(
         outcome: blocked ? 'blocked' : 'failed',
         origin,
         path: initialPath,
-        status: err.observation.httpStatus ?? 0,
+        status: null,
         durationMs: 0,
         authHint: scrub(err.message),
         signIn: err.observation,

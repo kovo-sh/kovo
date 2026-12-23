@@ -402,7 +402,7 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
         [persona.id]: {
           status: res.ok ? 'ok' : 'warn',
           outcome: res.outcome,
-          message: `HTTP ${res.status} (${res.durationMs}ms) · ${res.authHint}`,
+          message: res.status === null ? res.authHint : `HTTP ${res.status} (${res.durationMs}ms) · ${res.authHint}`,
         },
       }))
     } catch (err) {
