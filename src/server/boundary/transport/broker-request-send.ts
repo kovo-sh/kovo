@@ -190,6 +190,33 @@ export function preWireAnonReplayHeaders(
   return asRawCallerHeaders(headers)
 }
 
+/**
+ * A host control's headers with its proactive negotiation aligned to a recorded probe (COUNCIL-ARM-IDENTITY W0-NEG):
+ * when the `control` lines whose lowercased name `isNegotiationName` accepts already carry exactly the `recorded`
+ * ones (the probe's recorded wire request headers; folded name and value, repeats counted) the control is kept as is;
+ * otherwise those control lines are dropped and every such recorded line is copied verbatim, name casing and repeats
+ * included, so a browser probe's `Accept: text/html,...` / `Accept-Language` rides its control and a fetch probe's
+ * absent `Accept` stays absent. A vault-redacted recorded value is never replayed (the control then carries none: the
+ * kernel's exact negotiation match fails closed). `isNegotiationName` is the kernel's proactive negotiation grammar.
+ */
+export function withRecordedNegotiation(
+  control: HeaderBag,
+  recorded: HeaderBag,
+  isNegotiationName: (lower: string) => boolean,
+): RawCallerHeaders {
+  const negotiation = (bag: HeaderBag): [string, string][] =>
+    Object.entries(bag ?? {}).filter(([name]) => isNegotiationName(name.trim().toLowerCase()))
+  const folded = (lines: readonly [string, string][]): string =>
+    JSON.stringify(lines.map(([name, value]) => JSON.stringify([name.trim().toLowerCase(), value])).sort())
+  const want = negotiation(recorded)
+  if (folded(negotiation(control)) === folded(want)) return asRawCallerHeaders(control ?? {})
+  const headers = new Map<string, string>()
+  for (const [name, value] of Object.entries(control ?? {}))
+    if (!isNegotiationName(name.trim().toLowerCase())) headers.set(name, value)
+  for (const [name, value] of want) if (!isVaultRedactedWireValue(value)) headers.set(name, value)
+  return asRawCallerHeaders(Object.fromEntries(headers))
+}
+
 /** A recorded wire value the vault redacted (`[persona:<handle>:secret]`, `[redacted:...]`): never replayed. */
 function isVaultRedactedWireValue(value: string): boolean {
   return value.includes('[persona:') || value.includes('[redacted')

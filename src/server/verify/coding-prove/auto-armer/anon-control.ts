@@ -45,6 +45,7 @@ import {
   csrfSurfaceStatus,
   type RoundEphemeralJarClass,
 } from '../../../boundary/transport/broker-jar-csrf-preflight.ts'
+import { negotiationPlanesBind } from '../../../kernel/support/negotiation-binding.ts'
 import { anonControlPlacedFor, type AnonControlPlan } from '../prove-arm-plan.ts'
 import { synthesizeChainDecoy } from '../prove-chain-ablation.ts'
 import { mintHandle } from '../prove-host-mints-nonauthz.ts'
@@ -173,7 +174,12 @@ export async function runIsolatedAnonControl(
   )
   // A post-probe swapped control is host-fresh (`V` never sat on the wire): a script's `M`-bearing call never stands in.
   const parityStandsIn = writeCanary === null || plan.placement === 'before_probe'
-  if (parityStandsIn && sameOp.some(e => read || e.requestBody === parityBody)) return
+  // W0-NEG: a script anon call stands in only on the probe's own proactive negotiation plane (a one-sided or differing
+  // `Accept` never binds in the kernel); else the host sends its control, aligned to the probe's recorded negotiation.
+  const standsIn = (e: RecordedRoundExchange): boolean =>
+    (read || e.requestBody === parityBody) &&
+    negotiationPlanesBind(Object.entries(e.requestHeaders), Object.entries(probe.requestHeaders)).ok
+  if (parityStandsIn && sameOp.some(standsIn)) return
   if (sameOp.length > 0) count('coding_prove.anon_control.body_parity_resent')
   if (plan.placement === 'before_probe') {
     // The destructive probe already ran: a replay now can never witness the object; the kernel judges the gap.
