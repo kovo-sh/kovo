@@ -13,7 +13,10 @@ import { test } from 'node:test'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { newRoundExecLedgers } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { runForkUniverseBinding } from '../src/server/orchestration/run-session.ts'
+import {
+  runForkUniverseBinding,
+  startRunForkPrewarm,
+} from '../src/server/orchestration/run-fork-prewarm.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 
 test('newRoundExecLedgers builds no hard-wired detached port', () => {
@@ -51,9 +54,9 @@ test('the kovo SDK surface advertises kovo.fork / kovo.raceFork only over the li
     'used',
   ])
   assert.equal(fork.active.kind, 'canonical')
-  // pmr-7c16aefc05ef: binding a live fork port starts its depth-1 standby prewarm on the session signal (never hollow).
+  // pmr-7c16aefc05ef: the bound fork port's depth-1 standby prewarm is started (never hollow) on the run signal by
+  // the post-seed `startRunForkPrewarm`, and its failure is surfaced as a run event, never swallowed.
   const prewarmed: AbortSignal[] = []
-  const failures: unknown[] = []
   const boom = new Error('standby launch failed')
   const port: LabForkPort = {
     prewarm: async signal => {
@@ -62,25 +65,32 @@ test('the kovo SDK surface advertises kovo.fork / kovo.raceFork only over the li
     },
     fork: async () => ({ kind: 'unavailable', reason: 'no_lab_db' }),
   }
-  const session = new AbortController()
-  const bound = runForkUniverseBinding(
-    { forkPortFor: () => port },
-    'run-1',
-    { kind: 'lab' },
-    session.signal,
-    error => failures.push(error),
-  )
+  const bound = runForkUniverseBinding({ forkPortFor: () => port }, 'run-1', { kind: 'lab' })
   assert.equal(bound.kind === 'bound' && bound.port, port)
-  assert.deepEqual(prewarmed, [session.signal])
-  await Promise.resolve()
-  await Promise.resolve()
-  assert.deepEqual(failures, [boom])
+  assert.equal(prewarmed.length, 0, 'binding alone never prewarms (post-seed only)')
+  const run = new AbortController()
+  const events: { kind: string; detail: Record<string, unknown> | undefined }[] = []
+  const handle = startRunForkPrewarm({
+    runId: 'run-1',
+    forkUniverse: bound,
+    sourceKind: 'llm',
+    runSignal: run.signal,
+    event: (kind, _message, detail) => void events.push({ kind, detail }),
+  })
+  await handle.done
+  assert.equal(prewarmed.length, 1)
+  assert.equal(prewarmed[0]!.aborted, false)
+  run.abort()
+  assert.equal(prewarmed[0]!.aborted, true, 'the standby signal follows the run signal')
   assert.deepEqual(
-    runForkUniverseBinding(undefined, 'run-1', { kind: 'lab' }, session.signal, error => {
-      throw error
-    }),
-    { kind: 'unavailable', reason: 'run_no_lab_runner' },
+    events.map(e => e.kind),
+    ['fork_prewarm.started', 'fork_prewarm.failed'],
   )
+  assert.equal(events[1]!.detail?.error, boom.message)
+  assert.deepEqual(runForkUniverseBinding(undefined, 'run-1', { kind: 'lab' }), {
+    kind: 'unavailable',
+    reason: 'run_no_lab_runner',
+  })
   // P8B-1: `smtp` / `webhook` ride the live `ProveHostCore.planeCaptures` port (`LabRunner.extPlaneCapturesFor`).
   assert.match(
     dts,
