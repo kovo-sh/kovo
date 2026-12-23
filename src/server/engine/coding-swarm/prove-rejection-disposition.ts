@@ -4,7 +4,8 @@
  * `(method, pathTemplate, oracle)`. Only `confirmed` / `not_applicable` settle an operation; a setup gap (open,
  * script error, missing prerequisite) and a transport-transient verdict leave it owed. A `GET` verdict never keys the
  * `PATCH` on the same path, and a prove whose `opId` is not `METHOD /path` has no operation key (it settles nothing);
- * a flagless `kovo.prove(...)` confirmation keys on its receipt's attested probe method + path template.
+ * a flagless `kovo.prove(...)` confirmation keys on its receipt's attested probe method + path template, and a flagless
+ * rejection on its `decisive.probe` (host-anchored probe only, never a positional fallback).
  * `kind` is the ONE disposition every consumer renders (the `--prove` header's `[<kind>]`);
  * no second class (e.g. the C96 diagnostic's own setup-gap / enforced tag) is forwarded beside it.
  */
@@ -14,10 +15,12 @@ import {
 } from '../../core/coverage/prove-outcome-classifier.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type {
+  ProofDecisiveProbe,
   ProofScriptInput,
   ProofScriptOutcome,
   ProofScriptTimelineExchange,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { foldHostMarkers } from '../../core/url/host-marker-path.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
@@ -100,7 +103,7 @@ function operationKeyFrom(op: string, oracle: string): string | null {
   const method = canonicalMethod(op.slice(0, space))
   const path = op.slice(space + 1).trim()
   if (!path.startsWith('/') || path.includes(' ')) return null
-  return `${method} ${normalizePathTemplate(path)} ${oracle}`
+  return `${method} ${normalizePathTemplate(foldHostMarkers(path))} ${oracle}`
 }
 
 /**
@@ -119,12 +122,30 @@ export function settledOracleOf(
 }
 
 /** The settled verdict's host-attested facts the operation key reads when the prove named no `--op`. */
-type AttestedOperation = Pick<ProofScriptOutcome, 'probeMethod' | 'pathTemplate'> &
+type AttestedOperation = Pick<
+  ProofScriptOutcome,
+  'probeMethod' | 'pathTemplate' | 'decisive'
+> &
   Partial<Pick<ProofScriptOutcome, 'oracle'>>
+
+/** The key of a rejection's decisive probe; `null` without a host anchor or a sound wire route (fail closed). */
+function rejectedProbeKeyOf(probe: ProofDecisiveProbe, oracle: string): string | null {
+  switch (probe.probeAnchor) {
+    case 'tagged':
+    case 'adjudicated':
+      return probe.wireRoute === null
+        ? null
+        : operationKeyFrom(`${probe.probeMethod} ${probe.wireRoute}`, oracle)
+    case 'none':
+      return null
+    default:
+      return assertNever(probe.probeAnchor, 'ProofDecisiveProbe.probeAnchor')
+  }
+}
 
 /**
  * The operation key: the `opId` the prove named, else (a flagless `kovo.prove(...)` script names none) the confirmed
- * receipt's host-attested `<probe METHOD> <path template>`. A universal proof keys under the oracle its set settlement
+ * receipt's host-attested `<probe METHOD> <path template>`, else the rejection's own decisive probe. A universal proof keys under the oracle its set settlement
  * confirmed through (the verdict's `oracle`), never the `universal` placeholder.
  */
 function operationKeyOf(
@@ -135,7 +156,9 @@ function operationKeyOf(
   const op = input.opId?.trim()
   if (op !== undefined) return operationKeyFrom(op, oracle)
   const { probeMethod: method, pathTemplate: template } = outcome
-  return method && template ? operationKeyFrom(`${method} ${template}`, oracle) : null
+  if (method && template) return operationKeyFrom(`${method} ${template}`, oracle)
+  const probe = outcome.decisive?.probe ?? null
+  return probe === null ? null : rejectedProbeKeyOf(probe, oracle)
 }
 
 /**
