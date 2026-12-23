@@ -255,10 +255,10 @@ const UNRECOGNIZED_RPC_MEMBER: WsMemberOutcome = Object.freeze({
 
 /**
  * THE reading of a frame / reply `error` member: it signals a failure unless absent, `null`, or the literal `false`
- * (`{ error: false, data }` / `{ result, error: false }` are success shapes). Fail closed: any other value (`0`, `""`,
- * `{}`) signals an error.
+ * (`{ error: false, data }` / `{ result, error: false }` are success shapes); the public-route veto reads batch items
+ * through it too. Fail closed: any other value (`0`, `""`, `{}`) signals an error.
  */
-function errorSignals(err: unknown): boolean {
+export function errorSignals(err: unknown): boolean {
   return err !== undefined && err !== null && err !== false
 }
 
