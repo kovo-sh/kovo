@@ -110,12 +110,15 @@ describe('code graph on the run-shared plane', () => {
     assert.equal(c['surface.code_graph.built'], undefined)
     assert.equal(c['surface.mounted'], 1, 'the topology docs were still seeded')
     const failedPlane = { hostDir: broken, mountedAt: '/kovo-shared' }
-    assert.equal(codeGraphOpeningLine(failedPlane, 'child_audit'), '')
+    assert.match(
+      codeGraphOpeningLine(failedPlane, 'child_audit'),
+      /^Code graph: unavailable for this whole run \(build failed: E\w+ \(rename\)\); use rg/,
+    )
     const r = runKovoGraphBuiltin(failedPlane, ['overview'], undefined)
     assert.equal(r.exitCode, 1)
     assert.match(
       r.text,
-      /no code graph on this run's plane yet \(\/kovo-shared\/code-graph\.sqlite\)/,
+      /no code graph for this whole run \(build failed: E\w+ \(rename\)\); do not retry/,
     )
     assert.ok(!r.text.includes(broken), 'never a host path')
   })

@@ -25,8 +25,9 @@ import {
 } from '../custody/vault.ts'
 import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vault.ts'
 import { BrowserSessionRefreshBlockedError, refreshBrowserSession } from './browser-session-auth.ts'
+import { labVendorRelayPin } from '../browser/lab-vendor-relay.ts'
 import {
-  buildPlaywrightChromiumLaunchOptions,
+  buildLabVendorRelayPlaywrightChromiumLaunchOptions,
   installBrowserContextEgressGuards,
   launchPlaywrightChromium,
 } from '../browser/launch.ts'
@@ -57,7 +58,11 @@ export async function launchDefaultChromium(
     env?: NodeJS.ProcessEnv
   },
 ): Promise<PlaywrightFormBrowserLike> {
-  const launchOptions = buildPlaywrightChromiumLaunchOptions({ pinnedHosts, env: deps?.env })
+  // A lab sign-in may pass a faked vendor page, served by the lab vendor relay (`lab-vendor-relay.ts`).
+  const launchOptions = buildLabVendorRelayPlaywrightChromiumLaunchOptions(labVendorRelayPin(), {
+    pinnedHosts,
+    env: deps?.env,
+  })
   return await launchPlaywrightChromium(launchOptions, deps?.launch)
 }
 

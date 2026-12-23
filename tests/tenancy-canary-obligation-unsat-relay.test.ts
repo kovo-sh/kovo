@@ -223,6 +223,7 @@ describe('tenancy obligation UNSAT diff relay (round result -> obligation witnes
       },
       input: { oracle: 'tenancy_canary', script: '' },
       result,
+      evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
       notes: new Map(),
       onCounter: undefined,
       detail: [],

@@ -17,7 +17,7 @@ import { after, describe, it } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { snapshotTerminalMetrics } from '../src/server/app/run-cell.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import { runToolCallBatch } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import {
@@ -190,7 +190,13 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
     // Admitted the way the Root's orchestrator admits it: lease + `spawned` first, then the launch.
     assert.equal(board.claimArea('w1', 'items'), true)
     board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'items' })
-    pool.launch({ workerId: 'w1', mode: 'verify', area: 'items', brief: 'brief' })
+    pool.launch({
+      workerId: 'w1',
+      mode: 'verify',
+      area: 'items',
+      brief: 'brief',
+      lead: UNANCHORED_LEAD,
+    })
     // Let the worker run its explore + prove turns and block on the gate (still active).
     const waitUntil = Date.now() + 10_000
     while ((pool.activeFacts()[0]?.turns ?? 0) < 2 && Date.now() < waitUntil)

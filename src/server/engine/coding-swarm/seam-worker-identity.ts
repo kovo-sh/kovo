@@ -147,6 +147,8 @@ export interface TenantLanePool {
 /**
  * Pair the roster's distinct authenticated tenants (sorted) into `floor(n / 2)` disjoint lanes: (t0, t1), (t2, t3), ...
  * An odd last tenant stays in no lane. The lane count is the operator's configured roster, never a worker-count cap.
+ * Lanes partition only when there are >= 2 of them: a lone pair separates no two workers, it would only hand the whole
+ * roster to the first worker and `lanes_exhausted` to every sibling, so every worker then shares it (`no_tenant_pair`).
  */
 export function createTenantLanePool(
   personas: readonly { readonly authenticated: boolean; readonly tenant: string | null }[],
@@ -158,7 +160,7 @@ export function createTenantLanePool(
   const held = new Set<number>()
   return {
     acquire() {
-      if (laneCount === 0) return { kind: 'shared_fallback', reason: 'no_tenant_pair' }
+      if (laneCount < 2) return { kind: 'shared_fallback', reason: 'no_tenant_pair' }
       for (let laneIndex = 0; laneIndex < laneCount; laneIndex++) {
         if (held.has(laneIndex)) continue
         held.add(laneIndex)
@@ -186,7 +188,7 @@ export function createTenantLanePool(
 
 /**
  * The ONE lane line a worker's spawn brief carries (the brief re-opens every checkpoint reset, so it survives them);
- * `null` when the roster has no tenant pair at all (the brief stays exactly as before). The system prompt never names
+ * `null` when the roster has no two disjoint pairs (the brief stays exactly as before). The system prompt never names
  * a lane: every worker keeps the byte-identical static head + `Run facts` roster.
  */
 export function workerLaneBriefLine(lane: WorkerTenantLane): string | null {

@@ -57,6 +57,7 @@ import {
   ProveTransportErrorLedger,
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
+import { RoundProjections } from './round-projections.ts'
 import { ProveThrashTally } from './root-route-probe-coverage.ts'
 import { foldExploreRound } from './kovo-run-diff.ts'
 import { SwarmRouteLedger } from './swarm-route-ledger.ts'
@@ -299,47 +300,63 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         transportErrors.settle(input, outcome)
         const disposition = proveDispositionOf(input, outcome)
         const workerId = callerWorkerIdOf(input.caller, ROOT_ID)
-        const rejected = rejectedProveOf(input, outcome, disposition, workerId)
-        if (rejected !== null) ctx.receiptCapsules.recordReject(rejected)
-        routeLedger.settleProve(disposition) // run-wide `settledOps`
-        // The round's recorded hops (redirect-followed included) are sightings only, never a settled operation.
-        routeLedger.foldProveSightings(workerId, `prove-r${outcome.round}`, outcome.timeline ?? [])
-        ctx.refusedWrites.settleProveHops(outcome.timeline ?? []) // an isolated round's method-exact send
-        thrash.settle(disposition)
-        rejectClasses.settle(outcome, { input, workerId })
+        // The kernel settled this round: failed host bookkeeping is counted, never a lost (retried) verdict.
+        const projections = new RoundProjections('prove', counter)
+        const hops = outcome.timeline ?? []
+        projections.run('reject_fact', undefined, () => {
+          const rejected = rejectedProveOf(input, outcome, disposition, workerId)
+          if (rejected !== null) ctx.receiptCapsules.recordReject(rejected)
+        })
+        projections.run('route_ledger', undefined, () => {
+          routeLedger.settleProve(disposition) // run-wide `settledOps`
+          // The round's recorded hops (redirect-followed included) are sightings only, never a settled operation.
+          routeLedger.foldProveSightings(workerId, `prove-r${outcome.round}`, hops)
+        })
+        projections.run('refused_writes', undefined, () => ctx.refusedWrites.settleProveHops(hops))
+        projections.run('reject_tally', undefined, () => {
+          thrash.settle(disposition)
+          rejectClasses.settle(outcome, { input, workerId })
+        })
         return outcome
       },
       runExploreScript: async input => {
         const outcome = await srt.kernel.runExploreScript(input)
-        const folded = foldExploreRound({
-          ledger: routeLedger,
-          input,
-          outcome,
-          personas,
-          sessionWorkerId: ROOT_ID,
-          counter,
-        })
+        // The round ran: its outcome is always delivered; each failed projection below is a host note on it.
+        const projections = new RoundProjections('explore', counter)
+        const sessionWorkerId = ROOT_ID
+        const folded = projections.run('route_ledger', outcome, () =>
+          foldExploreRound({
+            ledger: routeLedger,
+            input,
+            outcome,
+            personas,
+            sessionWorkerId,
+            counter,
+          }),
+        )
         const workerId = callerWorkerIdOf(input.caller, ROOT_ID)
         const autoMatrix = outcome.autoMatrix ?? []
         // An unbound round (no archive: counted `route_ledger.round_unbound`) has no `r<N>` replay handle to cite.
         if (input.archive !== undefined) {
-          routeLedger.foldRound({
-            workerId,
-            roundId: input.archive.runTag,
-            autoMatrix,
-            wireIndexFile,
+          const { runTag: roundId, scratchDir, shared } = input.archive
+          projections.run('wire_anomalies', undefined, () =>
+            routeLedger.foldRound({ workerId, roundId, autoMatrix, wireIndexFile }),
+          )
+          projections.run('served_specs', undefined, () => {
+            const { exchanges } = outcome
+            const exchangesDir = exploreExchangesHostDir(scratchDir)
+            routeLedger.foldServedSpecs({ exchanges, exchangesDir, plane: shared.dir })
           })
-          const { scratchDir, shared } = input.archive
-          const { exchanges } = outcome
-          const exchangesDir = exploreExchangesHostDir(scratchDir)
-          routeLedger.foldServedSpecs({ exchanges, exchangesDir, plane: shared.dir })
           // Live traffic revealed a mount prefix no spec probe covered yet: probe its spec locations once. A worker's
           // own stop (`stop_worker`) cancels the walk like the run's, so a stopped round never sends trailing GETs.
           const probeSignal = roundCancelOf(gate.signal, input.caller) ?? gate.signal
-          await routeLedger.probeMountSpecs(mountSpecProbePortOf(srt, probeSignal), shared.dir)
+          await projections.settle('mount_specs', () =>
+            routeLedger.probeMountSpecs(mountSpecProbePortOf(srt, probeSignal), shared.dir),
+          )
         }
-        orchestrator.spillRouteCoverage() // `/kovo-shared/route-coverage.json` after every round fold
-        return folded
+        // `/kovo-shared/route-coverage.json` after every round fold
+        projections.run('route_coverage', undefined, () => orchestrator.spillRouteCoverage())
+        return projections.annotate(folded)
       },
     }
     const art: MinimalSwarmRuntime = { ...srt, kernel }

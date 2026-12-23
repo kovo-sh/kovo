@@ -19,20 +19,20 @@ const MIXED_OP_RACE_MODE: ModeRow = {
       'count_exceeds_serial: max effects the invariant permits per fresh state.',
     ),
   ],
-  ex: `kovo.bind({ params: { invariant: 'mutually_exclusive_ops' } })
-const fresh = async () =>
-  kovo.bind({ freshState: await kovo.http(a.id, 'POST /fixture-a/wallet/reset', { json: { nonce: kovo.mint('mutationCanary') } }) })
-const op = path => kovo.http(a.id, 'POST /fixture-a/wallet/' + path, { json: { memo: kovo.mint('mutationCanary') } })
-const serial = []
-for (const pair of [['payout', 'transfer'], ['transfer', 'payout']]) {
-  await fresh()
-  for (const path of pair) serial.push(await op(path))
-  kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/wallet/ledger') })
-}
-kovo.bind({ serial })
-await fresh()
-kovo.bind({ parallel: await kovo.sync([() => op('payout'), () => op('transfer')]) })
-kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/wallet/ledger') })`,
+  ex: `kovo.bind({ params: { invariant: 'count_exceeds_serial', allowedLimit: 1 } })
+const redeem = v => () =>
+  kovo.http(a.id, 'POST /fixture-a/vouchers/redeem', {
+    json: { code: v.code, memo: kovo.mint('mutationCanary', { format: 'slug' }) },
+  })
+const ledger = () => kovo.http(a.id, '/fixture-a/vouchers/ledger')
+// The host runs every thunk once per twin on a fresh target copy: the burst, then its serial control.
+await kovo.prove({
+  twins: 'race', // two opposite ops (mutually_exclusive_ops): 'race_mutual'
+  setup: () => kovo.http(a.id, 'POST /fixture-a/vouchers', { json: {} }).then(r => r.json()),
+  before: ledger,
+  probe: v => kovo.sync([redeem(v), redeem(v)]),
+  after: ledger,
+})`,
 }
 
 const PREREQUISITE_OMISSION_MODE: ModeRow = {

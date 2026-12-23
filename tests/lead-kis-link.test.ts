@@ -58,7 +58,7 @@ function storeHarness() {
 }
 
 const strippedSnapshot = (): KernelInputSnapshotV1 => {
-  const snap = parseKernelInputSnapshot(strippedSnapshotRow().snapshotJson)
+  const snap = parseKernelInputSnapshot(strippedSnapshotRow('without_peer_refusal').snapshotJson)
   assert.ok(snap)
   return snap
 }

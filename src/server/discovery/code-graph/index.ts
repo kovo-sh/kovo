@@ -9,5 +9,6 @@ export {
   parseCodeGraphArgv,
 } from './argv.ts'
 export { buildCodeGraph } from './builder.ts'
+export { codeGraphFailureReason } from './failure-reason.ts'
 export { runCodeGraphQuery } from './query.ts'
 export type { BuildStats, QueryOptions, QueryOutput, TierFilter, WalkDepth } from './types.ts'

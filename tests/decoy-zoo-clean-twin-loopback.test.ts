@@ -21,9 +21,9 @@
  * authenticated refusal, it would pass the wire gate on the open `POST /search` and project the unrelated cross-route
  * refusals into its case file.
  *
- * Out of scope here: a same-route CSRF `403` (another principal's stale token on the probe's own operation) is a real
- * authenticated same-operation refusal on the wire, and a probe minting its own `mutationCanary` satisfies the gate's
- * canary clause; both reach the attorney by design, so the zoo exercises the CSRF refusal only cross-route.
+ * Out of scope here: a same-route CSRF `403` to a same-tenant peer of equal or higher rank (a stale token on the very
+ * object the probe was served) is a real refusal on the wire and reaches the attorney by design, so the zoo exercises
+ * the CSRF refusal only cross-route.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'

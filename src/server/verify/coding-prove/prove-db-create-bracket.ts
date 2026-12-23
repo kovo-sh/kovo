@@ -27,7 +27,11 @@
  */
 import { TARGET_LOG_READ_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
+import {
+  verifyHostDbRowSnapshotFact,
+  type DbRowObservation,
+  type HostDbRowSnapshotFact,
+} from '../../host-db-snapshot-log.ts'
 import { hostDraw } from '../../kernel/causal/db-row-create-binding.ts'
 import { carriesToken } from '../../kernel/support/carries-token.ts'
 import type {
@@ -483,5 +487,21 @@ export function dbCreateSpanClaims(
     core.onCounter?.(`${COUNTER}.unsealed.${b.kind}`)
     return []
   }
+  if (!createSpanSignedUnder(span, state.dbRowSnapshots.signingKey)) {
+    core.onCounter?.(`${COUNTER}.snapshot_unsigned`)
+    return []
+  }
   return [{ kind: 'db_create_span', span }]
+}
+
+/**
+ * Audit 16 A4: the kernel's keyless replay checks only signature shape, so every read of an owner-create span is
+ * re-verified under the round's host key before it is cited (as the insert / read / row brackets do): a cell edited
+ * after sealing (row digest recomputed or not) fails here, at cite time.
+ */
+export function createSpanSignedUnder(span: DbOwnerCreateSpan, signingKey: string): boolean {
+  const tail = span.sPostProbe.kind === 'read' ? [span.sPostProbe.fact] : []
+  return [span.sCreatePre, span.sCreatePost, span.sPreProbe, ...tail].every(fact =>
+    verifyHostDbRowSnapshotFact(fact, signingKey),
+  )
 }

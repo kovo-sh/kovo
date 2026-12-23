@@ -468,7 +468,7 @@ export class WorkerScratch {
     this.shareWithWorker(file)
   }
 
-  /** Stage one `kovo-run` result (any exit) as `last-run.out`; an unwritable stage is a retryable host error (3). */
+  /** Stage one `kovo-run` result (any exit) as `last-run.out`; an unwritable stage is one notice under the result it keeps. */
   async stageKovoRun(
     out: CodingSwarmToolOutput,
     counter: (name: string) => void,
@@ -478,7 +478,8 @@ export class WorkerScratch {
       return out
     } catch (err) {
       counter('kovo_run.last_run_stage_error')
-      return kovoRunHostError(`${out.text}\nkovo-run: host error: `, err)
+      const notice = `[host notice] ${LAST_RUN_FILE} not written (this result is complete): ${errorSummary(err)}`
+      return { ...out, text: `${out.text}\n${notice}` }
     }
   }
 

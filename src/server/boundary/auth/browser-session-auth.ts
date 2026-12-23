@@ -218,6 +218,7 @@ async function createAuthBrowserProxy(
     egress: egressBoundary,
     timeoutMs: opts.timeoutMs ?? DEFAULT_REFRESH_TIMEOUT_MS,
     resolveHost: opts.resolveHost,
+    labVendorUpstreams: new Map(),
   })
 }
 

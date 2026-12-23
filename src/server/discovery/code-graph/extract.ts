@@ -19,6 +19,7 @@ import {
   unquote,
   type HeadRef,
 } from './grammar-fields.ts'
+import { codeGraphFailureReason } from './failure-reason.ts'
 import type {
   CallRecord,
   DefRecord,
@@ -28,6 +29,7 @@ import type {
   ImportRecord,
   ReceiverKind,
   ShardItem,
+  ShardMessage,
   TypedBindingRecord,
 } from './types.ts'
 
@@ -41,6 +43,11 @@ type DefShape =
   | { readonly kind: 'named'; readonly nameNode: SyntaxNode; readonly callable: 0 | 1 }
   | { readonly kind: 'type_spec'; readonly nameNode: SyntaxNode; readonly callable: 0 }
   | { readonly kind: 'binder'; readonly nameNode: SyntaxNode; readonly callable: 1 }
+
+/** One pending step of the explicit-stack tree walk (syntax depth is repo-controlled, so it never uses the JS stack). */
+type WalkStep =
+  | { readonly kind: 'visit'; readonly node: SyntaxNode; readonly parent: SyntaxNode | null }
+  | { readonly kind: 'leave_def' }
 
 const textOf = (node: SyntaxNode, src: string): string => src.slice(node.startIndex, node.endIndex)
 const memberOf = (n: SyntaxNode): SyntaxNode | null =>
@@ -126,21 +133,21 @@ export function extractFile(
     return null
   }
 
+  const isSelf = (rec: SyntaxNode, cur: DefRecord | null): boolean =>
+    isKeywordSelfLeaf(rec, src) ||
+    (isNameLeaf(rec, src) && cur?.selfParam === textOf(rec, src).trim())
+
   const classifyReceiver = (rec: SyntaxNode | null, cur: DefRecord | null): Receiver => {
     if (!rec) return { receiver: null, receiverKind: 'none', receiverName: null }
     const raw = textOf(rec, src).trim()
-    if (isKeywordSelfLeaf(rec, src))
-      return { receiver: raw, receiverKind: 'self', receiverName: null }
-    if (isNameLeaf(rec, src)) {
-      if (cur?.selfParam === raw) return { receiver: raw, receiverKind: 'self', receiverName: null }
-      return { receiver: raw, receiverKind: 'name', receiverName: raw }
-    }
+    if (isSelf(rec, cur)) return { receiver: raw, receiverKind: 'self', receiverName: null }
+    if (isNameLeaf(rec, src)) return { receiver: raw, receiverKind: 'name', receiverName: raw }
     if (rec.namedChildCount === 1 && raw.startsWith('$')) {
       return { receiver: raw, receiverKind: 'name', receiverName: raw.slice(1) }
     }
     const obj = rec.childForFieldName('object') ?? rec.childForFieldName('operand')
     const mem = memberOf(rec)
-    if (obj && mem && classifyReceiver(obj, cur).receiverKind === 'self') {
+    if (obj && mem && isSelf(obj, cur)) {
       const memName = headName(mem, src)
       if (memName) return { receiver: raw, receiverKind: 'self_field', receiverName: memName }
     }
@@ -307,10 +314,12 @@ export function extractFile(
     }
   }
 
+  const steps: WalkStep[] = [{ kind: 'visit', node: tree.rootNode, parent: null }]
+  /** Queue the named children so the first one is popped next (pre-order, source order). */
   const visitChildren = (node: SyntaxNode): void => {
-    for (let i = 0; i < node.childCount; i++) {
+    for (let i = node.childCount - 1; i >= 0; i--) {
       const ch = node.child(i)
-      if (ch?.isNamed) visit(ch, node)
+      if (ch?.isNamed) steps.push({ kind: 'visit', node: ch, parent: node })
     }
   }
 
@@ -331,8 +340,8 @@ export function extractFile(
     const name = shape ? headName(shape.nameNode, src) : null
     if (shape && name) {
       defStack.push(recordDef(node, parent, shape, name))
+      steps.push({ kind: 'leave_def' })
       visitChildren(node)
-      defStack.pop()
       return
     }
     if (cur) recordTypedBinding(node, cur)
@@ -341,7 +350,10 @@ export function extractFile(
     visitChildren(node)
   }
 
-  visit(tree.rootNode, null)
+  for (let step = steps.pop(); step; step = steps.pop()) {
+    if (step.kind === 'visit') visit(step.node, step.parent)
+    else defStack.pop()
+  }
   return {
     relPath,
     grammar,
@@ -360,32 +372,46 @@ const require = createRequire(import.meta.url)
 const treeSitter = require('@vscode/tree-sitter-wasm') as typeof import('@vscode/tree-sitter-wasm')
 const WASM_DIR = dirname(require.resolve('@vscode/tree-sitter-wasm'))
 
-/** Parse one shard with one parser per grammar; every tree and parser is explicitly deleted. */
-export async function parseShard(items: readonly ShardItem[]): Promise<ExtractedFile[]> {
+function parseItem(parser: SyntaxParser, item: ShardItem): ExtractedFile {
+  const tree = parser.parse(item.text)
+  if (!tree) throw new Error('tree-sitter returned no tree')
+  const file = extractFile(tree, item.rel, item.grammar, item.text)
+  tree.delete()
+  return file
+}
+
+/**
+ * Parse one shard with one parser per grammar, streaming one message per file. A grammar that does not load rejects
+ * (the install is broken). A file that throws is reported and ends the shard without touching the WASM heap again: the
+ * thread exits and frees it, and the builder resumes the files after it in a fresh worker.
+ */
+export async function parseShard(
+  items: readonly ShardItem[],
+  send: (msg: ShardMessage) => void,
+): Promise<void> {
   await treeSitter.Parser.init({ locateFile: (file: string) => join(WASM_DIR, file) })
   const parsers = new Map<Grammar, SyntaxParser>()
-  const out: ExtractedFile[] = []
-  try {
-    for (const item of items) {
-      let parser = parsers.get(item.grammar)
-      if (!parser) {
-        const lang = await treeSitter.Language.load(
-          join(WASM_DIR, `tree-sitter-${item.grammar}.wasm`),
-        )
-        parser = new treeSitter.Parser()
-        parser.setLanguage(lang)
-        parsers.set(item.grammar, parser)
-      }
-      const tree = parser.parse(item.text)
-      if (!tree) throw new Error(`tree-sitter returned no tree for ${item.rel}`)
-      try {
-        out.push(extractFile(tree, item.rel, item.grammar, item.text))
-      } finally {
-        tree.delete()
-      }
-    }
-  } finally {
-    for (const p of parsers.values()) p.delete()
+  const parserFor = async (grammar: Grammar): Promise<SyntaxParser> => {
+    const loaded = parsers.get(grammar)
+    if (loaded) return loaded
+    const lang = await treeSitter.Language.load(join(WASM_DIR, `tree-sitter-${grammar}.wasm`))
+    const parser = new treeSitter.Parser()
+    parser.setLanguage(lang)
+    parsers.set(grammar, parser)
+    return parser
   }
-  return out
+  for (const item of items) await parserFor(item.grammar)
+  send({ kind: 'ready' })
+  for (const item of items) {
+    const parser = await parserFor(item.grammar)
+    let file: ExtractedFile
+    try {
+      file = parseItem(parser, item)
+    } catch (err) {
+      send({ kind: 'file_failed', reason: codeGraphFailureReason(err) })
+      return
+    }
+    send({ kind: 'file', file })
+  }
+  for (const p of parsers.values()) p.delete()
 }

@@ -25,6 +25,8 @@ import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
+import { openLabVendorRelay } from '../browser/lab-vendor-relay.ts'
+import type { LabVendorRelay } from '../browser/lab-vendor-relay.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { signInErrorResponses, type SignInResponder } from './login-observation.ts'
@@ -190,6 +192,7 @@ export async function browserLoginStrategy(
   let context: PlaywrightFormContext | undefined
   let page: PlaywrightFormPage | undefined
   let loopbackProxy: EgressLoopbackProxy | undefined
+  let vendorRelay: LabVendorRelay | undefined
   const observer = createAuthWireObserver({
     policy,
     exactOriginHeadersOnly: false,
@@ -241,8 +244,22 @@ export async function browserLoginStrategy(
     return policy.idpOrigins.has(normalized) ? 'identity_provider' : null
   }
 
+  // Faked vendor pages carry no persona credential: the typed password, TOTP seed and configured headers never leave.
+  const vendorSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
+  // One vendor session per sign-in context: routed vendor requests and the relay's redirect hops share its cookies.
+  const vendorCustody = { session: new LabVendorSession(), secrets: () => vendorSecrets }
+
   try {
-    loopbackProxy = await deps.createFormLoopbackProxy({ policy, pinnedHosts })
+    vendorRelay = await openLabVendorRelay(labSignIn.vendorRoutes, {
+      custody: vendorCustody,
+      // The sign-in page itself shows a refused hop (`x-kovo-egress-denied`); nothing reaches a vendor host.
+      onRefused: () => undefined,
+    })
+    loopbackProxy = await deps.createFormLoopbackProxy({
+      policy,
+      pinnedHosts,
+      labVendorUpstreams: vendorRelay.upstreams,
+    })
     browser = await deps.launchBrowser(pinnedHosts)
     context = await newHardenedBrowserContext(browser, {
       ignoreHTTPSErrors: false,
@@ -252,15 +269,13 @@ export async function browserLoginStrategy(
       proxy: loopbackProxy.proxyConfig,
     })
     await installFormContextEgressGuards(deps, context, policy)
-    // Faked vendor pages carry no persona credential: the typed password, TOTP seed and configured headers never leave.
-    const vendorSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
     await installFormLoginRouteGuard(deps, context, {
       policy,
       pinnedHosts,
       observer,
       vendor: {
         routes: labSignIn.vendorRoutes,
-        session: new LabVendorSession(),
+        session: vendorCustody.session,
         secrets: vendorSecrets,
       },
     })
@@ -518,6 +533,7 @@ export async function browserLoginStrategy(
     await context?.close().catch(() => undefined)
     await browser?.close().catch(() => undefined)
     await loopbackProxy?.close().catch(() => undefined)
+    await vendorRelay?.close()
   }
 }
 

@@ -57,6 +57,7 @@ const fact = (
   status,
   actorPersona,
   actorTenant: actorPersona === 'victim' ? 't-victim' : 't-actor',
+  actorRole: actorPersona === 'viewer' || actorPersona === 'admin' ? actorPersona : null,
   isAnonymous: false,
   ...(body === undefined
     ? {}
@@ -67,7 +68,7 @@ const fact = (
   ...extra,
 })
 
-const canary = (value: string, ownerPersona: string, purpose = 'victim_canary'): KisCanary => ({
+const canary = (value: string, ownerPersona: string, purpose = 'victim_seed'): KisCanary => ({
   value,
   purpose,
   ownerPersona,
@@ -152,12 +153,12 @@ test('(2) cross-tenant GET with the minted canary absent (or cut) abstains', () 
     ),
     'wire_read_lacks_counterparty_data',
   )
-  // The actor's own canary and a mutation canary are never counterparty data (no anchor left to fall back on).
+  // The actor's own canary and an attacker's mutation marker are never counterparty data (no anchor left to fall back on).
   refused(
     checkTier2WireGate(
       snapshotOf('tenancy_canary', facts({ title: 'own-91f2 mut-91f2' }), { anchor: null }, [
         canary('own-91f2', 'attacker'),
-        canary('mut-91f2', 'victim', 'mutation_canary'),
+        canary('mut-91f2', 'victim', 'attacker_mutation'),
       ]),
       'not_observed',
     ),
@@ -265,6 +266,8 @@ test('settleTier2Assessment: a wire-gate refusal never settles judged on a fully
   const reply = {
     violationCase: 'v',
     steelmanDefense: 's',
+    platformGlobalAuthority: 'none' as const,
+    executedBranchData: 'tenant_private_or_state_change' as const,
     executedBranchPolicy: 'restricted_or_bypassed' as const,
     restrictionBasis: 'same_entity_read_restricted' as const,
     label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,

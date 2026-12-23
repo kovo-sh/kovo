@@ -21,7 +21,7 @@ import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtim
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import {
   createSwarmRunLedger,
@@ -434,7 +434,13 @@ async function poolHarness(t: TestContext, openWorkspace: MinimalSwarmRuntime['o
   const launch = async () => {
     assert.equal(board.claimArea('w1', 'area'), true)
     board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'area' })
-    pool.launch({ workerId: 'w1', mode: 'verify', area: 'area', brief: 'verify' })
+    pool.launch({
+      workerId: 'w1',
+      mode: 'verify',
+      area: 'area',
+      brief: 'verify',
+      lead: UNANCHORED_LEAD,
+    })
     await pool.drain()
     const { reports } = await pool.wait(new AbortController().signal)
     return reports

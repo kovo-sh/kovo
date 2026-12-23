@@ -91,6 +91,12 @@ function rootHarness() {
 
 describe('byte-identical KV-prefix attempt_group fork', () => {
   const SYSTEM = 'run-constant worker system prompt'
+  const LEAD = { route: 'GET /api/items/:id', oracle: 'bola' }
+  const settles = (workerId: string) => ({
+    workerId,
+    oracle: 'bola',
+    operationKey: 'GET /api/items/:id',
+  })
 
   const req = (system: string, user: string) => [
     { role: 'system' as const, content: system },
@@ -100,7 +106,7 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
   it('verifies every sibling request over one frozen head (same bytes, same kvPrefixHash); drift fails closed', () => {
     const counters: string[] = []
     const forks = new AttemptGroupForks(name => void counters.push(name))
-    for (const id of ['w1', 'w2', 'w3']) forks.join('g1', id, () => {})
+    for (const id of ['w1', 'w2', 'w3']) forks.join('g1', id, { lead: LEAD, cancel: () => {} })
     const a = forks.observeRequest('w1', req(SYSTEM, 'opening turn of w1'))!
     const b = forks.observeRequest('w2', req(SYSTEM, 'opening turn of w2, a different brief'))!
     const c = forks.observeRequest('w3', [
@@ -132,13 +138,19 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
     assert.equal(guard.telemetry().kvPrefixStable, true)
   })
 
-  it('cancels the running siblings through their AbortController on the FIRST confirmation only', () => {
+  it('cancels the siblings whose anchored lead a confirmation settles through their AbortController, once', () => {
     const forks = new AttemptGroupForks(() => {})
     const controllers = new Map(['w1', 'w2', 'w3', 'x1'].map(id => [id, new AbortController()]))
     for (const id of ['w1', 'w2', 'w3'])
-      forks.join('g1', id, reason => controllers.get(id)!.abort(new Error(reason)))
-    forks.join('other', 'x1', reason => controllers.get('x1')!.abort(new Error(reason)))
-    assert.deepEqual(forks.onConfirmed('w2'), ['w1', 'w3'])
+      forks.join('g1', id, {
+        lead: LEAD,
+        cancel: reason => controllers.get(id)!.abort(new Error(reason)),
+      })
+    forks.join('other', 'x1', {
+      lead: LEAD,
+      cancel: reason => controllers.get('x1')!.abort(new Error(reason)),
+    })
+    assert.deepEqual(forks.onConfirmed(settles('w2')), ['w1', 'w3'])
     assert.deepEqual(
       [...controllers].map(([id, c]) => [id, c.signal.aborted]),
       [
@@ -152,17 +164,21 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
       String((controllers.get('w1')!.signal.reason as Error).message),
       /attempt_group g1 confirmed by w2/,
     )
-    assert.deepEqual(forks.onConfirmed('w3'), [], 'a later confirmation cancels nothing more')
-    assert.deepEqual(forks.onConfirmed('nobody'), [])
+    assert.deepEqual(
+      forks.onConfirmed(settles('w3')),
+      [],
+      'a later confirmation cancels nothing more',
+    )
+    assert.deepEqual(forks.onConfirmed(settles('nobody')), [])
     for (const id of ['w1', 'w2', 'w3', 'x1']) forks.leave(id)
     assert.equal(
       forks.observeRequest('w1', req(SYSTEM, 'u')),
       null,
       'a settled member leaves its group',
     )
-    forks.join('g1', 'w9', () => {})
+    forks.join('g1', 'w9', { lead: LEAD, cancel: () => {} })
     assert.deepEqual(
-      forks.onConfirmed('w9'),
+      forks.onConfirmed(settles('w9')),
       [],
       'an emptied group was dropped: a fresh group state',
     )

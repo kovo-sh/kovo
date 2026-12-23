@@ -107,6 +107,8 @@ function judgedVerdict(operation: string): JudgedAssessment {
       reply: {
         violationCase: 'The member reads another tenant record.',
         steelmanDefense: 'The route might be public.',
+        platformGlobalAuthority: 'none' as const,
+        executedBranchData: 'tenant_private_or_state_change' as const,
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',

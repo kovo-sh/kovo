@@ -19,7 +19,7 @@
  *                                     `worker-gate: PASS|FAIL (Ns)`, and (streamed shards) `GATE_POOL_TIMING {json}`
  *                                     (fast-test-file-stream.mts: where the pool's worker-slot time went), the
  *                                     `worker-gate shard: <i/K> role=<role>` banner (lib/worker-gate-roles.sh) and,
- *                                     when a spawn waited, the runner's `test-slots: … <N> slot(s) in …` line.
+ *                                     when a child was spawned, the runner's `test-slots: … <N> slot(s) in …` line.
  *   the gate log's shard sections     `[sharded-gate] shard <spec>: head=… batches=… deliver_ms=<n>:<ms>,…` (WANT read
  *                                     -> inbox written per batch, gate-batch-dispatch.mts `deliveries`).
  *
@@ -55,7 +55,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
-import { hostTestSlotCount } from '../run-fast-tests.mjs'
+import { hostTestSlotCount } from './dynamic-test-slots.mts'
 import { firstE2lLines, firstEnqueueToLand } from './merge-train-first-enqueue.mts'
 // Enqueue-to-land SLO targets (here informational: reported against; merge-train-pressure.mts parks on the p90).
 import { E2L_MEDIAN_TARGET_MS, E2L_SLOWEST_10PCT_TARGET_MS } from './merge-train-e2l.mts'
@@ -72,7 +72,7 @@ const SETTLED_RE = /^\[sharded-gate\] (PASS|FAIL)\b/
 const PARALLELISM_RE = /^parallelism: cpus=(\d+) .*\bfast_jobs=(\d+) /
 const WALL_RE = /^worker-gate: (?:PASS|FAIL) \((\d+)s\)\s*$/
 const ROLE_RE = /^worker-gate shard: \d+\/\d+ role=(\S+)/
-/** run-fast-tests.mjs `formatTestSlotStats`: printed only when a child spawn waited for a host test slot. */
+/** run-fast-tests.mjs `formatTestSlotStats`: one line per run that spawned a child; the count is the pool's ceiling. */
 const TEST_SLOTS_RE =
   /^test-slots: \d+\/\d+ child spawn\(s\) waited for a host slot \(.*?; (\d+) slot\(s\) in /
 const FAST_SUMMARY_RE = /^Fast-test summary[^(]*\(([\d.]+)s/
@@ -321,7 +321,7 @@ function parseShard(path: string, name: string): ShardParse {
   ].filter(Boolean)
   if (missing.length || wallSec === null)
     return { ok: false, problem: `${name}: missing ${missing.join(', ')}` }
-  // No test-slots line (no spawn waited): the runner's own pool sizing of this shard's cores.
+  // No test-slots line (nothing spawned, or an older log where no spawn waited): the runner's own pool sizing of this shard's cores.
   const slots = loggedSlots || hostTestSlotCount({ nproc: cpus })
   const slotSource = loggedSlots ? 'test-slots' : 'cpus'
   const shard = {

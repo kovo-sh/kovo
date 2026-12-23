@@ -5,6 +5,11 @@
 import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readArchivedIpcRef, readMountedIpcRef } from './worker-ipc.ts'
+import {
+  decodeSessionReplyLine,
+  decodeSpilledReply,
+  type SessionReply,
+} from './sandbox-reply-codecs.ts'
 import type { WorkerSession } from './worker-backend.ts'
 import { allocatePtcHostDir } from './mount-manifest.ts'
 import {
@@ -294,33 +299,6 @@ type SessionWaiter = {
   resolve: (value: Record<string, unknown>) => void
   reject: (err: Error) => void
 }
-const SESSION_OP_FAILED = 'Worker session operation failed.'
-
-/** One decoded NDJSON reply line from the session container, keyed by the request id it settles. */
-type SessionReply =
-  | { readonly kind: 'result'; readonly id: string; readonly payload: Record<string, unknown> }
-  /** Oversized body spilled to `/kovo-ipc`; the pointer is schema-validated by the IPC reader. */
-  | { readonly kind: 'spill'; readonly id: string; readonly resultRef: unknown }
-  | { readonly kind: 'failure'; readonly id: string; readonly error: string }
-
-/**
- * Decode one parsed reply line (untrusted container output). `null` = not addressable (non-object or no request id), so
- * it settles no waiter. A spill pointer wins over inline fields; anything but `ok: true` is a failure.
- */
-function decodeSessionReply(raw: unknown): SessionReply | null {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const msg = raw as Record<string, unknown>
-  const id = msg.id
-  if (typeof id !== 'string' || id === '') return null
-  if (msg.resultRef) return { kind: 'spill', id, resultRef: msg.resultRef }
-  if (msg.ok === true) return { kind: 'result', id, payload: msg }
-  return {
-    kind: 'failure',
-    id,
-    error: typeof msg.error === 'string' ? msg.error : SESSION_OP_FAILED,
-  }
-}
-
 /** An acquired session container (warm pooled or cold) plus its teardown hooks. */
 interface SessionChannelInput {
   cli: ChildProcess
@@ -475,11 +453,13 @@ class WorkerSessionChannel {
     ).then(
       hydrated => {
         this.pending.delete(reply.id)
-        if (hydrated.ok === false)
-          waiter.reject(
-            new Error(typeof hydrated.error === 'string' ? hydrated.error : SESSION_OP_FAILED),
-          )
-        else waiter.resolve({ ...hydrated, id: reply.id, ok: true })
+        const spilled = decodeSpilledReply(hydrated, reply.id)
+        if (spilled.kind === 'result') return waiter.resolve(spilled.payload)
+        if (spilled.kind === 'failure') return waiter.reject(new Error(spilled.error))
+        // Audit 16 D1: a spill naming another request, or with no explicit `ok`, is a forged reply: end the session.
+        const forged = `Worker result spill rejected (${spilled.reason}).`
+        waiter.reject(new Error(forged))
+        this.rejectFrame(forged)
       },
       error => {
         this.pending.delete(reply.id)
@@ -492,16 +472,30 @@ class WorkerSessionChannel {
   }
 
   private handleLine(line: string): void {
-    const trimmed = line.trim()
-    if (!trimmed) return
-    try {
-      const reply = decodeSessionReply(JSON.parse(trimmed))
-      const waiter = reply ? this.pending.get(reply.id) : undefined
-      if (!reply || !waiter) return
-      this.settleLine(reply, waiter)
-    } catch {
-      // Ignore malformed noise
+    const decoded = decodeSessionReplyLine(line)
+    switch (decoded.kind) {
+      case 'blank':
+        return
+      case 'malformed':
+        // Audit 16 D2: a malformed frame ends the session at once (never skipped until the op timeout).
+        return this.rejectFrame(`Worker session frame rejected (${decoded.reason}).`)
+      case 'reply': {
+        // A reply for no pending request (its waiter timed out) settles nothing.
+        const waiter = this.pending.get(decoded.reply.id)
+        if (waiter !== undefined) this.settleLine(decoded.reply, waiter)
+        return
+      }
+      default: {
+        const unreachable: never = decoded
+        throw new Error(`unhandled session line ${JSON.stringify(unreachable)}`)
+      }
     }
+  }
+
+  /** A tampered / malformed worker frame: fail every waiter and end the session. */
+  private rejectFrame(message: string): void {
+    this.failAll(new Error(message))
+    void this.close()
   }
 
   close(): Promise<void> {

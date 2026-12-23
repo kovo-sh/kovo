@@ -53,7 +53,7 @@ export interface StoredCsrfToken {
   updatedAt: number
   /** Broker-wide monotonic write stamp (jar writes only); orders same-origin fallbacks without same-ms ties. */
   generation?: number
-  /** Session-pair stamp: digest of the jar cookies this token was harvested under (`jarSessionPairStamp`). */
+  /** Session-pair stamp: digest of the jar session this token was harvested under (`jarSessionPairStamp`). */
   pairStamp?: string
 }
 

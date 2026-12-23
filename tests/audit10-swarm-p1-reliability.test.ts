@@ -1,0 +1,524 @@
+/**
+ * Audit 10 P1 swarm reliability (`A10-06..12`; `<5s`, `$0`): the real board, receipt plane, worker loop, worker pool and
+ * engine over a scripted LLM port and kernel boundary. Each case drives one way finished work used to be lost or redone:
+ *   06 a refused capsule write never blocks boarding, and is retried;
+ *   07 an attempt's confirmation cancels only the siblings whose own lead it settles;
+ *   08 a stop on a run with no deadline waits for the round in flight;
+ *   09 a checkpoint reset points at the reports no turn read, and `finish_scan` is held until one did;
+ *   10 failed host bookkeeping after a finished round is a note on its outcome, never a retryable host error;
+ *   11 a final reply served after the stop reaches the report, the transcript and the durable leads;
+ *   12 a message to a finishing child is read, else listed undelivered in its report;
+ *   13 `wait_for_workers` never wakes on what the Root already read.
+ */
+import assert from 'node:assert/strict'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, describe, it } from 'node:test'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
+import type {
+  ExploreScriptOutcome,
+  RuntimeSourceLead,
+  RuntimeTranscriptTurn,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
+import { SharedReceiptCapsules } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
+import {
+  CONFIRMED_FINDINGS_FILE,
+  RECEIPT_CAPSULES_SUBDIR,
+} from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
+import {
+  SwarmBoard,
+  UNANCHORED_LEAD,
+  type LeadAnchor,
+} from '../src/server/engine/coding-swarm/swarm-board.ts'
+import {
+  COORDINATOR_BOARD_ID,
+  SwarmWorkerPool,
+} from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
+import {
+  createSwarmRunLedger,
+  type MinimalSwarmRuntime,
+  type SwarmLlmPort,
+  type SwarmLlmRequest,
+  type SwarmLlmResponse,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { WorkerSettlementGrace } from '../src/server/engine/coding-swarm/worker-settlement-grace.ts'
+import { chaosRuntime, type ChaosRuntimeOptions } from './helpers/engine-chaos-harness.ts'
+
+const TARGET = 'http://app.test'
+const roots: string[] = []
+after(() => {
+  for (const d of roots) rmSync(d, { recursive: true, force: true })
+})
+const tempDir = (): string => {
+  const d = mkdtempSync(join(tmpdir(), 'kovo-audit10-'))
+  roots.push(d)
+  return d
+}
+
+type Call = readonly [name: string, args: Record<string, unknown>]
+let callSeq = 0
+/** One served turn: prose, tool calls and the provider-reported context size. */
+function served(text: string, calls: readonly Call[] = [], inputTokens = 100): SwarmLlmResponse {
+  return {
+    text,
+    toolCalls: calls.map(([name, args]) => ({
+      id: `call-${++callSeq}`,
+      type: 'function',
+      function: { name, arguments: JSON.stringify(args) },
+    })),
+    finishReason: calls.length > 0 ? 'tool_calls' : 'stop',
+    model: 'fixture',
+    usage: { inputTokens, cachedInputTokens: 0, outputTokens: 10, costUsd: 0 },
+  }
+}
+const FINISH: Call = ['finish_scan', { disposition: 'inconclusive', summary: 'done' }]
+
+const scriptedLlm = (
+  complete: (req: SwarmLlmRequest) => SwarmLlmResponse | Promise<SwarmLlmResponse>,
+): SwarmLlmPort => ({
+  model: 'fixture',
+  contextWindow: 200_000,
+  calls: () => 0,
+  spendUsd: () => 0,
+  complete: async req => complete(req),
+})
+const isRoot = (req: SwarmLlmRequest): boolean =>
+  (req.tools ?? []).some(t => t.function.name === 'spawn_worker')
+const workerOf = (req: SwarmLlmRequest): string => req.conversation?.id ?? ''
+const transcriptOf = (req: SwarmLlmRequest): string =>
+  req.messages.map(m => m.content ?? '').join('\n')
+const lastOf = (req: SwarmLlmRequest): string => req.messages.at(-1)?.content ?? ''
+
+/** A real pool on a live board; the scripted `complete` is every child's provider. */
+function poolOf(o: {
+  readonly complete: (req: SwarmLlmRequest) => SwarmLlmResponse | Promise<SwarmLlmResponse>
+  readonly kernel?: ChaosRuntimeOptions['kernel']
+}) {
+  const llm = scriptedLlm(o.complete)
+  const { rt, c, counters } = chaosRuntime({
+    runId: 'audit10',
+    target: TARGET,
+    llm,
+    ...(o.kernel ? { kernel: o.kernel } : {}),
+  })
+  const turns: RuntimeTranscriptTurn[] = []
+  const board = new SwarmBoard(() => {})
+  const run = new AbortController()
+  const live: MinimalSwarmRuntime = {
+    ...rt,
+    transcript: { recordTurn: t => void turns.push(t), flush: async () => {} },
+  }
+  const pool = new SwarmWorkerPool({
+    rt: live,
+    llm,
+    board,
+    refusedWrites: new RefusedWriteFrontier(),
+    ledger: createSwarmRunLedger(),
+    target: `${TARGET}/`,
+    sessionPrefix: 'audit10',
+    signal: run.signal,
+    admitTurn: () => !run.signal.aborted,
+    budgetUsd: 1,
+    deadlineMs: () => null,
+    contextWindow: 200_000,
+    toolOutputMaxBytes: 64_000,
+    scratchRoot: tempDir(),
+    counter: (n, d = 1) => rt.telemetry.recordCounter(`coding_swarm.${n}`, d),
+    failRun: err => assert.fail(String(err)),
+    now: Date.now,
+  })
+  const launch = (workerId: string, lead: LeadAnchor = UNANCHORED_LEAD, group?: string): void => {
+    const lane =
+      group === undefined
+        ? ({ kind: 'primary', lens: 'general' } as const)
+        : ({ kind: 'attempt', lens: 'general', group, k: 4 } as const)
+    const area = group ?? workerId
+    assert.equal(board.claimLease(workerId, area, lane).kind, 'claimed')
+    board.recordWorkerLifecycle(workerId, { phase: 'spawned', mode: 'verify', area })
+    pool.launch({ workerId, mode: 'verify', area, brief: 'prove it', lead })
+  }
+  const close = async (): Promise<void> => {
+    run.abort()
+    await pool.drain()
+    pool.dispose()
+    board.dispose()
+  }
+  return { pool, board, run, c, counters, turns, launch, close }
+}
+
+/** A provider call that never answers: it rejects on the caller's abort like the real port. */
+const parked = (req: SwarmLlmRequest): Promise<SwarmLlmResponse> =>
+  new Promise((_resolve, reject) =>
+    req.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }),
+  )
+
+const confirmation = (workerId: string, receiptId: string, operationKey: string, oracle = 'bola') =>
+  ({ kind: 'floor', workerId, oracle, receiptId, operationKey }) as const
+
+describe('A10-06: the receipt plane is a projection of the board', () => {
+  it('boards a confirmation whose capsule the disk refuses, and writes it on the next one', t => {
+    const hostDir = tempDir()
+    const counts = new Map<string, number>()
+    const board = new SwarmBoard(() => {})
+    const capsules = new SharedReceiptCapsules({
+      runId: null,
+      secrets: [],
+      count: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
+    })
+    t.after(() => {
+      capsules.dispose()
+      board.dispose()
+    })
+    board.bindReceiptPlane(capsules)
+    const receipts = join(hostDir, RECEIPT_CAPSULES_SUBDIR)
+    writeFileSync(receipts, 'not a directory')
+    // The held floor row meets the broken disk at binding: neither the bind nor a later reject line throws.
+    assert.ok(board.markConfirmed(confirmation('floor', 'r0', 'GET /floor')))
+    capsules.bindPlane({ hostDir, mountedAt: '/kovo-shared' })
+    const row = board.markConfirmed(confirmation('w1', 'r1', 'GET /a'))
+    assert.ok(row?.kind === 'confirmed')
+    assert.deepEqual(row.capsule, { kind: 'withheld', reason: 'write_failed' })
+    assert.equal(board.confirmedCount, 2)
+    assert.equal(board.markConfirmed(confirmation('w1', 'r1', 'GET /a')), null, 'still one receipt')
+    assert.ok([...counts.keys()].some(k => k.startsWith('shared_plane.receipt_write_failed.E')))
+
+    rmSync(receipts)
+    const next = board.markConfirmed(confirmation('w2', 'r2', 'GET /b'))
+    assert.ok(next?.kind === 'confirmed' && next.capsule.kind === 'written')
+    const index = readFileSync(join(hostDir, CONFIRMED_FINDINGS_FILE), 'utf8')
+      .trimEnd()
+      .split('\n')
+      .map(l => (JSON.parse(l) as { receiptId: string }).receiptId)
+    assert.deepEqual(index, ['r0', 'r1', 'r2'], 'every held row landed once, in board order')
+    for (const id of index) assert.ok(existsSync(join(receipts, `${id}.json`)), id)
+  })
+})
+
+describe('A10-07: an attempt cancels only siblings whose lead it settled', () => {
+  it('keeps every sibling running on an unrelated confirmation; the matching one stops the anchored ones', async () => {
+    const f = poolOf({ complete: parked })
+    const lead = { route: 'GET /api/items/:id', oracle: 'bola' }
+    for (const id of ['w1', 'w2', 'w3']) f.launch(id, lead, 'g1')
+    f.launch('w4', UNANCHORED_LEAD, 'g1')
+    const stopping = (): (number | undefined)[] => [
+      f.c('fork.siblings_cancelled'),
+      f.c('worker.stop_requested_by_root'),
+    ]
+    f.board.markConfirmed(confirmation('w1', 'r1', 'POST /api/other'))
+    f.board.markConfirmed(confirmation('w1', 'r2', 'GET /api/items/:id', 'missing_auth'))
+    assert.deepEqual(stopping(), [undefined, undefined], 'another operation, another oracle')
+
+    f.board.markConfirmed(confirmation('w1', 'r3', 'GET /api/items/:id'))
+    assert.deepEqual(stopping(), [2, 2], 'w2 and w3 follow the settled lead')
+    while (f.pool.busy > 2) await f.pool.wait(f.run.signal)
+    assert.deepEqual(
+      f.pool.activeFacts().map(w => w.workerId),
+      ['w1', 'w4'],
+      'the confirming attempt and the sibling with no anchored lead keep going',
+    )
+    await f.close()
+  })
+})
+
+describe('A10-08: no deadline is unbounded grace', () => {
+  it('defers the abort to the round in flight and arms no timer', async () => {
+    const counters: string[] = []
+    const grace = new WorkerSettlementGrace(n => void counters.push(n))
+    const round = Promise.withResolvers<void>()
+    const { rt } = chaosRuntime({
+      runId: 'grace',
+      target: TARGET,
+      llm: scriptedLlm(parked),
+      kernel: {
+        runProofScript: async i => {
+          await round.promise
+          return { confirmed: true, oracle: i.oracle, round: 2, receiptId: 'r1', receipt: {} }
+        },
+      },
+    })
+    const proof = grace.wrap(rt).kernel.runProofScript({ oracle: 'bola', script: 's' })
+    let aborted = false
+    grace.requestStop(() => void (aborted = true), null, Date.now())
+    await new Promise(r => setImmediate(r))
+    assert.equal(aborted, false)
+    round.resolve()
+    assert.equal((await proof).confirmed, true)
+    assert.equal(aborted, true, 'the stop lands once the round settled')
+    assert.deepEqual(counters, [
+      'worker.stop_deferred_active_settlement',
+      'worker.stop_grace_round_settled',
+    ])
+  })
+})
+
+/** Run the real engine over a scripted provider. */
+async function runEngine(
+  complete: (req: SwarmLlmRequest) => SwarmLlmResponse | Promise<SwarmLlmResponse>,
+  kernel: NonNullable<ChaosRuntimeOptions['kernel']> = {},
+) {
+  const { rt, c } = chaosRuntime({
+    runId: `audit10-${++callSeq}`,
+    target: TARGET,
+    llm: scriptedLlm(complete),
+    kernel,
+  })
+  const result = await codingSwarmEngine.run(rt, {
+    target: TARGET,
+    budgetUsd: 1,
+    signal: AbortSignal.timeout(4_000),
+  })
+  return { result, c }
+}
+
+describe('A10-09: a checkpoint never swallows an unread report', () => {
+  it('points the fresh session at the archived report and holds finish_scan until a turn had it', async () => {
+    let step = 0
+    let opening = ''
+    let archived = ''
+    let held = ''
+    const { c } = await runEngine(req => {
+      if (!isRoot(req)) return served('REPORT: the items handler skips the owner check')
+      step += 1
+      if (step === 1)
+        return served('', [['spawn_worker', { area: 'src/items', brief: 'read the handler' }]])
+      if (workerOf(req) === 'coordinator') {
+        if (step > 40) return served('', [FINISH]) // never reached: the scenario fails below instead of hanging
+        // The provider reports a nearly full window: the wait's result tips the session over its checkpoint.
+        return served('', [['wait_for_workers', { waitSec: 1 }]], 190_000)
+      }
+      if (opening === '') {
+        opening = transcriptOf(req)
+        const at = /wait_for_workers at line (\d+) of (\S+);/.exec(opening)
+        assert.ok(at, opening)
+        const line = readFileSync(at[2]!, 'utf8').split('\n')[Number(at[1]) - 1]!
+        archived = (JSON.parse(line) as { content: string }).content
+        return served('', [FINISH])
+      }
+      held ||= lastOf(req) + transcriptOf(req)
+      return served('', [FINISH])
+    })
+    assert.match(opening, /Unread tool results/)
+    assert.match(archived, /REPORT: the items handler skips the owner check/)
+    assert.match(held, /finish_scan not applied: wait_for_workers delivered reports=1 /)
+    assert.equal(c('root.finish.held_same_turn_delivery'), 1, 'held exactly once')
+    assert.equal(c('stop.finished'), 1)
+  })
+})
+
+const exploreOutcome = (): ExploreScriptOutcome => ({
+  ok: true,
+  exitCode: 0,
+  consoleLines: ['probe-output-200'],
+  notes: [],
+  exchanges: [],
+  browserExchanges: 0,
+  autoSettle: NO_AUTO_SETTLE,
+})
+
+describe('A10-10: failed bookkeeping never turns a finished round into a retry', () => {
+  it('delivers the explore outcome with a host note when a projection cannot be written', async () => {
+    const EXPLORE = 'console.log("audit10")'
+    let blocked = ''
+    let output = ''
+    const { c } = await runEngine(
+      req => {
+        const results = req.messages.filter(m => m.role === 'tool')
+        if (results.length === 0)
+          return served('', [['bash', { command: 'kovo-run', stdin: EXPLORE }]])
+        output ||= results[0]!.content ?? ''
+        rmSync(blocked, { recursive: true, force: true })
+        return served('', [FINISH])
+      },
+      {
+        runExploreScript: async input => {
+          if (input.script === EXPLORE && input.archive) {
+            blocked = join(input.archive.shared.dir, 'route-coverage.json')
+            rmSync(blocked, { force: true })
+            mkdirSync(join(blocked, 'in-the-way'), { recursive: true })
+          }
+          return exploreOutcome()
+        },
+      },
+    )
+    assert.match(output, /^exit=0/)
+    assert.match(output, /probe-output-200/)
+    assert.match(output, /host\.projection_failed.*route_coverage/)
+    assert.doesNotMatch(output, /kovo-run: host error/)
+    assert.equal(c('explore.projection_failed.route_coverage'), 1)
+    assert.equal(c('stop.finished'), 1)
+  })
+
+  it('keeps the prove verdict and its boarded finding when its artifacts cannot be staged', async () => {
+    let output = ''
+    let scratch = ''
+    const { result } = await runEngine(
+      req => {
+        const results = req.messages.filter(m => m.role === 'tool')
+        if (results.length === 0)
+          return served('', [['bash', { command: 'kovo-run', stdin: 'console.log(1)' }]])
+        if (results.length === 1) {
+          // The scratch the container can write: a planted link where the host stages its prove artifacts.
+          const exchanges = join(scratch, 'exchanges')
+          rmSync(exchanges, { recursive: true, force: true })
+          symlinkSync(dirname(scratch), exchanges)
+          return served('', [
+            [
+              'bash',
+              {
+                command: 'kovo-run --prove bola --op "GET /api/items/{id}"',
+                stdin: 'proof script',
+              },
+            ],
+          ])
+        }
+        output ||= results[1]!.content ?? ''
+        return served('', [FINISH])
+      },
+      {
+        runExploreScript: async input => {
+          if (input.archive) scratch = input.archive.scratchDir
+          return exploreOutcome()
+        },
+        runProofScript: async i => ({
+          confirmed: true,
+          oracle: i.oracle,
+          round: 2,
+          receiptId: 'r1',
+          receipt: {},
+        }),
+      },
+    )
+    assert.match(output, /^exit=0/)
+    assert.match(
+      output,
+      /\[host notice\] exchanges\/p1\.json not written \(this verdict is final\)/,
+    )
+    assert.equal(result.confirmedCount, 1)
+  })
+})
+
+describe('A10-11: a final reply served after the stop is kept', () => {
+  it('reaches the report, the transcript and the durable leads; a late tool call still never runs', async () => {
+    const inFlight = { w1: Promise.withResolvers<void>(), w2: Promise.withResolvers<void>() }
+    const answer = Promise.withResolvers<void>()
+    const leads: RuntimeSourceLead[] = []
+    const f = poolOf({
+      complete: async req => {
+        const late = workerOf(req) === 'w1'
+        inFlight[late ? 'w1' : 'w2'].resolve()
+        await answer.promise // a provider answer already on the wire when the stop lands
+        return late
+          ? served('FINAL: export leaks other tenants')
+          : served('going on', [['bash', { command: 'ls' }]])
+      },
+      kernel: { postSourceLead: l => void leads.push(l) },
+    })
+    f.launch('w1')
+    f.launch('w2')
+    await Promise.all([inFlight.w1.promise, inFlight.w2.promise])
+    for (const id of ['w1', 'w2']) f.pool.stop(id, 'covered')
+    answer.resolve()
+    await f.pool.drain()
+    const { reports } = await f.pool.wait(f.run.signal)
+    const summary = (id: string) => reports.find(r => r.workerId === id)?.summary ?? ''
+    assert.match(summary('w1'), /^stopped_by_root \(reason: covered\)\nFINAL: export leaks/)
+    assert.doesNotMatch(summary('w2'), /going on/)
+    assert.deepEqual(
+      leads.map(l => [l.workerId, l.source, l.text]),
+      [['w1', 'final_reply', 'FINAL: export leaks other tenants']],
+    )
+    const recorded = f.turns.filter(t => t.role === 'assistant').map(t => t.content)
+    assert.deepEqual(recorded, ['FINAL: export leaks other tenants'])
+    assert.equal(f.turns.filter(t => t.role === 'tool').length, 0)
+    await f.close()
+  })
+})
+
+describe('A10-12: a message to a finishing child never vanishes', () => {
+  it('is read by one more turn, and the report keeps both replies', async () => {
+    let turns = 0
+    let read = ''
+    const f = poolOf({
+      complete: req => {
+        turns += 1
+        if (turns === 1) {
+          f.board.postMessage(COORDINATOR_BOARD_ID, 'w1', 'also check DELETE')
+          return served('GET leaks')
+        }
+        read = transcriptOf(req)
+        return served('DELETE is enforced')
+      },
+    })
+    f.launch('w1')
+    await f.pool.drain()
+    const { reports } = await f.pool.wait(f.run.signal)
+    assert.equal(turns, 2)
+    assert.match(read, /also check DELETE/)
+    assert.equal(reports[0]?.summary, 'GET leaks\n\nDELETE is enforced')
+    assert.equal(f.c('worker.messages_undelivered'), undefined)
+    await f.close()
+  })
+
+  it('is listed undelivered when the child settles without another turn', async () => {
+    const started = Promise.withResolvers<void>()
+    const f = poolOf({
+      complete: req => {
+        started.resolve()
+        return parked(req)
+      },
+    })
+    f.launch('w1')
+    await started.promise
+    const { seq } = f.board.postMessage(COORDINATOR_BOARD_ID, 'w1', 'also check DELETE')
+    f.pool.stop('w1', 'covered')
+    await f.pool.drain()
+    const { reports } = await f.pool.wait(f.run.signal)
+    assert.ok(reports[0]?.summary.startsWith(`undelivered_messages=#${seq} (no turn of w1`))
+    assert.equal(f.c('worker.messages_undelivered'), 1)
+    await f.close()
+  })
+})
+
+describe('A10-13: wait_for_workers wakes only on what the Root has not read', () => {
+  it('sleeps through a lead a Root turn already had in context, and wakes on the next one', async () => {
+    const f = poolOf({ complete: parked })
+    f.launch('w1')
+    f.board.postLead('w1', 'w1', 'lead one')
+    f.board.reads.acknowledge(COORDINATOR_BOARD_ID, f.board.head)
+    const stale = await f.pool.wait(f.run.signal, 0.02)
+    assert.deepEqual(stale.wokeOn, ['heartbeat'])
+    assert.deepEqual(
+      stale.openLeads,
+      [],
+      'a read lead is no new delivery (it never holds finish_scan)',
+    )
+    assert.equal(stale.openLeadCount, 1)
+
+    f.board.postLead('w1', 'w1', 'lead two')
+    const fresh = await f.pool.wait(f.run.signal, 5)
+    assert.deepEqual(fresh.wokeOn, ['board_post'])
+    assert.deepEqual(
+      fresh.openLeads.map(l => l.text),
+      ['lead two'],
+    )
+    // An exit is delivered by its report alone: reading the board's `stopped` line never consumes it.
+    f.pool.stop('w1', 'covered')
+    await f.pool.drain()
+    f.board.reads.acknowledge(COORDINATOR_BOARD_ID, f.board.head)
+    const exit = await f.pool.wait(f.run.signal)
+    assert.deepEqual(exit.wokeOn, ['worker_exit'])
+    assert.equal(exit.reports.length, 1)
+    await f.close()
+  })
+})

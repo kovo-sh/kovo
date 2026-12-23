@@ -394,10 +394,8 @@ export function evaluateAuthorityTwinMassAssign(
     ? assessMassPremise(input, { wp, rp, value, arms: [before, benign, twin, probe, after] })
     : null
   if (gate) return fail(gate, ev)
-  const u = ma ? input.restrictedFieldPremise : null
-  const ux = u?.kind === 'capability_unlock' ? [u.deniedBefore, u.grantedAfter] : []
-  const cited = [before, benign, twin, probe, after, ...ux]
-  const mid = H.windowMutation(input.transcript, cited, before, ux[1] ?? after, true)
+  const cited = [before, benign, twin, probe, after]
+  const mid = H.windowMutation(input.transcript, cited, before, after, true)
   if (mid) return H.midFail(fail, mid)
   const pk = ma
     ? {
@@ -640,6 +638,20 @@ export function evaluateStepUpFactorBypass(
       { ...ev, enrollment: login.enrollmentWitness!.exchangeId, statePath: sp.join('.') },
     )
   }
+  // R3-05 P0-2: a step-up completed before the probe may hold a grace window open (a server that verifies a sent code,
+  // else accepts a recent step-up): an uncited host-tagged valid factor, or an uncited accepted mutation on the actor's
+  // own session, that may precede the probe vetoes.
+  const armIds = new Set(all.map(x => x.exchangeId))
+  const actorFp = H.fingerprint(probe)
+  const opener = prior.find(x => {
+    if (armIds.has(x.exchangeId)) return false
+    if (x.stepUpFactor === 'valid') return true
+    const own = H.principal(x) === actor || (actorFp !== '' && H.fingerprint(x) === actorFp)
+    const t = H.targetOf(x)
+    const accepted = sealedControlAccepted(x, av) || sealedWriteAccepted(x, av)
+    return own && (!t || H.isMutating(t)) && accepted
+  })
+  if (opener) return fail('grace_window_open', { ...ev, opener: opener.exchangeId })
   const state = stepUpPersisted(
     input,
     sp,

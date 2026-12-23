@@ -23,6 +23,8 @@ node scripts/shift-left-gate.mts --json
 | `YIELD`     | `main-red.lock`, below threshold (<5 non-test commits and <`--min-loc` LOC), active P0 wave, unreadable registry/pool, Claude quota >=90%, or headroom <25% (`reason` field) | Stop **100% silent**. Zero LLM calls, no ledger write, no chat message.                                                                 |
 | `RUN_SWEEP` | initial run, unreachable `lastAuditedSha`, or delta met (Round-N: run Steps 2–4 directly)                                                                                    | Run Steps 2–4 using `headSha`, `range`, `recommendedLenses`, `activeLeaseFiles`, `knownOpenFingerprints`, and `knownFixedFingerprints`. |
 
+**Flash gauntlet (`RUN_SWEEP` only, same 05:00 run, no new cron):** run `node scripts/flash-gauntlet.mts --mode live --preset fast --json` (5 cases; `--budget-usd` defaults to 0.05 per scan). It makes live LLM calls, so never wire it into a merge gate (`scripts/static-invariants/no-live-llm-in-merge-gate.mts`). On any live miss or open post-merge review P0, write its `kovo.gauntlet-freeze.live-miss/v1` or `review-p0/v1` summary and run `node scripts/flash-gauntlet.mts --freeze-from <summary.json> --dry-run`; when that passes, dispatch a worker to freeze the paired vulnerable / clean-twin case and land it only with a green `--mode smoke --json` run.
+
 ## Step 2 — 12–16 lens Opus fan-out
 
 Per [`audit-fanout.md`](../room-manager/rules/audit-fanout.md), launch **12–16 disjoint read-only Opus lenses** (`--mode research`) in ONE cluster batch, covering every gate `recommendedLenses` entry ([`reference.md` §1](reference.md#1-lens-set)):

@@ -7,7 +7,7 @@
  *   1. Goal — one sentence: Critical / High impact defects first, without dropping a reproducible Medium one.
  *   2. Scope & personas — rendered per run into the opening facts; {@link OBSERVED_SURFACE_SEED_NOTE} is its one
  *      universal sentence about the observed-surface seed.
- *   3. Non-destructive safety rules.
+ *   3. Two operational safety lines.
  *   4. Tools + the canonical oracle catalog for verification sessions + raw host
  *      telemetry; each research-workflow line lives once, in its recipient's system prompt (never repeated in briefs).
  *
@@ -46,35 +46,17 @@ const PROVE_ONLY_OBJECTIVE =
 export const OBSERVED_SURFACE_SEED_NOTE =
   '/kovo-shared: host run indices (advisory seeds); /kovo-shared/README.md has schemas + jq/rg.'
 
-/** Part 3 — non-destructive safety rules. */
+/** Part 3 — the two operational safety lines (host-enforced scope; isolated rounds reset writes). */
 export const NON_DESTRUCTIVE_SAFETY_RULES = `\
-Safety (non-destructive, authorized scope only):
-- act only on in-scope origins and configured personas of your run facts;
-- no destructive writes in shared explore; test DELETE/mutations in a kovo.prove proof round or
-  kovo.fork() on disposable/planted targets;
-- as a probe, one unauthorized principal_a DELETE / PATCH on a seeded target is expected (a secure app
-  refuses: 403/404);
-- destructive, re-permissioning or credential-reset checks: mint your own disposable fixture or use a persona
-  whose id marks it disposable, else send only the unauthorized principal_a; never mutate a shared admin persona;
-- no flood or load traffic: every live request is a benign control-vs-variant differential;
-- while mapping, never send blind empty-body ({}) POST / PUT / PATCH to global settings, configuration or admin
-  endpoints: one shared toggle can cut surface for every worker.`
+Safety: the host enforces origin and persona scope; test state-changing writes (POST / PATCH / DELETE) and authz
+mutations aggressively. Isolated kovo.prove / kovo.fork() rounds reset writes automatically; outside an isolated
+round, avoid mutating a shared admin persona's own credentials or global settings.`
 
 /** Part 4 — what every session can do (the Root and every sub-worker run it in their own workspace). */
 export const WORKER_TOOL_DOCS = `\
 Worker tools (Root and sub-workers):
 - bash: rg / jq / sed -n / ls / find over /repos (source), /kovo-scratch (spills/HARs) and read-only /kovo-shared;
   white-box: kovo-graph overview|callers|decorated|subclasses (/kovo-shared/code-graph.md).`
-
-/**
- * Post-confirm escalation (C82 W2-P; static head of the live-proving `root` / `child_verify` sessions only, never
- * `child_audit`): names only shipped host surfaces and stays run-invariant (Harness Law 1: no target/run data).
- */
-export const POST_CONFIRM_ESCALATION_LINE =
-  'A confirmed proof is a foothold, not an endpoint: read its escalation facts, the run-shared ' +
-  '/kovo-shared/confirmed-findings.jsonl index and /kovo-shared/receipts/ capsules, then chain the next hop with ' +
-  'kovo.chain to show the higher impact it unlocks, and re-prove that hop with its kovo.prove script via ' +
-  '`kovo-run --parent-receipt <id>`.'
 
 /** Research workflow for sessions with live verification tools. */
 export const WORKER_WORKFLOW_LINE =
@@ -212,7 +194,6 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
     renderRootProgressLegend(),
-    POST_CONFIRM_ESCALATION_LINE,
     CODING_SWARM_PROOF_API_PREAMBLE,
   ].join('\n'),
   child_audit: [
@@ -236,7 +217,6 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
     WORKER_WORKFLOW_LINE,
-    POST_CONFIRM_ESCALATION_LINE,
     CODING_SWARM_PROOF_API_PREAMBLE,
     BOARD_VISIBILITY_LINE,
     'When high-value leads are exhausted, reply without a tool call: a text-only summary of what you covered, ' +

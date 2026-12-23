@@ -42,9 +42,10 @@ export const KOVO_SDK_RECIPE_LINES: readonly string[] = [
 
 export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scripts, host sandbox):
 - A script is the BODY of an async function with kovo as a global: NEVER top-level import / export or require().
-  Live HTTP goes through user.fetch / kovo.http. A user by persona id: const alice = kovo.user('<id>') (ids come from
+  Live HTTP goes through user.fetch. A user by persona id: const alice = kovo.user('<id>') (ids come from
   kovo.personas: metadata only, no fetch); kovo.users.anon is the unauthenticated '${ANONYMOUS_PERSONA}' user.
   await alice.fetch(url, { method, json }) returns a Response.
+- Explore rounds send as untagged / [explore-only] personas; [prove-only] personas send only inside kovo.prove(...).
 - ${SCRIPT_MEMBERS_LINE}
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.
   Send kovo.mint values verbatim in the target slot (never wrap or invent them);
@@ -62,6 +63,17 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   const planted = await owner.fetch('/api/items', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
   const { id } = (await planted.json()) as { id: string }
   await kovo.prove({ setup: planted, probe: () => outsider.fetch('/api/items/' + id) })
+  Cross-tenant write (mutationCanary readback; host orders control < before < probe < after):
+  const planted = await owner.fetch('/api/items', { method: 'POST', json: { note: 'seed' } })
+  const { id } = (await planted.json()) as { id: string }
+  await kovo.prove({ setup: planted, observe: () => owner.fetch('/api/items/' + id), probe: () =>
+    outsider.fetch('/api/items/' + id, { method: 'PATCH', json: { note: String(kovo.mint('mutationCanary')) } }) })
+  Vertical RBAC (control: a lower role is denied the same request):
+  await kovo.prove({ control: () => viewer.fetch('/api/admin/items/1', { method: 'DELETE' }),
+    probe: () => member.fetch('/api/admin/items/1', { method: 'DELETE' }) })
+  Races / skipped steps (thunks only; each twin on a fresh lab copy): kovo.prove({ twins: 'race' | 'race_mutual',
+  setup, before, probe: s => kovo.sync([() => ..., () => ...]), after }); twins: 'prerequisite' adds control, prerequisite.
+  Queued job (202): await kovo.settle(() => owner.fetch(jobUrl), { windowMs: 5000, until: async r => (await r.json()).done })
   The host settles through the one oracle its sealed facts admit; fails closed when several confirm
   (ambiguous_multi_oracle).
   Omit witness unless the round is one of these (shape: { kind } only):

@@ -710,6 +710,7 @@ export class CodingProveHost {
         result: r,
         notes,
         onCounter: this.core.onCounter,
+        evidence: this.core.evidence,
         detail: proveRejectionDetailOf({
           result: r,
           exchanges,

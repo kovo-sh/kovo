@@ -95,10 +95,7 @@ describe('KV-shared static head, one-line opening tail', () => {
           estimatePromptTokens(tail) < 40,
           `${kind} tail: ${estimatePromptTokens(tail)} tokens`,
         )
-      assert.ok(
-        head.includes('blind empty-body ({}) POST / PUT / PATCH'),
-        `${kind}: settings-write safety bullet`,
-      )
+      assert.ok(head.includes('global settings'), `${kind}: settings-write safety line`)
       for (const hint of DELETED_HINTS) {
         assert.equal(head.includes(hint), false, `${kind} head: ${hint}`)
         assert.equal(opening.includes(hint), false, `${kind} opening: ${hint}`)

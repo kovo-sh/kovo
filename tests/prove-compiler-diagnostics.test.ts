@@ -105,6 +105,7 @@ function reject(
     notes: new Map(),
     onCounter: (n: string) => counters.push(n),
     detail: [],
+    evidence: { kind: 'unbound', reason: 'test_no_fact_log' } as const,
   }
   const out = r2
     ? rejectedProofOutcome({ ...base, round: 2, round1: r1, round2: r2 })

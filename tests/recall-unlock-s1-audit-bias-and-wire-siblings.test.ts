@@ -38,7 +38,10 @@ import {
 import { buildRootOrientationCard } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
-import { measureSessionPromptTokens } from '../scripts/lib/session-prompt-token-budget.mts'
+import {
+  measureSessionPromptTokens,
+  SESSION_PROMPT_TOKEN_CEILINGS,
+} from '../scripts/lib/session-prompt-token-budget.mts'
 
 const FORKABLE = { kind: 'fork_available' } as const
 
@@ -67,10 +70,7 @@ describe('(a) multi-class white-box audit mandate', () => {
       false,
       'no audit-vs-verify lane split',
     )
-    const tokens = measureSessionPromptTokens()
-    assert.ok(tokens.child_audit <= 1461, `child_audit=${tokens.child_audit}`)
-    assert.ok(tokens.root <= 2181, `root=${tokens.root}`)
-    assert.ok(tokens.child_verify <= 1692, `child_verify=${tokens.child_verify}`)
+    assert.deepEqual(measureSessionPromptTokens(), SESSION_PROMPT_TOKEN_CEILINGS)
   })
 })
 

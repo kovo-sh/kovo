@@ -40,6 +40,7 @@ import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
+import { BoardReadCursors } from './board-read-cursors.ts'
 import type { LeaseLens, RootWorkerMode } from './coordinator-tool-surface.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
@@ -389,6 +390,8 @@ type ConfirmedBySeverity = Readonly<Record<SeverityBucket, number>>
 export type SwarmBoardListener = (event: SwarmBoardEvent) => void
 
 export class SwarmBoard {
+  /** Per-session read cursors: the seq each session's latest served turn had in context. */
+  readonly reads = new BoardReadCursors()
   private readonly log: SwarmBoardEvent[] = []
   /** Held `verify` leases keyed on `area \0 lens \0 lane slot` (the composite lease key). */
   private readonly leases = new Map<string, HeldLease>()
@@ -657,7 +660,7 @@ export class SwarmBoard {
   /**
    * Record a kernel-settled confirmation (floor or agentic); `null` when its receipt id (or its `oracle` +
    * `operationKey`) is already on the board, so one evidence set never scores twice. A NEW row writes its capsule
-   * through the receipt plane BEFORE it is appended (a write failure throws and appends nothing).
+   * through the receipt plane first; a write the disk refuses is `withheld` on the row, never a lost confirmation.
    */
   markConfirmed(c: SwarmConfirmationInput): SwarmBoardEvent | null {
     this.assertLive()
@@ -754,6 +757,7 @@ export class SwarmBoard {
   dispose(): void {
     this.disposed = true
     this.log.length = 0
+    this.reads.clear()
     this.leases.clear()
     this.attemptGroupK.clear()
     this.receipts.clear()

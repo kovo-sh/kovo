@@ -49,7 +49,12 @@ import {
 } from './prove-wire-diff.ts'
 import { rejectionFactsOf } from './prove-rejection-facts.ts'
 import { pathSegmentsOf } from './prove-request-targets.ts'
-import { prefixKeyOf, sharedNumericPrefixesOf } from './prove-tenancy-reject-facts.ts'
+import type { ProveEvidenceBinding } from './prove-host-ports.ts'
+import {
+  prefixKeyOf,
+  runWidePathsOf,
+  sharedNumericPrefixesOf,
+} from './prove-tenancy-reject-facts.ts'
 import { diagTextSanitizerOf, rejectionSpanOf } from './unsat-diagnostic-ir.ts'
 import {
   navigationsTaggedOf,
@@ -376,17 +381,21 @@ function scriptHasPathSegment(script: string, segment: string): boolean {
 
 /**
  * Id-like request path segments the script writes literally that no earlier response of the round returned (mint
- * handles excluded). A shared numeric mount / version prefix the round's recorded paths root unrelated trees under
- * (`/en/123/items/42` beside `/en/123/users/me`: `123`; {@link sharedNumericPrefixesOf}) is a static route segment,
- * never an object id. Advisory only: a navigated id is legitimate, so it is never a `fix:` line.
+ * handles excluded). A shared numeric mount / version prefix the run's recorded paths (this round's and every earlier
+ * exchange of `evidence`'s fact log) root unrelated trees under (`/en/123/items/42` beside `/en/123/users/me`: `123`;
+ * {@link sharedNumericPrefixesOf}) is a static route segment, never an object id. Advisory only: a navigated id is legitimate, so it is never a `fix:` line.
  */
 export function literalIdLintOf(
   script: string,
   exchanges: readonly RecordedProveExchange[],
+  evidence: ProveEvidenceBinding,
 ): ProofScriptLiteralIdLint[] {
   const out: ProofScriptLiteralIdLint[] = []
   const reported = new Set<string>()
-  const mountPrefixes = sharedNumericPrefixesOf(exchanges)
+  const mountPrefixes = sharedNumericPrefixesOf([
+    ...exchanges,
+    ...runWidePathsOf(evidence, exchanges),
+  ])
   exchanges.forEach((ex, i) => {
     const rawPath = scriptPathOf(ex)
     // Raw (still percent-encoded) segments: an id literal is compared exactly as the script wrote it; the prefix key
@@ -439,6 +448,8 @@ export type RejectedProofRunContext = RejectedProofRounds & {
   readonly onCounter: ((name: string) => void) | undefined
   /** Secret-free setup-level detail lines (`prove-rejection-detail.ts`; grant hop, nearest verified guard). */
   readonly detail: readonly string[]
+  /** The host's fact-log custody: the run-wide recorded paths the advisory `literal id` lint reads. */
+  readonly evidence: ProveEvidenceBinding
 }
 
 /**
@@ -530,7 +541,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
   const clip = clipperOf(ctx.onCounter)
   const rejecting = ctx.round === 2 ? ctx.round2 : ctx.round1
   const diff = ctx.round === 2 ? roundDiffOf(ctx.round1.exchanges, ctx.round2.exchanges) : undefined
-  const lint = literalIdLintOf(input.script, rejecting.exchanges)
+  const lint = literalIdLintOf(input.script, rejecting.exchanges, ctx.evidence)
   const roles = expectedRolesOf(input.oracle, rejecting, input.mode)
   const checklist = contractChecklistOf(input, rejecting)
   const wire = proveWireDiffOf({

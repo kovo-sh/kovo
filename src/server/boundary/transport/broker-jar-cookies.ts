@@ -6,7 +6,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { cookieCodec } from '../auth/auth-credential-codec.ts'
 import type { BrowserMirrorCookie, JarCookieEntry } from './broker-jar-types.ts'
-import { jarCookieRidesToOrigin } from '../../broker-session-isolation.ts'
+import { cookieHeaderPairs, jarCookieRidesToOrigin } from './broker-hop-cookies.ts'
 import { storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
 
 export function normalizeCookiePath(rawPath: string | undefined, requestPathname: string): string {
@@ -57,17 +57,11 @@ export function parseSetCookieHeaderEntries(
   return out
 }
 
+/** `Cookie` header pairs, first-wins on a repeated name (RFC 6265 §5.4: the most specific path is sent first). */
 export function parseCookieHeaderPairs(headerValue: string): Map<string, string> {
   const out = new Map<string, string>()
-  for (const part of headerValue.split(';')) {
-    const trimmed = part.trim()
-    if (!trimmed) continue
-    const eq = trimmed.indexOf('=')
-    if (eq <= 0) continue
-    const k = trimmed.slice(0, eq).trim()
-    const v = trimmed.slice(eq + 1).trim()
-    if (k) out.set(k, v)
-  }
+  for (const [name, value] of cookieHeaderPairs(headerValue))
+    if (!out.has(name)) out.set(name, value)
   return out
 }
 

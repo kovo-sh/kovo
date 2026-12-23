@@ -72,6 +72,11 @@ export async function refreshProxy(
 ): Promise<EgressLoopbackProxy> {
   return await createAuthLoopbackProxy(
     { current: refreshPolicy(p) },
-    { egress: defaultEgressBoundary, timeoutMs: 20_000, resolveHost: p.resolveHost },
+    {
+      egress: defaultEgressBoundary,
+      timeoutMs: 20_000,
+      resolveHost: p.resolveHost,
+      labVendorUpstreams: new Map(),
+    },
   )
 }

@@ -180,8 +180,9 @@ export type RuntimeRoundCaller =
 /**
  * Host-isolation M3: one swarm worker's tenant lane. `tenant_pair` = a disjoint pair of the operator-configured roster
  * tenants (`laneIndex` of `laneCount` = floor(tenants / 2)), held by no running sibling; `shared_fallback` = no such
- * pair for this worker: `no_tenant_pair` (the roster configures < 2 tenants) or `lanes_exhausted` (every pair is held by
- * a running sibling). The lane count derives from the roster alone (no worker-count cap): overflow degrades to shared.
+ * pair for this worker: `no_tenant_pair` (the roster has no two disjoint pairs, i.e. < 4 tenants: a lone pair is never
+ * partitioned) or `lanes_exhausted` (every pair is held by a running sibling). The lane count derives from the roster
+ * alone (no worker-count cap): overflow degrades to shared.
  */
 export type WorkerTenantLane =
   | {

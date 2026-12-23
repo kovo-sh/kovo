@@ -28,6 +28,10 @@
  *  - the probe's custody, from host persona custody: a credential-free probe is `anonymous`; an authenticated probe is
  *    `outsider_tenant`, its principal then the other-tenant control principal, with the host-sent credential-free
  *    replay of the probe (`anonProbeDenied`) and the run's vault-attested tenant edges;
+ *  - the probe target's custody ({@link targetOf}), from that probe custody and the recorded wire only: an outsider
+ *    probe of a query-free path is `auth_gated_resource_id` (the kernel then requires the refused credential-free
+ *    replay), or `probe_index` when the outsider prober itself read the bound listing; every other probe keeps the anti-capability
+ *    `sub_capability` / `anon_index` law, so a `?token=` download never leaves it;
  *  - `otherWrites`: every other non-read exchange of the round's ledger, plus every uncited safe read whose target
  *    carries a query (a `GET ?flag=on` state setter, C1), host-derived and never model-picked.
  * Every producer miss is a typed `unarmed` reason; the host never judges a body, a header or the artifact URL.
@@ -65,10 +69,10 @@ export type ExportedArtifactCausalRequest = Extract<
 /** How the probe's target is shown to need no capability (the route's `--mode`). */
 export type ExportedArtifactMode = 'sub_capability' | 'anon_index'
 
-/** The claim's target custody: an `anon_index` claim always carries its credential-free listing arm. */
+/** How the script reached the probe's target: directly, or through the listing arm it bound (`anon_index` mode). */
 export type ExportedArtifactTarget =
-  | { readonly kind: 'sub_capability' }
-  | { readonly kind: 'anon_index'; readonly index: RecordedProveExchange }
+  | { readonly kind: 'direct' }
+  | { readonly kind: 'listed'; readonly index: RecordedProveExchange }
 
 /** The script's role-tagged arms (each exactly one recorded exchange of the round). */
 export interface ExportedArtifactClaim {
@@ -375,13 +379,25 @@ async function armControls(
   }
 }
 
-/** The kernel's target custody (an `anon_index` listing cited by its host exchange id). */
-function targetOf(target: ExportedArtifactTarget): ExportedArtifactReadInput['target'] {
+/** The kernel's target custody of the claim's probe (module doc), a listing cited by its host exchange id. */
+function targetOf(
+  claim: ExportedArtifactClaim,
+  side: ProbeSide,
+): ExportedArtifactReadInput['target'] {
+  const { target, probe } = claim
+  // A query may carry a capability the app handed out (`?token=`): only a query-free outsider probe is access-controlled.
+  const queryFree = !probe.pathAndQuery.includes('?')
   switch (target.kind) {
-    case 'sub_capability':
-      return { kind: 'sub_capability' }
-    case 'anon_index':
-      return { kind: 'anon_index', index: target.index.exchangeId }
+    case 'direct':
+      return side.kind === 'outsider' && queryFree
+        ? { kind: 'auth_gated_resource_id' }
+        : { kind: 'sub_capability' }
+    case 'listed': {
+      const { exchangeId: index, actorPersona } = target.index
+      return side.kind === 'outsider' && queryFree && actorPersona === side.persona
+        ? { kind: 'probe_index', index }
+        : { kind: 'anon_index', index }
+    }
     default:
       return assertNever(target, 'ExportedArtifactTarget')
   }
@@ -421,7 +437,7 @@ async function armOrThrow(
     anonSourceDeniedAfter: controls.anonSourceDeniedAfter.exchangeId,
     outsiderSourceDenied: controls.outsiderSourceDenied.exchangeId,
     outsiderExportDenied: controls.outsiderExportDenied.exchangeId,
-    target: targetOf(claim.target),
+    target: targetOf(claim, side),
     otherWrites: [],
     exportMint,
     probeCustody,

@@ -32,6 +32,14 @@ export interface LabVendorTappedRequest {
 /** One vendor session (the vendor's own cookies) per browser context, released with the context. */
 const sessions = new WeakMap<WireTapContext, LabVendorSession>()
 
+/**
+ * Answer `context`'s routed vendor requests with `session`: the session its loopback proxy's lab vendor relay
+ * (`lab-vendor-relay.ts`) answers the context's unrouted vendor connections with, so both share the vendor's cookies.
+ */
+export function bindLabVendorSession(context: WireTapContext, session: LabVendorSession): void {
+  sessions.set(context, session)
+}
+
 function sessionOf(context: WireTapContext): LabVendorSession {
   const known = sessions.get(context)
   if (known !== undefined) return known

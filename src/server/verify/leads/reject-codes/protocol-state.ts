@@ -87,6 +87,10 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     victim_session_not_ended: 'inconclusive',
     control_session_ended: 'inconclusive',
     foreign_window_exchange: 'flash_suppliable',
+    // W2A P0-6: an unattributed / bystander re-mint before the bystander read leaves its session age unproven.
+    bystander_not_older: 'inconclusive',
+    // W2A P0-2 step_up_bypass: an earlier step-up or accepted own-session write may hold a grace window open.
+    grace_window_open: 'inconclusive',
     // C104a credential_redemption: custody / twin-shape gaps are resuppliable or integrity (never a refutation).
     actor_unattested: 'flash_suppliable',
     anon_control_has_session: 'integrity',

@@ -158,6 +158,7 @@ describe('mid-script adopt_unusable_response fixes only the failing line', () =>
           "const r = await kovo.http('alice', '/x', { method: 'POST' })\nconst id = (await r.json()).id.trim()\n",
       },
       result: { reasonCode: 'adopt_unusable_response', errorLine: 2 },
+      evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
       notes: new Map(),
       onCounter: undefined,
       detail: [],

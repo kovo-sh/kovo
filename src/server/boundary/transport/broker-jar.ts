@@ -27,12 +27,14 @@ import {
   jarHoldsOriginCsrf,
   lookupCsrfCustody,
   restampCsrfPairsSince,
+  sessionBoundCsrfTokens,
   stampCsrfPair,
   workerCsrfHandle,
 } from './broker-jar-csrf.ts'
 import { BrokerDenied, type BrokerHttpRequest, normalizeRunKey } from './broker-types.ts'
 import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
 import { invokeBrokerReauth, reauthSurface } from './broker-reauth-recovery.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { cookieDomainMatchesHost, storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
 import type { Grant, JarKeyScope } from './broker.ts'
 import {
@@ -216,9 +218,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       for (const [worker, csrf] of csrfMapsOf(jar)) {
         for (const tokenKey of [...csrf.keys()]) {
           if (!tokenKey.startsWith(`${origin}\0`) && tokenKey !== origin) continue
-          this.releaseJarSecretSlot(jar, `csrf:${csrfSlotKey(worker, tokenKey)}`)
-          this.releaseJarSecretSlot(jar, `csrf_raw:${csrfSlotKey(worker, tokenKey)}`)
-          csrf.delete(tokenKey)
+          this.dropJarCsrfToken(jar, worker, tokenKey)
           csrfTokens += 1
         }
       }
@@ -579,7 +579,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       updatedAt: Date.now(),
       generation: ++this.csrfGeneration,
     }
-    stampCsrfPair(jar.cookies, mapKey, stored)
+    stampCsrfPair(jar, mapKey, stored)
     jar.csrfTokens.set(mapKey, stored)
     return stored
   }
@@ -599,6 +599,18 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       : []
   }
 
+  /** Remove one CSRF token of `jar` (in `worker`'s sub-map, or the handle's own map) with its secret slots. */
+  private dropJarCsrfToken(jar: SessionJar, worker: string | null, mapKey: string): void {
+    const slot = csrfSlotKey(worker, mapKey)
+    this.releaseJarSecretSlot(jar, `csrf:${slot}`)
+    this.releaseJarSecretSlot(jar, `csrf_raw:${slot}`)
+    for (const [owner, tokens] of csrfMapsOf(jar)) if (owner === worker) tokens.delete(mapKey)
+  }
+
+  /**
+   * The persona's session was replaced: the jar drops its copies of the refreshed cookies, then every anti-forgery token
+   * harvested under the old session, in every worker's sub-map (a later page read arms the new session's token).
+   */
   protected clearRefreshedJarCookies(
     jar: SessionJar | undefined,
     refreshedHeaders: Record<string, string> | null,
@@ -606,11 +618,11 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     if (!jar) return
     jar.vaultRefreshedAt = Date.now()
     bumpJarIncarnation(this.lineageRegistry, jar.runId, jar) // the vault credential the jar pairs with moved
-    if (!refreshedHeaders) return
-    const cookieHeader = Object.entries(refreshedHeaders).find(
-      ([k]) => k.toLowerCase() === 'cookie',
-    )?.[1]
-    if (!cookieHeader) return
+    this.dropRefreshedCookies(jar, headerCI(refreshedHeaders ?? {}, 'cookie'))
+    for (const [worker, key] of sessionBoundCsrfTokens(jar)) this.dropJarCsrfToken(jar, worker, key)
+  }
+
+  private dropRefreshedCookies(jar: SessionJar, cookieHeader: string): void {
     const refreshedNames = new Set(parseCookieHeaderPairs(cookieHeader).keys())
     const cleared: JarCookieWrite[] = []
     for (const [key, entry] of jar.cookies) {

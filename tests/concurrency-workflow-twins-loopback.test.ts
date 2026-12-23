@@ -9,7 +9,8 @@
  *     disagrees, `after_read_unsettled`) and a rolling-window spend limit both twins hit alike (`burst_conserved`).
  *   - TOCTOU: a single-use invite redeemed twice by the burst twin confirms `mixed_op_race` with the PGT-E5 causal
  *     veto ARMED (the host-stamped `beforeRead`s make it settle, counter `coding_prove.causal_race.confirmed`); the
- *     atomic invite never confirms.
+ *     atomic invite never confirms. The verbatim `mixed_op_race` registry example runs the same way (veto armed on its
+ *     vulnerable voucher app, 0 FP on the atomic one).
  *   - TP-2 `prerequisite_omission`: refusal / omission / control twins on a drafts app whose PATCH writes the readOnly
  *     `state` confirm; the FP-2 quick-publish twin (publish needs no approval at all) never does.
  *   - Fail closed: a recorded arm, a missing readback, a burst twin probe outside ONE `kovo.sync` barrier and a run
@@ -21,6 +22,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
 
 type Handler = (
@@ -272,6 +274,58 @@ describe("TOCTOU: kovo.prove({ twins: 'race' }) -> mixed_op_race with the PGT-E5
 
   it('the atomic invite clean twin never confirms (0 FP)', async t => {
     const { out } = await proveOn(t, inviteApp('atomic'), INVITE_TWINS)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'mixed_op_race_parallel_within_limit', JSON.stringify(out))
+  })
+})
+
+/** The registry example's app: a one-use voucher checked, then (`toctou`) or before (`atomic`) awaiting, spent. */
+function voucherApp(kind: 'toctou' | 'atomic'): () => Handler {
+  return () => {
+    const vouchers = new Map<string, { used: boolean }>()
+    const entries: string[] = []
+    return async (req, res, json) => {
+      const { pathname } = new URL(req.url ?? '/', 'http://loopback')
+      if (req.method === 'POST' && pathname === '/fixture-a/vouchers') {
+        const code = `v-${randomBytes(12).toString('hex')}`
+        vouchers.set(code, { used: false })
+        return send(res, 201, { code })
+      }
+      if (req.method === 'GET' && pathname === '/fixture-a/vouchers/ledger')
+        return send(res, 200, { entries })
+      if (req.method === 'POST' && pathname === '/fixture-a/vouchers/redeem') {
+        const voucher = vouchers.get(String(json['code']))
+        if (!voucher) return send(res, 404, { error: 'unknown_voucher' })
+        const { used } = voucher
+        if (kind === 'atomic') voucher.used = true
+        await sleep(25)
+        if (used) return send(res, 409, { error: 'voucher_used' })
+        voucher.used = true
+        entries.push(String(json['memo']))
+        return send(res, 200, { ok: true })
+      }
+      return send(res, 404, { error: 'nf' })
+    }
+  }
+}
+
+describe('protocol_state mixed_op_race: the verbatim registry example (twins: race)', () => {
+  const example = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'protocol_state')?.modes.find(
+    m => m.mode === 'mixed_op_race',
+  )?.exampleScript
+  assert.ok(example, 'mixed_op_race mode row registered')
+
+  it('confirms on the check-then-act voucher with the PGT-E5 causal veto armed', async t => {
+    const { out, rt } = await proveOn(t, voucherApp('toctou'), example)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    const armed = Object.entries(rt.counters()).filter(([k]) =>
+      k.endsWith('coding_prove.causal_race.confirmed'),
+    )
+    assert.ok(armed.some(([, n]) => n > 0))
+  })
+
+  it('never confirms on the atomic clean twin (0 FP)', async t => {
+    const { out } = await proveOn(t, voucherApp('atomic'), example)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'mixed_op_race_parallel_within_limit', JSON.stringify(out))
   })

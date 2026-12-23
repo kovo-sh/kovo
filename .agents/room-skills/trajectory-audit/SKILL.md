@@ -41,6 +41,22 @@ Dispatch `ta<N>-opus` / `-fable` / `-astra` as one `--dag --pool remote` researc
 
 Write `<artifactDir>/trajectory-audit-<slug>.md`, record `TA<N>` as `deliberating`, and emit ONE [human-only](../room-manager/rules/human-only-decisions.md) `TRAJECTORY-AUDIT-<N>` card (no `recommended`) built from what the seats actually converged or split on, plus `Stay the course / snooze 24h`, per [`reference.md` §4](reference.md#4-step-3--triangulation-artifact-ledger-commands--data-driven-card).
 
+## E2E Chain Mode (recall audit across the 7 links)
+
+Use when live recall drops and the broken link is unknown. Walk one missed finding along its path through 7 boundaries:
+
+1. **Turn-0 orientation:** what the agent saw and chose to investigate first.
+2. **Prompt / SDK:** whether the prompt and SDK surface let it express the probe.
+3. **Swarm route ledger:** whether the route was found, assigned and kept.
+4. **Fork / sandbox universe:** whether the forked sandbox held the right state and personas.
+5. **`kovo.prove` auto-choreography:** whether the host ran the differential arms it needed.
+6. **Rejection cards:** whether a rejection told the agent how to recover.
+7. **Over-strict kernel vetoes:** whether a sound claim died in the kernel.
+
+- **Localize first:** when recorded artifacts already show the broken link, audit only that link; never run all 7 lenses blind. Spawn read-only Opus `--effort high` lenses only for links still unlocalized, one per link, per [`audit-fanout.md`](../room-manager/rules/audit-fanout.md).
+- **Delete the cage first:** every lens opens with the Subsystem Deletion Check from [proactive reflex #23](../room-manager/rules/proactive-reflexes.md).
+- **Cross-family falsification before code:** a fresh Gemini Neon High pass re-checks every proposed fix against live `HEAD` and the strict `0.0%` FP bar before any coding DAG starts. Live-run discipline stays in [`benchmark-discipline/SKILL.md`](../../skills/benchmark-discipline/SKILL.md).
+
 ## Friction-Fix Contract
 
 Every factory-queued agent-friction fix follows three rules:

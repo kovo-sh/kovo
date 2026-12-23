@@ -18,12 +18,16 @@
  *    a truncated envelope, an unread record or an `orderEpochId` mismatch fails closed;
  *  - `db_snapshot_diff`: the per-arm host-signed `(pre, post)` read pair bracketing that arm alone under broker origin
  *    quiescence; confirms the row delta homomorphism `Delta(base) = Delta(true) ≠ Delta(false)` strictly;
- *  - `stored_trigger_abba` (two-step `store -> trigger`): the six arms are the STORE requests (the slot rides them),
- *    each followed by one host-sent trigger read bracketed between its own store and the next arm (`store_n <
- *    trigger_n < store_{n+1}` on the one counter). All six triggers are the one identical decoded request (no slot,
- *    no operand: only the stored state splits them) and the `http_abba` quotient runs on the trigger responses under
- *    the same `http_boolean_pair` operand control, so a parameterized / escaped clean twin that stores the operand
- *    as data reads `true ≠ base` (or `true ≈ false`) and never confirms.
+ *  - `stored_trigger_abba` (two-step `store -> trigger`, `storedScheduleQuotient`): NOT six arms but `2 + 2K` STORE
+ *    steps (the slot rides them), two baselines then `K >= 19` pairwise-fresh true / false pairs in a schedule the host
+ *    drew uniformly at random after every pre-window exchange committed (`scheduleCustody: 'host_randomized'`), each
+ *    store followed by one host-sent trigger read on one strict chain (`store_n < trigger_n < store_{n+1}`). All
+ *    `2 + 2K` triggers are the one identical decoded request (only the stored state splits them) and the K-pair
+ *    `http_abba` quotient runs on the trigger reads under `http_boolean_pair` operand control over all K pairs. The
+ *    schedule is balanced (`#T = #F = K`), its last three injected steps alternate and it is not globally
+ *    alternating, so a clean twin whose trigger reads a store `k` steps late (`1 <= k <= 38`) reads two opposite
+ *    polarities alike, a period-2 toggle splits one polarity, and any other clean target matches the schedule with
+ *    probability `<= 1 / |S_19| = 2^-33.08` (`STORED_SCHEDULE_PAIR_FLOOR`).
  * Ported `query-differential.ts` guards: causal ordering, `route_mismatch`, `operation_unbound`,
  * `request_contradicted`, `same_request_arms`, `true_arm_replays_baseline`, `false_arm_error` (plus fresh repeats and
  * all six arms `2xx`). The two observational planes (`http_abba`, `db_snapshot_diff`) credit `base ≈ true ≠ false`
@@ -100,6 +104,7 @@ export interface SnapshotPair {
   readonly pre: HostDbRowSnapshotFact
   readonly post: HostDbRowSnapshotFact
 }
+/** The six-arm planes (a stored schedule is `StoredSchedulePlane`). */
 export type ObservationPlane =
   | { readonly kind: 'http_abba'; readonly operandCanaries: RoundCanaries }
   | {
@@ -114,17 +119,47 @@ export type ObservationPlane =
       readonly snapshots: Readonly<Record<QuotientArmName, SnapshotPair>>
       readonly operandCanaries: RoundCanaries
     }
-  | {
-      readonly kind: 'stored_trigger_abba'
-      /** Each store arm's trigger read: the one identical request the host sent right after that store completed. */
-      readonly triggers: Readonly<Record<QuotientArmName, QuotientArm>>
-      readonly operandCanaries: RoundCanaries
-    }
 export interface ObservationalQuotientInput {
   readonly slot: string
   readonly arms: Readonly<Record<QuotientArmName, QuotientArm>>
   readonly plane: ObservationPlane
 }
+
+/**
+ * Pair floor of a stored schedule. `S_K` = the balanced polarity sequences of `2K` injected steps whose last three
+ * alternate, minus the two global alternations: `|S_19| = 2 * C(35, 17) - 2 = 9,075,135,298 > 2^33.08` (over
+ * `http_abba`'s two-round 32-bit floor).
+ */
+export const STORED_SCHEDULE_PAIR_FLOOR = 19
+export type StoredPolarity = 'true' | 'false'
+/** One host store -> trigger step: the store carries the slot, the trigger is the one fixed read sent right after. */
+export interface StoredStep<A = QuotientArm> {
+  readonly store: A
+  readonly trigger: A
+}
+export interface StoredInjectedStep<A = QuotientArm> extends StoredStep<A> {
+  readonly polarity: StoredPolarity
+}
+/** Who drew the polarity schedule: the host, uniformly from `S_K` after all pre-window traffic, or no attested draw. */
+export type StoredScheduleCustody = 'host_randomized' | 'unattested'
+/** The `2 + 2K` steps in host send order: pair `k` is the `k`-th true and the `k`-th false injected step. */
+export interface StoredSchedule<A = QuotientArm> {
+  readonly scheduleCustody: StoredScheduleCustody
+  readonly baselines: readonly [StoredStep<A>, StoredStep<A>]
+  readonly injected: readonly StoredInjectedStep<A>[]
+}
+export interface StoredSchedulePlane extends StoredSchedule {
+  readonly kind: 'stored_trigger_abba'
+  /** Pair `k`'s host-minted canary (its true / false operands' fresh words). */
+  readonly pairCanaries: readonly QuotientCanary[]
+}
+export interface StoredQuotientInput {
+  readonly slot: string
+  readonly plane: StoredSchedulePlane
+}
+const isStoredInput = (
+  i: ObservationalQuotientInput | StoredQuotientInput,
+): i is StoredQuotientInput => i.plane.kind === 'stored_trigger_abba'
 
 export interface ObservationalQuotientStageMove {
   readonly causal_spec_malformed: 'cite_projected_arms'
@@ -187,6 +222,11 @@ function canon(v: unknown): string {
   return `{${keys.map(k => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`).join(',')}}`
 }
 const isOrder = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
+const stampedOn = (epoch: OrderEpochId, s: OrderSpan): boolean =>
+  s.orderEpochId === epoch &&
+  isOrder(s.startOrder) &&
+  isOrder(s.endOrder) &&
+  s.startOrder <= s.endOrder
 const before = (a: { readonly endOrder: number }, b: { readonly startOrder: number }): boolean =>
   a.endOrder < b.startOrder
 const is2xx = (r: QuotientResponse): boolean =>
@@ -196,19 +236,15 @@ type Decoded = Extract<QuotientRequest, { kind: 'decoded' }>
 /** Judges one `observational_quotient` effect (module doc); pure: the same input always yields the same result. */
 export function evaluateObservationalQuotientEffect(
   probeId: string,
-  i: ObservationalQuotientInput,
+  i: ObservationalQuotientInput | StoredQuotientInput,
 ): ObservationalQuotientResult {
+  if (isStoredInput(i)) return storedScheduleQuotient(probeId, i.slot, i.plane)
   const a = i.arms
   const all = ARM_NAMES.map(n => a[n])
   if (new Set(all.map(x => x.exchangeId)).size !== all.length) return spec('duplicate_exchange')
   if (!INJECTED.some(n => a[n].exchangeId === probeId)) return spec('effect_omits_probe')
   const epoch = a.base_1.span.orderEpochId
-  const stamped = (s: OrderSpan): boolean =>
-    s.orderEpochId === epoch &&
-    isOrder(s.startOrder) &&
-    isOrder(s.endOrder) &&
-    s.startOrder <= s.endOrder
-  if (!all.every(x => stamped(x.span))) return spec('arm_stamp_malformed')
+  if (!all.every(x => stampedOn(epoch, x.span))) return spec('arm_stamp_malformed')
   // Causal ordering: base_1 < base_2 < every ABBA arm, the two pairs nested (inner same-polarity pair back to back).
   const [b1, b2, t1, f1, t2, f2] = all.map(x => x.span) as [OrderSpan, ...OrderSpan[]]
   const abba = [t1!, f1!, t2!, f2!]
@@ -220,25 +256,12 @@ export function evaluateObservationalQuotientEffect(
   // Request plane: decoded once, one route + operation, one slot leaf, identical non-slot leaves.
   if (all.some(x => x.request.kind === 'contradicted')) return spec('request_contradicted')
   if (all.some(x => x.request.kind === 'truncated')) return unwitnessed('request_truncated')
-  const reqs = all.map(x => x.request as Decoded)
-  const base = reqs[0]!
-  // Same-request invariance as one canonical key per arm (as `algebraic_eval`'s same-slot key): every arm must equal
-  // the baseline's exactly, never a selection of one exchange among candidates.
-  const routeKey = (r: Decoded): string => canon([r.method, r.route])
-  const opKey = (r: Decoded): string => canon([routeKey(r), r.operation])
-  if (reqs.some(r => routeKey(r) !== routeKey(base))) return spec('route_mismatch')
-  if (reqs.some(r => opKey(r) !== opKey(base))) return spec('operation_unbound')
-  const restOf = (r: Decoded): string =>
-    canon(
-      r.leaves
-        .filter(l => l.path !== i.slot)
-        .map(l => [l.path, l.value])
-        .sort((x, y) => (canon(x) < canon(y) ? -1 : 1)),
-    )
-  const slotVals = reqs.map(r => r.leaves.filter(l => l.path === i.slot))
-  if (slotVals.some(s => s.length !== 1) || reqs.some(r => restOf(r) !== restOf(base)))
-    return spec('slot_variance')
-  const v = Object.fromEntries(ARM_NAMES.map((n, k) => [n, slotVals[k]![0]!.value])) as Record<
+  const slotVals = slotValues(
+    i.slot,
+    all.map(x => x.request as Decoded),
+  )
+  if ('ok' in slotVals) return slotVals
+  const v = Object.fromEntries(ARM_NAMES.map((n, k) => [n, slotVals[k]!])) as Record<
     QuotientArmName,
     string
   >
@@ -266,13 +289,35 @@ export function evaluateObservationalQuotientEffect(
       return wireAstQuotient(p, a, v)
     case 'db_snapshot_diff':
       return controlled(v, p.operandCanaries, 'exact_canary_words', snapshotQuotient(p, a))
-    case 'stored_trigger_abba':
-      return controlled(v, p.operandCanaries, 'http_boolean_pair', storedTriggerQuotient(p, a))
     default: {
       const unknown: never = p
       return spec(`plane_unsupported:${canon(unknown)}`)
     }
   }
+}
+
+/**
+ * The request plane every arm shares: one route + operation, one slot leaf, identical non-slot leaves (as
+ * `algebraic_eval`'s same-slot key: every request must equal the first's exactly, never a selection of one exchange
+ * among candidates); each request's slot value, in order.
+ */
+function slotValues(slot: string, reqs: readonly Decoded[]): Fail | readonly string[] {
+  const base = reqs[0]!
+  const routeKey = (r: Decoded): string => canon([r.method, r.route])
+  const opKey = (r: Decoded): string => canon([routeKey(r), r.operation])
+  if (reqs.some(r => routeKey(r) !== routeKey(base))) return spec('route_mismatch')
+  if (reqs.some(r => opKey(r) !== opKey(base))) return spec('operation_unbound')
+  const restOf = (r: Decoded): string =>
+    canon(
+      r.leaves
+        .filter(l => l.path !== slot)
+        .map(l => [l.path, l.value])
+        .sort((x, y) => (canon(x) < canon(y) ? -1 : 1)),
+    )
+  const slotVals = reqs.map(r => r.leaves.filter(l => l.path === slot))
+  if (slotVals.some(s => s.length !== 1) || reqs.some(r => restOf(r) !== restOf(base)))
+    return spec('slot_variance')
+  return slotVals.map(s => s[0]!.value)
 }
 
 /** Longest common prefix / suffix (non-overlapping) of two operands: the bytes outside both arms' operand region. */
@@ -313,17 +358,28 @@ function operandControl(
   canaries: RoundCanaries,
   rule: OperandRule,
 ): Fail | null {
-  if (booleanCarrierRejection(v.base_1) !== null) return uncontrolled('intentional_query_dsl_slot')
-  const baseTokens = unicodeTokens(v.base_1)
+  return pairControl(
+    v.base_1,
+    [
+      [v.true_1, v.false_1, canaries.round_1],
+      [v.true_2, v.false_2, canaries.round_2],
+    ],
+    rule,
+  )
+}
+/** `operandControl` over any number of `[true, false, canary]` pairs (a stored schedule's K pairs). */
+function pairControl(
+  base: string,
+  pairs: readonly (readonly [string, string, QuotientCanary])[],
+  rule: OperandRule,
+): Fail | null {
+  if (booleanCarrierRejection(base) !== null) return uncontrolled('intentional_query_dsl_slot')
+  const baseTokens = unicodeTokens(base)
   const seen: string[] = []
-  for (const [t, f, c] of [
-    [v.true_1, v.false_1, canaries.round_1],
-    [v.true_2, v.false_2, canaries.round_2],
-  ] as const) {
+  for (const [t, f, c] of pairs) {
     if (operandSymmetryKey(t) !== operandSymmetryKey(f))
       return uncontrolled('operand_token_asymmetry')
-    if (!sharedRegion(t, f).some(r => r.includes(v.base_1)))
-      return uncontrolled('baseline_not_carried')
+    if (!sharedRegion(t, f).some(r => r.includes(base))) return uncontrolled('baseline_not_carried')
     if (c.kind !== 'host_minted' || c.value.length === 0) return spec('canary_not_host_minted')
     if (!(c.entropyBits >= FLOOR_BITS[rule])) return spec('canary_entropy_too_narrow')
     const fresh = unicodeTokens(c.value)
@@ -360,14 +416,29 @@ const httpClass = (r: QuotientResponse): Obs =>
  * also carries the baseline's drift (aligned onto its own tokens), so `true ≠ false` is credited only on a hunk that
  * neither lies in nor touches a Noise slot. Over the alignment ceiling fails closed.
  */
-function httpQuotient(
+const httpQuotient = (
   a: Readonly<Record<QuotientArmName, QuotientArm>>,
+): ObservationalQuotientResult =>
+  pairedHttpQuotient(
+    [a.base_1.response, a.base_2.response],
+    [a.true_1.response, a.true_2.response],
+    [a.false_1.response, a.false_2.response],
+  )
+
+/**
+ * `httpQuotient` over K true / K false reads: each pair index once takes the reference (its true and false read first,
+ * the same polarity's other reads its repeats), so every true read is checked `≈ base` modulo all true drift, and
+ * `true ≠ false` credits only a hunk outside every true, false and baseline drift slot (all K reads of a polarity
+ * agree there).
+ */
+function pairedHttpQuotient(
+  base: readonly [QuotientResponse, QuotientResponse],
+  trues: readonly QuotientResponse[],
+  falses: readonly QuotientResponse[],
 ): ObservationalQuotientResult {
-  const toks = (n: QuotientArmName): readonly string[] => {
-    const r = a[n].response
-    return r.kind === 'whole' ? [`status:${r.status}`, ...unicodeTokens(r.text)] : []
-  }
-  const noiseFloor = (...repeats: QuotientArmName[]): DriftRead | null => {
+  const toks = (r: QuotientResponse): readonly string[] =>
+    r.kind === 'whole' ? [`status:${r.status}`, ...unicodeTokens(r.text)] : []
+  const noiseFloor = (...repeats: QuotientResponse[]): DriftRead | null => {
     const d = deriveRepeatDrift(repeats.map(toks))
     return d.kind === 'derived' ? d.reference : null
   }
@@ -376,22 +447,23 @@ function httpQuotient(
     if (d === null || d.kind === 'over_ceiling') return null
     return d.unexplained.length === 0 ? 'equal' : d.evidence.length > 0 ? 'differs' : 'ambiguous'
   }
-  const base = noiseFloor('base_1', 'base_2')
-  const pairs = [
-    ['true_1', 'true_2', 'false_1', 'false_2'],
-    ['true_2', 'true_1', 'false_2', 'false_1'],
-  ] as const
-  for (const [t, t2] of pairs) {
-    const r = relation(noiseFloor(t, t2), base)
+  const baseFloor = noiseFloor(...base)
+  const rotated = (reads: readonly QuotientResponse[], k: number): QuotientResponse[] => [
+    reads[k]!,
+    ...reads.filter((_, j) => j !== k),
+  ]
+  const refs = trues.map((_, k) => k)
+  for (const k of refs) {
+    const r = relation(noiseFloor(...rotated(trues, k)), baseFloor)
     if (r === null) return unwitnessed('response_over_ceiling')
     if (r !== 'equal') return unwitnessed('true_not_baseline_equivalent')
   }
-  const baseDrift = relate(httpClass(a.base_1.response), httpClass(a.base_2.response)) !== 'equal'
-  for (const [t, t2, f, f2] of pairs) {
-    const r = relation(noiseFloor(t, t2, 'base_1', 'base_2'), noiseFloor(f, f2))
+  const baseDrift = relate(httpClass(base[0]), httpClass(base[1])) !== 'equal'
+  for (const k of refs) {
+    const r = relation(noiseFloor(...rotated(trues, k), ...base), noiseFloor(...rotated(falses, k)))
     if (r === null) return unwitnessed('response_over_ceiling')
     if (r === 'differs') continue
-    if (relate(httpClass(a[t].response), httpClass(a[f].response)) === 'equal')
+    if (relate(httpClass(trues[k]!), httpClass(falses[k]!)) === 'equal')
       return unwitnessed('false_arm_not_differs')
     return unwitnessed(baseDrift ? 'ambiguous_baseline_volatile' : 'ambiguous_repeat_volatile')
   }
@@ -399,40 +471,66 @@ function httpQuotient(
 }
 
 /**
- * The two-step `store -> trigger` plane (module doc): every trigger is a distinct stamped exchange on the stores'
- * epoch, bracketed after its own store and before any other arm's store or trigger, the six triggers one identical
- * decoded request, each whole and `2xx`; then the `http_abba` quotient over the trigger reads.
+ * The stored schedule (module doc), judged in the six-arm precedence: schedule custody and shape, exchange identity,
+ * stamps, the one strict host-order chain, the stores' request plane and slot values, the one identical trigger
+ * request, the response plane (stores, then triggers), the K-pair quotient over the trigger reads, operand control.
  */
-function storedTriggerQuotient(
-  p: Extract<ObservationPlane, { kind: 'stored_trigger_abba' }>,
-  a: Readonly<Record<QuotientArmName, QuotientArm>>,
+function storedScheduleQuotient(
+  probeId: string,
+  slot: string,
+  p: StoredSchedulePlane,
 ): ObservationalQuotientResult {
-  const t = p.triggers
-  const triggers = ARM_NAMES.map(n => t[n])
-  const ids = [...ARM_NAMES.map(n => a[n].exchangeId), ...triggers.map(x => x.exchangeId)]
-  if (new Set(ids).size !== ids.length) return spec('duplicate_exchange')
-  const epoch = a.base_1.span.orderEpochId
-  if (
-    !triggers.every(
-      x =>
-        x.span.orderEpochId === epoch &&
-        isOrder(x.span.startOrder) &&
-        isOrder(x.span.endOrder) &&
-        x.span.startOrder <= x.span.endOrder,
-    )
-  )
-    return spec('arm_stamp_malformed')
-  // The bracket: store_n done < trigger_n sent, and no other arm's store or trigger touches [store_n, trigger_n].
-  const overlaps = (s: OrderSpan, lo: number, hi: number): boolean =>
-    s.endOrder >= lo && s.startOrder <= hi
-  for (const n of ARM_NAMES) {
-    const [lo, hi] = [a[n].span.startOrder, t[n].span.endOrder]
-    if (!before(a[n].span, t[n].span)) return uncontrolled('trigger_not_after_store')
-    if (
-      ARM_NAMES.some(m => m !== n && (overlaps(a[m].span, lo, hi) || overlaps(t[m].span, lo, hi)))
-    )
+  switch (p.scheduleCustody) {
+    case 'host_randomized':
+      break
+    case 'unattested':
+      return uncontrolled('stored_schedule_unattested')
+    default: {
+      const unknown: never = p.scheduleCustody
+      return uncontrolled(`stored_schedule_unattested:${canon(unknown)}`)
+    }
+  }
+  const inj = p.injected
+  const trues = inj.filter(s => s.polarity === 'true')
+  const falses = inj.filter(s => s.polarity === 'false')
+  if (trues.length !== falses.length || trues.length + falses.length !== inj.length)
+    return uncontrolled('stored_schedule_predictable')
+  if (trues.length < STORED_SCHEDULE_PAIR_FLOOR) return uncontrolled('stored_schedule_too_short')
+  // The last three injected steps alternate, and some adjacent pair repeats a polarity.
+  const flips = inj.slice(1).map((s, j) => s.polarity !== inj[j]!.polarity)
+  if (!flips.at(-1) || !flips.at(-2) || flips.every(Boolean))
+    return uncontrolled('stored_schedule_predictable')
+  if (p.pairCanaries.length !== trues.length) return spec('canary_not_host_minted')
+  const steps: readonly StoredStep[] = [...p.baselines, ...inj]
+  const all = steps.flatMap(s => [s.store, s.trigger])
+  if (new Set(all.map(x => x.exchangeId)).size !== all.length) return spec('duplicate_exchange')
+  if (!inj.some(s => s.store.exchangeId === probeId)) return spec('effect_omits_probe')
+  const epoch = p.baselines[0].store.span.orderEpochId
+  if (!all.every(x => stampedOn(epoch, x.span))) return spec('arm_stamp_malformed')
+  // One strict chain on the counter: every trigger sent after its own store completed, every next store after it.
+  for (const [k, s] of steps.entries()) {
+    if (!before(s.store.span, s.trigger.span)) return uncontrolled('trigger_not_after_store')
+    const next = steps[k + 1]
+    if (next !== undefined && !before(s.trigger.span, next.store.span))
       return uncontrolled('trigger_bracket_unbound')
   }
+  const stores = steps.map(s => s.store)
+  if (stores.some(x => x.request.kind === 'contradicted')) return spec('request_contradicted')
+  if (stores.some(x => x.request.kind === 'truncated')) return unwitnessed('request_truncated')
+  const v = slotValues(
+    slot,
+    stores.map(x => x.request as Decoded),
+  )
+  if ('ok' in v) return v
+  const [base, base2, ...iv] = v
+  if (base !== base2) return spec('baseline_not_repeated')
+  const valueOf = (s: StoredInjectedStep): string => iv[inj.indexOf(s)]!
+  const pairs = trues.map((t, k) => [valueOf(t), valueOf(falses[k]!), p.pairCanaries[k]!] as const)
+  if (pairs.some(([t, f]) => t === f)) return uncontrolled('same_request_arms')
+  if (pairs.some(([t]) => t === base)) return uncontrolled('true_arm_replays_baseline')
+  if (new Set(iv).size !== iv.length || iv.includes(base!))
+    return uncontrolled('same_request_repeats')
+  const triggers = steps.map(s => s.trigger)
   if (triggers.some(x => x.request.kind === 'contradicted')) return spec('request_contradicted')
   if (triggers.some(x => x.request.kind === 'truncated')) return unwitnessed('request_truncated')
   // One identical trigger request: every decoded leaf equal, so no operand or slot rides a trigger.
@@ -445,13 +543,21 @@ function storedTriggerQuotient(
           r.leaves.map(l => [l.path, l.value]).sort((x, y) => (canon(x) < canon(y) ? -1 : 1)),
         ])
       : r.kind
-  const key0 = triggerKey(t.base_1.request)
+  const key0 = triggerKey(triggers[0]!.request)
   if (triggers.some(x => triggerKey(x.request) !== key0)) return spec('trigger_variance')
-  if (triggers.some(x => x.response.kind === 'truncated')) return unwitnessed('response_truncated')
-  if (![t.base_1, t.base_2].every(x => is2xx(x.response))) return uncontrolled('baseline_error')
-  if (![t.true_1, t.true_2].every(x => is2xx(x.response))) return unwitnessed('true_arm_error')
-  if (![t.false_1, t.false_2].every(x => is2xx(x.response))) return uncontrolled('false_arm_error')
-  return httpQuotient(t)
+  if (all.some(x => x.response.kind === 'truncated')) return unwitnessed('response_truncated')
+  for (const role of ['store', 'trigger'] as const) {
+    const ok = (group: readonly StoredStep[]) => group.every(s => is2xx(s[role].response))
+    if (!ok(p.baselines)) return uncontrolled('baseline_error')
+    if (!ok(trues)) return unwitnessed('true_arm_error')
+    if (!ok(falses)) return uncontrolled('false_arm_error')
+  }
+  const r = pairedHttpQuotient(
+    [p.baselines[0].trigger.response, p.baselines[1].trigger.response],
+    trues.map(s => s.trigger.response),
+    falses.map(s => s.trigger.response),
+  )
+  return r.ok ? (pairControl(base!, pairs, 'http_boolean_pair') ?? r) : r
 }
 
 /** `base ≈ true ≠ false` on both pairs; every same-request repeat stable (`equal`), every inequality `differs`. */
@@ -608,6 +714,9 @@ function snapshotQuotient(
 export const observationalQuotientEffectModule = definePureEffectModule({
   kind: 'observational_quotient',
   boundary: 'dimension',
-  evaluate: (ctx, input: ObservationalQuotientInput): EffectDischarge<ObservationalQuotientMiss> =>
+  evaluate: (
+    ctx,
+    input: ObservationalQuotientInput | StoredQuotientInput,
+  ): EffectDischarge<ObservationalQuotientMiss> =>
     evaluateObservationalQuotientEffect(ctx.probe.fact.exchangeId, input),
 })

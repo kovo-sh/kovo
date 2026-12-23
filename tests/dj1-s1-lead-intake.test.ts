@@ -195,9 +195,9 @@ test('TP: explore-only low-priv 2xx where another persona is refused admits as e
   assert.equal(billing!.admitClass, 'explore_unproved')
   assert.equal(billing!.kisSnapshotId, null)
   assert.equal(billing!.reasonCode, null)
-  // The probe, the other persona's same-operation refusal, and the member's own sibling refusal.
+  // The probe and the other persona's same-operation refusal; the member's own sibling refusal only qualifies it.
   assert.deepEqual(billing!.witnesses[0]!.kind, 'explore_served_2xx')
-  assert.equal(billing!.witnesses[0]!.exchangeIds.length, 3)
+  assert.equal(billing!.witnesses[0]!.exchangeIds.length, 2)
   // The admin route itself: the admin was never refused anywhere (no restricted-principal witness).
   assert.equal(drops.get('no_denial_witness'), 1)
 })

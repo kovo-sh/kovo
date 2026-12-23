@@ -23,6 +23,8 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HopCustody, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { redact } from '../../redact.ts'
+import { maskDsnUserinfo, maskSqlLiterals } from '../../runtime/lab/log-sanitizer.ts'
 import { ChainAblationNotSent } from './prove-chain-ablation.ts'
 import { countPrimitiveCall } from './prove-exchange-scope.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -273,7 +275,11 @@ export async function exploreHopDialOf(
     // `shared_recon_readonly` from here on (recon personas only, destructive writes refused by the judge).
     core.onCounter?.(`${FORK_COUNTER}.explore_unavailable`)
     core.onCounter?.(`${FORK_COUNTER}.explore_unavailable.${forkReasonToken(out.reason)}`)
-    if (ledger.explore.kind === 'fork_on_first_hop') ledger.explore = SHARED_EXPLORE_FORK
+    if (ledger.explore.kind === 'fork_on_first_hop') {
+      // Concurrent first hops share one checkout: the hop that turns the round names the (redacted) cause once.
+      ledger.explore = SHARED_EXPLORE_FORK
+      console.warn(`[coding-prove] explore fork unavailable: ${out.reason}`)
+    }
     return roundHopDialOf(state, origin)
   }
   // The first hop to resolve the checkout installs the dial (a concurrent `kovo.fork` entry keeps its own scope).
@@ -324,15 +330,15 @@ export async function releaseExploreFork(
     core.onCounter?.(`${FORK_COUNTER}.dispose_retained`)
     console.warn(
       `[coding-prove] explore fork ${out.fork.forkId}: teardown left artifacts retained for orphan reaping: ` +
-        teardownErrorText(error),
+        forkErrorText(error),
     )
   }
 }
 
-/** A teardown error's full text: every member of an `AggregateError` (each names its container / volume). */
-function teardownErrorText(error: unknown): string {
+/** A fork error's full text: every member of an `AggregateError` (each names its container / volume). */
+function forkErrorText(error: unknown): string {
   if (error instanceof AggregateError)
-    return `${error.message} [${error.errors.map(teardownErrorText).join('; ')}]`
+    return `${error.message} [${error.errors.map(forkErrorText).join('; ')}]`
   return error instanceof Error ? error.message : String(error)
 }
 
@@ -372,6 +378,14 @@ export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: 
   throw forkMisuse(entry, problem, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
 
+/**
+ * A checkout refusal's reason, safe for logs and script errors: lab errors quote container stderr and SQL answers, so
+ * quoted SQL literals and DSN userinfo are masked before the heuristic credential redaction (ambiguity over-masks).
+ */
+const redactedForkReason = (reason: string): string =>
+  redact(maskDsnUserinfo(maskSqlLiterals(reason)))
+
+/** `unavailable.reason` of a checkout is already redacted ({@link redactedForkReason}). */
 type ForkCheckout =
   | { readonly kind: 'forked'; readonly fork: ProveForkUniverse }
   | { readonly kind: 'unavailable'; readonly reason: string }
@@ -390,11 +404,13 @@ async function checkoutFork(
   const release = state.clock.holdForForkWait()
   try {
     const outcome = await universe.port.fork(effectiveRoundSignal(state.signal))
-    return outcome.kind === 'forked' ? outcome : { kind: 'unavailable', reason: outcome.reason }
+    return outcome.kind === 'forked'
+      ? outcome
+      : { kind: 'unavailable', reason: redactedForkReason(outcome.reason) }
   } catch (err) {
     return {
       kind: 'unavailable',
-      reason: `checkout failed: ${(err as Error).message ?? String(err)}`,
+      reason: redactedForkReason(`checkout failed: ${forkErrorText(err)}`),
     }
   } finally {
     const credit = release()

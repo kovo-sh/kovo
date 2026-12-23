@@ -132,7 +132,7 @@ test('the case file keeps a lower-ranked same-tenant refusal as a raw host fact;
   } as StoredVerificationLead
   const rows = [
     row('/api/docs/org-a', 'viewer_a', 403),
-    row('/api/docs/org-a', 'member_b', 404),
+    row('/api/docs/org-a', 'member_b', 403),
     row('/api/docs/org-a', 'member_a', 200),
   ]
   const facts = observedDenialIndexOf({ rows, routes, personas })(lead)

@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { Worker, type ResourceLimits } from 'node:worker_threads'
 import { resolveAppAsset } from '../app-paths.ts'
 import { ComposeParseError } from '../../compose-parse.ts'
+import type { ComputeWorkerTaskError } from '../../core/ports/runtime-discovery.ts'
+import { decodeComputeTaskReply } from './sandbox-reply-codecs.ts'
 import {
   clampInt,
   DEFAULT_UNTRUSTED_MAX_CONCURRENCY,
@@ -26,7 +28,6 @@ import {
   type UntrustedTaskKind,
   type UntrustedTaskOptions,
   type WorkerTaskRequest,
-  type WorkerTaskResponse,
 } from './untrusted-compute-pool-contract.ts'
 
 interface PendingTask {
@@ -107,7 +108,7 @@ function estimateBoundedPayloadBytes(value: unknown, limit: number): number {
   return total
 }
 
-function reconstructWorkerError(errInfo: NonNullable<WorkerTaskResponse['error']>): Error {
+function reconstructWorkerError(errInfo: ComputeWorkerTaskError): Error {
   if (errInfo.name === 'ComposeParseError') {
     // `ComposeParseError` constructor prefixes "Compose parse error ...: "; strip prefix if already formatted.
     const stripped = errInfo.message.replace(/^Compose parse error(?:\s*\(line \d+\))?:\s*/, '')
@@ -454,18 +455,20 @@ export class UntrustedComputePool {
     let settled = false
 
     const onMessage = (raw: unknown) => {
-      const msg = raw as WorkerTaskResponse | null | undefined
-      if (!msg || msg.id !== task.id || settled) return
+      if (settled) return
       settled = true
       cleanupListeners()
-      this.releaseOrRetireSlot(slot)
-      if (msg.ok) {
-        task.resolve(msg.result)
-      } else {
-        task.reject(
-          reconstructWorkerError(msg.error ?? { name: 'Error', message: 'Worker task failed.' }),
-        )
+      // Audit 16 D3: decode before settling, so no reply shape can throw here and leave the task pending.
+      const reply = decodeComputeTaskReply(raw, task.id)
+      if (reply.kind === 'malformed') {
+        this.retireSlot(slot)
+        this.drainQueue()
+        task.reject(new UntrustedComputeWorkerError(`Worker reply rejected (${reply.reason}).`))
+        return
       }
+      this.releaseOrRetireSlot(slot)
+      if (reply.kind === 'ok') task.resolve(reply.result)
+      else task.reject(reconstructWorkerError(reply.error))
     }
 
     const onError = (err: Error) => {

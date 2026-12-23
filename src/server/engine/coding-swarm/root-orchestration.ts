@@ -23,7 +23,8 @@
  *     (`FCJ-DISPATCH-3`): while runway remains, sub-workers still running (the live `active_children=N`) or settled
  *     reports `wait_for_workers` has not delivered (`uncollected_reports`) return one raw `[host facts]` line, and so
  *     does a `finish_scan` paired with a `wait_for_workers` that delivered new reports / open leads earlier in the SAME
- *     Root turn (the model has not read them yet; `beginTurn` clears it at the next turn); a spent budget or window
+ *     Root turn (the model has not read them yet; `acknowledgeDeliveries` clears it once a turn was served with them
+ *     in context, so a checkpoint reset in between keeps the hold); a spent budget or window
  *     accepts at once (the host drains any sub-worker). No reflection, tier-0, runway or label gate: the disposition
  *     is the model's advisory
  *     label, recorded with the receipt-derived `hostVerified` and every raw list (unclipped) in
@@ -89,7 +90,9 @@ import { assertNever } from './seam-contracts.ts'
 import {
   canonicalLeaseArea,
   leaseLaneLabel,
+  UNANCHORED_LEAD,
   type HeldLease,
+  type LeadAnchor,
   type SwarmBoard,
   type SwarmBoardEvent,
 } from './swarm-board.ts'
@@ -115,6 +118,8 @@ export interface RootWorkerSpec {
   /** Canonical lease area (held on the board until the worker stops). */
   readonly area: string
   readonly brief: string
+  /** The exact operation of the board lead it follows (`UNANCHORED_LEAD`: none named). */
+  readonly lead: LeadAnchor
 }
 
 /** Host capabilities behind the Root's control tools (bound by `coordinator-engine.ts` over the worker pool). */
@@ -178,13 +183,13 @@ export interface RootWaitDelivery {
   readonly openLeads: number
 }
 
-/** New results `wait_for_workers` delivered in the current Root turn (the model reads them on its next turn). */
-interface TurnDelivery {
+/** New results `wait_for_workers` delivered that no served Root turn has read yet. */
+interface UnreadDelivery {
   readonly reports: number
   readonly openLeads: number
 }
 
-const NO_TURN_DELIVERY: TurnDelivery = { reports: 0, openLeads: 0 }
+const NOTHING_UNREAD: UnreadDelivery = { reports: 0, openLeads: 0 }
 
 /** `stopWorker` result: the abort was raised now, was already raised earlier, or the worker is not running. */
 export type RootStopWorkerOutcome = 'stop_requested' | 'already_stopping' | 'not_running'
@@ -278,8 +283,8 @@ export class RootOrchestrator {
   private readonly burnMeter: AgentBurnMeter
   private spawned = 0
   private finished: TerminalDisposition | null = null
-  /** Results `wait_for_workers` delivered since the Root's current turn began (`beginTurn`). */
-  private turnDelivery: TurnDelivery = NO_TURN_DELIVERY
+  /** Results `wait_for_workers` delivered since the last served turn that read them (`acknowledgeDeliveries`). */
+  private unread: UnreadDelivery = NOTHING_UNREAD
   /** The run-shared plane `finish-facts.json` is spilled into (`null` until `bindSharedPlane`). */
   private plane: RunSharedPlane | null = null
   /** Path of the latest `route-coverage.json` spill (`null` until the first one). */
@@ -329,11 +334,11 @@ export class RootOrchestrator {
   }
 
   /**
-   * The Root starts a new LLM turn: every earlier tool result (each `wait_for_workers` delivery included) is now in its
-   * context, so a `finish_scan` in this turn is no longer paired with an unread same-turn delivery.
+   * The Root was served a turn with every earlier tool result (each `wait_for_workers` delivery included) in context:
+   * a `finish_scan` in that turn or later is no longer paired with an unread delivery.
    */
-  beginTurn(): void {
-    this.turnDelivery = NO_TURN_DELIVERY
+  acknowledgeDeliveries(): void {
+    this.unread = NOTHING_UNREAD
   }
 
   /** Dispatch one Root control-tool call (`bash` and every other tool stay with the caller's tool surface). */
@@ -456,7 +461,11 @@ export class RootOrchestrator {
     this.spawned += 1
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', mode, area })
     try {
-      host.launch({ workerId, mode, area, brief: focusedWorkerBrief(focus, lease, brief) })
+      const lead: LeadAnchor =
+        focus.lead === null
+          ? UNANCHORED_LEAD
+          : { route: focus.lead.route, oracle: focus.lead.oracle }
+      host.launch({ workerId, mode, area, brief: focusedWorkerBrief(focus, lease, brief), lead })
     } catch (err) {
       board.releaseArea(workerId, area)
       board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: 'launch_failed' })
@@ -517,8 +526,8 @@ export class RootOrchestrator {
     if (waitSec !== undefined && (typeof waitSec !== 'number' || !(waitSec > 0)))
       return 'wait_for_workers: waitSec must be a positive number'
     const delivery = await this.o.host.waitForWorkers(waitSec, () => this.idleSurface())
-    const { reports, openLeads } = this.turnDelivery
-    this.turnDelivery = {
+    const { reports, openLeads } = this.unread
+    this.unread = {
       reports: reports + delivery.reports,
       openLeads: openLeads + delivery.openLeads,
     }
@@ -534,7 +543,10 @@ export class RootOrchestrator {
     if (!host.isRunning(workerId))
       return `[host facts] message_worker refused: ${workerId} is not running (active_children=${host.activeChildren()})`
     const event = board.postMessage(rootId, workerId, text)
-    return `queued for ${workerId} as board #${event.seq}: delivered before its next turn`
+    return (
+      `queued for ${workerId} as board #${event.seq}: read before its next turn; ` +
+      `if it settles without one, its report lists #${event.seq} under undelivered_messages`
+    )
   }
 
   private stopWorker(args: ToolArgs): string {
@@ -557,8 +569,8 @@ export class RootOrchestrator {
   }
 
   /**
-   * Accepted unless runway remains and sub-worker results are undelivered or were delivered unread in this same turn;
-   * every valid call but a same-turn hold (its facts spill on the next call) spills its facts.
+   * Accepted unless runway remains and sub-worker results are undelivered or delivered but still unread;
+   * every valid call but an unread-delivery hold (its facts spill on the next call) spills its facts.
    */
   private finishScan(args: ToolArgs): RootToolOutcome {
     const summary = nonEmpty(args.summary)
@@ -570,7 +582,7 @@ export class RootOrchestrator {
     const { host } = this.o
     const spent = !this.budgetLeft(host.spendUsd()) || this.secondsLeft() === 0
     const held = spent ? null : this.childrenInFlight()
-    const unread = spent || held !== null ? null : this.sameTurnDelivery()
+    const unread = spent || held !== null ? null : this.unreadDelivery()
     if (unread !== null) return output(unread)
     const spill = this.spillFinishFacts(
       disposition,
@@ -663,16 +675,16 @@ export class RootOrchestrator {
   }
 
   /**
-   * A `wait_for_workers` earlier in this same turn delivered new reports / open leads the model has not read yet
-   * (paired `wait_for_workers` + `finish_scan` in one turn): one raw fact line, applied by a call in a later turn.
+   * `wait_for_workers` delivered new reports / open leads no served turn has read yet (paired with `finish_scan` in one
+   * turn, or archived by a checkpoint reset first): one raw fact line, applied by a call in a later turn.
    */
-  private sameTurnDelivery(): string | null {
-    const { reports, openLeads } = this.turnDelivery
+  private unreadDelivery(): string | null {
+    const { reports, openLeads } = this.unread
     if (reports === 0 && openLeads === 0) return null
     this.o.host.counter('root.finish.held_same_turn_delivery')
     return (
       `[host facts] finish_scan not applied: ${WAIT_FOR_WORKERS_PI_TOOL.name} delivered reports=${reports} ` +
-      `open_leads=${openLeads} earlier in this same turn, not read yet; a finish_scan in a later turn applies`
+      `open_leads=${openLeads} that no earlier turn has read yet; a finish_scan in a later turn applies`
     )
   }
 
