@@ -1,6 +1,6 @@
 /**
  * What the project's other browser sign-ins observed: the headers each one was issued per origin, kept in its session
- * file (`MintedPersonaSession.issuedHeaders`). One account alone cannot tell its session token from a project id the
+ * file (`MintedPersonaSession.issuedHeaders`), also when that sign-in proved no credential and holds no session. One account alone cannot tell its session token from a project id the
  * app also insists on, but two accounts can: a value two accounts share names neither of them, so the header carrying
  * it is tenant context for every persona. The accounts are the distinct sign-in identifiers, never two personas of one.
  */
@@ -11,6 +11,7 @@ import { isBrowserSessionConfig } from '../custody/vault.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaOriginAttachment } from '../custody/vault-bundle.ts'
 import { writePersonaSessionFile } from '../custody/vault-browser-session.ts'
+import { readRecordedIssuedHeaders } from '../custody/vault-credential-files.ts'
 
 /** Header values one account was issued on one origin, by candidate name (`issued-session-headers.ts`). */
 export interface PeerIssuedHeaders {
@@ -101,10 +102,12 @@ export function projectSignInPeers(input: {
       try {
         const peer = custody.resolvePersonas(storage, projectId, [row.id]).get(row.handle)
         const { session, sessionPath, secretPath } = peer ?? {}
-        if (!session?.issuedHeaders || !sessionPath || !secretPath) return []
+        if (!sessionPath || !secretPath) return []
+        const issued = readRecordedIssuedHeaders(sessionPath)
+        if (issued === null) return []
         const account = accountOf(custody.readLoginCredentials(secretPath).email)
         const declared = new Set(Object.keys(loginConfig.headers ?? {}).map(n => n.toLowerCase()))
-        return [{ handle: row.handle, account, session, sessionPath, declared }]
+        return [{ handle: row.handle, account, issued, session, sessionPath, declared }]
       } catch (error) {
         console.warn(
           JSON.stringify({
@@ -121,12 +124,13 @@ export function projectSignInPeers(input: {
     issuedOn: origin =>
       holders()
         .filter(({ account }) => account !== own)
-        .map(({ account, session }) => ({
+        .map(({ account, issued }) => ({
           account,
-          headers: new Map(Object.entries(session.issuedHeaders?.[origin] ?? {})),
+          headers: new Map(Object.entries(issued[origin] ?? {})),
         })),
     withdraw: context => {
       for (const { handle, session, sessionPath, declared } of holders()) {
+        if (!session) continue
         const next = withoutContextHeaders(session, context, declared)
         if (next === null) continue
         input.onWithdrawn(handle, writePersonaSessionFile(sessionPath, next))

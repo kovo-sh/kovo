@@ -60,6 +60,7 @@ import { isLabCredentialOrigin, resolveAuthOriginPolicy } from './auth-origin-po
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
 import { proveIssuedSessionHeaders } from './issued-session-custody.ts'
+import { recordIssuedHeaders } from '../custody/vault-browser-session.ts'
 import type { SignInPeers } from './issued-header-peers.ts'
 import { issuedSessionHeaders } from './issued-session-headers.ts'
 import { signedInPageGets } from './signed-in-page-gets.ts'
@@ -462,7 +463,10 @@ export async function browserLoginStrategy(
     // Value-flow sign-in custody: the capture exchange that carried the vault password into a consumed credential.
     const capture = await observer.settleCustody()
     // No `await` from here to `finishSession` on the way to a session (`proveIssuedSessionHeaders`).
-    const { proven: issuedHeaders, context: contextHeaders } = settleHeaders()
+    const { proven: issuedHeaders, context: contextHeaders, unproven } = settleHeaders()
+    const observedHeaders = Object.fromEntries(
+      [...candidateHeaders].map(([origin, { headers }]) => [origin, Object.fromEntries(headers)]),
+    )
     const issuedValues = [...issuedHeaders.values()].flatMap(headers => [...headers.values()])
     // Token headers seen on the wire are that origin's credential: its storage never adds a guessed bearer beside them.
     const loginBearers = selectLoginWireTruthBearers(
@@ -497,18 +501,39 @@ export async function browserLoginStrategy(
 
     if (!cookieRecords.length && !bearerToken && issuedHeaders.size === 0) {
       await assertNoDroppedSecureCookie()
-      if (candidateHeaders.size > 0)
+      if (candidateHeaders.size > 0) {
+        // The next account to sign in needs these to compare with, or no account of a header-only app ever could.
+        const recorded = persist && persona.sessionPath !== undefined
+        if (recorded) recordIssuedHeaders(persona.sessionPath!, observedHeaders)
+        const reasons = [...new Set(unproven.values())]
+        const next = !reasons.includes('no_peer')
+          ? "A header is kept only when another account's value in its place signs that account in, on a page or " +
+            'verify path that names the account; otherwise use a token-based persona.'
+          : recorded
+            ? 'No other account has signed in yet to compare them with. They are recorded: sign a second account in, ' +
+              'then sign this one in again.'
+            : 'No other account has signed in yet to compare them with: sign a second account in first.'
         throw new PersonaAuthError(
           'AUTH_FAILED',
           `Browser login on ${validatedLoginUrl} issued request headers, but no replayed GET proved that they alone ` +
-            "sign the persona in. A header is kept only when another signed-in account's value in its place signs that " +
-            'account in, on a page or verify path that names the account; otherwise use a token-based persona.',
+            `sign the persona in (${reasons.join(', ')}). ${next}`,
         )
+      }
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
         `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.`,
       )
     }
+
+    // Cookies kept while the token headers beside them stayed unproven may be no session at all: say so.
+    if (issuedHeaders.size === 0 && !bearerToken && unproven.size > 0)
+      console.warn(
+        JSON.stringify({
+          type: 'auth.session_headers.cookies_only',
+          persona: persona.handle,
+          reasons: [...new Set(unproven.values())],
+        }),
+      )
 
     let session: MintedPersonaSession
     if (!cookieRecords.length && bearerToken && issuedHeaders.size === 0) {
@@ -551,10 +576,7 @@ export async function browserLoginStrategy(
       }),
     )
     session.custodyManifest = captureCustodyManifest(capture)
-    if (candidateHeaders.size > 0)
-      session.issuedHeaders = Object.fromEntries(
-        [...candidateHeaders].map(([origin, { headers }]) => [origin, Object.fromEntries(headers)]),
-      )
+    if (candidateHeaders.size > 0) session.issuedHeaders = observedHeaders
     deps.finishSession(persona.sessionPath, session, persist)
     if (persist && contextHeaders.size > 0) peers.withdraw(contextHeaders)
     if (afterSignIn.kind === 'use_page') {

@@ -9,9 +9,14 @@
  *   4. tenant context: a value two accounts were both issued identifies neither (`issued-header-peers.ts`), so its header
  *      is never admitted, even when the app answers `401` without it;
  *   5. identity switch: each header left, even a lone one, is admitted only when another account's value in its place
- *      signs that account in ({@link switchesIdentity}). A project selector is refused under another account's value just
- *      as a token is, so without another account, or with every swap refused, nothing is admitted.
- * A witness that fails, or decides nothing, hands over to the next one. Without a deciding witness nothing is admitted.
+ *      signs that account in (`signed-in-identity.ts`) and the answer does not repeat that value, as the record of a
+ *      selected tenant does. A project selector is refused under another account's value just as a token is, so with
+ *      every swap refused nothing is admitted, except
+ *   6. a bundle: headers the app refuses in every mix of the two accounts, one of which is the account's own sign-in
+ *      identifier, are admitted together when the other account's whole bundle signs that account in.
+ * Without another account that was issued one of the headers nothing can be admitted, so nothing is replayed. A witness
+ * that fails, does not name the account, or decides nothing hands over to the next one. Without a deciding witness
+ * nothing is admitted.
  */
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import {
@@ -21,10 +26,19 @@ import {
 } from '../../core/http/next-flight.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { accountOf, sharedHeaderNames, type PeerIssuedHeaders } from './issued-header-peers.ts'
-import { jsonScalars, type SessionHeaderCandidates } from './issued-session-headers.ts'
+import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 import type { CredentialTargetScope, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
+import {
+  namesCaller,
+  readAnswerBody,
+  reflects,
+  signedInAs,
+  type AnswerBody,
+} from './signed-in-identity.ts'
 
-type UnprovenReason =
+export type UnprovenReason =
+  /** No other account was issued any of these headers yet. */
+  | 'no_peer'
   | 'no_witness'
   | 'replay_failed'
   | 'not_sufficient_alone'
@@ -57,45 +71,93 @@ type Entry = readonly [name: string, value: string]
 interface Answer {
   readonly status: number
   readonly refused: boolean
-  /** Normalized string leaves of a JSON answer: where the app names the signed-in account. */
-  readonly names: ReadonlySet<string>
+  readonly body: AnswerBody
 }
 
-/** Who a replay was signed in as; `unread` when its answer names neither account, or both. */
-function signedInAs(answer: Answer, own: string, peer: string): 'own' | 'peer' | 'unread' {
-  if (!isHttp2xxStatus(answer.status)) return 'unread'
-  const [isOwn, isPeer] = [answer.names.has(own), answer.names.has(peer)]
-  if (isOwn === isPeer) return 'unread'
-  return isOwn ? 'own' : 'peer'
-}
-
-/**
- * What another account's value of `name` does to this account's request. `credential`: it signs the other account in.
- * `context`: this account stays signed in. `unread`: no swap showed either, because no other account was issued the
- * header, every swap was refused, or no answer says who is signed in.
- */
-async function switchesIdentity(input: {
-  readonly name: string
+/** One account's request on one witness, and how to replay it with other headers. */
+interface Witness {
   readonly entries: readonly Entry[]
   readonly account: string
   readonly peers: readonly PeerIssuedHeaders[]
   readonly own: Answer
   readonly replay: (sent: readonly Entry[]) => Promise<Answer>
-}): Promise<'credential' | 'context' | 'unread'> {
-  const { name, entries, account, peers, own, replay } = input
-  for (const peer of peers) {
-    const value = peer.headers.get(name)
-    if (peer.account === account || value === undefined) continue
-    const swapped = await replay(entries.map(entry => (entry[0] === name ? [name, value] : entry)))
-    if (swapped.refused) continue
-    const now =
-      signedInAs(own, account, peer.account) === 'own'
-        ? signedInAs(swapped, account, peer.account)
-        : 'unread'
-    if (now === 'own') return 'context'
-    if (now === 'peer') return 'credential'
+}
+
+/** Replay the request with `peer`'s values of `names`; null when the peer was not issued all of them. */
+async function swap(
+  { entries, replay }: Witness,
+  peer: PeerIssuedHeaders,
+  names: ReadonlySet<string>,
+): Promise<Answer | null> {
+  if ([...names].some(name => !peer.headers.has(name))) return null
+  return await replay(
+    entries.map(([name, value]) => [name, names.has(name) ? peer.headers.get(name)! : value]),
+  )
+}
+
+/** Who a swapped request was signed in as; `peer` only when the answer repeats none of the `sent` peer values. */
+function callerOf(
+  { account, own }: Witness,
+  swapped: Answer,
+  peer: PeerIssuedHeaders,
+  sent: readonly string[],
+): 'own' | 'peer' | 'unread' {
+  if (!isHttp2xxStatus(swapped.status)) return 'unread'
+  const caller = signedInAs(own.body, swapped.body, account, peer.account)
+  return caller === 'peer' && sent.some(value => reflects(swapped.body, value)) ? 'unread' : caller
+}
+
+/**
+ * What another account's value of `name` does to this account's request. `credential`: it signs the other account in.
+ * `context`: this account stays signed in. `refused`: the app takes no other account's value here. `unread`: no answer
+ * says who is signed in, or no other account was issued the header.
+ */
+async function switchesIdentity(
+  witness: Witness,
+  name: string,
+): Promise<'credential' | 'context' | 'refused' | 'unread'> {
+  let verdict: 'refused' | 'unread' | null = null
+  for (const peer of witness.peers) {
+    const swapped = await swap(witness, peer, new Set([name]))
+    if (swapped === null) continue
+    if (swapped.refused) {
+      verdict ??= 'refused'
+      continue
+    }
+    const caller = callerOf(witness, swapped, peer, [peer.headers.get(name)!])
+    if (caller === 'own') return 'context'
+    if (caller === 'peer') return 'credential'
+    verdict = 'unread'
   }
-  return 'unread'
+  return verdict ?? 'unread'
+}
+
+/**
+ * Whether `bundle`, headers whose single swaps are all refused, is one credential (rule 6 of the module doc). A session
+ * token bound to a project id is refused in every mix too, so without the account's own identifier in it a bundle stays
+ * unproven. Every part must matter: with any one of them left behind, the other account's bundle is refused.
+ */
+async function isBoundCredential(witness: Witness, bundle: readonly Entry[]): Promise<boolean> {
+  const names = new Set(bundle.map(([name]) => name))
+  const identifiers = bundle.filter(([, value]) => accountOf(value) === witness.account)
+  if (names.size < 2 || identifiers.length === 0) return false
+  for (const peer of witness.peers) {
+    if (identifiers.some(([name]) => accountOf(peer.headers.get(name) ?? '') !== peer.account))
+      continue
+    const swapped = await swap(witness, peer, names)
+    if (swapped === null) continue
+    // The account's own record names its identifier: only the other parts may not be repeated.
+    const sent = [...names].map(name => peer.headers.get(name)!)
+    const opaque = sent.filter(value => accountOf(value) !== peer.account)
+    if (callerOf(witness, swapped, peer, opaque) !== 'peer') continue
+    let bound = true
+    for (const name of names) {
+      const rest = await swap(witness, peer, new Set([...names].filter(other => other !== name)))
+      bound &&= rest?.refused === true
+    }
+    if (bound) return true
+  }
+  return false
 }
 
 /** Prove one origin's candidates (see the module doc). The first witness that admits a header decides. */
@@ -112,11 +174,14 @@ export async function proveSessionHeaders(input: {
   readonly signal: AbortSignal | undefined
   readonly tenantId: string | null
 }): Promise<SessionHeaderProof> {
-  const { deps, candidates, peers, verifyUrl, signal, tenantId } = input
+  const { deps, candidates, verifyUrl, signal, tenantId } = input
   const account = accountOf(input.identifier)
+  const peers = input.peers.filter(peer => peer.account !== account)
   const context = sharedHeaderNames({ account, headers: candidates.headers }, peers)
   const witnesses = new Set([...candidates.witnesses, ...(verifyUrl === null ? [] : [verifyUrl])])
   const entries: readonly Entry[] = [...candidates.headers]
+  if (!peers.some(({ headers }) => entries.some(([name]) => headers.has(name))))
+    return { kind: 'unproven', reason: 'no_peer', context }
   const replayOn =
     (url: string) =>
     async (sent: readonly Entry[]): Promise<Answer> => {
@@ -137,13 +202,14 @@ export async function proveSessionHeaders(input: {
       return {
         status,
         refused: isAuthRefusal(status, Object.fromEntries(response.headers), url),
-        names: new Set(jsonScalars(await response.text()).map(accountOf)),
+        body: readAnswerBody(await response.text()),
       }
     }
   const decide = async (url: string): Promise<ReadonlyMap<string, string> | UnprovenReason> => {
     const replay = replayOn(url)
     const own = await replay(entries)
     if (!isHttp2xxStatus(own.status)) return 'not_sufficient_alone'
+    if (!namesCaller(own.body, account)) return 'identity_unread'
     const necessary: Entry[] = []
     for (const entry of entries)
       if ((await replay(entries.filter(other => other !== entry))).refused) necessary.push(entry)
@@ -152,13 +218,18 @@ export async function proveSessionHeaders(input: {
       return 'not_sufficient_alone'
     const left = necessary.filter(([name]) => !context.has(name))
     if (left.length === 0) return 'tenant_context'
-    const admitted: Entry[] = []
-    for (const entry of left) {
-      const [name] = entry
-      const verdict = await switchesIdentity({ name, entries, account, peers, own, replay })
-      if (verdict === 'credential') admitted.push(entry)
-      else if (verdict === 'context') context.add(name)
-    }
+    const witness: Witness = { entries, account, peers, own, replay }
+    const verdicts = { credential: [], context: [], refused: [], unread: [] } as Record<
+      Awaited<ReturnType<typeof switchesIdentity>>,
+      Entry[]
+    >
+    for (const entry of left) verdicts[await switchesIdentity(witness, entry[0])].push(entry)
+    const { credential, refused } = verdicts
+    const admitted =
+      credential.length === 0 && (await isBoundCredential(witness, refused)) ? refused : credential
+    // A token leaves the answer unchanged too where the page describes the selected tenant: a header is context only
+    // on a page that follows who is signed in.
+    if (admitted.length > 0) for (const [name] of verdicts.context) context.add(name)
     return admitted.length > 0 ? new Map(admitted) : 'identity_unread'
   }
   let reason: UnprovenReason = 'no_witness'

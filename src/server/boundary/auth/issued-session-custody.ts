@@ -3,7 +3,7 @@
  * replay (`issued-session-header-proof.ts`) against what the project's other accounts were issued.
  */
 import { accountOf, sharedHeaderNames, type SignInPeers } from './issued-header-peers.ts'
-import { proveSessionHeaders } from './issued-session-header-proof.ts'
+import { proveSessionHeaders, type UnprovenReason } from './issued-session-header-proof.ts'
 import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 
 type ProofInput = Parameters<typeof proveSessionHeaders>[0]
@@ -13,6 +13,8 @@ interface SettledSessionHeaders {
   readonly proven: ReadonlyMap<string, ReadonlyMap<string, string>>
   /** Names per origin shown to be tenant context, for {@link SignInPeers.withdraw}. */
   readonly context: ReadonlyMap<string, ReadonlySet<string>>
+  /** Why an origin proved none. */
+  readonly unproven: ReadonlyMap<string, UnprovenReason>
 }
 
 /**
@@ -43,6 +45,7 @@ export async function proveIssuedSessionHeaders(
   return () => {
     const proven = new Map<string, ReadonlyMap<string, string>>()
     const context = new Map<string, ReadonlySet<string>>()
+    const unproven = new Map<string, UnprovenReason>()
     for (const [origin, candidates, proof] of proofs) {
       const own = { account: accountOf(input.identifier), headers: candidates.headers }
       const names = new Set([...proof.context, ...sharedHeaderNames(own, peers.issuedOn(origin))])
@@ -51,6 +54,7 @@ export async function proveIssuedSessionHeaders(
         proof.kind === 'proven' ? [...proof.headers].filter(([name]) => !names.has(name)) : [],
       )
       if (kept.size > 0) proven.set(origin, kept)
+      else unproven.set(origin, proof.kind === 'proven' ? 'tenant_context' : proof.reason)
       const refused = [...candidates.headers.keys()].filter(name => !kept.has(name))
       if (refused.length === 0) continue
       console.info(
@@ -64,6 +68,6 @@ export async function proveIssuedSessionHeaders(
         }),
       )
     }
-    return { proven, context }
+    return { proven, context, unproven }
   }
 }

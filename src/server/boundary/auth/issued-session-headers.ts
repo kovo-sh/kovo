@@ -32,21 +32,39 @@ export interface SessionHeaderCandidates {
 
 const headerKey = (name: string, value: string): string => `${name.toLowerCase()}\0${value}`
 
+/** Where a JSON value sits: `container[key]`, and where that container sits itself. */
+export interface JsonPlace {
+  readonly container: Readonly<Record<string, unknown>> | readonly unknown[]
+  readonly key: string
+  readonly parent: JsonPlace | null
+}
+
+export interface JsonLeaf {
+  readonly value: string
+  /** Null for a document that is one bare scalar. */
+  readonly place: JsonPlace | null
+}
+
 /**
  * The string and number leaves of a JSON body as they crossed the wire; none when it is not one unambiguous JSON
  * document (the response headers are then the only issue sites). Iterative: a target controls the nesting.
  */
-export function jsonScalars(body: string | undefined): string[] {
+export function jsonLeaves(body: string | undefined): JsonLeaf[] {
   const document = body === undefined ? null : parseWireJsonText(body)
   if (document?.kind !== 'unique') return []
-  const out: string[] = []
-  const open: unknown[] = [spelledJsonReading(document)]
-  while (open.length > 0) {
-    const value = open.pop()
+  const out: JsonLeaf[] = []
+  const open: Array<{ value: unknown; place: JsonPlace | null }> = [
+    { value: spelledJsonReading(document), place: null },
+  ]
+  for (let next = open.pop(); next !== undefined; next = open.pop()) {
+    const { value, place } = next
     const leaf = typeof value === 'string' ? readSpelledLeaf(value) : null
-    if (leaf !== null) out.push(leaf.spelling.trim())
-    else if (value !== null && typeof value === 'object')
-      for (const nested of Object.values(value)) open.push(nested)
+    if (leaf !== null) out.push({ value: leaf.spelling.trim(), place })
+    else if (value !== null && typeof value === 'object') {
+      const container = value as JsonPlace['container']
+      for (const [key, nested] of Object.entries(container))
+        open.push({ value: nested, place: { container, key, parent: place } })
+    }
   }
   return out
 }
@@ -57,7 +75,7 @@ function recordIssued(issued: Set<string>, exchange: CapturedExchange): void {
     if (name.toLowerCase() === 'set-cookie') continue
     for (const value of typeof raw === 'string' ? raw.split('\n') : raw) issued.add(value.trim())
   }
-  for (const value of jsonScalars(exchange.responseBody)) issued.add(value)
+  for (const { value } of jsonLeaves(exchange.responseBody)) issued.add(value)
 }
 
 /** A request header that may carry a session credential this module owns (see the module doc for the exclusions). */
