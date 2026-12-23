@@ -5,7 +5,9 @@
  * `canSettle` fail closed). A flat route settlement `oracles/<name>.settle.ts` (beside a flat `*.variant.ts` and a
  * companion helper directory) is listed in `GENERATED_ROUTE_SETTLEMENTS` under its snake_case arm and settles that arm;
  * invalid route settlements, key collisions and stray files fail closed, the zero-contention registry check gates
- * index drift, and the merge train regenerates both outputs. Real-process, hermetic, < 5s.
+ * index drift, and the merge train regenerates both outputs. The committed-tree `--check` spawns the real generator
+ * process; every temp-root case drives the same exported `main` in-process (a cold spawn reloads the TypeScript parser).
+ * The registry check's own real-process proof is `tests/zero-contention-route-branch-ratchet.test.ts`. Hermetic, < 5s.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -22,8 +24,11 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { describe, it, mock, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { format } from 'node:util'
+import { main as zeroContentionMain } from '../scripts/check-zero-contention-registries.ts'
+import { main as generatorMain } from '../scripts/gen-oracle-module-index.mts'
 import { GENERATED_JSON_REGISTRY } from '../scripts/lib/merge-train-regen-registry.mts'
 import {
   checkZeroContentionKinds,
@@ -46,7 +51,6 @@ import { armRouteSettlements } from '../src/server/verify/coding-prove/route-set
 
 const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const GEN = join(REPO, 'scripts', 'gen-oracle-module-index.mts')
-const ZC_CHECK = join(REPO, 'scripts', 'check-zero-contention-registries.ts')
 const ORACLES_REL = 'src/server/verify/coding-prove/oracles'
 const SPECS_REL = `${ORACLES_REL}/generated-oracle-specs.ts`
 const SETTLEMENTS_REL = `${ORACLES_REL}/generated-oracle-settlements.ts`
@@ -72,16 +76,50 @@ const ROUTE_ROW_DEPS = [
 
 type Run = { status: number | null; stdout: string; stderr: string }
 
-function run(script: string, args: readonly string[]): Run {
+/** The real generator process (exit code and streams across the process boundary). */
+function spawnGen(args: readonly string[]): Run {
   const env = { ...process.env }
   delete env.NODE_TEST_CONTEXT
   delete env.KOVO_GATE_BASE_REF
-  const r = spawnSync(process.execPath, [script, ...args], {
+  const r = spawnSync(process.execPath, [GEN, ...args], {
     encoding: 'utf8',
     env,
     timeout: 30_000,
   })
   return { status: r.status, stdout: r.stdout, stderr: r.stderr }
+}
+
+/** The generator's `main` in-process, its streams captured (`main` of a temp-root generator copy when given). */
+async function runGen(args: readonly string[], main = generatorMain): Promise<Run> {
+  let stdout = ''
+  let stderr = ''
+  const status = await main(args, {
+    stdout: text => void (stdout += text),
+    stderr: text => void (stderr += text),
+  })
+  return { status, stdout, stderr }
+}
+
+/** The zero-contention registry check's `main` in-process: console output captured, no ambient gate base ref. */
+async function runZcCheck(args: readonly string[]): Promise<Run> {
+  let stdout = ''
+  let stderr = ''
+  const baseRef = process.env.KOVO_GATE_BASE_REF
+  delete process.env.KOVO_GATE_BASE_REF
+  const log = mock.method(console, 'log', (...a: unknown[]) => void (stdout += `${format(...a)}\n`))
+  const error = mock.method(
+    console,
+    'error',
+    (...a: unknown[]) => void (stderr += `${format(...a)}\n`),
+  )
+  try {
+    const status = await zeroContentionMain([...args])
+    return { status, stdout, stderr }
+  } finally {
+    log.mock.restore()
+    error.mock.restore()
+    if (baseRef !== undefined) process.env.KOVO_GATE_BASE_REF = baseRef
+  }
 }
 
 /** A temp repo root holding a copy of the committed oracles directory (plus `extra` repo files). */
@@ -155,7 +193,7 @@ function writeOracleFiles(root: string, files: Readonly<Record<string, string>>)
 
 describe('oracle route index', () => {
   it('--check passes on the committed tree', () => {
-    const r = run(GEN, ['--check'])
+    const r = spawnGen(['--check'])
     assert.equal(r.status, 0, r.stderr)
     assert.ok(r.stdout.includes('oracle-module-index: PASS'), r.stdout)
   })
@@ -179,9 +217,9 @@ describe('oracle route index', () => {
       join(root, ORACLES_REL, 'fixture_route.route.ts'),
       routeSpecFile('fixture_route', String(ranks[0]! + 1), 'export const canSettle = () => true'),
     )
-    assert.equal(run(GEN, ['--root', root, '--check']).status, 1)
-    assert.equal(run(GEN, ['--root', root, '--write']).status, 0)
-    assert.equal(run(GEN, ['--root', root, '--check']).status, 0)
+    assert.equal((await runGen(['--root', root, '--check'])).status, 1)
+    assert.equal((await runGen(['--root', root, '--write'])).status, 0)
+    assert.equal((await runGen(['--root', root, '--check'])).status, 0)
     const specs = (await import(pathToFileURL(join(root, SPECS_REL)).href)) as {
       GENERATED_ROUTE_SPECS: Record<string, { readonly route: readonly string[] }>
       GENERATED_ROUTE_CAN_SETTLE: Record<string, (facts: unknown) => boolean>
@@ -216,8 +254,8 @@ describe('oracle route index', () => {
         `export const canSettle: RouteCanSettle = () => true\n${slots}`,
       ),
     })
-    assert.equal(run(GEN, ['--root', root, '--check']).status, 1)
-    const wrote = run(GEN, ['--root', root, '--write'])
+    assert.equal((await runGen(['--root', root, '--check'])).status, 1)
+    const wrote = await runGen(['--root', root, '--write'])
     assert.equal(wrote.status, 0, wrote.stderr)
     assert.ok(wrote.stdout.includes('zz_fixture_family'), wrote.stdout)
     const specs = (await import(pathToFileURL(join(root, SPECS_REL)).href)) as {
@@ -238,7 +276,7 @@ describe('oracle route index', () => {
       'no_slots.candidate.ts': candidateFile('export const canSettle: RouteCanSettle = () => true'),
       [`${route}.candidate.ts`]: candidateFile(`export const canSettle = () => true\n${slots}`),
     })
-    const bad = run(GEN, ['--root', root, '--check'])
+    const bad = await runGen(['--root', root, '--check'])
     assert.equal(bad.status, 1)
     assert.ok(
       bad.stderr.includes(
@@ -261,13 +299,13 @@ describe('oracle route index', () => {
       'header-contract/owner-binding.ts': 'export const binding = 1\n',
       'header-contract/reject-notes.ts': 'export const notes = 1\n',
     })
-    const stale = run(GEN, ['--root', root, '--check'])
+    const stale = await runGen(['--root', root, '--check'])
     assert.equal(stale.status, 1, stale.stderr)
     assert.ok(stale.stderr.includes(`${SETTLEMENTS_REL} is stale`), stale.stderr)
-    const wrote = run(GEN, ['--root', root, '--write'])
+    const wrote = await runGen(['--root', root, '--write'])
     assert.equal(wrote.status, 0, wrote.stderr)
     assert.ok(wrote.stdout.includes('route settlements: header_contract'), wrote.stdout)
-    assert.equal(run(GEN, ['--root', root, '--check']).status, 0)
+    assert.equal((await runGen(['--root', root, '--check'])).status, 0)
     assert.equal(read(root, SPECS_REL), committedSpecs, 'GENERATED_ROUTE_SPECS stays untouched')
 
     const settlements = (await import(pathToFileURL(join(root, SETTLEMENTS_REL)).href)) as {
@@ -292,7 +330,7 @@ describe('oracle route index', () => {
     assert.deepEqual(counted, ['coding_prove.route_settlement.dispatched.header_contract'])
   })
 
-  it('fails closed on every ambiguous layout and never writes the index', t => {
+  it('fails closed on every ambiguous layout and never writes the index', async t => {
     const root = tempRoot(t)
     const committed = [read(root, SPECS_REL), read(root, SETTLEMENTS_REL)]
     writeFileSync(join(root, ORACLES_REL, 'stray-helper.ts'), 'export const x = 1\n')
@@ -317,7 +355,7 @@ describe('oracle route index', () => {
       'orphan_helpers/claims.obligation.ts': 'export const o = 1\n',
     })
     for (const mode of ['--check', '--write']) {
-      const r = run(GEN, ['--root', root, mode])
+      const r = await runGen(['--root', root, mode])
       assert.equal(r.status, 1, mode)
       for (const want of [
         `${ORACLES_REL}/stray-helper.ts: not a route spec`,
@@ -336,10 +374,10 @@ describe('oracle route index', () => {
         assert.ok(r.stderr.includes(want), `${mode} missing "${want}":\n${r.stderr}`)
     }
     assert.deepEqual([read(root, SPECS_REL), read(root, SETTLEMENTS_REL)], committed)
-    assert.equal(run(GEN, ['--root', root, '--bogus']).status, 2)
+    assert.equal((await runGen(['--root', root, '--bogus'])).status, 2)
   })
 
-  it('indexes a projector from every builder; an unlisted builder or a mismatched family fails closed', t => {
+  it('indexes a projector from every builder; an unlisted builder or a mismatched family fails closed', async t => {
     const root = tempRoot(t)
     const projectorFile = (builder: string, family: string): string =>
       `export const projector = ${builder}<'${family}'>({ family: '${family}', ids: {} })\n`
@@ -350,9 +388,9 @@ describe('oracle route index', () => {
         builders.map((b, i) => [`fixture_${i}.projector.ts`, projectorFile(b, `fixture_${i}`)]),
       ),
     )
-    assert.equal(run(GEN, ['--root', root, '--check']).status, 1)
-    assert.equal(run(GEN, ['--root', root, '--write']).status, 0)
-    const write = run(GEN, ['--root', root, '--check'])
+    assert.equal((await runGen(['--root', root, '--check'])).status, 1)
+    assert.equal((await runGen(['--root', root, '--write'])).status, 0)
+    const write = await runGen(['--root', root, '--check'])
     assert.equal(write.status, 0, write.stderr)
     const index = read(root, PROJECTORS_REL)
     for (const i of builders.keys())
@@ -361,7 +399,7 @@ describe('oracle route index', () => {
       'stray_builder.projector.ts': projectorFile('defineAdHocProjector', 'stray_builder'),
       'twin_family.projector.ts': projectorFile('defineIdSlotProjector', 'other_family'),
     })
-    const bad = run(GEN, ['--root', root, '--check'])
+    const bad = await runGen(['--root', root, '--check'])
     assert.equal(bad.status, 1)
     for (const family of ['stray_builder', 'twin_family'])
       assert.ok(
@@ -376,7 +414,7 @@ describe('oracle route index', () => {
 })
 
 describe('zero-contention wiring', () => {
-  it('the registry check fails closed on a stale per-oracle index and names the generator', t => {
+  it('the registry check fails closed on a stale per-oracle index and names the generator', async t => {
     const root = tempRoot(t, [
       'tests/kernel-parity-pin.test.ts',
       'src/server/verify/coding-prove/prove-host-settlement.ts',
@@ -385,12 +423,12 @@ describe('zero-contention wiring', () => {
       'scripts/lib/static-check-spawn-meter.mts',
       'scripts/static-invariants/static-check-findings-cache.mts',
     ])
-    assert.equal(run(ZC_CHECK, ['--root', root]).status, 0)
+    assert.equal((await runZcCheck(['--root', root])).status, 0)
     writeFileSync(
       join(root, ORACLES_REL, 'fixture_beta.route.ts'),
       routeSpecFile('fixture_beta', '100004'),
     )
-    const r = run(ZC_CHECK, ['--root', root, '--json'])
+    const r = await runZcCheck(['--root', root, '--json'])
     assert.equal(r.status, 1, r.stdout)
     const report = JSON.parse(r.stderr) as {
       generatedIndexes: { id: string; status: string; check: { kind: string } }[]
@@ -399,12 +437,12 @@ describe('zero-contention wiring', () => {
       report.generatedIndexes.map(g => [g.id, g.status, g.check.kind]),
       [['oracle-modules', 'checked', 'drift']],
     )
-    const text = run(ZC_CHECK, ['--root', root]).stderr
+    const text = (await runZcCheck(['--root', root])).stderr
     assert.ok(text.includes(`FAIL oracle-modules ${SPECS_REL} is stale`), text)
     assert.ok(text.includes('node scripts/gen-oracle-module-index.mts --write'), text)
   })
 
-  it('the retired prove-host arm table stays absent: re-declaring its anchor fails closed', t => {
+  it('the retired prove-host arm table stays absent: re-declaring its anchor fails closed', async t => {
     const hub = 'src/server/verify/coding-prove/prove-host-settlement.ts'
     const root = tempRoot(t, [
       'tests/kernel-parity-pin.test.ts',
@@ -414,7 +452,7 @@ describe('zero-contention wiring', () => {
       'scripts/lib/static-check-spawn-meter.mts',
       'scripts/static-invariants/static-check-findings-cache.mts',
     ])
-    const clean = run(ZC_CHECK, ['--root', root, '--json'])
+    const clean = await runZcCheck(['--root', root, '--json'])
     assert.equal(clean.status, 0, clean.stderr)
     const ok = (JSON.parse(clean.stdout) as { reports: { id: string; status: string }[] }).reports
     assert.deepEqual(
@@ -422,7 +460,7 @@ describe('zero-contention wiring', () => {
       ['ok'],
     )
     writeFileSync(join(root, hub), `${read(root, hub)}\nconst settlementArms = { terminal: 1 }\n`)
-    const r = run(ZC_CHECK, ['--root', root])
+    const r = await runZcCheck(['--root', root])
     assert.equal(r.status, 1, r.stdout)
     assert.ok(r.stderr.includes('FAIL prove-host-settlement-arms 1/0'), r.stderr)
     assert.ok(r.stderr.includes('the retired hub `settlementArms` is declared again'), r.stderr)
@@ -462,25 +500,25 @@ it('the minimal kovo.d.ts is a kind output: --write regenerates it, --check and 
     join(root, SURFACE_REL),
     `export const MINIMAL_KOVO_SDK = { renderDts: () => '// kovo.d.ts v1\\n' }\n`,
   )
-  assert.equal(run(gen, ['--write']).status, 0)
+  // The copy's own `main`: its root is the temp root, so it renders the stub surface.
+  const copy = (await import(pathToFileURL(gen).href)) as {
+    main: typeof generatorMain
+    checkGeneratedIndex: (r: string) => Promise<unknown>
+  }
+  assert.equal((await runGen(['--write'], copy.main)).status, 0)
   assert.equal(read(root, MINIMAL_DTS_REL), '// kovo.d.ts v1\n')
-  const contract = async (): Promise<unknown> =>
-    (
-      (await import(pathToFileURL(gen).href)) as {
-        checkGeneratedIndex: (r: string) => Promise<unknown>
-      }
-    ).checkGeneratedIndex(root)
-  assert.equal(run(gen, ['--check']).status, 0)
+  const contract = (): Promise<unknown> => copy.checkGeneratedIndex(root)
+  assert.equal((await runGen(['--check'], copy.main)).status, 0)
   assert.deepEqual(await contract(), { kind: 'fresh' })
   writeFileSync(join(root, MINIMAL_DTS_REL), '// hand-edited\n')
-  const check = run(gen, ['--check'])
+  const check = await runGen(['--check'], copy.main)
   assert.equal(check.status, 1)
   assert.ok(check.stderr.includes(`${MINIMAL_DTS_REL} is stale`), check.stderr)
   assert.deepEqual(await contract(), {
     kind: 'drift',
     drift: [{ path: MINIMAL_DTS_REL, state: 'stale' }],
   })
-  assert.equal(run(gen, ['--write']).status, 0)
+  assert.equal((await runGen(['--write'], copy.main)).status, 0)
   assert.equal(read(root, MINIMAL_DTS_REL), '// kovo.d.ts v1\n')
 })
 
