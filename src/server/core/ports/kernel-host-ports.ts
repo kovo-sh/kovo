@@ -10,7 +10,6 @@
  * `tests/kernel-confirmed-verdict-and-factlog-custody.test.ts` pins that fit.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { isSha256Hex } from '../../host-db-snapshot-log.ts'
 
 /** Container mount point of the per-session verify RPC directory. */
 export const VERIFY_RPC_CONTAINER_DIR = '/kovo-rpc'
@@ -740,12 +739,12 @@ export function readSensorFactEnvelope(
   } else if (typeof trust.signingKey !== 'string' || trust.signingKey.length === 0) {
     return reject('missing_signing_key')
   } else {
-    // Audit 16 D8: `Buffer.from(hex)` stops at the first non-hex pair, so only the canonical spelling decodes.
+    // Audit 16 D8: `Buffer.from(hex)` stops at the first non-hex pair, so the decoded bytes must re-encode to the exact
+    // input: only the canonical lowercase spelling round-trips (`<valid mac>zz` and upper case never verify).
     const mac = signed.hmacSha256
-    if (typeof mac !== 'string' || !isSha256Hex(mac))
-      return reject('signature_mismatch')
+    const actual = Buffer.from(typeof mac === 'string' ? mac : '', 'hex')
     const expected = Buffer.from(envelopeHmac(signed.envelope, trust.signingKey), 'hex')
-    const actual = Buffer.from(mac, 'hex')
+    if (actual.toString('hex') !== mac) return reject('signature_mismatch')
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
       return reject('signature_mismatch')
   }
