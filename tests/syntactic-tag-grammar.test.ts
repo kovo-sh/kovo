@@ -138,11 +138,15 @@ function fixture(t: TestContext, files: Record<string, string>): string {
 }
 
 /** Run a gate CLI's exported `main` in-process from `cwd`, collecting what it writes to stdout / stderr. */
-function runMain(cwd: string, main: () => number): { status: number; stdout: string; stderr: string } {
+function runMain(
+  cwd: string,
+  main: () => number,
+): { status: number; stdout: string; stderr: string } {
   const out: string[] = []
   const err: string[] = []
   const prev = { cwd: process.cwd(), out: process.stdout.write, err: process.stderr.write }
-  const sink = (buf: string[]) => ((chunk: string | Uint8Array) => (buf.push(String(chunk)), true)) as never
+  const sink = (buf: string[]) =>
+    ((chunk: string | Uint8Array) => (buf.push(String(chunk)), true)) as never
   process.stdout.write = sink(out)
   process.stderr.write = sink(err)
   try {
@@ -161,7 +165,11 @@ test('gate main: check-no-semantic-regex honours a valid tag and fails a bare-ki
   const run = (tag: string) => {
     const dir = fixture(t, {
       'src/server/core/http/credential-headers.ts': `${tag}\n${SEMANTIC_REGEX}`,
-      'scripts/semantic-regex-ratchet.json': JSON.stringify({ version: 1, tombstones: [], files: {} }),
+      'scripts/semantic-regex-ratchet.json': JSON.stringify({
+        version: 1,
+        tombstones: [],
+        files: {},
+      }),
     })
     return runMain(dir, () => semanticRegexMain(['--root', dir]))
   }
@@ -170,7 +178,10 @@ test('gate main: check-no-semantic-regex honours a valid tag and fails a bare-ki
   assert.match(valid.stdout, /PASS/)
   const bare = run('// @syntactic-regex: wire-grammar')
   assert.equal(bare.status, 1, bare.stdout)
-  assert.match(bare.stderr, /credential-headers\.ts:2 \[NO-SEMANTIC-REGEX\].*rejected: missing_citation/)
+  assert.match(
+    bare.stderr,
+    /credential-headers\.ts:2 \[NO-SEMANTIC-REGEX\].*rejected: missing_citation/,
+  )
 })
 
 test('gate main: the BL ratchet reads tags from real comments only and reports them in exemptions[]', t => {

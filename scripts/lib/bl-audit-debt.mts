@@ -76,8 +76,20 @@ export interface BlRegexInventory {
 }
 /** Why a regex line / vocabulary source did not count (`check-bl-heuristic-ratchet.mts --json` `exemptions[]`). */
 export type BlExemption =
-  | { kind: 'syntactic_tag'; file: string; line: number; tagKind: SyntacticTagKind; citation: string }
-  | { kind: 'rejected_syntactic_tag'; file: string; line: number; rejection: SyntacticTagRejection; raw: string }
+  | {
+      kind: 'syntactic_tag'
+      file: string
+      line: number
+      tagKind: SyntacticTagKind
+      citation: string
+    }
+  | {
+      kind: 'rejected_syntactic_tag'
+      file: string
+      line: number
+      rejection: SyntacticTagRejection
+      raw: string
+    }
   | {
       kind: 'closed_enum'
       file: string
@@ -209,16 +221,34 @@ function countHeuristics(name: string, text: string): BlHeuristicScan {
     exemptions.push(
       tag.kind === 'valid'
         ? { kind: 'syntactic_tag', file: name, line, tagKind: tag.tagKind, citation: tag.citation }
-        : { kind: 'rejected_syntactic_tag', file: name, line, rejection: tag.rejection, raw: tag.raw },
+        : {
+            kind: 'rejected_syntactic_tag',
+            file: name,
+            line,
+            rejection: tag.rejection,
+            raw: tag.raw,
+          },
     )
   }
   const findings = scanVocabularySources(sf, l => tagged.has(l))
   for (const f of findings)
     if (f.status === 'closed_enum')
-      exemptions.push({ kind: 'closed_enum', file: name, line: f.line, binding: f.binding, ...{ pinnedType: f.pinnedType, variant: f.variant } })
+      exemptions.push({
+        kind: 'closed_enum',
+        file: name,
+        line: f.line,
+        binding: f.binding,
+        ...{ pinnedType: f.pinnedType, variant: f.variant },
+      })
   const vocabulary = countVocabulary(findings)
   const inventory = regexInventory(sf, l => tagged.has(l) || tagged.has(l - 1))
-  return { loc: text.split('\n').length, wordlistSets: vocabulary.V1_frozen_list, vocabulary, exemptions, ...inventory }
+  return {
+    loc: text.split('\n').length,
+    wordlistSets: vocabulary.V1_frozen_list,
+    vocabulary,
+    exemptions,
+    ...inventory,
+  }
 }
 
 /** Quoted identifier-like literals in a source text (the join keys for live Gate-2 reject codes). */

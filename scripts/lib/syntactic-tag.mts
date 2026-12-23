@@ -21,12 +21,21 @@ import ts from 'typescript-v6'
 export const SYNTACTIC_TAG_KINDS = ['rfc', 'wire-grammar', 'canary', 'redaction', 'lexer'] as const
 export type SyntacticTagKind = (typeof SYNTACTIC_TAG_KINDS)[number]
 
-export const SYNTACTIC_TAG_MARKER = '@syntactic-regex'
+const SYNTACTIC_TAG_MARKER = '@syntactic-regex'
 
-export type SyntacticTagRejection = 'missing_kind' | 'unknown_kind' | 'missing_citation' | 'citation_not_a_reference'
+export type SyntacticTagRejection =
+  | 'missing_kind'
+  | 'unknown_kind'
+  | 'missing_citation'
+  | 'citation_not_a_reference'
 
 export type SyntacticTag =
-  | { readonly kind: 'valid'; readonly tagKind: SyntacticTagKind; readonly citation: string; readonly reason: string }
+  | {
+      readonly kind: 'valid'
+      readonly tagKind: SyntacticTagKind
+      readonly citation: string
+      readonly reason: string
+    }
   | {
       readonly kind: 'rejected'
       readonly rejection: SyntacticTagRejection
@@ -45,7 +54,8 @@ const REASON_SEP_RE = /\s*(?:—|\s--\s|\s–\s)\s*/
 /** Citation token shapes: a spec number, a backtick code span, or a code identifier (`A_B`, `a.b`, `f()`, `aB`). */
 const SPEC_NUMBER_RE = /\d/
 const CODE_SPAN_RE = /`[^`\s][^`]*`/
-const CODE_IDENT_RE = /^[(]?[A-Za-z_$][\w$]*(?:_[\w$]+|\.[A-Za-z_$][\w$]*|\(\)|[a-z][A-Z][\w$]*)[\w$.()]*[),;:]?$/
+const CODE_IDENT_RE =
+  /^[(]?[A-Za-z_$][\w$]*(?:_[\w$]+|\.[A-Za-z_$][\w$]*|\(\)|[a-z][A-Z][\w$]*)[\w$.()]*[),;:]?$/
 
 function isCitationToken(token: string): boolean {
   return SPEC_NUMBER_RE.test(token) || CODE_IDENT_RE.test(token)
@@ -58,7 +68,11 @@ export function parseSyntacticTag(text: string): SyntacticTag | null {
   const m = TAG_BODY_RE.exec(text)
   if (!m) return null
   const raw = m[1]!.replace(COMMENT_CLOSE_RE, '').trim()
-  const rejected = (rejection: SyntacticTagRejection): SyntacticTag => ({ kind: 'rejected', rejection, raw })
+  const rejected = (rejection: SyntacticTagRejection): SyntacticTag => ({
+    kind: 'rejected',
+    rejection,
+    raw,
+  })
   const head = /^(\S+)\s*([^]*)$/.exec(raw)
   if (!head) return rejected('missing_kind')
   const word = head[1]!

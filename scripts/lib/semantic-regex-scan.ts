@@ -419,7 +419,10 @@ export function scanSemanticSource(
       if (words !== null) {
         const stems = semanticStems(words.join(' '))
         // An AST-verified closed enum (same-file literal-union pin, exact membership only) is a discriminant set.
-        if (stems.length >= MIN_WORDLIST_STEMS && !(closedEnums ??= closedEnumContainers(sf)).has(node))
+        if (
+          stems.length >= MIN_WORDLIST_STEMS &&
+          !(closedEnums ??= closedEnumContainers(sf)).has(node)
+        )
           report(
             'NO-SEMANTIC-WORDLIST-MATCHER',
             node,

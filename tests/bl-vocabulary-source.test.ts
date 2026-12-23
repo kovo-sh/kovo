@@ -75,7 +75,8 @@ const CLOSED = [
   '',
 ].join('\n')
 
-test('auto-exempts a closed enum pinned to a same-file literal union or typeof index; enum-member containers are not literal vocabulary', () => {
+// Enum-member containers (`{ [Phase.Open]: 1 }`, `new Set([Phase.Open])`) are not literal vocabulary at all.
+test('auto-exempts a closed enum pinned to a same-file literal union or a typeof index', () => {
   assert.deepEqual(statuses(CLOSED), [['V1_frozen_list', 'closed_enum', 'MODES']])
   const typeofIndex = [
     "const ARMS = ['control', 'terminal'] as const",
@@ -150,7 +151,8 @@ function runBl(cwd: string, ...args: string[]): { status: number; stdout: string
   const out: string[] = []
   const err: string[] = []
   const prev = { cwd: process.cwd(), out: process.stdout.write, err: process.stderr.write }
-  const sink = (buf: string[]) => ((chunk: string | Uint8Array) => (buf.push(String(chunk)), true)) as never
+  const sink = (buf: string[]) =>
+    ((chunk: string | Uint8Array) => (buf.push(String(chunk)), true)) as never
   process.stdout.write = sink(out)
   process.stderr.write = sink(err)
   try {

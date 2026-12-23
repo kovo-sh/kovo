@@ -84,7 +84,11 @@ const FUZZY_METHODS: ReadonlySet<string> = new Set([
   'localeCompare',
 ])
 /** Exact membership on the binding itself, substring search on any other receiver. */
-const RECEIVER_SENSITIVE_METHODS: ReadonlySet<string> = new Set(['includes', 'indexOf', 'lastIndexOf'])
+const RECEIVER_SENSITIVE_METHODS: ReadonlySet<string> = new Set([
+  'includes',
+  'indexOf',
+  'lastIndexOf',
+])
 const PINNING_GENERICS: ReadonlySet<string> = new Set([
   'Set',
   'ReadonlySet',
@@ -97,10 +101,11 @@ const PINNING_GENERICS: ReadonlySet<string> = new Set([
 /** A one-argument helper literal that is a pure word list: words split by whitespace, `,` or `|`. */
 const WORD_LIST_LITERAL_RE = /^[\w$.-]+(?:[\s,|]+[\w$.-]+)+$/
 
-const isStringLit = (n: ts.Node): boolean => ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)
+const isStringLit = (n: ts.Node): boolean =>
+  ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)
 
 /** Literal-only array (string / template / regex literals, spreads of such arrays allowed): literal count, else -1. */
-export function literalArrayCount(arr: ts.ArrayLiteralExpression): number {
+function literalArrayCount(arr: ts.ArrayLiteralExpression): number {
   let n = 0
   for (const el of arr.elements) {
     if (ts.isSpreadElement(el)) {
@@ -128,7 +133,11 @@ function stringArrayCount(arr: ts.ArrayLiteralExpression): number {
 /** The argument array of `new Set([...])` / `Object.freeze([...])` (V1 container), else null. */
 function frozenListArray(node: ts.Node): ts.ArrayLiteralExpression | null {
   let arg: ts.Expression | undefined
-  if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Set')
+  if (
+    ts.isNewExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === 'Set'
+  )
     arg = node.arguments?.[0]
   else if (
     ts.isCallExpression(node) &&
@@ -143,17 +152,24 @@ function frozenListArray(node: ts.Node): ts.ArrayLiteralExpression | null {
   return ts.isArrayLiteralExpression(inner) && literalArrayCount(inner) > 0 ? inner : null
 }
 
-/** `new Set([...])` / `Object.freeze([...])` whose array holds only string or regex literals (>= 1). */
-export const isFrozenWordlist = (node: ts.Node): boolean => frozenListArray(node) !== null
 
 function isMapEntries(node: ts.Node): boolean {
-  if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== 'Map') return false
+  if (
+    !ts.isNewExpression(node) ||
+    !ts.isIdentifier(node.expression) ||
+    node.expression.text !== 'Map'
+  )
+    return false
   const arg = node.arguments?.[0]
   const arr = arg ? unwrapExpression(arg) : undefined
   if (!arr || !ts.isArrayLiteralExpression(arr) || arr.elements.length === 0) return false
   return arr.elements.every(el => {
     const e = unwrapExpression(el as ts.Expression)
-    return ts.isArrayLiteralExpression(e) && e.elements.length > 0 && isStringLit(unwrapExpression(e.elements[0]!))
+    return (
+      ts.isArrayLiteralExpression(e) &&
+      e.elements.length > 0 &&
+      isStringLit(unwrapExpression(e.elements[0]!))
+    )
   })
 }
 
@@ -187,8 +203,10 @@ function isSplitLiteral(node: ts.Node): boolean {
 /** `helper('a b c')`: a call with exactly one argument that is a pure word-list literal. */
 function isWordListHelperCall(node: ts.Expression): boolean {
   const e = unwrapExpression(node)
-  if (!ts.isCallExpression(e) || e.arguments.length !== 1 || !isLiteralText(e.arguments[0]!)) return false
-  if (ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'split') return false
+  if (!ts.isCallExpression(e) || e.arguments.length !== 1 || !isLiteralText(e.arguments[0]!))
+    return false
+  if (ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'split')
+    return false
   return WORD_LIST_LITERAL_RE.test(literalText(e.arguments[0]!).trim())
 }
 
@@ -261,17 +279,21 @@ interface FileFacts {
 }
 
 const hasExport = (node: ts.Node): boolean =>
-  ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+  ts.canHaveModifiers(node) &&
+  (ts.getModifiers(node) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
 
 function isLiteralUnionType(t: ts.TypeNode): boolean {
   if (ts.isParenthesizedTypeNode(t)) return isLiteralUnionType(t.type)
   if (ts.isUnionTypeNode(t)) return t.types.every(isLiteralUnionType)
-  return ts.isLiteralTypeNode(t) && (ts.isStringLiteral(t.literal) || ts.isNumericLiteral(t.literal))
+  return (
+    ts.isLiteralTypeNode(t) && (ts.isStringLiteral(t.literal) || ts.isNumericLiteral(t.literal))
+  )
 }
 
 /** `(typeof X)[number]` -> `X`. */
 function typeofIndexSource(t: ts.TypeNode): string | null {
-  if (!ts.isIndexedAccessTypeNode(t) || t.indexType.kind !== ts.SyntaxKind.NumberKeyword) return null
+  if (!ts.isIndexedAccessTypeNode(t) || t.indexType.kind !== ts.SyntaxKind.NumberKeyword)
+    return null
   let obj = t.objectType
   while (ts.isParenthesizedTypeNode(obj)) obj = obj.type
   if (!ts.isTypeQueryNode(obj) || !ts.isIdentifier(obj.exprName)) return null
@@ -301,9 +323,17 @@ function isNameSlot(id: ts.Identifier, parent: ts.Node | undefined): boolean {
 }
 
 const isStatementContainer = (n: ts.Node): boolean =>
-  ts.isSourceFile(n) || ts.isBlock(n) || ts.isModuleBlock(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)
+  ts.isSourceFile(n) ||
+  ts.isBlock(n) ||
+  ts.isModuleBlock(n) ||
+  ts.isCaseClause(n) ||
+  ts.isDefaultClause(n)
 
-function collectBinding(decl: ts.VariableDeclaration, exported: boolean, out: Map<string, ConstBinding>): void {
+function collectBinding(
+  decl: ts.VariableDeclaration,
+  exported: boolean,
+  out: Map<string, ConstBinding>,
+): void {
   if (!ts.isIdentifier(decl.name) || !decl.initializer || out.has(decl.name.text)) return
   const pinTypes: ts.TypeNode[] = decl.type ? [decl.type] : []
   let asConst = false
@@ -311,7 +341,8 @@ function collectBinding(decl: ts.VariableDeclaration, exported: boolean, out: Ma
   for (;;) {
     if (ts.isAsExpression(e)) {
       const t = e.type
-      if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && t.typeName.text === 'const') asConst = true
+      if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && t.typeName.text === 'const')
+        asConst = true
       else pinTypes.push(t)
     } else if (ts.isSatisfiesExpression(e)) pinTypes.push(e.type)
     else if (!ts.isParenthesizedExpression(e) && !ts.isNonNullExpression(e)) break
@@ -335,13 +366,15 @@ function fileFacts(sf: ts.SourceFile): FileFacts {
   const statementFacts = new Map<ts.Node, StatementFacts>()
   const visit = (node: ts.Node, parent: ts.Node | undefined, stmts: readonly ts.Node[]): void => {
     if (ts.isVariableStatement(node) && (node.declarationList.flags & ts.NodeFlags.Const) !== 0)
-      for (const d of node.declarationList.declarations) collectBinding(d, hasExport(node), facts.bindings)
+      for (const d of node.declarationList.declarations)
+        collectBinding(d, hasExport(node), facts.bindings)
     else if (ts.isTypeAliasDeclaration(node)) {
       const src = typeofIndexSource(node.type)
       if (src !== null) facts.literalAliases.set(node.name.text, src)
       else if (isLiteralUnionType(node.type)) facts.literalAliases.set(node.name.text, true)
     } else if (ts.isEnumDeclaration(node)) facts.enums.add(node.name.text)
-    else if (ts.isExportSpecifier(node)) facts.exportedNames.add((node.propertyName ?? node.name).text)
+    else if (ts.isExportSpecifier(node))
+      facts.exportedNames.add((node.propertyName ?? node.name).text)
     else if (ts.isExportAssignment(node) && ts.isIdentifier(node.expression))
       facts.exportedNames.add(node.expression.text)
     else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
@@ -370,7 +403,8 @@ function fileFacts(sf: ts.SourceFile): FileFacts {
     } else if (ts.isElementAccessExpression(node)) {
       const obj = unwrapExpression(node.expression)
       const key = unwrapExpression(node.argumentExpression)
-      if (ts.isIdentifier(obj) && !isStringLit(key) && !ts.isNumericLiteral(key)) facts.keyProbed.add(obj.text)
+      if (ts.isIdentifier(obj) && !isStringLit(key) && !ts.isNumericLiteral(key))
+        facts.keyProbed.add(obj.text)
     } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
       const obj = unwrapExpression(node.right)
       if (ts.isIdentifier(obj)) facts.keyProbed.add(obj.text)
@@ -407,7 +441,8 @@ function pinnedTypeName(t: ts.TypeNode): string | null {
     }
     return name
   }
-  if (ts.isTypeOperatorNode(t) && t.operator === ts.SyntaxKind.ReadonlyKeyword) return pinnedTypeName(t.type)
+  if (ts.isTypeOperatorNode(t) && t.operator === ts.SyntaxKind.ReadonlyKeyword)
+    return pinnedTypeName(t.type)
   if (ts.isArrayTypeNode(t)) return pinnedTypeName(t.elementType)
   if (ts.isParenthesizedTypeNode(t)) return pinnedTypeName(t.type)
   return null
@@ -420,7 +455,11 @@ function closedEnumOf(b: ConstBinding, facts: FileFacts, sf: ts.SourceFile): Clo
     const name = pinnedTypeName(t)
     if (name === null) continue
     const alias = facts.literalAliases.get(name)
-    if (alias === true || facts.enums.has(name) || (alias !== undefined && alias === b.name && b.asConst)) {
+    if (
+      alias === true ||
+      facts.enums.has(name) ||
+      (alias !== undefined && alias === b.name && b.asConst)
+    ) {
       pinned = name
       break
     }
@@ -432,7 +471,11 @@ function closedEnumOf(b: ConstBinding, facts: FileFacts, sf: ts.SourceFile): Clo
     if (s.fuzzy) return null
     for (const recv of s.sensitiveReceivers) if (recv !== b.name) return null
   }
-  return { binding: b.name, pinnedType: pinned, line: sf.getLineAndCharacterOfPosition(b.decl.getStart(sf)).line + 1 }
+  return {
+    binding: b.name,
+    pinnedType: pinned,
+    line: sf.getLineAndCharacterOfPosition(b.decl.getStart(sf)).line + 1,
+  }
 }
 
 /**
@@ -451,7 +494,8 @@ function closedEnumContainersOf(sf: ts.SourceFile, facts: FileFacts): Map<ts.Nod
     const containers: ts.Node[] = [b.init]
     const frozen = frozenListArray(b.init)
     if (frozen) containers.push(frozen)
-    if (ts.isNewExpression(b.init) && b.init.arguments?.[0]) containers.push(unwrapExpression(b.init.arguments[0]))
+    if (ts.isNewExpression(b.init) && b.init.arguments?.[0])
+      containers.push(unwrapExpression(b.init.arguments[0]))
     const rec = literalRecord(b.init)
     if (rec) containers.push(rec)
     for (const c of containers) out.set(c, fact)
@@ -460,7 +504,7 @@ function closedEnumContainersOf(sf: ts.SourceFile, facts: FileFacts): Map<ts.Nod
 }
 
 /** First line (1-based) of the statement / member / property that hosts `node` (needs parent links). */
-export function anchorLine(sf: ts.SourceFile, node: ts.Node): number {
+function anchorLine(sf: ts.SourceFile, node: ts.Node): number {
   let cur: ts.Node = node
   while (
     cur.parent &&
@@ -481,18 +525,27 @@ export const emptyVocabularyCounts = (): VocabularyCounts =>
  * Every vocabulary source of `sf` (parsed WITH parent links), classified `counted` / `tag_exempt` (an adjacent valid
  * `@syntactic-regex` tag: `tagged(line)` over the hosting statement's lines) / `closed_enum`.
  */
-export function scanVocabularySources(sf: ts.SourceFile, tagged: (line: number) => boolean): VocabularyFinding[] {
+export function scanVocabularySources(
+  sf: ts.SourceFile,
+  tagged: (line: number) => boolean,
+): VocabularyFinding[] {
   const facts = fileFacts(sf)
   const closed = closedEnumContainersOf(sf, facts)
   const bindingOfInit = new Map<ts.Node, string>()
   for (const b of facts.bindings.values()) bindingOfInit.set(b.init, b.name)
   const out: VocabularyFinding[] = []
   const lineOf = (n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
-  const push = (variant: VocabularyVariant, node: ts.Node, binding: string | null, closedKeys: ts.Node[]): void => {
+  const push = (
+    variant: VocabularyVariant,
+    node: ts.Node,
+    binding: string | null,
+    closedKeys: ts.Node[],
+  ): void => {
     const line = lineOf(node)
     const source = { variant, line, binding }
     const fact = closedKeys.map(k => closed.get(k)).find(f => f !== undefined)
-    if (fact) return void out.push({ status: 'closed_enum', ...source, pinnedType: fact.pinnedType })
+    if (fact)
+      return void out.push({ status: 'closed_enum', ...source, pinnedType: fact.pinnedType })
     let exempt = false
     for (let l = anchorLine(sf, node) - 1; l <= line && !exempt; l += 1) exempt = tagged(l)
     out.push({ status: exempt ? 'tag_exempt' : 'counted', ...source })
@@ -512,7 +565,12 @@ export function scanVocabularySources(sf: ts.SourceFile, tagged: (line: number) 
       facts.memberProbed.has(binding)
     )
       push('V4_probed_binding', node, binding, [node])
-    else if (binding !== null && ts.isExpression(node) && literalRecord(node) && facts.keyProbed.has(binding))
+    else if (
+      binding !== null &&
+      ts.isExpression(node) &&
+      literalRecord(node) &&
+      facts.keyProbed.has(binding)
+    )
       push('lookup_record', node, binding, [node, literalRecord(node)!])
     else if (
       ts.isCallExpression(node) &&
