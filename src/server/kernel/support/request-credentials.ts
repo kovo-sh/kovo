@@ -311,28 +311,34 @@ function credentialPlane(ex: HeaderPlane): Map<string, string> | null {
 }
 
 /**
- * c60-fce987ea7f G1: credential-plane parity of a control and its probe. A non-session selector cookie (`org=b`) or
- * a credential-class selector header rides the credential plane that {@link nonCredHeadersMatch} skips. When both
- * sides carry credentials, `same` needs the same credential header and cookie NAMES (an added, dropped or renamed
- * selector cookie never binds) and `control_subset` needs every name the probe carries (the control may add the token
- * / factor carrier the probe omits). Values: at most one entry may differ, the one session credential rotating in
- * place (a pinned clean twin); a second differing value is a swapped selector. A credential-free side (anonymous, or an
- * arm whose credentials ride host custody fields) binds: principal custody binds through the caller's own principal
- * check. Residual: no wire reading tells a rotated session cookie from one swapped same-name selector value; that
- * needs host-attested jar cookie names on the arm. Unreadable fails closed.
+ * How a paired arm's credential plane must repeat its probe's ({@link credentialPlaneMatch}). `rotating`: the same
+ * credential header and cookie names, at most one value differing (one session credential rotating in place between
+ * two reads, a pinned clean twin). `identical`: the same names and values. `control_subset`: the control carries every
+ * entry the probe carries with its value (it may add the token / factor carrier the probe omits).
+ */
+export type CredentialParity = 'rotating' | 'identical' | 'control_subset'
+
+/**
+ * c60-fce987ea7f G1: credential-plane parity of a paired arm and its probe. A non-session selector cookie (`org=b`)
+ * or a credential-class selector header rides the credential plane that {@link nonCredHeadersMatch} skips, so an
+ * added, dropped or renamed selector cookie never binds, and only `rotating` admits one changed value. A
+ * credential-free side (anonymous, or an arm whose credentials ride host custody fields) binds: principal custody binds
+ * through the caller's own principal check. Residual (`rotating` only): no wire reading tells a rotated session cookie
+ * from one swapped same-name selector value; that needs host-attested jar cookie names on the arm. Unreadable fails
+ * closed.
  */
 export function credentialPlaneMatch(
   probe: HeaderPlane,
   control: HeaderPlane,
-  mode: 'same' | 'control_subset',
+  mode: CredentialParity,
 ): boolean {
   if (credentialHeaderEntries(probe).length === 0 || credentialHeaderEntries(control).length === 0)
     return true
   const [p, c] = [credentialPlane(probe), credentialPlane(control)]
   if (p === null || c === null) return false
-  if (mode === 'same' && p.size !== c.size) return false
+  if (mode !== 'control_subset' && p.size !== c.size) return false
   if (![...p.keys()].every(k => c.has(k))) return false
-  return [...p].filter(([k, v]) => c.get(k) !== v).length <= 1
+  return [...p].filter(([k, v]) => c.get(k) !== v).length <= (mode === 'rotating' ? 1 : 0)
 }
 
 /**

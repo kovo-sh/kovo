@@ -267,10 +267,11 @@ export type ControlVariation =
   | { readonly kind: 'any_operation'; readonly principal: 'same' | 'other' }
   /**
    * A denied control of the probe (missing / invalid token or factor, or anonymous): same origin, method, path and
-   * query; body free (callers bind the decoded operation); every header and credential the probe carries the control
-   * carries with the same value apart from request-initiator context, and an anonymous control drops credentials.
+   * query; body free (callers bind the decoded operation); every non-credential header the probe carries the control
+   * carries with the same value apart from request-initiator context. `principal`: `same` = the probe's own credential
+   * plane (an anonymous control drops it); `other` = a cross-principal control (its principal binds elsewhere).
    */
-  | { readonly kind: 'denied_control' }
+  | { readonly kind: 'denied_control'; readonly principal: 'same' | 'other' }
 
 /** R3-05: decodes only `%XX` escapes of RFC 3986 unreserved chars (equal in every decoder); `+` stays raw (never `%20`). */
 export function foldUnreservedEscapes(s: string): string {
@@ -383,6 +384,20 @@ function targetHeadersMatch(
 }
 
 /**
+ * c60-fce987ea7f G1: the credential plane of a non-denied pairing. Repeated reads and twins tolerate one session
+ * credential rotating in place; a pre-chain denied control is the probe's own credential plane exactly; a
+ * cross-principal readback (`principal: 'other'`) binds its reader elsewhere.
+ */
+function credentialsBind(
+  probe: HeaderPlane,
+  control: HeaderPlane,
+  varied: Exclude<ControlVariation, { readonly kind: 'denied_control' }>,
+): boolean {
+  if (varied.kind !== 'any_operation') return credentialPlaneMatch(probe, control, 'rotating')
+  return varied.principal === 'other' || credentialPlaneMatch(probe, control, 'identical')
+}
+
+/**
  * Fetch-standard request-initiator context (`Origin`, `Referer`, `Sec-Fetch-*`): who sent the request, never which
  * target it reads. A denied control (a cross-origin CSRF probe's same-origin control) may differ there.
  */
@@ -449,10 +464,10 @@ export function sameTargetExceptValue(
           ph,
           ch,
           lk => isContentNegotiationHeader(lk) || isInitiatorContextHeader(lk),
-        ) && credentialPlaneMatch(ph, ch, 'control_subset')
+        ) &&
+        (varied.principal === 'other' || credentialPlaneMatch(ph, ch, 'control_subset'))
       : targetHeadersMatch(probe, control, !bodyFree && k !== 'any_operation') &&
-        ((varied.kind === 'any_operation' && varied.principal === 'other') ||
-          credentialPlaneMatch(ph, ch, 'same'))
+        credentialsBind(ph, ch, varied)
   if (!headersBind) return false
   const queryDiffs = pairValueDiffs(
     sortedQuery(probe.pathAndQuery!),

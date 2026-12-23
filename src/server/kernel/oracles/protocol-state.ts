@@ -75,7 +75,7 @@ export type * from '../support/protocol-state-prerequisite.ts'
 
 /** C-BIND-2: controls are bound control arms of the probe; their decoded operation binds through `bindEvidence`. */
 const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm) =>
-  cs.every(c => controlArmBound(p, c))
+  cs.every(c => controlArmBound(p, c, 'same'))
     ? operationBindingSuffix(bindEvidence(cs.map(c => armOperation(p, c))))
     : 'target_mismatch'
 

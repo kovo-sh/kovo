@@ -64,17 +64,24 @@ export const OPERATION_REJECTS = {
   operation_unobserved: ['observed_operation_fact', 'A control operation was not decoded.'],
 } as const
 
-const DENIED_CONTROL = Object.freeze({ kind: 'denied_control' } as const)
 const OTHER_BODY = Object.freeze({ kind: 'other_body' } as const)
 
 /**
  * c60-fce987ea7f G3: `ctrl` is a control arm of `probe` (`denied_control`: same origin, method, path and query; every
- * header and credential the probe carries, selector cookies included; an anonymous control drops credentials), neither
- * a batch. The decoded operation binds separately (`armOperation`); a route match alone never binds.
+ * non-credential header the probe carries; for a `same`-principal control every credential and selector cookie too,
+ * an anonymous control dropping them), neither a batch. The decoded operation binds separately (`armOperation`); a
+ * route match alone never binds.
  */
-export function controlArmBound(probe: ProtocolReadArm, ctrl: ProtocolReadArm): boolean {
+export function controlArmBound(
+  probe: ProtocolReadArm,
+  ctrl: ProtocolReadArm,
+  principal: 'same' | 'other',
+): boolean {
   if (decodeOp(probe).isBatch || decodeOp(ctrl).isBatch) return false
-  return sameTargetExceptValue(armPlanes(probe), armPlanes(ctrl), DENIED_CONTROL)
+  return sameTargetExceptValue(armPlanes(probe), armPlanes(ctrl), {
+    kind: 'denied_control',
+    principal,
+  })
 }
 
 /** c60-fce987ea7f G2: `benign` writes `probe`'s exact target (every plane, credentials included) with another body. */
