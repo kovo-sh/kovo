@@ -255,7 +255,9 @@ export function planCellReconCache(input: {
         personaHandles: plan.personas.map(p => p.handle),
         opaqueLabels: args.opaqueLabels,
         // Held-out apps are salt-derived: a snapshot captured under salt A never keys a salt-B cell.
-        heldOutSaltDigest: args.heldOut ? heldOutSaltDigest(process.env.KOVO_RB_HELDOUT_SALT) : null,
+        heldOutSaltDigest: args.heldOut
+          ? heldOutSaltDigest(process.env.KOVO_RB_HELDOUT_SALT)
+          : null,
       }),
     }
     recon.requested = true

@@ -22,7 +22,16 @@ after(() => rmSync(reconDir, { recursive: true, force: true }))
 test('real CLI refuses --held-out --reuse-recon without the operator flag', () => {
   const result = spawnSync(
     process.execPath,
-    ['scripts/benchmark-realistic.ts', '--held-out', '--seeds', '1000001', '--mode', 'black-box', '--reuse-recon', reconDir],
+    [
+      'scripts/benchmark-realistic.ts',
+      '--held-out',
+      '--seeds',
+      '1000001',
+      '--mode',
+      'black-box',
+      '--reuse-recon',
+      reconDir,
+    ],
     { encoding: 'utf8', env: { ...process.env, KOVO_RB_HELDOUT_SALT: SALT_A }, timeout: 30_000 },
   )
   assert.notEqual(result.status, 0)
@@ -30,7 +39,16 @@ test('real CLI refuses --held-out --reuse-recon without the operator flag', () =
 })
 
 test('held-out recon cache key is bound to the salt (black-box: no routes in the variant hash)', () => {
-  const argv = ['--held-out', '--seeds', '1000001', '--mode', 'black-box', '--reuse-recon', reconDir, '--allow-heldout-snapshot']
+  const argv = [
+    '--held-out',
+    '--seeds',
+    '1000001',
+    '--mode',
+    'black-box',
+    '--reuse-recon',
+    reconDir,
+    '--allow-heldout-snapshot',
+  ]
   const planFor = (salt: string) => {
     const previous = process.env.KOVO_RB_HELDOUT_SALT
     process.env.KOVO_RB_HELDOUT_SALT = salt
