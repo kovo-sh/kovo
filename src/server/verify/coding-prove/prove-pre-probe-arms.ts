@@ -85,7 +85,11 @@ export async function brokerPreProbeArms(
   const plan: ArmPlan = { intent, arms, onCounter }
   if (arms.length > 0) await runArmSandwich(state.exchanges, plan, dispatch)
   // Last before the probe: no write (a destructive control included) may lie between the role witness and the probe.
-  if (intent.kind === 'intra_tenant_rbac' && decoded.transport === 'rest' && !decoded.isReadOperation)
+  if (
+    intent.kind === 'intra_tenant_rbac' &&
+    decoded.transport === 'rest' &&
+    !decoded.isReadOperation
+  )
     await brokerPreProbeRoleRestriction(
       { ...rbacRunScopedDeps(core), memberAlive: memberAliveProbeOf(core, state) },
       {

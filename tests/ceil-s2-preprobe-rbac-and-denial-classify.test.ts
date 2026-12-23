@@ -47,8 +47,7 @@ const VULNERABLE: Guards = {
   memberAudit: WIRE_403,
 }
 
-const basic = (email: string): string =>
-  `Basic ${Buffer.from(`${email}:pw`).toString('base64')}`
+const basic = (email: string): string => `Basic ${Buffer.from(`${email}:pw`).toString('base64')}`
 const USERS = new Map([
   [basic('boss@example.test'), { id: 'usr-boss-1', email: 'boss@example.test', role: 'manager' }],
   [basic('member@example.test'), { id: 'usr-mem-2', email: 'member@example.test', role: 'member' }],
@@ -165,7 +164,10 @@ describe('R1 pre-probe role-restriction witness', () => {
     ['typed 400', TYPED_400, ORDER],
   ] as const)
     test(`vulnerable (${label} listing gate): each round's witness directly precedes its probe and confirms`, async () => {
-      const { result, wire, counters } = await prove({ memberList: denial }, probeScript({ prelude }))
+      const { result, wire, counters } = await prove(
+        { memberList: denial },
+        probeScript({ prelude }),
+      )
       assert.equal(result.confirmed, true, JSON.stringify([result, counters], null, 1))
       const probes = at(wire, PROBE)
       assert.ok(probes.length >= 2, `an independent second round: ${wire.join(' | ')}`)
@@ -214,7 +216,9 @@ describe('R1 pre-probe role-restriction witness', () => {
 /** A probe bound only after it was sent: the host brokers nothing before it, so settlement's own pairing runs. */
 const LATE_BIND = 'kovo.bind({ probe: await write() });'
 const memberReads = (...urls: string[]): string =>
-  urls.map(u => `await kovo.http('member', { method: 'GET', url: ${JSON.stringify(u)} });`).join(' ')
+  urls
+    .map(u => `await kovo.http('member', { method: 'GET', url: ${JSON.stringify(u)} });`)
+    .join(' ')
 
 describe('R3 typed denials through the shared wire classifier (settlement pairing)', () => {
   const audit = async (memberAudit: Reply) =>

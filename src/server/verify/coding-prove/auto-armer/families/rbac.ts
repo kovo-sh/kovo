@@ -12,11 +12,12 @@
  * The C68-W2-K2 `parent_entity_read_gate` shape (strict parent entity `E`) is RETIRED in the kernel (R3-05 clean-twin
  * FP_P0: its validator always ends `parent_read_gate_unproven_child_guard`), so it is never brokered here.
  *
- * {@link brokerPreProbeParentWitness} sends that same parent-collection pair strictly BEFORE a write probe, so the round's
- * own probe (never re-sent) is judged with it. F2: {@link ensureParentCollectionWitness} brokers the one other structural candidate, the probe's parent collection
- * (one segment up from a concrete id leaf, query dropped), as a safe `GET` pair (owner first, then member) when the
- * resolver names no dominance pair (`no_denial_witnesses` / `no_witness_for_probe_persona`) or none on an ancestor-prefix
- * read (`sibling_path_not_prefix`); the resolver's `collection_read_gate` then re-checks the listing names the probe's id.
+ * {@link brokerPreProbeParentWitness} sends that same parent-collection pair strictly BEFORE a write probe, so the
+ * round's own probe (never re-sent) is judged with it. F2: {@link ensureParentCollectionWitness} brokers the one other
+ * structural candidate, the probe's parent collection (one segment up from a concrete id leaf, query dropped), as a
+ * safe `GET` pair (owner first, then member) when the resolver names no dominance pair (`no_denial_witnesses` /
+ * `no_witness_for_probe_persona`) or none on an ancestor-prefix read (`sibling_path_not_prefix`); the resolver's
+ * `collection_read_gate` then re-checks the listing names the probe's id.
  *
  * Fail-closed scope: the framing witness serves GET probes only; a cookie-mutating GET (the probe's or the owner arm's response sets a cookie) is
  * never armed further; a target already witnessed in the ledger, or already attempted this run (keyed on the run's

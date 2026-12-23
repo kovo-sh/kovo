@@ -2,16 +2,17 @@
  * `collection_read_gate` owner replay (`layer: verify`; selection + one host-brokered read, the untouched kernel judges).
  *
  * The live dynamic premise's `collection_read_gate` scope needs a role-denial ledger PAIR on the probe's parent
- * collection: the probe persona refused (a wire `403` or typed authz denial, `readOutcomeOf`) and an outranking same-tenant owner served on the EXACT same request.
- * When the round (or the ledger's complete same-origin transcript: an earlier round's exploration) already carries the
- * probe persona's denial on a one-segment-up prefix collection read (e.g. `GET /api/items?size=5 -> 403` beside a probe
- * on `/api/items/7`) and no owner `200` pairs it (neither in the ledger, the round nor the transcript), the host replays
- * that exact recorded `pathAndQuery` at most ONCE per run per peer (the shared owner-replay seam `replayReadAsOwner`,
- * so a read the dominance pairing already replayed is never sent again) under the ordered replay peers
- * (`dominanceReplayPeersOf`: witnessed outranking, declared above, flat-elevated / opaque, platform scope), stopping on
- * the first served read. The ledger pairs the two (or not: a peer refused too is no denial witness, so the kernel rejects).
- * The resolver admits only witnesses sealed BEFORE a probe, so the pair arms the NEXT round's premise (the re-prove),
- * never this one. No path, key or value is guessed: the request is the recorded one.
+ * collection: the probe persona refused (a wire `403` or typed authz denial, `readOutcomeOf`) and an outranking
+ * same-tenant owner served on the EXACT same request. When the round (or the ledger's complete same-origin transcript:
+ * an earlier round's exploration) already carries the probe persona's denial on a one-segment-up prefix collection
+ * read (e.g. `GET /api/items?size=5 -> 403` beside a probe on `/api/items/7`) and no owner `200` pairs it (neither in
+ * the ledger, the round nor the transcript), the host replays that exact recorded `pathAndQuery` at most ONCE per run
+ * per peer (the shared owner-replay seam `replayReadAsOwner`, so a read the dominance pairing already replayed is
+ * never sent again) under the ordered replay peers (`dominanceReplayPeersOf`: witnessed outranking, declared above,
+ * flat-elevated / opaque, platform scope), stopping on the first served read. The ledger pairs the two (or not: a peer
+ * refused too is no denial witness, so the kernel rejects). The resolver admits only witnesses sealed BEFORE a probe,
+ * so the pair arms the NEXT round's premise (the re-prove), never this one. No path, key or value is guessed: the
+ * request is the recorded one.
  */
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
@@ -54,8 +55,8 @@ interface CollectionRead extends CalibrationRead {
 }
 
 /**
- * The latest authz denial of the probe persona on a `GET` of the probe's parent collection (the round's own exchanges first,
- * then the ledger's complete same-origin transcript) that no outranking persona was served on (ledger witness,
+ * The latest authz denial of the probe persona on a `GET` of the probe's parent collection (the round's own exchanges
+ * first, then the ledger's complete same-origin transcript) that no outranking persona was served on (ledger witness,
  * round exchange or transcript hop), else `undefined`.
  */
 function unpairedCollectionDenialOf(
@@ -70,10 +71,7 @@ function unpairedCollectionDenialOf(
       w => norm(w.memberExchange.persona) === member && w.pathAndQuery === pathAndQuery,
     ) ||
     reads.some(
-      e =>
-        e.pathAndQuery === pathAndQuery &&
-        e.outcome === 'served' &&
-        outranksProbe(e.persona),
+      e => e.pathAndQuery === pathAndQuery && e.outcome === 'served' && outranksProbe(e.persona),
     )
   return reads.findLast(
     e =>

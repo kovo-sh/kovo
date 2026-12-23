@@ -2,18 +2,20 @@
  * PULSE11 host-brokered `denial -> privControl` read-only dominance pairing (`layer: verify`; candidate selection + host
  * sends only, the untouched kernel and resolver judge every pair).
  *
- * Elevated personas are kept out of exploration, so a probe persona's recorded authz denial (`readOutcomeOf`: a `403` or typed denial) on a read route is rarely paired
- * with an outranking same-tenant `2xx` on the same request, and the live role-denial ledger holds no dominance witness
- * for the probe persona. {@link brokerDominancePair} replays the probe persona's already-recorded safe-method (`GET` /
- * `HEAD`) denied reads on the probe's origin, as `GET`, under the outranking peer, through the same bound broker send
- * seam every other RBAC liveness read uses: the host records the real wire exchange into the ledger, which pairs it
- * (or not: a peer refused too is no denial witness, so nothing is minted). Never a mutating method, never the probe's
- * own path; one candidate per path template per pass, closest to the probe's path first, and the replay stops on the
- * first served read. The nominated peers are tried in the caller's order (each candidate under the first peer, then the next
- * peer). A sibling-shape miss (`sibling_path_not_prefix` / `sibling_collection_missing_probe_id`: the ledger holds a
- * pair, but none on an ancestor-prefix read of the probe's path) replays ancestor-prefix candidates only. {@link replayReadAsOwner} is the run's ONE owner-replay send seam: the `collection_read_gate` owner
- * replay goes through it too, and its once-per-run key is the EXACT wire request (origin, owner, pathAndQuery), so no
- * owner read is ever sent twice in a run and no distinct read is ever reported as already replayed.
+ * Elevated personas are kept out of exploration, so a probe persona's recorded authz denial (`readOutcomeOf`: a `403`
+ * or typed denial) on a read route is rarely paired with an outranking same-tenant `2xx` on the same request, and the
+ * live role-denial ledger holds no dominance witness for the probe persona. {@link brokerDominancePair} replays the
+ * probe persona's already-recorded safe-method (`GET` / `HEAD`) denied reads on the probe's origin, as `GET`, under
+ * the outranking peer, through the same bound broker send seam every other RBAC liveness read uses: the host records
+ * the real wire exchange into the ledger, which pairs it (or not: a peer refused too is no denial witness, so nothing
+ * is minted). Never a mutating method, never the probe's own path; one candidate per path template per pass, closest
+ * to the probe's path first, and the replay stops on the first served read. The nominated peers are tried in the
+ * caller's order (each candidate under the first peer, then the next peer). A sibling-shape miss
+ * (`sibling_path_not_prefix` / `sibling_collection_missing_probe_id`: the ledger holds a pair, but none on an
+ * ancestor-prefix read of the probe's path) replays ancestor-prefix candidates only. {@link replayReadAsOwner} is the
+ * run's ONE owner-replay send seam: the `collection_read_gate` owner replay goes through it too, and its once-per-run
+ * key is the EXACT wire request (origin, owner, pathAndQuery), so no owner read is ever sent twice in a run and no
+ * distinct read is ever reported as already replayed.
  * Object-ACL Separation (`galois-rbac-calibration.ts`): only a template calibrated for ROLE dominance (object-unscoped,
  * or refused uniformly across >= 2 distinct attested owners) is ever a candidate, so a per-object ownership refusal never
  * becomes a role-dominance witness; each refused template's calibration is counted.
@@ -195,12 +197,7 @@ function dominanceCandidatesOf(
   const probeTemplate = templateOf(probe.path)
   const served = new Set(
     reads
-      .filter(
-        r =>
-          r.outcome === 'served' &&
-          norm(r.persona) !== member &&
-          outranksProbe(r.persona),
-      )
+      .filter(r => r.outcome === 'served' && norm(r.persona) !== member && outranksProbe(r.persona))
       .map(r => templateOf(r.pathAndQuery)),
   )
   const probeSegs = pathSegs(probe.path)

@@ -1,6 +1,7 @@
 /**
  * Active Galois RBAC calibration (`layer: verify`, pure: no I/O, no clock). The Object-ACL Separation Axiom: a probe
- * persona's authz denial (wire `403` or a typed `400` / `422` / envelope denial, {@link readOutcomeOf}) on a read calibrates ROLE dominance only when that refusal cannot be a per-object ownership refusal.
+ * persona's authz denial (wire `403` or a typed `400` / `422` / envelope denial, {@link readOutcomeOf}) on a read
+ * calibrates ROLE dominance only when that refusal cannot be a per-object ownership refusal.
  *
  * A refused read's operation (its canonical lead operation key, `canonicalLeadOperationKey`) is calibrated when
  *   - `object_unscoped`: the canonical template binds no object (`:id`) segment, so no per-object ACL can answer it; or
