@@ -30,10 +30,10 @@ export const vendor = {
     { id: 'users', fake: 'works' },
     { id: 'organizations', fake: 'works' },
     { id: 'oauth', fake: 'works' },
-    { id: 'session_tokens', fake: 'lacks', gap: 'minted session tokens fail verifyToken' },
-    { id: 'frontend_api', fake: 'lacks', gap: 'no Frontend API for the browser widgets' },
-    { id: 'webhooks', fake: 'lacks', gap: 'no Svix webhook delivery' },
-    { id: 'other', fake: 'lacks', gap: 'not checked against the fake' },
+    { id: 'session_tokens', fake: 'lacks', gap: 'minted session tokens fail verifyToken', signIn: true },
+    { id: 'frontend_api', fake: 'lacks', gap: 'no Frontend API for the browser widgets', signIn: true },
+    { id: 'webhooks', fake: 'lacks', gap: 'no Svix webhook delivery', signIn: false },
+    { id: 'other', fake: 'lacks', gap: 'not checked against the fake', signIn: false },
   ],
 }
 

@@ -524,3 +524,21 @@ test('install guide: the agent fills vendors uses, relays vendor questions and n
     /next build/,
   )
 })
+
+test('a vendor question recommends test mode when the app signs in through a feature the fake lacks, from the catalog data alone', async t => {
+  const catalog = await vendors.vendorCatalog()
+  const signInGap = catalog.get('clerk').features.find(f => f.fake === 'lacks' && f.signIn).id
+  const apiGap = catalog.get('clerk').features.find(f => f.fake === 'lacks' && !f.signIn).id
+
+  const signIn = await vendors.settleLabVendors(repoWith(t, { vendors: { clerk: { uses: ['users', signInGap] } } }))
+  assert.equal(signIn.kind, 'ask')
+  assert.equal(signIn.questions[0].recommended, 'test')
+  assert.match(signIn.questions[0].question, /Recommended: Clerk test mode \(no Clerk account or user setup needed now/)
+  assert.ok(signIn.questions[0].options.some(o => o.use === 'test' && o.command === 'kovo lab vendor clerk --use test'))
+
+  // A gap outside the sign-in keeps the fake recommended.
+  const api = await vendors.settleLabVendors(repoWith(t, { vendors: { clerk: { uses: ['users', apiGap] } } }))
+  assert.equal(api.kind, 'ask')
+  assert.equal(api.questions[0].recommended, 'fake')
+  assert.match(api.questions[0].question, /Recommended: the fake, which makes no real Clerk calls\.$/)
+})

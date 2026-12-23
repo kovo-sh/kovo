@@ -29,8 +29,8 @@ export const vendor = {
     { id: 'conversations', fake: 'works' },
     { id: 'users', fake: 'works' },
     { id: 'oauth', fake: 'works' },
-    { id: 'events_api', fake: 'lacks', gap: 'no Events API delivery to a request URL' },
-    { id: 'other', fake: 'lacks', gap: 'not checked against the fake' },
+    { id: 'events_api', fake: 'lacks', gap: 'no Events API delivery to a request URL', signIn: false },
+    { id: 'other', fake: 'lacks', gap: 'not checked against the fake', signIn: false },
   ],
 }
 

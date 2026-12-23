@@ -60,6 +60,7 @@ import { probeEmulateCredentials } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
 import {
   boundedLogTail,
+  buildFailureLog,
   consentedKovoContainer,
   containerNetworks,
   diagnoseReach,
@@ -553,7 +554,7 @@ async function bootLab(ctx, input, secrets, egress) {
         ? lab(['build', ...flags])
         : lab(['-f', '-', 'build', ...flags], { input: contexts }))
       if (built.code !== 0) {
-        const services = [{ name, healthy: false, logTail: boundedLogTail(output(built)) }]
+        const services = [{ name, healthy: false, logTail: buildFailureLog(output(built)) }]
         const oom = await outOfMemory(`Building ${name}`, [output(built)], false)
         if (oom.kind === 'out_of_memory') return failed('build', oom.fixBy, services, oom.hint)
         const builder = gate === null ? null : await diagnoseBuilder(engine, gate, name, built)
