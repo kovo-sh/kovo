@@ -369,7 +369,10 @@ function nestedReadProberNumeral(s: FuzzSubject, pair: { probe: Rec; owner: Rec 
     return skip('no attested cross-tenant prober (the nested-read link binds a foreign prober)')
   const id = ownerShortScalar(pair.owner),
     segs = pathOnly(target).split('/').filter(Boolean),
-    mount = segs.slice(0, -2).map(x => `/${x}`).join(''),
+    mount = segs
+      .slice(0, -2)
+      .map(x => `/${x}`)
+      .join(''),
     origin = pair.probe.origin ?? pair.owner.origin,
     json = { 'content-type': 'application/json' }
   return prependRunWide(s, [
