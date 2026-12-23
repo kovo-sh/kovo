@@ -22,9 +22,9 @@ export function fieldMaskSeedsOf(file: string, parsed: unknown): FuzzFixture[] {
     if (!isRec(pin) || pin.side !== 'tp' || typeof pin.id !== 'string' || !isRec(pin.input))
       return []
     if (!isRec(pin.input.premise) || pin.input.premise.kind !== 'write_field_mask') return []
-    const input = inputWithWireText(structuredClone(pin.input)) as unknown as IntraTenantRbacInput
+    const input: unknown = inputWithWireText(structuredClone(pin.input))
     try {
-      if (!kernel.evaluateIntraTenantRbac(input).confirmed) return []
+      if (!kernel.evaluateIntraTenantRbac(input as IntraTenantRbacInput).confirmed) return []
     } catch {
       return [] // a kernel throw on a pinned input is a fail-closed non-confirming seed
     }
