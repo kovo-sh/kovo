@@ -60,8 +60,12 @@ const K2B = JSON.parse(
     new URL('./parity/corpus/r305-field-scope-rls-wire-custody-fp.json', import.meta.url),
     'utf8',
   ),
-) as Omit<Corpus, 'fieldScopePins'> & { readonly id: string; readonly fieldScopePins: readonly K2bPin[] }
-const k2bVerdict = (p: Pin) => evaluateFieldScopeRls({ graph: graphOf(p.input), claim: p.input.claim })
+) as Omit<Corpus, 'fieldScopePins'> & {
+  readonly id: string
+  readonly fieldScopePins: readonly K2bPin[]
+}
+const k2bVerdict = (p: Pin) =>
+  evaluateFieldScopeRls({ graph: graphOf(p.input), claim: p.input.claim })
 const k2bPins = (tag: string) =>
   K2B.fieldScopePins.filter(p => p.id.startsWith(`${K2B.id.replace(/-fp$/, '')}-${tag}`))
 
@@ -118,7 +122,10 @@ describe('P28-K2b field_scope_rls: p_low credential and persona aliasing honor s
   })
 
   it('a sealed p_priv against a raw header-plane p_low, or a drifted mask atom set, never confirms', () => {
-    assert.equal(k2bVerdict(k2bPins('sealed-priv-header-low')[0]!).rejectedBy, 'principal_not_distinct')
+    assert.equal(
+      k2bVerdict(k2bPins('sealed-priv-header-low')[0]!).rejectedBy,
+      'principal_not_distinct',
+    )
     assert.equal(k2bVerdict(k2bPins('mask-jar-drift')[0]!).rejectedBy, 'witness_session_unobserved')
   })
 })

@@ -425,9 +425,14 @@ function sealedPersonaCred(ex: FactExchange): boolean {
  * sealed persona custody) the sealed actor over one identical custody atom set; any other atom set is unobserved.
  */
 function maskPrincipal(low: FactExchange, m: FactExchange) {
-  const sealed = [low, m].every(x => credentialHeaderEntries(x).length === 0 && sealedPersonaCred(x))
+  const sealed = [low, m].every(
+    x => credentialHeaderEntries(x).length === 0 && sealedPersonaCred(x),
+  )
   if (!sealed) return { dimension: 'principal' as const, claim: low, citation: m }
-  return actorIdRequirement(low.canonicalActor, principalCredParity(low, m) === 'same' ? m.canonicalActor : null)
+  return actorIdRequirement(
+    low.canonicalActor,
+    principalCredParity(low, m) === 'same' ? m.canonicalActor : null,
+  )
 }
 const isRedactedValue = (v: unknown): boolean =>
   v === undefined ||
@@ -765,7 +770,8 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     )
     .filter(side => !side.some(b => b.bound))
   const lowCred = credPair(low).hasCred || sealedPersonaCred(low),
-    unobserved = lowCred && unbracketed.every(side => side.some(b => !b.bound && b.kind === 'missing'))
+    unobserved =
+      lowCred && unbracketed.every(side => side.some(b => !b.bound && b.kind === 'missing'))
   if (!unobserved && (unbracketed.length > 0 || !lowCred)) {
     return reject('witness_session_unbound', BRACKET_REASON, { ...ctx, masks: after })
   }
