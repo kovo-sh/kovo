@@ -270,6 +270,13 @@ function stepUpArmOf(
 export function stepUpContractCustodyRequest(a: StepUpCustodyArms): NonAuthzCustodyRequest | null {
   if (!stepUpFactorTwinAttested(a.wrongFactorControl, a.factorlessProbe)) return null
   const fp = a.credentialFingerprintOf
+  // A cited arm's transcript copy carries the same host-attested factor tag, so no exchange has two factor readings.
+  const tagOf = (f: Readonly<HostExchangeFact>) =>
+    f.exchangeId === a.wrongFactorControl.exchangeId
+      ? 'invalid'
+      : f.exchangeId === a.factorlessProbe.exchangeId
+        ? 'omitted'
+        : undefined
   return {
     family: 'protocol_state',
     input: {
@@ -282,7 +289,7 @@ export function stepUpContractCustodyRequest(a: StepUpCustodyArms): NonAuthzCust
         unauthControl: stepUpArmOf(a.unauthControl, fp),
         factorlessProbe: stepUpArmOf(a.factorlessProbe, fp, 'omitted'),
         afterStateReadback: stepUpArmOf(a.afterStateReadback, fp),
-        transcript: a.transcript.map(f => stepUpArmOf(f, fp)),
+        transcript: a.transcript.map(f => stepUpArmOf(f, fp, tagOf(f))),
       },
     },
   }
