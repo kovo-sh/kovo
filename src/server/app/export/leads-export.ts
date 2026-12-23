@@ -259,8 +259,8 @@ export function selectUnverifiedLeads<T extends FindingsViewInputRow>(
 export function buildUnverifiedLeadsDocument(
   runId: string,
   items: readonly ProjectedFindingItem<LeadSourceRow>[],
-  stored: readonly StoredVerificationLead[] = [],
-  judged: readonly StoredPolicyCorroboratedAssessment[] = [],
+  stored: readonly StoredVerificationLead[],
+  judged: readonly StoredPolicyCorroboratedAssessment[],
 ): UnverifiedLeadsDocument {
   const judgedAssessments = judged.map(buildJudgedLeadExportRecord)
   const leads = allLeadRecords(items, stored, new Set(judged.map(j => j.leadId)))
@@ -280,24 +280,40 @@ export function buildUnverifiedLeadsDocument(
   }
 }
 
+/** The run's lead stores: C19 kernel-rejected verification leads and their Tier 1.5 Judged assessments. */
+export interface RunLeadStores {
+  listVerificationLeadsForRun(runId: string): StoredVerificationLead[]
+  listPolicyCorroboratedAssessmentsForRun(runId: string): StoredPolicyCorroboratedAssessment[]
+}
+
+/**
+ * The run's `leads.json` document read from BOTH lead stores, the same inputs the Markdown appendix reads, so a
+ * Judged-corroborated stored lead exports once as Tier 1.5 and `leads.json` never disagrees with the report.
+ */
+export function buildRunUnverifiedLeadsDocument(
+  stores: RunLeadStores,
+  runId: string,
+  items: readonly ProjectedFindingItem<LeadSourceRow>[],
+): UnverifiedLeadsDocument {
+  return buildUnverifiedLeadsDocument(
+    runId,
+    items,
+    selectStoredLeads(stores.listVerificationLeadsForRun(runId)),
+    stores.listPolicyCorroboratedAssessmentsForRun(runId),
+  )
+}
+
 /**
  * `leads.json` CI export: the document is redacted structurally under the same fail-closed export policy as the
  * Markdown appendix and SARIF (secrets + ZDR PII on every leaf) BEFORE serialization. Titles, path templates and
  * missing facts carry worker / target text, so this file never ships raw.
  */
 export function formatUnverifiedLeadsJson(
-  runId: string,
-  items: readonly ProjectedFindingItem<LeadSourceRow>[],
-  stored: readonly StoredVerificationLead[],
+  doc: UnverifiedLeadsDocument,
   policy: RedactionPolicy,
-  judged: readonly StoredPolicyCorroboratedAssessment[] = [],
 ): string {
-  const doc = redactExportJson(
-    buildUnverifiedLeadsDocument(runId, items, stored, judged),
-    policy,
-    null,
-  )
-  return JSON.stringify(doc, null, 2) + '\n'
+  const redacted = redactExportJson(doc, policy, null)
+  return JSON.stringify(redacted, null, 2) + '\n'
 }
 
 const sectionHeading = (tier: ExportedTier, count: number): string => {

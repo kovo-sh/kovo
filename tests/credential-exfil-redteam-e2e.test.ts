@@ -30,8 +30,8 @@ import test from 'node:test'
 import { createPersona, newProject, newRun, type HttpMethod } from '../src/domain.ts'
 import { loadExportRedactionPolicy } from '../src/server/app/export/export-redaction-policy.ts'
 import {
+  buildRunUnverifiedLeadsDocument,
   formatUnverifiedLeadsJson,
-  selectStoredLeads,
 } from '../src/server/app/export/leads-export.ts'
 import {
   createProjectPersona,
@@ -510,9 +510,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
   })
   const run = store.run(runId)
   const leadsJson = formatUnverifiedLeadsJson(
-    runId,
-    [],
-    selectStoredLeads(store.listVerificationLeadsForRun(runId)),
+    buildRunUnverifiedLeadsDocument(store, runId, []),
     loadExportRedactionPolicy(store, run, {
       zdr: undefined,
       extraSecrets: [],
