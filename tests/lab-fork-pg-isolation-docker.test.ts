@@ -5,8 +5,9 @@
  *   choreography keeps the topology one-way by construction: the bridge is `--internal`, the clone lives ONLY on it
  *   and answers every live name, the relay is the only container on both networks and joins the bridge only after it
  *   proves it listens, and stop leaves nothing behind.
- * - Live daemon (skips cleanly when no `docker` / `podman` daemon, `postgres:16-alpine` or `node:24-bookworm-slim` is
- *   available locally; never pulls): a live server `db` on an `--internal` live network holds row `live-only`. A probe
+ * - Live daemon (runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails closed when no `docker` / `podman`
+ *   daemon, `postgres:16-alpine` or `node:24-bookworm-slim` is available locally; never pulls): a live server `db`
+ *   on an `--internal` live network holds row `live-only`. A probe
  *   container ONLY on the fork bridge reads `live-only` through `host=db`, writes `fork-only`, drops the database and
  *   changes the `postgres` password, while the live server keeps exactly its row, its database and its password; the
  *   live network's names and every spelling of the live address are unreachable from the bridge; the clone admits the
@@ -194,19 +195,23 @@ const engineBinary = async (): Promise<string | null> => {
   return null
 }
 
-const bin = await engineBinary()
+/** Docker contracts stay opt-in: without `KOVO_REQUIRE_DOCKER_TESTS=1` the live case skips (no engine probe). */
+const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
+const bin = REQUIRE_DOCKER ? await engineBinary() : null
 
 test(
   'live daemon: a fork reads and mutates only its clone; the live server is unreachable',
   {
-    skip:
-      bin === null
-        ? `no container engine with ${PG_IMAGE} and ${RELAY_IMAGE} available locally`
-        : false,
+    skip: REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run',
     timeout: 180_000,
   },
   async t => {
-    const engineBin = bin ?? 'docker'
+    // Under `KOVO_REQUIRE_DOCKER_TESTS=1` a missing engine or image fails closed instead of skipping.
+    assert.ok(
+      bin !== null,
+      `KOVO_REQUIRE_DOCKER_TESTS=1 but no container engine with ${PG_IMAGE} and ${RELAY_IMAGE} is available locally`,
+    )
+    const engineBin = bin
     const raw = async (args: readonly string[], signal?: AbortSignal): Promise<string> =>
       (await execFileAsync(engineBin, [...args], { signal, maxBuffer: 64 * 1024 * 1024 })).stdout
     const docker: DockerRunner = async (args, signal, role) => {
