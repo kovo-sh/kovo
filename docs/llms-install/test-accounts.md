@@ -43,6 +43,20 @@ Ask the user for accounts only when the lab cannot create them (for example sign
 provider). If the app requires a verified email, mark the accounts verified in the seed: Kovo's mail fake does not
 exist at boot, so a verification email never arrives.
 
+An app that signs in with Google, Microsoft or OpenID Connect gets its accounts from `signIn.accounts` in
+`.kovo/lab.json` (see https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md). Give each
+one the `roles` and `groups` the app maps to its own roles: they arrive as claims in the ID token and userinfo. Then add
+the same email and password as a persona, with `--login-url` set to the app's own URL that starts that sign-in:
+
+```sh
+printf '%s' 'lab-ada' | kovo persona add --handle ada --tenant org-a --privilege admin --kind login \
+  --email ada@app-a.test --login-url '<data.origin>/auth/google' --secret-stdin --json
+```
+
+The URL may redirect to the provider, link to it, or show one button that does. A page that also has a password form
+does not work, because Kovo fills in that form; if the app has no other URL, use a cookie account (below). Kovo proves
+the password to the fake provider without sending it there.
+
 A lab that runs Clerk in test mode (see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md) creates its accounts in
 Clerk with no secret from anyone: add `--create-in-clerk` instead of a secret source, and Kovo creates the user (or gives
