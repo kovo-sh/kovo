@@ -394,6 +394,19 @@ export function proveScriptSourceOf(
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
+/** Every line break a target- or script-authored string can carry (CR / LF, VT / FF, NEL, Unicode LS / PS). */
+// @syntactic-regex: line-terminator grammar (ECMAScript LineTerminator + VT / FF / NEL), never a semantic match.
+const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
+
+/**
+ * One untrusted multiline text under a host label: its first line follows `head` and EVERY continuation line carries
+ * `indent`, so response or script text can never forge a column-0 host line (`[r<N>] ...`, `error:`, `ids:`).
+ */
+function indentedLines(head: string, text: string, indent: string): string[] {
+  const [first = '', ...rest] = text.split(LINE_BREAK)
+  return [`${head}${first}`, ...rest.map(line => `${indent}${line}`)]
+}
+
 /** `body: <container path> <content type> <N> B [truncated]` for an archived exchange (or its write failure). */
 function archiveLineOf(ex: ProveExploreExchange): string | undefined {
   const a = ex.archive
@@ -415,32 +428,34 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
   const lines = [`[${scriptId}] explore ${out.ok ? 'ok' : 'failed'}: ${n} exchange(s)`]
   out.exchanges.forEach((ex, i) => {
     const snippet = oneLine(ex.preview)
-    lines.push(
-      `#${i + 1} ${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)` +
-        `${snippet ? ` ${snippet}` : ''}`,
-    )
+    const row = `${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)`
+    lines.push(...indentedLines(`#${i + 1} `, `${row}${snippet ? ` ${snippet}` : ''}`, '   '))
     const canary = ex.redirectCanaryOrigin
     if (canary)
       lines.push(`   [redirect_canary_origin_matched] Location -> ${canary} (host-minted)`)
     lines.push(...foreignCanaryLinesOf(ex))
     const archived = archiveLineOf(ex)
-    if (archived) lines.push(`   ${archived}`)
+    if (archived) lines.push(...indentedLines('   ', archived, '     '))
   })
   // Host exchange ids keyed by row number (`ids: #1=<exchangeId> ...`), so a later step can cite an exact exchange.
   const ids = out.exchanges.flatMap((ex, i) =>
     ex.exchangeId ? [`#${i + 1}=${ex.exchangeId}`] : [],
   )
   if (ids.length > 0) lines.push(`ids: ${ids.join(' ')}`)
-  if (out.consoleLines.length > 0) lines.push('console:', ...out.consoleLines.map(l => `  ${l}`))
+  if (out.consoleLines.length > 0) {
+    lines.push('console:', ...out.consoleLines.flatMap(l => indentedLines('  ', l, '  ')))
+  }
   if (out.notes.length > 0) {
-    lines.push('notes:', ...out.notes.map(x => `  ${x.label}${x.detail ? `: ${x.detail}` : ''}`))
+    const noteText = (x: (typeof out.notes)[number]) =>
+      `${x.label}${x.detail ? `: ${x.detail}` : ''}`
+    lines.push('notes:', ...out.notes.flatMap(x => indentedLines('  ', noteText(x), '    ')))
   }
   if (out.returnValue !== undefined) lines.push(`return: ${JSON.stringify(out.returnValue)}`)
   const e = out.error
   if (e) {
     const where = e.line !== undefined ? ` (line ${e.line})` : ''
     const codes = [e.errorClass, e.reasonCode].filter(Boolean).join('/')
-    lines.push(`error: ${e.name}: ${e.message}${where} [${codes}]`)
+    lines.push(...indentedLines('error: ', `${e.name}: ${e.message}${where} [${codes}]`, '  '))
   }
   return lines.join('\n')
 }

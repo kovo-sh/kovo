@@ -5,9 +5,10 @@
  * result shape. `null` means the record has no prove artifact (every pre-C42 record); the caller settles it
  * `inconclusive`, never `fixed`.
  *
- * A `fixed` refutation additionally needs a passing control leg (the target answered at least one replayed hop): a
- * transcript the target never answered (dead lab, every hop a 5xx) is indistinguishable from an outage and settles
- * `inconclusive`.
+ * A `fixed` refutation additionally needs a passing control leg (the target answered at least one replayed hop on the
+ * artifact origin `2xx`, a live negative control): a transcript the target never served (dead lab, every hop a 5xx, an
+ * expired session's `401`s, a rate limiter's `429`s) is indistinguishable from an outage and settles `inconclusive`.
+ * Same-persona liveness (every credentialed persona answered `2xx` of its own) is `retestProveScript`'s gate.
  */
 import { createHash } from 'node:crypto'
 import { declaredParentTenantOf, httpMethods, type HttpMethod } from '../../../domain.ts'
@@ -233,10 +234,13 @@ function replaySourceRepo(reposDir: string | undefined): RetestProveScriptDeps['
 const EXPECTED =
   'Persisted proof script re-settled by the confirmation kernel against the current target.'
 
-/** HTTP statuses a live target answers with; a 5xx (or no exchange at all) never proves the target served the hop. */
-const ANSWERED_STATUS = { min: 100, max: 499 } as const
+/**
+ * HTTP statuses that prove a live target served a hop: a `2xx`. A 5xx, an auth refusal (`401` / `403`), a rate limit
+ * (`429`) or no exchange at all never proves the lab served the replayed request.
+ */
+const ANSWERED_STATUS = { min: 200, max: 299 } as const
 
-/** Control leg of one retest: replayed hops on the artifact origin the target answered with a non-5xx status. */
+/** Control leg of one retest: replayed hops on the artifact origin the target answered with a `2xx` status. */
 function retestControlLeg(
   exchanges: readonly BrokerExchangeResult[],
   origin: string,

@@ -50,6 +50,7 @@ import {
   WS_EXCHANGE_METHOD as WS_METHOD,
   wsFrameTexts,
   wsUpgradeRequestHeaders,
+  wsUnattestedCustodyOf,
   wsUpgradeResponseHeaders,
 } from './prove-ws-fact.ts'
 
@@ -153,6 +154,7 @@ function recordWebsocketExchange(
   { exchangeId, req, res, sentOrder }: SettledWsConversation,
   usedHandles: ReadonlySet<string>,
 ): RecordedRoundExchange {
+  refuseUnattestedConversation(core, persona, res)
   recordHostOrder(state, exchangeId, sentOrder, nextHostTick(state))
   const [sentFrames, receivedFrames] = [wsFrameTexts(res, 'sent'), wsFrameTexts(res, 'received')]
   const [sent, received] = [joinWsFrameTexts(sentFrames), joinWsFrameTexts(receivedFrames)]
@@ -204,6 +206,29 @@ function recordWebsocketExchange(
   }
   state.exchanges.push(recorded)
   return recorded
+}
+
+/**
+ * A conversation the broker downgraded to `unattested` (a `c2s` frame presented a custody credential the upgrade did
+ * not) is attributable to no persona: an anonymous upgrade that authenticated in a frame is never anonymous, and a
+ * persona upgrade that switched credentials is never that persona. It never becomes round evidence under the dialing
+ * persona's identity: a catchable structured script error (`ws_credential_unattested`), exactly like an authenticated
+ * `kovo.http` hop with no attested fingerprint. The run fact stays the transport's (foreign-mutation accounting).
+ */
+function refuseUnattestedConversation(
+  core: ProveHostCore,
+  persona: string,
+  res: SettledWsConversation['res'],
+): void {
+  const downgrade = wsUnattestedCustodyOf(res)
+  if (downgrade === null) return
+  core.onCounter?.('coding_prove.ws.credential_unattested')
+  throw new ProveHttpTransportError(
+    `kovo.ws: the broker downgraded this "${persona}" conversation to unattested custody ` +
+      `(${downgrade.reason} at client frame seq ${downgrade.frameSeq}): a frame carried a credential the upgrade ` +
+      `did not present, so no persona is attributable; send each persona's credential only on its own upgrade`,
+    'ws_credential_unattested',
+  )
 }
 
 /**
