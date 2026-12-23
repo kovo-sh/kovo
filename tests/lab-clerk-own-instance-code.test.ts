@@ -32,11 +32,7 @@ const project = (environment: 'local-lab' | 'public') =>
     environment,
   }).id
 
-const register = (
-  projectId: string,
-  devApp: 'kovo' | 'user',
-  publishableKey = key('pk_test_'),
-) =>
+const register = (projectId: string, devApp: 'kovo' | 'user', publishableKey = key('pk_test_')) =>
   registerLabSignInProvider(store(), {
     requestId: randomUUID(),
     projectId,
