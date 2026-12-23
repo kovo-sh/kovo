@@ -14,12 +14,12 @@
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { sourceMassAssignPremise } from '../src/server/verify/coding-prove/prove-mass-assign-premise.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { proveHostTestPorts, sealedRoundEvidence } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -94,15 +94,17 @@ const probeOf = () =>
     roleTag: 'probe',
   })
 
-const core = buildProveHostCore({
-  ...proveHostTestPorts(),
-  runId: 'mass-assign-openapi-custody',
-  targetOrigin: ORIGIN,
-  personas: [
-    { id: 'member', tenant: 't1', role: 'member', authenticated: true, routingHeaders: {} },
-  ],
-  send: async () => ({ status: 200, headers: {}, body: '{}' }),
-})
+/** The prove core of one round, its run fact log holding exactly `exchanges`. */
+const coreOf = (exchanges: readonly RecordedProveExchange[]) =>
+  buildProveHostCore({
+    ...proveHostTestPorts(sealedRoundEvidence(exchanges)),
+    runId: 'mass-assign-openapi-custody',
+    targetOrigin: ORIGIN,
+    personas: [
+      { id: 'member', tenant: 't1', role: 'member', authenticated: true, routingHeaders: {} },
+    ],
+    send: async () => ({ status: 200, headers: {}, body: '{}' }),
+  })
 
 /** Source the premise from `before` (sent before the probe) and `afterProbe` (sent after it). */
 function source(
@@ -114,7 +116,7 @@ function source(
   // Sequential round: each exchange completed before the next was sent (record `seq` n -> host ticks 2n-1, 2n).
   const stamps = new Map(exchanges.map(e => [e.exchangeId, e.seq]))
   return sourceMassAssignPremise({
-    core,
+    core: coreOf(exchanges),
     exchanges,
     probe,
     fieldPath: ['plan'],
@@ -223,6 +225,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 }
 
 let rt: Awaited<ReturnType<typeof createSeamScanRuntime>>
+let target = ''
 const closers: Array<() => Promise<void>> = []
 
 before(async () => {
@@ -254,16 +257,22 @@ before(async () => {
         srv.closeAllConnections()
       }),
   )
+  target = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+})
+
+// One run per proof: an earlier proof's `/echo` write would otherwise precede every later schema read of the run.
+beforeEach(async () => {
   rt = await createSeamScanRuntime({
-    target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
+    target,
     personas: {
       member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
     },
   })
 })
 
+afterEach(async () => await rt?.dispose())
+
 after(async () => {
-  await rt?.dispose()
   for (const close of closers) await close()
 })
 
