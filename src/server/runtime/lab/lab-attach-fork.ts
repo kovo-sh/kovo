@@ -278,6 +278,7 @@ export class LabAttachForkRouter {
     this.#deps = deps
     this.#state = new LabForkRunState<AttachReady, OriginKey>({
       label: 'lab attach fork',
+      now: () => performance.now(),
       start: (runId, signal) => this.#startRun(runId, signal),
       keyOf: runId => {
         const origin = this.#origins.get(runId)
