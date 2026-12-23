@@ -79,7 +79,13 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     assert.equal(out.confirmed, false)
     assert.equal(sent[0], `/api/notes/${TC}/items/7`)
     assert.deepEqual(out.decisive, {
-      probe: { probeMethod: 'GET', wireRoute: '/api/notes/:id/items/7', probeAnchor: 'tagged' },
+      probe: {
+        probeMethod: 'GET',
+        wireRoute: '/api/notes/:id/items/7',
+        probeAnchor: 'tagged',
+        persona: 'bob',
+        protocolOp: null,
+      },
     })
     assert.equal(
       proveDispositionOf({ oracle: ORACLE }, out).operationKey,
@@ -89,6 +95,21 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     assert.equal(
       proveDispositionOf({ oracle: ORACLE, opId: 'PATCH /api/x' }, out).operationKey,
       `PATCH /api/x ${ORACLE}`,
+    )
+  })
+
+  it('a multiplexed probe carries the protocol op its recorded body decodes to', async t => {
+    const { host } = await loopbackHost(t, 403)
+    const out = await host.runProofScript({
+      oracle: ORACLE,
+      script: `kovo.bind({ probe: await kovo.http('bob', 'POST /graphql', {
+        json: { operationName: 'Me', query: 'query Me { me { id } }' },
+      }) })`,
+    })
+    assert.equal(out.decisive?.probe?.protocolOp, 'gql:query:me', JSON.stringify(out))
+    assert.equal(
+      proveDispositionOf({ oracle: ORACLE }, out).operationKey,
+      `POST /graphql#gql:query:me ${ORACLE}`,
     )
   })
 
@@ -103,7 +124,12 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
   })
 
   it('consumes every anchor and fails closed without a sound wire route', () => {
-    const probe = { probeMethod: 'delete', wireRoute: '/api/x/9' } as const
+    const probe = {
+      probeMethod: 'delete',
+      wireRoute: '/api/x/9',
+      persona: 'bob',
+      protocolOp: null,
+    } as const
     assert.equal(keyOf({ ...probe, probeAnchor: 'adjudicated' }), `DELETE /api/x/:id ${ORACLE}`)
     assert.equal(keyOf({ ...probe, probeAnchor: 'none' }), null)
     assert.equal(keyOf({ ...probe, wireRoute: null, probeAnchor: 'tagged' }), null)

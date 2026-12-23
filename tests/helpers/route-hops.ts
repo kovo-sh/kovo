@@ -24,6 +24,8 @@ export interface HopSpec {
   /** The host-stamped route (default: the URL's own pathname, i.e. nothing was substituted). */
   readonly wireRoute?: string | null
   readonly req?: Partial<RuntimeHttpRequest>
+  /** The fact log's stamped operation key (default: none recorded). */
+  readonly operationKey?: string
 }
 
 /** One prove-host hop as the seam send taps it (`null`: host-internal or unscrubbable). */
@@ -38,7 +40,14 @@ export function tapHop(h: HopSpec, bump: (name: string) => void = () => {}): Rou
   }
   const { persona, status, exchangeId } = h
   return routeHopOf(
-    { persona, req, proveHop: true, status, exchangeId, operationKeyOf: () => null },
+    {
+      persona,
+      req,
+      proveHop: true,
+      status,
+      exchangeId,
+      operationKeyOf: () => h.operationKey ?? null,
+    },
     bump,
   )
 }

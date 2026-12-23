@@ -50,7 +50,7 @@ import {
   wireRouteOf,
 } from './prove-wire-diff.ts'
 import { rejectionFactsOf } from './prove-rejection-facts.ts'
-import { pathSegmentsOf } from './prove-request-targets.ts'
+import { pathSegmentsOf, protocolOpOf } from './prove-request-targets.ts'
 import type { ProveEvidenceBinding } from './prove-host-ports.ts'
 import {
   prefixKeyOf,
@@ -150,6 +150,8 @@ function decisiveProbeOf(exchanges: readonly RecordedProveExchange[]): ProofDeci
     probeMethod: probe.method,
     wireRoute: wireRouteOf(probe),
     probeAnchor: roundProbeAnchorOf(exchanges).kind,
+    persona: probe.actorPersona,
+    protocolOp: protocolOpOf(probe),
   }
 }
 

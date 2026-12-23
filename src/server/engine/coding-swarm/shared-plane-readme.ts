@@ -82,8 +82,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     schema:
       "{outcome: 'confirmed', seq, receiptId, workerId, oracle, operationKey, confirmedBy: 'floor'|'agentic', " +
       "severity, cvssScore, primitive, capsule} | {outcome: 'rejected', workerId, oracle, disposition, reasonCode, " +
-      "operationKey, targetPath, scope: {kind: 'operation'} | {kind: 'actor', persona}} (actor: only that persona " +
-      'was refused)',
+      "operationKey, targetPath, scope: {kind: 'operation'} | {kind: 'actor', persona} | {kind: 'no_round'}} " +
+      '(actor: only that persona was judged; no_round: no kernel round ran)',
     oneLiner:
       `jq -r 'select(.outcome == "rejected") | [.oracle, .reasonCode, .operationKey, .scope.persona // "*"] | @tsv' ` +
       S(CONFIRMED_FINDINGS_FILE),
