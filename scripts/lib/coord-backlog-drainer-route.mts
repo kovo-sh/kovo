@@ -1,7 +1,8 @@
 /**
  * Feeder lane and dispatch-backend routing for the coord-backlog drainer. Local Codex (`sol-fast`, CODEX-LOCAL-ONLY)
- * takes mechanical non-kernel work only while the probed pool holds an online `local` node; a headless pool (no
- * `local` node, or `local.disabled: true` in compute-pool.json) routes that work to remote Opus instead of parking it
+ * takes mechanical non-kernel work only while the probed pool holds a `local` node that can host a Codex job
+ * (`canHost`: lifecycle `online`, probe online, `codex` CLI present); a headless pool (no such node, or
+ * `local.disabled: true` in compute-pool.json) routes that work to remote Opus instead of parking it
  * on a pool that can never place it. An approved wave job's explicit model is the plan's own choice and is never
  * rewritten here (a codex / agy model runs on `local`, every other dispatch model remote).
  */
@@ -35,19 +36,19 @@ export function backlogLane(item: BacklogItem): FeedLane {
 }
 
 /**
- * Kernel work is always remote Opus + R3-05 review; an approved wave job runs on its plan's model; with an online
- * `local` node, lane-3 offload debt and other mechanical non-kernel work (a mechanical track, or a `scripts/` /
- * `tests/`-only lease) run on local Codex; everything else runs on remote Opus.
+ * Kernel work is always remote Opus + R3-05 review; an approved wave job runs on its plan's model; with a `local`
+ * node that can host Codex (`canHost`), lane-3 offload debt and other mechanical non-kernel work (a mechanical
+ * track, or a `scripts/` / `tests/`-only lease) run on local Codex; everything else runs on remote Opus.
  */
 export function route(
   item: BacklogItem,
   kernel: boolean,
   wave: WaveReadyJob | undefined,
-  localOnline: boolean,
+  localHosts: boolean,
 ): CapacityDemand {
   if (kernel) return REMOTE_DEMAND
   if (wave !== undefined) return isLocalCliModel(wave.job.model) ? LOCAL_DEMAND : REMOTE_DEMAND
-  if (!localOnline) return REMOTE_DEMAND
+  if (!localHosts) return REMOTE_DEMAND
   if (backlogLane(item) === 'offload') return LOCAL_DEMAND
   const mechanical =
     MECHANICAL_TRACKS.has(item.track) || item.files.every(file => /^(scripts|tests)\//.test(file))

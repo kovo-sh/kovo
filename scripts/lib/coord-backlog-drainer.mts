@@ -29,6 +29,7 @@ import { collectTrainStall } from './merge-train-stall.mts'
 import type { StallEntry, TrainStall } from './merge-train-stall.mts'
 import {
   admitByHeadroom,
+  canHost,
   isPriorityZeroRecall,
   LOCAL_DEMAND,
   recallReserveOrder,
@@ -368,11 +369,12 @@ export async function planWave(
     files.some(file => kernelPaths.some(path => overlaps(file, path)))
   const isKernel = (item: BacklogItem) => item.allowKernel === true || kernelLease(item.files)
   const waves = new Map((waveFeed?.ready ?? []).map(ready => [ready.stream, ready]))
-  // Routing reads the probe: with no online `local` node, local-bound rows go to remote Opus, never parked.
+  // Routing reads the probe through selectNode's own permanent refusals (lifecycle, probe, codex capability): with no
+  // `local` node able to host a Codex job, local-bound rows go to remote Opus, never parked.
   const nodes = await probe()
-  const localOnline = nodes.some(node => node.local === true && node.online)
+  const localHosts = nodes.some(node => canHost(node, LOCAL_DEMAND))
   const demandOf = (item: BacklogItem) =>
-    route(item, isKernel(item), waves.get(item.id), localOnline)
+    route(item, isKernel(item), waves.get(item.id), localHosts)
   const skippedBriefLint: BriefLintSkip[] = []
   const lintClean = (item: BacklogItem) => {
     const skip = briefLintSkip(item, demandOf(item).pool === 'remote')

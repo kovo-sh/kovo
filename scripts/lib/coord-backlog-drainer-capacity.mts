@@ -6,7 +6,9 @@
  * moment `selectNode` answers `wait`; the other pool keeps admitting on its own headroom.
  */
 import type { LedgerLease, LeaseSnapshot } from './pool-leases.mjs'
-import { loadPoolConfig } from './pool-registry.mts'
+import { isBrokerNode, loadPoolConfig, nodeLifecycle } from './pool-registry.mts'
+import type { NodeLifecycle } from './pool-registry.mts'
+import { partitionByCapability } from './pool-capabilities.mts'
 
 export type PoolTarget = 'local' | 'remote'
 /** One probed node (pool-scheduler `probePool` row); only the fields the drainer reads are typed. */
@@ -78,6 +80,19 @@ export async function probeFleetNodes(env: Record<string, string | undefined>) {
     deps: { reap: { claim: () => new Set() } },
   })
   return nodes
+}
+
+/**
+ * Whether `node` is a live candidate for `demand` under the permanent per-node refusals `selectNode` applies before
+ * any headroom check: a broker node, a non-`online` registry lifecycle (`not_online:<state>`), a failed probe
+ * (`offline`), and a missing required capability (`requires_<cap>`). Routing reads this so it never sends a job to a
+ * pool whose every node `selectNode` would refuse; transient headroom waits still route to the pool and wait there.
+ */
+export function canHost(node: ProbedNode, demand: CapacityDemand): boolean {
+  if ((demand.pool === 'local') !== (node.local === true)) return false
+  const registry = node as ProbedNode & { readonly state?: NodeLifecycle; readonly brokerNode?: boolean }
+  if (isBrokerNode(registry) || nodeLifecycle(registry) !== 'online' || !node.online) return false
+  return partitionByCapability([node], demand.requiredCap).capable.length === 1
 }
 
 /** The live pool state admission folds placements into: lease inflight, container reservations, spread stamps. */
