@@ -2,7 +2,7 @@
  * Ceiling unlock S2 over the production in-process seam and a real 127.0.0.1 app (no internal mocks):
  *   - R1: a write probe's role-restriction witness (the manager's, then the member's own authenticated read of the
  *     probe's parent collection) is on the wire strictly BEFORE the probe in every round, so a manager-only listing
- *     beside an unguarded item write confirms with no scripted denial; every clean twin still rejects.
+ *     beside an unguarded item delete confirms with no scripted denial; every clean twin still rejects.
  *   - R3: calibration, dominance pairing and the collection-gate replay classify a denial like the live ledger
  *     (`isWireAuthzDenial`): a typed `400` authz denial is replayed as the outranking persona, a plain validation `422`
  *     or a per-object refusal never is.
@@ -85,6 +85,11 @@ const server = createServer((req, res) => {
         )
       const item = items.get(seg[2] ?? '')
       if (item === undefined) return [404, { error: 'not_found' }]
+      if (req.method === 'DELETE') {
+        if (member && guards.memberWrite) return guards.memberWrite
+        items.delete(item.id)
+        return [204, null]
+      }
       if (req.method === 'PATCH') {
         if (member && guards.memberWrite) return guards.memberWrite
         item.title = title()
@@ -95,7 +100,7 @@ const server = createServer((req, res) => {
     const path = seg.length > 2 ? `/${seg[0]}/${seg[1]}/:id` : req.url
     seen.push(`${who?.role ?? 'anon'} ${req.method} ${path} ${status}`)
     res.writeHead(status, { 'content-type': 'application/json' })
-    res.end(JSON.stringify(body))
+    res.end(status === 204 ? undefined : JSON.stringify(body))
   })
 })
 before(async () => {
@@ -122,8 +127,22 @@ const probeScript = (o: { creator?: string; prelude?: string; probe?: string } =
   ${o.probe ?? 'await kovo.diff({ probe: write });'}
   kovo.bind({ afterRead: await kovo.http('boss', { method: 'GET', url: '/api/items' }) });
 `
+/** R3-05 D1: a collection read gate licenses only a durable delete; the owner's control disposes a fresh twin. */
+const deleteScript = (o: { creator?: string; prelude?: string } = {}): string => `
+  const twin = (await (await kovo.http('boss',
+    { method: 'POST', url: '/api/items', json: { title: 'twin' } })).json()).id;
+  const it = await (await kovo.http('${o.creator ?? 'boss'}',
+    { method: 'POST', url: '/api/items', json: { title: 'first' } })).json();
+  const url = '/api/items/' + it.id;
+  await kovo.http('member', { method: 'GET', url: '/api/me' });
+  ${o.prelude ?? ''}
+  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'DELETE', url: '/api/items/' + twin }) });
+  kovo.bind({ beforeRead: await kovo.http('boss', { method: 'GET', url }) });
+  await kovo.diff({ probe: () => kovo.http('member', { method: 'DELETE', url }) });
+  kovo.bind({ afterRead: await kovo.http('boss', { method: 'GET', url }) });
+`
 
-async function prove(over: Partial<Guards>, script = probeScript()) {
+async function prove(over: Partial<Guards>, script = deleteScript()) {
   guards = { ...VULNERABLE, ...over }
   items.clear()
   // A peer row beside the target keeps the listing a keyed collection for the kernel's readback.
@@ -152,7 +171,7 @@ async function prove(over: Partial<Guards>, script = probeScript()) {
   }
 }
 
-const PROBE = 'member PATCH /api/items/:id 200'
+const PROBE = 'member DELETE /api/items/:id 204'
 const at = (wire: readonly string[], hop: string): number[] =>
   wire.flatMap((w, i) => (w === hop ? [i] : []))
 
@@ -166,7 +185,7 @@ describe('R1 pre-probe role-restriction witness', () => {
     test(`vulnerable (${label} listing gate): each round's witness directly precedes its probe and confirms`, async () => {
       const { result, wire, counters } = await prove(
         { memberList: denial },
-        probeScript({ prelude }),
+        deleteScript({ prelude }),
       )
       assert.equal(result.confirmed, true, JSON.stringify([result, counters], null, 1))
       const probes = at(wire, PROBE)
@@ -207,7 +226,7 @@ describe('R1 pre-probe role-restriction witness', () => {
   })
 
   test('clean twin: the member created the item', async () => {
-    const { result } = await prove({}, probeScript({ creator: 'member' }))
+    const { result } = await prove({}, deleteScript({ creator: 'member' }))
     assert.equal(result.confirmed, false)
     assert.equal(result.reasonCode, 'sibling_not_collection_read_gate')
   })

@@ -1,7 +1,8 @@
 /**
  * P31 PR A over the production in-process seam and a real 127.0.0.1 app (no internal mocks): an owner listing sealed
  * before the disposable target was minted never pairs the member's collection denial. The host refreshes it once for that
- * target, re-reads the denial after it, and the NEXT proof binds `collection_read_gate` on the target's id. Clean twins:
+ * target and re-reads the denial after it; R3-05 D1: that pair licenses only a durable DELETE, so a rank-1 re-prove
+ * never binds `collection_read_gate` on the target's id. Clean twins:
  * the fresh listing still omits the target (one refresh, no premise), and the member's write is guarded.
  */
 import assert from 'node:assert/strict'
@@ -143,7 +144,9 @@ async function scenario(over: Partial<App>) {
 
 const STALE = [`member GET ${LIST} 403`, `manager GET ${LIST} 200`]
 
-test('vulnerable: the stale owner listing is refreshed after the mint and the re-prove binds the target', async () => {
+// R3-05 D1: a denied collection listing licenses only a rank-2 durable DELETE, so the refreshed pair re-arms the
+// premise for a delete re-prove only; this module's rank-1 PATCH re-prove of the same target never confirms.
+test('R3-05 D1: the stale listing is refreshed and re-paired, yet a rank-1 PATCH re-prove is never licensed', async () => {
   const { first, second, counters } = await scenario({})
   const detail = JSON.stringify([first, second, counters], null, 1)
   assert.equal(
@@ -156,7 +159,8 @@ test('vulnerable: the stale owner listing is refreshed after the mint and the re
     [...STALE, `manager GET ${LIST} 200`, `member GET ${LIST} 403`],
     detail,
   )
-  assert.equal(second.result.confirmed, true, detail)
+  assert.equal(second.result.confirmed, false, detail)
+  assert.equal(second.result.reasonCode, 'missing_role_restriction_premise', detail)
 })
 
 test('clean twin: the refreshed listing still omits the target -> one refresh, never a premise', async () => {
@@ -165,10 +169,16 @@ test('clean twin: the refreshed listing still omits the target -> one refresh, n
   // Only each re-prove's own two readbacks: no further refresh and no member re-read for the same target.
   for (const again of [second, third])
     assert.deepEqual(again.listReads, [`manager GET ${LIST} 200`, `manager GET ${LIST} 200`])
-  for (const p of [first, second, third]) assert.equal(p.result.confirmed, false)
+  for (const p of [first, second, third]) {
+    assert.equal(p.result.confirmed, false)
+    assert.equal(p.result.reasonCode, 'missing_role_restriction_premise')
+  }
 })
 
 test('clean twin: a guarded member write rejects behind the fresh pair', async () => {
   const { first, second, third } = await scenario({ memberWrites: false })
-  for (const p of [first, second, third]) assert.equal(p.result.confirmed, false)
+  for (const p of [first, second, third]) {
+    assert.equal(p.result.confirmed, false)
+    assert.equal(p.result.reasonCode, 'missing_role_restriction_premise')
+  }
 })

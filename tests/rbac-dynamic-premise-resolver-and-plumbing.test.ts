@@ -214,10 +214,11 @@ describe('read probes and the write-ancestor tier', () => {
         responseJson: { error: 'forbidden' },
       }),
     })
-    const out = resolve(probeOf('PATCH', `${LIST}/3`), [w])
+    const out = resolve(probeOf('DELETE', `${LIST}/3`), [w])
     assert.equal(out.unresolved, null, String(out.unresolved))
     assert.ok(out.premise?.kind === 'dynamic_sibling_denial')
     assert.equal(out.premise.scope, 'collection_read_gate')
+    assert.equal(out.premise.probeEffectRank, 2)
     assert.equal(out.premise.entityId, '3')
   })
 

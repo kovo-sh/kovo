@@ -214,6 +214,7 @@ describe('the documented recipes run end to end on a loopback app', () => {
     const allowed = area === 'admin' ? adminOk : item.owner === who
     if (!allowed && twin !== 'vulnerable' && twin !== 'public') return [403, { error: 'forbidden' }]
     if (method === 'PATCH') item.note = (JSON.parse(raw) as { note: string }).note
+    if (method === 'DELETE') items.delete(item.id)
     return [200, item]
   }
   const server = createServer((req, res) => {
@@ -279,7 +280,7 @@ describe('the documented recipes run end to end on a loopback app', () => {
   const PROBE = {
     read: /^outsider GET \/api\/items\//,
     write: /^outsider PATCH \/api\/items\//,
-    rbac: /^member PATCH \/api\/admin\/items\//,
+    rbac: /^member DELETE \/api\/admin\/items\//,
   } as const
   for (const [recipe, clean, status] of [
     ['read', 'guarded', 403],

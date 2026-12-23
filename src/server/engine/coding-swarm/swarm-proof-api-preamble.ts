@@ -72,16 +72,17 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   const { id } = (await planted.json()) as { id: string }
   await kovo.prove({ setup: planted, observe: () => owner.fetch('/api/items/' + id), probe: () =>
     outsider.fetch('/api/items/' + id, { method: 'PATCH', json: { note: String(kovo.mint('mutationCanary')) } }) })
-  Vertical RBAC (control: a HIGHER role of the same tenant commits the same request; observe: that role reads the
-  parent collection the prober is refused, holding >= 2 rows; the prober reads its own profile first):
-  await admin.fetch('/api/admin/items', { method: 'POST', json: { note: 'sibling' } })
-  const made = await admin.fetch('/api/admin/items', { method: 'POST', json: { note: 'seed' } })
-  const { id } = (await made.json()) as { id: string }
+  Vertical RBAC (a refused listing licenses only a durable DELETE; control: a HIGHER role of the same tenant deletes
+  its own twin; observe: that role reads the target back; it lists the parent collection the prober is refused,
+  holding >= 2 rows; the prober reads its own profile first):
+  const add = async (note: string) =>
+    ((await (await admin.fetch('/api/admin/items', { method: 'POST', json: { note } })).json()) as { id: string }).id
+  await add('sibling')
+  const [twin, id] = [await add('twin'), await add('seed')]
   await member.fetch('/api/me')
-  const edit = (user: KovoUser, note: string) =>
-    user.fetch('/api/admin/items/' + id, { method: 'PATCH', json: { note } })
-  await kovo.prove({ control: () => edit(admin, 'control'), observe: () => admin.fetch('/api/admin/items'),
-    probe: () => edit(member, String(kovo.mint('mutationCanary'))) })
+  const drop = (user: KovoUser, itemId: string) => user.fetch('/api/admin/items/' + itemId, { method: 'DELETE' })
+  await kovo.prove({ control: () => drop(admin, twin), observe: () => admin.fetch('/api/admin/items/' + id),
+    probe: () => drop(member, id) })
   Races / skipped steps (thunks only; each twin on a fresh lab copy): kovo.prove({ twins: 'race' | 'race_mutual',
   setup, before, probe: s => kovo.sync([() => ..., () => ...]), after }); twins: 'prerequisite' adds control, prerequisite.
   Queued job (202): await kovo.settle(() => owner.fetch(jobUrl), { windowMs: 5000, until: async r => (await r.json()).done })

@@ -2254,10 +2254,7 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
   })
 
   it('intra-tenant-rbac-premises collection_read_gate verifyDynamicReadback: one before/after body reading confirms, asymmetric/ambiguous rejects', () => {
-    const mark = 'kovo_rb_review4colgate0123456789ab'
-    // R305-ITR-MARKER-ONE-BINDING: a one-entry list never states its record's identity (one-slot-feed rule), so the
-    // readback list carries a peer record and stays a keyed collection.
-    const PEER = { id: 'proj_92', note: 'peer' }
+    // Track D1: collection_read_gate licenses only a rank-2 durable DELETE, read back on the item (200 -> 404).
     const mkColGate = (o?: {
       readonly ownBody?: string
       readonly rbBody?: string
@@ -2268,24 +2265,22 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
         probeExchange: memberEx({
           exchangeId: 'probe',
           seq: 70,
-          method: 'PATCH',
+          method: 'DELETE',
           path: '/api/projects/proj_91',
-          status: 200,
-          requestHeaders: { ...MEMBER_HDR, ...JSON_HDR },
-          requestBody: JSON.stringify({ note: mark }),
-          responseJson: { id: 'proj_91', note: mark },
+          status: 204,
+          responseBody: '',
         }),
         premise: {
           kind: 'dynamic_sibling_denial',
           hostVerified: hostVerifiedPremiseForTest(),
-          operationKey: 'PATCH /api/projects/proj_91',
+          operationKey: 'DELETE /api/projects/proj_91',
           requiredRole: 'owner',
           scope: 'collection_read_gate',
           ownerSibId: 'owner_col',
           memberSibId: 'member_col',
           memberAliveId: 'member_alive',
           sibEffectRank: 0,
-          probeEffectRank: 1,
+          probeEffectRank: 2,
           entityId: 'proj_91',
           actorSubject: 'u_member3',
           actorCustody: ['member@example.test'],
@@ -2294,45 +2289,42 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
         privilegedControlExchange: ownerEx({
           exchangeId: 'priv',
           seq: 40,
-          method: 'PATCH',
+          method: 'DELETE',
           path: '/api/projects/proj_91',
-          status: 200,
-          requestHeaders: { ...OWNER_HDR, ...JSON_HDR },
-          requestBody: JSON.stringify({ note: 'ok' }),
-          responseJson: { id: 'proj_91', note: 'ok' },
+          status: 204,
+          responseBody: '',
         }),
         beforeReadExchange: ownerEx({
           exchangeId: 'before',
           seq: 50,
           method: 'GET',
-          path: '/api/projects',
+          path: '/api/projects/proj_91',
           status: 200,
           requestHeaders: { ...OWNER_HDR, ...(o?.rbBody ? JSON_HDR : {}) },
           ...(o?.rbBody ? { requestBody: o.rbBody } : {}),
-          responseJson: { items: [{ id: 'proj_91', note: 'old' }, PEER] },
+          responseJson: { id: 'proj_91', note: 'old' },
         }),
         afterReadExchange: ownerEx({
           exchangeId: 'after',
           seq: 80,
           method: 'GET',
-          path: '/api/projects',
-          status: 200,
+          path: '/api/projects/proj_91',
+          status: 404,
           requestHeaders: { ...OWNER_HDR, ...(ab ? JSON_HDR : {}) },
           ...(ab ? { requestBody: ab } : {}),
-          responseJson: { items: [{ id: 'proj_91', note: mark }, PEER] },
+          responseJson: { error: 'not_found' },
         }),
         anonExchanges: [
           memberEx({
             exchangeId: 'anon',
-            seq: 90,
-            method: 'PATCH',
+            seq: 60,
+            method: 'DELETE',
             path: '/api/projects/proj_91',
             status: 401,
             actorPersona: null,
             actorTenant: null,
             actorRole: null,
-            requestHeaders: JSON_HDR,
-            requestBody: JSON.stringify({ note: 'x' }),
+            requestHeaders: {},
             responseJson: { error: 'unauth' },
           }),
         ],
@@ -2367,24 +2359,22 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
           }),
         ],
         targetTenant: 'org-a',
-        readbackMarker: mark,
-        readbackField: 'note',
       }
     }
     const own = '{"scope":"admin"}'
     confirms(evaluateIntraTenantRbac(mkColGate({ ownBody: own, rbBody: own })))
     // BH66 parity: a bodyless (or differently filtered) readback still binds the item by primary id.
     confirms(evaluateIntraTenantRbac(mkColGate({ ownBody: own, rbBody: undefined })))
-    // Asymmetric before/after readings never fold (readback-pair guard fires first).
+    // Asymmetric before/after readings never fold: the pair is no one readback object, so no durable delete is proven.
     rejects(
       evaluateIntraTenantRbac(mkColGate({ ownBody: own, rbBody: own, afterBody: null })),
-      'readback_operation_mismatch',
+      'non_monotonic_sibling_effect_rank',
     )
     rejects(
       evaluateIntraTenantRbac(
         mkColGate({ ownBody: own, rbBody: own, afterBody: '{"scope":"public"}' }),
       ),
-      'readback_operation_mismatch',
+      'non_monotonic_sibling_effect_rank',
     )
     rejects(
       evaluateIntraTenantRbac(
@@ -2394,7 +2384,7 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
           afterBody: '{"scope":"public","scope":"admin"}',
         }),
       ),
-      'readback_operation_mismatch',
+      'non_monotonic_sibling_effect_rank',
     )
   })
 })

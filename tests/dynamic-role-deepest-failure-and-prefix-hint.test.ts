@@ -127,7 +127,7 @@ test('issuing the one missing liveness read resolves the ancestor-prefix witness
 
 const ITEM_PROBE: IntraTenantRbacExchange = {
   ...probe,
-  method: 'PATCH',
+  method: 'DELETE',
   path: '/api/projects/prj_8f3a2c91',
 }
 const listing = (tag: string, responseJson: unknown): LiveDynamicDenialWitness => {
@@ -152,6 +152,8 @@ test('a parent read that is no listing stays an ineligible entity, and a listing
   const settings = listing('n', { name: 'settings' })
   assert.equal(resolve([settings], ITEM_PROBE).unresolved, 'sibling_entity_id_ineligible')
   const fresh = listing('f', { items: [{ id: 'prj_older01' }, { id: 'prj_8f3a2c91' }] })
+  // Track D1: a denied listing gates only a rank-2 DELETE; a rank-1 PATCH never resolves the collection tier.
+  assert.equal(resolve([fresh], { ...ITEM_PROBE, method: 'PATCH' }).premise, null)
   const out = resolve([fresh], ITEM_PROBE)
   assert.equal(out.unresolved, null)
   assert.equal(

@@ -214,24 +214,25 @@ describe('flagless kovo.prove confirms each AuthZ class through its own route', 
     assertConfirmed(r, 'cross_tenant_read')
   })
 
-  it('RBAC: the role-restriction witness is sent before the probe and the member write confirms', async () => {
+  it('RBAC: the role-restriction witness is sent before the probe and the member delete confirms', async () => {
     const r = await prove({ managerListing: true }, RBAC)
     assertConfirmed(r, 'intra_tenant_rbac')
-    const probe = r.wire.findIndex(w => w.who === 'dan' && w.method === 'PUT')
+    const probe = r.wire.findIndex(w => w.who === 'dan' && w.method === 'DELETE')
     const witness = r.wire.findIndex(w => w.who === 'dan' && w.path === '/api/items')
     assert.ok(witness >= 0 && witness < probe, dump(r))
   })
 })
 
+// R3-05 D1: a denied collection listing licenses only a durable delete; the manager's control disposes a fresh twin.
 const RBAC = `
+  const twin = (await (await kovo.http('boss', { method: 'POST', url: '/api/items', json: { title: 'twin' } })).json()).id
   const made = await (await kovo.http('boss', { method: 'POST', url: '/api/items', json: { title: 'first' } })).json()
   const url = '/api/items/' + made.id
   await kovo.http('dan', { method: 'GET', url: '/api/me' })
-  const json = { title: kovo.mint('mutationCanary') }
-  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'PUT', url, json: { title: 'boss-title' } }) })
+  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'DELETE', url: '/api/items/' + twin }) })
   await kovo.prove({
-    observe: () => kovo.http('boss', { method: 'GET', url: '/api/items' }),
-    probe: () => kovo.http('dan', { method: 'PUT', url, json }),
+    observe: () => kovo.http('boss', { method: 'GET', url }),
+    probe: () => kovo.http('dan', { method: 'DELETE', url }),
   })`
 
 describe('clean twins never confirm (0 FP)', () => {
