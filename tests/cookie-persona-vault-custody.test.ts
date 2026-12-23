@@ -9,7 +9,7 @@
  *     (forged) cookie is refused; a cross-persona (swapped) cookie value on a persona hop never binds that persona; a
  *     JWT cookie the vault does not send (an extra header shadowed by the primary) attests nothing.
  *   - S3b: an opaque cookie-jar persona whose vault record declares a `principalIdentifier` (`.principal` sidecar) attests
- *     it once its vault jar binds the hop; undeclared, a non-cookie persona, or no vault jar attests nothing, and a
+ *     it once its vault jar binds the hop; undeclared, a login persona, or no vault credential attests nothing, and a
  *     credential rotation drops the declaration.
  * Defensive QA verification only: synthetic personas and a loopback listener.
  */
@@ -274,22 +274,22 @@ describe('cookie persona vault custody fails closed (clean twin)', () => {
 })
 
 describe('vault-declared principal of an opaque cookie persona (S3b)', () => {
-  it('attests only a cookie persona whose vault itself sends a cookie jar', () => {
+  it('attests a cookie persona only while its vault itself sends a cookie jar', () => {
     const declared = { principalIdentifier: MEMBER_PRINCIPAL }
     assert.deepEqual(personaCustodyIdentifiers(persona({ secret: MEMBER_COOKIE, ...declared })), [
       MEMBER_PRINCIPAL,
     ])
     // Clean twin 1: the same opaque jar without a declaration fails closed (never an id minted from opaque bytes).
     assert.deepEqual(personaCustodyIdentifiers(persona({ secret: MEMBER_COOKIE })), [])
-    // No vault jar on the wire, or a non-cookie persona (its `Cookie` extra header is not its credential): nothing.
+    // No vault credential on the wire (a `Cookie` extra header is not a header persona's credential): nothing.
     for (const p of [
       persona({ secret: '', ...declared }),
       persona({ secret: 'sid=', ...declared }),
-      persona({ authKind: 'bearer', secret: 'opaque-token', ...declared }),
+      persona({ authKind: 'bearer', secret: '', ...declared }),
       persona({
         authKind: 'header',
         headerName: 'X-Api-Key',
-        secret: 'opaque-key',
+        secret: '',
         extraHeaders: { Cookie: MEMBER_COOKIE },
         ...declared,
       }),
@@ -305,7 +305,7 @@ describe('vault-declared principal of an opaque cookie persona (S3b)', () => {
     assert.deepEqual(Object.fromEntries(ids), { member_c: [MEMBER_PRINCIPAL] })
   })
 
-  it('the vault create schema admits a declaration on static cookie personas only', () => {
+  it('the vault create schema admits a declaration on static personas only', () => {
     const base = {
       requestId: randomUUID(),
       projectId: randomUUID(),
@@ -317,13 +317,18 @@ describe('vault-declared principal of an opaque cookie persona (S3b)', () => {
     const ok = createPersona.parse({ ...base, authKind: 'cookie', principalIdentifier: ' u-1 ' })
     assert.equal(ok.principalIdentifier, 'u-1')
     for (const bad of [
-      { ...base, authKind: 'bearer', principalIdentifier: 'u-1' },
+      {
+        ...base,
+        authKind: 'login',
+        loginConfig: { adapter: 'imported' },
+        principalIdentifier: 'u-1',
+      },
       { ...base, authKind: 'cookie', principalIdentifier: '   ' },
     ])
       assert.equal(createPersona.safeParse(bad).success, false, JSON.stringify(bad.authKind))
   })
 
-  it('a `--persona <handle>:<json>` file declares it on cookie personas only (fail closed otherwise)', t => {
+  it('a `--persona <handle>:<json>` file declares it on static personas only (fail closed otherwise)', t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-cookie-principal-cli-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const file = (name: string, body: Record<string, unknown>) => {
@@ -339,10 +344,6 @@ describe('vault-declared principal of an opaque cookie persona (S3b)', () => {
     const input = cliPersonaCreateInput(ok, randomUUID())
     assert.equal(input.principalIdentifier, MEMBER_PRINCIPAL)
     for (const [name, body] of [
-      [
-        'bearer.json',
-        { authKind: 'bearer', secret: 'opaque', principalIdentifier: MEMBER_PRINCIPAL },
-      ],
       [
         'login.json',
         {

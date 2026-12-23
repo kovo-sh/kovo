@@ -77,7 +77,7 @@ export interface ParsedStaticPersonaConfig extends ParsedPersonaBase {
   headerName?: string
   /** Optional extra request headers sent alongside the primary credential (JSON persona files only). */
   headers?: Record<string, string>
-  /** Operator-declared principal behind an opaque cookie jar (`authKind: "cookie"` JSON persona files only). */
+  /** Operator-declared principal behind an opaque cookie jar, bearer token or API key (JSON persona files only). */
   principalIdentifier?: string
   loginConfig?: never
 }
@@ -348,7 +348,7 @@ export function loadPersonaFile(
   }
 }
 
-/** A JSON persona file's declared `principalIdentifier`: cookie personas only, a non-empty string, else fail closed. */
+/** A JSON persona file's declared `principalIdentifier`: static personas only, a non-empty string, else fail closed. */
 function parsePrincipalIdentifier(
   filePath: string,
   authKind: ParsedPersonaConfig['authKind'],
@@ -356,9 +356,10 @@ function parsePrincipalIdentifier(
 ): string | undefined {
   if (raw === undefined) return undefined
   const parsed = personaPrincipalIdentifierSchema.safeParse(raw)
-  if (authKind !== 'cookie' || !parsed.success || parsed.data === undefined)
+  if (authKind === 'login' || !parsed.success || parsed.data === undefined)
     throw new Error(
-      `Persona JSON file "${filePath}": "principalIdentifier" must be a non-empty string on an authKind "cookie" persona.`,
+      `Persona JSON file "${filePath}": "principalIdentifier" must be a non-empty string (at most 320 characters) ` +
+        `on an authKind "cookie", "bearer" or "header" persona.`,
     )
   return parsed.data
 }

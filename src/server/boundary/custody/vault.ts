@@ -603,7 +603,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
       ...(routing ? { routingHeaders: routing } : {}),
       ...(plantedRows.length > 0 ? { plantedRows } : {}),
       ...lifecycleFile.readPersonaLifecycleFile(path),
-      ...(row.authKind === 'cookie' ? principalFile.readPersonaPrincipalFile(path) : {}),
+      ...(row.authKind !== 'login' ? principalFile.readPersonaPrincipalFile(path) : {}),
     }
 
     if (row.authKind === 'login') {
