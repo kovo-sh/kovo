@@ -11,6 +11,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
+import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -147,7 +148,11 @@ describe('a forkable target: a shared principal is never changed on the live tar
     assert.match(JSON.stringify(out), /fork_scope_unsupported.*kovo\.fork/)
     const revert = await lab.host.runExploreScript({ script: setRole('member'), timeoutMs: 4_000 })
     assert.equal(revert.ok, true, JSON.stringify(revert.error))
-    assert.deepEqual(lab.live.writes, [], 'the revert died with its fork; the live target owed none')
+    assert.deepEqual(
+      lab.live.writes,
+      [],
+      'the revert died with its fork; the live target owed none',
+    )
     assert.equal(lab.live.bobRole(), 'member')
     assert.equal(lab.refusals(), 1)
   })
@@ -182,7 +187,7 @@ describe('a forkable target: a shared principal is never changed on the live tar
     const pageWrite = (method: string) =>
       openPlaywrightRoundRecorder(core, state).beforeSend({
         ...{ persona: 'admin', method, url: new URL(BOB, lab.live.origin) },
-        ...{ headers: {}, body: { kind: 'none' } },
+        ...{ headers: asRawCallerHeaders({}), body: { kind: 'none' } },
       })
     await assert.rejects(pageWrite('PATCH'), /fork_scope_unsupported/)
     await pageWrite('GET')
