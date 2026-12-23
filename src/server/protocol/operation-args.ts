@@ -42,15 +42,16 @@ function normalizeOrigin(origin: string | undefined): string {
 export function lowerHeaders(
   headers: Readonly<Record<string, string>> | undefined,
 ): Record<string, string> {
-  // A Map accumulator: a wire header named `__proto__` / `constructor` stays an own key (Object.fromEntries).
-  const out = new Map<string, string>()
+  // A null-prototype accumulator: a wire header named `__proto__` / `constructor` stays an own key and never reads
+  // as an inherited prior value; the spread copies it (CreateDataProperty) onto a plain record.
+  const out: Record<string, string> = Object.create(null)
   for (const [k, v] of Object.entries(headers ?? {})) {
     if (typeof v !== 'string') continue
     const lk = k.trim().toLowerCase(),
-      prev = out.get(lk)
-    out.set(lk, prev === undefined || prev.trim() === v.trim() ? v : `${prev}, ${v}`)
+      prev = hasOwn.call(out, lk) ? out[lk] : undefined
+    setArg(out, lk, prev === undefined || prev.trim() === v.trim() ? v : `${prev}, ${v}`)
   }
-  return Object.fromEntries(out)
+  return { ...out }
 }
 
 export function toRequestView(req: ProtocolRequestInput): ProtocolRequestView {

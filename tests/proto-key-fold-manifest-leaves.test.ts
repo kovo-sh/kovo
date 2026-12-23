@@ -66,7 +66,9 @@ test('protocol/operation-args decodeRequestArgsMeta folds GraphQL inline args wi
     origin: 'http://app.local',
     path: '/graphql',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ query: 'query { node(__proto__: "a", constructor: "b", toString: "c") { id } }' }),
+    body: JSON.stringify({
+      query: 'query { node(__proto__: "a", constructor: "b", toString: "c") { id } }',
+    }),
   }
   const meta = decodeRequestArgsMeta(req, decodeProtocolRequest(req))
   assert.equal(meta.decodeSucceeded, true)
@@ -93,7 +95,8 @@ test('oracle-spec impact-class tables are plain records with own registry keys o
   assert.ok(isPlain(labels) && isPlain(cwes))
   assert.ok(Object.keys(labels).length > 0)
   assert.deepEqual(ownKeys(labels), ownKeys(cwes))
-  for (const k of RESERVED) assert.equal(Object.hasOwn(labels, k) || Object.hasOwn(cwes, k), false, k)
+  for (const k of RESERVED)
+    assert.equal(Object.hasOwn(labels, k) || Object.hasOwn(cwes, k), false, k)
   for (const [k, v] of Object.entries(cwes)) {
     assert.ok(Array.isArray(v), k)
     assert.equal(typeof labels[k]?.vulnClass, 'string', k)
@@ -101,7 +104,9 @@ test('oracle-spec impact-class tables are plain records with own registry keys o
 })
 
 test('terminal-oracle-registry results stay plain and fail closed on a receipt carrying reserved keys', () => {
-  const receipt = JSON.parse('{"__proto__":{"confirmed":true},"constructor":"x","toString":"y"}') as unknown
+  const receipt = JSON.parse(
+    '{"__proto__":{"confirmed":true},"constructor":"x","toString":"y"}',
+  ) as unknown
   const result = defaultTerminalOracleRegistry.evaluate(
     new HostFactLog(),
     { kind: 'single_hop', receipt },

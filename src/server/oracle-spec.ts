@@ -1555,7 +1555,9 @@ export function buildImpactClassLabels(): Record<
 > {
   return Object.fromEntries(
     DEFAULT_ORACLE_SPEC_REGISTRY.list().flatMap(({ evidenceAlignment: ea }) =>
-      ea ? [[ea.key, { vulnClass: ea.vulnClass, cwe: ea.cwe, category: ea.category }] as const] : [],
+      ea
+        ? [[ea.key, { vulnClass: ea.vulnClass, cwe: ea.cwe, category: ea.category }] as const]
+        : [],
     ),
   )
 }
