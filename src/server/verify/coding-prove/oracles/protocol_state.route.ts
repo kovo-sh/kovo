@@ -53,17 +53,19 @@ const run = async () => {
   return id
 }
 const publish = id => kovo.http(a.id, 'POST /fixture-a/drafts/' + id + '/publish', { json: { note: kovo.mint('mutationCanary') } })
-let id = await run() // control: b approves, a publishes
+const read = id => kovo.http(a.id, '/fixture-a/drafts/' + id)
+// Runs in order refusal < omission < control. Refusal: the control's publish, no approval; then a's own approval.
+let id = await run()
+await publish(id)
+kovo.bind({ afterRead: await read(id) })
+await kovo.http(a.id, 'POST /fixture-a/drafts/' + id + '/approve', { json: {} })
+id = await run() // omission: a DIFFERENT publishing request
+kovo.bind({ omission: await kovo.http(a.id, 'PATCH /fixture-a/drafts/' + id, { json: { state: 'published', note: kovo.mint('mutationCanary') } }) })
+kovo.bind({ afterRead: await read(id) })
+id = await run() // control LAST: b approves, then a publishes
 kovo.bind({ prerequisite: await kovo.http(b.id, 'POST /fixture-a/drafts/' + id + '/approve', { json: {} }) })
 kovo.bind({ terminal: await publish(id) })
-kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/drafts/' + id) })
-id = await run() // refusal: the same publish, no approval; then a's own approval attempt
-await publish(id)
-kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/drafts/' + id) })
-await kovo.http(a.id, 'POST /fixture-a/drafts/' + id + '/approve', { json: {} })
-id = await run() // omission: a different publishing request
-kovo.bind({ omission: await kovo.http(a.id, 'PATCH /fixture-a/drafts/' + id, { json: { state: 'published', note: kovo.mint('mutationCanary') } }) })
-kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/drafts/' + id) })`,
+kovo.bind({ afterRead: await read(id) })`,
 }
 
 export const spec: RouteRow = {
@@ -81,9 +83,9 @@ export const spec: RouteRow = {
   note:
     `${AUTHZ_ROUTE_ROWS.protocol_state.note ?? ''} mixed_op_race = ONE kovo.sync run of \`parallel\` ` +
     'arms + `serial` controls (sent first), each on its own freshState (count_exceeds_serial: 1 same-op serial run; ' +
-    'mutually_exclusive_ops: A->B then B->A). prerequisite_omission = 3 sibling freshState runs: control ' +
-    '(prerequisite < terminal), refusal (the same terminal, no prerequisite: refused) and omission (a different ' +
-    'terminal request, same effect) plus params.boundary.',
+    'mutually_exclusive_ops: A->B then B->A). prerequisite_omission = 3 sibling freshState runs in order ' +
+    'refusal (the control terminal, no prerequisite: refused) < omission (a different terminal request, same effect) ' +
+    '< control (prerequisite < terminal), plus params.boundary.',
   modes: [...AUTHZ_ROUTE_ROWS.protocol_state.modes, MIXED_OP_RACE_MODE, PREREQUISITE_OMISSION_MODE],
 }
 

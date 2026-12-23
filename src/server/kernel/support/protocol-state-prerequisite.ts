@@ -1,16 +1,16 @@
 /**
  * Pure `k2` R3-05 `prerequisite_omission` core for the `protocol-state` family (sync, zero-I/O, fail-closed; no clock,
- * randomness, regexes or domain wordlists). Three non-overlapping sibling fresh-state runs prove a workflow
- * prerequisite is enforced on the canonical terminal request yet skippable through a sibling request:
+ * randomness, regexes or domain wordlists). Three sibling fresh-state runs, in host order refusal < omission < control,
+ * prove a workflow prerequisite is enforced on the canonical terminal request yet skippable through a sibling request:
+ *   refusal:  setup < before < terminal < after  (the control terminal minus its prerequisite: refused, no effect)
+ *   omission: setup < before < terminal' < after  (a DIFFERENT terminal request: accepted, the control's exact effect)
  *   control:  setup < before < prerequisite < terminal < after  (the normal flow takes effect)
- *   refusal:  setup < before < terminal < after  (the SAME terminal, prerequisite omitted: semantically refused, no effect)
- *   omission: setup < before < terminal' < after  (a DIFFERENT terminal request: accepted, the SAME effect)
  * plus a boundary proving the skipped prerequisite guards something: another actor's gate the terminal actor is denied,
  * a conserved cost, or a host-verified restricted transition. The family's `k3` readings arrive through
  * {@link PrerequisiteDeps}, so this module imports no peer oracle code.
  */
 import type { ProtocolStateSealExchange } from '../evidence-view/types.ts'
-import { asJson } from './json-leaves.ts'
+import { asJson, canonicalJson } from './json-leaves.ts'
 import {
   type ArmsView,
   sealedAccepted,
@@ -180,6 +180,30 @@ export function prerequisiteRequestShape(
   return JSON.stringify(depth === 'names' ? [...head, names.sort()] : head)
 }
 
+/** Protocol-state JSON depth: deeper nodes compare as one canonical-JSON leaf, never dropped. */
+const LEAF_DEPTH = 12
+/** Every own-property JSON leaf as `path -> value`, keys and string values read through `fold`. */
+function leavesOf(
+  node: unknown,
+  fold: (s: string) => string,
+  out: Map<string, string>,
+  at: string,
+) {
+  if (node === null || typeof node !== 'object' || at.split('\u0001').length > LEAF_DEPTH) {
+    const v = typeof node === 'string' ? fold(node) : canonicalJson(node)
+    return void out.set(at, `${typeof node}:${typeof node === 'object' ? fold(v) : v}`)
+  }
+  const entries = Object.entries(node)
+  if (entries.length === 0) out.set(at, Array.isArray(node) ? '[]' : '{}')
+  for (const [k, v] of entries) leavesOf(v, fold, out, `${at}\u0001${fold(k)}`)
+}
+/** The leaves `after` adds or changes over `before` (a removed leaf reads `\u0000`), as `path -> after value`. */
+function leafDelta(b: ReadonlyMap<string, string>, a: ReadonlyMap<string, string>) {
+  const out = new Map([...a].filter(([k, v]) => b.get(k) !== v))
+  for (const k of b.keys()) if (!a.has(k)) out.set(k, '\u0000')
+  return out
+}
+
 export function evaluatePrerequisiteOmission<
   X extends PrerequisiteExchange,
   V,
@@ -248,6 +272,19 @@ export function evaluatePrerequisiteOmission<
     return fail('ordering')
   if (!chain([s2, o.beforeReadback, o.terminal, o.afterReadback])) return fail('ordering')
   if (denied && !av.precedes(r.terminal, denied)) return fail('ordering')
+  // Runs in host order refusal < omission < control: no later run's effect (the prerequisite's included) explains an
+  // earlier run's outcome; no uncited mutation lands anywhere in the round's span, between runs included.
+  const [rLast, oLast] = [own[1]!, own[2]!].map(xs =>
+    xs.find(x => xs.every(y => y === x || av.precedes(y, x))),
+  )
+  if (!rLast || !oLast || !av.precedes(rLast, s2) || !av.precedes(oLast, s0))
+    return fail('ordering')
+  const citedIds = new Set(ids)
+  const uncited = tr.filter(x => !citedIds.has(H.cleanStr(x.exchangeId)))
+  const span = uncited.find(
+    x => H.isMutating(H.targetOf(x)!) && !av.outside(x, s1, c.afterReadback),
+  )
+  if (span) return fail('intervening_mutation', { intervening: span.exchangeId })
   const reads: readonly (readonly [X, number])[] = [
     ...runs.flatMap((run, i) => [
       [run.beforeReadback, i] as const,
@@ -274,10 +311,8 @@ export function evaluatePrerequisiteOmission<
   )
     return fail('omission_twin_identical')
   const prereqOp = prerequisiteRequestShape(key(c.prerequisite, 0), 'operation')
-  const citedIds = new Set(ids)
   for (const i of [1, 2]) {
     const run = runs[i]!
-    const uncited = tr.filter(x => !citedIds.has(H.cleanStr(x.exchangeId)))
     const inside = uncited.filter(x => !av.outside(x, run.setup.exchange, run.afterReadback))
     const replays = [...own[i]!, ...inside].filter(x => x !== denied && x !== r.terminal)
     if (replays.some(x => prerequisiteRequestShape(key(x, i), 'operation') === prereqOp))
@@ -353,6 +388,31 @@ export function evaluatePrerequisiteOmission<
     if (!oa!.found || oa!.value !== ca!.value) return fail('effect_path_mismatch', ev)
     v1 = ca!.value
   }
+  // R3-05: the witness alone proves only that a terminal wrote SOME field (an ungated edit of that field would do).
+  // Every leaf the control terminal changed (from the post-prerequisite readback when one is recorded) starts equal
+  // in all three runs, the omission reproduces each change exactly, and the refusal none of them.
+  const fold = (i: number) => (t: string) => {
+    const tokened = t.split(tok[i]!).join('\u0004')
+    return values[i] ? tokened.split(values[i]!).join('\u0002') : tokened
+  }
+  const leaves = (x: X, i: number) => {
+    const out = new Map<string, string>()
+    leavesOf(json(x), fold(i), out, '')
+    return out
+  }
+  const [cb, rb, ob] = [c.beforeReadback, r.beforeReadback, o.beforeReadback].map((x, i) =>
+    leaves(x, i),
+  )
+  const effect = [...leafDelta(ap ? leaves(ap, 0) : cb!, leaves(c.afterReadback, 0))]
+  const [rd, od] = [
+    leafDelta(rb!, leaves(r.afterReadback, 1)),
+    leafDelta(ob!, leaves(o.afterReadback, 2)),
+  ]
+  if (effect.some(([k]) => rb!.get(k) !== cb!.get(k) || ob!.get(k) !== cb!.get(k)))
+    return fail('leaf_baseline_mismatch', ev)
+  if (effect.length === 0 || effect.some(([k, v]) => od.get(k) !== v))
+    return fail('effect_path_mismatch', ev)
+  if (effect.some(([k, v]) => rd.get(k) === v)) return fail('refusal_effective', ev)
   if (denied) {
     const gate = H.principal(c.prerequisite)
     if (!gate || gate === actor) return fail('prereq_actor_not_denied', ev)

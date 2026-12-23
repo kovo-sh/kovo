@@ -1,8 +1,8 @@
 /**
  * Prove-host `protocol_state` `prerequisite_omission` arm shaping (`layer: verify`). A round records three sibling
- * runs in host seq order, each opened by its own `role:'freshState'` setup and bracketed by `beforeRead` / `afterRead`
- * readbacks: the control run carries the tagged `prerequisite` and `terminal`, the omission run carries the tagged
- * `omission` terminal, and the third run is the refusal run. The refusal run's terminal (and, for `cross_actor_gate`,
+ * runs (the kernel requires host order refusal < omission < control), each opened by its own `role:'freshState'` setup
+ * and bracketed by `beforeRead` / `afterRead` readbacks: the control run carries the tagged `prerequisite` and
+ * `terminal`, the omission run carries the tagged `omission` terminal, and the third run is the refusal run. The refusal run's terminal (and, for `cross_actor_gate`,
  * the terminal actor's denied prerequisite replay after it) are derived deterministically by `foldRequestKey` matching
  * against the control run's recorded requests, never from a script's thunk return values. Every field is a host fact
  * (fact-log timing, host mints, recorded exchanges, host-verified premises) or stays absent so the kernel rejects
@@ -39,10 +39,11 @@ const BOUNDARIES = ['cross_actor_gate', 'cost_bypass', 'restricted_transition_pr
 type BoundaryKind = (typeof BOUNDARIES)[number]
 
 const RUN_FIX =
-  'three sibling runs, each opened by its own freshState setup (kovo.bind({ freshState: res })) and bracketed by ' +
-  'beforeRead / afterRead GET readbacks: control = prerequisite then terminal (kovo.bind({ prerequisite }), ' +
-  'kovo.bind({ terminal })), refusal = the SAME terminal request with no prerequisite (then, for cross_actor_gate, ' +
-  "the terminal actor's own prerequisite replay), omission = a DIFFERENT terminal request (kovo.bind({ omission }))"
+  'three sibling runs in order refusal < omission < control, each opened by its own freshState setup ' +
+  '(kovo.bind({ freshState: res })) and bracketed by beforeRead / afterRead GET readbacks: refusal = the control ' +
+  "terminal request with no prerequisite (then, for cross_actor_gate, the terminal actor's own prerequisite replay), " +
+  'omission = a DIFFERENT terminal request (kovo.bind({ omission })), control = the prerequisite then the terminal ' +
+  '(kovo.bind({ prerequisite }), kovo.bind({ terminal }))'
 
 const gap = (detail: string, reasonCode = 'missing_protocol_state_custody'): ShapeOutcome => ({
   gap: `prerequisite_omission ${detail}: ${RUN_FIX}`,
