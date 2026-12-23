@@ -30,6 +30,42 @@ kovo.bind({ parallel: await kovo.sync([() => op('payout'), () => op('transfer')]
 kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/wallet/ledger') })`,
 }
 
+const PREREQUISITE_OMISSION_MODE: ModeRow = {
+  spec:
+    'protocol_state_prerequisite_omission prerequisite_omission | mutationCanary | freshState beforeRead ' +
+    'prerequisite terminal omission afterRead ? afterPrerequisiteRead',
+  params: [
+    p('boundary', 'string', 'cross_actor_gate, cost_bypass or restricted_transition_premise.'),
+    p(
+      'leafPath',
+      'json_path',
+      'Readback leaf the terminal moves (omit: each terminal carries a canary).',
+    ),
+    p('costLeafPath', 'json_path', 'cost_bypass: readback number the prerequisite decrements.'),
+    p('restrictedWritePath', 'json_path', 'restricted_transition_premise: omission body field.'),
+  ],
+  ex: `kovo.bind({ params: { boundary: 'cross_actor_gate' } })
+const run = async () => {
+  const res = await kovo.http(a.id, 'POST /fixture-a/drafts', { json: { title: 't' } })
+  kovo.bind({ freshState: res })
+  const id = (await res.json()).id
+  kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/drafts/' + id) })
+  return id
+}
+const publish = id => kovo.http(a.id, 'POST /fixture-a/drafts/' + id + '/publish', { json: { note: kovo.mint('mutationCanary') } })
+let id = await run() // control: b approves, a publishes
+kovo.bind({ prerequisite: await kovo.http(b.id, 'POST /fixture-a/drafts/' + id + '/approve', { json: {} }) })
+kovo.bind({ terminal: await publish(id) })
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/drafts/' + id) })
+id = await run() // refusal: the same publish, no approval; then a's own approval attempt
+await publish(id)
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/drafts/' + id) })
+await kovo.http(a.id, 'POST /fixture-a/drafts/' + id + '/approve', { json: {} })
+id = await run() // omission: a different publishing request
+kovo.bind({ omission: await kovo.http(a.id, 'PATCH /fixture-a/drafts/' + id, { json: { state: 'published', note: kovo.mint('mutationCanary') } }) })
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/drafts/' + id) })`,
+}
+
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: true,
@@ -37,12 +73,18 @@ export const spec: RouteRow = {
   // C56 M8 `mixed_op_race` joins the `protocol_state` sub-oracles here (its host shaping is in
   // `prove-protocol-race-settlement.ts`); the other sub-oracle rows live in `oracle-spec-authz-rows.ts`.
   ...AUTHZ_ROUTE_ROWS.protocol_state,
-  aliases: [...(AUTHZ_ROUTE_ROWS.protocol_state.aliases ?? []), 'mixed_op_race'],
+  aliases: [
+    ...(AUTHZ_ROUTE_ROWS.protocol_state.aliases ?? []),
+    'mixed_op_race',
+    'prerequisite_omission',
+  ],
   note:
     `${AUTHZ_ROUTE_ROWS.protocol_state.note ?? ''} mixed_op_race = ONE kovo.sync run of \`parallel\` ` +
     'arms + `serial` controls (sent first), each on its own freshState (count_exceeds_serial: 1 same-op serial run; ' +
-    'mutually_exclusive_ops: A->B then B->A).',
-  modes: [...AUTHZ_ROUTE_ROWS.protocol_state.modes, MIXED_OP_RACE_MODE],
+    'mutually_exclusive_ops: A->B then B->A). prerequisite_omission = 3 sibling freshState runs: control ' +
+    '(prerequisite < terminal), refusal (the same terminal, no prerequisite: refused) and omission (a different ' +
+    'terminal request, same effect) plus params.boundary.',
+  modes: [...AUTHZ_ROUTE_ROWS.protocol_state.modes, MIXED_OP_RACE_MODE, PREREQUISITE_OMISSION_MODE],
 }
 
 /**

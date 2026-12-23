@@ -102,6 +102,23 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     redemption_refused: 'flash_suppliable',
     credential_unobserved: 'flash_suppliable',
     probe_lacks_credential: 'integrity',
+    // R3-05 prerequisite_omission (`kernel/support/protocol-state-prerequisite.ts`): malformed declarations and script
+    // twin-shape defects (a non-twin refusal, an omission repeating the refused request or replaying the prerequisite,
+    // a denied arm that is not the prerequisite) are integrity; custody gaps are resuppliable; a non-semantic refusal
+    // (401 / 404 / 429 / 5xx) never refutes.
+    unknown_boundary_kind: 'integrity',
+    cross_origin_arm: 'integrity',
+    prereq_not_distinct: 'integrity',
+    refusal_twin_mismatch: 'integrity',
+    omission_twin_identical: 'integrity',
+    prerequisite_in_window: 'integrity',
+    denied_prereq_mismatch: 'integrity',
+    readback_not_twin: 'flash_suppliable',
+    control_flow_rejected: 'flash_suppliable',
+    effect_path_mismatch: 'flash_suppliable',
+    leaf_baseline_mismatch: 'flash_suppliable',
+    cost_leaf_unreadable: 'flash_suppliable',
+    refusal_not_semantic: 'inconclusive',
   },
   host: {
     // `protocol_state` settlement custody gaps (unnamed sub-oracle, malformed / omitted contract param, an untagged race
@@ -117,6 +134,12 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
   },
   refuted: {
     arm_reuse: true,
+    // R3-05 prerequisite_omission: the terminal acts without the prerequisite (an optional step), the terminal actor
+    // may perform the prerequisite itself (quick-publish), the prerequisite costs nothing, or the sibling run paid too.
+    refusal_effective: true,
+    prereq_actor_not_denied: true,
+    cost_not_charged: true,
+    omission_paid: true,
     // C104a credential_redemption: the actor's own session already reaches the operation, it is open anonymously, the
     // token endpoint accepts a wrong secret, or the actor's own redeemed credential reaches it too (no escalation).
     baseline_not_denied: true,

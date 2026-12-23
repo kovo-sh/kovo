@@ -181,6 +181,7 @@ const PREFIXED_ORACLE_IDS: readonly ProtocolStateOracleId[] = Object.keys({
   step_up_bypass: true,
   forced_session_invalidation: true,
   credential_redemption: true,
+  prerequisite_omission: true,
   protocol_state: true,
 } satisfies Record<ProtocolStateOracleId, true>) as ProtocolStateOracleId[]
 

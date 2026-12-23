@@ -28,10 +28,14 @@ const CODE_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
 const parse = (file: string): ts.SourceFile =>
   ts.createSourceFile(file, readFileSync(join(ORACLES, file), 'utf8'), ts.ScriptTarget.Latest, true)
 
+/** The `k2` protocol-state cores outside `kernel/oracles/` whose reject tables the family prefixes too. */
+const SUPPORT_TABLES = ['../support/protocol-state-prerequisite.ts']
+
 /** `code: ['<need>', '<reason>']` reject-table entries across the protocol-state oracle files. */
 function rejectTableCodes(): Set<string> {
   const out = new Set<string>()
-  for (const file of readdirSync(ORACLES).filter(f => /^protocol-state.*\.ts$/.test(f))) {
+  const files = readdirSync(ORACLES).filter(f => /^protocol-state.*\.ts$/.test(f))
+  for (const file of [...files, ...SUPPORT_TABLES]) {
     const visit = (n: ts.Node): void => {
       if (
         ts.isPropertyAssignment(n) &&
@@ -92,6 +96,10 @@ test('prefixed missing-evidence codes keep their non-refuted class', () => {
     authority_twin_mass_assign_writer_authority_missing: 'flash_suppliable',
     authority_twin_mass_assign_restricted_premise_missing: 'premise_gap',
     step_up_bypass_operation_unobserved: 'flash_suppliable',
+    prerequisite_omission_refusal_not_semantic: 'inconclusive',
+    prerequisite_omission_omission_twin_identical: 'integrity',
+    prerequisite_omission_restricted_premise_missing: 'premise_gap',
+    prerequisite_omission_refusal_effective: 'refuted',
   }
   for (const [code, cls] of Object.entries(expect))
     assert.equal(classifyKernelRejectCode(code), cls, code)
