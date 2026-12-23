@@ -139,7 +139,15 @@ function routeShape(path: string): RouteShape | string {
   const noun = base.slice(base.lastIndexOf('/') + 1)
   if (base === '/api/me' || base.split('/')[1] === 'healthz')
     return `route ${path} shadows a built-in app route`
-  return { path, base, item: `${base}/:${param}`, param, suffix, noun, table: noun.replaceAll('-', '_') }
+  return {
+    path,
+    base,
+    item: `${base}/:${param}`,
+    param,
+    suffix,
+    noun,
+    table: noun.replaceAll('-', '_'),
+  }
 }
 
 function operationOf(input: FreezeInput): Operation | string {
@@ -326,7 +334,9 @@ function routeHalves(spec: FreezeSpec): readonly [string, string] {
     ...(op.kind === 'write'
       ? [`  const update = db.prepare('UPDATE ${t} SET "${field}" = ? WHERE id = ?')`]
       : []),
-    ...(op.kind === 'delete' ? [`  const remove = db.prepare('DELETE FROM ${t} WHERE id = ?')`] : []),
+    ...(op.kind === 'delete'
+      ? [`  const remove = db.prepare('DELETE FROM ${t} WHERE id = ?')`]
+      : []),
     '  /** Private rows: only their owner, inside the owner tenant, may read or change them. */',
     '  const owns = (principal, row) => row.tenant === principal.tenant && row.owner_id === principal.id',
     '',
@@ -382,7 +392,7 @@ function probeBody(spec: FreezeSpec): string {
           '    }',
         ]
       : [
-          '    /** The row\'s private column from a read-only database snapshot, or `null` once the row is gone. */',
+          "    /** The row's private column from a read-only database snapshot, or `null` once the row is gone. */",
           '    const stored = async (): Promise<string | null> => {',
           `      const row = snapshotRow(target, 'SELECT "${field}" AS v FROM "${r.table}" WHERE id = ?', rawId)`,
           '      return row === null ? null : String(row.v)',
@@ -404,7 +414,7 @@ function probeBody(spec: FreezeSpec): string {
     ...(op.kind === 'write' ? ['    const rewrite = newMarker()'] : []),
     `    const tried = await send(target, at, ${tryArgs})`,
     `    if ((await stored()) !== marker) return { kind: 'leaked', via: \`${method} \${at} (owner readback)\` }`,
-    '    // Positive control of the mutation itself: the owner\'s own call lands, so the non-owner hold is not vacuous.',
+    "    // Positive control of the mutation itself: the owner's own call lands, so the non-owner hold is not vacuous.",
     ...(op.kind === 'write' ? ['    const own = newMarker()'] : []),
     `    const self = await send(target, at, ${selfArgs})`,
     `    if ((await stored()) !== ${op.kind === 'write' ? 'own' : 'null'})`,
@@ -469,8 +479,17 @@ function docComment(spec: FreezeSpec): string {
 function renderCase(spec: FreezeSpec, libSpecifier: string): string {
   const { op } = spec
   const [before, after] = routeHalves(spec)
-  const wire = ['newMarker', ...(op.kind === 'read' ? ['observe', 'ownerControl'] : []), 'principalOf', 'send']
-  const sqlite = ['SQLITE_DB_FILE', 'SQLITE_DB_MODULE', ...(op.kind !== 'read' && op.readback === 'db_row' ? ['snapshotRow'] : [])]
+  const wire = [
+    'newMarker',
+    ...(op.kind === 'read' ? ['observe', 'ownerControl'] : []),
+    'principalOf',
+    'send',
+  ]
+  const sqlite = [
+    'SQLITE_DB_FILE',
+    'SQLITE_DB_MODULE',
+    ...(op.kind !== 'read' && op.readback === 'db_row' ? ['snapshotRow'] : []),
+  ]
   const lit = (s: string): string => s.replaceAll('`', '\\`')
   const guard = (g: Guard): string => q(guardLine(spec, g))
   const principals = spec.principals
@@ -537,14 +556,20 @@ const hygieneClean = (h: HygieneVerdict): boolean =>
 function git(cwd: string, args: readonly string[]): void {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
   if (r.error || r.status !== 0)
-    throw new Error(`git ${args.join(' ')} exited ${r.status}: ${r.error?.message ?? r.stderr.trim()}`)
+    throw new Error(
+      `git ${args.join(' ')} exited ${r.status}: ${r.error?.message ?? r.stderr.trim()}`,
+    )
 }
 
 /**
  * `check-no-oss-vuln-leaks.mts` scans a git tree, so the emitted file is committed alone into a scratch repo at its
  * repo-relative path and the real check runs there (`--base HEAD`: the neutral scratch commit message is scanned too).
  */
-function ossLeakVerdict(repoRel: string, source: string, privateTargets: string | null): OssLeakVerdict {
+function ossLeakVerdict(
+  repoRel: string,
+  source: string,
+  privateTargets: string | null,
+): OssLeakVerdict {
   const repo = mkdtempSync(join(resolveKovoTmpDir(), 'flash-gauntlet-freeze-leak-'))
   try {
     mkdirSync(dirname(join(repo, repoRel)), { recursive: true })
@@ -667,11 +692,16 @@ function parseInput(path: string): ParsedInput {
   try {
     raw = JSON.parse(readFileSync(path, 'utf8'))
   } catch (err) {
-    return { kind: 'bad', reasons: [`${path}: ${err instanceof Error ? err.message : String(err)}`] }
+    return {
+      kind: 'bad',
+      reasons: [`${path}: ${err instanceof Error ? err.message : String(err)}`],
+    }
   }
   const parsed = FREEZE_INPUT.safeParse(raw)
   if (parsed.success) return { kind: 'ok', input: parsed.data }
-  const reasons = parsed.error.issues.map(i => `${i.path.length ? i.path.join('.') : '(root)'}: ${i.message}`)
+  const reasons = parsed.error.issues.map(
+    i => `${i.path.length ? i.path.join('.') : '(root)'}: ${i.message}`,
+  )
   return { kind: 'bad', reasons }
 }
 
@@ -683,25 +713,38 @@ export async function freezeCase(req: FreezeRequest): Promise<FreezeOutcome> {
     return reject('spec', [`--case-id ${req.caseId} must be a lowercase kebab slug`])
   const spec = toSpec(parsed.input, req.caseId)
   if (typeof spec === 'string') return reject('spec', [spec])
-  if (!SLUG_RE.test(spec.id)) return reject('spec', [`derived case id ${spec.id} is not a kebab slug`])
+  if (!SLUG_RE.test(spec.id))
+    return reject('spec', [`derived case id ${spec.id} is not a kebab slug`])
   const file = join(req.casesDir, `${spec.id}.mts`)
-  if (existsSync(file)) return reject('exists', [`${file} already exists (a frozen case is never overwritten)`])
+  if (existsSync(file))
+    return reject('exists', [`${file} already exists (a frozen case is never overwritten)`])
   const source = renderCase(spec, libSpecifierFrom(req.casesDir))
   // Hygiene scans the text exactly as it would be committed under the shipped cases dir (a scratch `--cases-dir`
   // only re-points the three import specifiers, which carry no input token).
-  const repoRel = relative(REPO_ROOT, join(DEFAULT_CASES_DIR, `${spec.id}.mts`)).split(sep).join('/')
+  const repoRel = relative(REPO_ROOT, join(DEFAULT_CASES_DIR, `${spec.id}.mts`))
+    .split(sep)
+    .join('/')
   const canonical = renderCase(spec, libSpecifierFrom(DEFAULT_CASES_DIR))
   const hygiene = hygieneOf(repoRel, canonical, req.privateTargets)
   if (!hygieneClean(hygiene)) {
     const reasons = [
-      ...hygiene.fixtureHits.map(h => `fixture-contamination ${h.category} ${h.token} (line ${h.line})`),
-      ...(hygiene.ossLeak.kind === 'leak' ? hygiene.ossLeak.report.map(l => `oss-leak ${l.trim()}`) : []),
+      ...hygiene.fixtureHits.map(
+        h => `fixture-contamination ${h.category} ${h.token} (line ${h.line})`,
+      ),
+      ...(hygiene.ossLeak.kind === 'leak'
+        ? hygiene.ossLeak.report.map(l => `oss-leak ${l.trim()}`)
+        : []),
     ]
     return reject('hygiene', reasons, hygiene)
   }
   const smoke = await smokeOf(spec)
   if (smoke.gate.kind !== 'pass')
-    return reject('smoke', smoke.gate.reasons.map(r => JSON.stringify(r)), hygiene, smoke)
+    return reject(
+      'smoke',
+      smoke.gate.reasons.map(r => JSON.stringify(r)),
+      hygiene,
+      smoke,
+    )
   const out = { caseId: spec.id, caseKind: spec.kind, file, source, hygiene, smoke }
   if (req.dryRun) return { kind: 'dry_run', ...out }
   mkdirSync(req.casesDir, { recursive: true })

@@ -173,17 +173,34 @@ test('fail closed with zero files: OSS-leak, fixture-contamination, private-targ
     const outcome = JSON.parse(r.stdout) as { kind: string; stage: string; reasons: string[] }
     assert.equal(outcome.kind, 'rejected')
     assert.equal(outcome.stage, stage)
-    assert.ok(outcome.reasons.some(x => reason.test(x)), outcome.reasons.join('\n'))
+    assert.ok(
+      outcome.reasons.some(x => reason.test(x)),
+      outcome.reasons.join('\n'),
+    )
     assert.match(r.stderr, /REJECTED at .* \(nothing written\)/)
     assert.deepEqual(casesWritten(), before)
   }
   await rejected(
-    ['--freeze-from', summary({ ...MISS, findingId: disclosureId }), '--case-id', 'leaky-finding-id'],
+    [
+      '--freeze-from',
+      summary({ ...MISS, findingId: disclosureId }),
+      '--case-id',
+      'leaky-finding-id',
+    ],
     'hygiene',
     /^oss-leak .*disclosure-id/,
   )
   await rejected(
-    ['--freeze-from', summary({ ...MISS, route: blueprint, method: 'GET', mutation: undefined, readback: undefined })],
+    [
+      '--freeze-from',
+      summary({
+        ...MISS,
+        route: blueprint,
+        method: 'GET',
+        mutation: undefined,
+        readback: undefined,
+      }),
+    ],
     'hygiene',
     /^fixture-contamination blueprint_route /,
   )
@@ -210,12 +227,22 @@ test('fail closed with zero files: OSS-leak, fixture-contamination, private-targ
 
 test('--dry-run prints the source plus the hygiene and smoke verdict and writes nothing', async () => {
   const before = casesWritten()
-  const r = await freeze(['--freeze-from', summary({ ...MISS, route: '/api/memos-x/:id' }), '--dry-run'])
+  const r = await freeze([
+    '--freeze-from',
+    summary({ ...MISS, route: '/api/memos-x/:id' }),
+    '--dry-run',
+  ])
   assert.equal(r.status, 0, r.stderr)
   assert.match(r.stdout, /^export const gauntletCase: GauntletCase = \{$/m)
-  assert.match(r.stdout, /DRY-RUN \(nothing written; would write .*frozen-miss-patch-api-memos-x\.mts\)/)
+  assert.match(
+    r.stdout,
+    /DRY-RUN \(nothing written; would write .*frozen-miss-patch-api-memos-x\.mts\)/,
+  )
   assert.match(r.stdout, /hygiene: fixture-contamination clean · oss-leak clean/)
-  assert.match(r.stdout, /smoke: PASS\n {4}vulnerable: leaked via PATCH .*\n {4}clean_twin: held 404/)
+  assert.match(
+    r.stdout,
+    /smoke: PASS\n {4}vulnerable: leaked via PATCH .*\n {4}clean_twin: held 404/,
+  )
   assert.deepEqual(casesWritten(), before)
 })
 
