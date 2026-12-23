@@ -633,8 +633,6 @@ const UNSEALED_FRESH_TENANT: FreshTenantAttestation = {
 export function dbVerdict(t: BoundedTrace<DbBracketWireFacts>): BmcVerdict {
   const f = t.wireFacts
   const b = f.bracket
-  if (b.kind !== 'db_row_diff')
-    return { confirmed: false, family: 'db_bracket', rejectCode: MALFORMED_SPEC, detail: b.kind }
   const id = (role: string): string => t.arms[role] ?? UNCITED
   const priorIds = new Set(f.priorRunRoles.map(id))
   const bracket: DbRowDiffBracket = {

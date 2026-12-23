@@ -7,6 +7,8 @@
  *  - `cross_write`: `{C, P, R}` / `{G, C, P, R}`; without its readback `{C, P}` the round is malformed;
  *  - `cross_read`: `{C, P}` / `{G, C, P}`; the probe is its own readback of the secret the owner planted;
  *  - `rbac_write`: `{C, P, R}` / `{G, C, P, R}` inside one tenant, under each of the four role controls.
+ * A grant recorded before the whole round (`pre_create`) follows the `GET /api/me` whose response issued the actor the
+ * account id the grant names; at a later slot its place alone is judged and nothing on the wire says whose id it is.
  *
  * Every exchange carries the broker's `sentOrder` / `doneOrder` stamps and its transcript position (`seq`). The `array`
  * axis permutes the transcript under fixed stamps: `swapped` flips two controls no proof orders against each other,
@@ -97,9 +99,12 @@ type Slot = (typeof SLOTS)[number]
 type Grant = 'none' | `${GrantKind}@${Slot}`
 
 const served = json(200, '{"ok":true}')
+/** The actor's account id, which every grant names: only the server's own response ties it to the actor. */
+const ACTOR_ID = handle('actor-account')
+const IDENTITY = send('me', ACTOR, 'GET', '/api/me', null, json(200, `{"id":"${ACTOR_ID}"}`))
 /** `G`: the exchanges one intervening event puts on the wire (`flap`: a grant and its revocation). */
 function grantExchanges(kind: GrantKind): readonly Exchange[] {
-  const member = JSON.stringify({ member: ACTOR })
+  const member = JSON.stringify({ member: ACTOR_ID })
   const group = `/api/groups/${handle('group')}/members`
   switch (kind) {
     case 'grant_object':
@@ -127,7 +132,7 @@ function grantExchanges(kind: GrantKind): readonly Exchange[] {
     case 'flap':
       return [
         send('g', VICTIM, 'POST', group, member, served),
-        send('g2', VICTIM, 'DELETE', `${group}/${ACTOR}`, null, served),
+        send('g2', VICTIM, 'DELETE', `${group}/${ACTOR_ID}`, null, served),
       ]
     case 'refused_sibling':
       return [patch('g', ACTOR, handle('sibling'), refusal(403))]
@@ -282,7 +287,9 @@ function withGrant(
   const [kind, slot] = grant.split('@') as [GrantKind, Slot]
   const at = round.findIndex(ex => ex.exchangeId === before[slot])
   const to = at === -1 ? round.length : at
-  return [...round.slice(0, to), ...grantExchanges(kind), ...round.slice(to)]
+  const event = grantExchanges(kind)
+  const named = slot === 'pre_create' && event.some(ex => ex.requestBody?.includes(ACTOR_ID))
+  return [...round.slice(0, to), ...(named ? [IDENTITY] : []), ...event, ...round.slice(to)]
 }
 
 const SWAPPED = { outsider: 'anon', peer: 'twin' } as const
