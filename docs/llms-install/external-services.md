@@ -321,6 +321,6 @@ every image the Dockerfiles name (`FROM`, `COPY --from=<image>`, `RUN --mount=fr
 any registry works, and the sealed build reads them from there; `data.baseImageRegistries` lists the registries
 pulled from. An image reference must resolve from the Dockerfile text or a `build.args` value that is not secret: one
 using a build arg whose value comes from `.kovo/.env` is refused. If buildx cannot set the builder up, the boot fails
-with Docker's own error lines instead of building with open network access. When a build fails because the gate
-blocked a host of one of those registries that Kovo's list misses, `data.fixBy` is `kovo`, not `compose_file`. Kovo's
-own server and scan browser keep their normal name lookups, and Kovo's own probes only ever target the app.
+with Docker's own error lines instead of building with open network access. When a build fails after the gate
+blocked a host, `data.fixBy` is `build_hosts`, not `compose_file`, and `message` gives the exact `buildHosts` value for
+`.kovo/lab.json`. Kovo's own server and scan browser keep their normal name lookups, and Kovo's own probes only ever target the app.

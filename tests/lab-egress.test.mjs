@@ -465,7 +465,7 @@ test('boot: a failed build still reports what the build gate blocked in the lab_
   )
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'build')
-  assert.equal(result.fixBy, 'compose_file', 'a host the lab itself calls is the lab file to fix')
+  assert.equal(result.fixBy, 'build_hosts', 'a blocked download is never blamed on the lab file')
   assert.deepEqual(result.blockedHosts, [
     { host: 'cdn.tracker.example', count: 1, phases: ['build'], via: ['proxy'] },
   ])
@@ -478,7 +478,7 @@ test('boot: a failed build still reports what the build gate blocked in the lab_
   assert.match(data.blockedSummary, /One of them may be why/)
 })
 
-test('boot: a build that fails because the gate blocked a registry host Kovo misses is fixBy kovo, never compose_file', async t => {
+test('boot: a build that fails after the gate blocked hosts is fixBy build_hosts and gives the exact buildHosts value', async t => {
   const f = fixture(t)
   const { engine } = baseEngine(f, {
     build: {
@@ -492,10 +492,11 @@ test('boot: a build that fails because the gate blocked a registry host Kovo mis
   const result = await boot(f, withEgressFakes(engine, { buildLog }))
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'build')
-  assert.equal(result.fixBy, 'kovo')
-  assert.match(result.hint, /blocked layers\.cdn\.docker\.com, a package or image registry host/)
-  assert.match(result.hint, /not your lab file/)
-  assert.doesNotMatch(result.hint, /cdn\.tracker\.example/, "only the registry host is Kovo's")
+  assert.equal(result.fixBy, 'build_hosts')
+  assert.ok(
+    result.hint.includes('"buildHosts": ["cdn.tracker.example","layers.cdn.docker.com"]'),
+    result.hint,
+  )
   assert.deepEqual(
     result.blockedHosts.map(b => b.host),
     ['cdn.tracker.example', 'layers.cdn.docker.com'],
@@ -503,30 +504,27 @@ test('boot: a build that fails because the gate blocked a registry host Kovo mis
   assert.equal(result.services[0].name, 'web')
 })
 
-test("diagnoseBuildBlocks: only build-phase hosts under a registry domain are Kovo's; a look-alike domain is not", () => {
+const failedBuild = (service, faked = []) => ({ service, log: '', faked, buildHosts: [] })
+
+test('diagnoseBuildBlocks: only build-phase public hosts count; lab names and service-record lookups are not listable', () => {
   const report = hosts => ({
     attempts: hosts.map(([host, phase]) => ({ host, phase, via: 'proxy' })),
     warnings: [],
   })
-  assert.deepEqual(
-    egress.diagnoseBuildBlocks(report([['cdn.tracker.example', 'build']]), 'web', []),
-    {
+  for (const hosts of [
+    [['files.npmjs.org', 'runtime']],
+    [['db', 'build']],
+    [['mail.internal', 'build']],
+    [['_http._tcp.deb.debian.org', 'build']],
+  ])
+    assert.deepEqual(egress.diagnoseBuildBlocks(report(hosts), failedBuild('web')), {
       kind: 'none',
-    },
+    })
+  const hit = egress.diagnoseBuildBlocks(
+    report([['mirror.ubuntu.com', 'build']]),
+    failedBuild('api'),
   )
-  assert.deepEqual(
-    egress.diagnoseBuildBlocks(
-      report([
-        ['notdocker.io', 'build'],
-        ['files.npmjs.org', 'runtime'],
-      ]),
-      'web',
-      [],
-    ),
-    { kind: 'none' },
-  )
-  const hit = egress.diagnoseBuildBlocks(report([['mirror.ubuntu.com', 'build']]), 'api', [])
-  assert.equal(hit.kind, 'registry_blocked')
+  assert.equal(hit.kind, 'build_hosts_blocked')
   assert.deepEqual(hit.hosts, ['mirror.ubuntu.com'])
   assert.match(hit.hint, /^Building api failed/)
 })
@@ -538,7 +536,10 @@ test('diagnoseBuildBlocks: a build blocked on a faked vendor host points to the 
     attempts: hosts.map(host => ({ host, phase: 'build', via: 'dns' })),
     warnings: [],
   })
-  const hit = egress.diagnoseBuildBlocks(report(['api.stripe.com']), 'web', [STRIPE_FAKED])
+  const hit = egress.diagnoseBuildBlocks(
+    report(['api.stripe.com']),
+    failedBuild('web', [STRIPE_FAKED]),
+  )
   assert.equal(hit.kind, 'vendor_blocked')
   assert.deepEqual(hit.hosts, ['api.stripe.com'])
   assert.match(
@@ -557,13 +558,12 @@ test('diagnoseBuildBlocks: the faked-vendor hint still shows when a framework te
   // A normal framework build also calls its telemetry host: the vendor hint must not vanish because of it.
   const hit = egress.diagnoseBuildBlocks(
     report(['telemetry.framework.example', 'api.stripe.com']),
-    'web',
-    [STRIPE_FAKED],
+    failedBuild('web', [STRIPE_FAKED]),
   )
   assert.equal(hit.kind, 'vendor_blocked')
   assert.deepEqual(hit.hosts, ['api.stripe.com'])
   assert.match(hit.hint, /blocked api\.stripe\.com: the build calls Stripe, which the lab fakes/)
-  assert.match(hit.hint, /The gate also blocked telemetry\.framework\.example: list each such host/)
+  assert.match(hit.hint, /The gate also blocked telemetry\.framework\.example: set `"buildHosts": \["telemetry\.framework\.example"\]`/)
   assert.match(hit.hint, /"Faked vendor hosts \(transparent mode\)" section/)
   // A runtime-phase block is not a build host.
   assert.deepEqual(
@@ -572,20 +572,17 @@ test('diagnoseBuildBlocks: the faked-vendor hint still shows when a framework te
         attempts: [{ host: 'api.stripe.com', phase: 'runtime', via: 'dns' }],
         warnings: [],
       },
-      'web',
-      [STRIPE_FAKED],
+      failedBuild('web', [STRIPE_FAKED]),
     ),
     { kind: 'none' },
   )
-  // A registry host Kovo misses stays Kovo's problem, and the faked vendor host is still named.
+  // A blocked package mirror is named the same way: one round fixes both.
   const registry = egress.diagnoseBuildBlocks(
     report(['api.stripe.com', 'mirror.ubuntu.com']),
-    'web',
-    [STRIPE_FAKED],
+    failedBuild('web', [STRIPE_FAKED]),
   )
-  assert.equal(registry.kind, 'registry_blocked')
-  assert.deepEqual(registry.hosts, ['mirror.ubuntu.com'])
-  assert.match(registry.hint, /The gate also blocked api\.stripe\.com: the build calls Stripe/)
+  assert.equal(registry.kind, 'vendor_blocked')
+  assert.ok(registry.hint.includes('"buildHosts": ["mirror.ubuntu.com"]'), registry.hint)
 })
 
 test('startBuildGate: a faked vendor host is never allowed out during the build, even when externalServices lists it', async t => {

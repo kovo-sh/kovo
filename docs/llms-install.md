@@ -164,10 +164,11 @@ kovo lab boot --json
 - `ok` with `data.job.kind` = `running`: the boot is still going. Wait about 30 seconds and run it again. Do not edit
   the lab file while a boot is running.
 - `lab_boot_failed`: read `data.stage`, `data.fixBy`, `data.message` and `data.logs`. If `data.fixBy` is `compose_file`,
-  fix the lab file and boot again; if it is `kovo` or `sandbox_memory`, follow `data.message` and `remediation`. The
-  lab-file page ("When the boot fails") explains each case.
+  fix the lab file and boot again; for any other value (`build_hosts`, `network`, `sandbox_memory`, `kovo`), follow
+  `data.message` and `remediation`. The lab-file page ("When the boot fails") explains each case.
 - `needs_human` with `data.candidates`: several services publish ports. Pick the app's one and run that
   `remediation[].command` (`kovo lab boot --json --service <name> --port <n>`). Ask the user only if you cannot tell.
+  Kovo remembers the choice: later boots need no flags.
 - `needs_human` with `data.vendorQuestions`: relay each question to the user as written and wait. Never pick test
   mode for the user (external-services page, "Vendor choice").
 

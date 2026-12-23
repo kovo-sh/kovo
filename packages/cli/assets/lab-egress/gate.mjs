@@ -229,7 +229,7 @@ export async function startGate(config, log) {
   const blocked = (host, via) => log(JSON.stringify({ kovoEgress: 'blocked', phase: config.phase, host, via }))
   const why =
     config.phase === 'build'
-      ? 'is not a package registry or a host listed in .kovo/lab.json externalServices'
+      ? 'is not a package registry or a host listed in .kovo/lab.json buildHosts or externalServices'
       : 'is not a lab service or a host listed in .kovo/lab.json externalServices'
   const refusal = host => 'Kovo blocked ' + host + ': it ' + why + '.\n'
 

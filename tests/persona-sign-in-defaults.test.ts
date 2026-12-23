@@ -111,3 +111,46 @@ test('persona test reports credentials the sign-in refused as rejected, with the
   assert.match(check.authHint, /did not complete \(credentials rejected/)
   assert.ok(!check.authHint.includes(PASSWORD), check.authHint)
 })
+
+test('persona test opens the verify path saved with the persona; --verify-path and another verify origin win', async t => {
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => env[Symbol.dispose]())
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-verify-path-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(),
+    name: 'Verify path',
+    seeds: [ORIGIN],
+    environment: 'local-lab',
+  })
+  const add = (handle: string, saved: { verifyPath?: string; verifyOrigin?: string }) =>
+    createProjectPersona(storage, {
+      requestId: randomUUID(),
+      projectId,
+      handle,
+      roleLabel: 'Member',
+      originAllowlist: [ORIGIN],
+      authKind: 'login',
+      loginConfig: { adapter: 'browser_session', email: `${handle}@app-a.test`, ...saved },
+      secret: PASSWORD,
+      canaryMarkers: [],
+    }).id
+  const personaAuth = {
+    custodyTelemetry: () => ({}),
+    authenticatePersona: async () => {
+      throw new PersonaAuthError('INVALID_CREDENTIALS', 'refused')
+    },
+  } as unknown as PersonaAuthManager
+  const broker = new RequestBroker({ transport: async () => assert.fail('no probe request') })
+  const opened = async (personaId: string, path?: string) =>
+    (await testPersonaAuth(storage, broker, { projectId, personaId, path }, personaAuth)).path
+
+  const saved = add('ada', { verifyPath: '/api/users/me' })
+  assert.equal(await opened(saved), '/api/users/me')
+  assert.equal(await opened(saved, '/account'), '/account')
+  assert.equal(await opened(add('bob', {})), '/')
+  const elsewhere = { verifyPath: '/dashboard', verifyOrigin: 'http://127.0.0.1:4497' }
+  assert.equal(await opened(add('cy', elsewhere)), '/')
+})

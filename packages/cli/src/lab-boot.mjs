@@ -35,7 +35,9 @@ import { redactText } from './fix-prompt.mjs'
 import { chooseLabEntry } from './lab-compose-policy.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import {
+  buildkitErrors,
   diagnoseOutOfMemory,
+  diagnoseRegistryFault,
   existingLabVolumes,
   probeFailureHint,
   reusedVolumesNote,
@@ -89,6 +91,7 @@ import {
   oneShotOutcome,
   oneShotServices,
 } from './lab-oneshot.mjs'
+import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
@@ -149,8 +152,8 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--no-build', '--wait', '-
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {'validate' | 'build' | 'start' | 'health' | 'register'} LabBootStage
  * @typedef {import('./lab-boot-diagnostics.mjs').LabBootFixBy} LabBootFixBy who can fix a failure: the agent (edit
- *   the lab compose file and retry), Kovo's own stack (editing the compose file cannot help), or the sandbox's memory
- *   (a lighter build, else a bigger sandbox)
+ *   the lab compose file, or list the blocked build hosts in `.kovo/lab.json`, and retry), Kovo's own stack (editing the
+ *   compose file cannot help), the sandbox's memory (a lighter build, else a bigger sandbox), or a plain retry (network)
  * @typedef {{ name: string, healthy: boolean }} LabService
  * @typedef {{ name: string, healthy: boolean, logTail: string[] }} FailedLabService
  * @typedef {import('./lab-compose-policy.mjs').LabEntryCandidate} LabEntryCandidate
@@ -506,7 +509,8 @@ async function bootLab(ctx, input, secrets, egress) {
   if (fakes.kind === 'ask') return { kind: 'vendor_choice', reason: fakes.reason, questions: fakes.questions }
   const sources = await checkLabSourcesCommittable(repoDir, git, labModelSources(model, input.labRoot), shown)
   if (sources.kind === 'refused') return failed('validate', 'compose_file', [], redactText(sources.hint))
-  const entry = chooseLabEntry(model, { service: input.service, port: input.port })
+  const entry = chooseLabEntry(model, wantedLabEntry(input.home, project, model, { service: input.service, port: input.port }))
+  const chosen = input.service !== null || input.port !== null
   if (entry.kind === 'ambiguous')
     return { kind: 'needs_human', reason: entry.reason, candidates: entry.candidates }
   const reachable = entryTargets(model, entry.kind === 'entry' ? [entry] : entry.candidates, s => labAlias(project, s))
@@ -519,6 +523,7 @@ async function bootLab(ctx, input, secrets, egress) {
     )
   }
   const { targets } = reachable
+  if (chosen && entry.kind === 'entry') saveLabEntry(input.home, project, entry)
   const baseImages = planBaseImages(model, { root: input.labRoot, hostRoot: repoDir, secrets: [...secrets.lab, ...secrets.clerk] })
   if (baseImages.kind === 'refused') return failed('validate', 'compose_file', [], baseImages.reason)
 
@@ -544,8 +549,12 @@ async function bootLab(ctx, input, secrets, egress) {
   const net = plan.subnets.build
   if (pulls > 0) stage(`pulling ${baseImages.refs.length} base image(s) from ${baseImages.registries.join(', ')}`)
   const pulled = await stageBaseImages(engine, { home: input.home, project, plan: baseImages })
-  if (pulled.kind === 'failed')
-    return failed('build', 'compose_file', [{ name: 'base images', healthy: false, logTail: pulled.logTail }], pulled.reason)
+  if (pulled.kind === 'failed') {
+    const services = [{ name: 'base images', healthy: false, logTail: pulled.logTail }]
+    const fault = diagnoseRegistryFault('Pulling the base images', pulled.logTail.join('\n'))
+    if (fault.kind === 'network') return failed('build', 'network', services, fault.hint)
+    return failed('build', 'compose_file', services, pulled.reason)
+  }
   egress.registries = baseImages.registries
   const gate = builds.length === 0 ? null : await startLabBuild(ctx, engine, {
     project, externalServices, buildHosts: prepared.buildHosts, fakedHosts: [...faked], net,
@@ -574,11 +583,16 @@ async function bootLab(ctx, input, secrets, egress) {
         const builder = gate === null ? null : await diagnoseBuilder(engine, gate, name, built)
         if (builder?.kind === 'builder_failed')
           return failed('build', 'kovo', [...services, { name: 'kovo-builder', healthy: false, logTail: builder.logTail }], builder.reason)
-        // A registry host Kovo's build list misses is Kovo's to fix: read what the gate blocked first.
+        // A download the gate blocked is not the lab file's fault: read what it blocked first.
         buildReport = gate === null ? null : await stopLabBuild(engine, gate)
-        const blocks = buildReport === null ? null : diagnoseBuildBlocks(buildReport, name, fakedHosts)
+        const { buildHosts } = prepared
+        const blocks = buildReport === null
+          ? null
+          : diagnoseBuildBlocks(buildReport, { service: name, log: output(built), faked: fakedHosts, buildHosts })
         if (blocks !== null && blocks.kind !== 'none')
-          return failed('build', blocks.kind === 'registry_blocked' ? 'kovo' : 'compose_file', services, blocks.hint)
+          return failed('build', blocks.kind === 'build_hosts_blocked' ? 'build_hosts' : 'compose_file', services, blocks.hint)
+        const fault = diagnoseRegistryFault(`Building ${name}`, buildkitErrors(output(built)))
+        if (fault.kind === 'network') return failed('build', 'network', services, fault.hint)
         const hint = `Building ${name} failed. Fix ${shown} (or the Dockerfile it builds) using the log tail, then retry.`
         return failed('build', 'compose_file', services, hint)
       }
@@ -613,6 +627,9 @@ async function bootLab(ctx, input, secrets, egress) {
     const unhealthy = states.some(s => s.health === 'unhealthy')
     const oom = await outOfMemory('The lab', [output(up), ...services.map(s => s.logTail.join('\n'))], true)
     if (oom.kind === 'out_of_memory') return failed(unhealthy ? 'health' : 'start', oom.fixBy, services, oom.hint)
+    // Images without a `build:` are pulled by `compose up` itself.
+    const fault = unhealthy ? null : diagnoseRegistryFault('Starting the lab', up.stderr)
+    if (fault?.kind === 'network') return failed('start', 'network', services, fault.hint)
     return failed(
       unhealthy ? 'health' : 'start',
       'compose_file',
@@ -658,6 +675,7 @@ async function bootLab(ctx, input, secrets, egress) {
     return failed('health', 'compose_file', failedList, hint)
   }
   const { service, port, network, alias, origin } = settled === null ? targets[0] : settled.target
+  if (chosen && settled !== null) saveLabEntry(input.home, project, { service, port })
   const probe =
     settled === null
       ? await probeOrigin(ctx, engine, kovo.id, origin, deadline, { kind: 'service', project, service })

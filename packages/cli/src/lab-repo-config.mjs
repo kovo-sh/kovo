@@ -155,7 +155,7 @@ export function readLabManifest(repo) {
 }
 
 /** A host name with no scheme, path, port or credentials: what `new URL` keeps as the whole host. */
-function isHostName(host) {
+export function isHostName(host) {
   if (typeof host !== 'string' || host === '') return false
   try {
     const url = new URL(`http://${host}`)
