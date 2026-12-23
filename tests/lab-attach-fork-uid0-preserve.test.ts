@@ -96,15 +96,18 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
-  const router = new LabAttachForkRouter({
-    exec: { run: (argv, signal) => docker([...argv], signal) },
-    discover: async () => ({ kind: 'discovered', conns: [live] }),
+  // A named value, not an inline literal: `fsSentinelFor` (no armed FS sentinel) is a dep only once the router takes one.
+  const deps = {
+    exec: { run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal) },
+    discover: async () => ({ kind: 'discovered' as const, conns: [live] }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
     universe,
     healthTimeoutMs: 3_000,
-    relayImage: { kind: 'lab_proxy_default' },
+    relayImage: { kind: 'lab_proxy_default' as const },
+    fsSentinelFor: () => undefined,
     env: {},
-  })
+  }
+  const router = new LabAttachForkRouter(deps)
   const outcome = await router.portFor('run-user', ORIGIN).fork(AbortSignal.timeout(4_000))
   await router.disposeRun('run-user')
   const run = calls.find(
