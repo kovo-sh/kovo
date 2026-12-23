@@ -7,13 +7,25 @@
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
+import {
+  foldRequestKey,
+  freshStateTokens,
+  hostBefore,
+  hostSorted,
+  MIN_WITNESS_CHARS,
+  minEnd,
+  sealRace,
+  t0,
+  t1,
+  timed,
+  type FreshStateReadings,
+  type FreshStateSetup as FreshStateSetupOf,
+} from '../support/protocol-state-fresh-state.ts'
 import { foldSealedOutcome, foldStatus, type TypedOutcomeKind } from '../support/typed-outcome.ts'
 import { multiplexedEnvelopeHasPartialData } from '../support/typed-outcome-control.ts'
 import * as H from './protocol-state-helpers.ts'
 import { armOperation, OPERATION_REJECTS, readbackPayloadOf } from './protocol-state-readback.ts'
 
-/** Host-minted canary / minted-artifact / forged-artifact entropy floor. */
-const MIN_WITNESS_CHARS = 12
 /** Min concurrent race requests. */
 const MIN_RACE_ARMS = 2
 
@@ -104,13 +116,8 @@ export interface MixedRaceArm {
   readonly redemption: H.Arm
 }
 
-/** RACE-FRESH-STATE-FP: the setup exchange that minted a run's own fresh state and the token naming that state. */
-export interface FreshStateSetup {
-  /** Host-recorded `freshState` setup: host-timed, accepted, completed before any arm of its run. */
-  readonly exchange: H.ProtocolExchange
-  /** The run's state token: a host-minted canary the setup request carried, or a leaf its response minted. */
-  readonly token: string
-}
+/** RACE-FRESH-STATE-FP: the setup exchange that minted a run's own fresh state (`../support/protocol-state-fresh-state.ts`). */
+export type FreshStateSetup = FreshStateSetupOf<H.ProtocolExchange>
 
 export interface MixedRaceRun {
   readonly batchId: string
@@ -285,43 +292,6 @@ interface RunView {
   readonly cited: readonly H.ProtocolExchange[]
 }
 
-const timed = (x: H.ProtocolExchange): boolean =>
-  H.finite(x.startedAtMs) && H.finite(x.endedAtMs) && x.endedAtMs >= x.startedAtMs
-const t0 = (xs: readonly H.ProtocolExchange[]) => Math.min(...xs.map(x => x.startedAtMs as number))
-const t1 = (xs: readonly H.ProtocolExchange[]) => Math.max(...xs.map(x => x.endedAtMs as number))
-const minEnd = (xs: readonly H.ProtocolExchange[]) =>
-  Math.min(...xs.map(x => x.endedAtMs as number))
-/** One race transcript epoch: protocol-state arms carry wall-clock spans, never prove-host order stamps. */
-const RACE_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-race' })
-/**
- * C60-S6F: cited race exchanges sealed into one legacy host-window `EvidenceView` (S1d `hydratable_entries` adapter;
- * each record is forwarded whole, its custody fields read only by the seal). Unstamped arms keep host-window's seq rule;
- * an exchange the seal leaves out orders nothing. `null` = the seal refused the set (a duplicate id).
- */
-function sealRace(xs: readonly H.ProtocolExchange[]): EvidenceView | null {
-  try {
-    return sealLiveEvidenceView({
-      kind: 'hydratable_entries',
-      epoch: RACE_EPOCH,
-      custody: 'legacy_host_window',
-      entries: xs.map(x => ({ ...x, step: { ...x, arm: 'probe', actor: {} } })),
-    })
-  } catch (err) {
-    if (err instanceof TypeError) return null
-    throw err
-  }
-}
-/** `a` host-precedes `b` (`view.order`); an exchange the view never sealed precedes nothing (fail closed). */
-function hostBefore(view: EvidenceView, a: H.ProtocolExchange, b: H.ProtocolExchange): boolean {
-  const [ra, rb] = [view.ref(a.exchangeId), view.ref(b.exchangeId)]
-  return !('kind' in ra) && !('kind' in rb) && view.order(ra, rb) === 'before'
-}
-/** Strict host order, or `null` when any pair is unordered / concurrent / unsealed (fail closed). */
-function hostSorted<T>(view: EvidenceView, xs: readonly T[], ex: (t: T) => H.ProtocolExchange) {
-  const before = (a: T, b: T) => hostBefore(view, ex(a), ex(b))
-  const out = [...xs].sort((a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0))
-  return out.every((x, i) => i === 0 || before(out[i - 1]!, x)) ? out : null
-}
 const armEx = (a: MixedRaceArm): H.ProtocolExchange => a.exchange
 /**
  * C60-S6F (n8): `v` rides a request header. `requestCarries` scans body, target and every header line of the record
@@ -329,6 +299,17 @@ const armEx = (a: MixedRaceArm): H.ProtocolExchange => a.exchange
  */
 const headerCarries = (x: H.ProtocolExchange, v: string): boolean =>
   H.requestCarries({ ...x, requestJson: undefined, pathAndQuery: '' }, v)
+/** The family's readings the fresh-state custody (`../support/protocol-state-fresh-state.ts`) folds over. */
+const FRESH_READINGS = Object.freeze<FreshStateReadings<H.ProtocolExchange, H.Target>>({
+  cleanStr: H.cleanStr,
+  targetOf: H.targetOf,
+  isMutating: H.isMutating,
+  isAccepted: H.isAccepted,
+  responseMints: (x, v) => H.leafPathsEqual(x.responseJson, v).length > 0,
+  requestCarries: H.requestCarries,
+  headerCarries,
+  requestText: H.requestText,
+})
 
 /** Run custody: timed mutating arms; witness exchanges per the witness kind, strictly after every arm. */
 function assessRun(name: string, run: MixedRaceRun, canary: boolean): RunView | MixedCode {
@@ -518,142 +499,6 @@ function transcriptVeto(
   return null
 }
 
-/** Parsed 7-tuple of `H.requestText(ex)` plus whether its body slot is observed (never the unobserved sentinel). */
-function requestTuple(ex: H.ProtocolExchange): {
-  readonly fields: readonly [string, string, string, string, string, string, string]
-  readonly observed: boolean
-} {
-  const fields = H.asJson(H.requestText(ex)) as [
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-  ]
-  return { fields, observed: fields[3] !== `\u0003${H.cleanStr(ex.exchangeId)}` }
-}
-
-/** `v` rides `ex`'s path/query or observed request body verbatim (never merely headers, principal or credential). */
-function payloadCarriesVerbatim(ex: H.ProtocolExchange, v: string): boolean {
-  const { fields, observed } = requestTuple(ex)
-  if (!observed) return false
-  const needle = JSON.stringify(v).slice(1, -1)
-  return Boolean(needle) && (fields[2].includes(v) || fields[3].includes(needle))
-}
-
-/**
- * Request identity modulo an optional arm canary (`\u0002`) and a run's own attested fresh-state token (`\u0004`),
- * folded ONLY inside `pathAndQuery` and an observed body: `origin`, `method`, `requestHeaders`, `principal` and
- * `credentialFingerprint` stay verbatim so a token can never alias distinct principals, credentials or header tiers.
- */
-function foldRequestKey(ex: H.ProtocolExchange, canary: string | null, token: string): string {
-  const { fields, observed } = requestTuple(ex)
-  let [path, body] = [fields[2], fields[3]]
-  if (canary) {
-    path = path.split(canary).join('\u0002')
-    if (observed) {
-      const needle = JSON.stringify(canary).slice(1, -1)
-      if (needle) body = body.split(needle).join('\u0002')
-    }
-  }
-  if (token && !path.includes('\u0004') && !body.includes('\u0004')) {
-    path = path.split(token).join('\u0004')
-    if (observed) {
-      const needle = JSON.stringify(token).slice(1, -1)
-      if (needle) body = body.split(needle).join('\u0004')
-    }
-  }
-  return JSON.stringify([fields[0], fields[1], path, body, fields[4], fields[5], fields[6]])
-}
-
-/**
- * RACE-FRESH-STATE-FP: every run's state is the high-entropy token its own same-origin mutating twin setup attests
- * (a leaf of its accepted response, or a canary carried verbatim in its observed body/target, never a header or
- * arm witness), the setup completes and host-precedes every run arm without interleaving any peer run or admitting
- * uncited mutations before the arms, tokens are distinct, and no exchange of a run (or uncited mutation) carries
- * another run's token. Returns each arm's own run token (folded out of arm target/body identity, beside the canary).
- */
-function freshStateTokens(
-  views: readonly RunView[],
-  forgedEx: readonly H.ProtocolExchange[],
-  transcript: readonly H.ProtocolExchange[],
-  witnessValues: readonly string[],
-): Map<MixedRaceArm, string> | MixedCode {
-  const tokens: string[] = []
-  const setups: H.ProtocolExchange[] = []
-  for (const v of views) {
-    const [x, tok] = [v.run.freshSetup?.exchange, H.cleanStr(v.run.freshSetup?.token)]
-    const st = x ? H.targetOf(x) : null
-    const armOrigin = H.targetOf(v.arms[0]!.exchange)!.origin
-    if (
-      !x ||
-      !st ||
-      !H.isMutating(st) ||
-      st.origin !== armOrigin ||
-      !timed(x) ||
-      !H.isAccepted(x) ||
-      tok.length < MIN_WITNESS_CHARS
-    )
-      return 'fresh_state_unattested'
-    const responseMinted = H.leafPathsEqual(x.responseJson, tok).length > 0
-    const requestAttested = payloadCarriesVerbatim(x, tok) && !headerCarries(x, tok)
-    if (!responseMinted && !requestAttested) return 'fresh_state_unattested'
-    if (
-      witnessValues.some(
-        val => H.requestCarries(x, val) || H.leafPathsEqual(x.responseJson, val).length > 0,
-      )
-    )
-      return 'fresh_state_unattested'
-    const arms = v.arms.map(armEx)
-    const order = sealRace([x, ...arms])
-    if (!order || !arms.every(a => hostBefore(order, x, a)) || (x.endedAtMs as number) > t0(arms))
-      return 'fresh_state_unattested'
-    tokens.push(tok)
-    setups.push(x)
-  }
-  const setupKey0 = foldRequestKey(setups[0]!, null, tokens[0]!)
-  if (setups.some((s, i) => foldRequestKey(s, null, tokens[i]!) !== setupKey0))
-    return 'fresh_state_unattested'
-  if (new Set(tokens).size !== tokens.length) return 'serial_not_fresh_state'
-  const ids = [...views.flatMap(v => v.cited), ...forgedEx, ...setups].map(x =>
-    H.cleanStr(x.exchangeId),
-  )
-  if (new Set(ids).size !== ids.length) return 'arm_reuse'
-  for (const [i, v] of views.entries()) {
-    const own = [setups[i]!, ...v.cited]
-    for (const tok of tokens.filter((_, j) => j !== i)) {
-      if (own.some(x => H.requestCarries(x, tok))) return 'fresh_state_reused'
-      if (H.leafPathsEqual(setups[i]!.responseJson, tok).length > 0) return 'fresh_state_reused'
-    }
-  }
-  for (const [i, a] of views.entries()) {
-    const fa = [setups[i]!, ...a.cited]
-    for (let j = i + 1; j < views.length; j++) {
-      const fb = [setups[j]!, ...views[j]!.cited]
-      if (t0(fa) < t1(fb) && t0(fb) < t1(fa)) return 'twins_interleaved'
-    }
-  }
-  const knownIds = new Set(ids)
-  for (const ex of transcript) {
-    if (knownIds.has(H.cleanStr(ex.exchangeId)) || !H.isMutating(H.targetOf(ex)!)) continue
-    if (tokens.some(tok => H.requestCarries(ex, tok))) return 'fresh_state_reused'
-    for (const [i, v] of views.entries()) {
-      const full = [setups[i]!, ...v.cited]
-      if ((ex.endedAtMs as number) > t0(full) && (ex.startedAtMs as number) < t1(full))
-        return 'intervening_mutation'
-      const wView = sealRace([setups[i]!, ...v.cited, ex])
-      if (
-        !wView ||
-        (!hostBefore(wView, ex, setups[i]!) && !v.cited.every(c => hostBefore(wView, c, ex)))
-      )
-        return 'intervening_mutation'
-    }
-  }
-  return new Map(views.flatMap((v, i) => v.arms.map(a => [a, tokens[i]!] as const)))
-}
-
 type Pair = readonly [H.ProtocolExchange, H.ProtocolExchange]
 /** C-BIND-2: every cited twin (arm or readback) decodes to its parallel counterpart's operation via `bindEvidence`. */
 function bindTwins(views: readonly RunView[], arms: readonly Pair[]) {
@@ -666,7 +511,7 @@ function bindTwins(views: readonly RunView[], arms: readonly Pair[]) {
 
 /** Twin request identity modulo the arm's canary (`persisted_canary`) and its own run's attested fresh-state token. */
 const opKey = (a: MixedRaceArm, canary: boolean, token: string): string =>
-  foldRequestKey(a.exchange, canary ? H.cleanStr(a.witnessValue) : null, token)
+  foldRequestKey(a.exchange, canary ? H.cleanStr(a.witnessValue) : null, token, FRESH_READINGS)
 const distinct = (xs: readonly (string | null | undefined)[]): number =>
   new Set(xs.filter((x): x is string => !!x)).size
 
@@ -735,6 +580,7 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
       forgedEx,
       input.transcript as readonly H.ProtocolExchange[],
       values,
+      FRESH_READINGS,
     )
     if (typeof own === 'string') return fail(own)
     const key = keyOf(own)
@@ -775,6 +621,7 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
     forgedEx,
     input.transcript as readonly H.ProtocolExchange[],
     values,
+    FRESH_READINGS,
   )
   if (typeof own === 'string') return fail(own)
   const key = keyOf(own)
