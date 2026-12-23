@@ -77,13 +77,22 @@ describe('fork-vs-live text matches the host fork custody', () => {
   it('explore: every persona on a fork, the recon lane without one', () => {
     assert.equal(custody(bound).exploreSendableAll, true)
     assert.equal(custody(unbound).exploreSendableAll, false)
-    assert.match(ROUND_TARGET_FACT, /disposable copy of the target \(any persona, writes discarded\)/)
-    assert.match(ROUND_TARGET_FACT, /Off-lab, or when the lab cannot fork, explore reaches the live target too/)
+    assert.match(
+      ROUND_TARGET_FACT,
+      /disposable copy of the target \(any persona, writes discarded\)/,
+    )
+    assert.match(
+      ROUND_TARGET_FACT,
+      /Off-lab, or when the lab cannot fork, explore reaches the live target too/,
+    )
     assert.match(CORE, /any persona on a lab fork; without a fork, \[prove-only\] personas/)
   })
 
   it('prove: a proof round dials the live target even on a forkable lab', () => {
-    const dial = roundHopDialOf({ fork: newRoundForkLedger(exploreForkStateOf(bound, false)) }, origin)
+    const dial = roundHopDialOf(
+      { fork: newRoundForkLedger(exploreForkStateOf(bound, false)) },
+      origin,
+    )
     assert.equal(dial.kind, 'canonical')
     assert.equal(hopCustodyOf({ onCounter: undefined }, false, dial), 'isolated_prove')
     assert.match(ROUND_TARGET_FACT, /a kovo\.prove round sends to the live target/)
@@ -109,7 +118,10 @@ describe('one kovo-run form, newPage and the 2x-run rule', () => {
   it('the documented routing is the real one: a kovo.prove script proves, any other explores', () => {
     assert.equal(classifyUnifiedKovoRun({}, 'await kovo.prove({ probe: r })'), 'prove_inline')
     assert.equal(classifyUnifiedKovoRun({}, "await alice.fetch('/')"), 'explore')
-    assert.match(CORE, /A script calling kovo\.prove\(\.\.\.\) runs TWICE on the live target with fresh mints and no reset/)
+    assert.match(
+      CORE,
+      /A script calling kovo\.prove\(\.\.\.\) runs TWICE on the live target with fresh mints and no reset/,
+    )
     assert.match(CORE, /Any other script explores once\./)
   })
 
