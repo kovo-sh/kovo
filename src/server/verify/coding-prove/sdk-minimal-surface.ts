@@ -81,8 +81,10 @@ const MINIMAL_KOVO_MEMBERS: readonly MinimalMember[] = [
   {
     name: 'settle',
     doc: 'Poll a read thunk until the target state settles (async jobs, eventual consistency).',
+    // A generic property signature (`readonly settle: <R>(...)`), rendered pre-wrapped as oxfmt prints it.
     declaration:
-      'settle(read: () => Promise<Response>, opts?: { timeoutMs?: number }): Promise<Response>',
+      'readonly settle: <R>(\n    read: () => R | Promise<R>,\n    opts?: KovoSettleOptions<Awaited<R>>,\n  ) => ' +
+      'Promise<KovoSettleResult<Awaited<R>>>',
   },
 ]
 
@@ -187,6 +189,25 @@ const DTS_PROVE_RESULT = `export interface KovoProveResult {
 }
 `
 
+/** The live \`kovo.settle\` option and result types (the sandbox's \`roundSettleApi\`; D3: no \`timeoutMs\` alias). */
+const DTS_SETTLE_TYPES = `/** \`until\`: a stop-hint over each read's value (a repeatable \`Response\`); it sends no request. */
+export interface KovoSettleOptions<R> {
+  windowMs?: number
+  until?: (value: R) => boolean | Promise<boolean>
+}
+
+/** Why the poll stopped, its clamped budget, and every read in issue order (the host seals the series). */
+export interface KovoSettleResult<R> {
+  readonly outcome: 'converged' | 'until_met' | 'budget_exhausted' | 'aborted'
+  readonly budgetMs: number
+  readonly reads: ReadonlyArray<{
+    readonly atMs: number
+    readonly digest: string
+    readonly value: R
+  }>
+}
+`
+
 /**
  * The minimal `kovo.d.ts` (module form; the sandbox wraps it in `declare global`): the 8 members, the user surface
  * and one `kovo.prove` spec per auto-discovered oracle projector.
@@ -207,6 +228,7 @@ export type KovoProveSpec =
 ${families.flatMap(f => proveSpecLines(f, PROJECTORS[f])).join('\n')}
 
 ${DTS_PROVE_RESULT}
+${DTS_SETTLE_TYPES}
 /** The 8-member \`kovo\` global. */
 export interface Kovo {
 ${members.join('\n')}

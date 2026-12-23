@@ -261,6 +261,23 @@ export interface KovoProveResult {
   readonly reasonCode: string | null
 }
 
+/** `until`: a stop-hint over each read's value (a repeatable `Response`); it sends no request. */
+export interface KovoSettleOptions<R> {
+  windowMs?: number
+  until?: (value: R) => boolean | Promise<boolean>
+}
+
+/** Why the poll stopped, its clamped budget, and every read in issue order (the host seals the series). */
+export interface KovoSettleResult<R> {
+  readonly outcome: 'converged' | 'until_met' | 'budget_exhausted' | 'aborted'
+  readonly budgetMs: number
+  readonly reads: ReadonlyArray<{
+    readonly atMs: number
+    readonly digest: string
+    readonly value: R
+  }>
+}
+
 /** The 8-member `kovo` global. */
 export interface Kovo {
   /** The target origin; `new URL(path, kovo.origin)` builds absolute URLs. */
@@ -278,5 +295,8 @@ export interface Kovo {
   /** Carry a value read at a JSON pointer of `res` into a later arm, recording its provenance. */
   chain(res: Response, pointer: string, opts: { from: KovoUser }): Promise<string>
   /** Poll a read thunk until the target state settles (async jobs, eventual consistency). */
-  settle(read: () => Promise<Response>, opts?: { timeoutMs?: number }): Promise<Response>
+  readonly settle: <R>(
+    read: () => R | Promise<R>,
+    opts?: KovoSettleOptions<Awaited<R>>,
+  ) => Promise<KovoSettleResult<Awaited<R>>>
 }

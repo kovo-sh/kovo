@@ -5,7 +5,7 @@
  * ref-amplified, or dangling-ref streams never read as `success` data.
  */
 import { authWireGrammarSink } from './auth-sink-custody.ts'
-import { bareNavigationDirective } from './flight-row-classify.ts'
+import { bareNavigationDirective, navigationMembers } from './flight-row-classify.ts'
 import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
 import {
   type HeaderBag,
@@ -372,7 +372,11 @@ function classifyFlightObjectRow(
     }
   }
 
-  if (!hasAnyError) return 'data'
+  // A mixed row carrying an auth-sink navigation member is ambiguous (denial or data): fail closed, never served data.
+  if (!hasAnyError)
+    return navigationMembers(obj).some(t => isAuthRedirectTarget(t, requestOrigin))
+      ? 'error'
+      : 'data'
   if (explicitlySucceeded || hasNonEmptyDataPayload(obj)) return 'error'
   return hasExplicitAuthSignal ? 'auth_denial' : 'error'
 }
@@ -445,13 +449,14 @@ function classifyFlightJsonRow(
       : isObj
         ? classifyFlightObjectRow(parsed as Record<string, unknown>, requestOrigin)
         : 'data'
+  const obj = parsed as Record<string, unknown>
+  // An explicit-success row vetoes a sibling denial even when it classifies `error` (e.g. a mixed auth-link row).
+  if (isObj && (obj.ok === true || obj.success === true)) res.sawExplicitSuccessRow = true
   if (rowCls === 'auth_redirect') res.sawAuthRedirect = true
   else if (rowCls === 'auth_denial') res.sawRscAuthDenial = true
   else if (rowCls === 'error') res.sawRscError = true
   else {
     res.sawDataRow = true
-    const obj = parsed as Record<string, unknown>
-    if (isObj && (obj.ok === true || obj.success === true)) res.sawExplicitSuccessRow = true
     if (res.firstDataValue === undefined) res.firstDataValue = parsed
   }
 }

@@ -30,6 +30,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'fork',
     'openWsSockets',
     'proveCalls',
+    'settleSeries',
   ])
   const detached = (v: unknown): boolean =>
     v !== null &&

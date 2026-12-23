@@ -55,6 +55,8 @@ import {
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
 
+const FORKABLE = { kind: 'fork_available' } as const
+
 const TABLES = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
 const NOW = 1_000_000
 
@@ -437,7 +439,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       ORIGIN,
       'shared_recon_destructive_refused',
     )
-    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/12')
+    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/12', FORKABLE)
     const open = withRefusedWriteFrontier(UNTRACKED_COVERAGE_FACTS, frontier).openFrontier()
     assert.deepEqual(
       open.tier0Open.map(l => l.key),

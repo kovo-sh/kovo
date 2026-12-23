@@ -145,4 +145,59 @@ describe('kovo.settle in a real proof round (fake clock)', () => {
     `)
     assert.deepEqual(out['codes'], Array(4).fill('sandbox_api_misuse'))
   })
+
+  test('until: a stop-hint re-reads the repeatable Response and ends a queued series; the host seals it', async t => {
+    const r = round(t, queuedTarget(), { oracle: 'compute_expr' })
+    const out = await r.drive(`
+      await kovo.http('alice', '/jobs', { method: 'POST', json: {} })
+      const s = await kovo.settle(() => kovo.http('alice', '/jobs/j1'), {
+        windowMs: 60000,
+        until: async res => {
+          const a = await res.json()
+          const b = await res.clone().json()
+          const txt = await res.text()
+          return a.state === 'done' && b.state === 'done' && JSON.parse(txt).state === 'done'
+        },
+      })
+      return JSON.stringify({
+        outcome: s.outcome,
+        reads: await Promise.all(s.reads.map(r => r.value.json())),
+        again: await s.reads.at(-1).value.json(),
+      })
+    `)
+    assert.equal(out['outcome'], 'until_met')
+    assert.deepEqual(out['reads'], [{ state: 'queued' }, { state: 'queued' }, { state: 'done' }])
+    assert.deepEqual(out['again'], { state: 'done' })
+    assert.equal(r.state.settleSeries.length, 1)
+    const [series] = r.state.settleSeries
+    assert.equal(series!.outcome, 'until_met')
+    assert.deepEqual(
+      series!.exchangeIds,
+      r.state.exchanges.slice(1).map(e => e.exchangeId),
+    )
+    assert.ok(r.counters.includes('coding_prove.settle.until_met'))
+  })
+
+  test('until misuse fails closed: a non-function, a non-boolean result, a request inside until', async t => {
+    const r = round(t, queuedTarget(), { oracle: 'compute_expr' })
+    const out = await r.drive(`
+      const codes = []
+      const read = () => kovo.http('alice', '/jobs/j1')
+      for (const until of [5, () => 'yes', async () => (await kovo.http('alice', '/jobs/j1')).ok]) {
+        try { await kovo.settle(read, { until }); codes.push('ok') } catch (e) { codes.push(e.reasonCode) }
+      }
+      return JSON.stringify({ codes })
+    `)
+    assert.deepEqual(out['codes'], Array(3).fill('sandbox_api_misuse'))
+  })
 })
+
+/** A queued job: two identical `queued` reads (digest convergence would stop there) before it lands. */
+function queuedTarget(): Send {
+  let reads = 0
+  const series = ['{"state":"queued"}', '{"state":"queued"}', '{"state":"done"}']
+  return req => {
+    if (req.method === 'POST') return { status: 202, body: '{"id":"j1"}' }
+    return { status: 200, body: series[Math.min(reads++, series.length - 1)]! }
+  }
+}

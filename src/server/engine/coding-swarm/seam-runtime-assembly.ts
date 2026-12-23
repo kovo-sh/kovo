@@ -58,6 +58,7 @@ import { readTurnUsage } from '../../core/usage/turn-usage.ts'
 import { PrincipalScopeDeniedError } from '../proxy-grid.ts'
 import type { RuntimeCoverageBinding } from '../runtime-coverage-binding.ts'
 import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
+import { forkFactOf } from './refused-write-lead.ts'
 import {
   resendScopeOf,
   resolveOriginRecoveryPolicies,
@@ -386,7 +387,10 @@ export function createSeamSend(
           ))
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
-      if (refusal) recordSharedReconRefusal(refusal, req.caller, wire.method, url.pathname)
+      if (refusal) {
+        const fork = forkFactOf(st.seam.v9ForkUniverse)
+        recordSharedReconRefusal(refusal, req.caller, wire.method, url.pathname, fork)
+      }
       if (refusal) refuse(refusal)
       if (err instanceof BrokerThrottled) st.bump('broker.throttled')
       throw err

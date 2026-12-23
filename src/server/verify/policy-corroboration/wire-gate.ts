@@ -33,7 +33,11 @@ import {
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
-import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
 
 export type Tier2WireGateReason =
   | 'wire_read_lacks_counterparty_data'
@@ -222,10 +226,10 @@ function readGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGat
           `no host-minted counterparty canary (${canaries.length} minted) on the probe response`,
         )
   }
-  if (isRbacOracle(snapshot.oracle))
+  if (isRbacOracle(kisOracleIdentityOf(snapshot)))
     return refuse(
       'wire_read_lacks_counterparty_data',
-      `${snapshot.oracle} read without a host-minted restricted counterparty canary`,
+      `${kisOracleIdentityOf(snapshot)} read without a host-minted restricted counterparty canary`,
     )
   const anchor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.anchor)
   if (
@@ -250,7 +254,7 @@ function controlGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2Wire
   const probeOp = operationOf(probe, snapshot.opId)
   const ids = [
     ...(typeof claims.privilegedControl === 'string' ? [claims.privilegedControl] : []),
-    ...(isRbacOracle(snapshot.oracle) ? claims.controls : []),
+    ...(isRbacOracle(kisOracleIdentityOf(snapshot)) ? claims.controls : []),
   ]
   for (const id of ids) {
     const ctrl = snapshot.facts.find(f => f.exchangeId === id)

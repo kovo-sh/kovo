@@ -9,7 +9,7 @@
  *     probe inside the granted prefix read as a `parent_prefix_escape`.
  * `readSignedCloudUrl` now types the reading (`signed` | `ambiguous_dot_segment_key` | `not_signed`) and any arm
  * carrying an ambiguous signed URL rejects `signed_url_ambiguous_key`. Clean twins (plain keys) keep confirming.
- * Closed loop: clean-twin Family O (`scripts/lib/clean-twin-mutators-r305-signed-url.mts`) reproduces both P0s.
+ * Closed loop: clean-twin Family P (`scripts/lib/clean-twin-mutators-r305-signed-url.mts`) reproduces both P0s.
  * Rejecting FP corpus pin: `tests/parity/corpus/r305-o56-a1-dot-segment-control-3f1861320b2f-fp.json`.
  */
 import assert from 'node:assert/strict'
@@ -151,9 +151,9 @@ describe('signed_url_mint: an ambiguous dot-segment signed URL poisons the arm (
   })
 })
 
-describe('clean-twin Family O: dot-segment signed URL in a negative control (@kernel)', () => {
+describe('clean-twin Family P: dot-segment signed URL in a negative control (@kernel)', () => {
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
-    v => mutatorCategoryOf(v.name) === 'r305_o_signed_url_key_reading',
+    v => mutatorCategoryOf(v.name) === 'r305_p_signed_url_key_reading',
   )
   const seeds: readonly FuzzSubject[] = [
     { kind: 'oracle_input', oracle: 'signed_url_mint', input: unauth({ error: 'unauthorized' }) },

@@ -21,7 +21,7 @@
  *      so a distinct target object is never dropped as a duplicate.
  * Every admitted lead persists: no pre-persistence count cap exists here. The registered Tier 2 budget
  * (`TIER2_JUDGED_BUDGET.maxCalls`) bounds the attorney calls the Judged pass spends on the open leads, not which leads
- * are recorded. A causal capsule's oracle identity is its causal family (`leadOracleOf`): one family's refutation or
+ * are recorded. A causal capsule's oracle identity is its causal family (`kisOracleIdentityOf`): one family's refutation or
  * confirmation never speaks for another family the same `causal_authz` capsule tag carries.
  * Never emits a finding, verdict, or receipt.
  */
@@ -43,7 +43,11 @@ import {
 import { bindEvidence, operationRequirement } from '../../kernel/support/evidence-binding.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
-import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
 import type { CausalProofFamily } from '../../kernel/index.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import {
@@ -375,13 +379,6 @@ function anonVetoScopeOf(s: KernelInputSnapshotV1): AnonVetoScope {
   return 'access_control_or_tenancy'
 }
 
-/**
- * The oracle identity a row's refutation, confirmation and lead speak for: a causal capsule's causal family (every
- * causal family persists under the one `causal_authz` tag), else the persisted oracle.
- */
-const leadOracleOf = (s: KernelInputSnapshotV1): string =>
-  s.causal !== undefined ? s.causal.family : s.oracle
-
 function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
   const op = probe ? operationOf(probe, s) : null
@@ -392,7 +389,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     anonDeniedOnSameObject: anon.some(
       f => isDenied(f.status) && f.path === probe.path && operationOf(f, s) === op,
     ),
-    oracle: leadOracleOf(s),
+    oracle: kisOracleIdentityOf(s),
     bodyless204WriteNoReadback: isBodyless204WriteNoReadback(s, probe),
     policyPremiseVerified:
       s.policyPremise !== null &&
@@ -426,7 +423,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
 const summaryOf = (row: SealedKisRow): WireLeadRowSummary => ({
   id: row.id,
   outcome: row.snapshot.outcome,
-  oracle: leadOracleOf(row.snapshot),
+  oracle: kisOracleIdentityOf(row.snapshot),
   reasonCode: rowCode(row.snapshot),
   missingFact: row.snapshot.verdict.missingFact ?? null,
   bound: boundSummaryOf(row.snapshot),

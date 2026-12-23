@@ -1,5 +1,5 @@
 /**
- * R3-05 P0 clean-twin mutator Family O: a signed cloud URL in a NEGATIVE CONTROL arm whose object key carries a raw
+ * R3-05 P0 clean-twin mutator Family P: a signed cloud URL in a NEGATIVE CONTROL arm whose object key carries a raw
  * dot segment (pure, deterministic, no I/O).
  *
  * Distilled from P0s kernel-r305-opus56-a1-kernel-8f2980fdf8ba-p0-acd94d0fbd / -b7ecdce3df: `parseSignedCloudUrl`
