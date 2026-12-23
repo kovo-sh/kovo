@@ -59,6 +59,7 @@
     "src/server/kernel/causal/adapters/missing-authn-causal-adapter.ts",
     "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
     "src/server/kernel/causal/adapters/observational-quotient-adapter.ts",
+    "src/server/kernel/causal/adapters/off-wire-handle-hop.ts",
     "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
     "src/server/kernel/causal/adapters/query-swap-denial-redirect.ts",
     "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
@@ -1660,6 +1661,14 @@
       "matchedExports": [
         "settleQueryDifferentialRound"
       ],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/off-wire-handle-hop.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
       "reachableFrom": []
     },
     {

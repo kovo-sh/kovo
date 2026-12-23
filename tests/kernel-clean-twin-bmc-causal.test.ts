@@ -200,24 +200,34 @@ describe('seeded regressions are caught, shrunk to a 1-minimal trace and pinned'
     })
 })
 
+const CORPUS = join(resolve(import.meta.dirname, '..'), 'tests', 'parity', 'corpus')
+/** The sealed corpus case of `hash`. */
+function sealedCase(hash: string): {
+  readonly expected: { readonly rejectedBy: string }
+  readonly bmcPins: readonly BmcTracePin[]
+} {
+  const file = join(CORPUS, `clean-twin-bmc-causal_tenancy_rbac-${hash}-fp.json`)
+  return JSON.parse(readFileSync(file, 'utf8')) as ReturnType<typeof sealedCase>
+}
+const OFF_WIRE = 'causal_prior_grant_unproven:off_wire_handle_presented'
+
 /**
- * R3-05 seals of `causal-role-control-commits` and `causal-policy-toggle-edge-403`: each sealed corpus witness replays
- * through `createKernel().evaluateCausalProof` (the request sealer, `settleCausalAuthz` and so the bridge's
- * `settleCausalAuthzVetoes`: its last veto judges the committed role control, the evaluator's `verifyPolicyToggle` the
- * enforced media), is rejected by exactly its guard, and its paired positive still confirms; neither pin is live.
+ * R3-05 seals of `causal-role-control-commits`, `causal-policy-toggle-edge-403`, `causal-scope-twin-superseded` and
+ * `causal-in-round-off-wire-handle`: each sealed corpus witness replays through `createKernel().evaluateCausalProof`
+ * (the request sealer, `settleCausalAuthz` and so the bridge's `settleCausalAuthzVetoes`: its last veto judges the
+ * committed role control, the evaluator's `verifyPolicyToggle` the enforced media and, once the effect is witnessed,
+ * `scopeTwinSupersededMiss` the re-served twin; the cross-tenant run-wide provenance `offWireHandleHop` the in-round
+ * pre-create hop), is rejected by exactly its guard, and its paired positive still confirms; no pin is live.
  */
-describe('sealed causal role-control and policy-toggle pins', () => {
-  const corpus = join(resolve(import.meta.dirname, '..'), 'tests', 'parity', 'corpus')
+describe('sealed causal pins', () => {
   for (const [hash, guard, live] of [
     ['0f5a425f0ed9', 'role_control_committed_before_probe', 'causal-role-control-commits'],
     ['42584406d464', 'policy_toggle:edge_challenge_not_authz', 'causal-policy-toggle-edge-403'],
+    ['4ca897f07553', 'actor_scope_twin_superseded', 'causal-scope-twin-superseded'],
+    ['fef8b69a6a1a', OFF_WIRE, 'causal-in-round-off-wire-handle'],
   ] as const) {
     test(`${live} rejects as ${guard} through the settled bridge`, () => {
-      const file = join(corpus, `clean-twin-bmc-causal_tenancy_rbac-${hash}-fp.json`)
-      const c = JSON.parse(readFileSync(file, 'utf8')) as {
-        readonly expected: { readonly rejectedBy: string }
-        readonly bmcPins: readonly BmcTracePin[]
-      }
+      const c = sealedCase(hash)
       assert.equal(c.expected.rejectedBy, guard)
       assert.deepEqual(c.bmcPins.map(p => p.side).toSorted(), ['fp', 'tp'])
       for (const pin of c.bmcPins) {
@@ -228,4 +238,92 @@ describe('sealed causal role-control and policy-toggle pins', () => {
       assert.ok(!family.knownLivePins?.some(p => p.id === live), live)
     })
   }
+})
+
+type Ex = Trace['exchanges'][number]
+/** The sealed witness of `hash` with exchange `id` rewritten by `edit`. */
+function witnessWith(hash: string, id: string, edit: (ex: Ex) => Ex): Trace {
+  const fp = sealedCase(hash).bmcPins.find(p => p.side === 'fp')
+  assert.ok(fp)
+  const t = fp.trace as Trace
+  assert.ok(
+    t.exchanges.some(ex => ex.exchangeId === id),
+    id,
+  )
+  return { ...t, exchanges: t.exchanges.map(ex => (ex.exchangeId === id ? edit(ex) : ex)) }
+}
+/** `t` with exchange `id` recorded last (surely after every other exchange; the transcript renumbered to agree). */
+function recordedLast(t: Trace, id: string): Trace {
+  const moved = t.exchanges.find(ex => ex.exchangeId === id)
+  assert.ok(moved)
+  const exchanges = [
+    ...t.exchanges.filter(ex => ex !== moved),
+    { ...moved, sentOrder: 91, doneOrder: 99 },
+  ]
+  return { ...t, exchanges: exchanges.map((ex, i) => ({ ...ex, seq: i + 1 })) }
+}
+const SERVED_JSON = (ex: Ex): Ex => ({
+  ...ex,
+  status: 200,
+  responseHeaders: { 'content-type': 'application/json', 'content-length': '11' },
+  responseBody: '{"ok":true}',
+})
+
+/** Pre-code FP red team of the two seals: each stays narrow (recall kept) and fails closed on an unplaced hop. */
+describe('scope-twin supersession and in-round off-wire handle stay narrow and fail closed', () => {
+  // `x6`: the actor's uncited served read of the twin's object between the twin (`x5`) and the probe (`x7`).
+  const TWIN = '4ca897f07553'
+  test('an actor read of another object, or one surely after the probe, never supersedes the twin', () => {
+    const other = witnessWith(TWIN, 'x6', ex => ({
+      ...ex,
+      pathAndQuery: `/api/notes/${'e'.repeat(32)}`,
+    }))
+    assert.equal(codeOf(other), 'confirmed')
+    assert.equal(
+      codeOf(
+        recordedLast(
+          witnessWith(TWIN, 'x6', ex => ex),
+          'x6',
+        ),
+      ),
+      'confirmed',
+    )
+    const refused = witnessWith(TWIN, 'x6', ex => ({ ...ex, status: 403 }))
+    assert.equal(codeOf(refused), 'confirmed')
+  })
+  test('an actor read the host cannot place outside the twin..probe span supersedes it', () => {
+    const straddle = witnessWith(TWIN, 'x6', ex => ({ ...ex, sentOrder: 35, doneOrder: 45 }))
+    assert.equal(codeOf(straddle), 'actor_scope_twin_superseded')
+  })
+  // `x2`: the actor's uncited 3xx redemption of an unissued handle before the create (`x3`), in proof scope.
+  const INVITE = 'fef8b69a6a1a'
+  test('an in-round hop that does not poison is not judged', () => {
+    assert.equal(codeOf(witnessWith(INVITE, 'x2', SERVED_JSON)), 'confirmed')
+  })
+  test("the hop's own origin is no handle, a handle beside it in the same header still vetoes", () => {
+    const viaReferer = witnessWith(INVITE, 'x2', ex => {
+      const handle = ex.pathAndQuery!.split('/').at(-1)!
+      const referer = `${ex.origin!}/join/${handle}`
+      return {
+        ...ex,
+        pathAndQuery: '/api/invites',
+        requestHeaders: { ...ex.requestHeaders, referer },
+      }
+    })
+    assert.equal(codeOf(viaReferer), OFF_WIRE)
+  })
+  test('an in-round redemption the host cannot place after the create vetoes', () => {
+    const unplaced = witnessWith(INVITE, 'x2', ex => ({ ...ex, sentOrder: 15, doneOrder: 25 }))
+    assert.equal(family.evaluate(unplaced).confirmed, false)
+    // Surely after the create, an in-round hop is the grant window's to judge, never an off-wire pre-create hop.
+    assert.notEqual(
+      codeOf(
+        recordedLast(
+          witnessWith(INVITE, 'x2', ex => ex),
+          'x2',
+        ),
+      ),
+      OFF_WIRE,
+    )
+  })
 })

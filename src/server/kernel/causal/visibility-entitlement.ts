@@ -22,7 +22,12 @@
  */
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
-import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
+import {
+  type CustodyArm,
+  type FactEvidenceProjection,
+  foldSealedOutcome,
+  outcomeAdmits,
+} from '../support/typed-outcome.ts'
 import { isCreditedForbidden } from './policy-toggle.ts'
 import type {
   RoleWithheldEntitlement,
@@ -72,6 +77,11 @@ const QUIET_TWIN_FIRST = all(
   need({ kind: 'before', a: 'twin', b: 'probe' }, 'actor_scope_twin_unordered'),
   quiet('twin', 'probe', 'otherWrites', 'actor_scope_twin_window_intruded'),
 )
+// R3-05: the actor's own request the twin refused, served again (an uncited exchange, judged against the twin).
+const TWIN_RE_SERVED = need(
+  { kind: 'same', a: 'twin', b: 'read', axis: ['origin', 'principal', 'object'] },
+  'actor_scope_twin_read_unbound',
+)
 export type SameTenantCode =
   | CodesOf<typeof PRINCIPAL_CONTRAST>
   | CodesOf<typeof SCOPE_TWIN>
@@ -89,7 +99,23 @@ export type SameTenantMiss =
   | { readonly kind: 'obligation'; readonly unsat: ObligationUnsat<SameTenantCode> }
   | { readonly kind: 'actor_scope_twin_object_unbound' }
   | { readonly kind: 'actor_scope_twin_not_denied' }
+  | { readonly kind: 'actor_scope_twin_superseded' }
   | { readonly kind: 'projection_custody_elsewhere' }
+
+/** The twin misses: the entitlement's own (typed `actor_entitlement`) reasons, never a peer denial's. */
+type ScopeTwinMiss = Extract<
+  SameTenantMiss,
+  {
+    readonly kind:
+      | 'actor_scope_twin_object_unbound'
+      | 'actor_scope_twin_not_denied'
+      | 'actor_scope_twin_superseded'
+  }
+>
+export const isScopeTwinMiss = (m: SameTenantMiss): m is ScopeTwinMiss =>
+  m.kind === 'actor_scope_twin_object_unbound' ||
+  m.kind === 'actor_scope_twin_not_denied' ||
+  m.kind === 'actor_scope_twin_superseded'
 
 const miss = (m: SameTenantMiss): SameTenantMiss => Object.freeze(m)
 
@@ -164,6 +190,30 @@ function scopeTwinMiss(
   return media !== null && media === responseContentType(p, probe)
     ? null
     : miss({ kind: 'actor_scope_twin_not_denied' })
+}
+
+/**
+ * R3-05: the cited scope twin `twin` (`null`: the entitlement cites none) no longer stands. An exchange other than the
+ * twin and the probe re-serves the twin's own request (same origin, principal and object), its outcome not ruled out
+ * `ok` (an unsealed one admits it), and the host does not surely place it outside `(twin, probe)`: the application let
+ * the actor in after the cited refusal. The evaluator judges it once the effect is witnessed (its stage order).
+ */
+export function scopeTwinSupersededMiss(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  twin: CustodyArm | null,
+): SameTenantMiss | null {
+  if (twin === null) return null
+  const reServed = p.facts.some(fact => {
+    const x = p.arm(fact)
+    if (x === null || x === probe || x === twin) return false
+    if (p.view.order(x.ref, twin.ref) === 'before' || p.view.order(probe.ref, x.ref) === 'before')
+      return false
+    if (!outcomeAdmits(foldSealedOutcome(p.view, x.ref), 'ok', 'veto')) return false
+    const arms = { twin: twin.fact.exchangeId, read: x.fact.exchangeId }
+    return evaluateObligationTree(TWIN_RE_SERVED, p.view, { arms, groups: {} }).ok
+  })
+  return reServed ? miss({ kind: 'actor_scope_twin_superseded' }) : null
 }
 
 /**
