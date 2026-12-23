@@ -1,6 +1,6 @@
 /**
  * C98 M1a: the run-shared route ledger. Every explore round of every worker (Root and sub-workers) folds its
- * host-recorded exchanges into ONE run-scoped `(method, pathTemplate)` index and appends one raw JSONL line per
+ * host-recorded exchanges into ONE run-scoped `(method, pathTemplate[#protocol-op])` index and appends one raw JSONL line per
  * exchange to `/kovo-shared/route-ledger.jsonl` (`O_APPEND`, never rewritten: workers slice it with `jq` / `rg`).
  *
  * A fold returns the arithmetic differentials the new exchanges opened, within one round or across rounds and workers
@@ -25,7 +25,6 @@
  * (`route_ledger.status_split_role_partitioned`): same-role / cross-tenant splits, anonymous 2xx and unproved 2xx
  * writes keep the board.
  */
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
@@ -63,7 +62,8 @@ import { servedSpecOpsOf, type ServedSpecFold, type ServedSpecScan } from './ser
 import { probeObservedMountSpecs, type MountSpecProbePort } from './served-openapi-ops.ts'
 import { assertNever } from './seam-contracts.ts'
 import { MountPrefixSingleFlight } from './mount-prefix-single-flight.ts'
-import { operationMatchesLeadRoute } from './swarm-board.ts'
+import { hopTemplateOf, sameOperation, transportOf } from './route-ledger-operation.ts'
+import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
 import type {
   RouteSighting,
   LedgerPersona,
@@ -210,13 +210,13 @@ export class SwarmRouteLedger {
    * whose prove settled nothing (a refused actor, a setup gap, a transient failure) stays an unprobed route.
    */
   settleProve(d: ProveDisposition): void {
-    if (d.operationKey === null) return
+    if (d.operationKey === null || d.scope.kind === 'no_round') return // no round ran: nothing was proved or judged
     // `METHOD /template oracle` (`proveDispositionOf`): the template carries no space.
     const [method, template, ...rest] = d.operationKey.split(' ') as [string, string, ...string[]]
     const oracle = rest.join(' ')
     const settles = settlesOperation(d)
     if (settles || !isStateChangingMethod(method)) {
-      this.probedFamilies.add(methodClassFamilyOf(method, template)) // a prove opId is `METHOD /path`: no protocol opId
+      this.probedFamilies.add(methodClassFamilyOf(method, template))
       this.provedRoutes.add(`${method} ${template}`)
     }
     if (!settles) return // an actor-scoped denial (one persona's `403`) settles no other persona
@@ -225,7 +225,7 @@ export class SwarmRouteLedger {
     if (oracles.has(oracle)) return
     this.settledOps.set(op, oracles.add(oracle))
     for (const a of this.anomalies.values()) {
-      if (a.retired || !operationMatchesLeadRoute(op, a.route) || !retiredBy(a.retirement, oracle))
+      if (a.retired || !sameOperation(op, a.route) || !retiredBy(a.retirement, oracle))
         continue
       a.retired = true
       this.counter(`wire_lead.retired.${a.kind}`)
@@ -265,9 +265,8 @@ export class SwarmRouteLedger {
     const at = row.endpoint.indexOf(' ')
     const route =
       at < 0 ? null : this.routeKeyOf(row.endpoint.slice(0, at), row.endpoint.slice(at + 1))
-    const entry =
-      route === null ? undefined : this.routes.get(`${route.method} ${route.pathTemplate}`)
-    const sightings = entry === undefined ? [] : [...entry.sightings.values()]
+    const entries = route === null ? [] : this.entriesOn(route)
+    const sightings = entries.flatMap(e => [...e.sightings.values()])
     const detail =
       `owner=${row.owner} oracle=${v.oracle} reason=${v.reasonCode} ${v.witness.note} · ` +
       `sightings: ${sightings.map(renderSighting).join(', ')}`
@@ -375,7 +374,7 @@ export class SwarmRouteLedger {
       return
     }
     this.discovered.add(`${route.method} ${route.pathTemplate}`)
-    if (this.routes.has(`${route.method} ${route.pathTemplate}`)) return // an explore round sent it
+    if (this.entriesOn(route).length > 0) return // an explore round sent it
     const bound = f.visit !== null && f.line !== null
     this.open(
       {
@@ -407,6 +406,12 @@ export class SwarmRouteLedger {
     }
   }
 
+  /** Every sighted operation on one transport route: a browser frame and a matrix row name no protocol op. */
+  private entriesOn(r: { readonly method: string; readonly pathTemplate: string }): RouteEntry[] {
+    const route = `${r.method} ${r.pathTemplate}`
+    return [...this.routes].flatMap(([op, e]) => (transportOf(op) === route ? [e] : []))
+  }
+
   private authTag(persona: string | null): string {
     return persona !== null && this.authenticated.has(persona) ? ':auth' : ':unauth'
   }
@@ -430,7 +435,7 @@ export class SwarmRouteLedger {
     if (this.anomalies.has(key)) return
     const settled = [...this.settledOps].some(
       ([op, oracles]) =>
-        operationMatchesLeadRoute(op, route) && [...oracles].some(o => retiredBy(retirement, o)),
+        sameOperation(op, route) && [...oracles].some(o => retiredBy(retirement, o)),
     )
     if (settled) {
       this.counter('wire_lead.settled_before_post')
@@ -552,7 +557,8 @@ export class SwarmRouteLedger {
       }
       const where = url.origin === targetOrigin ? '' : url.origin
       const method = canonicalMethod(ex.method)
-      const pathTemplate = `${where}${normalizePathTemplate(url.pathname)}`
+      const route = `${where}${normalizePathTemplate(url.pathname)}`
+      const pathTemplate = hopTemplateOf(route, hop)
       const { workerId, roundId } = fold
       const { persona, status, bodyDigest, bytes, exchangeId } = ex
       lines.push(
@@ -560,7 +566,7 @@ export class SwarmRouteLedger {
           workerId,
           roundId,
           method,
-          pathTemplate,
+          pathTemplate: route,
           persona,
           status,
           bytes,
@@ -618,7 +624,10 @@ export class SwarmRouteLedger {
     this.priors.add(hop, workerId, roundId)
     const r = this.routeKeyOf(method, `${hop.origin}${hop.wireRoute}`)
     if (r === null) this.counter('route_ledger.unparsable_exchange_path')
-    else this.sight(r.method, r.pathTemplate, { persona, status, workerId, roundId, exchangeId })
+    else {
+      const template = hopTemplateOf(r.pathTemplate, hop)
+      this.sight(r.method, template, { persona, status, workerId, roundId, exchangeId })
+    }
   }
 
   /** Record one `(persona, status)` sighting of `METHOD template`: `null` when new, else its first sighting. */
@@ -752,45 +761,3 @@ export function renderWireAnomaly(a: WireAnomaly): string {
       return assertNever(a.origin, 'WireAnomalyOrigin')
   }
 }
-
-/** One wire-index line's request facts (`WireIndexRecord` subset); `null` when `method` / `url` are not strings. */
-function wireIndexFrameOf(rec: unknown): {
-  readonly method: string
-  readonly url: string
-  readonly persona: string | null
-  readonly status: number | null
-  readonly visit: string | null
-  readonly line: number | null
-} | null {
-  if (typeof rec !== 'object' || rec === null) return null
-  const r = rec as Readonly<Record<string, unknown>>
-  if (typeof r.method !== 'string' || typeof r.url !== 'string') return null
-  return {
-    method: r.method,
-    url: r.url,
-    persona: typeof r.persona === 'string' ? r.persona : null,
-    status: typeof r.status === 'number' ? r.status : null,
-    visit: typeof r.visit === 'string' && r.visit.trim() !== '' ? r.visit : null,
-    line: typeof r.line === 'number' && Number.isInteger(r.line) && r.line > 0 ? r.line : null,
-  }
-}
-
-/** The bytes of `file` from `offset` to its size at open time. */
-function readFrom(file: string, offset: number): Buffer {
-  const fd = openSync(file, 'r')
-  try {
-    const buf = Buffer.alloc(Math.max(0, fstatSync(fd).size - offset))
-    let filled = 0
-    while (filled < buf.length) {
-      const n = readSync(fd, buf, filled, buf.length - filled, offset + filled)
-      if (n === 0) break
-      filled += n
-    }
-    return buf.subarray(0, filled)
-  } finally {
-    closeSync(fd)
-  }
-}
-
-const isMissingFile = (err: unknown): boolean =>
-  typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT'

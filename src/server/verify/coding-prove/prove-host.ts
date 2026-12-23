@@ -85,6 +85,7 @@ import {
   fileBoundaryOracleCapability,
 } from './prove-file-boundary-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
+import { protocolOpOf } from './prove-request-targets.ts'
 import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
 import { settledRoundTwo, settleRound, verdictOracleOf } from './prove-host-settlement.ts'
 import { withExploreAutoMatrixRows } from './prove-explore-auto-matrix.ts'
@@ -760,6 +761,7 @@ export class CodingProveHost {
     }
     this.core.onCounter?.('coding_prove.confirmed')
     decisive.probe = receiptProbeExchangeIdOf(attempt2.exchanges, r2.receipt)
+    const receiptProbe = attempt2.exchanges.find(e => e.exchangeId === decisive.probe)
     const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
     const receiptExchangeIds = [r1.receipt, r2.receipt].flatMap(r => [...receiptExchangeIdsOf(r)])
     const confirmed = withAutoRefusedThenDoneRows<ProofScriptOutcome>(
@@ -768,7 +770,8 @@ export class CodingProveHost {
         oracle: verdictOracleOf(input.oracle, r2),
         round: 2,
         ...(resolvedPath !== undefined ? { pathTemplate: resolvedPath } : {}),
-        probeMethod: attempt2.exchanges.find(e => e.exchangeId === decisive.probe)?.method ?? null,
+        probeMethod: receiptProbe?.method ?? null,
+        probeProtocolOp: receiptProbe === undefined ? null : protocolOpOf(receiptProbe),
         reasonCode: r2.reasonCode,
         // Same id scheme as the adapter's exchange-evidence `prove` receipts: `<runId>:<exchangeIds>`.
         receiptId: `${this.core.runId}:${[...new Set(receiptExchangeIds)].join('+')}`,
