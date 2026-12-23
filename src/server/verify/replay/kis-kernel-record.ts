@@ -41,9 +41,12 @@ export function recordKernelCall(value: unknown): unknown {
       const toJSON = (v as { toJSON?: unknown }).toJSON
       if (typeof toJSON === 'function') return enc(toJSON.call(v))
       if (Array.isArray(v)) return v.map(x => (x === undefined ? null : enc(x)))
-      const out: Record<string, unknown> = {}
-      for (const [k, x] of Object.entries(v))
-        if (x !== undefined && typeof x !== 'function') out[k] = enc(x)
+      // `fromEntries` defines own properties: `out[k] = x` would run the `__proto__` setter and drop a recorded key.
+      const out: Record<string, unknown> = Object.fromEntries(
+        Object.entries(v)
+          .filter(([, x]) => x !== undefined && typeof x !== 'function')
+          .map(([k, x]) => [k, enc(x)]),
+      )
       return KIS_TAG in out ? tagged('object', { value: out }) : out
     } finally {
       open.delete(v)
