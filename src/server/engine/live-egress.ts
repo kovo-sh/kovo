@@ -58,6 +58,7 @@ import {
   captureV9ExchangeCustody,
   decodeRecordedResponseJson,
   isPersonaOwnedHeader,
+  personaVaultHeaderNames,
   stripNamedSecrets,
   type HostExchangeCustodyMeta,
 } from './exchange-custody-helpers.ts'
@@ -323,9 +324,10 @@ export function toBrokerRequest(
     ...(mounts ? { graphqlMountIndex: mounts } : {}),
   })
   if (!wire.ok) throw new SyntheticWireTargetError(wire)
+  const vaultNames = personaVaultHeaderNames(persona, req.origin)
   const headers: Record<string, string> = Object.fromEntries(
     Object.entries(wire.headers).filter(
-      ([k]) => !usePersona || !isPersonaOwnedHeader(k.toLowerCase()),
+      ([k]) => !usePersona || !isPersonaOwnedHeader(k.toLowerCase(), vaultNames),
     ),
   )
   assertV9BrokerAdmissible(
@@ -395,10 +397,12 @@ export async function executeV9BrokerWebSocket(
   secrets: readonly NamedSecret[],
   req: V9WebSocketRequest,
 ): Promise<BrokerWebsocketResult> {
-  const usePersona = Boolean(req.principalId && grant.personas?.has(req.principalId))
+  const persona = req.principalId ? grant.personas?.get(req.principalId) : undefined
+  const usePersona = persona !== undefined
+  const vaultNames = personaVaultHeaderNames(persona, req.origin)
   const headers = Object.fromEntries(
     Object.entries(req.headers ?? {}).filter(
-      ([k]) => !usePersona || !isPersonaOwnedHeader(k.toLowerCase()),
+      ([k]) => !usePersona || !isPersonaOwnedHeader(k.toLowerCase(), vaultNames),
     ),
   )
   assertV9BrokerAdmissible(

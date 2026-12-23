@@ -5,7 +5,8 @@
  *   - their values never reach an answer, an error or a log line, and never ride a cross-origin redirect;
  *   - a header the app does not need to know who is signed in (a project or team selector beside a cookie or a token) is
  *     never captured, and neither is one no replayed `GET` could prove;
- *   - a request-shaping header, or one a signed-out request already sent, is never captured;
+ *   - an RFC framing header, or one a signed-out request already sent, is never captured;
+ *   - a value two accounts were issued is tenant context: no persona keeps it, even when the app answers 401 without it;
  *   - a throttled sign-in is `rate_limited` with its wait even when the manager is another module copy (production loads
  *     the runtime natively and the RPC handlers from the SSR bundle);
  *   - a session the app still accepts is reused; one it no longer accepts is replaced by one new sign-in.
@@ -29,6 +30,12 @@ import {
   resolveRunPersonas,
 } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import {
+  captureV9ExchangeCustody,
+  isPersonaOwnedHeader,
+  personaVaultHeaderNames,
+} from '../src/server/engine/exchange-custody-helpers.ts'
+import { toBrokerRequest } from '../src/server/engine/live-egress.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -97,7 +104,7 @@ const TOKEN_PAGE: PageScript = {
       client: res.headers.get('client')!,
       uid: res.headers.get('uid')!,
       'x-build': 'b-19Fk3Qz8Wm',
-      // Issued by the sign-in too, but a tenant selector is request shaping, never a credential.
+      // Issued by the sign-in too, but the app answers without it: never a credential.
       'x-workspace-id': data.workspace,
     })
   },
@@ -214,6 +221,7 @@ async function selectorApp(
     readonly answer: (headers: IncomingMessage['headers'], path: string) => number
     readonly page: PageScript
     readonly verifyPath?: string
+    readonly token?: string
   },
 ) {
   const replays: IncomingMessage['headers'][] = []
@@ -226,16 +234,18 @@ async function selectorApp(
       'content-type': 'application/json',
       ...(status === 302 ? { location: req.headers['x-session-token'] ? '/teams' : '/login' } : {}),
     })
-    res.end(JSON.stringify(signIn ? { token: SESSION, projectId: PROJECT } : {}))
+    res.end(JSON.stringify(signIn ? { token: app.token ?? SESSION, projectId: PROJECT } : {}))
   })
   const { verifyPath } = app
   const made = lab(t, [origin], PASSWORD, verifyPath === undefined ? {} : { verifyPath })
   const manager = new PersonaAuthManager(made.options(origin, app.page))
   const signIn = () => manager.authenticatePersona(made.storage, made.projectId, made.personaId)
+  const persona = () =>
+    resolveRunPersonas(made.storage, made.projectId, [made.personaId]).get('ada')!
   /** The credential headers of the persona, and the ones the broker attests on a request of its own. */
-  const custody = async () => {
-    const personas = resolveRunPersonas(made.storage, made.projectId, [made.personaId])
-    const sent = await made.broker.executeHttp(
+  const send = () => {
+    const personas = new Map([['ada', persona()]])
+    return made.broker.executeHttp(
       {
         ...{ origin, method: 'GET', pathAndQuery: '/api/me', followRedirects: false },
         ...{ hopCustody: 'shared_explore', persona: 'ada' },
@@ -246,13 +256,17 @@ async function selectorApp(
       },
       AbortSignal.timeout(5_000),
     )
+  }
+  const custody = async () => {
+    const sent = await send()
+    const personas = new Map([['ada', persona()]])
     return {
       header: buildPersonaHeader(personas.get('ada')!, origin),
       attested: sent.wireCredentialProvenance?.vaultHeaderNames ?? [],
       needles: personaSecrets(personas).map(secret => secret.value),
     }
   }
-  return { signIn, custody, replays }
+  return { origin, persona, signIn, send, custody, replays }
 }
 
 const get =
@@ -356,6 +370,181 @@ test('without a GET that proves it, no issued header is captured', async t => {
   }
 })
 
+test('a short custom session token is captured, and a witness that needs a cookie hands over to a later one', async t => {
+  const short = { 'x-app-sid': 's_19' }
+  const answer = (headers: IncomingMessage['headers'], path: string) =>
+    path !== '/api/boot' && headers['x-app-sid'] === 's_19' ? 200 : 401
+  const boot: PageScript['signedIn'] = send =>
+    send('GET', '/api/boot', { ...short, cookie: 'boot=1' })
+  const pages: Array<{ signedIn: PageScript['signedIn']; verifyPath?: string }> = [
+    { signedIn: get(short) },
+    { signedIn: async (...page) => [await boot(...page), await get(short)(...page)] },
+    { signedIn: boot, verifyPath: '/api/me' },
+  ]
+  for (const { signedIn, ...verify } of pages) {
+    const app = await selectorApp(t, {
+      // The page itself reaches `/api/boot` with its cookie; a replay carries none.
+      answer: (headers, path) => (headers.cookie === 'boot=1' ? 200 : answer(headers, path)),
+      page: { signedIn, cookies: [] },
+      token: 's_19',
+      ...verify,
+    })
+    await app.signIn()
+    const { header, attested, needles } = await app.custody()
+    assert.deepEqual(header, short)
+    assert.deepEqual(attested, ['x-app-sid'])
+    assert.ok(needles.includes('s_19'), 'a short proven token is still redacted')
+  }
+})
+
+test('headers that do not sign the persona in without the redundant ones beside them are not captured', async t => {
+  // Either session header will do, so neither is necessary; the device id alone signs nobody in.
+  const app = await selectorApp(t, {
+    answer: h => (h['x-device'] === PROJECT && (h['x-sid-a'] ?? h['x-sid-b']) === SESSION ? 200 : 401),
+    page: {
+      signedIn: get({ 'x-sid-a': SESSION, 'x-sid-b': SESSION, 'x-device': PROJECT }),
+      cookies: [{ name: 'locale', value: 'en' }],
+    },
+  })
+  await app.signIn()
+  assert.deepEqual((await app.custody()).header, { Cookie: 'locale=en' })
+})
+
+interface Account {
+  readonly handle: string
+  readonly token: string
+  readonly project: string
+}
+
+/** An app that answers `401` unless a request carries both a session token and a project id; and its accounts. */
+async function jointApp(
+  t: TestContext,
+  accounts: readonly Account[],
+  answer: (user: Account, project: string) => { status: number; body: unknown },
+) {
+  const emailOf = ({ handle }: Account) => `${handle}@app-a.test`
+  const { origin } = await listenDisposable(t, async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += String(chunk)
+    const reply = (status: number, body: unknown) =>
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+    if (req.method === 'POST') {
+      const { email } = JSON.parse(raw) as { email: string }
+      const user = accounts.find(account => emailOf(account) === email)!
+      return void reply(200, { token: user.token, projectId: user.project })
+    }
+    const user = accounts.find(({ token }) => token === req.headers['x-session'])
+    const project = req.headers['x-project-id']
+    if (!user || typeof project !== 'string') return void reply(401, {})
+    const { status, body } = answer(user, project)
+    reply(status, body)
+  })
+  const page: PageScript = {
+    signedIn: (send, { body }) => {
+      const { token, projectId } = JSON.parse(body) as { token: string; projectId: string }
+      return send('GET', '/api/me', { 'x-session': token, 'x-project-id': projectId })
+    },
+    cookies: [],
+  }
+  const made = lab(t, [origin], PASSWORD, {})
+  const ids = new Map(
+    accounts.map(account => [
+      account.handle,
+      createProjectPersona(made.storage, {
+        ...{ requestId: randomUUID(), projectId: made.projectId, handle: account.handle },
+        ...{ roleLabel: 'Member', originAllowlist: [origin], authKind: 'login' as const },
+        ...{ secret: PASSWORD, canaryMarkers: [] },
+        loginConfig: { adapter: 'browser_session', email: emailOf(account) },
+      }).id,
+    ]),
+  )
+  const manager = new PersonaAuthManager(made.options(origin, page))
+  return {
+    signIn: (handle: string) =>
+      manager.authenticatePersona(made.storage, made.projectId, ids.get(handle)!),
+    header: (handle: string) =>
+      buildPersonaHeader(
+        resolveRunPersonas(made.storage, made.projectId, [ids.get(handle)!]).get(handle)!,
+        origin,
+      ),
+  }
+}
+
+const BEA = { handle: 'bea', token: 'Bq8Tn4Wc6Hs1Kd3V', project: PROJECT }
+const CAL = { handle: 'cal', token: 'Cz5Jm9Xr2Lf7Pg0N', project: PROJECT }
+
+test('a project id two accounts share is no credential, though the app answers 401 without it', async t => {
+  for (const order of ['in turn', 'at once']) {
+    const app = await jointApp(t, [BEA, CAL], user => ({ status: 200, body: { id: user.handle } }))
+    if (order === 'at once') await Promise.all([app.signIn('bea'), app.signIn('cal')])
+    else {
+      await app.signIn('bea')
+      assert.deepEqual(app.header('bea'), { 'x-session': BEA.token, 'x-project-id': PROJECT })
+      await app.signIn('cal')
+    }
+    // The second sign-in also corrects the first one's session, and a later one still knows.
+    assert.deepEqual(app.header('bea'), { 'x-session': BEA.token }, order)
+    assert.deepEqual(app.header('cal'), { 'x-session': CAL.token }, order)
+    await app.signIn('bea')
+    assert.deepEqual(app.header('bea'), { 'x-session': BEA.token }, order)
+  }
+})
+
+test('of joint headers that differ between accounts, only the one that switches who is signed in is captured', async t => {
+  const own = { ...CAL, project: 'proj-0a1b2c3d4e5f6071' }
+  const me = (user: Account) => ({ email: `${user.handle}@app-a.test` })
+  const open = await jointApp(t, [BEA, own], user => ({ status: 200, body: me(user) }))
+  await open.signIn('bea')
+  await open.signIn('cal')
+  for (const { handle, token } of [BEA, own])
+    assert.deepEqual(open.header(handle), { 'x-session': token })
+
+  // Parts of one credential: a mix of two accounts is nobody, so every part stays.
+  const bound = await jointApp(t, [BEA, own], (user, project) =>
+    project === user.project ? { status: 200, body: me(user) } : { status: 401, body: {} },
+  )
+  await bound.signIn('bea')
+  await bound.signIn('cal')
+  assert.deepEqual(bound.header('cal'), { 'x-session': own.token, 'x-project-id': own.project })
+
+  // Someone is signed in for either mix, but the app never says who: neither header is guessed.
+  const mute = await jointApp(t, [BEA, own], () => ({ status: 200, body: {} }))
+  await mute.signIn('bea')
+  await assert.rejects(mute.signIn('cal'), /no replayed GET proved/)
+})
+
+test('a proven vault header is persona-owned: a caller copy never reaches the broker or the trace', async t => {
+  const app = await selectorApp(t, {
+    answer: headers => (headers['x-app-sid'] === SESSION ? 200 : 401),
+    page: { signedIn: get({ 'x-app-sid': SESSION }), cookies: [] },
+  })
+  await app.signIn()
+  const persona = app.persona()
+  const names = personaVaultHeaderNames(persona, app.origin)
+  assert.deepEqual(names, ['x-app-sid'])
+  assert.ok(isPersonaOwnedHeader('x-app-sid', names))
+  assert.ok(!isPersonaOwnedHeader('x-app-sid', []))
+  assert.ok(!isPersonaOwnedHeader('x-project-id', names))
+  for (const name of ['authorization', 'proxy-authorization', 'cookie'])
+    assert.ok(isPersonaOwnedHeader(name, []))
+  const routed = { ...persona, routingHeaders: { 'X-Tenant-Id': 'default' } }
+  assert.deepEqual(personaVaultHeaderNames(routed, app.origin), ['x-app-sid'])
+
+  const sent = { 'X-App-Sid': 'caller-copy', 'x-project-id': PROJECT }
+  const { brokerReq } = toBrokerRequest(
+    { run: { id: 'r' }, grant: { personas: new Map([['ada', persona]]) }, secrets: [] } as never,
+    { origin: app.origin, method: 'GET', path: '/api/me', principalId: 'ada', headers: sent } as never,
+    () => {},
+  )
+  assert.deepEqual(brokerReq.headers, { 'x-project-id': PROJECT })
+  const { recorded } = captureV9ExchangeCustody({
+    ...{ exchangeId: 'x', usePersona: true, sentRequestHeaders: sent, responseBody: '{}' },
+    ...{ responseHeaders: {}, timestampMs: 1, brokerResult: await app.send() },
+  })
+  assert.notEqual(recorded.requestHeaders?.['x-app-sid'], 'caller-copy')
+  assert.equal(recorded.requestHeaders?.['x-project-id'], PROJECT)
+})
+
 /** A second copy of the source graph, as `scripts/serve.ts` and the SSR bundle are two copies in production. */
 async function otherCopy() {
   const hooks = registerHooks({
@@ -436,7 +625,7 @@ const captured = (exchanges: CapturedExchange[], inScope = true) =>
     ].map(([origin, { headers }]) => [origin, Object.fromEntries(headers)]),
   )
 
-test('only a value the sign-in issued is a candidate: never a shaping, trace, signed-out or guessed header', () => {
+test('every value the sign-in issued is a candidate, whatever its name or shape: never a framing, signed-out or guessed one', () => {
   const token = 'Zk4vQ9sLw2Xn7Rb1'
   const signIn = (issued: Record<string, string>, body: unknown = {}) =>
     exchange(
@@ -455,15 +644,21 @@ test('only a value the sign-in issued is a candidate: never a shaping, trace, si
       [APP]: { 'x-user-token': token, 'x-user-id': '42' },
     },
   )
-  // The same id without a credential beside it is page state, not a session.
-  assert.deepEqual(captured([signIn({}, body), page({ 'x-user-id': '42', 'x-lang': 'en' })]), {})
+  // Neither the shape of a value nor a tenant or trace name decides here: only the replay does.
+  const unjudged: Array<Record<string, string>> = [
+    { 'x-user-id': '42', 'x-lang': 'en' },
+    { 'x-tenant-id': token },
+    { 'x-request-id': token },
+  ]
+  for (const sent of unjudged)
+    assert.deepEqual(captured([signIn({}, body), page(sent)]), { [APP]: sent })
   // `Authorization` under another scheme; a Bearer one keeps its own path.
   assert.deepEqual(captured([signIn({}, body), page({ authorization: `Token ${token}` })]), {
     [APP]: { Authorization: `Token ${token}` },
   })
   assert.deepEqual(captured([signIn({}, body), page({ authorization: `Bearer ${token}` })]), {})
-  // Shaping and trace names, whatever they carry.
-  for (const name of ['x-csrf-token', 'x-tenant-id', 'x-forwarded-user', 'x-request-id'])
+  // Framing names, whatever they carry.
+  for (const name of ['x-csrf-token', 'x-forwarded-user', 'accept-language'])
     assert.deepEqual(captured([signIn({ [name]: token }, body), page({ [name]: token })]), {}, name)
   // A header the signed-out page already sent; a value nobody issued; one only `Set-Cookie` issued.
   const build = { 'x-build': token }
