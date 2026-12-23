@@ -12,10 +12,10 @@ export function mergeEditedLoginConfig(
   stored: PersonaLoginConfig | null,
   patch: PersonaLoginConfigPatch,
 ): PersonaLoginConfig {
-  const merged: Record<string, unknown> = { ...(stored ?? {}) }
+  const merged = new Map<string, unknown>(Object.entries(stored ?? {}))
   for (const [key, value] of Object.entries(patch)) {
-    if (value === null) delete merged[key]
-    else if (value !== undefined) merged[key] = value
+    if (value === null) merged.delete(key)
+    else if (value !== undefined) merged.set(key, value)
   }
-  return merged as PersonaLoginConfig
+  return Object.fromEntries(merged) as PersonaLoginConfig
 }

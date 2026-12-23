@@ -622,7 +622,7 @@ function withTargetHeaders(
   jar: FlowJar,
 ): RuntimeHttpRequest {
   if (origin !== targetOrigin || jar.targetHeaders.size === 0) return req
-  const headers: Record<string, string> = { ...(req.headers ?? {}) }
+  const headers: Record<string, string> = Object.assign(Object.create(null), req.headers)
   for (const [name, value] of jar.targetHeaders) headers[name] = value
   return { ...req, headers }
 }

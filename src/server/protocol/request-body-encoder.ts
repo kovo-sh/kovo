@@ -146,17 +146,13 @@ export function searchParamsOf(
   )
 }
 
-/** Field record of an urlencoded body (a repeated key keeps every value, in order). */
+/** Field record of an urlencoded body: a repeated key keeps every value, in order; the record has a null prototype, so
+ *  a field named `__proto__` / `constructor` is data and an unsent one reads absent. */
 export function formRecordOf(text: string): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {}
+  const out = Object.create(null) as Record<string, string | string[]>
   for (const [k, v] of new URLSearchParams(text)) {
-    const cur = Object.hasOwn(out, k) ? out[k] : undefined
-    Object.defineProperty(out, k, {
-      value: cur === undefined ? v : Array.isArray(cur) ? [...cur, v] : [cur, v],
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    })
+    const cur = out[k]
+    out[k] = cur === undefined ? v : Array.isArray(cur) ? [...cur, v] : [cur, v]
   }
   return out
 }

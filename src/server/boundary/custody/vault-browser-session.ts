@@ -356,9 +356,7 @@ export function buildSessionFromBrowserBundle(
     if (!originEntry.localStorage.length) continue
     const perOriginLocal: Record<string, string> = {
       ...(storageByOrigin[originEntry.origin]?.localStorage ?? {}),
-    }
-    for (const pair of originEntry.localStorage) {
-      perOriginLocal[pair.name] = pair.value
+      ...Object.fromEntries(originEntry.localStorage.map(pair => [pair.name, pair.value])),
     }
     if (Object.keys(perOriginLocal).length) {
       storageByOrigin[originEntry.origin] = { localStorage: perOriginLocal }
