@@ -16,7 +16,7 @@
  * It owns no matching logic: every dimension delegates to the existing kernel binding helper. A `null` fact means the
  * host did not observe it (including a codec sentinel opId) and always fails closed as unbound. Pure and synchronous.
  */
-import { isContentNegotiationHeader } from '../../core/http/header-read.ts'
+import { hasMediaType, isContentNegotiationHeader } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
@@ -330,12 +330,22 @@ function jsonLeafDiffs(a: unknown, b: unknown): number | null {
   return diffs
 }
 
-/** Differing values of two raw request bodies: equal text, one-reading JSON leaves, else urlencoded pairs. */
-function bodyValueDiffs(a: string, b: string): number | null {
+/** The sealed `content-type` declares an `application/x-www-form-urlencoded` body. */
+const declaresForm = (p: SealedRequestPlanes): boolean =>
+  hasMediaType(p.headers!.requestHeaders, 'application/x-www-form-urlencoded')
+
+/**
+ * Differing values of two raw request bodies: equal text, one-reading JSON leaves, else urlencoded pairs only when
+ * BOTH sealed `content-type`s declare `application/x-www-form-urlencoded`. pmr-9b6a432f0900: any other unparsed body
+ * (multipart, XML, text, budget-truncated or malformed JSON) has no field reading here and fails closed (`null`).
+ */
+function bodyValueDiffs(probe: SealedRequestPlanes, control: SealedRequestPlanes): number | null {
+  const [a, b] = [probe.body!, control.body!]
   if (a === b) return 0
   const [ja, jb] = [parseWireJsonText(a), parseWireJsonText(b)]
   if (ja.kind === 'unique' && jb.kind === 'unique') return jsonLeafDiffs(ja.value, jb.value)
   if (ja.kind !== 'invalid_or_truncated' || jb.kind !== 'invalid_or_truncated') return null
+  if (!declaresForm(probe) || !declaresForm(control)) return null
   return pairValueDiffs(sortedPairs(a), sortedPairs(b))
 }
 
@@ -388,7 +398,7 @@ export function sameTargetExceptValue(
   )
   if (queryDiffs === null) return false
   if (anyOp) return queryDiffs === 0
-  const bodyDiffs = bodyValueDiffs(probe.body!, control.body!)
+  const bodyDiffs = bodyValueDiffs(probe, control)
   if (bodyDiffs === null) return false
   switch (varied.kind) {
     case 'none':
