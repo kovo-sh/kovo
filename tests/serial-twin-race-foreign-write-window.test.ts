@@ -81,7 +81,10 @@ describe('serial_twin_race readback window sees run-wide writes (P1 candidate pr
   // so the clean twin's inflated delta would confirm; the race view fails closed instead. An in-flight safe read
   // writes nothing and keeps the honest vulnerable twin confirmable.
   it('a write dispatched but unrecorded inside the window fails the race view closed', () => {
-    const shaped = shapeSerialTwinRaceRun(scenario(1, true).filter(h => !h.path.endsWith('/topup')), ['POST'])
+    const shaped = shapeSerialTwinRaceRun(
+      scenario(1, true).filter(h => !h.path.endsWith('/topup')),
+      ['POST'],
+    )
     assert.equal(shaped.kind, 'witness_unbound', JSON.stringify(shaped))
   })
 

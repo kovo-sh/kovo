@@ -173,7 +173,10 @@ function precedesRound(
 function raceTranscriptOf(
   core: ProveHostCore,
   exchanges: readonly RecordedRoundExchange[],
-): RaceTranscript | { readonly kind: 'no_custody' } | Extract<RaceShapeGap, { kind: 'witness_unbound' }> {
+):
+  | RaceTranscript
+  | { readonly kind: 'no_custody' }
+  | Extract<RaceShapeGap, { kind: 'witness_unbound' }> {
   const factLog = evidenceFactLog(core.evidence)
   if (!factLog) return { kind: 'no_custody' }
   const round = exchanges.map(ex => roundEntryOf(core, ex, factLog.getExchange(ex.exchangeId)))

@@ -217,7 +217,11 @@ test('race-veto residual: a host veto view reading the fact log without the unre
       ['unrecorded-window-dropped'],
     ],
     // Only the listed veto views are held to it.
-    ['src/server/verify/coding-prove/other.ts', 'export const v = log => log.orderedExchanges()', []],
+    [
+      'src/server/verify/coding-prove/other.ts',
+      'export const v = log => log.orderedExchanges()',
+      [],
+    ],
   ]
   for (const [file, body, want] of cases) {
     const v2 = check(t, { ...invariant.fixtures.clean, [file]: body })
