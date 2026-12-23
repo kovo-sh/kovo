@@ -16,8 +16,6 @@ import {
 } from './helpers/seam-scan-runtime.ts'
 
 const LIST = '/api/items?size=5'
-/** The owner's readback listing: a request the member never sent, so it never pairs the member's denial. */
-const READBACK = '/api/items?size=50'
 const basic = (email: string): string => `Basic ${Buffer.from(`${email}:pw`).toString('base64')}`
 const USERS = new Map([
   [basic('boss@example.test'), { id: 'usr-boss-1', email: 'boss@example.test', role: 'manager' }],
@@ -87,16 +85,16 @@ after(async () => {
   await new Promise<void>(r => server.close(() => r()))
 })
 
-/** One member write proof on the item `target` evaluates to. */
-const writeProof = (prelude: string, target: string): string => `
+/** One member write proof on the item `target` evaluates to; `readback` is the script expression of the owner's read. */
+const writeProof = (prelude: string, target: string, readback: string): string => `
   ${prelude}
   const url = '/api/items/' + ${target};
   await kovo.http('member', { method: 'GET', url: '/api/me' });
   kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'PATCH', url, json: { title: 'boss-title' } }) });
-  kovo.bind({ beforeRead: await kovo.http('boss', { method: 'GET', url: '${READBACK}' }) });
+  kovo.bind({ beforeRead: await kovo.http('boss', { method: 'GET', url: ${readback} }) });
   const mark = kovo.mint('mutationCanary');
   await kovo.diff({ probe: () => kovo.http('member', { method: 'PATCH', url, json: { title: mark } }) });
-  kovo.bind({ afterRead: await kovo.http('boss', { method: 'GET', url: '${READBACK}' }) });
+  kovo.bind({ afterRead: await kovo.http('boss', { method: 'GET', url: ${readback} }) });
 `
 /** The member's denial, then the owner's listing, both sealed BEFORE the disposable target exists. */
 const STALE_THEN_MINT = `
@@ -131,10 +129,12 @@ async function scenario(over: Partial<App>) {
     return { result, listReads: seen.filter(w => w.includes(` GET ${LIST} `)), wire: [...seen] }
   }
   try {
-    const first = await run(writeProof(STALE_THEN_MINT, 'it.id'))
+    const first = await run(writeProof(STALE_THEN_MINT, 'it.id', 'url'))
     const target = [...items.keys()].at(-1)!
-    const second = await run(writeProof('', JSON.stringify(target)))
-    const third = await run(writeProof('', JSON.stringify(target)))
+    // The kernel's collection gate reads the write back through the gated listing itself.
+    const again = writeProof('', JSON.stringify(target), JSON.stringify(LIST))
+    const second = await run(again)
+    const third = await run(again)
     return { first, second, third, counters: rt.counters() }
   } finally {
     await rt.dispose()
@@ -158,7 +158,9 @@ test('vulnerable: the stale owner listing is refreshed after the mint and the re
 test('clean twin: the refreshed listing still omits the target -> one refresh, never a premise', async () => {
   const { first, second, third } = await scenario({ listsMinted: false })
   assert.deepEqual(first.listReads, [...STALE, `manager GET ${LIST} 200`])
-  for (const again of [second, third]) assert.deepEqual(again.listReads, [])
+  // Only each re-prove's own two readbacks: no further refresh and no member re-read for the same target.
+  for (const again of [second, third])
+    assert.deepEqual(again.listReads, [`manager GET ${LIST} 200`, `manager GET ${LIST} 200`])
   for (const p of [first, second, third]) assert.equal(p.result.confirmed, false)
 })
 
