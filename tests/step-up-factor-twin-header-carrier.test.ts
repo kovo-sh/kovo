@@ -57,7 +57,10 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
     // The host hands the kernel the one attested lowercase carrier name (a body / query factor names none).
     const header = stepUpFactorTwinOf(challenged(req({ 'X-OTP': '000000' }), 'X-OTP'), req({}))
     assert.deepEqual(header, { kind: 'header', name: 'x-otp' })
-    const field = stepUpFactorTwinOf(req({}, '{"r":"x","otp":"000000"}'), req({}))
+    const field = stepUpFactorTwinOf(
+      challenged(req({}, '{"r":"x","otp":"000000"}'), 'otp'),
+      req({}),
+    )
     assert.deepEqual(field, { kind: 'field' })
     assert.deepEqual(stepUpFactorTwinOf(req({ 'x-tenant-id': 't2' }), req({})), {
       kind: 'unattested',
@@ -132,7 +135,7 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
       [req({ 'x-otp': '000000' }, '{"r":"x"}', '/b'), req({})],
     ] as const)
       assert.equal(
-        stepUpFactorTwinAttested(challenged(wrong, 'x-otp', 'x-mfa-code'), probe),
+        stepUpFactorTwinAttested(challenged(wrong, 'x-otp', 'x-mfa-code', 'otp'), probe),
         false,
         JSON.stringify(wrong),
       )
@@ -234,7 +237,7 @@ describe('stepUpFactorTwinAttested: a residual factor on the probe (0-FP pins)',
       [req({}, '{"r":"x","otp":"000000"}'), req({ 'x-mfa-code': '424242' })],
     ] as const)
       assert.equal(
-        stepUpFactorTwinAttested(challenged(wrong, 'x-otp'), probe),
+        stepUpFactorTwinAttested(challenged(wrong, 'x-otp', 'otp', 'hint'), probe),
         false,
         JSON.stringify(wrong),
       )
@@ -251,7 +254,7 @@ describe('stepUpFactorTwinAttested: a residual factor on the probe (0-FP pins)',
       ],
     ] as const)
       assert.equal(
-        stepUpFactorTwinAttested(challenged(wrong, 'x-otp'), probe),
+        stepUpFactorTwinAttested(challenged(wrong, 'x-otp', 'otp'), probe),
         true,
         JSON.stringify(wrong),
       )

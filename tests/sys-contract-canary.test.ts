@@ -1757,6 +1757,7 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
       const raw = Buffer.concat(chunks).toString('utf8')
       if (req.method === 'POST' && req.url === '/login') {
         const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+        if (typeof body['otp'] === 'string') res.setHeader('otp', 'required; app')
         if (typeof body['otp'] === 'string' || typeof body['user'] !== 'string') {
           res.writeHead(401, { 'content-type': 'application/json' })
           return res.end('{"active":false}')

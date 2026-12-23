@@ -271,6 +271,7 @@ function stepUpTarget(hits: Hit[]): Route {
     }
     if (path === '/2fa/remove' && req.method === 'POST') {
       const totp = (JSON.parse(body || '{}') as { totp?: unknown }).totp
+      if (totp !== undefined) res.setHeader('totp', 'required; app')
       if (totp !== undefined || twin === 'clean')
         return reply(403, { message: totp ? 'invalid factor' : 'factor required' })
       enrolled.set(twin, false)

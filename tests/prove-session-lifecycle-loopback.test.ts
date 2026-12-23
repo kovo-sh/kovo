@@ -373,8 +373,10 @@ function stepUpTarget(): Handler {
       return json(res, 403, { message: totp ? 'invalid factor' : 'factor required' })
     }
     if (url.pathname === '/2fa/remove' && req.method === 'POST') {
-      if ((JSON.parse(body || '{}') as { totp?: unknown }).totp)
+      if ((JSON.parse(body || '{}') as { totp?: unknown }).totp) {
+        res.setHeader('totp', 'required; app')
         return json(res, 403, { message: 'invalid factor' })
+      }
       enrolled = false
       return json(res, 200, { success: true })
     }
