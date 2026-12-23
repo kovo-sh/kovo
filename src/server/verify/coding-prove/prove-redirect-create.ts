@@ -371,7 +371,9 @@ function inFlashSlot(line: readonly RecordedProveExchange[], i: number, mint: Se
   const read = line[i]!
   const m = line.findLastIndex((e, k) => k < i && (k === 0 || !decodedRequestOf(e).isReadOperation))
   const mutation = line[m]!
-  const landing = exchangeIsPostRedirectGet(mutation) ? exchangeNamesCreatedLocation(mutation) : null
+  const landing = exchangeIsPostRedirectGet(mutation)
+    ? exchangeNamesCreatedLocation(mutation)
+    : null
   const landsOn = (e: RecordedProveExchange): boolean =>
     landing !== null &&
     landing.target.hash === '' &&
