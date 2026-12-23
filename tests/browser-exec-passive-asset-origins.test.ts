@@ -38,7 +38,7 @@ import {
   roundBrowserCustody,
   settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
-import { unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
+import { openTestWriteSeal, unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
@@ -370,7 +370,7 @@ describe('browser_exec xss_no_sink_witness diagnostics', () => {
       retryAfter: 'honor',
     }
     const mint = mintBrowserExecNonce(state, 'run-passive-assets', Date.now())
-    const custody = roundBrowserCustody(state, APP, unboundBrowserTraces())
+    const custody = roundBrowserCustody(state, APP, unboundBrowserTraces(), openTestWriteSeal)
     const navigate = (roleTag: string, denied: { origin: string; count: number }[]) => {
       const startedAtMs = Date.now()
       // A reflected round: only the probe navigation carries the minted nonce (sealed loads: test fill).

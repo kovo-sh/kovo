@@ -11,6 +11,7 @@ import {
 import { personaSecrets } from '../custody/vault.ts'
 import { EgressGateway } from '../egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
+import { admitProxiedHop } from './wire-tap-request-guard.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
 import { openLabVendorRelay, withLabVendorRelay } from './lab-vendor-relay.ts'
@@ -249,6 +250,7 @@ export class ScopedBrowser {
     const { grant, tier, allowLocalLab, assetScope, wireVault, getBlockedOrigins } = params
     return await EgressGateway.createLoopbackProxy({
       virtualUpstreams: labVendorUpstreams,
+      admitForward: hop => admitProxiedHop(params.requestGuard, hop),
       allowLocalLab,
       // Same exact-origin loopback rule the WireTap classifier admits (no local-lab needed for a granted port).
       allowLoopbackOrigin: origin => isGrantedLoopbackOrigin(origin, o => grant.canRead(o)),

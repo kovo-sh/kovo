@@ -26,7 +26,7 @@ type ForkCheckoutCore = Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targ
 
 /**
  * What a lab refusal says about the target. `unforkable`: its engine, topology or DB binding has no fork, so every
- * checkout answers the same. `failed`: this checkout met a clone, pool, disposal or listing fault.
+ * checkout answers the same. `failed`: this checkout met a clone, pool, peer, disposal or listing fault.
  */
 function refusalKindOf(reason: ProveForkRefusal): 'unforkable' | 'failed' {
   switch (reason) {
@@ -38,8 +38,9 @@ function refusalKindOf(reason: ProveForkRefusal): 'unforkable' | 'failed' {
     case 'sqlite_tmpfs_unshareable':
     case 'sqlite_root_owned':
     case 'attach_network_ambiguous':
-    case 'fork_peers_unreachable':
       return 'unforkable'
+    // The peers a fork bridge reaches change with the containers running now.
+    case 'fork_peers_unreachable':
     case 'fork_volume_clone_failed':
     case 'pool_exhausted':
     case 'run_disposed':

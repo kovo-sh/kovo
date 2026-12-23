@@ -368,6 +368,7 @@ export async function openIsolatedLivePage(
           wireVault,
           getBlockedOrigins: () => blockedOrigins,
           labVendor,
+          requestGuard: req.requestGuard,
         }),
       adopt: opened => {
         proxy = opened

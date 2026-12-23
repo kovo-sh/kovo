@@ -7,6 +7,7 @@
  *  - H-14: Broker wireCredentialProvenance (names & sources only, zero secret leakage).
  *  - H-2: EgressGateway global & per-tenant GlobalKillSwitch enforcement.
  */
+import { admitAnyForward } from './helpers/admit-any-forward.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createServer as createHttpServer } from 'node:http'
@@ -751,6 +752,7 @@ test('H-2: EgressGateway.egress* entrypoints enforce global and per-tenant Globa
 
   // Loopback proxy enforces tenant kill switch (returns 403 kill_switch_active)
   const proxy = await EgressGateway.createLoopbackProxy({
+    admitForward: admitAnyForward,
     allowLocalLab: true,
     killSwitch: ks,
     tenantId: 'tenant-a',
