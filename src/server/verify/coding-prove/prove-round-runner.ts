@@ -61,6 +61,7 @@ import {
   tapSettlement,
 } from './prove-settlement-tenancy-tap.ts'
 import { autoRefusedThenDoneOfRound } from './prove-auto-refused-then-done.ts'
+import { drainPageCreateLanding } from './prove-page-create-span.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
 import {
   checkRoundPair,
@@ -229,14 +230,12 @@ async function runIsolatedRound(
     const holds = roundSettlementHoldsOf(core, state.session)
     const clock = armSettlementClock({ timeoutMs, holds, cancel, onCounter: core.onCounter })
     const settled = await runHostSettlementPhase(clock, () =>
-      tapSettlement(settlementTap, async () =>
-        settleChainReceipt(
-          core,
-          state,
-          await runner.settle(core, state, input, usedPlaintexts),
-          input.oracle,
-        ),
-      ),
+      tapSettlement(settlementTap, async () => {
+        // A live page create still landing its DB reads settles only after they sealed (or voided) its span.
+        await drainPageCreateLanding(state)
+        const result = await runner.settle(core, state, input, usedPlaintexts)
+        return settleChainReceipt(core, state, result, input.oracle)
+      }),
     ).catch((err: unknown) =>
       settlementTransportRejection(err, inferPathTemplate(input, state.exchanges), core.onCounter),
     )

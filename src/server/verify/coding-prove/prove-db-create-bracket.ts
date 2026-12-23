@@ -47,6 +47,7 @@ import {
   norm,
   openDbBracketCursor,
   originQuiesceOf,
+  requestCarriesCanary,
   roundLabPersonasOf,
   signRoundDbFact,
   signRoundDbRead,
@@ -129,7 +130,7 @@ function victimMintsOf(state: RoundState, hop: PreProbeHop) {
   const carried = state.canaries.filter(
     c =>
       c.kind === 'victimCanary' &&
-      (hop.resolvedHref.includes(c.plaintext) || (hop.resolvedBody ?? '').includes(c.plaintext)),
+      requestCarriesCanary(c.plaintext, hop.resolvedHref, hop.resolvedBody),
   )
   return { carried, fresh: carried.filter(c => c.mintedInExchangeId === undefined) }
 }

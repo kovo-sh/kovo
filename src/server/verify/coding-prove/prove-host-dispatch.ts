@@ -58,6 +58,7 @@ import {
   type ProveHopQuiesce,
 } from './prove-round-quiesce.ts'
 import { hopPlantOf, type HopPlantProvenance } from './prove-quiet-window.ts'
+import { drainPageCreateLanding } from './prove-page-create-span.ts'
 import { sendThroughThrottle } from './prove-hop-throttle.ts'
 import {
   dispatchPersonaOf,
@@ -261,6 +262,8 @@ async function prepareHop(
       'round_aborted',
     )
   }
+  // A live page's owner create lands its DB reads before any later hop (or its warm-up and arms) reaches the wire.
+  await drainPageCreateLanding(state)
   const method = (rawReq.method ?? 'GET').toUpperCase()
   const rawHeaders: Record<string, string> = {}
   for (const [k, v] of Object.entries(rawReq.headers ?? {})) {
