@@ -1,5 +1,4 @@
 /** Type surface for `run-fast-tests.mjs` consumed by `.mts` / `.ts` modules (extend when a typed caller needs more). */
-export declare function hostTestSlotCount(opts?: { nproc?: number; envSlots?: string }): number
 export interface TestSlotStats {
   readonly waited: number
   readonly acquisitions: number
@@ -10,6 +9,9 @@ export interface TestSlotStats {
   readonly heavy: number
   readonly maxWeight: number
   readonly watchErrors: number
+  /** Slots the host offered at the last claim or hand-back, and the fewest it offered during the run. */
+  readonly capacity: number
+  readonly minCapacity: number
   /** Host slot claims behind the unit acquisitions (lib/test-slot-custody.mts): O(lanes), not O(files). */
   readonly hostClaims: number
 }

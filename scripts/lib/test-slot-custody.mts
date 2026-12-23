@@ -19,6 +19,8 @@
  *     head-of-line rule then serves the other runner first. An idle runner's parked slots re-check that head at the
  *     host pool's wake ceiling, so they are yielded even when the runner itself acquires nothing (a streamed gate
  *     waiting on its next batch). Uncontended, parked slots stay with the runner until `releaseParked`.
+ *   - Live capacity: the host pool's capacity follows the node's load, so before serving a unit custody hands back the
+ *     parked slots the host names as `surplus` (above the capacity). A running unit's slots are never revoked.
  *   - FIFO: local waiters are served in arrival order (a heavy unit is never starved by lighter ones behind it).
  */
 
@@ -38,6 +40,9 @@ export interface HostSlotStats {
   readonly heavy: number
   readonly maxWeight: number
   readonly watchErrors: number
+  /** Slots the host offered at the last claim or hand-back, and the fewest it offered during the run. */
+  readonly capacity: number
+  readonly minCapacity: number
 }
 
 /** The host pool surface custody drives (`createTestSlotPool`). */
@@ -48,7 +53,9 @@ export interface HostSlotPool {
   acquire(weight: number): Promise<HostSlotLease>
   /** Release exactly these claimed slot indices back to the host; returns how many were held. */
   releaseIndices(indices: readonly number[]): number
-  /** True while another live runner's waiter holds the host-wide head claim. */
+  /** The `parked` slots above the host's live capacity, which this runner should hand back. */
+  surplus(parked: readonly number[]): readonly number[]
+  /** True while another live runner's waiter holds a host-wide head claim this runner must yield to. */
   contendedByOther(): boolean
   /** Slot files present host-wide (every runner's claims). */
   slotFilesHeld(): number
@@ -116,6 +123,14 @@ export function createTestSlotCustody(
     return freed
   }
 
+  function releaseSurplus(): void {
+    const over = new Set(host.surplus(parked))
+    if (over.size === 0) return
+    const keep = parked.filter(i => !over.has(i))
+    parked.splice(0, parked.length, ...keep)
+    host.releaseIndices([...over])
+  }
+
   const lease = (indices: number[], w: Waiter, slotWaitMs: number): CustodyLease => {
     let live = true
     return {
@@ -148,13 +163,18 @@ export function createTestSlotCustody(
     w.resolve(lease(indices, w, waitedMs))
   }
 
-  // Serve local waiters from parked slots; otherwise hand parked slots back and claim the head's weight from the host.
-  function pump(): void {
-    if (host.contendedByOther()) releaseParked()
+  function serveFromParked(): void {
     while (queue.length > 0 && parked.length >= queue[0]!.weight) {
       const w = queue.shift()!
       serve(w, parked.splice(parked.length - w.weight, w.weight))
     }
+  }
+
+  // Serve local waiters from parked slots; otherwise hand parked slots back and claim the head's weight from the host.
+  function pump(): void {
+    if (host.contendedByOther()) releaseParked()
+    else if (parked.length > 0) releaseSurplus()
+    serveFromParked()
     if (queue.length === 0) return syncGuard()
     releaseParked() // no hold-and-wait: never keep idle slots while waiting on the host
     if (claiming) return
@@ -163,6 +183,9 @@ export function createTestSlotCustody(
       got => {
         claiming = false
         parked.push(...got.indices)
+        // The host granted this claim, even past another runner's shared head (a reserved claim): serve it before
+        // `pump` re-checks that head, or a gate would hand its reservation back forever.
+        serveFromParked()
         pump()
       },
       (err: unknown) => {
