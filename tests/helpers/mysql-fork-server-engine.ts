@@ -8,7 +8,8 @@
  *   - `<bin> --version` answers only the flavor's own binaries (`mariadb*` / `mysql*`), `cat /proc/1/cmdline` the
  *     scripted PID 1 argv (NUL-separated), `<server> [--defaults-*] --print-defaults` the `optionFiles` settings;
  *   - client `--execute=` reads answer `VERSION()` and the server variables, `mysqlx_socket` and the `persisted`
- *     settings (MySQL only; `performance_schema`'s persistence tables fail elsewhere, as on a real server), the
+ *     settings (MySQL only: the read runs as SQL over in-memory `performance_schema` tables, which fail elsewhere, as
+ *     on a real server), the
  *     login's `CURRENT_USER()` and `SELECT` privilege, `mysql.user` / `mysql.role_edges` / `mysql.plugin` rows, the
  *     sibling `SCHEMATA` listing, and `SHOW CREATE USER` / `SHOW GRANTS` per account from `accounts`;
  *   - the dump exec, the `S_0` init container and the cloned servers (`kovo-lab-mys0init-` / `kovo-lab-forkmy-`) and
@@ -16,6 +17,7 @@
  *
  * `answer(argv)` returns stdout for those argvs and `undefined` for anything else (a test's executor throws on it).
  */
+import { DatabaseSync } from 'node:sqlite'
 import { pgForkEngine } from './pg-fork-server-engine.ts'
 import type {
   PgForkEngine,
@@ -36,6 +38,13 @@ export interface MysqlForkAccount {
 
 export const MYSQL_FORK_ENGINE_HOSTNAME = '8f9357d3cb34'
 export const MYSQL_FORK_ENGINE_DATA_DIR = '/var/lib/mysql'
+
+/** What the `S_0` restore server is started with after every live setting: in no replication group, and writable. */
+export const S0_OWN_ARGS = [
+  '--loose-group-replication-start-on-boot=OFF',
+  ...['--loose-read-only=OFF', '--loose-super-read-only=OFF', '--loose-offline-mode=OFF'],
+  ...['--loose-transaction-read-only=OFF', '--loose-innodb-read-only=OFF'],
+]
 
 /** A MySQL 8.4 `caching_sha2_password` hash as `print_identified_with_as_hex` prints it (binary bytes, hex). */
 export const MYSQL_SHA2_HEX = `0x2441243030352413165A7E6C113F5432${'4E'.repeat(24)}`
@@ -74,6 +83,64 @@ export function stockAccounts(flavor: MysqlForkFlavor): MysqlForkAccount[] {
   ]
 }
 
+/**
+ * One global variable: its name, the value the server runs (`null`: SQL `NULL`), and where that came from. `saved` is
+ * its `mysqld-auto.cnf` value (default: the running one; `null`: never saved), `source` its `VARIABLE_SOURCE`.
+ */
+export type MysqlForkSetting = readonly [
+  name: string,
+  running: string | null,
+  origin?: { readonly saved?: string | null; readonly source: string },
+]
+
+/** The text of a `VARCHAR` cell cut to `bytes` at a whole character, as `performance_schema` stores a longer value. */
+function cutText(text: string, bytes: number): string {
+  let kept = ''
+  for (const ch of text) {
+    if (Buffer.byteLength(kept + ch) > bytes) break
+    kept += ch
+  }
+  return kept
+}
+
+/** Run a `performance_schema` read over `settings`: `undefined` (a failed client) when it is no valid SQL there. */
+function performanceSchemaRows(
+  settings: readonly MysqlForkSetting[],
+  sql: string,
+): string[][] | undefined {
+  const db = new DatabaseSync(':memory:')
+  try {
+    db.exec(`ATTACH ':memory:' AS performance_schema;
+      CREATE TABLE performance_schema.global_variables (VARIABLE_NAME TEXT, VARIABLE_VALUE TEXT);
+      CREATE TABLE performance_schema.variables_info (VARIABLE_NAME TEXT, VARIABLE_SOURCE TEXT);
+      CREATE TABLE performance_schema.persisted_variables (VARIABLE_NAME TEXT, VARIABLE_VALUE TEXT);`)
+    // SQLite's own HEX(NULL) is an empty string; MySQL's is NULL.
+    db.function('HEX', value =>
+      value === null ? null : Buffer.from(String(value)).toString('hex').toUpperCase(),
+    )
+    const insert = (table: string) =>
+      db.prepare(`INSERT INTO performance_schema.${table} VALUES (?, ?)`)
+    const [globals, info, persisted] = [
+      insert('global_variables'),
+      insert('variables_info'),
+      insert('persisted_variables'),
+    ]
+    for (const [name, running, origin = { source: 'PERSISTED' }] of settings) {
+      const value = running === null ? null : cutText(running, 1024)
+      globals.run(name, value)
+      info.run(name, origin.source)
+      const saved = origin.saved === undefined ? value : origin.saved
+      if (origin.saved !== null) persisted.run(name, saved)
+    }
+    const read = db.prepare(sql)
+    return read.all().map(row => Object.values(row).map(cell => String(cell ?? 'NULL')))
+  } catch {
+    return undefined
+  } finally {
+    db.close()
+  }
+}
+
 export interface MysqlForkEngine extends PgForkEngine {
   /** Every dump exec argv. */
   readonly mysqlDumps: string[][]
@@ -108,11 +175,10 @@ export function mysqlForkEngine(input: {
   readonly cmdline?: readonly string[]
   /** The live option files' settings, as `--print-defaults` lists them (default: none), by the flags naming the files. */
   readonly optionFiles?: (fileFlags: readonly string[]) => readonly string[]
-  /**
-   * The running value of each `SET PERSIST` setting (a `null` value: SQL `NULL`), answered as hex only when the read asks
-   * for `HEX(...)`, else verbatim as `--raw` prints it (`null`: a MySQL 5.7, which has none; default: none saved).
-   */
-  readonly persisted?: readonly (readonly [string, string | null])[] | null
+  /** The global variables `performance_schema` lists (`null`: a MySQL 5.7, which has no `SET PERSIST`; default: none). */
+  readonly persisted?: readonly MysqlForkSetting[] | null
+  /** `@@persisted_globals_load` (default `ON`). */
+  readonly persistedGlobalsLoad?: 'ON' | 'OFF'
   /** Sibling databases the `SCHEMATA` listing answers (default `app2`). */
   readonly siblings?: readonly string[]
   readonly roleEdges?: readonly (readonly [string, string])[]
@@ -162,11 +228,6 @@ export function mysqlForkEngine(input: {
     input.servers.some(h => h.container === container)
   const rows = (lines: readonly (readonly string[])[]): string =>
     lines.map(cols => `${cols.join('\t')}\n`).join('')
-  const valueCell = (sql: string, value: string | null): string => {
-    if (value === null) return 'NULL'
-    const hex = sql.includes('HEX(g.VARIABLE_VALUE)')
-    return hex ? Buffer.from(value).toString('hex').toUpperCase() : value
-  }
   function statementsFor(sql: string): string | undefined {
     const parts = sql.split('; ').filter(p => !p.startsWith('SET SESSION'))
     const out: string[] = []
@@ -191,7 +252,9 @@ export function mysqlForkEngine(input: {
   }
   function query(sql: string): string | undefined {
     engine.queries.push(sql)
-    if (sql.startsWith('SELECT VERSION(), @@port'))
+    if (
+      sql === 'SELECT VERSION(), @@port, @@datadir, @@socket, @@lower_case_table_names, @@hostname'
+    )
       return rows([
         [
           version,
@@ -207,18 +270,21 @@ export function mysqlForkEngine(input: {
     const saved = input.persisted === undefined ? [] : input.persisted
     const persisted = flavor === 'mysql' ? saved : null
     if (sql === "SHOW VARIABLES WHERE Variable_name = 'persisted_globals_load'")
-      return persisted === null ? '' : rows([['persisted_globals_load', 'ON']])
-    if (sql.includes('performance_schema.persisted_variables'))
       return persisted === null
-        ? undefined
-        : rows(persisted.map(([name, value]) => [name, valueCell(sql, value)]))
+        ? ''
+        : rows([['persisted_globals_load', input.persistedGlobalsLoad ?? 'ON']])
+    if (sql.startsWith('SELECT ') && sql.includes(' FROM performance_schema.')) {
+      const read = persisted === null ? undefined : performanceSchemaRows(persisted, sql)
+      return read === undefined ? undefined : rows(read)
+    }
     if (sql.startsWith('SELECT CURRENT_USER(), (SELECT COUNT(*)'))
       return rows([[currentUser, admin ? '1' : '0']])
-    if (sql.startsWith('SELECT User, Host, '))
+    if (sql === `SELECT User, Host, ${flavor === 'mariadb' ? 'is_role' : "'N'"} FROM mysql.user`)
       return rows(accounts.map(a => [a.user, a.role ? '' : a.host, a.role ? 'Y' : 'N']))
     if (sql === 'SELECT FROM_USER, FROM_HOST FROM mysql.role_edges')
       return rows(input.roleEdges ?? [])
-    if (sql.startsWith('SELECT name, dl FROM mysql.plugin')) return rows(input.plugins ?? [])
+    if (sql === 'SELECT name, dl FROM mysql.plugin WHERE name IN (SELECT plugin FROM mysql.user)')
+      return rows(input.plugins ?? [])
     if (sql.startsWith('SELECT COALESCE(JSON_ARRAYAGG('))
       return `${JSON.stringify((input.siblings ?? ['app2']).map(n => ({ n })))}\n`
     if (sql === 'SELECT CURRENT_USER(); SHOW GRANTS FOR CURRENT_USER()')

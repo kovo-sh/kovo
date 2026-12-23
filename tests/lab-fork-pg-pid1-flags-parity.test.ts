@@ -22,7 +22,7 @@ import type {
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { MARIADB_ADAPTER, MYSQL_ADAPTER } from '../src/server/runtime/lab/lab-fork-mysql-server.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
-import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
+import { mysqlForkEngine, S0_OWN_ARGS } from './helpers/mysql-fork-server-engine.ts'
 import {
   flagValues,
   PG_FORK_ENGINE_AUTO_CONF,
@@ -32,6 +32,9 @@ import {
 
 const NETWORK = 'app-a_default'
 const SERVER = { container: 'app-a-db-1', aliases: ['db'] }
+
+/** The first argument the MySQL-family clone sets itself, after every live setting. */
+const STANDALONE = '--loose-group-replication-start-on-boot=OFF'
 
 type FileSettings = readonly (readonly [string, string])[]
 
@@ -259,7 +262,7 @@ for (const flavor of ['mysql', 'mariadb'] as const) {
     ])
     const { command, initEnv } = await cloneAndInit(t, live, [bin, '--max-connections=99'])
     assert.equal(command.entrypoint, bin)
-    const own = command.args.indexOf('--datadir=/var/lib/mysql')
+    const own = command.args.indexOf(STANDALONE)
     assert.deepEqual(command.args.slice(0, own), [
       ...['--no-defaults', '--skip-name-resolve', '--init_connect=SET NAMES utf8mb4'],
       ...['--max-connections=77', '--sql_mode=', '--max-connections=99'],
@@ -289,13 +292,14 @@ for (const flavor of ['mysql', 'mariadb'] as const) {
 const persistCase = (
   flavor: 'mysql' | 'mariadb',
   persisted: Parameters<typeof mysqlForkEngine>[0]['persisted'],
+  persistedGlobalsLoad: 'ON' | 'OFF' = 'ON',
 ): EngineCase => ({
   ...ENGINES[flavor],
   engine: cmdline => {
     const optionFiles = () => ['--sql_mode=TRADITIONAL']
     const servers = [SERVER]
-    const input = { network: NETWORK, servers, flavor, cmdline, optionFiles, persisted }
-    const engine = mysqlForkEngine(input)
+    const live = { cmdline, optionFiles, persisted, persistedGlobalsLoad }
+    const engine = mysqlForkEngine({ network: NETWORK, servers, flavor, ...live })
     return { answer: engine.answer, inits: engine.mysqlS0Inits }
   },
 })
@@ -307,7 +311,7 @@ test('mysql: SET PERSIST settings come last, over the option files and the live 
     ['validate_password.policy', 'LOW'],
   ])
   const { command, initEnv } = await cloneAndInit(t, live, ['mysqld', '--sql-mode=ANSI'])
-  const own = command.args.indexOf('--datadir=/var/lib/mysql')
+  const own = command.args.indexOf(STANDALONE)
   assert.deepEqual(command.args.slice(0, own), [
     ...['--no-defaults', '--sql_mode=TRADITIONAL', '--sql-mode=ANSI'],
     ...['--loose-sql_mode=ANSI_QUOTES', '--loose-validate_password.policy=LOW'],
@@ -315,23 +319,66 @@ test('mysql: SET PERSIST settings come last, over the option files and the live 
   assert.ok(initEnv.includes('KOVO_MYARG_2=--loose-sql_mode=ANSI_QUOTES'), initEnv)
 })
 
-test('mysql: replica-only SET PERSIST settings reach neither the S_0 restore nor the clone', async t => {
-  const live = persistCase('mysql', [
-    ['group_replication_group_seeds', 'db-0:33061,db-1:33061'],
-    ['group_replication_start_on_boot', 'ON'],
-    ['max_connections', '77'],
-    ['read_only', 'ON'],
-    ['server_id', '4021'],
-    ['super_read_only', 'ON'],
-  ])
-  const { command, initEnv } = await cloneAndInit(t, live, ['mysqld'])
-  const own = command.args.indexOf('--datadir=/var/lib/mysql')
-  const kept = ['--sql_mode=TRADITIONAL', '--loose-max_connections=77']
-  assert.deepEqual(command.args.slice(0, own), ['--no-defaults', ...kept])
-  assert.deepEqual(
-    initEnv.split('\n').filter(line => line.startsWith('KOVO_MYARG_')),
-    kept.map((arg, at) => `KOVO_MYARG_${at}=${arg}`),
-  )
+/** The live server's place in a replication topology and its write refusals, as `[name, value]`. */
+const TOPOLOGY = [
+  ['group_replication_group_seeds', 'db-0:33061,db-1:33061'],
+  ['group_replication_start_on_boot', 'ON'],
+  ['offline_mode', 'ON'],
+  ['read_only', 'ON'],
+  ['replica_parallel_workers', '4'],
+  ['report_host', 'db-0'],
+  ['server_id', '4021'],
+  ['super_read_only', 'ON'],
+] as const
+const asFlags = TOPOLOGY.map(([name, value]) => `--${name}=${value}`)
+const NO_FLAGS: readonly string[] = []
+
+for (const [source, live] of [
+  ['option file', { cmdline: ['mysqld'], optionFiles: () => asFlags }],
+  ['PID 1', { cmdline: ['mysqld', ...asFlags], optionFiles: () => NO_FLAGS }],
+  ['SET PERSIST', { cmdline: ['mysqld'], optionFiles: () => NO_FLAGS, persisted: TOPOLOGY }],
+] as const)
+  test(`mysql: ${source} write refusals reach the clone, never the S_0 restore; group membership neither`, async t => {
+    const scripted: EngineCase = {
+      ...ENGINES.mysql,
+      engine: () => {
+        const engine = mysqlForkEngine({
+          ...{ network: NETWORK, servers: [SERVER], flavor: 'mysql' },
+          ...live,
+        })
+        return { answer: engine.answer, inits: engine.mysqlS0Inits }
+      },
+    }
+    const { command, initEnv } = await cloneAndInit(t, scripted, live.cmdline)
+    const kept = asFlags
+      .filter(flag => !flag.startsWith('--group_replication_'))
+      .map(flag => (source === 'SET PERSIST' ? flag.replace('--', '--loose-') : flag))
+    const own = command.args.indexOf(STANDALONE)
+    assert.deepEqual(command.args.slice(0, own), ['--no-defaults', ...kept])
+    assert.ok(
+      !command.args.slice(own).some(arg => arg.includes('read-only')),
+      'parity on the clone',
+    )
+    // The last value of an option wins: every refusal is lifted after the live settings.
+    assert.deepEqual(
+      initEnv.split('\n').filter(line => line.startsWith('KOVO_MYARG_')),
+      [...kept, ...S0_OWN_ARGS].map((arg, at) => `KOVO_MYARG_${at}=${arg}`),
+    )
+  })
+
+test('mysql: a saved value the live server does not run (PERSIST_ONLY, load OFF) never reaches the clone', async t => {
+  const settings = [
+    ['back_log', '80', { saved: '900', source: 'COMPILED' }],
+    ['max_connections', '151', { saved: '77', source: 'COMPILED' }],
+    ['wait_timeout', '60', { saved: null, source: 'DYNAMIC' }],
+  ] as const
+  for (const load of ['ON', 'OFF'] as const) {
+    const { command } = await cloneAndInit(t, persistCase('mysql', settings, load), ['mysqld'])
+    assert.deepEqual(command.args.slice(0, command.args.indexOf(STANDALONE)), [
+      ...['--no-defaults', '--sql_mode=TRADITIONAL'],
+      ...['--loose-back_log=80', '--loose-max_connections=151'],
+    ])
+  }
 })
 
 // The engine helper fails any read of the persistence tables these servers do not have.
@@ -342,7 +389,7 @@ for (const [name, flavor] of [
   test(`${name}: a server without SET PERSIST freezes with its files and flags only`, async t => {
     const { bin } = ENGINES[flavor]
     const { command } = await cloneAndInit(t, persistCase(flavor, null), [bin, '--sql-mode=ANSI'])
-    const own = command.args.indexOf('--datadir=/var/lib/mysql')
+    const own = command.args.indexOf(STANDALONE)
     const kept = ['--no-defaults', '--sql_mode=TRADITIONAL', '--sql-mode=ANSI']
     assert.deepEqual(command.args.slice(0, own), kept)
   })
