@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
-import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   livePageDialOf,
@@ -18,6 +17,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
+import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -60,26 +60,20 @@ async function universe(t: TestContext, gate: Gate) {
 async function harness(t: TestContext, gate: Gate) {
   const live = await universe(t, gate)
   const forks: Awaited<ReturnType<typeof universe>>[] = []
-  const port: LabForkPort = {
-    prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
-      const fork = await universe(t, gate)
-      forks.push(fork)
-      const forkId = `kovo_fork_${String(forks.length).padStart(16, '0')}`
-      const container = `c-${forkId}`
-      return {
-        kind: 'forked',
-        fork: {
-          ...{ forkId, backend: 'sqlite_tmpfs', origin: fork.origin, containerName: container },
-          connections: [{ engine: 'sqlite', container, file: `/d/${forkId}` }],
-          dispose: async () => {},
-        },
-      }
+  const forkUniverse: ProveForkUniversePort = {
+    kind: 'bound',
+    port: {
+      fork: async () => {
+        const fork = await universe(t, gate)
+        forks.push(fork)
+        const forkId = `kovo_fork_${String(forks.length).padStart(16, '0')}`
+        return { kind: 'forked', fork: { forkId, origin: fork.origin, dispose: async () => {} } }
+      },
     },
   }
   const core = buildProveHostCore({
     ...proveHostTestPorts(),
-    forkUniverse: { kind: 'bound', port },
+    forkUniverse,
     runId: 'fork-live-dialed',
     targetOrigin: live.origin,
     personas: PERSONAS,
