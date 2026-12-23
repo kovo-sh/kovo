@@ -632,7 +632,8 @@ function callerRelationIsShare(norm: string, v: unknown): boolean {
 function withoutCallerRelation(node: unknown, d = 0): unknown {
   if (d > 8 || !node || typeof node !== 'object') return node
   if (Array.isArray(node)) return node.map(x => withoutCallerRelation(x, d + 1))
-  const out: Record<string, unknown> = {}
+  // Null-prototype copy: an own `__proto__` key stays an own data key instead of re-parenting `out`.
+  const out = Object.create(null) as Record<string, unknown>
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
     if (!CALLER_RELATION_KEYS.has(k.toLowerCase().replace(/[_-]/g, '')))
       out[k] = withoutCallerRelation(v, d + 1)

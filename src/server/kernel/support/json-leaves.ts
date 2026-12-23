@@ -55,7 +55,8 @@ export function canonicalJson(v: unknown): string {
   const walk = (node: unknown, depth: number): unknown => {
     if (depth > CANONICAL_JSON_DEPTH || node === null || typeof node !== 'object') return node
     if (Array.isArray(node)) return node.map(x => walk(x, depth + 1))
-    const o: Record<string, unknown> = {}
+    // Null-prototype accumulator: an own `__proto__` key stays an own data key (a plain `{}` re-parents and drops it).
+    const o = Object.create(null) as Record<string, unknown>
     for (const k of Object.keys(node).sort())
       o[k] = walk((node as Record<string, unknown>)[k], depth + 1)
     return o

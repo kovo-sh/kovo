@@ -32,7 +32,8 @@ const VOLATILE_KEY_RE =
 function canonicalPayload(val: unknown, depth = 0): unknown {
   if (depth > 8 || !val || typeof val !== 'object') return val
   if (Array.isArray(val)) return val.map(v => canonicalPayload(v, depth + 1))
-  const out: Record<string, unknown> = {}
+  // Null-prototype accumulator: an own `__proto__` key survives into the serialized state.
+  const out = Object.create(null) as Record<string, unknown>
   for (const k of Object.keys(val as Record<string, unknown>).sort()) {
     if (!VOLATILE_KEY_RE.test(k))
       out[k] = canonicalPayload((val as Record<string, unknown>)[k], depth + 1)

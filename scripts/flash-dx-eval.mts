@@ -26,7 +26,9 @@
  *
  * Each call sends system = `systemPrompt` + `promptCard`, user = scenario `prompt`; the model never sees arm ids.
  * Outputs are checked for truncation (`finish_reason !== 'stop'`, `length` = truncated), unclosed code fences and
- * a missing visible answer (`answer_in_reasoning_channel`, `tool_call_only`, else `empty_output`) BEFORE grading. Cost is the exact `usage.cost` the provider returns (never estimated; a call without it is
+ * a missing visible answer (`answer_in_reasoning_channel`, `tool_call_only`, else `empty_output`) BEFORE grading. A stopped
+ * `json_object` reply whose complete fenced JSON closes its reasoning is graded and dumped with
+ * `reasoningChannelRecovered: true`. Cost is the exact `usage.cost` the provider returns (never estimated; a call without it is
  * counted as `cost unknown`). Every trial (raw text included) is dumped to `<dump-dir>/trials.jsonl` and every failed
  * trial to `failures.jsonl`, so authors audit harness / eval bugs before trusting scores.
  * `--dump-dir` defaults to `~/runs/flash-dx-eval/<utc-stamp>/` (on disk, never `/tmp`).
@@ -219,6 +221,8 @@ export interface TrialRecord extends ReplyChannels, CompletionTelemetry {
   readonly pass: boolean
   readonly failures: readonly CheckFailure[]
   readonly codeLines: number | null
+  /** The graded answer came from the end of `reasoning`; `text` stays the empty visible channel. */
+  readonly reasoningChannelRecovered: boolean
 }
 
 export interface EvalReport {
@@ -277,6 +281,7 @@ async function gradeTrial(
       completionTokens: null,
       reasoningTokens: null,
       codeLines: null,
+      reasoningChannelRecovered: false,
     }
   const { ok: _ok, ...answered } = res
   const shape = outputShapeOf(res, spec.replyFormat)
@@ -287,11 +292,14 @@ async function gradeTrial(
       pass: false,
       failures: [{ failureClass: shape.failureClass, detail: shape.detail }],
       codeLines: null,
+      reasoningChannelRecovered: false,
     }
+  const reasoningChannelRecovered = shape.kind === 'recovered_from_reasoning'
+  const text = reasoningChannelRecovered ? shape.code : res.text
   const failures = [
-    ...runChecks(scenario.checks, res.text, shape.code),
+    ...runChecks(scenario.checks, text, shape.code),
     ...(spec.grader
-      ? await customGraderFailures(spec.grader, { ...base, text: res.text, code: shape.code })
+      ? await customGraderFailures(spec.grader, { ...base, text, code: shape.code })
       : []),
   ]
   return {
@@ -300,6 +308,7 @@ async function gradeTrial(
     pass: failures.length === 0,
     failures,
     codeLines: codeLineCount(shape.code),
+    reasoningChannelRecovered,
   }
 }
 
@@ -405,6 +414,8 @@ export function renderScorecard(report: EvalReport, dumpDir: string | null): str
       `Reasoning tokens: ${reasoned.reduce((a, b) => a + b, 0)} over ${reasoned.length} call(s), ` +
         `most in one call ${reasoned.reduce((a, b) => Math.max(a, b))}`,
     )
+  const recovered = report.records.filter(r => r.reasoningChannelRecovered).length
+  if (recovered > 0) out.push(`Answers recovered from the reasoning channel: ${recovered}`)
   if (report.transportErrors)
     out.push(`Transport errors: ${report.transportErrors} (eval incomplete, exit 2)`)
   if (dumpDir !== null)

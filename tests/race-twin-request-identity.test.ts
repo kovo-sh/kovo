@@ -6,6 +6,8 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
   dispatchNonAuthzCustody,
@@ -18,6 +20,7 @@ import {
   raceArmRequestIdentity,
   raceReadbackTargetIdentity,
 } from '../src/server/verify/inline/race-twin-request-identity.ts'
+import { evaluateProtocolStateOracle } from '../src/server/kernel/oracles/protocol-state.ts'
 import { raceTranscriptRecorder, type RaceTranscriptRecorder } from './helpers/race-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
@@ -364,13 +367,33 @@ describe('form keys named like Object.prototype members', () => {
     }
   })
 
-  it('a `constructor` / `toString` field sent only by one batch splits the twins', () => {
+  it('a `__proto__` / `constructor` / `toString` field sent only by one batch splits the twins', () => {
     const act = (body: string) => (): Req => ({ path: '/act', contentType: FORM, body })
-    for (const key of ['constructor', 'toString']) {
+    for (const key of ['__proto__', 'constructor', 'toString']) {
       const split = race(act(`op=redeem&${key}=x`), act('op=redeem'))
       assert.equal(split.reasonCode, 'serial_twin_race_twin_request_mismatch', key)
       const same = race(act(`op=redeem&${key}=A`), act(`op=redeem&${key}=B`))
       assert.equal(same.confirmed, true, `${key}: ${same.reason}`)
+    }
+  })
+
+  it('R3-05 corpus pin: a parallel-only own `__proto__` form field rejects; the same field on both twins confirms', () => {
+    const file = join(
+      import.meta.dirname,
+      'parity',
+      'corpus',
+      'r305-proto-key-race-twin-mismatch-fp.json',
+    )
+    const pins = (
+      JSON.parse(readFileSync(file, 'utf8')) as {
+        c13Pins: { id: string; side: 'fp' | 'tp'; expectedRejectedBy?: string; input: unknown }[]
+      }
+    ).c13Pins
+    assert.deepEqual(pins.map(p => p.side).sort(), ['fp', 'tp'])
+    for (const p of pins) {
+      const v = evaluateProtocolStateOracle(p as never)
+      if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
+      else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
     }
   })
 })

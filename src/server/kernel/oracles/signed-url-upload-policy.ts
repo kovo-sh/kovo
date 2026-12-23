@@ -486,7 +486,8 @@ function namesOtherLink(node: unknown, targetUrl: string, depth: number): boolea
  * The POST-policy path reads the form (it needs a query-less URL and no bound method); a bound sha may come from it.
  */
 function boundWireFacts(holders: readonly object[], targetUrl: string) {
-  const fields: Record<string, string> = {},
+  // Null-prototype form fields: an own `__proto__` / `constructor` field stays an own data key.
+  const fields = Object.create(null) as Record<string, string>,
     policies: unknown[] = []
   const [holder, twice] = holders
   const own = holder && !twice ? Object.entries(holder) : []

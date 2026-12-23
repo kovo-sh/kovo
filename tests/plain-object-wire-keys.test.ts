@@ -3,6 +3,8 @@
  * byte-exact through `fulfillHeaders`, and the `check-plain-object-wire-keys` ratchet (spawned as a real process
  * against temp fixture roots) fails a new plain-`{}` runtime-keyed accumulator and passes `Map` /
  * `Object.create(null)`.
+ * Kernel key folds (`canonicalJson`, `canonicalPayload`, `lowerHeaders`, `canonicalRequestHeaderMap`) keep an own
+ * `__proto__` / `constructor` / `toString` key as data instead of re-parenting (dropping) it.
  */
 import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,6 +16,11 @@ import { fileURLToPath } from 'node:url'
 import { openLiveEntryCustody } from '../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
 import { bindRootDocumentPage } from '../src/server/boundary/browser/wire-tap-document-load.ts'
 import type { WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import type { ImpactStep } from '../src/server/kernel/ir/oracle-invariants-types.ts'
+import { authBypassRequestDifferential } from '../src/server/kernel/receipts/proof-receipt-2.ts'
+import { canonicalJson } from '../src/server/kernel/support/json-leaves.ts'
+import { serializedState } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'check-plain-object-wire-keys.mts')
@@ -132,6 +139,110 @@ export function lit(): Record<string, string> {
   return fixed
 }
 `
+
+const PROTO_NAMES = ['__proto__', 'constructor', 'toString'] as const
+/** `rest` plus `name` as an own data key (assignment / an object literal would re-parent on `__proto__`). */
+const withOwn = (name: string, value: string, rest: Record<string, string> = {}) => {
+  const o = JSON.parse(JSON.stringify(rest)) as Record<string, string>
+  Object.defineProperty(o, name, { value, enumerable: true, writable: true, configurable: true })
+  return o
+}
+
+describe('kernel key folds keep own Object.prototype-named keys', () => {
+  test('canonicalJson: an own key survives, splits the twin and pollutes nothing', () => {
+    for (const k of PROTO_NAMES) {
+      const text = `{"op":"redeem","${k}":1}`
+      const sorted = k === 'toString' ? `{"op":"redeem","${k}":1}` : `{"${k}":1,"op":"redeem"}`
+      assert.equal(canonicalJson(text), sorted, k)
+      assert.notEqual(canonicalJson(text), canonicalJson('{"op":"redeem"}'), k)
+      assert.equal(canonicalJson(text), canonicalJson(JSON.parse(text)), k)
+      assert.equal(canonicalJson(`{"a":{"${k}":{"b":2}}}`), `{"a":{"${k}":{"b":2}}}`, k)
+    }
+    assert.equal(canonicalJson('{"__proto__":{"polluted":1}}'), '{"__proto__":{"polluted":1}}')
+    assert.equal(Object.hasOwn(Object.prototype, 'polluted'), false)
+    assert.equal(({} as Record<string, unknown>).polluted, undefined)
+  })
+
+  test('canonicalPayload (serializedState): an own key is part of the serialized state', () => {
+    const fact = (responseJson: unknown) =>
+      buildEvidenceFactGraph({
+        exchanges: [
+          { exchangeId: 'x', seq: 0, method: 'GET', pathAndQuery: '/s', status: 200, responseJson },
+        ],
+      }).exchanges[0]!
+    for (const k of PROTO_NAMES) {
+      const state = serializedState(fact(JSON.parse(`{"a":1,"${k}":{"role":"admin"}}`)))
+      assert.ok(state.includes(`"${k}":{"role":"admin"}`), `${k}: ${state}`)
+      assert.notEqual(state, serializedState(fact({ a: 1 })), k)
+    }
+  })
+
+  test('lowerHeaders (fact graph): own header names stay own, byte-exact, repeats still fail closed', () => {
+    const graph = (requestHeaders: Record<string, string>) =>
+      buildEvidenceFactGraph({
+        exchanges: [
+          {
+            exchangeId: 'x',
+            seq: 0,
+            method: 'GET',
+            pathAndQuery: '/h',
+            status: 200,
+            requestHeaders,
+          },
+        ],
+      })
+    const g = graph(JSON.parse('{"__proto__":"p","Constructor":"c","toString":"t","Accept":"a"}'))
+    const h = g.exchanges[0]!.requestHeaders
+    assert.deepEqual(Object.keys(h).sort(), ['__proto__', 'accept', 'constructor', 'tostring'])
+    for (const [k, v] of [
+      ['__proto__', 'p'],
+      ['constructor', 'c'],
+      ['tostring', 't'],
+    ] as const) {
+      assert.equal(Object.hasOwn(h, k), true, k)
+      assert.equal(h[k], v, k)
+    }
+    assert.deepEqual(g.integrity.repeatedHeaderExchangeIds, [])
+    const twice = graph(JSON.parse('{"__proto__":"p","__PROTO__":"q"}'))
+    assert.deepEqual(twice.integrity.repeatedHeaderExchangeIds, ['x'])
+  })
+
+  test('canonicalRequestHeaderMap (auth_bypass differential): a probe-added own header counts', () => {
+    const step = (
+      arm: 'control' | 'probe',
+      requestHeaders: Record<string, string>,
+    ): ImpactStep => ({
+      id: arm,
+      arm,
+      method: 'GET',
+      status: arm === 'control' ? 401 : 200,
+      actor: { handle: null } as ImpactStep['actor'],
+      pathAndQuery: '/api/doc',
+      requestHeaders,
+    })
+    for (const k of PROTO_NAMES) {
+      const added = withOwn(k, '1', { accept: 'a' })
+      assert.equal(
+        authBypassRequestDifferential(step('control', { accept: 'a' }), step('probe', added)),
+        'header',
+        k,
+      )
+      assert.equal(
+        authBypassRequestDifferential(
+          step('control', added),
+          step('probe', withOwn(k, '1', { accept: 'a' })),
+        ),
+        null,
+        k,
+      )
+      assert.equal(
+        authBypassRequestDifferential(step('control', added), step('probe', { accept: 'a' })),
+        null,
+        k,
+      )
+    }
+  })
+})
 
 describe('check-plain-object-wire-keys ratchet (real process)', () => {
   test('a planted plain-{} runtime-keyed accumulator fails closed', () => {
