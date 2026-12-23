@@ -4,9 +4,10 @@
  * the model behind the socket is scripted.
  *
  * Each reply takes seeded model latency, drawn from a `ChoiceTape` keyed by `(conversation, request)`: concurrent
- * workers interleave differently per seed, and never through the order their requests happened to arrive in.
+ * workers interleave differently per seed, and never through the order their requests happened to arrive in. A profile
+ * may draw its faults from the same tape, so a failing schedule replays and shrinks as one set of choices.
  */
-import { ChoiceTape } from '../../scripts/lib/synth-llm/choice-tape.ts'
+import { ChoiceTape, choiceKey } from '../../scripts/lib/synth-llm/choice-tape.ts'
 import { createSynthFetch } from '../../scripts/lib/synth-llm/in-process-fetch.ts'
 import type { SynthPolicy } from '../../scripts/lib/synth-llm/policies.ts'
 import { createSynthRouter } from '../../scripts/lib/synth-llm/server.ts'
@@ -19,15 +20,53 @@ import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-se
 import type { ProviderTestSeams } from '../../src/server/runtime/llm/provider-core-options.ts'
 import type { HostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { SimRuntime } from './sim-runtime.ts'
+import type { ChoiceOverride } from './stateful-sim.ts'
+
+/** The seeded choices of one scan: target latency + faults, and model latency + faults. */
+export interface SimTapes {
+  readonly target: ChoiceTape
+  readonly latency: ChoiceTape
+}
+
+/** Draw a recorded choice in `[0, n)`; `0` must be the canonical option (no fault). */
+export type ChoicePick = (n: number) => number
+
+export interface SimTapeOptions {
+  /** Choices to force, by {@link ChoiceOverride} key. */
+  readonly forced?: ReadonlyMap<string, number>
+  /** Every choice not forced is `0` instead of the seed's (replay and shrinking). */
+  readonly canonicalDefault?: boolean
+}
+
+export function createSimTapes(seed: number, options: SimTapeOptions = {}): SimTapes {
+  const { forced = new Map<string, number>(), canonicalDefault = false } = options
+  const tape = (name: keyof SimTapes): ChoiceTape => {
+    const prefix = `${name}\0`
+    const own = [...forced].filter(([key]) => key.startsWith(prefix))
+    return new ChoiceTape(`${name}:${seed}`, {
+      forced: new Map(own.map(([key, value]) => [key.slice(prefix.length), value])),
+      canonicalDefault,
+    })
+  }
+  return { target: tape('target'), latency: tape('latency') }
+}
+
+/** Every non-canonical choice drawn so far: with `canonicalDefault`, forcing these replays the scan. */
+export const overridesOf = (tapes: SimTapes): ChoiceOverride[] =>
+  (['latency', 'target'] as const).flatMap(name =>
+    tapes[name].nonCanonical().map(e => ({ key: `${name}\0${choiceKey(e)}`, value: e.choice })),
+  )
 
 export interface SimProfile {
   readonly id: string
-  /** The wire fault its `n`-th (1-based) model request draws; `undefined` = served clean. */
-  readonly fault: (n: number) => FaultPlan | undefined
+  /** The wire fault of its `n`-th (1-based) model request; `undefined` = served clean. `pick` draws it from the tape. */
+  readonly fault: (n: number, pick: ChoicePick) => FaultPlan | undefined
 }
 
 export interface SimProviderOptions {
   readonly seed: number
+  /** Model latency and drawn faults ({@link createSimTapes}). */
+  readonly latency: ChoiceTape
   readonly runtime: HostRuntime & Pick<SimRuntime, 'attributeRealTimer'>
   /** Priority order: the first profile leads, the rest are failover targets. */
   readonly profiles: readonly SimProfile[]
@@ -75,14 +114,16 @@ const profileOf = (id: string, priority: number): ResolvedModelProfile => ({
 })
 
 export function createSimProvider(options: SimProviderOptions): SimProvider {
-  const { runtime, seed } = options
+  const { latency, runtime, seed } = options
   const router = createSynthRouter()
   for (const { id, fault } of options.profiles) {
     let served = 0
     const policy: SynthPolicy = {
       id: 'scripted',
       plan: view => {
-        const faults = fault((served += 1))
+        const turn = (served += 1)
+        const at = { sessionKey: id, turn, attempt: 0, site: 'fault.model' }
+        const faults = fault(turn, n => latency.draw(at, n))
         return { ...options.brain(view), ...(faults ? { faults } : {}) }
       },
     }
@@ -93,7 +134,6 @@ export function createSimProvider(options: SimProviderOptions): SimProvider {
     now: runtime.wallNow,
     sleep: ms => runtime.sleep(ms, never),
   })
-  const latency = new ChoiceTape(`latency:${seed}`)
   const perConversation = new Map<string, number>()
   const requests: SimProviderRequest[] = []
   const fetch: typeof globalThis.fetch = async (input, init) => {

@@ -29,7 +29,7 @@ import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import { withEnv } from '../helpers/with-env.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
-import { createSimProvider } from './sim-provider.ts'
+import { createSimProvider, createSimTapes } from './sim-provider.ts'
 import { createSimRuntime, type SimRuntime } from './sim-runtime.ts'
 
 const env = withEnv({ KOVO_OFFLINE: undefined, KOVO_NETWORK_FIXTURE: undefined })
@@ -76,6 +76,7 @@ async function driverRig(t: TestContext, o: DriverRigOptions) {
   let modelTurns = 0
   const provider = createSimProvider({
     seed: 1,
+    latency: createSimTapes(1).latency,
     runtime: o.modelRuntime,
     profiles: Object.entries(o.faults).map(([id, fault]) => ({ id, fault })),
     brain: () => {

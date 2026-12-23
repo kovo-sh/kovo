@@ -5,9 +5,7 @@
  * `/v1/responses` SSE sessions. Every profile session serves ONE shared scripted Root brain plus its own wire-fault
  * schedule (429 storms, mid-stream TCP resets), so a fault class is injected per provider, never per turn source.
  *
- * `authGate` fronts the Synth server with a loopback switch that answers every request HTTP 401 once revoked (a key
- * revoked across the whole pool mid-run). The host runtime is in-memory: the test owns the kernel, sandbox, coverage
- * summary and spend reads.
+ * The host runtime is in-memory: the test owns the kernel, sandbox, coverage summary and spend reads.
  *
  * Outer-boundary fault hooks beside the provider wire: `flakyTarget` is a real `127.0.0.1` target whose transport the
  * test faults (connection resets, 502s, a listener restart on the same port), and `labForkSource` is the lab's fork
@@ -15,7 +13,7 @@
  * drives one explore round's fork lifecycle through the REAL `releaseExploreFork`.
  */
 import { randomUUID } from 'node:crypto'
-import { createServer, request, type Server } from 'node:http'
+import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { SynthPolicy } from '../../scripts/lib/synth-llm/policies.ts'
 import type { SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
@@ -121,14 +119,13 @@ export function synthPool(
   server: SynthLlmServer,
   brain: RootBrain,
   faults: readonly FaultSchedule[],
-  endpointOrigin: string = server.url,
 ): { readonly pool: ResolvedModelProfile[]; readonly policies: ProfilePolicy[] } {
   const policies = faults.map(f => profilePolicy(brain, f))
   const pool = policies.map((policy, i) => {
     const sid = `p${i + 1}`
     server.registerSession(sid, { policy, seed: `engine-chaos-${sid}` })
     const profile = synthProfile(server, sid, sid, 400 - i * 50)
-    return { ...profile, endpoint: `${endpointOrigin}/s/${sid}/v1` }
+    return { ...profile, endpoint: `${server.url}/s/${sid}/v1` }
   })
   return { pool, policies }
 }
@@ -222,58 +219,6 @@ export function chaosRuntime(o: ChaosRuntimeOptions) {
     runScratchDir: null,
   }
   return { rt, counters, c: (name: string) => counters.get(`coding_swarm.${name}`) }
-}
-
-export interface AuthGate {
-  readonly origin: string
-  /** Every later request (any profile) answers HTTP 401: the pool's key was revoked. */
-  revoke(): void
-  readonly rejected: () => number
-  close(): Promise<void>
-}
-
-/** A loopback front for the Synth server that forwards byte-for-byte (SSE included) until revoked, then 401s. */
-export async function authGate(upstream: SynthLlmServer): Promise<AuthGate> {
-  let revoked = false
-  let rejected = 0
-  const server: Server = createServer((req, res) => {
-    if (revoked) {
-      rejected += 1
-      req.resume()
-      res.writeHead(401, { 'content-type': 'application/json' })
-      res.end(
-        JSON.stringify({ error: { message: 'Synth gate: key revoked.', type: 'invalid_api_key' } }),
-      )
-      return
-    }
-    const out = request(
-      {
-        host: '127.0.0.1',
-        port: upstream.port,
-        method: req.method,
-        path: req.url,
-        headers: req.headers,
-      },
-      up => {
-        res.writeHead(up.statusCode ?? 502, up.headers)
-        up.pipe(res)
-        up.on('error', () => res.destroy())
-      },
-    )
-    out.on('error', () => res.destroy())
-    req.pipe(out)
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as AddressInfo
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    revoke: () => void (revoked = true),
-    rejected: () => rejected,
-    close: async () => {
-      server.closeAllConnections()
-      await new Promise<void>(resolve => server.close(() => resolve()))
-    },
-  }
 }
 
 export interface FlakyTarget {

@@ -6,8 +6,6 @@
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { mock } from 'node:test'
-import { ChoiceTape } from '../../scripts/lib/synth-llm/choice-tape.ts'
 import type { PlannedSynthReply, SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
 import { composeRun } from '../../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
@@ -22,7 +20,14 @@ import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { createStubWorkerBackend } from './flight-sim.ts'
-import { createSimProvider, type SimProfile, type SimProviderRequest } from './sim-provider.ts'
+import {
+  type ChoicePick,
+  createSimProvider,
+  createSimTapes,
+  type SimProfile,
+  type SimProviderRequest,
+  type SimTapes,
+} from './sim-provider.ts'
 import { createSimRuntime, type SimRuntime } from './sim-runtime.ts'
 import { createSimTarget } from './sim-transport.ts'
 import { mulberry32 } from './stateful-sim.ts'
@@ -47,10 +52,13 @@ export interface SimScanOptions {
   readonly profiles: readonly SimProfile[]
   readonly budgetUsd: number
   readonly maxDurationMs: number
-  /** Observe (or fault, by returning a response) one target request before the app sees it. */
+  /** The scan's choices (default: the seed's own). The caller keeps them, so they survive a scan that throws. */
+  readonly tapes?: SimTapes
+  /** Observe (or fault, by returning a response; `pick` draws it) one target request before the app sees it. */
   readonly onTargetRequest?: (
     request: SimTargetRequest,
     runtime: SimRuntime,
+    pick: ChoicePick,
   ) => { readonly status: number; readonly headers: Readonly<Record<string, string>> } | undefined
 }
 
@@ -128,11 +136,12 @@ function terminalOf(events: readonly SimEvent[]) {
 }
 
 export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
-  const { seed } = options
+  const { seed, tapes = createSimTapes(seed) } = options
   const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sim-scan-'))
   const storage = openPrimedStore(dir)
   const env = withEnv(HERMETIC_ENV)
-  const random = mock.method(Math, 'random', mulberry32(seed))
+  const realRandom = Math.random
+  Math.random = mulberry32(seed)
   try {
     const runtime = createSimRuntime(seed)
     const target = createSimTarget(options.twin, seed, COLLECTIONS)
@@ -164,21 +173,28 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
           source: 'openapi',
         })
     const targetRequests: SimTargetRequest[] = []
-    const latency = new ChoiceTape(`target:${seed}`)
     const transport: Transport = async (url, address, signal, opts) => {
       const route = `${opts?.method ?? 'GET'} ${url.pathname}`
       const nth = targetRequests.filter(r => r.route === route).length
       const request = { route, atMs: runtime.monotonicNow() }
       targetRequests.push(request)
-      const at = { sessionKey: route, turn: nth, attempt: 0, site: 'latency' }
-      await runtime.sleep((1 + latency.draw(at, TARGET_STEPS)) * TARGET_STEP_MS, signal)
-      const fault = options.onTargetRequest?.(request, runtime)
+      const pickAt = (site: string, n: number): number =>
+        tapes.target.draw({ sessionKey: route, turn: nth, attempt: 0, site }, n)
+      await runtime.sleep((1 + pickAt('latency', TARGET_STEPS)) * TARGET_STEP_MS, signal)
+      const fault = options.onTargetRequest?.(request, runtime, n => pickAt('fault.target', n))
       if (fault === undefined) return target.transport(url, address, signal, opts)
       const rawBytes = Buffer.alloc(0)
       const egressIp = address.address
       return { ...fault, body: '', rawBytes, bodyBytes: 0, bodyTruncated: false, egressIp }
     }
-    const provider = createSimProvider({ seed, runtime, brain, profiles: options.profiles })
+    const { latency } = tapes
+    const provider = createSimProvider({
+      seed,
+      latency,
+      runtime,
+      brain,
+      profiles: options.profiles,
+    })
     const events: SimEvent[] = []
     const canaryBroker = new CanaryBroker({ storage })
     const broker = new RequestBroker({
@@ -243,7 +259,7 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
       elapsedRealMs,
     }
   } finally {
-    random.mock.restore()
+    Math.random = realRandom
     env[Symbol.dispose]()
     storage.close()
     rmSync(dir, { recursive: true, force: true })

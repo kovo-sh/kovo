@@ -74,7 +74,7 @@ function observation(o: {
     requireVerdictActivity: true,
     runStatus: o.status,
     spentTokens: 0,
-    confirmed: 0,
+    confirmations: { persisted: 0, kernel: 0, any: false },
     telemetry,
   }
 }

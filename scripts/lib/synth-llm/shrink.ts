@@ -94,8 +94,20 @@ export async function ddmin<T>(
   return current
 }
 
-const isStructural = (e: ChoiceTraceEntry): boolean =>
+const isStructural = (e: { readonly site: string }): boolean =>
   e.site.startsWith('fault.') || e.site.startsWith('turn.')
+
+/** `ddmin` in two stages: structural choices (`fault.*` / `turn.*`) with every value kept, then the values. */
+export async function ddminStaged<E extends { readonly site: string }>(
+  entries: readonly E[],
+  test: (subset: readonly E[]) => Promise<boolean>,
+): Promise<readonly E[]> {
+  const structural = entries.filter(isStructural)
+  const values = entries.filter(e => !isStructural(e))
+  const keptStructural = await ddmin(structural, subset => test([...subset, ...values]))
+  const keptValues = await ddmin(values, subset => test([...keptStructural, ...subset]))
+  return [...keptStructural, ...keptValues]
+}
 
 /** Shrink a failing trace to a minimal forced-choice repro (stage 1 structural, stage 2 values). */
 export async function shrinkSynthFailure(input: ShrinkInput): Promise<ShrinkResult> {
@@ -112,12 +124,10 @@ export async function shrinkSynthFailure(input: ShrinkInput): Promise<ShrinkResu
     cache.set(key, ok)
     return ok
   }
-  const nonCanonical = input.trace.filter(e => e.choice !== 0)
-  const structural = nonCanonical.filter(isStructural)
-  const values = nonCanonical.filter(e => !isStructural(e))
-  const keptStructural = await ddmin(structural, subset => test([...subset, ...values]))
-  const keptValues = await ddmin(values, subset => test([...keptStructural, ...subset]))
-  const kept = [...keptStructural, ...keptValues]
+  const kept = await ddminStaged(
+    input.trace.filter(e => e.choice !== 0),
+    test,
+  )
   return { repro: buildMinimalRepro(input, kept, attempts), kept, attempts }
 }
 
