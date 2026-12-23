@@ -20,6 +20,9 @@ test('ms is spawn -> child exit, excluding the kill grace spent reaping a SIGTER
   const settledMs = performance.now() - t0
   assert.equal(res.err, null)
   assert.match(res.stdout, /started/)
-  assert.ok(settledMs >= killGraceMs, `settle waited for the group teardown (${Math.round(settledMs)}ms)`)
+  assert.ok(
+    settledMs >= killGraceMs,
+    `settle waited for the group teardown (${Math.round(settledMs)}ms)`,
+  )
   assert.ok(res.ms < killGraceMs, `ms ${res.ms} excludes the ${killGraceMs}ms post-exit teardown`)
 })
