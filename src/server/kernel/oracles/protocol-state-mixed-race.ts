@@ -434,9 +434,11 @@ function armEffects(
     const leaked = all.some(a => responseLists(a.exchange, fa))
     if (leaked || carriedByArm(fa)) return 'forged_artifact_issued'
     if (H.isAccepted(f.exchange)) return 'forged_redemption_accepted'
-    const kind = foldStatus(f.exchange.status).kind
-    if (!FORGED_DENIALS.has(kind)) return 'forged_redemption_accepted'
-    if (kind === 'ok' && !sealedBodyRefusal(f.exchange)) return 'forged_redemption_accepted'
+    // c60-7ae2b573b2: a per-item `207` may have redeemed the artifact in any item, so it never reads as a refusal.
+    const ok = H.okReading(f.exchange.status)
+    if (ok === 'multi_status' || !FORGED_DENIALS.has(foldStatus(f.exchange.status).kind))
+      return 'forged_redemption_accepted'
+    if (ok === 'whole_ok' && !sealedBodyRefusal(f.exchange)) return 'forged_redemption_accepted'
     const twin = H.requestTextModulo(f.exchange, fa)
     if (twin === null) return 'redemption_unbound'
     twins.add(twin)

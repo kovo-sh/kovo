@@ -545,9 +545,9 @@ function planesOf(x: ProtocolReadArm): ArmPlanes | null {
   return form === UNOBSERVED ? null : { request: form, response }
 }
 
-/** Credit-side service: folded `ok` status and an observed raw response carrying no structured failure envelope. */
+/** Credit-side service: a whole `2xx` (never a per-item `207`) and an observed raw response with no failure envelope. */
 function servedOnWire(x: ProtocolReadArm): boolean {
-  const p = H.isOk(x.status) ? planesOf(x) : null
+  const p = H.okReading(x.status) === 'whole_ok' ? planesOf(x) : null
   return p !== null && !H.isStructuredFailure(p.response === NOT_JSON ? undefined : p.response)
 }
 
@@ -1068,7 +1068,8 @@ export function evaluateCredentialRedemption(
   const redeemModulo = H.requestTextModulo(redeem, leg.secret)
   if (wrongValue === leg.secret || wrongModulo === null || wrongModulo !== redeemModulo)
     return fail('wrong_secret_twin_mismatch', ev)
-  if (H.isOk(wrong.status) || !H.isExplicitDenial(wrong)) return fail('wrong_secret_accepted', ev)
+  if (H.okReading(wrong.status) !== 'not_ok' || !H.isExplicitDenial(wrong))
+    return fail('wrong_secret_accepted', ev)
   if (!H.requestCarries(ownProbe, own.credential) || !H.requestCarries(probe, leg.credential))
     return fail('probe_lacks_credential', ev)
   if (!authDeniedOnWire(ownProbe)) return fail('own_credential_reaches_probe', ev)
