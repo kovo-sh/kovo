@@ -376,6 +376,12 @@ function disclosure(
     )
   // From the first socket handshake to the last socket frame: the twin and principal_b saw the same server state.
   const spans = [...socketSpans(s), ...socketSpans(ev.twin)]
+  // A non-numeric span would coerce inside `Math.min` / `Math.max` and shrink the window: it carries no host order.
+  if (!spans.every(h => isRecord(h) && finite(h.sent) && finite(h.done) && h.sent <= h.done))
+    return reject(
+      'cswsh_host_order_broken',
+      'a socket handshake or frame carries no valid host span',
+    )
   const from = spans.reduce((m, h) => Math.min(m, h.sent), Number.POSITIVE_INFINITY)
   const to = spans.reduce((m, h) => Math.max(m, h.done), Number.NEGATIVE_INFINITY)
   const interleaved = interleavedIssue(input, [['socket disclosure window', from, to]])
