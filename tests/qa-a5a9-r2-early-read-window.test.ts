@@ -505,10 +505,7 @@ function stageVerdict(req: TransitionRequest, unsealedId?: string): string {
     entityPath: c.entityPath,
     target: mapTargetArms(c.target, armOf),
     ownerBefore: armOf(c.ownerBefore),
-    stability:
-      c.stability.kind === 're_read'
-        ? { kind: 're_read', arm: armOf(c.stability.arm) }
-        : c.stability,
+    stability: { kind: 're_read', arm: armOf(c.stability.arm) },
     write: probe,
     ownerAfter: armOf(c.ownerAfter),
     probeField: { kind: 'none' },
