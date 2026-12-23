@@ -55,21 +55,21 @@ const isFiniteTs = (ts: unknown): ts is number =>
 export const clockStrictlyBefore = (a: HO.ClockArm, b: HO.ClockArm): boolean =>
   HO.legacyClockBefore(a, b) && !HO.legacyClockBefore(b, a)
 
-// --- Host-record HMAC integrity -----------------------------------------------------------------------------------
+// --- Host-record HMAC integrity (CO-S2: only the root `hostSignature` is unsigned; nested ones are MAC-bound) ---
 
 export const sha256Hex = (value: string): string =>
   createHash('sha256').update(value, 'utf8').digest('hex')
-function canonicalStringify(value: unknown): string {
+function canonicalStringify(value: unknown, isRecordRoot = false): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
-  if (Array.isArray(value)) return `[${value.map(canonicalStringify).join(',')}]`
+  if (Array.isArray(value)) return `[${value.map(v => canonicalStringify(v)).join(',')}]`
   return `{${Object.entries(value as Record<string, unknown>)
-    .filter(([k, v]) => k !== 'hostSignature' && v !== undefined)
+    .filter(([k, v]) => !(isRecordRoot && k === 'hostSignature') && v !== undefined)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([k, v]) => `${JSON.stringify(k)}:${canonicalStringify(v)}`)
     .join(',')}}`
 }
 export const signHostRecord = (record: HostSignableRecord, signingKey: string): string =>
-  createHmac('sha256', signingKey).update(canonicalStringify(record), 'utf8').digest('hex')
+  createHmac('sha256', signingKey).update(canonicalStringify(record, true), 'utf8').digest('hex')
 /** Constant-time HMAC verification of a host-signed transcript record (fails closed on absent/malformed signatures). */
 export function verifyHostRecordSignature(record: HostSignableRecord, signingKey: string): boolean {
   if (!record.hostSignature || !SHA256_RE.test(record.hostSignature.toLowerCase())) return false
