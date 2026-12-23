@@ -312,13 +312,17 @@ export type ResolverRequest = {
 }
 export type ResolverRun = (req: ResolverRequest) => Promise<{ exit: number }>
 
-/** Fresh `agents/<stream>` per attempt (a stale resolver branch is never resumed): `tsync-<ref slug>-<UTC stamp>`. */
+/**
+ * Fresh `agents/<stream>` per attempt (a stale resolver branch is never resumed): `tsync-<ref slug>_<UTC stamp>`.
+ * A resolver is a conflict merge, never a cutover: the slug and stamp join with `_` (no `-` after `tsync-`), so a
+ * target named `*-cutover`, `*-delete-*` or `retire` never makes the resolver stream cutover-shaped.
+ */
 export function resolverStream(ref: string, now: Date): string {
   const slug = ref
-    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/[^A-Za-z0-9.]+/g, '_')
     .replace(/\.{2,}/g, '.')
     .slice(0, 40)
-  return `tsync-${slug}-${now.toISOString().replace(/\D/g, '').slice(0, 14)}`
+  return `tsync-${slug}_${now.toISOString().replace(/\D/g, '').slice(0, 14)}`
 }
 
 const kernelReview = (await import(

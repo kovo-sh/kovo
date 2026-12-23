@@ -10,7 +10,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { parseDeliverableCheck } from '../scripts/lib/cutover-manifest-check.mts'
+import {
+  isCutoverStream,
+  parseDeliverableCheck,
+} from '../scripts/lib/cutover-manifest-check.mts'
+import { resolverBrief, resolverStream } from '../scripts/lib/kovo-dispatch-target-branch.mts'
 import type { ProcessRow } from '../scripts/lib/merge-train-dispatch-owners.mts'
 import {
   type BriefFinding,
@@ -154,4 +158,26 @@ test('a P0 stream that is not cutover-shaped gets no section', t => {
   const built = repoP0Brief(f.repo, finding, f.opts, { processes: () => [], say: () => {} })
   assert.equal(built.kind, 'brief')
   if (built.kind === 'brief') assert.equal(parseDeliverableCheck(built.brief.text).kind, 'absent')
+})
+
+test('a target-sync resolver stream is never cutover-shaped, so its generated brief passes the dispatch lint', t => {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-tsync-resolver-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const now = new Date('2026-12-23T23:11:51.000Z')
+  const upstream = { ref: 'origin/main', sha: 'a'.repeat(40) }
+  for (const ref of ['agents/c-arm-identity-cutover', 'agents/x-delete-y', 'agents/retire', 'cutover']) {
+    const stream = resolverStream(ref, now)
+    assert.match(stream, /^tsync-[A-Za-z0-9._]+_20261223231151$/, stream)
+    assert.equal(isCutoverStream(stream), false, stream)
+    assert.notEqual(resolverStream(ref, new Date('2026-12-23T23:11:52.000Z')), stream)
+    const brief = resolverBrief({ ref, upstream, files: ['src/a.ts'], kernelFiles: [] })
+    const promptFile = join(root, `${stream}.md`)
+    writeFileSync(promptFile, brief)
+    const job = lintDispatchJobs([{ stream, promptFile }]).jobs[0]!
+    assert.equal(job.status, 'pass', `${stream}: ${JSON.stringify(job.findings)}`)
+  }
+  assert.equal(
+    resolverStream('agents/c-arm-identity-cutover', now),
+    'tsync-agents_c_arm_identity_cutover_20261223231151',
+  )
 })
