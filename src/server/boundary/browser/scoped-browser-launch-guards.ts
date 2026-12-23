@@ -1,8 +1,9 @@
 import {
-  buildPlaywrightChromiumLaunchOptions,
+  buildLabVendorRelayPlaywrightChromiumLaunchOptions,
   installBrowserContextEgressGuards,
   launchPlaywrightChromium,
 } from './launch.ts'
+import { labVendorRelayPin } from './lab-vendor-relay.ts'
 import type { ChromiumPlaywrightLauncher } from './launch.ts'
 import type { BrowserWsFrameMode } from './scoped-browser-ws-tap.ts'
 import type { Grant } from '../transport/broker.ts'
@@ -181,7 +182,10 @@ export async function launchChromium(deps?: {
   launch?: ChromiumPlaywrightLauncher<PlaywrightBrowserLike>['launch']
   env?: NodeJS.ProcessEnv
 }): Promise<PlaywrightBrowserLike> {
-  const launchOptions = buildPlaywrightChromiumLaunchOptions({ env: deps?.env })
+  // The pooled scan browser may visit a lab's faked vendor pages, served by the lab vendor relay (`lab-vendor-relay.ts`).
+  const launchOptions = buildLabVendorRelayPlaywrightChromiumLaunchOptions(labVendorRelayPin(), {
+    env: deps?.env,
+  })
   try {
     return await launchPlaywrightChromium(launchOptions, deps?.launch)
   } catch (err) {

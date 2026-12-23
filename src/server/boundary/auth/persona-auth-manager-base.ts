@@ -36,6 +36,7 @@ import {
   warnIfEnvProxyEnabled,
 } from '../egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
+import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { KillSwitchTrippedError, globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import {
@@ -480,8 +481,9 @@ export abstract class PersonaAuthManagerBase {
   private async createFormLoopbackProxy(params: {
     policy: AuthOriginPolicy
     pinnedHosts: ReadonlyMap<string, readonly string[]>
+    labVendorUpstreams: VirtualUpstreamMap
   }): Promise<EgressLoopbackProxy> {
-    const { policy, pinnedHosts } = params
+    const { policy, pinnedHosts, labVendorUpstreams } = params
     return await createAuthLoopbackProxy(
       { current: policy },
       {
@@ -492,6 +494,7 @@ export abstract class PersonaAuthManagerBase {
           if (pinned && pinned.length > 0) return [...pinned]
           return await this.resolveHost(hostname)
         },
+        labVendorUpstreams,
       },
     )
   }

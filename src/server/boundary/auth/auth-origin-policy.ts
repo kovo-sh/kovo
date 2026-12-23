@@ -22,6 +22,7 @@ import { isCredentialScopeHost, isIpLiteralHost, normalizeHostname } from '../..
 import type { PlaywrightStorageState } from '../custody/vault.ts'
 import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
+import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import { isRefreshRequestAllowed } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
@@ -698,6 +699,8 @@ export async function createAuthLoopbackProxy(
     readonly egress: EgressBoundary
     readonly timeoutMs: number
     readonly resolveHost: ((hostname: string) => Promise<string[]>) | undefined
+    /** The lab vendor relay's upstreams (`browser/lab-vendor-relay.ts`): empty outside a lab sign-in. */
+    readonly labVendorUpstreams: VirtualUpstreamMap
   },
 ): Promise<EgressLoopbackProxy> {
   const policy = cell.current
@@ -747,6 +750,8 @@ export async function createAuthLoopbackProxy(
         ...(loopbackHosts.length > 0
           ? { allowedLoopbackOnlyHosts: [...new Set(loopbackHosts)] }
           : {}),
+        // Every connection to a faked vendor host (redirect hops included) goes to the lab vendor relay, never DNS.
+        virtualUpstreams: opts.labVendorUpstreams,
         maxResponseBytes: 2 * 1024 * 1024,
       })
     }

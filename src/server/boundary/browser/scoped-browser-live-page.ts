@@ -73,6 +73,9 @@ import {
   tappedBodyOf,
 } from './wire-tap-resource-types.ts'
 import { admitVisitSecrets } from './wire-tap-page-response.ts'
+import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
+import type { LabVendorCustody } from './lab-vendor-relay.ts'
+import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import { alignSeedCookieDomain, toPlaywrightSeedCookie } from './session-seed.ts'
 import { openCdpEventSession } from './subresource-initiator-tally.ts'
 import { bindRootDocumentPage, isTopLevelDocumentExchange } from './wire-tap-document-load.ts'
@@ -238,6 +241,11 @@ export async function openIsolatedLivePage(
   ]
   const assetScope = host.assetScopeFor({})
   const blockedOrigins = new Set<string>()
+  // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
+  const labVendor: LabVendorCustody = {
+    session: new LabVendorSession(),
+    secrets: () => secrets.map(s => s.value),
+  }
   const wsTap = new BrowserWsVisitLedger(
     observation =>
       storage?.event(
@@ -359,6 +367,7 @@ export async function openIsolatedLivePage(
           assetScope,
           wireVault,
           getBlockedOrigins: () => blockedOrigins,
+          labVendor,
         }),
       adopt: opened => {
         proxy = opened
@@ -460,7 +469,9 @@ export async function openIsolatedLivePage(
           )
       },
     })
-    await installWireTap(tapContextOf(leaseContext, entry), wireTapDeps, () => {
+    const tapContext = tapContextOf(leaseContext, entry)
+    bindLabVendorSession(tapContext, labVendor.session)
+    await installWireTap(tapContext, wireTapDeps, () => {
       if (navigation !== null) return site(navigation)
       navLedger.recordIntervention('no_site')
       return null

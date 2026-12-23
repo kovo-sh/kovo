@@ -26,6 +26,9 @@ import { pageResponseOf } from './wire-tap-page-response.ts'
 import { peekVisitRawCustody } from './wire-tap-raw-custody.ts'
 import { SubresourceInitiatorTally } from './subresource-initiator-tally.ts'
 import type { WireTapContext, WireTapRoute } from './wire-tap.ts'
+import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
+import type { LabVendorCustody } from './lab-vendor-relay.ts'
+import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import {
   buildDomSinkHookScript,
   installScopedBrowserEgressGuards,
@@ -107,6 +110,8 @@ export interface VisitLoopbackProxyParams {
   assetScope?: AssetOriginScope | undefined
   wireVault?: BrowserWirePlaceholderVault
   getBlockedOrigins: () => Set<string>
+  /** The context's vendor custody, served by the proxy's lab vendor relay (`lab-vendor-relay.ts`). */
+  labVendor: LabVendorCustody
 }
 
 /** {@link HostExecutionAttestor} plus the collision-checked short alias binding. */
@@ -498,6 +503,11 @@ export async function runIsolatedVisit(
   if (bundle) secrets.push(...collectBundleSecrets(bundle))
   const allowedOrigins = resolveBundleAllowedOrigins(grant, req.persona, initialOrigin)
   const wireVault = new BrowserWirePlaceholderVault()
+  // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
+  const labVendor: LabVendorCustody = {
+    session: new LabVendorSession(),
+    secrets: () => secrets.map(s => s.value),
+  }
   const onDenied = (origin: string) => {
     blockedOrigins.add(origin)
     subresources.recordDenied(origin)
@@ -553,6 +563,7 @@ export async function runIsolatedVisit(
           assetScope: host.assetScopeFor(req),
           wireVault,
           getBlockedOrigins: () => blockedOrigins,
+          labVendor,
         }),
       adopt: proxy => {
         ownedProxy = proxy
@@ -593,7 +604,9 @@ export async function runIsolatedVisit(
     // is routed strictly through RequestBroker or aborted with blockedbyclient. Zero direct network egress!
     // A gate-admitted document-referenced subresource hop (`gate.admittedOrigin`) resolves a passive asset site: the
     // origin joins the asset scope for this hop only, and no session label / CSRF binding (so no jar) rides it.
-    await installWireTap(gate.wrap(context), wireTapDeps, () => {
+    const tapContext = gate.wrap(context)
+    bindLabVendorSession(tapContext, labVendor.session)
+    await installWireTap(tapContext, wireTapDeps, () => {
       const assetOrigin = gate.admittedOrigin
       const assetScope = host.assetScopeFor(req)
       return {

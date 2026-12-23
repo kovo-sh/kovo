@@ -130,10 +130,13 @@ export function buildPlaywrightChromiumLaunchOptions(
   }
 }
 
-/** Chromium's per-SPKI TLS error override: legal ONLY on a Mode 2 cross-site launch minted below. */
+/**
+ * Chromium's per-SPKI TLS error override: legal ONLY on a launch minted below (a Mode 2 cross-site launch or a lab
+ * vendor relay launch), each pinned to a CA whose private key never leaves this process.
+ */
 const SPKI_ALLOWLIST_FLAG = '--ignore-certificate-errors-spki-list'
-/** Option objects minted by {@link buildCrossSitePlaywrightChromiumLaunchOptions} (the only Mode 2 launches). */
-const crossSiteLaunches = new WeakSet<PlaywrightChromiumLaunchOptions>()
+/** Option objects minted by the SPKI-pinned launch builders below (the only launches that may carry the flag). */
+const pinnedLaunches = new WeakSet<PlaywrightChromiumLaunchOptions>()
 
 const isFlag = (arg: string, flag: string) => arg === flag || arg.startsWith(`${flag}=`)
 
@@ -162,7 +165,34 @@ export function buildCrossSitePlaywrightChromiumLaunchOptions(
     ...base,
     args: pin === null ? args : [...args, `${SPKI_ALLOWLIST_FLAG}=${pin.spkiSha256Base64}`],
   }
-  crossSiteLaunches.add(launch)
+  pinnedLaunches.add(launch)
+  return launch
+}
+
+/** Chromium trust pin for the lab vendor relay (`lab-vendor-relay.ts`): its process-held ephemeral CA's SPKI. */
+export interface LabVendorRelaySpkiPin {
+  readonly kind: 'lab_vendor_relay_ca_spki'
+  readonly spkiSha256Base64: string
+}
+
+/**
+ * A browser that may visit a lab's faked vendor pages: the authoritative hardened options plus
+ * `--ignore-certificate-errors-spki-list` pinned to the lab vendor relay's CA. That CA only signs the relay's leaves
+ * for a lab's declared vendor hosts, which the loopback proxy alone routes to the relay; every other host keeps full
+ * certificate verification against the public roots.
+ */
+export function buildLabVendorRelayPlaywrightChromiumLaunchOptions(
+  pin: LabVendorRelaySpkiPin,
+  options: ChromiumLaunchArgOptions = {},
+): PlaywrightChromiumLaunchOptions {
+  if (!isSha256Base64(pin.spkiSha256Base64))
+    throw new Error('lab_vendor_relay_spki_pin_invalid: expected one base64 SHA-256 SPKI hash')
+  const base = buildPlaywrightChromiumLaunchOptions(options)
+  const launch: PlaywrightChromiumLaunchOptions = {
+    ...base,
+    args: [...base.args, `${SPKI_ALLOWLIST_FLAG}=${pin.spkiSha256Base64}`],
+  }
+  pinnedLaunches.add(launch)
   return launch
 }
 
@@ -236,8 +266,8 @@ export async function launchPlaywrightChromium<TBrowser>(
   }
   if (launchOptions.args.some(arg => isFlag(arg, '--ignore-certificate-errors')))
     throw new Error('Refusing to launch Chromium with --ignore-certificate-errors (certificate checks stay on).')
-  if (launchOptions.args.some(arg => isFlag(arg, SPKI_ALLOWLIST_FLAG)) && !crossSiteLaunches.has(launchOptions))
-    throw new Error(`Refusing ${SPKI_ALLOWLIST_FLAG} outside a Mode 2 cross-site launch.`)
+  if (launchOptions.args.some(arg => isFlag(arg, SPKI_ALLOWLIST_FLAG)) && !pinnedLaunches.has(launchOptions))
+    throw new Error(`Refusing ${SPKI_ALLOWLIST_FLAG} outside a Mode 2 cross-site launch or a lab vendor relay launch.`)
   let launchFn = launcher
   if (!launchFn) {
     const chromium = await loadPlaywrightChromium<TBrowser>()

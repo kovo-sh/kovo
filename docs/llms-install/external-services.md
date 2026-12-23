@@ -241,8 +241,11 @@ TLS checks off:
 - Anything with its own CA setting: point it at `/etc/kovo/lab-ca.pem` (adds the lab CA) or `/etc/kovo/ca-bundle.pem`
   (replaces the system store).
 
-Only HTTPS on port 443 is routed to a fake; plain HTTP to a faked host is blocked. Kovo's own server and scan browser
-never trust the lab CA. Kovo delivers the CA through a short-lived `kovo-trust` service and a volume each service
+Only HTTPS on port 443 is routed to a fake; plain HTTP to a faked host is blocked. Kovo's scan and sign-in browsers
+reach the fakes too, whatever way a page gets there (a redirect from the app, a vendor's own redirects, a form post, a
+link or script): every connection they open to a faked host goes through the lab gate, never to the real vendor, and
+carries no persona password, cookie or token. Kovo checks the lab CA only on its own connections to faked hosts through
+that gate; nothing else in Kovo, and no other project, trusts it. Kovo delivers the CA through a short-lived `kovo-trust` service and a volume each service
 mounts read-only, so it works in `read_only: true` services; do not name a service or volume `kovo-trust`.
 
 ## Build-time vendor calls
