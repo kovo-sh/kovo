@@ -23,6 +23,7 @@ import {
 } from '../src/lead.ts'
 import {
   buildJudgedLeadExportRecord,
+  buildRunUnverifiedLeadsDocument,
   buildUnverifiedLeadsAppendix,
   formatUnverifiedLeadsJson,
   UNVERIFIED_LEADS_HEADING,
@@ -279,7 +280,8 @@ test('leads.json + Markdown: Tier 1.5 once, Tier 2 before Tier 3, negative contr
   assert.equal(items[0]!.disposition, 'unverified')
 
   const leadsRows = storage.listVerificationLeadsForRun(runId)
-  const json = formatUnverifiedLeadsJson(runId, items, leadsRows, POLICY, judged)
+  // The CLI's run-scoped builder reads BOTH lead stores (pmr-5d8560cf86a0: leads.json once dropped Judged rows).
+  const json = formatUnverifiedLeadsJson(buildRunUnverifiedLeadsDocument(storage, runId, items), POLICY)
   assert.equal(json.includes(SECRET), false, 'leads.json never ships the stored secret')
   const doc = JSON.parse(json) as UnverifiedLeadsDocument
   assert.deepEqual(doc.tierCounts, {
