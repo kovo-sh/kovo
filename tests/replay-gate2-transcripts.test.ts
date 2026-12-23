@@ -517,9 +517,25 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       reason: 'no_snapshot_for_probe',
     })
 
-    // A run past its KIS byte ceiling persists nothing more, counts + events every clip, and never links the clipped probe.
+    // A run never persists past its KIS byte ceiling: it counts + events every clip and never links the clipped probe.
+    // Its ceiling admits exactly the first capsule's persisted bytes (small capsule: no externalized body).
+    using sizingRun = liveSeam(() => {})
+    const sizing = seamKernelSnapshotPort(sizingRun.seam, sizingRun.runId, () => {}, 1024 * 1024)
+    assert.equal(sizing.port.kind, 'bound')
+    if (sizing.port.kind !== 'bound') return
+    const keptInput = tenancyInput('kept', false)
+    const keptVerdict = evaluateTenancyCanary(keptInput)
+    sizing.port.onTenancyCanaryEvaluated(
+      keptInput,
+      keptVerdict,
+      NO_BINDING_LEDGER,
+      NO_RUN_GRANT_CUSTODY,
+    )
+    const [keptRow] = sizingRun.rows()
+    assert.ok(keptRow)
+    const keptBytes = Buffer.byteLength(keptRow.snapshotJson, 'utf8')
     using clippedRun = liveSeam(() => {})
-    const clip = seamKernelSnapshotPort(clippedRun.seam, clippedRun.runId, bump, 1)
+    const clip = seamKernelSnapshotPort(clippedRun.seam, clippedRun.runId, bump, keptBytes)
     assert.equal(clip.port.kind, 'bound')
     if (clip.port.kind !== 'bound') return
     for (const probe of ['kept', 'clipped-1', 'clipped-2']) {

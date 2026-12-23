@@ -110,20 +110,23 @@ export function seamKernelSnapshotPort(
   }
   const personas = seam.swarmRuntime?.personas
   if (!personas) return { port: { kind: 'unavailable', reason: 'seam_personas_absent' }, linkage }
+  const clip = (incomingBytes: number): void => {
+    bump('kis.run_storage_ceiling_clipped')
+    if (++clipped === 1) {
+      const detail = { ceilingBytes, persistedBytes, incomingBytes }
+      seam.storage.event(
+        runId,
+        'kis.run_storage_ceiling_clipped',
+        'KIS run storage ceiling reached',
+        detail,
+      )
+    }
+  }
   const getSink = (): V11KisSink | undefined => {
     const sink = liveKisSink(seam.storage, runId)
     if (!sink) return undefined
     if (persistedBytes >= ceilingBytes) {
-      bump('kis.run_storage_ceiling_clipped')
-      if (++clipped === 1) {
-        const detail = { ceilingBytes, persistedBytes }
-        seam.storage.event(
-          runId,
-          'kis.run_storage_ceiling_clipped',
-          'KIS run storage ceiling reached',
-          detail,
-        )
-      }
+      clip(0)
       return undefined
     }
     const store = sink.store
@@ -131,13 +134,21 @@ export function seamKernelSnapshotPort(
       ...sink,
       store: {
         insertKernelInputSnapshot: insert => {
-          const row = store.insertKernelInputSnapshot(insert)
-          persistedBytes += Buffer.byteLength(row.snapshotJson, 'utf8')
-          for (const e of insert.exchanges) {
-            if (storedDigests.has(e.sha256)) continue
-            storedDigests.add(e.sha256)
-            persistedBytes += Buffer.byteLength(e.body, 'utf8')
+          // Admit the capsule's FULL persisted bytes (snapshot JSON + bodies new to the run) before writing: the run
+          // never overshoots its ceiling, however many externalized bodies one capsule carries.
+          const fresh = insert.exchanges.filter(e => !storedDigests.has(e.sha256))
+          const incomingBytes = fresh.reduce(
+            (n, e) => n + Buffer.byteLength(e.body, 'utf8'),
+            Buffer.byteLength(insert.snapshotJson, 'utf8'),
+          )
+          if (persistedBytes + incomingBytes > ceilingBytes) {
+            clip(incomingBytes)
+            return { refused: 'run_storage_ceiling_clipped', incomingBytes }
           }
+          const row = store.insertKernelInputSnapshot(insert)
+          if ('refused' in row) return row
+          persistedBytes += incomingBytes
+          for (const e of fresh) storedDigests.add(e.sha256)
           const probe = persistedProbeOf(insert, row)
           if (probe === null) bump('kis.snapshot_probe_unreadable')
           else byProbe.set(probe, kisSnapshotIdOf(row))
