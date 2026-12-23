@@ -35,7 +35,11 @@ const MYSQL: DbConnection = {
 function readerOver(conn: DbConnection, answer: (argv: readonly string[]) => string) {
   const engine: TargetLogEngine = {
     run: async argv => {
-      const out = argv.includes('{{.Id}}') ? idOf(conn.container) : answer(argv)
+      const out = argv.includes('{{.Id}}')
+        ? idOf(conn.container)
+        : argv.includes('{{json .Mounts}}')
+          ? '[]'
+          : answer(argv)
       const bytes = Buffer.from(out, 'utf8')
       return { bytes, truncated: false, totalBytes: bytes.length }
     },

@@ -259,6 +259,7 @@ test('MySQL 8.4: mysql* ladder, mysqlx socket, caching_sha2 hex hashes, role hol
   const { entrypoint, args } = s0.adapter.serverCommand(s0.spec)
   assert.equal(entrypoint, 'mysqld')
   assert.deepEqual(args, [
+    '--no-defaults',
     '--datadir=/var/lib/mysql',
     '--lower-case-table-names=0',
     '--port=3306',
@@ -303,7 +304,8 @@ test('PID 1 flags: clone-owned flags are stripped in every spelling; a non-serve
     '--innodb-page-size=16k',
   ])
   const { args } = MYSQL_ADAPTER.serverCommand(spec)
-  assert.deepEqual(args.slice(0, 3), [
+  assert.deepEqual(args.slice(0, 4), [
+    '--no-defaults',
     '--character-set-server=utf8mb4',
     '--innodb-page-size=16k',
     '--datadir=/var/lib/mysql',

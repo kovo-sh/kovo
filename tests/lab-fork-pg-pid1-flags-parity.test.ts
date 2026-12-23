@@ -1,7 +1,7 @@
 /**
  * Live-primary parity of every cloned-server engine (hermetic, < 2s, scripted engines of `tests/helpers/`): a clone and
  * the `S_0` restore server start with the settings the live server runs, wherever it got them (PID 1's own flags;
- * PostgreSQL's `config_file` and `postgresql.auto.conf`), and a PID 1 that hides them (`--init`, a supervisor) refuses
+ * PostgreSQL's `config_file` and `postgresql.auto.conf`; MySQL / MariaDB option files), and a PID 1 that hides them (`--init`, a supervisor) refuses
  * the freeze. A disposable PostgreSQL server never writes the live WAL archive and never runs a preloaded scheduler.
  */
 import assert from 'node:assert/strict'
@@ -23,7 +23,12 @@ import type {
 import { MARIADB_ADAPTER, MYSQL_ADAPTER } from '../src/server/runtime/lab/lab-fork-mysql-server.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
-import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import {
+  flagValues,
+  PG_FORK_ENGINE_AUTO_CONF,
+  PG_FORK_ENGINE_CONFIG_FILE,
+  pgForkEngine,
+} from './helpers/pg-fork-server-engine.ts'
 
 const NETWORK = 'app-a_default'
 const SERVER = { container: 'app-a-db-1', aliases: ['db'] }
@@ -106,7 +111,8 @@ for (const [name, engine] of Object.entries(ENGINES)) {
   test(`${name}: a live server flag rides to the clone and to the S_0 restore server`, async t => {
     const { command, initEnv } = await cloneAndInit(t, engine, [engine.bin, ...engine.flag])
     assert.equal(command.entrypoint, engine.bin)
-    assert.deepEqual(command.args.slice(0, engine.flag.length), engine.flag)
+    const at = command.args.indexOf(engine.flag[0] ?? '')
+    assert.deepEqual(command.args.slice(at, at + engine.flag.length), engine.flag)
     assert.ok(initEnv.includes(engine.flag.at(-1) ?? ''), initEnv)
   })
 
@@ -166,3 +172,115 @@ test('postgres: neither disposable server archives, replicates or runs a preload
   assert.ok(initEnv.includes("'shared_preload_libraries=pg_cron,auto_explain'"), initEnv)
   assert.ok(initEnv.includes("'cron.launch_active_jobs=off'"), initEnv)
 })
+
+/** A PostgreSQL case whose login reads `pg_authid` and `pg_file_settings` as told, over the given config files. */
+const pgPrivilegeCase = (
+  input: Pick<
+    Parameters<typeof pgForkEngine>[0],
+    'authid' | 'fileSettingsReadable' | 'fileSettings' | 'runningSettings' | 'configFiles'
+  >,
+  dumps: { current: readonly string[][] } = { current: [] },
+): EngineCase => ({
+  ...ENGINES.postgres,
+  engine: () => {
+    const engine = pgForkEngine({ network: NETWORK, servers: [SERVER], ...input })
+    dumps.current = engine.dumps
+    return { answer: engine.answer, inits: engine.s0Inits }
+  },
+})
+
+test('postgres: pg_authid and pg_file_settings privileges are read apart, each deciding its own fact', async t => {
+  const warned = t.mock.method(console, 'warn', () => undefined)
+  const dumps = { current: [] as readonly string[][] }
+  const file = PG_FORK_ENGINE_CONFIG_FILE
+  const running = [{ n: 'max_connections', v: '300', s: 'configuration file', f: file }]
+  const fileSettings = [['max_connections', '200']] as const
+  for (const authid of ['t', 'f'] as const)
+    for (const fileSettingsReadable of ['t', 'f'] as const) {
+      const input = { authid, fileSettingsReadable, fileSettings, runningSettings: running }
+      const { command } = await cloneAndInit(t, pgPrivilegeCase(input, dumps), ['postgres'])
+      const which = `authid=${authid} fileSettings=${fileSettingsReadable}`
+      const served = settingsOf(command.args).get('max_connections')
+      assert.equal(served, fileSettingsReadable === 't' ? '200' : '300', which)
+      const [dump = []] = dumps.current
+      assert.equal(dump.includes('--no-role-passwords'), authid === 'f', which)
+    }
+  assert.equal(warned.mock.callCount(), 0, 'nothing was lost')
+})
+
+test('postgres: without pg_file_settings the running settings ride along and every lost one is named', async t => {
+  const warned = t.mock.method(console, 'warn', () => undefined)
+  const extra = '/etc/app/extra.conf'
+  const { command } = await cloneAndInit(
+    t,
+    pgPrivilegeCase({
+      fileSettingsReadable: 'f',
+      runningSettings: [
+        { n: 'port', v: '5432', s: 'command line', f: null },
+        { n: 'shared_buffers', v: '16384', s: 'configuration file', f: PG_FORK_ENGINE_CONFIG_FILE },
+        { n: 'TimeZone', v: 'Etc/UTC', s: 'configuration file', f: extra },
+      ],
+      configFiles: {
+        [PG_FORK_ENGINE_CONFIG_FILE]:
+          "# app.commented = 'x'\nshared_buffers = 128MB\nport = 6000\napp.tenant_mode = 'strict'\ninclude_dir 'conf.d'\n",
+        [PG_FORK_ENGINE_AUTO_CONF]: "statement_timeout = '5s'\n",
+        [extra]: "timezone 'Etc/UTC'\n  App.Region='eu'",
+      },
+    }),
+    ['postgres'],
+  )
+  const settings = settingsOf(command.args)
+  assert.equal(settings.get('shared_buffers'), '16384')
+  assert.equal(settings.get('TimeZone'), 'Etc/UTC')
+  assert.equal(warned.mock.callCount(), 1)
+  assert.match(
+    String(warned.mock.calls[0]?.arguments[0]),
+    /without these config file settings: app\.tenant_mode, include_dir 'conf\.d', statement_timeout, app\.region$/,
+  )
+})
+
+for (const flavor of ['mysql', 'mariadb'] as const) {
+  const { bin } = ENGINES[flavor]
+  const optionCase = (
+    optionFiles: (flags: readonly string[]) => readonly string[],
+  ): EngineCase => ({
+    ...ENGINES[flavor],
+    engine: cmdline => {
+      const servers = [SERVER]
+      const engine = mysqlForkEngine({ network: NETWORK, servers, flavor, cmdline, optionFiles })
+      return { answer: engine.answer, inits: engine.mysqlS0Inits }
+    },
+  })
+
+  test(`${flavor}: option file settings ride along, under the live flags`, async t => {
+    const live = optionCase(() => [
+      ...['--datadir=/live', '--user=mysql', '--ssl-cert=/etc/app/cert.pem', '--skip-name-resolve'],
+      ...['--init_connect=SET NAMES utf8mb4', '--max-connections=77', '--sql_mode='],
+    ])
+    const { command, initEnv } = await cloneAndInit(t, live, [bin, '--max-connections=99'])
+    assert.equal(command.entrypoint, bin)
+    const own = command.args.indexOf('--datadir=/var/lib/mysql')
+    assert.deepEqual(command.args.slice(0, own), [
+      ...['--no-defaults', '--skip-name-resolve', '--init_connect=SET NAMES utf8mb4'],
+      ...['--max-connections=77', '--sql_mode=', '--max-connections=99'],
+    ])
+    assert.ok(initEnv.includes('=--init_connect=SET NAMES utf8mb4'), initEnv)
+  })
+
+  test(`${flavor}: a live --defaults-file is read where it is and never named to the clone`, async t => {
+    const live = optionCase(flags =>
+      flags.join() === '--defaults-file=/etc/app/my.cnf' ? ['--max-connections=77'] : [],
+    )
+    const pid1 = [bin, '--defaults-file=/etc/app/my.cnf', '--sql-mode=ANSI']
+    const { command, initEnv } = await cloneAndInit(t, live, pid1)
+    assert.deepEqual(command.args.slice(0, 3), [
+      ...['--no-defaults', '--max-connections=77', '--sql-mode=ANSI'],
+    ])
+    assert.ok(!initEnv.includes('/etc/app/my.cnf'), initEnv)
+  })
+
+  test(`${flavor}: an option value that reads as another option refuses the freeze`, async t => {
+    const live = optionCase(() => ['--init_connect=SELECT 1 -- note'])
+    await assert.rejects(cloneAndInit(t, live, [bin]), /options are ambiguous/)
+  })
+}

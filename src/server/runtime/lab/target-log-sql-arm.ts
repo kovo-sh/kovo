@@ -4,7 +4,8 @@
  *   - MySQL / MariaDB `SET GLOBAL log_output = 'TABLE'` + `general_log = ON`, read from `mysql.general_log`.
  * The restore owed is ledgered on disk (`target-log-arm-ledger.ts`) BEFORE the arm statement runs. `dispose()` waits for
  * every arm still in flight, then restores each server; after a crash the next process does it from the ledger, at
- * startup ({@link recoverSqlLogArms}) or before it arms the same server.
+ * startup ({@link recoverSqlLogArms}) or before it arms the same server, also when that server's container was recreated
+ * on the same data since (`target-log-data-storage.ts`).
  *
  * An arm is one run-level step under its own deadline: a read that gives up waiting never leaves it half known.
  */
@@ -29,6 +30,7 @@ import {
   type OrphanedSqlLogArm,
   type SqlLogArm,
   type SqlLogArmClaim,
+  yieldSqlLogArm,
 } from './target-log-arm-ledger.ts'
 import {
   owedMysqlRestoreSql,
@@ -40,6 +42,12 @@ import {
   restoreMysqlGeneralLogSql,
   restorePgLogStatementSql,
 } from './target-log-prior-state.ts'
+import {
+  readDataStorage,
+  removedContainerData,
+  sameDataStorage,
+  type DataStorage,
+} from './target-log-data-storage.ts'
 import { untilAborted } from './until-aborted.ts'
 
 export type SqlServerConn = Extract<
@@ -117,6 +125,7 @@ async function readPrior(
   sql: (sql: string) => Promise<string>,
   engine: SqlServerConn['engine'],
   containerId: string,
+  storage: DataStorage,
 ): Promise<SqlLogArm | { readonly refused: string }> {
   const phase = 'arming'
   if (engine === 'postgres') {
@@ -124,11 +133,11 @@ async function readPrior(
     if (collector !== 'off') return { refused: 'postgres_logging_collector_on' }
     const prior = parsePriorPgLogStatement(await sql(PRIOR_PG_LOG_STATEMENT_SQL))
     if (prior === null) return { refused: 'postgres_log_settings_unreadable' }
-    return { engine, containerId, phase, prior }
+    return { engine, containerId, storage, phase, prior }
   }
   const prior = parsePriorMysqlGeneralLog(await sql(PRIOR_MYSQL_GENERAL_LOG_SQL))
   if (prior === null) return { refused: 'mysql_log_settings_unreadable' }
-  return { engine, containerId, phase, prior }
+  return { engine, containerId, storage, phase, prior }
 }
 
 /** Put back a server this process armed (`arming`: its arm statement failed, so what it owes is read back first). */
@@ -156,7 +165,10 @@ async function restoreOwed(sql: (sql: string) => Promise<string>, arm: SqlLogArm
   if (owed !== null) await sql(owed)
 }
 
-/** Restore an orphaned arm's server through `conn` and drop its ledger file; `false`: another process took it over. */
+/**
+ * Restore an orphaned arm's server through `conn` and drop its ledger file; `false`: another process took it over. A
+ * restore that fails is given up again: held by this live process, no later pass would retry it.
+ */
 async function recoverOrphan(
   exec: DbPlantExecutor,
   stateDir: string,
@@ -166,20 +178,26 @@ async function recoverOrphan(
 ): Promise<boolean> {
   const claim = adoptSqlLogArm(stateDir, orphan)
   if (claim === null) return false
-  await restoreOwed(sqlOf(exec, conn, signal), claim.arm)
-  releaseSqlLogArm(claim)
+  try {
+    await restoreOwed(sqlOf(exec, conn, signal), claim.arm)
+    releaseSqlLogArm(claim)
+  } catch (err) {
+    yieldSqlLogArm(stateDir, claim)
+    throw err
+  }
   return true
 }
 
-/** The admin login of an orphaned arm's container, from its own image env (the ledger holds none). */
+/** The admin login of `containerId`, which serves an orphaned arm's data, from its own image env (the ledger has none). */
 async function orphanLogin(
   exec: DbPlantExecutor,
-  arm: SqlLogArm,
+  engine: SqlLogArm['engine'],
+  containerId: string,
   signal: AbortSignal,
 ): Promise<SqlServerConn> {
-  const meta = await inspectContainerMeta(exec, arm.containerId, signal)
+  const meta = await inspectContainerMeta(exec, containerId, signal)
   if (meta === null) throw new Error('its container cannot be inspected')
-  const server = await serverConnection(meta, arm.engine, exec, signal)
+  const server = await serverConnection(meta, engine, exec, signal)
   if (server.kind !== 'connection') throw new Error(`its login is not attested (${server.kind})`)
   if (server.conn.engine === 'sqlite') throw new Error('its login names no server')
   const admin = await resolveAdminDbConnection(server.conn, exec, signal)
@@ -187,35 +205,74 @@ async function orphanLogin(
   return admin.conn
 }
 
+/** Restore the orphan's server through container `id`, once that container is known to serve the orphan's data. */
+async function recoverThrough(
+  exec: DbPlantExecutor,
+  stateDir: string,
+  orphan: OrphanedSqlLogArm,
+  id: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const { engine, containerId, storage } = orphan.arm
+  const conn = await orphanLogin(exec, engine, id, signal)
+  try {
+    if (id !== containerId) {
+      const sql = sqlOf(exec, conn, signal)
+      const served = await readDataStorage(exec, { container: id, engine, sql, signal })
+      if (!sameDataStorage(served, storage)) throw new Error('it serves another data directory')
+    }
+    await recoverOrphan(exec, stateDir, orphan, conn, signal)
+  } catch (err) {
+    throw new Error(redactSecrets(errText(err), [conn]), { cause: err })
+  }
+}
+
+/** Restore one orphan through its own container, or through the one recreated on its data (module doc). */
+async function recoverAtStartup(
+  exec: DbPlantExecutor,
+  stateDir: string,
+  orphan: OrphanedSqlLogArm,
+  signal: AbortSignal,
+): Promise<void> {
+  const { containerId, storage } = orphan.arm
+  const known = (await run(exec, ['ps', '--all', '--quiet', '--no-trunc'], signal)).split('\n')
+  if (known.some(id => id.trim() === containerId))
+    return recoverThrough(exec, stateDir, orphan, containerId, signal)
+  const data = await removedContainerData(exec, storage, signal)
+  if (data.kind === 'gone') {
+    const gone = adoptSqlLogArm(stateDir, orphan)
+    if (gone !== null) releaseSqlLogArm(gone)
+    return
+  }
+  const failures: string[] = []
+  for (const id of data.mountedBy)
+    try {
+      return await recoverThrough(exec, stateDir, orphan, id, signal)
+    } catch (err) {
+      failures.push(`${shortId(id)}: ${errText(err)}`)
+    }
+  const why = failures.length === 0 ? 'no running container is known to serve its data' : ''
+  throw new Error(`its container was removed; ${why}${failures.join('; ')}`)
+}
+
 /**
  * Startup recovery: restore every server a dead process left armed. A server that cannot be restored now (stopped,
- * unreachable) stays ledgered for the next startup and is named in a warning; one whose container no longer exists is
- * dropped. No ledger, no engine call.
+ * unreachable, its container removed while its data lives on) stays ledgered for the next startup and is named in a
+ * warning; one whose data is gone with its container is dropped. No ledger, no engine call.
  */
 export async function recoverSqlLogArms(exec: DbPlantExecutor, stateDir: string): Promise<void> {
   const { orphaned, refused } = scanSqlLogArms(stateDir)
   if (refused.length > 0)
     console.warn(`[lab] refused DB query-log arm record(s): ${refused.join(', ')}`)
-  for (const orphan of orphaned) {
-    const signal = AbortSignal.timeout(TARGET_LOG_READ_TIMEOUT_MS)
-    const { containerId } = orphan.arm
-    let conn: SqlServerConn | null = null
+  for (const orphan of orphaned)
     try {
-      const known = (await run(exec, ['ps', '--all', '--quiet', '--no-trunc'], signal)).split('\n')
-      if (!known.some(id => id.trim() === containerId)) {
-        const gone = adoptSqlLogArm(stateDir, orphan)
-        if (gone !== null) releaseSqlLogArm(gone)
-        continue
-      }
-      conn = await orphanLogin(exec, orphan.arm, signal)
-      await recoverOrphan(exec, stateDir, orphan, conn, signal)
+      const signal = AbortSignal.timeout(TARGET_LOG_READ_TIMEOUT_MS)
+      await recoverAtStartup(exec, stateDir, orphan, signal)
     } catch (err) {
-      const detail = redactSecrets(errText(err), conn === null ? [] : [conn])
       console.warn(
-        `[lab] DB query log of ${shortId(containerId)} is still armed by a dead process: ${detail}`,
+        `[lab] DB query log of ${shortId(orphan.arm.containerId)} is still armed by a dead process: ${errText(err)}`,
       )
     }
-  }
 }
 
 /** What `dispose()` owes one DB server (set before its arm statement runs). */
@@ -249,11 +306,15 @@ export function createSqlLogArms(exec: DbPlantExecutor, stateDir: string): SqlLo
     const idArgv = ['inspect', '--type', 'container', '--format', '{{.Id}}', conn.container]
     const containerId = fullContainerId.parse((await run(exec, idArgv, signal)).trim())
     const sql = sqlOf(exec, admin.conn, signal)
+    const at = { container: containerId, engine: conn.engine, sql, signal }
+    const storage = await readDataStorage(exec, at)
     const { orphaned, live, refused } = scanSqlLogArms(stateDir)
     if (refused.length > 0) return unavailable('query_log_ledger_untrusted')
-    if (live.some(held => held.containerId === containerId))
-      return unavailable('query_log_armed_elsewhere')
-    for (const orphan of orphaned.filter(o => o.arm.containerId === containerId))
+    // The same server: this container, or one it was recreated from on the same data.
+    const isThisServer = (held: SqlLogArm): boolean =>
+      held.containerId === containerId || sameDataStorage(held.storage, storage)
+    if (live.some(isThisServer)) return unavailable('query_log_armed_elsewhere')
+    for (const orphan of orphaned.filter(o => isThisServer(o.arm)))
       try {
         if (!(await recoverOrphan(exec, stateDir, orphan, admin.conn, signal)))
           return unavailable('query_log_armed_elsewhere')
@@ -262,7 +323,7 @@ export function createSqlLogArms(exec: DbPlantExecutor, stateDir: string): SqlLo
         console.warn(`[lab] DB query log of ${shortId(containerId)} not restored: ${detail}`)
         return unavailable('query_log_recovery_failed')
       }
-    const prior = await readPrior(sql, conn.engine, containerId)
+    const prior = await readPrior(sql, conn.engine, containerId, storage)
     if ('refused' in prior) return unavailable(prior.refused)
     let claim: SqlLogArmClaim | null
     try {

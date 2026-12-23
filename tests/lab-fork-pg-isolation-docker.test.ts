@@ -543,6 +543,9 @@ test(
       signal,
     })
     assert.deepEqual(rwSpec.rolePasswords, { kind: 'attested_identities' })
+    // Nor may it read `pg_file_settings`: the config files' settings come from `pg_settings`.
+    const buffers = rwSpec.passthroughArgs.filter(arg => arg.startsWith('shared_buffers='))
+    assert.equal(buffers.length, 1, rwSpec.passthroughArgs.join(' '))
     const rwS0 = await freezePgServerS0(io, { runId, spec: rwSpec, identities: [rw], signal })
     const rwLedger: ForkPgLedger = { runId, created: [] }
     const rwIso = await startForkPgIsolation(

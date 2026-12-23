@@ -15,12 +15,13 @@ export interface LivePrimarySnapshot {
   readonly args: readonly string[]
 }
 
-/** Snapshot `container`'s server, one of `serverBins`; `configArgs` are its config files' settings as arguments. */
+/** Snapshot `container`'s server, one of `serverBins`; `configArgs` reads its config files' settings as arguments. */
 export async function snapshotLivePrimary(input: {
   readonly run: (argv: string[]) => Promise<string>
   readonly container: string
   readonly serverBins: readonly string[]
-  readonly configArgs: readonly string[]
+  /** Told how PID 1 was started: its command line may name the config files itself. */
+  readonly configArgs: (started: LivePrimarySnapshot) => Promise<readonly string[]>
 }): Promise<LivePrimarySnapshot> {
   const { container, serverBins } = input
   const argv = (await input.run(['exec', container, 'cat', '/proc/1/cmdline'])).split('\u0000')
@@ -31,5 +32,5 @@ export async function snapshotLivePrimary(input: {
       `lab fork server: PID 1 of ${container} is ${JSON.stringify(serverBin)}, not ${serverBins.join(' / ')}: ` +
         'an init or supervisor wrapper hides the live server flags',
     )
-  return { serverBin, args: [...input.configArgs, ...args] }
+  return { serverBin, args: [...(await input.configArgs({ serverBin, args })), ...args] }
 }
