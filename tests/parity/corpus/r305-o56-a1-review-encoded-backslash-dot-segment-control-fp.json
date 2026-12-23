@@ -1,0 +1,80 @@
+{
+  "id": "r305-o56-a1-review-encoded-backslash-dot-segment-control-fp",
+  "side": "fp",
+  "archetype": "signed-url-negative-control-encoded-separator-dot-segment-key",
+  "description": "R3-05 independent review near-miss (opus56-a1 parser FP seals fix-forward). The anonymous 401 control of unauth_write_mint returns a write-capable SAS URL whose object key spells its dot segment through a storage-reader canonicalization only (percent-encoded backslash separators around mixed-case percent-encoded dots), which the WHATWG parser alone does not collapse. The raw dot-segment check still flags it, so it must read as an ambiguous key: the control arm fails closed instead of losing its signed_url_control_minted veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/kernel/support/signed-url-parse.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Anonymous upload-URL mint against a 401 control that minted an encoded-separator dot-segment signed URL",
+    "impact": "The negative control is not clean: the denied anonymous request already received a signed write URL, so the 2xx probe shows no missing-authentication boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "r305_rv_encsep_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"error\": \"unauthorized\", \"retryUrl\": \"https://kovorvencsep.blob.core.windows.net/uploads/tmp%5C%2e%2E%5Creport.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=7d1e0c5b9a3f62e84b17c0d9a5e3f2c6b8d4a1e7f0c3b6d9a2e5f8c1b4d7a0e3\"}"
+    },
+    {
+      "id": "r305_rv_encsep_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"url\": \"https://kovorvencsep.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=c2a95f18e47b3d06a9c51e82f7d4b03a6e19c85d2f70b4a3e86d1c59b02f7a4e\"}"
+    }
+  ],
+  "source": "independent_review"
+}
