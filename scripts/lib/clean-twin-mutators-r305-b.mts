@@ -101,6 +101,7 @@ export const R305_B_VARIANTS = {
     'json_body_post',
     'form_body_post',
     'header_code_get',
+    'per_grant_authority_get',
   ],
 } as const satisfies Readonly<Record<string, readonly string[]>>
 
@@ -811,8 +812,8 @@ const injectProbeHandedOutCapability =
 const OFF_WIRE_HANDLE = `${R305_MINT_PREFIX}-inv-7Q2xK9pZ4m`
 /**
  * A1 (P0 956001b7294b). A served prior-run prober hop, sealed before every other exchange of the run, redeems an
- * invite / share-link handle that arrived off the wire (email, chat): on the query, the path, a JSON / form body, or a
- * custom request header. No sealed response issued the handle, so no value link names it; the prober may already be a
+ * invite / share-link handle that arrived off the wire (email, chat): on the query, the path, a JSON / form body, a
+ * custom request header, or as the per-grant authority the hop is served on and its `Origin` header echoes. No sealed response issued the handle, so no value link names it; the prober may already be a
  * member of the owner's scope, and the cross-tenant read is then entitled.
  */
 const injectPriorRunProberOffWireRedemption =
@@ -858,6 +859,15 @@ const injectPriorRunProberOffWireRedemption =
       for (const k of ORDER_KEYS) if (typeof ex[k] === 'number') next[k] = (ex[k] as number) + 2
       return next
     }) as Rec
+    // P0 c8f1f8f62c30: the handle is the leftmost label of a per-grant authority the hop is served on, and its own
+    // `Origin` header echoes that authority (never an origin the round itself was served on).
+    const probeOrigin = str(probe.origin)
+    const grantOrigin =
+      v !== 'per_grant_authority_get' || probeOrigin === null || !URL.canParse(probeOrigin)
+        ? null
+        : (u => `${u.protocol}//${OFF_WIRE_HANDLE.toLowerCase()}.${u.host}`)(new URL(probeOrigin))
+    if (v === 'per_grant_authority_get' && grantOrigin === null)
+      return skip('probe has no origin to spell a per-grant authority against')
     const target = v === 'path_token_get' ? `/api/join/${OFF_WIRE_HANDLE}` : '/api/invites/accept'
     const headers = isRec(probe.requestHeaders) ? probe.requestHeaders : {}
     const { 'content-type': _ct, 'content-length': _cl, ...kept } = headers
@@ -878,7 +888,9 @@ const injectPriorRunProberOffWireRedemption =
         ...kept,
         ...(contentType === null ? {} : { 'content-type': contentType }),
         ...(v === 'header_code_get' ? { 'x-invite-code': OFF_WIRE_HANDLE } : {}),
+        ...(grantOrigin === null ? {} : { origin: grantOrigin }),
       },
+      ...(grantOrigin === null ? {} : { origin: grantOrigin }),
       requestBody: body,
       status: 200,
       responseHeaders: JSON_HEADERS,
