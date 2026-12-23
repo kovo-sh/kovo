@@ -26,10 +26,7 @@
  * `oob-custody-trigger.ts` ones the legacy `oob-custody` oracle reads.
  */
 import { custodyWitness } from '../../support/custody-token.ts'
-import {
-  sameTargetExceptValue,
-  type SealedRequestPlanes,
-} from '../../support/evidence-binding.ts'
+import { sameTargetExceptValue, type SealedRequestPlanes } from '../../support/evidence-binding.ts'
 import { planesWitnessAbsence } from '../../support/plane-decode.ts'
 import {
   type ClockArm,
@@ -455,7 +452,9 @@ function gateOf(
     // match alone lets a selector header, query key or body field reach a refusing sibling behind the same route).
     const twinBound = sameTargetExceptValue(probe.planes, twin.planes, { kind: 'one_value' })
     const sameShape = (a: ReturnType<typeof twinShape>, q: ReturnType<typeof twinShape>) =>
-      twinBound && a.exchangeId === twin.arm.fact.exchangeId && q.exchangeId === probe.arm.fact.exchangeId
+      twinBound &&
+      a.exchangeId === twin.arm.fact.exchangeId &&
+      q.exchangeId === probe.arm.fact.exchangeId
     const ports = { sameShape, fold: foldStatus }
     return directInternalRefused(ev, probeArm, ctrl, hits, OOB_CUSTODY_GRACE_DEFAULT_MS, ports)
   }

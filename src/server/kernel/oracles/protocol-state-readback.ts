@@ -169,7 +169,13 @@ function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
   const s = sealArm(ex)
   const raw = s ? s.view.rawBodyText(s.ref, 'request') : null
   const body =
-    !s || !raw ? null : 'kind' in raw ? (raw.suffix === 'envelope_absent' ? '' : null) : s.view.read(raw)
+    !s || !raw
+      ? null
+      : 'kind' in raw
+        ? raw.suffix === 'envelope_absent'
+          ? ''
+          : null
+        : s.view.read(raw)
   return {
     origin: ex.origin,
     method: ex.method,

@@ -382,7 +382,10 @@ export function sameTargetExceptValue(
   if (!anyOp && !sameMethod) return false
   if (pathOf(probe.pathAndQuery!) !== pathOf(control.pathAndQuery!)) return false
   if (!targetHeadersMatch(probe, control)) return false
-  const queryDiffs = pairValueDiffs(sortedQuery(probe.pathAndQuery!), sortedQuery(control.pathAndQuery!))
+  const queryDiffs = pairValueDiffs(
+    sortedQuery(probe.pathAndQuery!),
+    sortedQuery(control.pathAndQuery!),
+  )
   if (queryDiffs === null) return false
   if (anyOp) return queryDiffs === 0
   const bodyDiffs = bodyValueDiffs(probe.body!, control.body!)
