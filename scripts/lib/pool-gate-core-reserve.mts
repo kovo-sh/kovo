@@ -11,7 +11,9 @@
  *    (the shard slot allocation the gate leased: no node cap is invented here, and a node never reserves more cores
  *    than it physically has after its OS reserve).
  *  - Lower classes (pool-admission-order `static-check` and `worker`) see N's free cores reduced by the part of that
- *    reservation the decayed launch fold no longer counts (`reserved - launch`), so nothing is deducted twice at launch.
+ *    reservation the decayed launch fold no longer counts (`reserved - launch`), so nothing is deducted twice at launch,
+ *    less the cores pool-lease-cpu-floor already deducts over measured load (`leaseFloorCores`: that floor holds every
+ *    live lease's recorded cores, the gate's included).
  *  - A `merge-gate` placement never sees the reservation: gate shards are never blocked by gate-core reservations.
  *  - The fold is recomputed from the pruned live lease set on every placement, so a released or expired gate lease
  *    restores full admission on the next pick (no stale lock-out).
@@ -81,6 +83,8 @@ export function gateBusyRefusal(
 export type ReservableHeadroom = {
   readonly usableCores: number
   readonly freeCores: number
+  /** Cores pool-lease-cpu-floor deducts beyond measured load + launch fold (already inside `freeCores`). */
+  readonly leaseFloorCores: number
   readonly freeCpuRatio: number
   readonly freeRamRatio: number
   readonly ioCeiling: number
@@ -105,7 +109,8 @@ export function withGateCoreReserve<H extends ReservableHeadroom>(
 ): H & { readonly gateCoresReserved: number } {
   const usable = Math.max(0, h.usableCores)
   const reserved = Math.min(usable, finiteNonNegative(inflight?.gateCoresLeased))
-  const topUp = Math.max(0, reserved - finiteNonNegative(inflight?.gateCoresLaunch))
+  const launch = finiteNonNegative(inflight?.gateCoresLaunch)
+  const topUp = Math.max(0, reserved - launch - finiteNonNegative(h.leaseFloorCores))
   if (topUp === 0) return { ...h, gateCoresReserved: round(reserved, 2) }
   const freeCores = h.freeCores - topUp
   const freeCpuRatio = Math.min(h.freeCpuRatio, usable > 0 ? clamp01(freeCores / usable) : 0)

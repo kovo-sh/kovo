@@ -25,7 +25,8 @@
  *    and room for a gate. Nodes with a tighter gate reserve than the standard RAM floor use standard admission.
  *  - Decay-only launch reservation (`leaseInflight`): a lease's predicted CPU counts 100% at placement and decays
  *    linearly to 0% at LAUNCH_CPU_DECAY_MS (45s): by then load1 / the heavy census carry the job, so nothing is
- *    deducted twice. RAM keeps the INFLIGHT_RAMP_MS -> INFLIGHT_RESIDUAL curve (working sets grow after launch).
+ *    deducted twice; pool-lease-cpu-floor keeps each live lease's billed cores as a floor under that load until the
+ *    probe sees the job (max, never sum). RAM keeps the INFLIGHT_RAMP_MS -> INFLIGHT_RESIDUAL curve (working sets grow after launch).
  *  - Headless gate floor: GATE_JOB_KINDS on headless nodes are admitted down to HEADLESS_GATE_FLOOR (15% actual
  *    headroom, 4 free cores, 8 GiB free RAM; 4 cores so the 15% ratio binds first on 32-core workers) and prefer any headless node at that floor over `local`.
  *
@@ -67,6 +68,7 @@ import {
   withGateCoreReserve,
 } from './pool-gate-core-reserve.mts'
 import { nodeLifecycle } from './pool-registry.mts'
+import { leaseCpuDemand } from './pool-lease-cpu-floor.mts'
 import {
   admitByPriorityReservation,
   priorityHold,
@@ -281,8 +283,8 @@ export function dualHorizonCpuLoad(node, busyCores = measuredBusyCores(node)) {
 
 /**
  * Headroom of one node after its reserve, live load (dualHorizonCpuLoad: busy cores floored by load1),
- * predicted in-flight cost ({ cores, ramGb, jobs }), the
- * untracked heavy reserve, and the fast pressure ceilings (cpu / mem cap their ratios, IO caps the effective one).
+ * predicted in-flight cost ({ cores, ramGb, jobs }), the live leases' undecayed `leasedCores` floor
+ * (pool-lease-cpu-floor), the untracked heavy reserve, and the fast pressure ceilings (cpu / mem cap their ratios, IO caps the effective one).
  */
 export function computeHeadroom(node, inflight = {}) {
   const reserve = reserveFor(node)
@@ -295,7 +297,15 @@ export function computeHeadroom(node, inflight = {}) {
   const usableCores = node.nproc * (1 - reserve.coresRatio)
   const busyCores = measuredBusyCores(node)
   const cpuLoad = dualHorizonCpuLoad(node, busyCores)
-  const freeCores = usableCores - Math.max(cpuLoad, heavyBurstCores) - inflightCores
+  const leasedCores = inflight?.leasedCores ?? 0
+  const measuredCores = Math.max(cpuLoad, heavyBurstCores)
+  const cpu = leaseCpuDemand({
+    measuredCores,
+    launchCores: inflightCores,
+    untrackedHeavyCores: heavyBurstCores,
+    leasedCores,
+  })
+  const freeCores = usableCores - cpu.demandCores
   const usableRamGb = node.memTotalKb / KB_PER_GB - reserve.ramGb
   const freeRamGb = node.memAvailKb / KB_PER_GB - reserve.ramGb - inflightRamGb
   const fast = nodePressureCeiling(node)
@@ -317,6 +327,8 @@ export function computeHeadroom(node, inflight = {}) {
     usableRamGb: round(usableRamGb, 2),
     freeRamGb: round(freeRamGb, 2),
     inflightCores: round(inflightCores, 2),
+    leasedCores: round(leasedCores, 2),
+    leaseFloorCores: round(cpu.leaseFloorCores, 2),
     inflightRamGb: round(inflightRamGb, 2),
     heavyProcs,
     heavyBurstCores: round(heavyBurstCores, 2),
@@ -381,8 +393,9 @@ function leaseCost(lease) {
 }
 
 /**
- * Fold live pool-leases into `inflightByNode` ({ [node]: { cores, ramGb, jobs, gates, gateCoresLeased,
- * gateCoresLaunch } }) with the turbo model: CPU decays to 0 over LAUNCH_CPU_DECAY_MS, RAM follows `inflightWeight`,
+ * Fold live pool-leases into `inflightByNode` ({ [node]: { cores, ramGb, jobs, gates, leasedCores, gateCoresLeased,
+ * gateCoresLaunch } }) with the turbo model: CPU decays to 0 over LAUNCH_CPU_DECAY_MS (`leasedCores`: the undecayed
+ * sum, computeHeadroom's pool-lease-cpu-floor), RAM follows `inflightWeight`,
  * Claude leases are billed I/O-bound. `gates` counts the node's live GATE_JOB_KINDS leases (informational for
  * leasesToInflight callers; no admission cap). `gateCoresLeased` / `gateCoresLaunch`: the live merge-gate leases'
  * undecayed cores and their decayed share inside `cores` (pool-gate-core-reserve `foldGateCoreLease`).
@@ -398,11 +411,13 @@ export function leaseInflight(leases, now = Date.now()) {
       ramGb: 0,
       jobs: 0,
       gates: 0,
+      leasedCores: 0,
       gateCoresLeased: 0,
       gateCoresLaunch: 0,
     })
     const launch = launchCpuWeight(age)
     acc.cores += cost.cores * launch
+    acc.leasedCores += cost.cores // undecayed: the pool-lease-cpu-floor until the probe sees the job
     foldGateCoreLease(acc, l.jobKind, cost.cores, launch)
     acc.ramGb += cost.ramGb * inflightWeight(age)
     acc.jobs++

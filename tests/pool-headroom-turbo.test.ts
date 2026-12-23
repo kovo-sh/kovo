@@ -209,12 +209,14 @@ describe('(b) 45s decay-only launch reservation', () => {
       ramGb: 10,
       jobs: 1,
       gates: 1,
+      leasedCores: 8,
       gateCoresLeased: 8,
       gateCoresLaunch: 8,
     })
     assert.equal(at(22_500).cores, 4)
     const settled = at(45_000)
     assert.equal(settled.cores, 0)
+    assert.equal(settled.leasedCores, 8, 'the undecayed lease-cpu-floor charge stays')
     assert.ok(settled.ramGb > 0 && settled.ramGb < 10, `ram ${settled.ramGb}`)
     assert.equal(at(3_600_000).ramGb, 10 * pool.INFLIGHT_RESIDUAL)
   })
