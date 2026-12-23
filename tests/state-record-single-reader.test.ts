@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import {
   existsSync,
@@ -20,6 +21,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -321,6 +323,51 @@ test('transfer moves the marker: a torn holder is judged by the pid it was hande
   assert.equal(transferSubsystemLock({ ...back, to: livePid() }), true)
   tearHolders(toLive)
   assert.throws(() => take(toLive, 'bot-next', process.pid), /owner live/)
+})
+
+// QA 53303ca53: transfer is check-then-act. Fault injection at the fs edge: right after transfer's re-read of
+// holder.json proves the generation ours, a reclaim retires the key dir and another owner publishes a fresh one at the
+// same path. Nothing transfer writes may land in that foreign directory (no holder overwrite, no live `to` marker).
+test('a key dir replaced right after the transfer re-read stays untouched: transfer fails closed', t => {
+  const dir = lockDir(t)
+  const held = take(dir, 'bot-a', process.pid)
+  assert.ok(held.ok)
+  const [key] = keyDirs(dir)
+  const holderPath = join(key!, 'holder.json')
+  const foreignText = '{"foreign":true}\n'
+  const foreignMarker = `o-${Buffer.from(JSON.stringify({ pid: livePid(), boot: null })).toString('base64url')}`
+  const real = fs.readFileSync
+  let reads = 0
+  const swapAfterReRead = ((...args: Parameters<typeof real>) => {
+    const out = real(...args)
+    if (args[0] === holderPath && ++reads === 2) {
+      fs.renameSync(key!, join(dir, '.tomb-test')) // a concurrent reclaim retired our generation
+      mkdirSync(key!) // ... and acquireKey published a fresh one at the same path
+      writeFileSync(holderPath, foreignText)
+      writeFileSync(join(key!, foreignMarker), '')
+    }
+    return out
+  }) as typeof real
+  fs.readFileSync = swapAfterReRead
+  syncBuiltinESMExports()
+  let moved: boolean
+  try {
+    // Handed to a live pid: a stray `to` marker in the foreign dir would make its torn holder hold.
+    moved = transferSubsystemLock({
+      lockDir: dir,
+      keys: held.keys,
+      owner: 'bot-a',
+      from: process.pid,
+      to: livePid(),
+    })
+  } finally {
+    fs.readFileSync = real
+    syncBuiltinESMExports()
+  }
+  assert.equal(reads >= 2, true, 'the injected swap ran')
+  assert.equal(moved, false)
+  assert.equal(readFileSync(holderPath, 'utf8'), foreignText)
+  assert.deepEqual(readdirSync(key!).sort(), ['holder.json', foreignMarker].sort())
 })
 
 // ------------------------------------------------------------------------------------- atomic-write (durable publish)

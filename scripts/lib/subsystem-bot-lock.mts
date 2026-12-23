@@ -500,14 +500,14 @@ export function transferSubsystemLock(opts: {
 
 /**
  * Rewrite one key's holder pid, failing closed when the key directory is reclaimed or re-acquired mid-way. The new
- * holder is staged inside whatever directory sits at `dir` now; the holder is then re-read to prove `dir` still carries
- * the exact (token-unique) generation we judged ours — a replacement that slipped in before staging shows a foreign
- * holder and the staged file is discarded. The commit rename resolves the staged file through `dir` again, so it only
- * lands in the staged file's own directory: a directory retired or replaced after the re-read makes it ENOENT (false),
- * never an overwrite of another owner's holder.
- * The new owner's marker is published before the holder commit and the old owner's is dropped after it, so a torn
- * holder.json always names its committed owner by marker (a crash in between leaves both: the key holds while either
- * lives).
+ * holder and the new owner's marker are both staged (random `.tmp-` names) inside whatever directory sits at `dir` now;
+ * the holder is then re-read to prove `dir` still carries the exact (token-unique) generation we judged ours — a
+ * replacement that slipped in before staging shows a foreign holder and the staged files are discarded. Every write
+ * after the re-read is a rename whose source is a staged file, so it resolves only inside the staged file's own
+ * directory: a directory retired or replaced after the re-read makes it ENOENT (false), never a holder or marker landing
+ * in another owner's directory (compare-and-rename; no write is path-resolved against `dir` after the check).
+ * The new owner's marker is committed before the holder and the old owner's is dropped after it, so a torn holder.json
+ * always names its committed owner by marker (a crash in between leaves both: the key holds while either lives).
  */
 function transferKey(dir: string, from: Pick<HolderRecord, 'owner' | 'pid'>, to: number): boolean {
   const path = join(dir, HOLDER)
@@ -515,32 +515,38 @@ function transferKey(dir: string, from: Pick<HolderRecord, 'owner' | 'pid'>, to:
   if (read.kind !== 'parsed' || !sameHolder(read.value, from)) return false
   const { value: holder, text } = read
   const next = { ...holder, pid: to, boot: bootIdentity(to) }
-  const tmp = join(dir, `.tmp-${randomBytes(6).toString('hex')}`)
+  const nextText = holderText(next)
+  const stagedHolder = join(dir, `.tmp-${randomBytes(6).toString('hex')}`)
+  const stagedMarker = join(dir, `.tmp-${randomBytes(6).toString('hex')}`)
+  const discard = () => {
+    unlinkIfPresent(stagedHolder)
+    unlinkIfPresent(stagedMarker)
+  }
   try {
-    writeFileDurable(tmp, holderText(next))
+    writeFileDurable(stagedHolder, nextText)
+    writeFileDurable(stagedMarker, '')
   } catch (err) {
+    discard()
     if (errCode(err) === 'ENOENT') return false // the key directory was retired since the read
     throw err
   }
   if (readText(path) !== text) {
-    unlinkIfPresent(tmp)
+    discard()
     return false
   }
   const nextMarker = join(dir, markerName(next))
   try {
-    writeFileDurable(nextMarker, '')
+    renameDurable(stagedMarker, nextMarker)
+    renameDurable(stagedHolder, path)
   } catch (err) {
-    if (errCode(err) === 'ENOENT') return false // the key directory was retired since the re-read
-    if (errCode(err) !== 'EEXIST') throw err
-  }
-  try {
-    renameDurable(tmp, path)
-  } catch (err) {
-    if (errCode(err) === 'ENOENT') return false // the staged file's directory left `dir` after the re-read
+    if (errCode(err) === 'ENOENT') return false // the staged files' directory left `dir` after the re-read
     throw err
   }
+  // The old marker is the one path-resolved write left: drop it only while `dir` still carries the generation we just
+  // committed. (A replacement in the remaining instant can lose a marker only if it names the same `from` pid+boot, and
+  // a torn holder missing its marker fails closed — never a stray live marker in another owner's directory.)
   const prevMarker = join(dir, markerName(holder))
-  if (prevMarker !== nextMarker) unlinkIfPresent(prevMarker)
+  if (prevMarker !== nextMarker && readText(path) === nextText) unlinkIfPresent(prevMarker)
   return true
 }
 
