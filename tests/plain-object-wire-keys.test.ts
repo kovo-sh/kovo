@@ -142,8 +142,8 @@ export function lit(): Record<string, string> {
 
 const PROTO_NAMES = ['__proto__', 'constructor', 'toString'] as const
 /** `rest` plus `name` as an own data key (assignment / an object literal would re-parent on `__proto__`). */
-const withOwn = (name: string, value: unknown, rest: Record<string, unknown> = {}) => {
-  const o = JSON.parse(JSON.stringify(rest)) as Record<string, unknown>
+const withOwn = (name: string, value: string, rest: Record<string, string> = {}) => {
+  const o = JSON.parse(JSON.stringify(rest)) as Record<string, string>
   Object.defineProperty(o, name, { value, enumerable: true, writable: true, configurable: true })
   return o
 }
