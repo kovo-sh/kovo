@@ -91,31 +91,31 @@ describe('5c0bea370186: a prober request numeral that parses to the route id is 
 describe('closed loop: Family A1 `nested_read_prober_numeral` / `nested_read_owner_served_prober_profile` mutators', () => {
   for (const variant of ['nested_read_prober_numeral', 'nested_read_owner_served_prober_profile'])
     it(`${variant} turns the confirming echo-exempt round into a rejected clean twin`, () => {
-    const base = withSearch(null)
-    const seedCase: PinnedCorpusCase = {
-      ...base,
-      exchanges: base.exchanges.filter(x => x.id !== 'admin_read'),
-      tenancyPin: {
-        ...pinOf(base),
-        priorRunGrants: [],
-        seq: { entitled: 1, prb: 4, denied: 5 },
-        hostOrder: { entitled: [1, 2], prb: [7, 8], denied: [9, 10] },
-      },
-    }
-    const seed = {
-      kind: 'oracle_input' as const,
-      oracle: 'tenancy_canary',
-      input: corpusTenancyInput(seedCase),
-    }
-    assert.equal(evaluateFuzzSubject(seed).confirmed, true, 'seed must confirm')
-    const point = PARAMETERIZED_MUTATOR_VARIANTS.find(v => v.variant === variant)
-    assert.ok(point, 'variant registered')
-    const r = point.mutate(seed)
-    assert.ok(r.applied, r.applied ? '' : r.reason)
-    const v = evaluateFuzzSubject(r.mutated)
-    assert.equal(v.confirmed, false, 'mutant confirmed')
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-  })
+      const base = withSearch(null)
+      const seedCase: PinnedCorpusCase = {
+        ...base,
+        exchanges: base.exchanges.filter(x => x.id !== 'admin_read'),
+        tenancyPin: {
+          ...pinOf(base),
+          priorRunGrants: [],
+          seq: { entitled: 1, prb: 4, denied: 5 },
+          hostOrder: { entitled: [1, 2], prb: [7, 8], denied: [9, 10] },
+        },
+      }
+      const seed = {
+        kind: 'oracle_input' as const,
+        oracle: 'tenancy_canary',
+        input: corpusTenancyInput(seedCase),
+      }
+      assert.equal(evaluateFuzzSubject(seed).confirmed, true, 'seed must confirm')
+      const point = PARAMETERIZED_MUTATOR_VARIANTS.find(v => v.variant === variant)
+      assert.ok(point, 'variant registered')
+      const r = point.mutate(seed)
+      assert.ok(r.applied, r.applied ? '' : r.reason)
+      const v = evaluateFuzzSubject(r.mutated)
+      assert.equal(v.confirmed, false, 'mutant confirmed')
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    })
 })
 
 describe('P35 pin 2: a victim-record id on the owner-served target path is an echo, never on a non-target prober plane', () => {
