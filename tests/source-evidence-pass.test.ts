@@ -8,7 +8,7 @@
  * (`bindSwarmLeadPersistence`, sealed kernel-input snapshots, recorded broker exchanges), never as hand-built rows.
  */
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -166,21 +166,21 @@ const execBoundary = (mounts: string[]): WorkerBackend => ({
     const reposDir = options!.reposDir!
     mounts.push(reposDir)
     return {
-      shellExec: ({ command }) =>
-        new Promise(resolve =>
-          execFile('sh', ['-c', command.replaceAll('/repos', reposDir)], (error, stdout, stderr) =>
-            resolve({
-              exitCode: error === null ? 0 : 1,
-              signal: null,
-              timedOut: false,
-              durationMs: 1,
-              totalBytes: Buffer.byteLength(stdout) + Buffer.byteLength(stderr),
-              truncated: false,
-              stdout,
-              stderr,
-            }),
-          ),
-        ),
+      shellExec: async ({ command }) => {
+        const ran = spawnSync('sh', ['-c', command.replaceAll('/repos', reposDir)], {
+          encoding: 'utf8',
+        })
+        return {
+          exitCode: ran.status ?? 1,
+          signal: null,
+          timedOut: false,
+          durationMs: 1,
+          totalBytes: Buffer.byteLength(ran.stdout) + Buffer.byteLength(ran.stderr),
+          truncated: false,
+          stdout: ran.stdout,
+          stderr: ran.stderr,
+        }
+      },
       close: async () => undefined,
     }
   },
@@ -697,7 +697,7 @@ describe('intake exclusions and limits', () => {
       approvedOrigins: [ORIGIN],
       ...over,
     })
-    return candidates.length === 1 ? 'review' : Object.keys(excluded).join()
+    return candidates.length === 1 ? 'review' : [...excluded.keys()].join()
   }
   const snapshot = destructiveReject('without_peer_refusal')
 

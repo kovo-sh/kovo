@@ -352,7 +352,11 @@ test('F20: live attorney responses are sealed as post_run and reach the checker 
   const seals: PostRunRoundSeal[] = []
   const recorder = createPostRunRecorder(liveHandle([refusal('ex-1')]), [], s => seals.push(s))
   const submitted = { kind: 'submitted', args: conviction } as const
-  assert.deepEqual(settlePostRun(submitted, recorder.exchanges()), submitted, 'no live request: an ordinary verdict')
+  assert.deepEqual(
+    settlePostRun(submitted, recorder.exchanges()),
+    submitted,
+    'no live request: an ordinary verdict',
+  )
   const shown = await explore(recorder.adjudicator)
   assert.ok(shown.startsWith(`${POST_RUN_NOTICE}\n`), shown)
   assert.equal(seals.length, 1)

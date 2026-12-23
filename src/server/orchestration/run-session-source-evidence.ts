@@ -178,7 +178,8 @@ async function reviewCandidates(
   adjudicator: PostWorkerAdjudicator,
   skip: (reason: SkipReason, diag: Record<string, unknown>) => void,
 ): Promise<void> {
-  const { candidates, excluded } = selection
+  const { candidates } = selection
+  const excluded = Object.fromEntries(selection.excluded)
   const maxWallMs = resolveTier3SourceEvidenceWallMs(session.maxDurationMs, candidates.length)
   const wall = openReviewWall(session.graph, maxWallMs, 'Tier 3 Source-Evidenced')
   const { signal, deadlineMs } = wall
@@ -254,12 +255,12 @@ async function reviewCandidates(
       await reviewer.close()
     }
     recordAbstentions(session, reviews)
-    const outcomes: Record<string, number> = {}
-    for (const r of reviews) outcomes[outcomeKeyOf(r)] = (outcomes[outcomeKeyOf(r)] ?? 0) + 1
+    const outcomes = new Map<string, number>()
+    for (const r of reviews) outcomes.set(outcomeKeyOf(r), (outcomes.get(outcomeKeyOf(r)) ?? 0) + 1)
     const common = {
       candidates: candidates.length,
       excluded,
-      outcomes,
+      outcomes: Object.fromEntries(outcomes),
       maxWallMs,
       intakeHeadSha: repo.intakeHeadSha,
       intakeStore: repo.store,
@@ -313,7 +314,8 @@ export async function startLiveTier3SourceEvidencePass(
     const selection = selectCandidates(session, dispositions)
     const { candidates, excluded } = selection
     if (candidates.length === 0) {
-      if (Object.keys(excluded).length > 0) skip('no_eligible_candidate', { excluded })
+      if (excluded.size > 0)
+        skip('no_eligible_candidate', { excluded: Object.fromEntries(excluded) })
       return
     }
     await reviewCandidates(session, intake.repo, selection, adjudicator, skip)

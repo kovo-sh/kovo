@@ -22,14 +22,12 @@ import type { SourceEvidenceLabel, SourceEvidenceReply } from './verdict.ts'
 
 export const SUBMIT_SOURCE_EVIDENCE_TOOL_NAME = 'submit_source_evidence_verdict'
 
-const LABEL_TABLE: Readonly<Record<SourceEvidenceLabel, true>> = {
-  SOURCE_EVIDENCED_DEFECT: true,
-  MITIGATED_OR_GUARDED: true,
-  INSUFFICIENT_EVIDENCE: true,
-}
-export const SOURCE_EVIDENCE_LABELS: readonly SourceEvidenceLabel[] = Object.freeze(
-  Object.keys(LABEL_TABLE) as SourceEvidenceLabel[],
-)
+// @syntactic-regex: wire-grammar JSON Schema `enum` of the submit_source_evidence_verdict tool call — closed ADT discriminants, never a semantic classifier
+export const SOURCE_EVIDENCE_LABELS = Object.freeze([
+  'SOURCE_EVIDENCED_DEFECT',
+  'MITIGATED_OR_GUARDED',
+  'INSUFFICIENT_EVIDENCE',
+] as const satisfies readonly SourceEvidenceLabel[])
 
 /** The free-text arguments, in the order the schema asks for them (each one is required and non-blank). */
 const TEXT_ARGS = {
@@ -47,7 +45,6 @@ const TEXT_ARGS = {
 type TextArg = keyof typeof TEXT_ARGS
 const TEXT_KEYS = Object.keys(TEXT_ARGS) as TextArg[]
 const ARG_KEYS: readonly string[] = [...TEXT_KEYS, 'label', 'citations']
-const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine']
 
 export interface SourceEvidenceToolSchema {
   readonly name: typeof SUBMIT_SOURCE_EVIDENCE_TOOL_NAME
@@ -83,7 +80,7 @@ export function submitSourceEvidenceTool(
               startLine: { type: 'integer', minimum: 1 },
               endLine: { type: 'integer', minimum: 1 },
             },
-            required: [...CITATION_KEYS],
+            required: ['path', 'startLine', 'endLine'],
             additionalProperties: false,
           },
         },
@@ -102,9 +99,12 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
 function citationOf(raw: unknown): SpanCitation | null {
-  if (!isRecord(raw) || Object.keys(raw).some(k => !CITATION_KEYS.includes(k))) return null
-  const { path, startLine, endLine } = raw
-  return typeof path === 'string' && typeof startLine === 'number' && typeof endLine === 'number'
+  if (!isRecord(raw)) return null
+  const { path, startLine, endLine, ...extra } = raw
+  return Object.keys(extra).length === 0 &&
+    typeof path === 'string' &&
+    typeof startLine === 'number' &&
+    typeof endLine === 'number'
     ? { path, startLine, endLine }
     : null
 }

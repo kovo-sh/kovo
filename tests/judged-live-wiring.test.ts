@@ -180,10 +180,7 @@ test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_co
   const before = sarif(storage, runId)
   assert.equal(before.judged.length, 0)
   const cases: string[] = []
-  await runJudgedPass(
-    session,
-    stub([{ path: 'src/keys.js', startLine: 3, endLine: 3 }], cases),
-  )
+  await runJudgedPass(session, stub([{ path: 'src/keys.js', startLine: 3, endLine: 3 }], cases))
   assert.equal(cases.length, 1)
   assert.ok(
     !cases[0]!.includes(strippedSnapshotRow().reasonCode!),

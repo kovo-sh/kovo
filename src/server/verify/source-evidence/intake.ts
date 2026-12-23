@@ -12,6 +12,7 @@
  * anonymous caller was served, an unreadable capsule, and a subject this run already has a Tier 3 row for.
  */
 import { isLeadAdmitClass, type LeadAdmitClass } from '../../../lead.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import {
   canonicalLeadOperationKey,
@@ -106,21 +107,27 @@ export interface SourceEvidenceIntakeInput {
 
 export interface SourceEvidenceIntakeSelection {
   readonly candidates: readonly SourceEvidenceCandidate[]
-  readonly excluded: Readonly<Partial<Record<SourceEvidenceExclusion, number>>>
+  readonly excluded: ReadonlyMap<SourceEvidenceExclusion, number>
 }
 
 /** Kernel reject classes the live wire could never settle: they are reviewed from source whatever Tier 2's gate said. */
-const SOURCE_REVIEW_CLASSES: Readonly<Record<LeadAdmitClass, boolean>> = {
-  safety_blocked_destructive: true,
-  unseedable_custody: true,
-  premise_gap: false,
-  taxonomy_unclassified: false,
-  structural_block: false,
+function wireCannotSettle(admitClass: LeadAdmitClass): boolean {
+  switch (admitClass) {
+    case 'safety_blocked_destructive':
+    case 'unseedable_custody':
+      return true
+    case 'premise_gap':
+    case 'taxonomy_unclassified':
+    case 'structural_block':
+      return false
+    default:
+      return assertNever(admitClass, 'LeadAdmitClass')
+  }
 }
 
-/** A kernel-reject class the wire could never settle (`null` / unknown: no). */
+/** `wireCannotSettle` over a stored class (`null` / unknown: no). */
 export const isSourceReviewClass = (admitClass: string | null): boolean =>
-  admitClass !== null && isLeadAdmitClass(admitClass) && SOURCE_REVIEW_CLASSES[admitClass]
+  admitClass !== null && isLeadAdmitClass(admitClass) && wireCannotSettle(admitClass)
 
 /** The class of a board lead that names no oracle (the word the case file uses for an unstated mode). */
 const UNSPECIFIED_CLASS = 'unspecified'
@@ -261,13 +268,13 @@ export function selectSourceEvidenceCandidates(
   input: SourceEvidenceIntakeInput,
 ): SourceEvidenceIntakeSelection {
   const candidates: SourceEvidenceCandidate[] = []
-  const excluded: Partial<Record<SourceEvidenceExclusion, number>> = {}
+  const excluded = new Map<SourceEvidenceExclusion, number>()
   for (const decision of [
     ...groupPosts(input.boardLeads).map(g => decideBoardLead(input, g)),
     ...input.leads.map(l => decideKernelReject(input, l)),
   ]) {
     if (decision.kind === 'review') candidates.push(decision.candidate)
-    else excluded[decision.reason] = (excluded[decision.reason] ?? 0) + 1
+    else excluded.set(decision.reason, (excluded.get(decision.reason) ?? 0) + 1)
   }
   return { candidates, excluded }
 }

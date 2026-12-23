@@ -232,11 +232,7 @@ export function startPostLoopReview(
   const { repoDir } = session
   if (repoDir === null || (plan === null && !tier3Wanted(session))) return null
   return (async () => {
-    const intake = await pinRepoIntake(
-      repoDir,
-      session.intakeSnapshotParent,
-      session.graph.signal,
-    )
+    const intake = await pinRepoIntake(repoDir, session.intakeSnapshotParent, session.graph.signal)
     try {
       const dispositions: Tier2LeadDispositionMap =
         plan === null ? new Map() : await passes.judged(session, plan, intake)

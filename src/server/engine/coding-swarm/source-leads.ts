@@ -59,7 +59,7 @@ export class SourceLeadEmitter {
 
   /** A child's final text reply (its session's last word); a blank reply carries no lead. */
   finalReply(text: string): void {
-    if (this.o.role.kind === 'child' && text.trim()) 
+    if (this.o.role.kind === 'child' && text.trim())
       this.emit('final_reply', null, UNANCHORED_LEAD, text)
   }
 

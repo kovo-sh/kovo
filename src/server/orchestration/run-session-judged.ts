@@ -54,7 +54,7 @@ import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/i
 import { submitTurnVerdict } from '../verify/policy-corroboration/judged-turn-verdict-guard.ts'
 import { settlePostRun } from '../verify/policy-corroboration/post-run-exchanges.ts'
 import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
-import type { AbstainReason, JudgedAssessment } from '../verify/policy-corroboration/verdict.ts'
+import type { JudgedAssessment } from '../verify/policy-corroboration/verdict.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { Tier2LeadDisposition, Tier2LeadDispositionMap } from './post-loop-review-types.ts'
 import {
@@ -217,31 +217,25 @@ export function planTier2JudgedPass(session: Tier2JudgedSession): Tier2JudgedPla
   }
 }
 
-/** Exhaustive: whether an abstain reason is the `$0` host wire gate's (no model was called) or follows a model call. */
-const ABSTAINED_BY: Readonly<Record<AbstainReason, 'wire_gate' | 'attorney'>> = {
-  attorney_failed: 'attorney',
-  malformed_reply: 'attorney',
-  label_intentionally_open: 'attorney',
-  label_insufficient_evidence: 'attorney',
-  empty_steelman: 'attorney',
-  no_citation: 'attorney',
-  span_unverified: 'attorney',
-  wire_read_lacks_counterparty_data: 'wire_gate',
-  control_operation_mismatch: 'wire_gate',
-  wire_lacks_restriction_fact: 'wire_gate',
-  intervening_state_pollution: 'wire_gate',
-}
-
+/** Whether the `$0` host wire gate refused the lead (no model was called), or a model call preceded the abstain. */
 function abstainDispositionOf({ lead, assessment }: LeadAbstention): Tier2LeadDisposition {
   const { reason, packetSha256 } = assessment
-  const by = ABSTAINED_BY[reason]
-  switch (by) {
-    case 'wire_gate':
+  switch (reason) {
+    case 'wire_read_lacks_counterparty_data':
+    case 'control_operation_mismatch':
+    case 'wire_lacks_restriction_fact':
+    case 'intervening_state_pollution':
       return { kind: 'wire_gate_refused', leadId: lead.id, reason }
-    case 'attorney':
+    case 'attorney_failed':
+    case 'malformed_reply':
+    case 'label_intentionally_open':
+    case 'label_insufficient_evidence':
+    case 'empty_steelman':
+    case 'no_citation':
+    case 'span_unverified':
       return { kind: 'attorney_abstained', leadId: lead.id, reason, packetSha256 }
     default:
-      return assertNever(by, 'ABSTAINED_BY')
+      return assertNever(reason, 'AbstainReason')
   }
 }
 
@@ -430,16 +424,11 @@ export async function startTier2JudgedPass(
         })
         break
       case 'wall_exhausted':
-        reviewEvent(
-          session,
-          TIER2_JUDGED_EVENT.failed,
-          'Tier 2 Judged pass hit its wall budget.',
-          {
-            errorName: 'Tier2JudgedWallBudgetExhausted',
-            ...recordAbstentions(session, end.summary, denialCounts),
-            ...common,
-          },
-        )
+        reviewEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass hit its wall budget.', {
+          errorName: 'Tier2JudgedWallBudgetExhausted',
+          ...recordAbstentions(session, end.summary, denialCounts),
+          ...common,
+        })
         break
       default:
         assertNever(end, 'PassEnd')

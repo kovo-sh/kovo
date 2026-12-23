@@ -17,9 +17,7 @@ import { test, type TestContext } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { newRun } from '../src/domain.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
-import {
-  type Tier2JudgedSession,
-} from '../src/server/orchestration/run-session-judged.ts'
+import { type Tier2JudgedSession } from '../src/server/orchestration/run-session-judged.ts'
 import { runJudgedPass } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
