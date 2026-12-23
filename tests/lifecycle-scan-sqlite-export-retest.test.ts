@@ -8,7 +8,7 @@
  *      `Store`, and the confirmed script through the production `persistProveArtifact` binding
  *      (`findingsRepo.recordProveArtifact(run.id, findingId, proveArtifactStorageRow(artifact))`);
  *   3. exported exactly as `kovo scan` exports a run: `exportReportSarif`, `leads.json`
- *      (`buildRunUnverifiedLeadsDocument` + `formatUnverifiedLeadsJson` under the run's export redaction policy) and the
+ *      (`buildReviewedLeadsDocument` + `formatReviewedLeadsJson` under the run's export redaction policy) and the
  *      stored prove artifact row;
  *   4. retested: `runRetestCli(argv)` (the `kovo retest` entry point, in-process) replays the exported artifact with
  *      fresh host mints: the unpatched target reproduces (exit 1), the tenant-isolated twin is fixed (exit 0).
@@ -24,9 +24,9 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
-  buildRunUnverifiedLeadsDocument,
-  formatUnverifiedLeadsJson,
-  selectUnverifiedLeads,
+  buildReviewedLeadsDocument,
+  formatReviewedLeadsJson,
+  loadRunReviewedLeads,
 } from '../src/server/app/export/leads-export.ts'
 import { loadExportRedactionPolicy } from '../src/server/app/export/export-redaction-policy.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
@@ -38,7 +38,6 @@ import {
   proveArtifactStorageRow,
   validatePersistedProveArtifact,
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
-import { projectCliFindings } from '../scripts/lib/cli-exit-code.ts'
 import { runRetestCli } from '../scripts/lib/cli-retest.ts'
 import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -178,18 +177,16 @@ function exportRun(storage: Store, run: { readonly id: string; readonly projectI
   const approved = detail.run.candidates
     .filter(c => detail.run.approved.includes(c.id))
     .map(c => c.origin)
-  const view = projectCliFindings(detail.findings, approved)
-  const leadsDoc = buildRunUnverifiedLeadsDocument(
-    storage,
+  const leadsDoc = buildReviewedLeadsDocument(
     run.id,
-    selectUnverifiedLeads(view.unverified),
+    loadRunReviewedLeads(storage, run.id, origin => approved.includes(origin)),
   )
   const policy = loadExportRedactionPolicy(storage, detail.run, {
     zdr: undefined,
     extraSecrets: [],
     context: 'leads.json export',
   })
-  return { sarif, leadsJson: formatUnverifiedLeadsJson(leadsDoc, policy) }
+  return { sarif, leadsJson: formatReviewedLeadsJson(leadsDoc, policy) }
 }
 
 /** The 0600 persona bundle `kovo retest --personas` registers through the vault for `origin`. */

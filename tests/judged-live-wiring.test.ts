@@ -165,7 +165,7 @@ const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2At
 }
 
 const sarif = (storage: Store, runId: string) => {
-  const { log } = exportReportSarif(storage, runId, undefined, [], { includeLeads: true })
+  const { log } = exportReportSarif(storage, runId)
   const results = log.runs[0]!.results
   return {
     log,

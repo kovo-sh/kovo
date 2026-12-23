@@ -1,11 +1,11 @@
 /**
  * dj-tier-taxonomy-v1 S1 (Rung 1, `<2s`, `$0`, zero internal mocks): the single exported tier ADT (`src/lead.ts`)
  * and its `leads.json` / Markdown projection. Real `selectWireLeads` / `selectUnprovedExploreLeads` leads, a real
- * `settleTier2Assessment` verdict and a real `Store` feed `formatUnverifiedLeadsJson` + `buildUnverifiedLeadsAppendix`:
- *   - a sealed kernel-rejected lead exports as Tier 2 Runtime-Evidenced;
- *   - an unproved explore lead, a finding-backed needs_review row, and stored rows missing the KIS snapshot / exchange
- *     ids / an admissible class all fail closed to Tier 3 Unverified;
- *   - a corroborated lead exports exactly once, as Tier 1.5 Judged (CI exit 0, never confirmed), never among `leads`;
+ * `settleTier2Assessment` verdict, real `settleSourceEvidencedVerdict` verdicts and a real `Store` feed
+ * `formatReviewedLeadsJson` + `buildReviewedLeadsAppendix`:
+ *   - only reviewed rows export: Tier 2 Judged and Tier 3 Source-Evidenced (CI exit 0, never confirmed);
+ *   - every unreviewed stored lead (sealed kernel reject, unproved explore) is absent and only counted as internal;
+ *   - an operator-dismissed or out-of-scope Tier 3 row never exports;
  *   - redaction scrubs a stored secret from both `leads.json` and the Markdown appendix.
  */
 import assert from 'node:assert/strict'
@@ -13,7 +13,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { projectRunFindings } from '../src/findings-view.ts'
 import {
   classifyLeadExportTier,
   exportedTierSpec,
@@ -23,13 +22,11 @@ import {
   type VerificationLead,
 } from '../src/lead.ts'
 import {
-  buildJudgedLeadExportRecord,
-  buildRunUnverifiedLeadsDocument,
-  buildUnverifiedLeadsAppendix,
-  formatUnverifiedLeadsJson,
-  UNVERIFIED_LEADS_HEADING,
-  type LeadSourceRow,
-  type UnverifiedLeadsDocument,
+  buildReviewedLeadsAppendix,
+  buildReviewedLeadsDocument,
+  formatReviewedLeadsJson,
+  loadRunReviewedLeads,
+  type ReviewedLeadsDocument,
 } from '../src/server/app/export/leads-export.ts'
 import type { RedactionPolicy } from '../src/server/redact.ts'
 import type { VerificationLeadInput } from '../src/server/storage/repos/verification-leads.ts'
@@ -45,6 +42,7 @@ import {
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const SECRET = 'q7Z!tier-taxonomy-secret-9xK'
@@ -233,125 +231,132 @@ test('classifyLeadExportTier: a sealed kernel-reject lead is Tier 2; every missi
   )
 })
 
-test('leads.json + Markdown: Tier 1.5 once, Tier 2 before Tier 3, negative controls fail closed, secrets redacted', async t => {
+test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed leads are a count; secrets redacted', async t => {
   const { storage, runId } = await harness(t)
-  const [tier2Lead, judgedLead] = kernelLeads()
-  const stored = {
-    tier2: storage.upsertVerificationLead(rowOf(runId, tier2Lead!)),
-    judged: storage.upsertVerificationLead(rowOf(runId, judgedLead!)),
-    explore: storage.upsertVerificationLead(rowOf(runId, exploreLead())),
-  }
-  // Negative controls: the sealed lead's row with one Tier 2 predicate removed (distinct identity per row).
-  const sealedRow = rowOf(runId, tier2Lead!)
-  const controls = {
-    noSnapshot: storage.upsertVerificationLead({
-      ...sealedRow,
-      vulnClass: 'ctl-no-kis',
-      kisSnapshotId: null,
-    }),
-    noExchanges: storage.upsertVerificationLead({
-      ...sealedRow,
-      vulnClass: 'ctl-no-ex',
-      exchangeIds: [],
-    }),
-    badAdmit: storage.upsertVerificationLead({
-      ...sealedRow,
-      vulnClass: 'ctl-admit',
-      admitClass: 'refuted',
-      missingFact: `leaked ${SECRET}`,
-    }),
-  }
-  const verdict = judgedVerdict(judgedLead!.operationKey)
-  assert.equal(verdict.exportedTier, JUDGED_EXPORTED_TIER)
-  const assessment = storage.recordPolicyCorroboratedAssessment(runId, stored.judged, verdict)
-  assert.equal(assessment.exportedTier, JUDGED_EXPORTED_TIER)
-  const judged = storage.listPolicyCorroboratedAssessmentsForRun(runId)
-  assert.equal(judged.length, 1)
-
-  const findingRow: LeadSourceRow = {
-    id: 'f-needs-review',
-    origin: EXPLORE_ORIGIN,
-    status: 'needs_review',
-    severity: 'high',
-    title: 'Needs review lead',
-    endpoint: 'GET /api/orgs/7/billing',
-    rejectCode: 'needs_review',
-    exchangeIds: ['ex-f'],
-  }
-  const items = projectRunFindings([findingRow]).items
-  assert.equal(items[0]!.disposition, 'unverified')
-
-  const leadsRows = storage.listVerificationLeadsForRun(runId)
-  // The CLI's run-scoped builder reads BOTH lead stores (pmr-5d8560cf86a0: leads.json once dropped Judged rows).
-  const json = formatUnverifiedLeadsJson(
-    buildRunUnverifiedLeadsDocument(storage, runId, items),
-    POLICY,
+  const [rejectedLead, judgedLead] = kernelLeads()
+  const rejected = storage.upsertVerificationLead({
+    ...rowOf(runId, rejectedLead!),
+    missingFact: `leaked ${SECRET}`,
+  })
+  const judgedRow = storage.upsertVerificationLead(rowOf(runId, judgedLead!))
+  const witnessRow = storage.upsertVerificationLead({
+    ...rowOf(runId, rejectedLead!),
+    vulnClass: 'destructive',
+    admitClass: 'safety_blocked_destructive',
+  })
+  storage.upsertVerificationLead(rowOf(runId, exploreLead()))
+  storage.recordPolicyCorroboratedAssessment(
+    runId,
+    judgedRow,
+    judgedVerdict(judgedLead!.operationKey),
   )
+
+  const subject = {
+    sourceLeadRef: 'board-1',
+    origin: EXPLORE_ORIGIN,
+    method: 'POST',
+    pathTemplate: '/api/webhooks/billing',
+    operationKey: 'POST /api/webhooks/billing',
+  }
+  const board = { intakeSource: 'board_lead', wireWitness: null } as const
+  const argued = `The handler trusts req.body.accountId; ${SECRET} is never checked.`
+  const boardRow = storage.recordSourceEvidencedFinding(
+    runId,
+    subject,
+    mintSourceEvidence(board, argued),
+    'test-model',
+  )
+  const wireWitness = {
+    leadId: witnessRow.id,
+    kisSnapshotId: rejectedLead!.kisSnapshotId!,
+    admitClass: 'safety_blocked_destructive',
+    rejectCode: rejectedLead!.reasonCode!,
+  } as const
+  const witnessed = storage.recordSourceEvidencedFinding(
+    runId,
+    {
+      ...subject,
+      sourceLeadRef: witnessRow.id,
+      method: 'DELETE',
+      pathTemplate: '/api/admin/purge',
+      operationKey: 'DELETE /api/admin/purge',
+    },
+    mintSourceEvidence({ intakeSource: 'kernel_reject_unreviewed', wireWitness }, argued),
+    'test-model',
+  )
+  const other = (operationKey: string, origin: string) =>
+    storage.recordSourceEvidencedFinding(
+      runId,
+      { ...subject, origin, operationKey },
+      mintSourceEvidence(board, argued),
+      'test-model',
+    )
+  storage.dismissSourceEvidencedFinding(runId, other('POST /dismissed', EXPLORE_ORIGIN).id, null)
+  other('POST /out-of-scope', 'http://127.0.0.1:4499')
+
+  const inScope = (origin: string) => origin !== 'http://127.0.0.1:4499'
+  const reviewed = loadRunReviewedLeads(storage, runId, inScope)
+  const json = formatReviewedLeadsJson(buildReviewedLeadsDocument(runId, reviewed), POLICY)
   assert.equal(json.includes(SECRET), false, 'leads.json never ships the stored secret')
-  const doc = JSON.parse(json) as UnverifiedLeadsDocument
+  const doc = JSON.parse(json) as ReviewedLeadsDocument
   assert.deepEqual(doc.tierCounts, {
     tier15Judged: 1,
-    tier2RuntimeEvidenced: 1,
-    tier3SourceEvidenced: 0,
-    tier3Unverified: 5,
-    internalInvestigationLeads: 0,
+    tier2RuntimeEvidenced: 0,
+    tier3SourceEvidenced: 2,
+    tier3Unverified: 0,
+    // The rejected and explore leads; the judged and the witnessed lead were promoted.
+    internalInvestigationLeads: 2,
   })
-  assert.equal(doc.unverifiedLeadsCount, doc.leads.length)
-  assert.equal(doc.leads.length, 6)
-
   const [j] = doc.judgedAssessments
   assert.deepEqual(
     [j!.tier, j!.ciExitPolicy, j!.runtimeConfirmed, j!.countsTowardConfirmed, j!.leadId],
-    ['tier_1_5_judged', 0, false, false, stored.judged.id],
+    [JUDGED_EXPORTED_TIER, 0, false, false, judgedRow.id],
   )
-  assert.equal(
-    doc.leads.some(l => l.leadId === stored.judged.id),
-    false,
-    'the corroborated lead never duplicates among leads',
+  assert.deepEqual(
+    doc.sourceEvidencedFindings.map(f => f.sourceFindingId).sort(),
+    [boardRow.id, witnessed.id].sort(),
   )
+  const recordOf = (id: string) => doc.sourceEvidencedFindings.find(f => f.sourceFindingId === id)!
+  assert.deepEqual(recordOf(boardRow.id), {
+    tier: 'tier_3_source_evidenced',
+    runtimeConfirmed: false,
+    wireProven: false,
+    countsTowardConfirmed: false,
+    ciExitPolicy: 0,
+    sourceFindingId: boardRow.id,
+    intakeSource: 'board_lead',
+    wireWitness: null,
+    title: 'Source-evidenced authz defect on POST /api/webhooks/billing',
+    vulnClass: 'authz',
+    origin: EXPLORE_ORIGIN,
+    method: 'POST',
+    pathTemplate: '/api/webhooks/billing',
+    label: 'SOURCE_EVIDENCED_DEFECT',
+    vulnerabilityCase: 'The handler trusts req.body.accountId; [redacted:test] is never checked.',
+    steelmanDefense: 'A gateway could verify the signature upstream.',
+    missingRuntimeProofReason: 'The provider secret is not configured in this environment.',
+    intakeCommitSha: 'c'.repeat(40),
+    packetSha256: 'b'.repeat(64),
+    citedSpans: [{ spanId: 'span-t3', path: 'src/routes/webhooks.ts', startLine: 42, endLine: 68 }],
+  })
+  assert.deepEqual(recordOf(witnessed.id).wireWitness, wireWitness)
+  assert.equal(json.includes(rejected.id), false, 'an unreviewed lead is only counted')
+  assert.equal(json.includes('explore_unproved'), false)
 
-  const tierOf = (id: string) => doc.leads.find(l => (l.leadId ?? l.findingId) === id)?.tier
-  assert.equal(tierOf(stored.tier2.id), 'tier_2_runtime_evidenced')
-  assert.equal(doc.leads[0]!.leadId, stored.tier2.id, 'Tier 2 sorts first')
-  assert.equal(doc.leads[0]!.kisSnapshotId, tier2Lead!.kisSnapshotId)
-  for (const id of [
-    stored.explore.id,
-    controls.noSnapshot.id,
-    controls.noExchanges.id,
-    controls.badAdmit.id,
-    findingRow.id,
-  ])
-    assert.equal(tierOf(id), 'tier_3_unverified', `${id} fails closed`)
-  for (const l of doc.leads)
-    assert.deepEqual(
-      [l.ciExitPolicy, l.runtimeConfirmed, l.countsTowardConfirmed],
-      [0, false, false],
-    )
-
-  const md = buildUnverifiedLeadsAppendix(
-    items,
-    leadsRows,
-    POLICY,
-    judged.map(buildJudgedLeadExportRecord),
-  ).join('\n')
+  const md = buildReviewedLeadsAppendix(reviewed, POLICY).join('\n')
   assert.equal(md.includes(SECRET), false, 'the Markdown appendix never ships the stored secret')
-  assert.ok(md.startsWith(UNVERIFIED_LEADS_HEADING))
-  const h15 = md.indexOf('### Tier 2: Judged (1)')
-  const h2 = md.indexOf('### Tier 2: Runtime-Evidenced Lead (1)')
-  const h3 = md.indexOf('### Tier 3: Unverified Lead (5)')
-  assert.ok(
-    h15 > 0 && h2 > h15 && h3 > h2,
-    'Tier 1.5, Tier 2, Tier 3 render as ordered separate sections',
-  )
-  assert.ok(
-    md.slice(h2, h3).includes(tier2Lead!.kisSnapshotId!),
-    'Tier 2 names its sealed KIS snapshot',
-  )
-  assert.ok(md.slice(h2, h3).includes('| KIS snapshot |'))
-  assert.equal(md.slice(h3).includes('| KIS snapshot |'), false, 'Tier 3 claims no sealed snapshot')
+  assert.ok(md.startsWith('## Reviewed Leads (Not Confirmed Findings)'))
+  const h2 = md.indexOf('### Tier 2: Judged (1)')
+  const h3 = md.indexOf('### Tier 3: Source-Evidenced (2)')
+  assert.ok(h2 > 0 && h3 > h2, 'Tier 2 then Tier 3 render as separate sections')
+  assert.ok(md.slice(h3).includes('src/routes/webhooks.ts:42-68'))
+  assert.ok(md.slice(h3).includes(wireWitness.kisSnapshotId), 'the wire witness is named')
+  assert.doesNotMatch(md, /Runtime-Evidenced|Unverified Lead|explore_unproved/)
 })
 
-test('the appendix is empty when there are no leads and no judged rows', () => {
-  assert.deepEqual(buildUnverifiedLeadsAppendix([], [], POLICY), [])
-  assert.deepEqual(buildUnverifiedLeadsAppendix([], [], POLICY, []), [])
+test('the appendix is empty when nothing was reviewed, however many internal leads the run holds', () => {
+  assert.deepEqual(
+    buildReviewedLeadsAppendix({ judged: [], sourceEvidenced: [], internalLeadCount: 7 }, POLICY),
+    [],
+  )
 })

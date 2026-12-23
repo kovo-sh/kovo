@@ -23,16 +23,18 @@ import { randomUUID } from 'node:crypto'
 import type { FindingStatus } from '../../../domain.ts'
 import type { ExportedTierCounts, LeadExportTier } from '../../../lead.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
-import type { StoredSourceEvidencedFinding } from '../../storage/repos/source-evidenced-findings.ts'
+import type { SourceEvidenceDisposition } from '../../storage/schema-source-evidence.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { Store } from '../../store.ts'
 import { redactExportJson } from '../../core/redact/redact-export.ts'
 import { loadExportRedactionPolicy } from '../export/export-redaction-policy.ts'
 import {
   buildJudgedLeadExportRecord,
+  buildSourceEvidencedExportRecord,
   buildStoredLeadRecord,
-  selectStoredLeads,
+  selectInternalLeads,
   type JudgedLeadExportRecord,
+  type SourceEvidencedExportRecord,
   type UnverifiedLeadRecord,
 } from '../export/leads-export.ts'
 import type { ActionContext } from '../action-context.ts'
@@ -122,8 +124,10 @@ interface ListVerificationLeadsInput {
   includeSuperseded?: boolean
 }
 
-/** One reviewed Tier 3 row: pinned source spans and the argued case, explicitly not wire-proven. */
-export type SourceEvidencedRpcRecord = ReturnType<typeof sourceEvidencedRecord>
+/** One reviewed Tier 3 row as every export projects it, plus the operator's disposition. */
+export type SourceEvidencedRpcRecord = SourceEvidencedExportRecord & {
+  readonly disposition: SourceEvidenceDisposition
+}
 
 export interface VerificationLeadsRpcResponse {
   readonly runId: string
@@ -133,32 +137,6 @@ export interface VerificationLeadsRpcResponse {
   readonly tierCounts: Omit<ExportedTierCounts, 'tier1Proved'>
   /** Present only when the caller asked with `includeInternal: true`. */
   readonly internalLeads?: UnverifiedLeadRecord[]
-}
-
-function sourceEvidencedRecord(f: StoredSourceEvidencedFinding) {
-  return {
-    tier: f.exportedTier,
-    runtimeConfirmed: false as const,
-    wireProven: f.wireProven,
-    countsTowardConfirmed: false as const,
-    ciExitPolicy: f.ciExitPolicy,
-    sourceFindingId: f.id,
-    intakeSource: f.intakeSource,
-    wireWitness: f.wireWitness && { ...f.wireWitness },
-    title: `Source-evidenced ${f.vulnClass} defect on ${f.method} ${f.pathTemplate}`,
-    origin: f.origin,
-    vulnerabilityCase: f.vulnerabilityCase,
-    steelmanDefense: f.steelmanDefense,
-    missingRuntimeProofReason: f.missingRuntimeProofReason,
-    intakeCommitSha: f.intakeCommitSha,
-    citedSpans: f.citedSpans.map(({ spanId, path, startLine, endLine }) => ({
-      spanId,
-      path,
-      startLine,
-      endLine,
-    })),
-    disposition: f.operatorDisposition,
-  }
 }
 
 /** Open reviewed rows per advisory tier: the one count the run detail (rail, Overview, headline) and the RPC share. */
@@ -185,12 +163,8 @@ function listVerificationLeads(
     .listPolicyCorroboratedAssessmentsForRun(data.runId)
     .map(buildJudgedLeadExportRecord)
   const sourceEvidenced = db.listSourceEvidencedFindingsForRun(data.runId)
-  const promotedLeadIds = new Set([
-    ...judgedAssessments.map(j => j.leadId),
-    ...sourceEvidenced.flatMap(f => (f.wireWitness ? [f.wireWitness.leadId] : [])),
-  ])
   const rows = db.listVerificationLeadsForRun(data.runId, { includeSuperseded })
-  const internal = selectStoredLeads(rows).filter(l => !promotedLeadIds.has(l.id))
+  const internal = selectInternalLeads(rows, judgedAssessments, sourceEvidenced)
   const reviewed = countReviewedLeads(db, data.runId)
   const policy = loadExportRedactionPolicy(db, run, {
     zdr: undefined,
@@ -200,7 +174,10 @@ function listVerificationLeads(
   const response: VerificationLeadsRpcResponse = {
     runId: data.runId,
     judgedAssessments,
-    sourceEvidencedFindings: sourceEvidenced.map(sourceEvidencedRecord),
+    sourceEvidencedFindings: sourceEvidenced.map(f => ({
+      ...buildSourceEvidencedExportRecord(f),
+      disposition: f.operatorDisposition,
+    })),
     tierCounts: {
       tier15Judged: reviewed.judged,
       tier2RuntimeEvidenced: 0,

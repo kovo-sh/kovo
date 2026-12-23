@@ -26,6 +26,7 @@ import {
 import { redactCredentialText } from '../src/secret-redaction.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
+import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 
 const ORIGIN = 'https://da2-export.example.test'
 const PERSONA_SECRET = 'da2-persona-bearer-0001-zz'
@@ -224,6 +225,46 @@ test('P0-3: Markdown and SARIF RPC downloads share KOVO_ZDR_MODE; unset falls ba
     () => exportReportMarkdown(store, runId, reportId, { zdr: false }).content,
   )
   assert.ok(explicit.includes(PII_EMAIL))
+})
+
+test('Markdown report and SARIF RPC: a reviewed Tier 3 row ships redacted; an unreviewed stored lead never does', t => {
+  const { store } = makeStore(t)
+  const { runId, reportId } = setupReportedRun(store, 'Assess tiers', true)
+  store.upsertVerificationLead({
+    runId,
+    origin: ORIGIN,
+    method: 'GET',
+    pathTemplate: '/api/unreviewed',
+    operationKey: 'GET /api/unreviewed',
+    vulnClass: 'idor',
+    oracle: 'cross_tenant_read',
+    exchangeIds: ['ex-1'],
+  })
+  store.recordSourceEvidencedFinding(
+    runId,
+    {
+      sourceLeadRef: 'board-1',
+      origin: ORIGIN,
+      method: 'POST',
+      pathTemplate: '/api/webhooks/billing',
+      operationKey: 'POST /api/webhooks/billing',
+    },
+    mintSourceEvidence(
+      { intakeSource: 'board_lead', wireWitness: null },
+      `The handler accepts ${PERSONA_SECRET} from any caller.`,
+    ),
+    'test-model',
+  )
+  const ctx = { store: () => store } as unknown as ActionContext
+  const md = reportsRpc.downloadReportMarkdown(ctx, { runId, reportId }).content
+  assert.match(md, /### Tier 3: Source-Evidenced \(1\)/)
+  assert.ok(md.includes('src/routes/webhooks.ts:42-68'))
+  const sarif = reportsRpc.exportSarif(ctx, { runId, reportId }).content
+  assert.match(sarif, /"tierSection": "source_evidenced"/)
+  for (const text of [md, sarif]) {
+    assert.ok(!text.includes(PERSONA_SECRET))
+    assert.ok(!text.includes('/api/unreviewed'))
+  }
 })
 
 test('P0-3: unreadable persona vault credential fails Markdown, SARIF and receipt exports closed', t => {

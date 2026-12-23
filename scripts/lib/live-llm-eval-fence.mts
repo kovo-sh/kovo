@@ -5,7 +5,8 @@
  *  - `flash-dx-eval.mts` always spends a live target-model call: never in a merge gate (Design Jam Gate A/B only);
  *  - `flash-gauntlet.mts` and `flash-gauntlet-bisect.mts` are `$0` only as `--mode smoke`: `--mode live`, a missing or
  *    unreadable mode fails closed;
- *  - everything else (`eval-tier2-judged-replay.mts`, targeted tests) is not this fence's business.
+ *  - everything else (`eval-tier2-judged-replay.mts`, `eval-tier3-source-evidence-replay.mts`, targeted tests) is not this
+ *    fence's business.
  */
 
 const DX_EVAL = 'flash-dx-eval.mts'

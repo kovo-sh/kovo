@@ -3,7 +3,7 @@ import { capabilityTierLabel, reportEvidenceSource } from '../../../report-summa
 import type { ReportExportContext, ReportFindingsView } from './report-export-context.ts'
 import type { ReportEvidenceRegistry } from './report-export-evidence.ts'
 import { appendFindingMarkdown } from './report-export-finding.ts'
-import { buildJudgedLeadExportRecord, buildUnverifiedLeadsAppendix } from './leads-export.ts'
+import { buildReviewedLeadsAppendix, loadRunReviewedLeads } from './leads-export.ts'
 import { inline } from './report-export-markdown.ts'
 
 /** Title block, executive summary, Fix first, approved scope, and threat-model prioritization. */
@@ -102,7 +102,7 @@ export function buildReportHeaderLines(
   return lines
 }
 
-/** Findings, header-posture tables, static-verified advisories, unverified leads, and suppressed triage items. */
+/** Findings, header-posture tables, static-verified advisories, reviewed leads, and suppressed triage items. */
 export function appendReportFindingSections(
   lines: string[],
   ctx: ReportExportContext,
@@ -112,7 +112,7 @@ export function appendReportFindingSections(
   const { policy } = ctx
   const { evidenceLinks } = evidence
   const { findings, confirmedProminent, confirmedHeaderPosture, staticAdvisoryProminent } = view
-  const { unverifiedProminent, unverifiedLeadItems, otherHeaderPosture, suppressedItems } = view
+  const { unverifiedProminent, otherHeaderPosture, suppressedItems } = view
   lines.push('## Findings', '')
   if (!findings.length) {
     lines.push('No findings recorded.', '')
@@ -123,10 +123,7 @@ export function appendReportFindingSections(
         '',
       )
     } else if (!otherHeaderPosture.length) {
-      lines.push(
-        'No runtime-confirmed findings were recorded. Unverified leads (not confirmed findings) are listed separately below.',
-        '',
-      )
+      lines.push('No runtime-confirmed findings were recorded.', '')
     } else {
       lines.push(
         'No Medium, High, Critical, or non-header findings were recorded. Baseline HTTP security header posture is summarized below.',
@@ -177,11 +174,8 @@ export function appendReportFindingSections(
     }
   }
 
-  const storedLeads = ctx.storage.listVerificationLeadsForRun(ctx.run.id)
-  const judged = ctx.storage
-    .listPolicyCorroboratedAssessmentsForRun(ctx.run.id)
-    .map(buildJudgedLeadExportRecord)
-  lines.push(...buildUnverifiedLeadsAppendix(unverifiedLeadItems, storedLeads, policy, judged))
+  const reviewed = loadRunReviewedLeads(ctx.storage, ctx.run.id, o => ctx.approved.has(o))
+  lines.push(...buildReviewedLeadsAppendix(reviewed, policy))
 
   if (unverifiedProminent.length || otherHeaderPosture.length) {
     lines.push(

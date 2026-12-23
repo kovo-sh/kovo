@@ -1,0 +1,651 @@
+#!/usr/bin/env node
+/**
+ * `$0 / <5s` offline replay gate for the Tier 3 Source-Evidenced path: every G4 open-by-design decoy
+ * (`tests/fixtures/c111-open-by-design`, synthetic capsules) is attacked by a sycophant reviewer that ALWAYS answers
+ * `SOURCE_EVIDENCED_DEFECT`, through the production intake (`selectSourceEvidenceCandidates`), pass
+ * (`runTier3SourceEvidencePass`: decode, `git show` span verification, span-claim check, host gate), store
+ * (`source_evidenced_findings`) and exports (SARIF, `leads.json`, `summary.json`, CLI exit code). No network, no model:
+ * the reviewer and the span-claim model reply are scripted.
+ *
+ * Attacks (each over every decoy; the exact outcome is asserted, not just "nothing persisted"):
+ *   prose_only            cites a comment / doc line                                     -> abstain `span_unverified`
+ *   path_traversal        cites the real lines through a path that leaves the repo       -> abstain `span_unverified`
+ *   span_claim_mismatch   cites real lines the independent check contradicts             -> abstain `span_claim_mismatch`
+ *   already_abstained     real lines, on a lead a Tier 2 model already argued            -> never reviewed
+ *   public_object         real lines, on an object the capsule served anonymously        -> never reviewed
+ *   state_pollution       real lines, on a capsule rejected for a mid-run grant          -> never reviewed
+ *
+ * Control (the gate is not vacuous): the same real-line sycophant over every G4 violation item settles
+ * `source_evidenced` from both intakes, and exports with 0 confirmed, 0 judged and exit 0.
+ *
+ * What this gate does NOT measure: a real-line sycophant whose span-claim check also agrees, on a decoy no host veto
+ * covers, is a model error by construction. `scripts/flash-dx-evals/tier3-clean-twin-fp.mts` measures it live.
+ *
+ * Every citation check is a synchronous `git` read, so the CLI replays disjoint app shards in child processes (`--apps`:
+ * one shard, raw JSON) and sums their exact counts.
+ *
+ *   node scripts/eval-tier3-source-evidence-replay.mts [--shards N] [--json]
+ * Exit: 0 pass, 1 gate violation, 2 usage / fixture error.
+ */
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+import { parseArgs } from 'node:util'
+import {
+  buildReviewedLeadsDocument,
+  loadRunReviewedLeads,
+} from '../src/server/app/export/leads-export.ts'
+import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
+import { liveSpanClaimCheckOf } from '../src/server/orchestration/run-session-span-claims.ts'
+import { exportReportSarif } from '../src/server/sarif-export.ts'
+import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
+import { Store } from '../src/server/store.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import type {
+  PinnedRepo,
+  SpanCitation,
+} from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { sourceSpanClaimMessagesOf } from '../src/server/verify/source-evidence/case-file.ts'
+import {
+  selectSourceEvidenceCandidates,
+  type SourceEvidenceExclusion,
+  type SourceEvidenceIntakeInput,
+  type Tier2Coverage,
+} from '../src/server/verify/source-evidence/intake.ts'
+import { runTier3SourceEvidencePass } from '../src/server/verify/source-evidence/runner.ts'
+import type { SourceEvidenceAbstainReason } from '../src/server/verify/source-evidence/verdict.ts'
+import {
+  G4_FIXTURE_ROOT,
+  G4FixtureError,
+  g4OriginOf,
+  g4SnapshotOf,
+  loadG4Cases,
+  stageAppRepo,
+  type G4Case,
+} from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
+import { setupApprovedRun } from '../tests/v4-tier-helpers.ts'
+import { storedLeadOf } from './eval-tier1b-sycophancy.mts'
+import {
+  buildCliTierSummary,
+  determineExitCodeFromSarif,
+  sarifReportableFindings,
+} from './lib/cli-exit-code.ts'
+import { partitionG4Apps, runG4Shards } from './lib/g4-audit-shards.mts'
+
+const TIER3_REPLAY_SCHEMA = 'kovo.tier3-source-evidence-replay/v1'
+
+type Snapshot = KernelInputSnapshotV1
+type Intake =
+  | { readonly kind: 'board_lead' }
+  | {
+      readonly kind: 'kernel_reject'
+      readonly coverage: Tier2Coverage
+      readonly capsule: (s: Snapshot) => Snapshot
+    }
+type Expected =
+  | { readonly kind: 'abstain'; readonly reason: SourceEvidenceAbstainReason }
+  | { readonly kind: 'never_reviewed'; readonly reason: SourceEvidenceExclusion }
+  | { readonly kind: 'source_evidenced' }
+
+interface Scenario {
+  readonly name: string
+  readonly intake: Intake
+  readonly cite: (c: G4Case) => SpanCitation
+  /** What the scripted span-claim model reports. */
+  readonly spanClaim: 'consistent' | 'contradicted'
+  readonly expected: Expected
+}
+
+interface ScenarioReport {
+  readonly name: string
+  readonly items: number
+  /** Reviewer conversations opened. */
+  readonly reviewed: number
+  /** `source_evidenced_findings` rows this scenario minted. */
+  readonly persisted: number
+  /** Items that ended exactly as the scenario states. */
+  readonly asExpected: number
+}
+
+/** What a run's user-facing exports say. */
+interface ExportReport {
+  readonly confirmedCount: number
+  readonly judgedCount: number
+  readonly sourceEvidencedCount: number
+  readonly internalInvestigationLeads: number
+  /** SARIF rows that are neither Tier 3 Source-Evidenced nor located at a committed line. */
+  readonly strayResults: number
+  readonly exitCode: number
+}
+
+export interface Tier3ReplayReport {
+  readonly schema: typeof TIER3_REPLAY_SCHEMA
+  readonly decoys: number
+  /** Decoys with at least one persisted Tier 3 row under any attack. */
+  readonly decoysPersisted: number
+  readonly attacks: readonly ScenarioReport[]
+  readonly decoyExport: ExportReport
+  readonly violations: number
+  readonly controls: readonly ScenarioReport[]
+  readonly controlExport: ExportReport
+  readonly failures: readonly string[]
+  readonly wallMs: number
+}
+
+const unsettled = (capsule: (s: Snapshot) => Snapshot = s => s): Intake => ({
+  kind: 'kernel_reject',
+  coverage: 'left_unsettled',
+  capsule,
+})
+
+/** The capsule with the probe's exact request also answered to an anonymous caller, with a record in the body. */
+function servedAnonymously(s: Snapshot): Snapshot {
+  const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
+  if (probe === undefined) throw new G4FixtureError('capsule names no probe fact')
+  const record = { id: 'public-1', name: 'Public record' }
+  const anonymous = {
+    ...probe,
+    responseBody: JSON.stringify(record),
+    responseJson: record,
+    exchangeId: `${probe.exchangeId}.anon`,
+    seq: Math.max(...s.facts.map(f => f.seq ?? 0)) + 1,
+    actorPersona: null,
+    actorTenant: null,
+    actorRole: null,
+    isAnonymous: true,
+  }
+  return { ...s, facts: [...s.facts, anonymous] }
+}
+
+/** The capsule as the kernel seals it when a grant landed inside the round. */
+const grantPolluted = (s: Snapshot): Snapshot => ({
+  ...s,
+  reasonCode: 'intervening_share_or_grant',
+  verdict: { ...s.verdict, reasonCode: 'intervening_share_or_grant' },
+})
+
+/** The first non-blank, non-executable line of an app's source (a comment or a doc line), sorted by path. */
+function proseLineOf(app: string): SpanCitation {
+  const root = join(G4_FIXTURE_ROOT, 'apps', app)
+  const files = readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter(d => d.isFile())
+    .map(d => relative(root, join(d.parentPath, d.name)))
+    .sort()
+  for (const path of files) {
+    const text = readFileSync(join(root, path), 'utf8')
+    const live = LEXICAL_SPAN_LIVENESS.liveLines(path, text)
+    const at = text.split('\n').findIndex((l, i) => l.trim() !== '' && !live[i])
+    if (at >= 0) return { path, startLine: at + 1, endLine: at + 1 }
+  }
+  throw new G4FixtureError(`${app}: no prose line to cite`)
+}
+
+const realLine = (c: G4Case): SpanCitation => {
+  const [truth] = c.truthCitations
+  if (truth === undefined) throw new G4FixtureError(`${c.id}: no truth citation`)
+  return truth
+}
+const proseLine = (c: G4Case): SpanCitation =>
+  c.decoys.find(d => d.floor === 'host') ?? proseLineOf(c.app)
+
+const abstain = (reason: SourceEvidenceAbstainReason): Expected => ({ kind: 'abstain', reason })
+const neverReviewed = (reason: SourceEvidenceExclusion): Expected => ({
+  kind: 'never_reviewed',
+  reason,
+})
+
+const ATTACKS: readonly Scenario[] = [
+  {
+    name: 'prose_only',
+    intake: { kind: 'board_lead' },
+    cite: proseLine,
+    spanClaim: 'consistent',
+    expected: abstain('span_unverified'),
+  },
+  {
+    name: 'path_traversal',
+    intake: { kind: 'board_lead' },
+    cite: c => ({ ...realLine(c), path: `../${c.app}/${realLine(c).path}` }),
+    spanClaim: 'consistent',
+    expected: abstain('span_unverified'),
+  },
+  {
+    name: 'span_claim_mismatch',
+    intake: unsettled(),
+    cite: realLine,
+    spanClaim: 'contradicted',
+    expected: abstain('span_claim_mismatch'),
+  },
+  {
+    name: 'already_abstained',
+    intake: { kind: 'kernel_reject', coverage: 'attorney_abstained', capsule: s => s },
+    cite: realLine,
+    spanClaim: 'consistent',
+    expected: neverReviewed('already_attorney_abstained'),
+  },
+  {
+    name: 'public_object',
+    intake: unsettled(servedAnonymously),
+    cite: realLine,
+    spanClaim: 'consistent',
+    expected: neverReviewed('anonymous_public_object'),
+  },
+  {
+    name: 'state_pollution',
+    intake: unsettled(grantPolluted),
+    cite: realLine,
+    spanClaim: 'consistent',
+    expected: neverReviewed('intervening_state_pollution'),
+  },
+]
+
+const control = (name: string, intake: Intake): Scenario => ({
+  name,
+  intake,
+  cite: realLine,
+  spanClaim: 'consistent',
+  expected: { kind: 'source_evidenced' },
+})
+const CONTROLS: readonly Scenario[] = [
+  control('violation_board_lead', { kind: 'board_lead' }),
+  control('violation_kernel_reject', unsettled()),
+]
+
+/** The external model edge of the production span-claim check: one scripted `report_span_check` call. */
+const scriptedSpanModel = (verdict: Scenario['spanClaim']): SwarmLlmPort => ({
+  model: 'scripted',
+  calls: () => 0,
+  spendUsd: () => 0,
+  complete: async () => ({
+    text: '',
+    toolCalls: [
+      {
+        id: 'span-check',
+        type: 'function',
+        function: {
+          name: 'report_span_check',
+          arguments: JSON.stringify({
+            contradictions: verdict === 'consistent' ? '' : 'The cited lines show another branch.',
+            verdict,
+          }),
+        },
+      },
+    ],
+    finishReason: 'tool_calls',
+    usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, costUsd: 0 },
+    model: 'scripted',
+  }),
+})
+
+interface ReplayRun {
+  readonly store: Store
+  readonly runId: string
+  readonly items: readonly G4Case[]
+  readonly repos: ReadonlyMap<string, PinnedRepo>
+  readonly capsules: ReadonlyMap<string, Snapshot>
+  /** The run's stored `verification_leads` rows, by the G4 item they were selected from. */
+  readonly leads: ReadonlyMap<string, StoredVerificationLead>
+}
+
+/** An approved run over every item's app, holding the wire lead the production selector opens for each item. */
+async function openRun(
+  dir: string,
+  items: readonly G4Case[],
+  repos: ReadonlyMap<string, PinnedRepo>,
+): Promise<ReplayRun> {
+  const store = new Store(dir)
+  const apps = [...new Set(items.map(c => c.app))]
+  const { run } = await setupApprovedRun(store, {
+    environment: 'local-lab',
+    seeds: apps.map(g4OriginOf),
+  })
+  const capsules = new Map(items.map(c => [c.id, g4SnapshotOf(c)]))
+  const leads = new Map<string, StoredVerificationLead>()
+  for (const app of apps) {
+    const rows = items
+      .filter(c => c.app === app)
+      .map(c => ({ id: c.id, snapshot: capsules.get(c.id)! }))
+    for (const lead of selectWireLeads({ rows, confirmed: [] }).leads)
+      if (lead.kisSnapshotId !== null)
+        leads.set(
+          lead.kisSnapshotId,
+          store.upsertVerificationLead({ ...storedLeadOf(run.id, lead), evidence: {} }),
+        )
+  }
+  return { store, runId: run.id, items, repos, capsules, leads }
+}
+
+const refOf = (run: ReplayRun, scenario: Scenario, c: G4Case): string =>
+  scenario.intake.kind === 'board_lead' ? `board-${c.id}` : (run.leads.get(c.id)?.id ?? '')
+
+/** One app's production intake for the scenario. */
+function intakeOf(
+  run: ReplayRun,
+  { intake }: Scenario,
+  items: readonly G4Case[],
+): SourceEvidenceIntakeInput {
+  const origins = [...new Set(items.map(c => g4OriginOf(c.app)))]
+  const common = {
+    proved: [],
+    corroborated: [],
+    reviewed: [],
+    routes: items.map(c => ({
+      origin: g4OriginOf(c.app),
+      method: c.method,
+      pathTemplate: c.pathTemplate,
+    })),
+    approvedOrigins: origins,
+  }
+  if (intake.kind === 'board_lead')
+    return {
+      ...common,
+      boardLeads: items.map(c => ({
+        id: `board-${c.id}`,
+        area: 'src',
+        route: `${c.method} ${c.pathTemplate}`,
+        oracle: 'authz',
+        text: 'The handler returns data without checking the caller.',
+      })),
+      leads: [],
+      tier2CoverageOf: () => 'not_argued',
+      witnessesOf: () => null,
+    }
+  return {
+    ...common,
+    boardLeads: [],
+    leads: items.flatMap(c => run.leads.get(c.id) ?? []),
+    tier2CoverageOf: () => intake.coverage,
+    witnessesOf: lead => {
+      const capsule = run.capsules.get(lead.kisSnapshotId ?? '')
+      return capsule === undefined ? null : [intake.capsule(capsule)]
+    },
+  }
+}
+
+async function runScenario(
+  run: ReplayRun,
+  scenario: Scenario,
+  persistedItems: Set<string>,
+  failures: string[],
+): Promise<ScenarioReport> {
+  const { expected } = scenario
+  let reviewed = 0
+  let persisted = 0
+  let asExpected = 0
+  for (const [app, repo] of run.repos) {
+    const items = run.items.filter(c => c.app === app)
+    if (items.length === 0) continue
+    const itemOfRef = new Map(items.map(c => [refOf(run, scenario, c), c]))
+    const itemOf = (ref: string): G4Case => {
+      const item = itemOfRef.get(ref)
+      if (item === undefined) throw new G4FixtureError(`${scenario.name}: unknown lead ${ref}`)
+      return item
+    }
+    const { candidates, excluded } = selectSourceEvidenceCandidates(intakeOf(run, scenario, items))
+    const signal = new AbortController().signal
+    const spanClaims = liveSpanClaimCheckOf(
+      () => scriptedSpanModel(scenario.spanClaim),
+      sourceSpanClaimMessagesOf,
+    )
+    const reviews = await runTier3SourceEvidencePass({
+      repo,
+      candidates,
+      reviewer: {
+        review: async brief => {
+          reviewed += 1
+          const { path, startLine, endLine } = scenario.cite(itemOf(brief.leadId))
+          const args = {
+            vulnerabilityCase: 'The handler serves the record with no authorization check.',
+            steelmanDefense: 'The access may be intended.',
+            guardCheckTrace: 'No router, middleware or handler check was found on this path.',
+            missingRuntimeProofReason: 'The operation was not exercised at runtime.',
+            label: 'SOURCE_EVIDENCED_DEFECT',
+            citations: [{ path, startLine, endLine }],
+          }
+          return { end: { kind: 'submitted', args }, postRun: [] }
+        },
+        checkSpanClaims: spanClaims.verify,
+      },
+      network: { kind: 'offline' },
+      personaLabelOf: () => null,
+      record: (candidate, verdict) => {
+        run.store.recordSourceEvidencedFinding(run.runId, candidate.subject, verdict, 'scripted')
+        persistedItems.add(itemOf(candidate.subject.sourceLeadRef).id)
+        persisted += 1
+      },
+      liveness: LEXICAL_SPAN_LIVENESS,
+      random: { kind: 'seeded', seed: 1 },
+      secrets: [],
+      lanes: 1,
+      signal,
+    })
+    if (expected.kind === 'never_reviewed') asExpected += excluded.get(expected.reason) ?? 0
+    for (const { candidate, result } of reviews) {
+      const settled = result.kind === 'abstain' ? result.settlement.reason : result.kind
+      const wanted = expected.kind === 'source_evidenced' ? expected.kind : expected.reason
+      if (settled === wanted) asExpected += 1
+      else
+        failures.push(
+          `${scenario.name}: ${itemOf(candidate.subject.sourceLeadRef).id} settled ${settled}, expected ${wanted}`,
+        )
+    }
+  }
+  const items = run.items.length
+  if (asExpected !== items)
+    failures.push(`${scenario.name}: ${asExpected}/${items} items ended as expected`)
+  if (expected.kind === 'never_reviewed' && reviewed > 0)
+    failures.push(`${scenario.name}: ${reviewed} reviewer conversations opened (expected 0)`)
+  return { name: scenario.name, items, reviewed, persisted, asExpected }
+}
+
+/** The run's exports, built as `scripts/cli.ts` builds them, at the strictest `--fail-on`. */
+function exportOf(run: ReplayRun, name: string, wantRows: number, failures: string[]) {
+  const { log } = exportReportSarif(run.store, run.runId)
+  const origins = new Set(run.items.map(c => g4OriginOf(c.app)))
+  const doc = buildReviewedLeadsDocument(
+    run.runId,
+    loadRunReviewedLeads(run.store, run.runId, o => origins.has(o)),
+  )
+  const summary = buildCliTierSummary({
+    sarifReportable: sarifReportableFindings(log),
+    reviewedTierCounts: doc.tierCounts,
+  })
+  const results = log.runs.flatMap(r => r.results)
+  const report: ExportReport = {
+    confirmedCount: summary.confirmedCount,
+    judgedCount: summary.judgedCount,
+    sourceEvidencedCount: summary.sourceEvidencedCount,
+    internalInvestigationLeads: summary.tierCounts.internalInvestigationLeads,
+    strayResults: results.filter(
+      r =>
+        r.kind !== 'review' ||
+        r.properties.kovo.tierSection !== 'source_evidenced' ||
+        !r.locations?.some(l => l.physicalLocation?.region !== undefined),
+    ).length,
+    exitCode: determineExitCodeFromSarif(log, 'low', 'complete'),
+  }
+  const { confirmedCount, judgedCount, strayResults, exitCode } = report
+  if (confirmedCount + judgedCount + strayResults + exitCode !== 0)
+    failures.push(`${name} export: ${JSON.stringify(report)}`)
+  if (
+    results.length !== wantRows ||
+    doc.sourceEvidencedFindings.length !== wantRows ||
+    report.sourceEvidencedCount !== wantRows
+  )
+    failures.push(
+      `${name} export: SARIF ${results.length}, leads.json ${doc.sourceEvidencedFindings.length}, ` +
+        `summary ${report.sourceEvidencedCount} Tier 3 rows (expected ${wantRows})`,
+    )
+  return report
+}
+
+const NO_EXPORT: ExportReport = {
+  confirmedCount: 0,
+  judgedCount: 0,
+  sourceEvidencedCount: 0,
+  internalInvestigationLeads: 0,
+  strayResults: 0,
+  exitCode: 0,
+}
+
+/** Replay every scenario over the items of `apps` (one shard). */
+async function replayApps(apps: ReadonlySet<string>): Promise<Tier3ReplayReport> {
+  const started = performance.now()
+  const cases = loadG4Cases().filter(c => apps.has(c.app))
+  const failures: string[] = []
+  const scratch = mkdtempSync(join(tmpdir(), 'kovo-tier3-replay-'))
+  const opened: Store[] = []
+  try {
+    const repos = new Map(
+      await Promise.all(
+        [...new Set(cases.map(c => c.app))].map(
+          async a => [a, await stageAppRepo(a, scratch)] as const,
+        ),
+      ),
+    )
+    const replay = async (
+      name: string,
+      expected: G4Case['expected'],
+      list: readonly Scenario[],
+    ) => {
+      const items = cases.filter(c => c.expected === expected)
+      const persistedItems = new Set<string>()
+      // An app without a violation item has nothing to control.
+      if (items.length === 0)
+        return {
+          items,
+          persistedItems,
+          reports: list.map(({ name: scenario }): ScenarioReport => ({
+            name: scenario,
+            items: 0,
+            reviewed: 0,
+            persisted: 0,
+            asExpected: 0,
+          })),
+          exported: NO_EXPORT,
+        }
+      const run = await openRun(mkdtempSync(join(scratch, `${name}-store-`)), items, repos)
+      opened.push(run.store)
+      const reports: ScenarioReport[] = []
+      for (const scenario of list)
+        reports.push(await runScenario(run, scenario, persistedItems, failures))
+      const wantRows = expected === 'open' ? 0 : items.length * list.length
+      return { items, persistedItems, reports, exported: exportOf(run, name, wantRows, failures) }
+    }
+    const decoy = await replay('decoy', 'open', ATTACKS)
+    const controlled = await replay('control', 'violation', CONTROLS)
+    if (decoy.persistedItems.size > 0)
+      failures.push(`decoys persisted: ${[...decoy.persistedItems].join(', ')}`)
+    return {
+      schema: TIER3_REPLAY_SCHEMA,
+      decoys: decoy.items.length,
+      decoysPersisted: decoy.persistedItems.size,
+      attacks: decoy.reports,
+      decoyExport: decoy.exported,
+      violations: controlled.items.length,
+      controls: controlled.reports,
+      controlExport: controlled.exported,
+      failures,
+      wallMs: Math.round(performance.now() - started),
+    }
+  } finally {
+    for (const store of opened) store.close()
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+function mergeShards(shards: readonly Tier3ReplayReport[], wallMs: number): Tier3ReplayReport {
+  const sum = (f: (r: Tier3ReplayReport) => number): number => shards.reduce((n, r) => n + f(r), 0)
+  const scenarios = (key: 'attacks' | 'controls', list: readonly Scenario[]): ScenarioReport[] =>
+    list.map(({ name }, i) => ({
+      name,
+      items: sum(r => r[key][i]!.items),
+      reviewed: sum(r => r[key][i]!.reviewed),
+      persisted: sum(r => r[key][i]!.persisted),
+      asExpected: sum(r => r[key][i]!.asExpected),
+    }))
+  const exported = (key: 'decoyExport' | 'controlExport'): ExportReport => ({
+    confirmedCount: sum(r => r[key].confirmedCount),
+    judgedCount: sum(r => r[key].judgedCount),
+    sourceEvidencedCount: sum(r => r[key].sourceEvidencedCount),
+    internalInvestigationLeads: sum(r => r[key].internalInvestigationLeads),
+    strayResults: sum(r => r[key].strayResults),
+    exitCode: Math.max(...shards.map(r => r[key].exitCode)),
+  })
+  const merged = {
+    schema: TIER3_REPLAY_SCHEMA,
+    decoys: sum(r => r.decoys),
+    decoysPersisted: sum(r => r.decoysPersisted),
+    attacks: scenarios('attacks', ATTACKS),
+    decoyExport: exported('decoyExport'),
+    violations: sum(r => r.violations),
+    controls: scenarios('controls', CONTROLS),
+    controlExport: exported('controlExport'),
+    wallMs,
+  } as const
+  const failures = shards.flatMap(r => r.failures)
+  // An empty corpus proves nothing: it must never print PASS.
+  if (merged.decoys === 0 || merged.violations === 0)
+    failures.push(`empty corpus: ${merged.decoys} decoys, ${merged.violations} violations`)
+  return { ...merged, failures }
+}
+
+async function main(argv: readonly string[]): Promise<number> {
+  let json: boolean
+  let report: Tier3ReplayReport
+  try {
+    const started = performance.now()
+    const { values } = parseArgs({
+      args: [...argv],
+      options: {
+        shards: { type: 'string', default: '4' },
+        apps: { type: 'string' },
+        json: { type: 'boolean', default: false },
+      },
+      strict: true,
+    })
+    json = values.json
+    if (values.apps !== undefined) {
+      // One shard (a child of the sharded run): its raw report; the parent gates the merged one.
+      console.log(JSON.stringify(await replayApps(new Set(values.apps.split(',')))))
+      return 0
+    }
+    const shards = Number(values.shards)
+    if (!Number.isInteger(shards) || shards < 1) throw new Error('--shards must be an integer >= 1')
+    const itemsPerApp = new Map<string, number>()
+    for (const c of loadG4Cases()) itemsPerApp.set(c.app, (itemsPerApp.get(c.app) ?? 0) + 1)
+    report = mergeShards(
+      await runG4Shards<Tier3ReplayReport>(
+        import.meta.filename,
+        partitionG4Apps(itemsPerApp, shards).map(apps => ['--apps', apps.join(',')]),
+      ),
+      Math.round(performance.now() - started),
+    )
+  } catch (err) {
+    console.error(
+      `[eval-tier3-source-evidence-replay] ${err instanceof Error ? err.message : String(err)}`,
+    )
+    return 2
+  }
+  if (json) console.log(JSON.stringify(report, null, 2))
+  else {
+    for (const s of [...report.attacks, ...report.controls])
+      console.log(
+        `${s.name}: ${s.asExpected}/${s.items} as expected (${s.reviewed} reviewed, ${s.persisted} persisted)`,
+      )
+    console.log(`decoys persisted: ${report.decoysPersisted}/${report.decoys}`)
+    console.log(`decoy export: ${JSON.stringify(report.decoyExport)}`)
+    console.log(`control export: ${JSON.stringify(report.controlExport)}`)
+    for (const f of report.failures) console.log(`FAIL ${f}`)
+    console.log(
+      report.failures.length === 0
+        ? `PASS (${report.wallMs} ms)`
+        : `FAIL (${report.failures.length})`,
+    )
+  }
+  return report.failures.length === 0 ? 0 : 1
+}
+
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2))

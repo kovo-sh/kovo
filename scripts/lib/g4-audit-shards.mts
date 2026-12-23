@@ -28,14 +28,14 @@ export function partitionG4Apps(
 }
 
 /** Run one child shard per argv (`script ...argv`, raw shard JSON on stdout); fails closed on any shard error. */
-export async function runG4Shards(
+export async function runG4Shards<Report = G4Report>(
   script: string,
   argvs: readonly (readonly string[])[],
-): Promise<G4Report[]> {
+): Promise<Report[]> {
   return Promise.all(
     argvs.map(
       argv =>
-        new Promise<G4Report>((ok, fail) => {
+        new Promise<Report>((ok, fail) => {
           const child = spawn(process.execPath, [script, ...argv], {
             stdio: ['ignore', 'pipe', 'pipe'],
           })
@@ -49,7 +49,7 @@ export async function runG4Shards(
             if (code !== 0)
               return fail(new Error(`G4 shard ${argv.join(' ')} exited ${code}: ${stderr}`))
             try {
-              ok(JSON.parse(Buffer.concat(out).toString('utf8')) as G4Report)
+              ok(JSON.parse(Buffer.concat(out).toString('utf8')) as Report)
             } catch (e) {
               fail(new Error(`G4 shard ${argv.join(' ')}: unreadable report (${String(e)})`))
             }

@@ -1,8 +1,9 @@
 /**
  * NO-LIVE-LLM-IN-MERGE-GATE (DJ-5 S4): the merge gate stays `$0` and deterministic. No merge-gate script may run a
  * live target-model eval: `flash-dx-eval.mts` (any mode), or `flash-gauntlet.mts` / `flash-gauntlet-bisect.mts` other
- * than `--mode smoke`; all are Design Jam Gate A/B tools. `flash-gauntlet.mts --mode smoke` and
- * `eval-tier2-judged-replay.mts` stay allowed (the pre-enqueue recall ratchet, scripts/lib/pre-enqueue-recall-ratchet.mts, runs exactly those). The argv rule is the
+ * than `--mode smoke`; all are Design Jam Gate A/B tools. The `$0` graders stay allowed: `flash-gauntlet.mts --mode
+ * smoke` and `eval-tier2-judged-replay.mts` (the pre-enqueue recall ratchet, scripts/lib/pre-enqueue-recall-ratchet.mts,
+ * runs exactly those) and `eval-tier3-source-evidence-replay.mts` (run by its fast test). The argv rule is the
  * one shared with the Deliverable Check `exit_commands` lint (scripts/lib/live-llm-eval-fence.mts).
  *
  * Merge-gate scripts are auto-discovered: `scripts/worker-gate.sh`, `scripts/run-fast-tests.sh`, and every
@@ -107,7 +108,8 @@ const CLEAN_TS = [
   `  entry: ${script('flash-gauntlet')},`,
   "  args: ['--mode', 'smoke', '--json'],",
   '}',
-  'export const graders = [TIER2, SMOKE]',
+  `const TIER3 = { entry: ${script('eval-tier3-source-evidence-replay')}, args: ['--json'] }`,
+  'export const graders = [TIER2, SMOKE, TIER3]',
   '',
 ].join('\n')
 const CLEAN_SH = [
@@ -115,6 +117,7 @@ const CLEAN_SH = [
   '# flash-dx-eval.mts is a Design Jam tool, never run here',
   'node scripts/flash-gauntlet.mts --mode smoke --json',
   'node scripts/eval-tier2-judged-replay.mts --json',
+  'node scripts/eval-tier3-source-evidence-replay.mts --json',
   'node scripts/flash-gauntlet.mts --mode live --mode smoke && node scripts/eval-tier2-judged-replay.mts',
   '',
 ].join('\n')
@@ -127,6 +130,7 @@ const VIOLATING_TS = [
 const VIOLATING_SH = [
   '#!/usr/bin/env bash',
   'node scripts/flash-dx-eval.mts --json',
+  'node scripts/flash-dx-eval.mts --spec scripts/flash-dx-evals/tier3-clean-twin-fp.mts',
   'node scripts/flash-gauntlet.mts \\',
   '  --mode live',
   'node scripts/flash-gauntlet.mts --mode smoke && node scripts/flash-gauntlet.mts --mode live',

@@ -7,10 +7,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { defaultWorkerConcurrency, defaultWorkerMaxTurns, type CapabilityTier } from '../src/domain.ts'
 import {
-  buildRunUnverifiedLeadsDocument,
-  formatUnverifiedLeadsJson,
-  selectStoredLeads,
-  selectUnverifiedLeads,
+  buildReviewedLeadsDocument,
+  formatReviewedLeadsJson,
+  loadRunReviewedLeads,
 } from '../src/server/app/export/leads-export.ts'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import { autoCertifyAdvisoriesForRun, runAdvisoryCli } from '../src/server/app/cli/advisory-cli.ts'
@@ -55,7 +54,7 @@ import {
   resolveOperatorLabBoot, type CliLabSeedReport, type CliModelProfileSource,
 } from './lib/cli-lab-seed.ts'
 import { admitCliSeedPersonas } from '../src/server/app/cli/seed-persona-admit.ts'
-import { buildCliTierSummary, determineExitCodeFromSarif, projectCliFindings, sarifReportableFindings } from './lib/cli-exit-code.ts'
+import { buildCliTierSummary, determineExitCodeFromSarif, sarifReportableFindings } from './lib/cli-exit-code.ts'
 import { computeGitDiffScope, mountLocalReposReadOnlyCopy } from './lib/cli-repo-mount.ts'
 import { assertCliObjectPrototypeIntegrity, hardenCliProcess } from './lib/cli-process-hardening.ts'
 import { installCliSignalReport, type CliDiagnosticState } from './lib/cli-signal-report.ts'
@@ -519,7 +518,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       writeFileSync(join(opts.outputDir, md.filename), md.content, { mode: 0o600 })
     }
 
-    const sarif = exportReportSarif(storage, runId, latestReport?.id, [], { includeLeads: opts.sarifIncludeLeads })
+    const sarif = exportReportSarif(storage, runId, latestReport?.id)
     const sarifOut = opts.sarifPath ?? join(opts.outputDir, sarif.filename)
     mkdirSync(resolve(sarifOut, '..'), { recursive: true })
     writeFileSync(sarifOut, sarif.content, { mode: 0o600 })
@@ -527,33 +526,19 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     // Same scope SARIF uses; an empty approval set (never expected) falls back to unscoped so CI fails closed.
     const scopedOrigins = finalRun.candidates.filter(c => finalRun.approved.includes(c.id)).map(c => c.origin)
     const approvedOrigins = scopedOrigins.length ? scopedOrigins : undefined
-    const findingsView = projectCliFindings(detail.findings, approvedOrigins)
     const findingsExit = determineExitCodeFromSarif(sarif.log, opts.failOn, finalRun.status)
     const verdict = cliScanVerdict(storage, runId, findingsExit, finalRun.status)
     if (verdict.abnormalNotice !== null) console.error(`[kovo] ${verdict.abnormalNotice}`)
     const sarifReportable = sarifReportableFindings(sarif.log)
-    const unverifiedLeads = selectUnverifiedLeads(findingsView.unverified)
-    // C19 kernel-rejected stored leads + Tier 1.5 Judged assessments, scoped like SARIF, join the same file (as the
-    // Markdown report) and feed the `summary.json` tier counts.
+    // The reviewed advisory tiers, scoped like SARIF, feed `leads.json` and the `summary.json` tier counts.
     const inScope = (origin: string) => !approvedOrigins || approvedOrigins.includes(origin)
-    const storedLeads = selectStoredLeads(storage.listVerificationLeadsForRun(runId)).filter(l => inScope(l.origin))
-    const judgedAssessments = storage.listPolicyCorroboratedAssessmentsForRun(runId).filter(a => inScope(a.origin))
-    const leadsDoc = buildRunUnverifiedLeadsDocument(
-      { listVerificationLeadsForRun: () => storedLeads, listPolicyCorroboratedAssessmentsForRun: () => judgedAssessments },
-      runId,
-      unverifiedLeads,
-    )
+    const leadsDoc = buildReviewedLeadsDocument(runId, loadRunReviewedLeads(storage, runId, inScope))
     // Leads live in their own file, never in the SARIF failing results or the confirmed counts.
     const leadsPath = join(opts.outputDir, 'leads.json')
     // Same fail-closed export policy (KOVO_ZDR_MODE + persona / model-key keyring) as the Markdown report and SARIF.
     const leadsPolicy = loadExportRedactionPolicy(storage, finalRun, { zdr: undefined, extraSecrets: [], context: 'leads.json export' })
-    writeFileSync(leadsPath, formatUnverifiedLeadsJson(leadsDoc, leadsPolicy), { mode: 0o600 })
-    const tierSummary = buildCliTierSummary({
-      sarifReportable,
-      unverifiedLeadsCount: unverifiedLeads.length,
-      storedLeads,
-      judgedAssessments,
-    })
+    writeFileSync(leadsPath, formatReviewedLeadsJson(leadsDoc, leadsPolicy), { mode: 0o600 })
+    const tierSummary = buildCliTierSummary({ sarifReportable, reviewedTierCounts: leadsDoc.tierCounts })
     const summary = {
       runId,
       status: finalRun.status,
@@ -564,8 +549,8 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       settlement: verdict.settlement,
       failOn: opts.failOn,
       exitCode: verdict.exitCode,
-      // Reportable = runtime-confirmed + static-verified; confirmedCount is Tier 1 Proved only. Tier 1.5 Judged,
-      // Tier 2 Runtime-Evidenced and Tier 3 Unverified leads are counted separately (`tierCounts`).
+      // Reportable = runtime-confirmed + static-verified; confirmedCount is Tier 1 Proved only. Tier 2 Judged,
+      // Tier 3 Source-Evidenced and internal leads are counted separately (`tierCounts`) and never change the exit code.
       ...tierSummary,
       leadsPath,
       spentUsd: cliSummarySpentUsd(finalRun),
