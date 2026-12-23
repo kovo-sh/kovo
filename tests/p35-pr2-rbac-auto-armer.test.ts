@@ -256,7 +256,8 @@ describe('(c) run-scoped attempts', () => {
 
   test('live wiring: the arm broker keys both legs on the run ledger, not the round port', async t => {
     const run = await startRun(t, { served: new Set() })
-    const probe = probeOf(run.origin, `${COLLECTION}/it-7/op`)
+    // A rank-2 delete: the only effect the settlement brokers the next-round pair for.
+    const probe = probeOf(run.origin, `${COLLECTION}/it-7/op`, { method: 'DELETE' })
     const persona = (id: string) => ({ id, tenant: TENANT, role: id })
     const round = async (
       ledger: LiveRoleDenialLedger,

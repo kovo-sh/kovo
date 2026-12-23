@@ -214,6 +214,10 @@ export function witnessesBeforeProbe(
   return witnesses.filter(w => before(w.ownerExchange) && before(w.memberExchange))
 }
 
+/** The kernel effect rank of a write probe's method: `2` for a durable `DELETE`, else `1` (reads settle on read premises). */
+export const probeEffectRankOf = (method: string): 1 | 2 =>
+  method.toUpperCase() === 'DELETE' ? 2 : 1
+
 /**
  * Resolve a host-attested Tier-1 (`server_page_gate`) or Tier-2 (`dynamic_sibling_denial`) premise, else name the
  * first structural check that failed (`unresolved`).
@@ -247,7 +251,7 @@ export function resolveLiveDynamicRolePremise(
   }
   const probeOrigin = normalizeOrigin(probe.origin),
     probeActor = norm(probe.actorPersona)
-  const probeEffectRank: 1 | 2 = probe.method.toUpperCase() === 'DELETE' ? 2 : 1
+  const probeEffectRank = probeEffectRankOf(probe.method)
   const probePq = rbacPathAndQuery(probe)
   const probeSegs = pathSegs(probePq),
     probeToks = collectProbeTokens(probe)

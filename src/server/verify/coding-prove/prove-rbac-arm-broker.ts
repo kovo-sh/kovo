@@ -44,10 +44,11 @@ import { buildCapabilityLattice } from '../../kernel/support/capability-lattice.
 import { verifyPrivilegedControl } from '../../kernel/support/rbac-priv-control.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import { normStr } from '../../kernel/support/tenant-identity.ts'
-import type {
-  DynamicPremiseOutcome,
-  DynamicPremiseUnresolvedReason,
-  LiveDynamicDenialWitness,
+import {
+  probeEffectRankOf,
+  type DynamicPremiseOutcome,
+  type DynamicPremiseUnresolvedReason,
+  type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import { carrierOf } from '../inline/live-dynamic-soft-denial-proof.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
@@ -516,8 +517,10 @@ export async function completeRbacCausalArms(
     onCounter: (name: string) => deps.onCounter(name),
   }
   await ensurePreProbeRoleWitness(witnessArm)
-  // F2: no pair on an ancestor-prefix read arms the NEXT round's one-shot parent-collection `GET` witness pair.
-  await ensureParentCollectionWitness(witnessArm)
+  // F2: no pair on an ancestor-prefix read of a delete arms the NEXT round's one-shot parent-collection `GET` witness pair.
+  // Only a rank-2 durable delete can bind `collection_read_gate` (resolver + kernel parity), so nothing else spends it.
+  if (probeEffectRankOf(probe.method) === 2) await ensureParentCollectionWitness(witnessArm)
+  else deps.onCounter('coding_prove.auto_armer.rbac_parent_witness.probe_not_delete')
   // PULSE5: an unpaired same-actor 403 on the probe's parent collection arms the NEXT round's `collection_read_gate`
   // witness: ONE owner replay of that exact read (a pair after this probe never re-resolves this round).
   if (resolved.unresolved !== null && deps.memberAlive.kind === 'bound') {
