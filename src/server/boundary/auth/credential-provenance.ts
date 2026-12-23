@@ -14,6 +14,8 @@ import { discoverLoginTokenCandidates } from './persona-token-discovery.ts'
 export interface CapturedExchange {
   readonly method: string
   readonly url: string
+  /** Playwright `request.resourceType()`; `undefined` when the capture did not say. */
+  readonly resourceType?: string | undefined
   /** The request header plane as captured (present on every exchange; may be empty). */
   readonly requestHeaders: NonNullable<HeaderBag>
   readonly status?: number | undefined

@@ -61,6 +61,7 @@ import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
 import { proveSessionHeaders } from './issued-session-header-proof.ts'
 import { issuedSessionHeaders } from './issued-session-headers.ts'
+import { signedInPageGets } from './signed-in-page-gets.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
@@ -577,6 +578,7 @@ export async function browserLoginStrategy(
         ...issuedValues,
         ...cookieRecords.map(c => c.value),
       ]),
+      pageGets: signedInPageGets(capture.exchanges, typed),
       session,
     }
   } catch (error) {

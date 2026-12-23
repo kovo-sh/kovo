@@ -485,8 +485,9 @@ export function createCustodyExchangeRecorder(): {
     }
     const resolvedResponseHeaders = responseHeaders ?? response.headers()
     const status = response.status()
+    const resourceType = request.resourceType?.()
     // A closed-page body read has no text; the headers above remain evidence.
-    const text = readsBody(request.resourceType?.(), status)
+    const text = readsBody(resourceType, status)
       ? await untilCutoff(Promise.resolve(response.text?.()).catch(() => undefined))
       : undefined
     if (text === SETTLE_CUTOFF) truncated = true
@@ -507,6 +508,7 @@ export function createCustodyExchangeRecorder(): {
     return {
       method: request.method(),
       url: response.url(),
+      resourceType,
       requestHeaders: requestHeaders ?? request.headers(),
       status,
       responseHeaders: resolvedResponseHeaders,

@@ -99,6 +99,11 @@ export interface AuthenticateResult {
   expiresAt?: number | undefined
   refreshIntervalSec?: number | undefined
   refresh?: PersonaSessionRenewer | undefined
+  /**
+   * URLs the signed-in page itself `GET` and was answered `2xx` on (`signed-in-page-gets.ts`); empty for a sign-in that
+   * drove no page.
+   */
+  pageGets: readonly string[]
   /** Composite v6 session (cookies/headers/storage bundle) for per-worker clone seeding. */
   session?: MintedPersonaSession
 }
