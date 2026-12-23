@@ -40,7 +40,7 @@ import {
 } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { runEngineArgvTail, type EngineArgvTail } from './container-engine-runner.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
-import { serverClientBin } from './lab-db-mysql-client.ts'
+import { resolveMysqlFamilyBin } from './lab-db-mysql-client.ts'
 import { resolveAdminDbConnection } from './lab-db-anchor.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { composeProjectLabels, labDbConnections } from './lab-db-plant-startup.ts'
@@ -411,13 +411,14 @@ function assertNever(value: never): never {
 // ------------------------------------------------------------------------------------------------ SQL query logs
 
 type ServerConn = Extract<DbConnection, { readonly engine: 'postgres' | 'mysql' | 'mariadb' }>
+type MysqlConn = ServerConn & { readonly engine: 'mysql' | 'mariadb' }
 
 /** What `dispose()` owes one DB container (recorded before its arm statement runs). */
 type ArmedSqlLog =
   | { readonly kind: 'postgres'; readonly conn: ServerConn; readonly armedAtNs: bigint }
   | {
       readonly kind: 'mysql'
-      readonly conn: ServerConn
+      readonly conn: MysqlConn
       readonly armedAtNs: bigint
       readonly priorGeneralLog: '0' | '1'
       readonly priorLogOutput: string
@@ -449,12 +450,12 @@ function psqlArgv(conn: ServerConn, ...commands: string[]): string[] {
 }
 
 /**
- * The MySQL / MariaDB client (`serverClientBin`: the binary the container ships) running `sql` with this session's
+ * The MySQL / MariaDB client (`resolveMysqlFamilyBin`: the binary the container ships) running `sql` with this session's
  * general log off (Kovo's own reads never log).
  */
 async function mysqlArgv(
   exec: DbPlantExecutor,
-  conn: ServerConn,
+  conn: MysqlConn,
   sql: string,
   signal: AbortSignal,
 ): Promise<string[]> {
@@ -462,7 +463,7 @@ async function mysqlArgv(
     'exec',
     ...authEnv(conn, 'MYSQL_PWD'),
     conn.container,
-    await serverClientBin(conn, exec, signal),
+    await resolveMysqlFamilyBin(exec, conn.container, conn.engine, 'client', signal),
     '--batch',
     '--raw',
     '--skip-column-names',
@@ -569,7 +570,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
     return null
   }
 
-  const armMysql = async (conn: ServerConn, signal: AbortSignal): Promise<SqlStatus | null> => {
+  const armMysql = async (conn: MysqlConn, signal: AbortSignal): Promise<SqlStatus | null> => {
     const prior = (
       await run(
         exec,
@@ -595,7 +596,12 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
     })
     await run(
       exec,
-      await mysqlArgv(exec, conn, "SET GLOBAL log_output = 'TABLE'; SET GLOBAL general_log = 'ON'", signal),
+      await mysqlArgv(
+        exec,
+        conn,
+        "SET GLOBAL log_output = 'TABLE'; SET GLOBAL general_log = 'ON'",
+        signal,
+      ),
       signal,
     )
     return null
@@ -669,7 +675,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
         const refusal = await guardedArm(conn.container, signal, () =>
           adminConn.engine === 'postgres'
             ? armPostgres(adminConn, signal)
-            : armMysql(adminConn, signal),
+            : armMysql({ ...adminConn, engine: adminConn.engine }, signal),
         )
         if (refusal !== null) return refusal
         status = 'armed_now'

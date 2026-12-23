@@ -54,15 +54,16 @@ function lab(c: Container): { exec: DbPlantExecutor; calls: string[][] } {
       assertSandboxRuleArgv(argv, 'lab')
       calls.push([...argv])
       if (argv[0] === 'ps') return `${CTR}\n`
-      if (argv[0] === 'inspect')
-        return JSON.stringify([`/${CTR}`, c.env, '/', c.mounts ?? [], {}])
+      if (argv[0] === 'inspect') return JSON.stringify([`/${CTR}`, c.env, '/', c.mounts ?? [], {}])
       let at = 1
       while (argv[at] === '--env') at += 2
       assert.equal(argv[at], CTR)
       const [bin, ...rest] = argv.slice(at + 1)
       if (bin === 'find') return ''
       if (!c.bins.includes(bin!))
-        throw new Error(`OCI runtime exec failed: exec: "${bin}": executable file not found in $PATH`)
+        throw new Error(
+          `OCI runtime exec failed: exec: "${bin}": executable file not found in $PATH`,
+        )
       if (rest.length === 1 && rest[0] === '--version') return `${bin} from 11.4.4-MariaDB\n`
       return c.sql(argv.at(-1)!.replace(/^--execute=/, ''), argv)
     },
@@ -86,7 +87,8 @@ describe('MySQL-family client ladder (mariadb-only image configured through MYSQ
     ])
     const sqlExecs = calls.filter(a => a.at(-1)!.startsWith('--execute='))
     assert.equal(sqlExecs.length, 2)
-    for (const a of sqlExecs) assert.deepEqual(a.slice(0, 4), ['exec', '--env', 'MYSQL_PWD=lab-app-pw', CTR])
+    for (const a of sqlExecs)
+      assert.deepEqual(a.slice(0, 4), ['exec', '--env', 'MYSQL_PWD=lab-app-pw', CTR])
     for (const a of sqlExecs) assert.equal(a[4], 'mariadb')
 
     assert.equal(await resolveMysqlFamilyBin(exec, CTR, 'mariadb', 'dump', signal), 'mariadb-dump')
@@ -182,7 +184,10 @@ describe('expandServerSiblingDatabases (MySQL / MariaDB)', () => {
     })
     const out = await expandServerSiblingDatabases([APP], refused.exec, signal)
     assert.deepEqual(out.conns, [APP])
-    assert.match(out.gaps[0]!, /admin login refused: MYSQL_ROOT_PASSWORD_FILE is not under a \/run\/\* mount/)
+    assert.match(
+      out.gaps[0]!,
+      /admin login refused: MYSQL_ROOT_PASSWORD_FILE is not under a \/run\/\* mount/,
+    )
     assert.ok(!refused.calls.some(a => a.includes('cat')), 'the refused file is never read')
   })
 })
@@ -210,7 +215,11 @@ describe('a MySQL server declaring a login but no MYSQL_DATABASE refuses the for
 
   it('a container declaring no login at all still names no DB', async () => {
     const { exec } = lab({ ...MARIADB_11, env: ['MYSQL_USER=app'], sql: () => '' })
-    const found = await discoverKovoLabDbConnections(exec, { kind: 'kovo_lab', runId: 'run-a' }, signal)
+    const found = await discoverKovoLabDbConnections(
+      exec,
+      { kind: 'kovo_lab', runId: 'run-a' },
+      signal,
+    )
     assert.deepEqual(found, { conns: [], gaps: [] })
   })
 })
