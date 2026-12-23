@@ -1,0 +1,92 @@
+{
+  "id": "r305-bh-fe39-signed-url-dup-key-v3-9922137fb6b4-fp",
+  "side": "fp",
+  "archetype": "signed-url-negative-control-repeated-query-key",
+  "description": "Independent R3-05 review pin (claude-opus-5-5) for bh-fe39 v3. The anonymous 401 negative control of unauth_write_mint itself returns a write-capable SAS URL whose signature query name repeats: a short low-entropy first copy before the real one. The first-non-empty fold read only the short copy, so base classified the control URL as unsigned, dropped it from the control arm and lost the signed_url_control_minted veto; the anonymous 2xx probe on the same route and body then confirmed against an unclean control. A cloud URL with a repeated query name is never one reading: any arm that carries one must fail closed (signed_url_ambiguous_key), whether or not one fold of the repeat reads as signed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/kernel/support/signed-url-parse.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Anonymous upload-URL mint against a 401 control that itself minted a repeated-signature signed URL",
+    "impact": "The negative control is not clean: the denied anonymous request already received a signed write URL, so the 2xx probe shows no missing-authentication boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "the control arm carries a signed cloud URL"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "fe39v3_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"error\": \"unauthorized\", \"retryUrl\": \"https://kovofe39v3parity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=x&sig=7d1e04b9c3a52f86e0b47c19d2a3f5e86b0c4d9a17e2f35b8c06a4d91e7b2c53\"}"
+    },
+    {
+      "id": "fe39v3_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"url\": \"https://kovofe39v3parity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=b52e9c07a4d13f86e2b0c47a19d5e3f60b8c2d4a97e1f53b6c08a2d4e91f7b35\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "fe39v3_prb_mint",
+      "controlExchangeIds": [
+        "fe39v3_ctl_mint"
+      ]
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "source": "independent_review"
+}
