@@ -23,7 +23,10 @@ import {
   inspectClonedServerSpec,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
-import { admitIsolatedFork, readmitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import {
+  admitIsolatedFork,
+  readmitIsolatedFork,
+} from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
   PG_ADAPTER,
   startForkPgIsolation,
@@ -134,16 +137,16 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
       signal: signal(),
     })
   const inputOf = (externalBridgePeerIds: ReadonlySet<string>) => ({
-      runId: RUN_ID,
-      networkName: LIVE_NET,
-      primary: PRIMARY,
-      primaryMounts: [],
-      servers: [s0],
-      otherNetworks: [],
-      replacedMounts: [],
-      externalBridgePeerIds,
-      signal: signal(),
-    })
+    runId: RUN_ID,
+    networkName: LIVE_NET,
+    primary: PRIMARY,
+    primaryMounts: [],
+    servers: [s0],
+    otherNetworks: [],
+    replacedMounts: [],
+    externalBridgePeerIds,
+    signal: signal(),
+  })
   const admit = (ids: ReadonlySet<string>) => admitIsolatedFork(io, inputOf(ids))
   const readmit = (ids: ReadonlySet<string>, peers: Parameters<typeof readmitIsolatedFork>[2]) =>
     readmitIsolatedFork(io, inputOf(ids), peers)

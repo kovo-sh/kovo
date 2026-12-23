@@ -427,7 +427,11 @@ describe('a page the script drives never hides what the seal withheld', () => {
   it('user.newPage: a script that catches the refusal still loses the round to it', async t => {
     const script = `await kovo.user('bob').newPage().catch(() => null)
       await kovo.http('bob', '/api/me')`
-    const page = ['user.newPage', 'intra_tenant_rbac', script] as unknown as (typeof SCOPED_PAGES)[2]
+    const page = [
+      'user.newPage',
+      'intra_tenant_rbac',
+      script,
+    ] as unknown as (typeof SCOPED_PAGES)[2]
     const run = await runScopedPage(t, 'pool_exhausted', BOB, page)
     assert.deepEqual(run.writes, [])
     assert.equal(run.out.confirmed, false)

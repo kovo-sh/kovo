@@ -9,6 +9,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const GATEWAY = 'src/server/boundary/egress/gateway.ts'
 const PROVE_DIR = 'src/server/verify/coding-prove'
@@ -63,14 +64,9 @@ const GUARD_SLOTS: ReadonlySet<string> = new Set([
 
 type Answer = 'verdict' | 'neutral' | null
 
-const unwrapped = (node: ts.Expression): ts.Expression =>
-  ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)
-    ? unwrapped(node.expression)
-    : node
-
 /** The admitting constant `raw` is: a guard `verdict`, a `neutral` value only a guard slot reads as one, or neither. */
 function admittingConstant(raw: ts.Expression): Answer {
-  const node = unwrapped(raw)
+  const node = unwrapExpression(raw)
   if (ts.isStringLiteralLike(node)) return node.text === 'proceed' ? 'verdict' : null
   if (node.kind === ts.SyntaxKind.TrueKeyword || ts.isVoidExpression(node)) return 'neutral'
   if (ts.isIdentifier(node)) return node.text === 'undefined' ? 'neutral' : null
@@ -83,8 +79,8 @@ function admittingConstant(raw: ts.Expression): Answer {
     p =>
       ts.isPropertyAssignment(p) &&
       p.name.getText() === 'kind' &&
-      ts.isStringLiteralLike(unwrapped(p.initializer)) &&
-      (unwrapped(p.initializer) as ts.StringLiteralLike).text === 'allow',
+      ts.isStringLiteralLike(unwrapExpression(p.initializer)) &&
+      (unwrapExpression(p.initializer) as ts.StringLiteralLike).text === 'allow',
   )
   return allows ? 'verdict' : null
 }
@@ -114,7 +110,7 @@ function namedFns(sf: ts.SourceFile): ReadonlyMap<string, Fn> {
   const visit = (node: ts.Node): void => {
     if (ts.isFunctionDeclaration(node) && node.name) out.set(node.name.text, node)
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      const value = unwrapped(node.initializer)
+      const value = unwrapExpression(node.initializer)
       if (isFn(value)) out.set(node.name.text, value)
     }
     ts.forEachChild(node, visit)
@@ -129,7 +125,7 @@ function slottedFn(node: ts.Node, named: ReadonlyMap<string, Fn>): Fn | null {
   if (ts.isShorthandPropertyAssignment(node))
     return GUARD_SLOTS.has(node.name.text) ? (named.get(node.name.text) ?? null) : null
   if (!ts.isPropertyAssignment(node) || !GUARD_SLOTS.has(node.name.getText())) return null
-  const value = unwrapped(node.initializer)
+  const value = unwrapExpression(node.initializer)
   if (isFn(value)) return value
   return ts.isIdentifier(value) ? (named.get(value.text) ?? null) : null
 }
@@ -155,7 +151,8 @@ const PAGE_CLEAN =
 
 /** One planted module per admit-all shape: each must be reported by name (`egress-admit-all-invariant.test.ts`). */
 const ADMIT_ALL_PLANTED: Readonly<Record<string, string>> = {
-  verdict: "const REPLAY = (): Verdict => 'proceed'\nexport const open = port => port.visit(REPLAY)\n",
+  verdict:
+    "const REPLAY = (): Verdict => 'proceed'\nexport const open = port => port.visit(REPLAY)\n",
   undefined: 'export const guard = { kind: KIND, admit: async () => undefined }\n',
   empty: 'export const open = port => port.visit({ requestGuard: { admitTunnel() {} } })\n',
   true: 'function pass() {\n  return true\n}\nexport const open = port => port.visit({ guard: pass })\n',

@@ -12,7 +12,10 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import type { BrowserRequestGuard } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { noteDiffArmUnrecordedPageHop } from './prove-diff.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { assertNoLivePrincipalWrite, assertNoOpaqueLiveTunnel } from './prove-live-principal-seal.ts'
+import {
+  assertNoLivePrincipalWrite,
+  assertNoOpaqueLiveTunnel,
+} from './prove-live-principal-seal.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 export interface LivePageWriteSeal {

@@ -116,13 +116,13 @@ function boundUserPages(
   const registryOf = (pageIo: PageIo): PageRegistry => {
     const registry: PageRegistry = {
       track: (persona, live, root, custody) => {
-      const page = pageOf(live, persona, pageIo, registry, { root, custody })
-      const entry: TrackedPage = { persona, live, root, page }
-      open.add(entry)
-      deps.emitCounter(root ? 'coding_prove.live_page.opened' : 'coding_prove.live_page.popup')
-      for (const w of [...waiters])
-        if (w.persona === persona) w.settle({ ok: true, page: entry.page })
-      return entry.page
+        const page = pageOf(live, persona, pageIo, registry, { root, custody })
+        const entry: TrackedPage = { persona, live, root, page }
+        open.add(entry)
+        deps.emitCounter(root ? 'coding_prove.live_page.opened' : 'coding_prove.live_page.popup')
+        for (const w of [...waiters])
+          if (w.persona === persona) w.settle({ ok: true, page: entry.page })
+        return entry.page
       },
     }
     return registry
