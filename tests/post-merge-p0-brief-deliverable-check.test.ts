@@ -10,10 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import {
-  isCutoverStream,
-  parseDeliverableCheck,
-} from '../scripts/lib/cutover-manifest-check.mts'
+import { isCutoverStream, parseDeliverableCheck } from '../scripts/lib/cutover-manifest-check.mts'
 import { resolverBrief, resolverStream } from '../scripts/lib/kovo-dispatch-target-branch.mts'
 import type { ProcessRow } from '../scripts/lib/merge-train-dispatch-owners.mts'
 import {
@@ -165,7 +162,12 @@ test('a target-sync resolver stream is never cutover-shaped, so its generated br
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const now = new Date('2026-12-23T23:11:51.000Z')
   const upstream = { ref: 'origin/main', sha: 'a'.repeat(40) }
-  for (const ref of ['agents/c-arm-identity-cutover', 'agents/x-delete-y', 'agents/retire', 'cutover']) {
+  for (const ref of [
+    'agents/c-arm-identity-cutover',
+    'agents/x-delete-y',
+    'agents/retire',
+    'cutover',
+  ]) {
     const stream = resolverStream(ref, now)
     assert.match(stream, /^tsync-[A-Za-z0-9._]+_20261223231151$/, stream)
     assert.equal(isCutoverStream(stream), false, stream)
