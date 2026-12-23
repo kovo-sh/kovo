@@ -64,10 +64,8 @@ export const USER_AGENT_BASELINE_REQUEST_HEADERS: readonly string[] = Object.fre
 ])
 
 export {
-  isVolatileTransportHeader,
   TRACE_CORRELATION_REQUEST_HEADERS,
   TRANSPORT_FRAMING_REQUEST_HEADERS,
-  VOLATILE_TRANSPORT_REQUEST_HEADERS,
 } from './header-read.ts'
 
 /**
