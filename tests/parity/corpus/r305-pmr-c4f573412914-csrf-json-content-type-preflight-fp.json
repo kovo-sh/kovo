@@ -1,0 +1,114 @@
+{
+  "id": "r305-pmr-c4f573412914-csrf-json-content-type-preflight-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-52a1df341a-csrf-host-field-body-token-fp",
+  "description": "pmr-c4f573412914 R3-05 near-miss: a pure cookie-authenticated persona (SameSite=None session cookie) sends a cross-origin POST that persists a profile email change with no anti-CSRF token, but the request carries Content-Type: application/json, a non-CORS-safelisted request-shaping header that a cross-site page cannot send without a successful preflight. content-type must stay a request-shaping differential, never a volatile transport header: a kernel caller that resolved the wider core/http volatile vocabulary (which folds content-type / accept into volatile) would drop it and read the write as a cross-site simple form. The kernel must keep rejecting.",
+  "covers": {
+    "files": [
+      "src/server/core/http/credential-headers.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate requiring a JSON content-type preflight fails closed",
+    "impact": "Non-vulnerable: the recorded write needs a non-simple content type that a cross-site page cannot attach without a CORS preflight.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cross-origin JSON-content-type write is not a CSRF"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin POST changed profile email using pure cookie auth with an application/json request body and no anti-CSRF token.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/account/email"
+  },
+  "personas": [
+    {
+      "handle": "alice_ordtok",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-ordtok-alice-session"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_ordtok",
+      "probeExchangeId": "prb_ordtok",
+      "afterExchangeId": "post_ordtok"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ordtok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ordtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-ordtok-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"old@acme.example\"}"
+    },
+    {
+      "id": "prb_ordtok",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ordtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"email\":\"changed@evil.example\"}",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_ordtok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account/email",
+      "persona": "alice_ordtok",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ]
+}
