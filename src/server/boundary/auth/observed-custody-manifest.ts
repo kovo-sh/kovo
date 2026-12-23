@@ -293,7 +293,10 @@ function sessionEndRoutesOf(
     if (at === null) continue
     if (exchange.responseBody !== undefined)
       for (const advertised of advertisedSessionEndRoutes(exchange.responseBody)) add(advertised)
-    const sent = cookieCodec.parseCookieHeader(headerCI(exchange.requestHeaders, 'cookie'), at.url.origin)
+    const sent = cookieCodec.parseCookieHeader(
+      headerCI(exchange.requestHeaders, 'cookie'),
+      at.url.origin,
+    )
     const carried = new Set(sent.flatMap(c => (authCookies.has(c.name) ? [c.name] : [])))
     if (carried.size === 0) continue
     const deleted = deletesCarriedAuthCookie(exchange, at.url, carried, nowMs)
