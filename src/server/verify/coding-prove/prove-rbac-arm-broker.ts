@@ -13,8 +13,9 @@
  *   2. still unresolved on a markup alive answer: the custody-anchored 3-read SSR triad (`ensureMarkupAliveTriad`): the
  *      same page read once by an outranking same-tenant persona (the differential peer) and once more by the probe
  *      persona (the stable twin), then re-resolve.
- * Still unresolved beside an unpaired same-actor `403` on the probe's parent collection read, ONE replay of that exact
+ * Still unresolved beside an unpaired same-actor denial on the probe's parent collection read, ONE replay of that exact
  * read as an outranking same-tenant owner (`replayCollectionGateOwner`) arms the next round's `collection_read_gate`.
+ * {@link brokerPreProbeRoleRestriction} sends a write probe's role-restriction witness before the probe itself.
  * {@link selectPrivilegedControl} names the round's privileged control arm (bound slot, else the latest exchange the
  * kernel's K3 `verifyPrivilegedControl` admits). Custody invariant: the broker-jar session secrets a response hands the
  * client — `Set-Cookie` values, the anti-forgery
@@ -57,7 +58,7 @@ import {
   resolveRoundWireRoleDominance,
   type RbacMemberAlivePort,
 } from './prove-rbac-cutover-wiring.ts'
-import { ledgerWitnessesOf } from './prove-rbac-premise-query.ts'
+import { ledgerWitnessesOf, settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
 import { ensureMarkupAliveTriad, sendWithinBudget } from './prove-rbac-witness-plumbing.ts'
 import {
@@ -65,6 +66,7 @@ import {
   replayCollectionGateOwner,
 } from './prove-rbac-collection-gate-replay.ts'
 import {
+  brokerPreProbeParentWitness,
   ensureParentCollectionWitness,
   ensurePreProbeRoleWitness,
 } from './auto-armer/families/rbac.ts'
@@ -200,6 +202,7 @@ function aliveProbeFactOf(alive: Awaited<ReturnType<typeof probeMemberAlive>>): 
 const isLivenessMiss = (r: DynamicPremiseUnresolvedReason | null): boolean =>
   r === 'missing_member_active_exchange' || r === 'missing_actor_subject'
 const LIVE_DENIAL_WITNESS_RECORDED = 'coding_prove.rbac.live_denial_witness_recorded'
+const PRE_PROBE_WITNESS = 'coding_prove.rbac.pre_probe_witness'
 const MARKUP_TRIAD = 'coding_prove.rbac.markup_alive_triad'
 
 const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
@@ -349,7 +352,7 @@ export async function completeRbacCausalArms(
   }
   const pairScope = dominancePairScopeOf(resolved.unresolved)
   if (pairScope !== null && deps.memberAlive.kind === 'bound') {
-    // PULSE11 / F2: replay the probe persona's recorded read-only `403`s as each nominated peer in order (stop on the
+    // PULSE11 / F2: replay the probe persona's recorded denied safe reads as each nominated peer in order (stop on the
     // first `2xx`); the ledger pairs the host-recorded exchange, then the resolver re-judges the refreshed ledger once.
     const outranksProbe = (persona: string) => outranks(persona, probe.actorPersona, tenant)
     const peers = dominanceReplayPeersOf({
@@ -402,17 +405,11 @@ export async function completeRbacCausalArms(
   if (resolved.unresolved !== null && witnesses.length > 0)
     deps.onCounter(`coding_prove.rbac.live_premise_unresolved.${resolved.unresolved}`)
   // C105 W0: a read-framing gap arms the NEXT round's pre-probe denial witness (never re-resolves this round).
-  const [replayOwner] = dominanceReplayPeersOf({
-    personas: deps.personas,
-    actor: deps.personaInfoOf(probe.actorPersona),
-    tenant,
-    outranksProbe: persona => outranks(persona, probe.actorPersona, tenant),
-  })
   const witnessArm = {
     probe,
     unresolved: resolved.unresolved,
     witnesses,
-    ownerCredKey: replayOwner?.id ?? null,
+    ownerCredKey: replayOwnerOf(deps, probe.actorPersona, tenant, outranks),
     port: deps.memberAlive,
     onCounter: (name: string) => deps.onCounter(name),
   }
@@ -444,6 +441,61 @@ export async function completeRbacCausalArms(
     unresolved: resolved.unresolved,
     live: bindLivePremise(deps, resolved, exchanges, ledger),
     aliveProbe,
+  }
+}
+
+/** The first nominated replay peer of `actor` ({@link dominanceReplayPeersOf}), else `null`. */
+function replayOwnerOf(
+  deps: Pick<RbacArmBrokerDeps, 'personas' | 'personaInfoOf'>,
+  actor: string,
+  tenant: string,
+  outranks: (persona: string, than: string, tenant: string | null) => boolean,
+): string | null {
+  const [owner] = dominanceReplayPeersOf({
+    personas: deps.personas,
+    actor: deps.personaInfoOf(actor),
+    tenant,
+    outranksProbe: persona => outranks(persona, actor, tenant),
+  })
+  return owner?.id ?? null
+}
+
+/**
+ * R1: the role-restriction witness of a write probe, sent on the round jar strictly before it (the owner's, then the low
+ * role's own authenticated read of the probe's parent collection), then, once the low role was refused, its id-free
+ * `memberAlive` read: an earlier round's witness that already holds one would otherwise hide this round's liveness miss
+ * from the settlement. The live ledger pairs the reads (or not) and the settlement's resolver and the untouched kernel
+ * judge the pair; without a bound ledger nothing could, so nothing is sent. A failed send is counted, never blocks the
+ * probe: the kernel judges a missing witness fail-closed.
+ */
+export async function brokerPreProbeRoleRestriction(
+  deps: Pick<
+    RbacArmBrokerDeps,
+    'personas' | 'personaInfoOf' | 'roleWitnesses' | 'memberAlive' | 'onCounter'
+  >,
+  probe: Pick<RecordedProveExchange, 'origin' | 'pathAndQuery' | 'actorPersona'>,
+): Promise<void> {
+  const { tenant } = deps.personaInfoOf(probe.actorPersona)
+  if (tenant === null || deps.roleWitnesses.kind !== 'bound') return
+  const { outranks } = settlementPersonaOrder(deps)
+  const { memberAlive, roleWitnesses } = deps
+  try {
+    const pair = await brokerPreProbeParentWitness({
+      probe,
+      ownerCredKey: replayOwnerOf(deps, probe.actorPersona, tenant, outranks),
+      port: memberAlive,
+      onCounter: name => deps.onCounter(name),
+    })
+    if (pair.kind !== 'brokered' || (pair.memberStatus >= 200 && pair.memberStatus <= 299)) return
+    const alive = await probeMemberAlive(
+      memberAlive,
+      roleWitnesses,
+      probe.actorPersona,
+      probe.origin,
+    )
+    deps.onCounter(`${PRE_PROBE_WITNESS}.member_alive.${alive.kind}`)
+  } catch {
+    deps.onCounter(`${PRE_PROBE_WITNESS}.send_failed`)
   }
 }
 

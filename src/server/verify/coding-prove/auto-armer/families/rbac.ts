@@ -12,7 +12,8 @@
  * The C68-W2-K2 `parent_entity_read_gate` shape (strict parent entity `E`) is RETIRED in the kernel (R3-05 clean-twin
  * FP_P0: its validator always ends `parent_read_gate_unproven_child_guard`), so it is never brokered here.
  *
- * F2: {@link ensureParentCollectionWitness} brokers the one other structural candidate, the probe's parent collection
+ * {@link brokerPreProbeParentWitness} sends that same parent-collection pair strictly BEFORE a write probe, so the round's
+ * own probe (never re-sent) is judged with it. F2: {@link ensureParentCollectionWitness} brokers the one other structural candidate, the probe's parent collection
  * (one segment up from a concrete id leaf, query dropped), as a safe `GET` pair (owner first, then member) when the
  * resolver names no dominance pair (`no_denial_witnesses` / `no_witness_for_probe_persona`) or none on an ancestor-prefix
  * read (`sibling_path_not_prefix`); the resolver's `collection_read_gate` then re-checks the listing names the probe's id.
@@ -213,6 +214,14 @@ type ParentNotArmedReason =
   | 'seam_unavailable'
   | 'invalid_budget'
 
+/** What the pair's sends read (a write probe not yet on the wire has no response). */
+export interface ParentPairInput {
+  readonly probe: Pick<RecordedProveExchange, 'origin' | 'pathAndQuery' | 'actorPersona'>
+  readonly ownerCredKey: string | null
+  readonly port: RbacMemberAlivePort
+  readonly onCounter: (name: string) => void
+}
+
 type ParentWitnessOutcome =
   | {
       readonly kind: 'brokered'
@@ -274,7 +283,7 @@ export async function ensureParentCollectionWitness(
 async function armParent(
   input: Parameters<typeof ensurePreProbeRoleWitness>[0],
 ): Promise<ParentWitnessOutcome> {
-  const { probe, port } = input
+  const { probe } = input
   const notArmed = (reason: ParentNotArmedReason) => ({ kind: 'not_armed', reason }) as const
   if (input.unresolved === null) return notArmed('premise_resolved')
   if (!isParentCollectionGap(input.unresolved)) return notArmed('not_parent_collection_gap')
@@ -291,6 +300,35 @@ async function armParent(
       norm(w.memberExchange.persona) === norm(member),
   )
   if (witnessed) return notArmed('already_witnessed')
+  return sendParentPair(input, target)
+}
+
+/**
+ * Broker a write probe's parent-collection witness pair before the probe reaches the wire. No resolver gap gates it: an
+ * earlier round's pair may predate this round's object or sit behind its privileged control, so only a pair adjacent to
+ * the probe is free of an intervening write.
+ */
+export async function brokerPreProbeParentWitness(
+  input: ParentPairInput,
+): Promise<ParentWitnessOutcome> {
+  const target = parentCollectionOf(input.probe.pathAndQuery)
+  const out: ParentWitnessOutcome =
+    target === null
+      ? { kind: 'not_armed', reason: 'no_concrete_id_leaf' }
+      : await sendParentPair(input, target)
+  input.onCounter(parentOutcomeCounter(out))
+  return out
+}
+
+/** The pair's sends: the outranking owner's read, then (only once it was served) the probe persona's. */
+async function sendParentPair(
+  input: ParentPairInput,
+  target: string,
+): Promise<ParentWitnessOutcome> {
+  const { probe, port } = input
+  const notArmed = (reason: ParentNotArmedReason) => ({ kind: 'not_armed', reason }) as const
+  const member = probe.actorPersona
+  const origin = normOrigin(probe.origin)
   const owner = input.ownerCredKey
   if (owner === null || norm(owner) === norm(member)) return notArmed('no_outranking_owner')
   if (port.kind !== 'bound') return notArmed('seam_unavailable')

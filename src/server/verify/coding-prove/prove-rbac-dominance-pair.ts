@@ -1,21 +1,21 @@
 /**
- * PULSE11 host-brokered `403 -> privControl` read-only dominance pairing (`layer: verify`; candidate selection + host
+ * PULSE11 host-brokered `denial -> privControl` read-only dominance pairing (`layer: verify`; candidate selection + host
  * sends only, the untouched kernel and resolver judge every pair).
  *
- * Elevated personas are kept out of exploration, so a probe persona's recorded `403` on a read route is rarely paired
+ * Elevated personas are kept out of exploration, so a probe persona's recorded authz denial (`readOutcomeOf`: a `403` or typed denial) on a read route is rarely paired
  * with an outranking same-tenant `2xx` on the same request, and the live role-denial ledger holds no dominance witness
  * for the probe persona. {@link brokerDominancePair} replays the probe persona's already-recorded safe-method (`GET` /
- * `HEAD`) `403` reads on the probe's origin, as `GET`, under the outranking peer, through the same bound broker send
+ * `HEAD`) denied reads on the probe's origin, as `GET`, under the outranking peer, through the same bound broker send
  * seam every other RBAC liveness read uses: the host records the real wire exchange into the ledger, which pairs it
  * (or not: a peer refused too is no denial witness, so nothing is minted). Never a mutating method, never the probe's
  * own path; one candidate per path template per pass, closest to the probe's path first, and the replay stops on the
- * first `2xx`. The nominated peers are tried in the caller's order (each candidate under the first peer, then the next
+ * first served read. The nominated peers are tried in the caller's order (each candidate under the first peer, then the next
  * peer). A sibling-shape miss (`sibling_path_not_prefix` / `sibling_collection_missing_probe_id`: the ledger holds a
  * pair, but none on an ancestor-prefix read of the probe's path) replays ancestor-prefix candidates only. {@link replayReadAsOwner} is the run's ONE owner-replay send seam: the `collection_read_gate` owner
  * replay goes through it too, and its once-per-run key is the EXACT wire request (origin, owner, pathAndQuery), so no
  * owner read is ever sent twice in a run and no distinct read is ever reported as already replayed.
  * Object-ACL Separation (`galois-rbac-calibration.ts`): only a template calibrated for ROLE dominance (object-unscoped,
- * or refused uniformly across >= 2 distinct attested owners) is ever a candidate, so a per-object ownership `403` never
+ * or refused uniformly across >= 2 distinct attested owners) is ever a candidate, so a per-object ownership refusal never
  * becomes a role-dominance witness; each refused template's calibration is counted.
  * The candidate set is bounded by the ledger's registered transcript ceiling
  * (`LIVE_ROLE_DENIAL_LEDGER_BUDGETS.maxTranscriptExchanges`); each send runs under the seam's registered budget.
@@ -30,7 +30,9 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   calibrateRoleDominance,
   calibrationTag,
+  readOutcomeOf,
   readTemplateOf,
+  type CalibrationRead,
 } from './galois-rbac-calibration.ts'
 
 /** Which recorded reads a dominance pass may replay: any calibrated template, or ancestor-prefix reads only. */
@@ -117,13 +119,7 @@ export async function replayReadAsOwner(input: {
   return sendWithinBudget(port.send, req)
 }
 
-interface ReadObservation {
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly persona: string
-  readonly status: number
-}
+type ReadObservation = CalibrationRead
 
 const templateOf = readTemplateOf
 const isSafeRead = (method: string): boolean => {
@@ -136,7 +132,24 @@ const sharedPrefix = (a: readonly string[], b: readonly string[]): number => {
   return i
 }
 
-/** The run's recorded reads on the probe origin: the ledger's complete same-origin transcript plus the round. */
+/** A round exchange as the recorded wire exchange {@link readOutcomeOf} classifies. */
+export const recordedReadOf = (
+  e: RecordedProveExchange,
+): RecordedRequestExchange & { readonly persona: string } => ({
+  exchangeId: e.exchangeId,
+  origin: e.origin,
+  method: e.method,
+  pathAndQuery: e.pathAndQuery,
+  persona: e.actorPersona,
+  requestHeaders: { ...e.requestHeaders },
+  ...(e.requestBody === undefined ? {} : { requestBody: e.requestBody }),
+  status: e.status,
+  responseHeaders: { ...e.responseHeaders },
+  responseBody: e.responseBody,
+  timestampMs: e.seq,
+})
+
+/** The run's recorded safe reads on the probe origin: the ledger's complete same-origin transcript plus the round. */
 function observedReads(
   witnesses: ProveRoleWitnessPort,
   probe: RecordedProveExchange,
@@ -146,13 +159,24 @@ function observedReads(
   const ledgerHops = transcript?.kind === 'complete' ? transcript.exchanges : []
   return [
     ...ledgerHops.map(e => ({ ...e, persona: e.persona ?? '' })),
-    ...exchanges.map(e => ({ ...e, persona: e.actorPersona })),
-  ].filter(e => norm(e.origin) === norm(probe.origin))
+    ...exchanges.map(e => recordedReadOf(e)),
+  ].flatMap(e =>
+    norm(e.origin) === norm(probe.origin) && isSafeRead(e.method)
+      ? [
+          {
+            method: e.method,
+            pathAndQuery: e.pathAndQuery,
+            persona: e.persona,
+            outcome: readOutcomeOf(e),
+          },
+        ]
+      : [],
+  )
 }
 
 /**
- * The probe persona's unpaired safe-read `403` requests, one per path template (probe's own path and every template an
- * outranking persona was already served `2xx` on excluded), closest to the probe's path first, then lexicographic.
+ * The probe persona's unpaired denied safe-read requests, one per path template (probe's own path and every template an
+ * outranking persona was already served on excluded), closest to the probe's path first, then lexicographic.
  */
 function dominanceCandidatesOf(
   reads: readonly ReadObservation[],
@@ -173,9 +197,7 @@ function dominanceCandidatesOf(
     reads
       .filter(
         r =>
-          isSafeRead(r.method) &&
-          r.status >= 200 &&
-          r.status <= 299 &&
+          r.outcome === 'served' &&
           norm(r.persona) !== member &&
           outranksProbe(r.persona),
       )
@@ -190,8 +212,7 @@ function dominanceCandidatesOf(
     if (
       norm(r.persona) !== member ||
       !inScope(r.pathAndQuery) ||
-      r.status !== 403 ||
-      !isSafeRead(r.method) ||
+      r.outcome !== 'refused' ||
       t === probeTemplate ||
       served.has(t) ||
       calibration.get(t)?.kind !== 'calibrated'
@@ -206,7 +227,7 @@ function dominanceCandidatesOf(
   )
 }
 
-/** Replay the probe persona's unpaired read `403`s as each nominated peer in order until one is served `2xx`. */
+/** Replay the probe persona's unpaired denied reads as each nominated peer in order until one is served. */
 export async function brokerDominancePair(input: {
   /** An object that lives exactly as long as the run (identity is the once-per-run key). */
   readonly runScope: object
@@ -245,7 +266,7 @@ export async function brokerDominancePair(input: {
       if (out.kind === 'already_replayed') continue
       if (out.kind === 'budget_exhausted') return out
       sent += 1
-      if (out.exchange.status >= 200 && out.exchange.status <= 299)
+      if (readOutcomeOf(out.exchange) === 'served')
         return { kind: 'paired', exchange: out.exchange }
     }
   return sent === 0 ? { kind: 'no_candidates' } : { kind: 'denied', sent }

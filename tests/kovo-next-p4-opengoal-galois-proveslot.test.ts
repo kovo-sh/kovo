@@ -223,11 +223,11 @@ test('a universal candidate (shared transcript) binds no broker: the loop halts 
   assert.equal(rejudged, 0)
 })
 
-const read = (persona: string, pathAndQuery: string, status: number): CalibrationRead => ({
+const read = (persona: string, pathAndQuery: string, status: 200 | 403): CalibrationRead => ({
   method: 'GET',
   pathAndQuery,
   persona,
-  status,
+  outcome: status === 200 ? 'served' : 'refused',
 })
 
 test('Galois: an object-scoped 403 with a single attested owner is object-ACL confounded', () => {
@@ -283,7 +283,7 @@ test('Galois: an object-unscoped 403 always calibrates; mutating 403s are never 
     probePersona: 'member',
     reads: [
       read('member', '/api/admin/audit', 403),
-      { method: 'DELETE', pathAndQuery: '/api/teams', persona: 'member', status: 403 },
+      { method: 'DELETE', pathAndQuery: '/api/teams', persona: 'member', outcome: 'refused' },
     ],
   })
   assert.deepEqual(

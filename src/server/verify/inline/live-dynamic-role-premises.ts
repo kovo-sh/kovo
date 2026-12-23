@@ -186,6 +186,13 @@ const decodeRec = (ex: RecordedRequestExchange): DecodedRequest =>
   })
 
 /**
+ * A recorded exchange the live ledger would index as an authz denial (its `forbidden` member leg): a wire 403, or an
+ * {@link isWireAuthzDenial} of the exchange's own decoded operation.
+ */
+export const isRecordedAuthzDenial = (ex: RecordedRequestExchange): boolean =>
+  ex.status === 403 || isWireAuthzDenial(ex, decodeRec(ex))
+
+/**
  * The ledger witnesses whose owner AND member exchanges precede the probe in host fact-log order (the order the kernel
  * transcript is merged by, so `denial_witness_not_before_probe` never sees them): a post-probe re-witness (parallel
  * traffic on the sibling route) never shadows a valid pre-probe one. An unsequenced probe keeps every witness (the
