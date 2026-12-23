@@ -72,6 +72,18 @@ export function plainValue(value: string, what: string): string {
   return value
 }
 
+/**
+ * The text of one `HEX(column)` cell (a raw `--batch --raw` cell loses any tab, line break or SQL `NULL` it holds):
+ * `null` for SQL `NULL`, which the client prints as `NULL`, never a hex string. Anything but whole UTF-8 throws.
+ */
+export function hexCell(cell: string, what: string): string | null {
+  if (cell === 'NULL') return null
+  const bytes = Buffer.from(cell, 'hex')
+  if (bytes.toString('hex').toUpperCase() !== cell)
+    throw new Error(`lab fork mysql: ${what} answered ${JSON.stringify(cell)}, not hex`)
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+}
+
 export type Run = (argv: string[]) => Promise<string>
 
 /** One `--execute` through `login`'s client: its rows (`--batch --raw`), each split on tabs. */

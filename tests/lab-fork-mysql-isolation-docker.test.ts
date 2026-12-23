@@ -75,6 +75,9 @@ const FLAVORS: readonly Flavor[] = [
   },
 ]
 
+/** A saved value whose second line reads as another setting (`init_replica`: no client session runs it). */
+const PERSISTED_LINES = 'SET @a = 1;\nb\tc'
+
 /** The official images' `mysql` uid:gid. */
 const DB_USER = '999:999'
 
@@ -191,7 +194,15 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
       "CREATE DEFINER = 'app'@'%' PROCEDURE app.rows_of_t() SELECT COUNT(*) FROM app.t",
       "GRANT SELECT, INSERT ON app2.s TO 'app'@'%'",
       // Saved in the data dir only (`mysqld-auto.cnf`): no option file or flag names it.
-      ...(flavor.engine === 'mysql' ? ["SET PERSIST sql_mode = 'ANSI_QUOTES'"] : []),
+      ...(flavor.engine === 'mysql'
+        ? [
+            "SET PERSIST sql_mode = 'ANSI_QUOTES'",
+            `SET PERSIST init_replica = '${PERSISTED_LINES}'`,
+            // Last: a replica's own settings, which would refuse the `S_0` restore.
+            'SET PERSIST server_id = 4021',
+            'SET PERSIST super_read_only = ON',
+          ]
+        : []),
     ].join('; '),
   )
   const liveIp = JSON.parse(
@@ -324,8 +335,15 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   const configSql = 'SELECT @@GLOBAL.max_connections, @@GLOBAL.init_connect, @@GLOBAL.sql_mode'
   assert.ok((await rootSql(configSql)).startsWith('77\tSET NAMES utf8mb4\t'))
   assert.equal(await fork(configSql, root), await rootSql(configSql))
-  if (flavor.engine === 'mysql')
+  if (flavor.engine === 'mysql') {
     assert.equal(await fork('SELECT @@GLOBAL.sql_mode', root), 'ANSI_QUOTES', 'SET PERSIST rides')
+    const linesSql = 'SELECT HEX(@@GLOBAL.init_replica)'
+    const linesHex = Buffer.from(PERSISTED_LINES).toString('hex').toUpperCase()
+    assert.equal(await fork(linesSql, root), linesHex, 'tabs and line breaks ride inside the value')
+    const replicaSql = 'SELECT @@GLOBAL.super_read_only, @@GLOBAL.server_id'
+    assert.equal(await rootSql(replicaSql), '1\t4021')
+    assert.equal(await fork(replicaSql, root), '0\t1', "the live replica's role stays live")
+  }
 
   // 2. Destructive fork statements stay in the fork (the trigger fires there only).
   await fork("INSERT INTO app.t VALUES (2, 'fork-only')")
