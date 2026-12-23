@@ -378,7 +378,8 @@ else
 // Picks the commit whose server images exist, so a git-ref install runs the server built from its own commit.
 // main and tags install the CLI from the picked commit (exact pair); any other branch keeps its tip CLI and pins the
 // nearest ancestor with images when its tip has none. argv: <ref> <owner/repo> <GitHub API base> <ghcr.io base> <walk limit>
-// stdout: line 1 = the commit to install the CLI from, line 2 = install.json `server` (JSON). Notes go to stderr.
+// stdout: line 1 = the commit to install the CLI from, line 2 = install.json `server` (JSON), line 3 only when newer
+// commits were skipped = install.json `behind` (JSON). Notes go to stderr.
 const [ref, repo, apiBase, ghcrBase, walkLimit] = process.argv.slice(2)
 const owner = repo.split('/')[0]
 const images = [`${owner}/kovo`, `${owner}/kovo-worker`]
@@ -503,7 +504,8 @@ if (picked === tip) {
     `skipped ${plural(skipped, 'newer commit')} on ${ref} whose server images are still building; ` +
       `installing ${short(picked)} (CLI and server from the same commit)`,
   )
-  process.stdout.write(`${picked}\n${JSON.stringify({ kind: 'exact', imageTag })}\n`)
+  const behind = JSON.stringify({ newestCommit: tip, skipped })
+  process.stdout.write(`${picked}\n${JSON.stringify({ kind: 'exact', imageTag })}\n${behind}\n`)
 } else {
   say(
     `warning: ${ref} (${short(tip)}) has no published server image, so the server is older than the CLI: ` +
@@ -517,6 +519,7 @@ PICK_JS
     "$GHCR_URL" "$IMAGE_WALK_MAX_COMMITS")" || exit 1
   COMMIT="$(printf '%s\n' "$PICK" | sed -n 1p)"
   SERVER_JSON="$(printf '%s\n' "$PICK" | sed -n 2p)"
+  BEHIND_JSON="$(printf '%s\n' "$PICK" | sed -n 3p)"
   printf '%s\n' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$' || die "could not pick a commit of ${REF} (got '${COMMIT}')."
   INSTALL_LABEL="${REF} @ $(printf '%s' "$COMMIT" | cut -c 1-12)"
   say "downloading Kovo CLI at ${INSTALL_LABEL}"
@@ -548,7 +551,10 @@ if [ -n "$REF" ]; then
   printf '%s\n' "$REF" > "$CLI_DIR/.install-ref"
   # Install metadata for `kovo --version` and the server image pin (REF passed check_ref, COMMIT is 40 hex and
   # SERVER_JSON is the picker's own JSON.stringify: no escaping needed). An npm install needs none: it pins v<version>.
-  printf '{"ref":"%s","commit":"%s","server":%s}\n' "$REF" "$COMMIT" "$SERVER_JSON" > "$CLI_DIR/install.json"
+  # `behind` makes `kovo setup --json` and `kovo status --json` report the newer commits this install skipped.
+  BEHIND_MEMBER=''
+  [ -z "$BEHIND_JSON" ] || BEHIND_MEMBER=",\"behind\":${BEHIND_JSON}"
+  printf '{"ref":"%s","commit":"%s","server":%s%s}\n' "$REF" "$COMMIT" "$SERVER_JSON" "$BEHIND_MEMBER" > "$CLI_DIR/install.json"
 fi
 
 # ---------------------------------------------------------------------------------------------------------------
