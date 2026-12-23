@@ -284,32 +284,40 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
     })
   })
 
-  it('a repo mount removal failure (EACCES under a 0555 dir) still releases the seam-owned listener', {
-    skip: process.getuid?.() === 0 ? 'root bypasses directory write permission' : false,
-  }, async () => {
-    const repoDir = mkdtempSync(join(tmpdir(), 'in-process-canary-repo-'))
-    dirs.push(repoDir)
-    const locked = join(repoDir, 'locked')
-    mkdirSync(locked)
-    writeFileSync(join(locked, 'file.txt'), 'x')
-    chmodSync(locked, 0o555)
-    const unlock: string[] = [locked]
-    try {
-      await withHarness(async ({ cell, canary }) => {
-        const handlesBefore = serverHandles()
-        const c = await cell('local-lab', { kind: 'whitebox', repoDir })
-        assert.equal(canary.listenerInfo().running, true)
-        const mount = c.seam.v9RepoDir
-        assert.ok(mount, 'white-box cell mounts the repo clone')
-        unlock.push(join(mount, 'locked'))
-        await assert.rejects(c.dispose(), { code: 'EACCES' })
-        assert.equal(canary.listenerInfo().running, false, 'listener released despite rmSync EACCES')
-        assert.equal(serverHandles(), handlesBefore, 'no leaked listener socket')
-      })
-    } finally {
-      for (const d of unlock) chmodSync(d, 0o755)
-    }
-  })
+  it(
+    'a repo mount removal failure (EACCES under a 0555 dir) still releases the seam-owned listener',
+    {
+      skip: process.getuid?.() === 0 ? 'root bypasses directory write permission' : false,
+    },
+    async () => {
+      const repoDir = mkdtempSync(join(tmpdir(), 'in-process-canary-repo-'))
+      dirs.push(repoDir)
+      const locked = join(repoDir, 'locked')
+      mkdirSync(locked)
+      writeFileSync(join(locked, 'file.txt'), 'x')
+      chmodSync(locked, 0o555)
+      const unlock: string[] = [locked]
+      try {
+        await withHarness(async ({ cell, canary }) => {
+          const handlesBefore = serverHandles()
+          const c = await cell('local-lab', { kind: 'whitebox', repoDir })
+          assert.equal(canary.listenerInfo().running, true)
+          const mount = c.seam.v9RepoDir
+          assert.ok(mount, 'white-box cell mounts the repo clone')
+          unlock.push(join(mount, 'locked'))
+          await assert.rejects(c.dispose(), { code: 'EACCES' })
+          assert.equal(
+            canary.listenerInfo().running,
+            false,
+            'listener released despite rmSync EACCES',
+          )
+          assert.equal(serverHandles(), handlesBefore, 'no leaked listener socket')
+        })
+      } finally {
+        for (const d of unlock) chmodSync(d, 0o755)
+      }
+    },
+  )
 
   it('public cell never starts the listener', async () => {
     await withHarness(async ({ cell, canary, loopbackDiagnostics }) => {
