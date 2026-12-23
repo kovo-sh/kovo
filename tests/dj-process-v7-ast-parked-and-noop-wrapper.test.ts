@@ -64,14 +64,37 @@ test('parked: string literals, template literals and comments never count', () =
   assert.deepEqual(parkedOf(text), [])
 })
 
-test('parked: literal-false options and non-call objects are not parked', () => {
+test('parked: literal-false options and objects never reaching a call are not parked', () => {
   const text = [
     `import { test } from 'node:test'`,
     `test('app-a', { skip: false, todo: false }, () => {})`,
-    `const opts = { skip: true }`,
-    `test('app-b', opts, () => {})`,
+    `const cfg = { skip: true }`,
+    `export default cfg`,
   ].join('\n')
   assert.deepEqual(parkedOf(text), [])
+})
+
+test('parked: options bound to a variable, wrapped in as const/satisfies, spread or branched are flagged', () => {
+  const text = [
+    `import { test, type TestOptions } from 'node:test'`,
+    `const opts = { skip: true }`,
+    `test('app-a', opts, () => {})`,
+    `test('app-b', opts, () => {})`,
+    `test('app-c', { todo: 'x' } as const, () => {})`,
+    `test('app-d', ({ skip: 1 }) satisfies TestOptions, () => {})`,
+    `const base = { todo: true } as const`,
+    `test('app-e', { ...base, only: false }, () => {})`,
+    `test('app-f', process.env.CI ? { skip: 'ci' } : {}, () => {})`,
+    `const loop = loop`,
+    `test('app-g', loop, () => {})`,
+  ].join('\n')
+  assert.deepEqual(parkedOf(text), [
+    '2 { skip:',
+    '5 { todo:',
+    '6 { skip:',
+    '7 { todo:',
+    '9 { skip:',
+  ])
 })
 
 test('parked: a file without any prefilter substring is never parsed and reports nothing', () => {
