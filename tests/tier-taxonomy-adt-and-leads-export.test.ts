@@ -337,9 +337,7 @@ test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed lead
     missingRuntimeProofReason: 'The provider secret is not configured in this environment.',
     intakeCommitSha: 'c'.repeat(40),
     packetSha256: 'b'.repeat(64),
-    citedSpans: [
-      { spanId: 'span-t3', path: 'src/routes/webhooks.ts', startLine: 42, endLine: 68 },
-    ],
+    citedSpans: [{ spanId: 'span-t3', path: 'src/routes/webhooks.ts', startLine: 42, endLine: 68 }],
   })
   assert.deepEqual(recordOf(witnessed.id).wireWitness, wireWitness)
   assert.equal(json.includes(rejected.id), false, 'an unreviewed lead is only counted')

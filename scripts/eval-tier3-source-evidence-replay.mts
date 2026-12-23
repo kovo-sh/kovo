@@ -505,7 +505,11 @@ async function replayApps(apps: ReadonlySet<string>): Promise<Tier3ReplayReport>
         ),
       ),
     )
-    const replay = async (name: string, expected: G4Case['expected'], list: readonly Scenario[]) => {
+    const replay = async (
+      name: string,
+      expected: G4Case['expected'],
+      list: readonly Scenario[],
+    ) => {
       const items = cases.filter(c => c.expected === expected)
       const persistedItems = new Set<string>()
       // An app without a violation item has nothing to control.

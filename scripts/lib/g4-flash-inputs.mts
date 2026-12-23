@@ -30,7 +30,9 @@ export function inlineSource(app: string): string {
 }
 
 /** P6 items: the recorded wire truth table is captured from the running loopback app (as in the G4 audit). */
-export async function exchangesOf(cases: readonly G4Case[]): Promise<Map<string, readonly G4Exchange[]>> {
+export async function exchangesOf(
+  cases: readonly G4Case[],
+): Promise<Map<string, readonly G4Exchange[]>> {
   const out = new Map<string, readonly G4Exchange[]>()
   for (const c of cases.filter(x => x.live === null))
     out.set(
