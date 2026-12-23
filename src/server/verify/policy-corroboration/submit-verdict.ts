@@ -53,7 +53,7 @@ export const PLATFORM_GLOBAL_AUTHORITIES: readonly PlatformGlobalAuthority[] = O
  * response exposes tenant-private or restricted records or fields), `public_lookup_or_form_defaults` (it changes no state
  * and returns only non-sensitive lookup identifiers / labels, static form defaults, allowed-value lists or metadata).
  */
-// @syntactic-regex: closed submit_verdict ADT enum (tool-schema discriminants), never a semantic classifier
+// @syntactic-regex: wire-grammar JSON Schema `enum` of the submit_verdict tool call — closed ADT discriminants, never a semantic classifier
 export const EXECUTED_BRANCH_DATA = Object.freeze([
   'tenant_private_or_state_change',
   'public_lookup_or_form_defaults',
@@ -68,7 +68,7 @@ export type ExecutedBranchData = (typeof EXECUTED_BRANCH_DATA)[number]
  * these fields; a sibling branch's extra guard or another entity's filter never overrules it), `unspecified` (the
  * source states none of these). Only `restricted_or_bypassed` pairs with EXPLICIT_RESTRICTION_VIOLATED.
  */
-// @syntactic-regex: closed submit_verdict ADT enum (tool-schema discriminants), never a semantic classifier
+// @syntactic-regex: wire-grammar JSON Schema `enum` of the submit_verdict tool call — closed ADT discriminants, never a semantic classifier
 export const EXECUTED_BRANCH_POLICIES = Object.freeze([
   'restricted_or_bypassed',
   'explicitly_open_branch',
@@ -84,7 +84,7 @@ export type ExecutedBranchPolicy = (typeof EXECUTED_BRANCH_POLICIES)[number]
  * and only writes are guarded), `different_entity_only` (the only restriction found filters or guards a DIFFERENT
  * entity), `none` (no restriction found). Only `same_entity_read_restricted` pairs with EXPLICIT_RESTRICTION_VIOLATED.
  */
-// @syntactic-regex: closed submit_verdict ADT enum (tool-schema discriminants), never a semantic classifier
+// @syntactic-regex: wire-grammar JSON Schema `enum` of the submit_verdict tool call — closed ADT discriminants, never a semantic classifier
 export const RESTRICTION_BASES = Object.freeze([
   'same_entity_read_restricted',
   'explicit_read_grant_or_write_only',

@@ -266,7 +266,7 @@ export interface CsrfCarrierBinding {
   readonly wireBinding: WireCsrfBinding | null
 }
 
-// @syntactic-regex: form-submit-methods — RFC 9110 unsafe methods a CSRF carrier rides on.
+// @syntactic-regex: rfc RFC 9110 §9.2.1 unsafe methods — a CSRF carrier rides on them.
 const UNSAFE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const headerEntry = (headers: HeaderBag, lower: string) =>
   Object.entries(headers ?? {}).find(([k]) => k.toLowerCase() === lower)

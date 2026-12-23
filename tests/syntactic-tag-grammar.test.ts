@@ -5,7 +5,8 @@
  * Both gate CLIs run through their exported `main` in-process against hermetic fixture trees.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -14,6 +15,8 @@ import ts from 'typescript-v6'
 import { main as blRatchetMain } from '../scripts/check-bl-heuristic-ratchet.mts'
 import { main as semanticRegexMain } from '../scripts/check-no-semantic-regex.ts'
 import { scanSemanticSource } from '../scripts/lib/semantic-regex-scan.ts'
+import { blDebtRaised, UNTRACKED_BL_DEBT } from '../scripts/lib/bl-debt-totals.mts'
+import type { BlDebtAllowance } from '../scripts/lib/bl-debt-totals.mts'
 import { collectSyntacticTags, parseSyntacticTag } from '../scripts/lib/syntactic-tag.mts'
 
 // Hermetic fixtures: no base-ref comparison, no shared findings store.
@@ -22,17 +25,41 @@ process.env.KOVO_STATIC_CHECK_CACHE = 'off'
 
 const parse = (body: string) => parseSyntacticTag(`// @syntactic-regex: ${body}`)
 
-test('accepts <kind> <citation> [— reason] with a spec number, code span or code identifier citation', () => {
+test('accepts <kind> <citation> [— reason]: standards for rfc / wire-grammar, code references for host kinds', () => {
   for (const [body, kind, citation] of [
     ['rfc RFC 9110 §5.6.2 tchar', 'rfc', 'RFC 9110 §5.6.2 tchar'],
+    ['rfc RFC9110 token', 'rfc', 'RFC9110 token'],
+    [
+      'rfc ECMA-262 §12.3 LineTerminator — never a semantic match',
+      'rfc',
+      'ECMA-262 §12.3 LineTerminator',
+    ],
+    ['rfc WHATWG URL special schemes', 'rfc', 'WHATWG URL special schemes'],
     ['wire-grammar RFC 8259 §7 — string token', 'wire-grammar', 'RFC 8259 §7'],
     [
-      'wire-grammar — RFC 8259 §2 insignificant whitespace.',
+      'wire-grammar JSON Schema `enum` of a tool call',
       'wire-grammar',
-      'RFC 8259 §2 insignificant whitespace.',
+      'JSON Schema `enum` of a tool call',
+    ],
+    [
+      'wire-grammar MySQL account `Host` ACL syntax',
+      'wire-grammar',
+      'MySQL account `Host` ACL syntax',
+    ],
+    [
+      'wire-grammar OCI container-reference grammar',
+      'wire-grammar',
+      'OCI container-reference grammar',
+    ],
+    // A backtick span may name the host codec export that implements the grammar.
+    [
+      'wire-grammar `isTenantContextHeaderName` — exact names',
+      'wire-grammar',
+      '`isTenantContextHeaderName`',
     ],
     ['canary `HOST_MARKER_RE` — host-minted marker alphabet', 'canary', '`HOST_MARKER_RE`'],
     ['canary HOST_MARKER_RE', 'canary', 'HOST_MARKER_RE'],
+    ['canary shieldToken() — exact inverse', 'canary', 'shieldToken()'],
     ['redaction SECRET_KEY_CORE -- over-redacts only', 'redaction', 'SECRET_KEY_CORE'],
     ['lexer Unicode UAX #44 General_Category N', 'lexer', 'Unicode UAX #44 General_Category N'],
   ] as const) {
@@ -46,7 +73,7 @@ test('accepts <kind> <citation> [— reason] with a spec number, code span or co
   assert.equal(block?.kind === 'valid' && block.citation, 'RFC 3986 §3.1')
 })
 
-test('rejects free-text tags: unknown kinds, bare kinds and prose citations', () => {
+test('rejects free-text tags, citations after the separator, non-standard and camelCase citations', () => {
   for (const [body, rejection] of [
     ['the closed set of event kinds', 'unknown_kind'],
     ['closed internal enum', 'unknown_kind'],
@@ -56,11 +83,23 @@ test('rejects free-text tags: unknown kinds, bare kinds and prose citations', ()
     ['rfc9110-safe-methods-strict', 'unknown_kind'],
     ['wire-grammar', 'missing_citation'],
     ['rfc', 'missing_citation'],
+    // The citation must come strictly before the reason separator.
+    ['wire-grammar — RFC 8259 §2 insignificant whitespace.', 'citation_after_separator'],
+    ['rfc — RFC 9110 §5.6.2 tchar', 'citation_after_separator'],
+    ['lexer — the tokenizer lower-cases ASCII upper alphas only', 'citation_after_separator'],
+    // rfc / wire-grammar need a concrete standard or protocol: a code identifier or a lower-case slug is not one.
+    ['rfc HOST_MARKER_RE', 'citation_not_a_standard'],
+    ['rfc rfc9110 tokens', 'citation_not_a_standard'],
+    ['rfc the closed method set — RFC 9110', 'citation_not_a_standard'],
+    ['wire-grammar parseCookieHeader', 'citation_not_a_standard'],
+    ['wire-grammar (Docker / Podman CLI stderr)', 'citation_not_a_standard'],
+    ['wire-grammar PostgreSQLish dialect', 'citation_not_a_standard'],
+    // Host kinds need a structured code reference or a spec number: a bare camelCase word is not one.
+    ['canary shieldToken', 'citation_not_a_reference'],
     [
       'redaction (credential key-name grammar; a false hit only over-redacts)',
       'citation_not_a_reference',
     ],
-    ['lexer — the tokenizer lower-cases ASCII upper alphas only', 'citation_not_a_reference'],
     ['', 'missing_kind'],
   ] as const) {
     const tag = parse(body)
@@ -215,4 +254,83 @@ test('gate main: the BL ratchet reads tags from real comments only and reports t
     ],
   )
   assert.equal(out.exemptions[1].rejection, 'unknown_kind')
+})
+
+const RATCHET = join(import.meta.dirname, '..', 'scripts', 'check-bl-heuristic-ratchet.mts')
+const TAGGED_SOURCE = [
+  '// @syntactic-regex: closed internal set',
+  'export const LEGACY = /^[0-9]+$/',
+  '// @syntactic-regex: rfc RFC 9110 §5.6.2',
+  'export const TCHAR = /^[a-z]+$/',
+  '',
+].join('\n')
+
+test('real process: a new rejected tag grows the debt cap even though it still exempts its regex', t => {
+  const dir = fixture(t, { 'src/server/core/a.ts': TAGGED_SOURCE })
+  const env = { ...process.env }
+  delete env.KOVO_GATE_BASE_REF
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [RATCHET, ...args], { cwd: dir, encoding: 'utf8', env })
+  const init = run('--write-baseline')
+  assert.equal(init.status, 0, init.stderr)
+  const written = JSON.parse(readFileSync(join(dir, 'scripts/bl-heuristic-baseline.json'), 'utf8'))
+  assert.equal(written.debt.rejectedSyntacticTags, 1)
+  // Retag TCHAR with a free-text tag: regexHits stay flat (a rejected tag is still honoured), the debt cap fails.
+  const grown = TAGGED_SOURCE.replace('rfc RFC 9110 §5.6.2', 'the HTTP token set')
+  writeFileSync(join(dir, 'src/server/core/a.ts'), grown)
+  const fail = run()
+  assert.equal(fail.status, 1, fail.stdout)
+  assert.match(fail.stderr, /src\/server debt rejectedSyntacticTags: 1 -> 2 \(\+1\)/)
+  assert.match(fail.stderr, /src\/server\/core\/a\.ts:3 unknown_kind: the HTTP token set/)
+  assert.match(fail.stderr, /<rfc\|wire-grammar\|canary\|redaction\|lexer> <citation> \[— reason\]/)
+  assert.doesNotMatch(fail.stderr, /regexHits \d+ -> /)
+  const raise = run('--write-baseline')
+  assert.equal(raise.status, 1, 'write-baseline never raises a debt cap')
+  // Clean twin: a valid standards citation keeps the cap where it was.
+  writeFileSync(join(dir, 'src/server/core/a.ts'), TAGGED_SOURCE)
+  const pass = run()
+  assert.equal(pass.status, 0, pass.stderr)
+  assert.match(pass.stdout, /PASS .*debt rejectedSyntacticTags 1, V2_map_entries 0/)
+})
+
+test('gate main: a baseline without the debt section bootstraps once; V2..V5 / lookup_record growth then fails', t => {
+  const dir = fixture(t, { 'src/server/core/a.ts': TAGGED_SOURCE })
+  const baselinePath = join(dir, 'scripts/bl-heuristic-baseline.json')
+  assert.equal(runBl(dir, '--write-baseline').status, 0)
+  const { debt: _debt, ...legacy } = JSON.parse(readFileSync(baselinePath, 'utf8'))
+  writeFileSync(baselinePath, JSON.stringify(legacy))
+  const untracked = runBl(dir)
+  assert.equal(untracked.status, 0, untracked.stderr)
+  assert.match(untracked.stdout, /has no debt section yet: run --write-baseline/)
+  const boot = runBl(dir, '--write-baseline')
+  assert.equal(boot.status, 0, boot.stderr)
+  assert.match(boot.stdout, /\(debt caps bootstrapped\)/)
+  writeFileSync(
+    join(dir, 'src/server/core/b.ts'),
+    "export const lookup = (k: string) => new Map([['a', 1]]).get(k)\n",
+  )
+  const grown = runBl(dir)
+  assert.equal(grown.status, 1, grown.stdout)
+  assert.match(grown.stderr, /debt V2_map_entries: 0 -> 1 \(\+1\)/)
+  // A malformed debt section is corrupt input, never read as untracked.
+  writeFileSync(baselinePath, JSON.stringify({ ...legacy, debt: { rejectedSyntacticTags: -1 } }))
+  assert.equal(runBl(dir).status, 2)
+})
+
+test('base-ref debt compare: an untracked base bootstraps, a dropped or raised tracked total is a raise', () => {
+  const tracked = (rejectedSyntacticTags: number): BlDebtAllowance => ({
+    kind: 'tracked',
+    totals: {
+      rejectedSyntacticTags,
+      V2_map_entries: 1,
+      V3_split_literal: 1,
+      V4_probed_binding: 1,
+      V5_inline_probed_array: 1,
+      lookup_record: 1,
+    },
+  })
+  assert.deepEqual(blDebtRaised(UNTRACKED_BL_DEBT, tracked(9)), [])
+  assert.deepEqual(blDebtRaised(tracked(2), tracked(1)), [])
+  assert.deepEqual(blDebtRaised(tracked(2), tracked(3)), ['debt rejectedSyntacticTags 2 -> 3'])
+  assert.match(blDebtRaised(tracked(2), UNTRACKED_BL_DEBT).join(), /debt section dropped/)
 })

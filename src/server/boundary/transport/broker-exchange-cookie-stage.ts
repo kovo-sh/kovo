@@ -198,7 +198,7 @@ export interface BrowserEchoHop {
   readonly callerHeaders: HeaderBag
 }
 
-// @syntactic-regex: form-submit-methods — RFC 9110 safe methods carry no CSRF echo.
+// @syntactic-regex: rfc RFC 9110 §9.2.1 safe methods — they carry no CSRF echo.
 const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 /**

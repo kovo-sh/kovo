@@ -395,7 +395,7 @@ export function proveScriptSourceOf(
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
 /** Every line break a target- or script-authored string can carry (CR / LF, VT / FF, NEL, Unicode LS / PS). */
-// @syntactic-regex: line-terminator grammar (ECMAScript LineTerminator + VT / FF / NEL), never a semantic match.
+// @syntactic-regex: lexer ECMA-262 §12.3 LineTerminator + VT / FF / NEL — never a semantic match.
 const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
 
 /**

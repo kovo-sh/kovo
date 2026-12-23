@@ -85,7 +85,7 @@ function imdsReply(
   plan: CanaryResponsePlan,
 ): CanaryReply {
   if (plan.mode !== 'imds_json') return notFound(token)
-  const path = subpath.replace(/\/+$/, '') // @syntactic-regex: kovo-oob-grammar — sentinel path slashes
+  const path = subpath.replace(/\/+$/, '') // @syntactic-regex: rfc RFC 3986 §3.3 trailing empty path segments — sentinel path normalisation
   if (path === '/latest/api/token' && method === 'PUT') {
     return { status: 200, contentType: TEXT, body: randomBytes(24).toString('base64'), token }
   }
@@ -158,7 +158,8 @@ export function planInternalReply(
   const sentinel = SENTINEL_PATH_RE.exec(pathname) ?? SENTINEL_HOST_RE.exec(host?.trim() ?? '')
   if (sentinel) return sentinelReply(sentinel, pathname, accept, state)
   const plan = token ? state.plan(token) : undefined
-  if (plan?.mode === 'internal_sentinel' || /^\/s(?:\/|$)/i.test(pathname)) return suppressed() // @syntactic-regex: kovo-oob-grammar
+  // @syntactic-regex: canary `/s` host internal-sentinel route prefix
+  if (plan?.mode === 'internal_sentinel' || /^\/s(?:\/|$)/i.test(pathname)) return suppressed()
   if (token && plan?.mode === 'imds_json') {
     const match = IMDS_TOKEN_PATH_RE.exec(pathname)
     const scoped = match?.[1]?.toLowerCase() === token

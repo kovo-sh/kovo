@@ -6,8 +6,10 @@ import type { CanaryHit } from './canary-broker-types.ts'
 
 // Full-width grammar: exactly the broker's 128-bit (32 hex digit) digest, never a prefix of a longer hex run, so an
 // extracted token is the whole minted value that the ledger then matches by exact membership.
-export const tokenPattern = /kovo-canary-[a-f0-9]{32}(?![a-f0-9])/i // @syntactic-regex: kovo-oob-grammar — canary token wire grammar
-export const secondOrderPattern = /gn2o_[a-f0-9]{32}(?![a-f0-9])/i // @syntactic-regex: kovo-oob-grammar — second-order token grammar
+// @syntactic-regex: canary `tokenPattern` — host-minted canary token wire grammar
+export const tokenPattern = /kovo-canary-[a-f0-9]{32}(?![a-f0-9])/i
+// @syntactic-regex: canary `secondOrderPattern` — host-minted second-order token grammar
+export const secondOrderPattern = /gn2o_[a-f0-9]{32}(?![a-f0-9])/i
 
 declare const inboundCallbackHeadersBrand: unique symbol
 

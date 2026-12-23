@@ -15,7 +15,12 @@
  * variant, and `exemptions[]` (+ `exemptionSummary`): every valid / rejected `@syntactic-regex` tag and every
  * AST-verified closed enum the scan exempted.
  *
- * With `KOVO_GATE_BASE_REF` set, the committed baseline may not be raised above the base ref either.
+ * Debt caps (`scripts/lib/bl-debt-totals.mts`): the baseline's `debt` totals (rejected `@syntactic-regex` tags and the
+ * counted V2..V5 / lookup_record vocabulary sources) are shrink-only too. A baseline without the section (written
+ * before it existed) is the one-time bootstrap: no debt verdict until `--write-baseline` records it.
+ *
+ * With `KOVO_GATE_BASE_REF` set, the committed baseline may not be raised above the base ref either (a base ref
+ * without `debt` bootstraps; dropping a tracked `debt` section is a raise).
  *
  * Live-shim conserved mass: every `scripts/path-moves.json` split carrying `liveShimUntil` whose `from` and targets all
  * sit under the scan root is pooled into one `<live-shim:<from>>` bucket on BOTH sides of every comparison (local and
@@ -54,6 +59,8 @@ import type {
 } from './lib/bl-audit-debt.mts'
 import { emptyVocabularyCounts, VOCABULARY_VARIANTS } from './lib/bl-vocabulary-source.mts'
 import { decodeBlHeuristicBaseline, writeBlHeuristicBaseline } from './lib/bl-baseline-format.mts'
+import { blDebtRaised, rejectedTagLocations } from './lib/bl-debt-totals.mts'
+import type { BlDebtAllowance } from './lib/bl-debt-totals.mts'
 import { liveShimSplits, loadRepoMoveLedger, validateLedgerEntries } from './lib/path-aliases.ts'
 import { enforceBaseRatchet, raisedCountTables } from './lib/ratchet-base-compare.ts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
@@ -240,7 +247,10 @@ export function main(args: readonly string[], ctx?: StaticCheckContext): number 
       `NOTE live-shim pooling refused (judged per subdir):\n  ${refused.join('\n  ')}\n`,
     )
   const compare = (b: BlHeuristicBaseline, c: BlHeuristicBaseline) =>
-    compareBlHeuristicBaseline(...poolLiveShimPair(b, c, buckets))
+    withRejectedTagLocations(
+      compareBlHeuristicBaseline(...poolLiveShimPair(b, c, buckets)),
+      rejectedTagLocations(scanned, rootLabel),
+    )
 
   if (values['write-baseline']) {
     // The written baseline stays the raw per-subdir scan; pooling only applies when comparing.
@@ -257,7 +267,8 @@ export function main(args: readonly string[], ctx?: StaticCheckContext): number 
     const t = current.total
     process.stdout.write(
       `wrote ${values.baseline}: regexHits ${t.regexHits}, wordlistSets ${t.wordlistSets}` +
-        `${committed ? ` (was ${committed.total.regexHits} / ${committed.total.wordlistSets})` : ''}\n`,
+        `${committed ? ` (was ${committed.total.regexHits} / ${committed.total.wordlistSets})` : ''}` +
+        `; ${debtSummary(current.debt)}${committed?.debt.kind === 'untracked' ? ' (debt caps bootstrapped)' : ''}\n`,
     )
     return 0
   }
@@ -278,7 +289,10 @@ export function main(args: readonly string[], ctx?: StaticCheckContext): number 
     parse: parseBlHeuristicBaseline,
     compare: (b, c) => {
       const [pb, pc] = poolLiveShimPair(b, c, buckets)
-      return raisedCountTables(blBaselineCountTable(pb), blBaselineCountTable(pc))
+      return [
+        ...raisedCountTables(blBaselineCountTable(pb), blBaselineCountTable(pc)),
+        ...blDebtRaised(pb.debt, pc.debt),
+      ]
     },
   })
   // The base-ref ratchet (raised allowance / unreadable base) fails first, apart from the scan verdict.
@@ -293,6 +307,7 @@ export function main(args: readonly string[], ctx?: StaticCheckContext): number 
         shrunk: verdict.shrunk,
         baseline: committed.total,
         current: current.total,
+        debt: { baseline: committed.debt, current: current.debt },
         ...exemptionTelemetry(scanned),
         provenance: scanProvenance(root),
       })}\n`,
@@ -303,8 +318,13 @@ export function main(args: readonly string[], ctx?: StaticCheckContext): number 
     const b = committed.total
     const c = current.total
     process.stdout.write(
-      `PASS bl-heuristic ratchet: regexHits ${c.regexHits}/${b.regexHits}, wordlistSets ${c.wordlistSets}/${b.wordlistSets}\n`,
+      `PASS bl-heuristic ratchet: regexHits ${c.regexHits}/${b.regexHits}, wordlistSets ${c.wordlistSets}/${b.wordlistSets}` +
+        `; ${debtSummary(current.debt)}\n`,
     )
+    if (committed.debt.kind === 'untracked')
+      process.stdout.write(
+        `NOTE ${values.baseline} has no debt section yet: run --write-baseline to start the debt caps\n`,
+      )
     if (verdict.shrunk.length > 0)
       process.stdout.write(
         `NOTE shrunk below baseline (tighten with --write-baseline): ${verdict.shrunk.join('; ')}\n`,
@@ -348,8 +368,36 @@ function withStaleAllowances(
     : { kind: 'growth', growth: [first, ...rest], shrunk: verdict.shrunk }
 }
 
+/** On a grown `debt rejectedSyntacticTags` cap, every rejected tag of the scan follows that line. */
+function withRejectedTagLocations(
+  verdict: ReturnType<typeof compareBlHeuristicBaseline>,
+  locations: readonly string[],
+): ReturnType<typeof compareBlHeuristicBaseline> {
+  if (verdict.kind !== 'growth') return verdict
+  const after = (line: string) => (line.includes(' debt rejectedSyntacticTags: ') ? locations : [])
+  const [first, ...rest] = verdict.growth
+  return {
+    kind: 'growth',
+    growth: [first, ...after(first), ...rest.flatMap(line => [line, ...after(line)])],
+    shrunk: verdict.shrunk,
+  }
+}
+
+function debtSummary(debt: BlDebtAllowance): string {
+  switch (debt.kind) {
+    case 'untracked':
+      return 'debt untracked'
+    case 'tracked':
+      return `debt ${Object.entries(debt.totals)
+        .map(([k, n]) => `${k} ${n}`)
+        .join(', ')}`
+    default:
+      return assertNever(debt)
+  }
+}
+
 function assertNever(x: never): never {
-  throw new Error(`unhandled BlRatchetVerdict ${JSON.stringify(x)}`)
+  throw new Error(`unhandled ratchet variant ${JSON.stringify(x)}`)
 }
 
 /** Failure reporting for the non-pass verdicts; the exit code always comes from `blRatchetExitCode`. */
@@ -357,8 +405,10 @@ function report(verdict: Exclude<BlRatchetVerdict, { kind: 'pass' }>, json: bool
   switch (verdict.kind) {
     case 'growth':
       process.stderr.write(
-        `${verdict.growth.join('\n')}\nFAIL bl-heuristic ratchet: new heuristic regexes / wordlists in src/server ` +
-          '(replace them with a universal primitive, or tag a true wire-syntax regex `// @syntactic-regex: <reason>`)\n',
+        `${verdict.growth.join('\n')}\nFAIL bl-heuristic ratchet: new heuristic regexes / wordlists / debt in src/server ` +
+          '(replace them with a universal primitive, or tag a true wire-syntax regex ' +
+          '`// @syntactic-regex: <rfc|wire-grammar|canary|redaction|lexer> <citation> [— reason]`, ' +
+          'grammar in scripts/lib/syntactic-tag.mts; a rejected tag still counts as debt)\n',
       )
       break
     case 'invalid_input':

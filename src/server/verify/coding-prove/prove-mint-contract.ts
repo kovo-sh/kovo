@@ -31,7 +31,7 @@ const arity = (
  * value survives JSON, urlencoded and multipart carriers byte-identical. `|alphabet|^length` = 66^24 ~ 2^145, above the
  * `TYPED_STATE_DELTA_ENTROPY_BAR_BITS` (128) bar after the class-coverage re-draw (< 1 bit).
  */
-// @syntactic-regex: draw alphabet (RFC 3986 unreserved code points), not a semantic wordlist
+// @syntactic-regex: rfc RFC 3986 §2.3 unreserved draw alphabet — not a semantic wordlist
 const PASSWORD_CANARY_CLASSES = Object.freeze([
   'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
   'abcdefghijklmnopqrstuvwxyz',

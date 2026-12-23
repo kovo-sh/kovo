@@ -59,9 +59,9 @@ const RESPONSE_CREDENTIAL_HEADER_NAMES: Readonly<Record<string, true>> = {
   'set-cookie2': true,
 }
 const CONTROL_CHARS_RE = /[\r\n\0]+/g
-// @syntactic-regex: redaction
+// @syntactic-regex: redaction `JSONISH_STRING_PAIR_RE` — RFC 8259 string pair whose value gets redacted
 const JSONISH_STRING_PAIR_RE = /"([A-Za-z0-9_.$-]{1,64})"(\s*:\s*)"((?:[^"\\]|\\.){0,8192})"/g
-// @syntactic-regex: redaction
+// @syntactic-regex: redaction `MULTIPART_FIELD_RE` — RFC 7578 form-data part whose value gets redacted
 const MULTIPART_FIELD_RE = /(name="([^"]{1,128})"[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n)([^\r\n]*)/g
 
 function clipUtf8(

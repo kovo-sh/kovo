@@ -6,11 +6,17 @@
  *
  * - `<kind>` is one of the closed `SYNTACTIC_TAG_KINDS` (`rfc | wire-grammar | canary | redaction | lexer`), exact
  *   lowercase. A free-text opener (`the`, `closed`, `JSON`, `RFC`, `protocol-enum`) is not a kind and is rejected.
- * - `<citation>` names the external grammar or host primitive the pattern implements. It is judged by token SHAPE
- *   only, never against a list of platform / spec names: it must carry a spec number (a digit, e.g. `9110`,
- *   `§5.6.2`, `ECMA-262`), a backtick code span (`` `HOST_MARKER_RE` ``), or a code identifier (`HOST_MARKER_RE`,
- *   `shieldToken()`, `ws.frame`). Plain English (`closed set`, `JSON names`) is not a citation.
- * - `[— <reason>]` is optional free text after an em dash (or ` -- `) and is never parsed.
+ * - `<citation>` sits strictly BEFORE the reason separator (`<kind> — RFC 9110` is `citation_after_separator`).
+ *   What it must name depends on the kind:
+ *   - `rfc` / `wire-grammar`: a concrete published standard (`STANDARD_CITATION_RE`: `RFC 9110`, `WHATWG`,
+ *     `ECMA-262`, `ISO 8601`, `JSON`, `HTTP`, `GraphQL`, ...); `wire-grammar` also takes a concrete protocol / wire
+ *     format (`WIRE_PROTOCOL_RE`: `PostgreSQL`, `MySQL`, `SQLite`, `OCI`, `Unicode`, `IPv4`, ...) or, in backticks
+ *     only, the host codec export that implements the grammar. A bare code identifier never cites a standard
+ *     (`citation_not_a_standard`).
+ *   - `canary` / `redaction` / `lexer` (host primitives): a spec number (a digit), a backtick code span
+ *     (`` `HOST_MARKER_RE` ``) or a code identifier with structure (`HOST_MARKER_RE`, `shieldToken()`, `ws.frame`); a
+ *     bare camelCase word is not a citation. Plain English (`closed set`) is `citation_not_a_reference`.
+ * - `[— <reason>]` is optional free text after an em dash (or ` -- ` / ` – `) and is never parsed.
  *
  * Tags are read from real comments only (TS leading / trailing comment ranges), so a string literal that spells the
  * tag never exempts anything.
@@ -27,6 +33,8 @@ export type SyntacticTagRejection =
   | 'missing_kind'
   | 'unknown_kind'
   | 'missing_citation'
+  | 'citation_after_separator'
+  | 'citation_not_a_standard'
   | 'citation_not_a_reference'
 
 export type SyntacticTag =
@@ -51,14 +59,90 @@ const TAG_BODY_RE = /@syntactic-regex\s*:?([^\n]*)/
 const COMMENT_CLOSE_RE = /\*\/.*$/
 /** Reason separator: an em dash, or a spaced `--` / en dash. */
 const REASON_SEP_RE = /\s*(?:—|\s--\s|\s–\s)\s*/
-/** Citation token shapes: a spec number, a backtick code span, or a code identifier (`A_B`, `a.b`, `f()`, `aB`). */
+/** Host-primitive citation shapes: a spec number, a backtick code span, or a structured code identifier. */
 const SPEC_NUMBER_RE = /\d/
 const CODE_SPAN_RE = /`[^`\s][^`]*`/
-const CODE_IDENT_RE =
-  /^[(]?[A-Za-z_$][\w$]*(?:_[\w$]+|\.[A-Za-z_$][\w$]*|\(\)|[a-z][A-Z][\w$]*)[\w$.()]*[),;:]?$/
+const CODE_IDENT_RE = /^[(]?[A-Za-z_$][\w$]*(?:_[\w$]+|\.[A-Za-z_$][\w$]*|\(\))[\w$.()]*[),;:]?$/
+/** Whole-token, case-sensitive alternation over literal tokens (`.` escaped; `\d+` / ` ?` stay pattern syntax). */
+const wholeTokenRe = (tokens: readonly string[]) =>
+  new RegExp(`(?<![\\w-])(?:${tokens.join('|')})(?![\\w])`)
+/** A concrete published standard. */
+const STANDARD_CITATION_RE = wholeTokenRe([
+  'RFC ?\\d+',
+  'ISO(?:/IEC)? ?\\d+',
+  'ECMA-262',
+  'WHATWG',
+  'IANA',
+  'W3C',
+  'GraphQL',
+  'OIDC',
+  'POSIX',
+  'SQL',
+  'HTML',
+  'CSS',
+  'DOM',
+  'URL',
+  'HTTP',
+  'JSON',
+  'JWT',
+  'JWS',
+  'JWE',
+  'PEM',
+  'DER',
+  'ASN\\.1',
+  'UTF-8',
+  'MIME',
+  'UUID',
+  'SemVer',
+  'YAML',
+  'TOML',
+  'XML',
+  'RegExp',
+  'WebSocket',
+  'SSE',
+])
+/** A concrete wire protocol / format beyond the standards bodies (`wire-grammar` only). */
+const WIRE_PROTOCOL_RE = wholeTokenRe([
+  'PostgreSQL',
+  'MySQL',
+  'SQLite',
+  'OCI',
+  'Unicode',
+  'IPv4',
+  'IPv6',
+  'TLS',
+  'DNS',
+  'TCP',
+  'HAR',
+])
 
-function isCitationToken(token: string): boolean {
-  return SPEC_NUMBER_RE.test(token) || CODE_IDENT_RE.test(token)
+function citationRejection(
+  tagKind: SyntacticTagKind,
+  citation: string,
+): SyntacticTagRejection | null {
+  switch (tagKind) {
+    case 'rfc':
+      return STANDARD_CITATION_RE.test(citation) ? null : 'citation_not_a_standard'
+    case 'wire-grammar':
+      return STANDARD_CITATION_RE.test(citation) ||
+        WIRE_PROTOCOL_RE.test(citation) ||
+        CODE_SPAN_RE.test(citation)
+        ? null
+        : 'citation_not_a_standard'
+    case 'canary':
+    case 'redaction':
+    case 'lexer':
+      return CODE_SPAN_RE.test(citation) ||
+        citation.split(/\s+/).some(t => SPEC_NUMBER_RE.test(t) || CODE_IDENT_RE.test(t))
+        ? null
+        : 'citation_not_a_reference'
+    default:
+      return assertNever(tagKind)
+  }
+}
+
+function assertNever(x: never): never {
+  throw new Error(`unhandled SyntacticTagKind ${JSON.stringify(x)}`)
 }
 
 /**
@@ -81,12 +165,11 @@ export function parseSyntacticTag(text: string): SyntacticTag | null {
   const sep = REASON_SEP_RE.exec(rest)
   const citation = (sep ? rest.slice(0, sep.index) : rest).trim()
   const reason = sep ? rest.slice(sep.index + sep[0].length).trim() : ''
-  // `<kind> — RFC 9110 §5.6.2 ...` puts the citation right after the dash: the reference may sit in either slot.
-  const body = rest.trim()
-  if (body === '') return rejected('missing_citation')
-  const isReference = CODE_SPAN_RE.test(body) || body.split(/\s+/).some(isCitationToken)
-  if (!isReference) return rejected('citation_not_a_reference')
-  return { kind: 'valid', tagKind: word, citation: citation === '' ? reason : citation, reason }
+  if (citation === '')
+    return rejected(reason === '' ? 'missing_citation' : 'citation_after_separator')
+  const rejection = citationRejection(word, citation)
+  if (rejection !== null) return rejected(rejection)
+  return { kind: 'valid', tagKind: word, citation, reason }
 }
 
 export interface LocatedSyntacticTag {

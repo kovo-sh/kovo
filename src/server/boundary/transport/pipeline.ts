@@ -21,6 +21,7 @@ import { BrokerCircuitOpen } from './broker-types.ts'
 import {
   EXCHANGE_PIPELINE,
   HOP_PIPELINE,
+  INTRINSIC_STAGE_NAMES,
   PROJECTORS,
   PROTOCOLS,
 } from './spi.ts'
@@ -47,13 +48,7 @@ interface ProtocolStage {
   readonly appliesTo: readonly Protocol[]
 }
 
-// @syntactic-regex: protocol-enum — closed intrinsic pipeline stage set
-const INTRINSIC_STAGES: ReadonlySet<StageName> = new Set<IntrinsicStageName>([
-  'kill-switch-guard',
-  'kill-switch-scope',
-  'wire',
-  'websocket-exchange-normalization',
-])
+const INTRINSIC_STAGES: ReadonlySet<StageName> = new Set<IntrinsicStageName>(INTRINSIC_STAGE_NAMES)
 
 /** Stages of `table` that apply to `protocol`, in table order. */
 export function filterByProtocol<T extends ProtocolStage>(table: readonly T[], protocol: Protocol): T[] {

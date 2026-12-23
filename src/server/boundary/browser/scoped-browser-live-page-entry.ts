@@ -28,7 +28,7 @@ import type { RootNavAttempt, SubmitResponseFact } from './wire-tap-nav-ledger.t
  * Message-framing fields of the sealed response: the entry is fulfilled with the decoded body whole, so a recorded
  * length, content coding or transfer coding would mis-frame it (RFC 9110 §8.4 / §8.6, RFC 9112 §6.1, §7.6.1).
  */
-// @syntactic-regex: HTTP message-framing field names (RFC 9110 / 9112 wire syntax), never a semantic classifier
+// @syntactic-regex: rfc RFC 9110 / RFC 9112 message-framing field names — wire syntax, never a semantic classifier
 const FRAMING_FIELDS: ReadonlySet<string> = new Set([
   'content-length',
   'content-encoding',

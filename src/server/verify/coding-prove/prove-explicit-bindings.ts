@@ -413,7 +413,7 @@ function guardAnchorOf(rawAnchor: unknown, rawScope: unknown): ProofScriptGuardA
 function valueAtPointer(root: unknown, segs: readonly string[]): unknown {
   let cur = root
   for (const seg of segs) {
-    // @syntactic-regex: rfc — RFC 6901 JSON Pointer array index token.
+    // @syntactic-regex: rfc RFC 6901 JSON Pointer array index token.
     if (Array.isArray(cur)) cur = /^(?:0|[1-9]\d*)$/.test(seg) ? cur[Number(seg)] : undefined
     else if (isPlainObject(cur)) cur = Object.hasOwn(cur, seg) ? cur[seg] : undefined
     else return undefined

@@ -217,7 +217,7 @@ export function writeJarCookies(
 }
 
 /** RFC 7519 §4.1 time / uniqueness claims a re-issued token refreshes without changing its principal. */
-// @syntactic-regex: jws-registered-claims — the closed RFC 7519 §4.1 iat / exp / nbf / jti set.
+// @syntactic-regex: rfc RFC 7519 §4.1 registered claims — the closed iat / exp / nbf / jti set.
 const JWS_REFRESH_CLAIMS: ReadonlySet<string> = new Set(['iat', 'exp', 'nbf', 'jti'])
 
 /** The decoded JWS claims set minus {@link JWS_REFRESH_CLAIMS}, serialized in wire order; `null` = not a JWS object. */
@@ -358,7 +358,7 @@ export function computeSentCookieSources(params: {
 }
 
 /** RFC 9110 / 9112 framing, representation and negotiation headers (never a principal or tenancy selector). */
-// @syntactic-regex: http-framing-headers — closed RFC 9110 / 9112 framing + representation field names.
+// @syntactic-regex: rfc RFC 9110 / RFC 9112 framing + representation field names — closed set.
 const FRAMING_HEADERS: ReadonlySet<string> = new Set([
   'content-length',
   'content-type',
@@ -380,7 +380,7 @@ const FRAMING_HEADERS: ReadonlySet<string> = new Set([
   'priority',
 ])
 /** The closed RFC 9110 §13.1 precondition set. */
-// @syntactic-regex: http-preconditions — the closed RFC 9110 §13.1 conditional request fields.
+// @syntactic-regex: rfc RFC 9110 §13.1 conditional request fields — closed set.
 const PRECONDITION_HEADERS: ReadonlySet<string> = new Set([
   'if-match',
   'if-none-match',

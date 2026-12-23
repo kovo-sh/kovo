@@ -23,7 +23,6 @@ import type { WebsocketWireOptions, WebsocketWireResult } from './spi.ts'
  * GraphQL-over-WebSocket dialects: `graphql-ws` (subprotocol `graphql-transport-ws`) and the legacy
  * `subscriptions-transport-ws` (subprotocol `graphql-ws`). Pure frame codec below.
  */
-// @syntactic-regex: protocol-enum — closed GraphQL-over-WebSocket dialect set
 export type GraphqlWsDialect = 'graphql-ws' | 'subscriptions-transport-ws'
 
 const GRAPHQL_WS_SUBPROTOCOL: Readonly<Record<GraphqlWsDialect, string>> = Object.freeze({
@@ -40,7 +39,6 @@ type GraphqlWsClientFrame =
   | { readonly kind: 'terminate' }
 
 /** Server -> client frame kinds, dialect-normalized (`next` covers legacy `data`, `keepalive` covers `ka`). */
-// @syntactic-regex: protocol-enum — closed GraphQL-over-WebSocket server frame kinds
 type GraphqlWsServerKind =
   | 'ack'
   | 'next'
@@ -161,7 +159,6 @@ export interface GraphqlWsSubscriptionPlan {
   readonly initPayload?: Readonly<Record<string, unknown>>
 }
 
-// @syntactic-regex: protocol-enum — closed GraphQL-over-WebSocket conversation outcomes
 export type GraphqlWsConversationOutcome =
   | 'completed'
   | 'error'

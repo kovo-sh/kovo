@@ -35,7 +35,7 @@ import type { CustodyHost } from './persona-custody-host.ts'
  * the admin-lane isolation veto): every other method is state-changing. `QUERY` is deliberately EXCLUDED (unlike
  * `core/http/method-semantics.ts` `isSafeMethod`): a body-carrying `QUERY` stays fenced.
  */
-// @syntactic-regex: rfc9110-safe-methods-strict
+// @syntactic-regex: rfc RFC 9110 §9.2.1 safe methods — strict GET / HEAD / OPTIONS / TRACE
 export const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE'])
 
 /** One shared-persona exchange as the ledger sees it (a subset of the custody's `CustodyExchange`). */

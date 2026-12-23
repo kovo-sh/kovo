@@ -346,6 +346,6 @@ export function holdQuietWindowUntilRestored(
 function errorCodeOf(err: unknown): string {
   const raw = (err as { code?: unknown; reasonCode?: unknown } | null) ?? null
   const code = raw?.reasonCode ?? raw?.code
-  // @syntactic-regex: counter-name token charset (wire-safe metric key), not a semantic classifier
+  // @syntactic-regex: rfc RFC 9110 §5.6.2 tchar subset `[A-Za-z0-9_]` — wire-safe counter-name token, not a semantic classifier
   return typeof code === 'string' && /^[a-z0-9_]+$/i.test(code) ? code : 'error'
 }

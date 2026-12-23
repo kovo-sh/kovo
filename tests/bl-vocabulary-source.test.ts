@@ -5,7 +5,7 @@
  * through its exported `main` in-process against a hermetic fixture tree.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -135,6 +135,28 @@ test('semantic-regex word-list ban applies the same closed-enum exemption', () =
   )
   const exported = roles.replace('const SLOT_ROLES', 'export const SLOT_ROLES')
   assert.equal(scanSemanticSource(exported, { rel }).hits.length, 1)
+})
+
+test('live src: oracle-spec.ts CTL_ROLES stays an auto-exempt closed enum only through its typeof-index pin', () => {
+  const rel = 'oracle-spec.ts'
+  const text = readFileSync(join(import.meta.dirname, '..', 'src', 'server', rel), 'utf8')
+  const pin = 'export type OracleControlRole = (typeof CTL_ROLES)[number]'
+  assert.ok(text.includes(pin), `${rel} still pins OracleControlRole to (typeof CTL_ROLES)[number]`)
+  const declLine = text.split('\n').findIndex(l => l.startsWith('const CTL_ROLES = [')) + 1
+  assert.ok(declLine > 0, `${rel} still declares CTL_ROLES as a local const array`)
+  // The closed control-role enum spells semantic stems (`owner`, `unauthorized`) yet is never a word-list hit...
+  assert.deepEqual(
+    scanSemanticSource(text, { rel }).hits.filter(h => h.line === declLine),
+    [],
+  )
+  // ...and the exemption is load-bearing: unpin the type and the same list is a semantic word-list matcher.
+  const unpinned = text.replace(pin, 'export type OracleControlRole = string')
+  assert.deepEqual(
+    scanSemanticSource(unpinned, { rel })
+      .hits.filter(h => h.line === declLine)
+      .map(h => h.invariant),
+    ['NO-SEMANTIC-WORDLIST-MATCHER'],
+  )
 })
 
 function fixture(t: TestContext, files: Record<string, string>): string {

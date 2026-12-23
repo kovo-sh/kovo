@@ -182,7 +182,7 @@ export function errorCardinality(body: string): {
   }
 }
 
-// @syntactic-regex: the identifier-token grammar (letters, digits, `_`), never a vocabulary
+// @syntactic-regex: lexer Unicode UAX #44 L / N general categories + `_` — identifier-token grammar, never a vocabulary
 const IDENTIFIER_TOKEN = /[\p{L}\p{N}_]+/gu
 const isIdentifier = (s: string): boolean => s.length > 0 && s.match(IDENTIFIER_TOKEN)?.[0] === s
 

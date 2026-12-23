@@ -100,7 +100,7 @@ export async function copyIntoLabVolumeClone(
  * `<name>:/path`, a `/.../<name>/_data` path): `app_data_cache` never names `app_data`, `app_data` always does.
  */
 const namesMountComponent = (arg: string, name: string): boolean =>
-  // @syntactic-regex: docker `--mount` / `-v` argv separators (`,` `=` `:` `/`), not a semantic classifier.
+  // @syntactic-regex: wire-grammar OCI engine `--mount` / `-v` argv separators (`,` `=` `:` `/`) — not a semantic classifier.
   arg.split(/[,=:/]/).includes(name)
 
 /** The primary's mount argv with its live data volume swapped for `forkVolume` (throws unless exactly one match). */

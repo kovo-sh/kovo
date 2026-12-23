@@ -34,9 +34,9 @@ export const CROSS_TENANT_SELF_GRANT_BLOCKED_EVENT = 'broker.cross_tenant_self_g
 /** Methods whose path segments may name the grantee (`PUT /members/<id>`). */
 const isPathGrantMethod = (method: string): boolean => method === 'PUT' || method === 'PATCH'
 const MIN_IDENTITY_CHARS = 4
-// @syntactic-regex: wire-grammar — double-quoted string tokens inside a text leaf (inline GraphQL literals).
+// @syntactic-regex: wire-grammar GraphQL double-quoted string tokens inside a text leaf — inline GraphQL literals.
 const QUOTED_TOKEN_RE = /"([^"\\\s]{4,})"/g
-// @syntactic-regex: wire-grammar — RFC 5322 addr-spec shape (`local@domain.tld`) of a whole candidate value.
+// @syntactic-regex: wire-grammar RFC 5322 addr-spec shape (`local@domain.tld`) of a whole candidate value.
 const EMAIL_SHAPED_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
 /** Seeded scan persona identity (labels only — never secrets). */

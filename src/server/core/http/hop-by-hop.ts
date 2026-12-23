@@ -34,7 +34,7 @@ export const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set(Object.keys(HOP_B
  * only the next hop (RFC 9110 §11.7), and the legacy `Proxy-Connection`. RFC 9113 §8.2.2 forbids all of them on
  * HTTP/2. Headers the `Connection` field nominates are equally connection-specific ({@link connectionNominated}).
  */
-// @syntactic-regex: RFC 9110 / RFC 9113 / RFC 6455 header-name wire grammar
+// @syntactic-regex: rfc RFC 9110 / RFC 9113 / RFC 6455 header-name wire grammar
 export const CONNECTION_SPECIFIC: ReadonlySet<string> = new Set([
   'connection',
   'keep-alive',
@@ -68,7 +68,7 @@ export function connectionNominated(
  * Never emitted as an HTTP/2 regular field: every connection-specific field plus `host` (the `:authority`
  * pseudo-header carries it). Callers also drop {@link connectionNominated} names.
  */
-// @syntactic-regex: RFC 9110 / RFC 9113 / RFC 6455 header-name wire grammar
+// @syntactic-regex: rfc RFC 9110 / RFC 9113 / RFC 6455 header-name wire grammar
 export const H2_FORBIDDEN: ReadonlySet<string> = new Set([...CONNECTION_SPECIFIC, 'host'])
 
 /**
@@ -84,7 +84,7 @@ export function h2RequestFieldAllowed(lowerName: string, value: string): boolean
  * Stripped from a recorded request before an anonymous control replays it: framing and routing the transport
  * recomputes per send, plus the next-hop proxy credential (never replayed to the origin).
  */
-// @syntactic-regex: RFC 9110 / RFC 9113 / RFC 6455 header-name wire grammar
+// @syntactic-regex: rfc RFC 9110 / RFC 9113 / RFC 6455 header-name wire grammar
 export const REPLAY_REWRITTEN: ReadonlySet<string> = new Set([
   'connection',
   'content-length',
@@ -98,7 +98,7 @@ export const REPLAY_REWRITTEN: ReadonlySet<string> = new Set([
  * the upgrade request, so the transport's own key / version / subprotocol / framing stand, and the next-hop proxy
  * credential never reaches the origin.
  */
-// @syntactic-regex: RFC 9110 / RFC 9113 / RFC 6455 header-name wire grammar
+// @syntactic-regex: rfc RFC 9110 / RFC 9113 / RFC 6455 header-name wire grammar
 export const WS_HANDSHAKE_OWNED: ReadonlySet<string> = new Set([
   'connection',
   'host',
@@ -110,7 +110,7 @@ export const WS_HANDSHAKE_OWNED: ReadonlySet<string> = new Set([
 ])
 
 /** Rejected in an operator header profile (`KOVO_UA_PROFILE`): transport-managed framing, routing and proxy custody. */
-// @syntactic-regex: RFC 9110 / RFC 9113 / RFC 6455 header-name wire grammar
+// @syntactic-regex: rfc RFC 9110 / RFC 9113 / RFC 6455 header-name wire grammar
 export const PROFILE_FORBIDDEN: ReadonlySet<string> = new Set([
   'connection',
   'content-length',

@@ -195,7 +195,7 @@ export function isImmutableCacheControl(value: string): boolean {
   if (directives.has('immutable')) return true
   // RFC 9111 §1.2.2 delta-seconds: ASCII digits only (no sign, exponent, or fraction).
   const maxAge = directives.get('max-age') ?? ''
-  // @syntactic-regex: rfc9111-delta-seconds
+  // @syntactic-regex: rfc RFC 9111 §1.2.2 delta-seconds = 1*DIGIT
   return directives.has('public') && /^[0-9]+$/.test(maxAge) && Number(maxAge) > 0
 }
 

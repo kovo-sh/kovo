@@ -18,6 +18,8 @@ import type { SyntacticTagKind, SyntacticTagRejection } from './syntactic-tag.mt
 import { countVocabulary, scanVocabularySources } from './bl-vocabulary-source.mts'
 import type { VocabularyCounts, VocabularyVariant } from './bl-vocabulary-source.mts'
 import { atomicWriteJsonSync } from './atomic-json.mts'
+import { blDebtOfScan, compareBlDebt } from './bl-debt-totals.mts'
+import type { BlDebtAllowance } from './bl-debt-totals.mts'
 import { isWhitespaceOnlyRegexLiteral } from './bl-whitespace-regex.mts'
 import {
   BL_HEURISTIC_BASELINE_SCHEMA,
@@ -209,7 +211,8 @@ function regexInventory(
  * Heuristic counts for one source text. A `@syntactic-regex` tag in a real comment (same line or the line above)
  * exempts a regex line or a frozen wordlist; a free-text tag the shared grammar rejects (`syntactic-tag.mts`) is still
  * honoured here until the hard-fenced kernel tags are retagged, but surfaces as `rejected_syntactic_tag` in
- * `exemptions`. An AST-verified closed enum (`bl-vocabulary-source.mts`) never counts as a wordlist.
+ * `exemptions` and counts toward the shrink-only `debt.rejectedSyntacticTags` cap (`bl-debt-totals.mts`). An
+ * AST-verified closed enum (`bl-vocabulary-source.mts`) never counts as a wordlist.
  */
 function countHeuristics(name: string, text: string): BlHeuristicScan {
   // Template literals (`${a}/b/`), path strings and comments never parse as regex nodes, so they never count.
@@ -626,6 +629,8 @@ export interface BlHeuristicBaseline {
   subdirs: Record<string, BlHeuristicCounts>
   /** `metric -> file -> count`, non-zero entries only (used for exact file:delta lines on growth). */
   files: BlFileCountTable
+  /** Shrink-only whole-root totals: rejected tags + V2..V5 / lookup_record (`bl-debt-totals.mts`). */
+  debt: BlDebtAllowance
 }
 
 const addCounts = (a: BlHeuristicCounts, b: BlHeuristicCounts): BlHeuristicCounts => ({
@@ -655,6 +660,7 @@ export function buildBlHeuristicBaseline(
     total,
     subdirs: sorted,
     files: perFile,
+    debt: blDebtOfScan(files),
   }
 }
 
@@ -709,7 +715,10 @@ export function blRatchetExitCode(v: BlRatchetVerdict): 0 | 1 | 2 {
 
 const fmtDelta = (n: number) => (n > 0 ? `+${n}` : `${n}`)
 
-/** Shrink-only check: fails iff any subdir's regexHits or wordlistSets exceeds its baseline (absent = 0). */
+/**
+ * Shrink-only check: fails iff any subdir's regexHits or wordlistSets exceeds its baseline (absent = 0), or any
+ * tracked debt total (`compareBlDebt`) exceeds its allowance.
+ */
 export function compareBlHeuristicBaseline(
   baseline: BlHeuristicBaseline,
   current: BlHeuristicBaseline,
@@ -746,10 +755,11 @@ export function compareBlHeuristicBaseline(
       shrunk.push(`${sub}: regexHits ${fmtDelta(dr)}, wordlistSets ${fmtDelta(dw)}`)
     }
   }
-  const [first, ...rest] = growth
+  const debt = compareBlDebt(baseline.debt, current.debt, current.root)
+  const [first, ...rest] = [...growth, ...debt.growth]
   return first === undefined
-    ? { kind: 'pass', shrunk }
-    : { kind: 'growth', growth: [first, ...rest], shrunk }
+    ? { kind: 'pass', shrunk: [...shrunk, ...debt.shrunk] }
+    : { kind: 'growth', growth: [first, ...rest], shrunk: [...shrunk, ...debt.shrunk] }
 }
 
 /** Counts of the files in `cluster` (`<root>` = top-level files; else the path prefix `cluster/`). */

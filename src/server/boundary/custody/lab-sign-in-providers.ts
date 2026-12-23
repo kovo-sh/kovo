@@ -65,14 +65,14 @@ const NO_PERSONA_SIGN_IN: PersonaSignIn = Object.freeze({
 function clerkDevFrontendOrigin(publishableKey: string): string | null {
   if (!publishableKey.startsWith(CLERK_DEV_KEY_PREFIX)) return null
   const body = publishableKey.slice(CLERK_DEV_KEY_PREFIX.length)
-  // @syntactic-regex: RFC 4648 base64 alphabet of the publishable key body (wire codec, never a classifier)
+  // @syntactic-regex: rfc RFC 4648 §4 base64 alphabet — publishable key body codec, never a classifier
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return null
   const decoded = Buffer.from(body, 'base64').toString('utf8')
   if (!decoded.endsWith('$')) return null
   const host = normalizeHostname(decoded.slice(0, -1))
   if (!host.endsWith(CLERK_DEV_FRONTEND_SUFFIX)) return null
   const instance = host.slice(0, -CLERK_DEV_FRONTEND_SUFFIX.length)
-  // @syntactic-regex: one RFC 1123 DNS label (the development instance name), structural host syntax only
+  // @syntactic-regex: rfc RFC 1123 §2.1 DNS label — the development instance name, structural host syntax only
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(instance)) return null
   return `https://${host}`
 }
@@ -89,9 +89,9 @@ function signInAssetOrigins(hosts: readonly string[], providerOrigin: string): s
     const dnsName =
       host === raw &&
       labels.length >= 2 &&
-      // @syntactic-regex: one RFC 1123 DNS label per dot-separated part, structural host syntax only
+      // @syntactic-regex: rfc RFC 1123 §2.1 DNS label per dot-separated part — structural host syntax only
       labels.every(l => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l)) &&
-      // @syntactic-regex: an all-digit final label is an IPv4 literal, never a DNS name
+      // @syntactic-regex: rfc RFC 1123 §2.1 all-digit final label — an IPv4 literal, never a DNS name
       !/^[0-9]+$/.test(labels.at(-1) ?? '')
     const origin = `https://${host}`
     if (!dnsName || origin === providerOrigin) {

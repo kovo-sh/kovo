@@ -116,7 +116,7 @@ const SERVER_BINS: Readonly<Record<MysqlFlavor, readonly string[]>> = {
 }
 
 /** Server flags the clone sets itself (or that name a live-only path): stripped from PID 1's argv. */
-// @syntactic-regex: mysqld / mariadbd command-line option names (argv grammar), never a semantic classification
+// @syntactic-regex: wire-grammar MySQL mysqld / mariadbd command-line option names — argv grammar, never a semantic classification
 const CLONE_OWNED_FLAGS = new Set([
   'user',
   'datadir',
