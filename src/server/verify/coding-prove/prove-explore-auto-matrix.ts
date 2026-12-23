@@ -18,7 +18,6 @@ import type {
   AutoMatrixLeakCell,
   ExploreAutoMatrixSweepAdmission,
   ExploreAutoMatrixRow,
-  ExploreAutoMatrixWitness,
   ExploreWriteReplay,
 } from '../../core/ports/explore-auto-matrix.ts'
 import type {
@@ -121,22 +120,27 @@ function verdictOf(
     kind: 'rejected',
     oracle: outcome.oracle,
     reasonCode,
-    witness: sweep === undefined ? { kind: 'sweep_absent' } : witnessOf(sweep),
+    witness:
+      sweep === undefined
+        ? { kind: 'sweep_absent' }
+        : { kind: sweepWitnessKindOf(sweep.wire), note: sweep.summary },
     leakCells: leakCellsOf(outcome),
   }
 }
 
-/** The typed sweep reading as a row witness: a truncated (`inconclusive`) sweep is never a clean `no_wire_leak`. */
-function witnessOf(sweep: ProveAutoMatrixReading): ExploreAutoMatrixWitness {
-  switch (sweep.wire) {
+/** The witness kind of a typed sweep reading: a truncated (`inconclusive`) sweep is never a clean `no_wire_leak`. */
+function sweepWitnessKindOf(
+  wire: ProveAutoMatrixReading['wire'],
+): 'wire_leak_unconfirmed' | 'no_wire_leak' | 'sweep_inconclusive' {
+  switch (wire) {
     case 'wire_leak':
-      return { kind: 'wire_leak_unconfirmed', note: sweep.summary }
+      return 'wire_leak_unconfirmed'
     case 'no_wire_leak':
-      return { kind: 'no_wire_leak', note: sweep.summary }
+      return 'no_wire_leak'
     case 'inconclusive':
-      return { kind: 'sweep_inconclusive', note: sweep.summary }
+      return 'sweep_inconclusive'
     default:
-      return assertNever(sweep.wire, 'ProveAutoMatrixReading.wire')
+      return assertNever(wire, 'ProveAutoMatrixReading.wire')
   }
 }
 

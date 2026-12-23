@@ -36,7 +36,10 @@ import {
   type HeaderContractInput,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/index.ts'
-import { sealWitnessedWireExchange, type WitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
+import {
+  sealWitnessedWireExchange,
+  type WitnessedWireExchange,
+} from '../src/server/kernel/wire-leaves.ts'
 import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
 import { ExploreReplayLedger } from '../src/server/verify/coding-prove/wire-replay-matrix.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
@@ -146,7 +149,9 @@ function missingAuthRequest(): Extract<CausalProofRequest, { family: 'missing_au
         create: id(1),
         entityPath: [{ kind: 'key', key: 'id' }],
         fieldPath: [{ kind: 'key', key: 'code' }],
-        hostMints: [{ kind: 'string', mintId: 'm-1', alphabet: '01', length: MINT.length, value: MINT }],
+        hostMints: [
+          { kind: 'string', mintId: 'm-1', alphabet: '01', length: MINT.length, value: MINT },
+        ],
         rounds: [{ mintId: 'm-1', baseline: id(4), write: id(5), readback: id(6) }],
         otherWrites: [],
       },
@@ -203,9 +208,15 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
     )
     const probe = factById(snap, snap.claims.probe)
     assert.ok(probe)
-    assert.deepEqual([probe.method, probe.path, probe.status, probe.actorPersona], ['PATCH', NOTE, 200, null])
+    assert.deepEqual(
+      [probe.method, probe.path, probe.status, probe.actorPersona],
+      ['PATCH', NOTE, 200, null],
+    )
     const anonRead = factById(snap, snap.claims.anonControls[0])
-    assert.deepEqual([anonRead?.path, anonRead?.query, anonRead?.status], [NOTE, { view: 'full' }, 401])
+    assert.deepEqual(
+      [anonRead?.path, anonRead?.query, anonRead?.status],
+      [NOTE, { view: 'full' }, 401],
+    )
 
     const persisted = persistAndRead(snap)
     assert.deepEqual(
@@ -216,8 +227,15 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
     assert.equal(replay?.confirmed, live.ok)
 
     // The probe is bound now (an anonymous probe is no live authenticated 2xx), never `probe_operation_unbound`.
-    const rejected = { ...persisted, outcome: 'rejected', reasonCode: 'causal_write_unarmed' } as KernelInputSnapshotV1
-    const { leads, drops } = selectWireLeads({ rows: [{ id: 'k', snapshot: rejected }], confirmed: [] })
+    const rejected = {
+      ...persisted,
+      outcome: 'rejected',
+      reasonCode: 'causal_write_unarmed',
+    } as KernelInputSnapshotV1
+    const { leads, drops } = selectWireLeads({
+      rows: [{ id: 'k', snapshot: rejected }],
+      confirmed: [],
+    })
     assert.equal(leads.length, 0)
     assert.deepEqual(Object.fromEntries(drops), { probe_not_live_authenticated_2xx: 1 })
   })
@@ -244,9 +262,33 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
 
   test('a refused-then-done scenario capsule carries its raw round transcript', () => {
     const transcript: RawFactExchangeInput[] = [
-      { exchangeId: 'd', seq: 1, origin: ORIGIN, method: 'POST', pathAndQuery: '/api/items/7/archive', actorPersona: 'member_a', status: 403 },
-      { exchangeId: 'r', seq: 2, origin: ORIGIN, method: 'POST', pathAndQuery: '/api/items/7/archive', actorPersona: 'member_a', status: 200 },
-      { exchangeId: 'b', seq: 3, origin: ORIGIN, method: 'GET', pathAndQuery: '/api/items/7', actorPersona: 'owner', status: 200 },
+      {
+        exchangeId: 'd',
+        seq: 1,
+        origin: ORIGIN,
+        method: 'POST',
+        pathAndQuery: '/api/items/7/archive',
+        actorPersona: 'member_a',
+        status: 403,
+      },
+      {
+        exchangeId: 'r',
+        seq: 2,
+        origin: ORIGIN,
+        method: 'POST',
+        pathAndQuery: '/api/items/7/archive',
+        actorPersona: 'member_a',
+        status: 200,
+      },
+      {
+        exchangeId: 'b',
+        seq: 3,
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: '/api/items/7',
+        actorPersona: 'owner',
+        status: 200,
+      },
     ]
     const snap = captureScenarioSnapshot({
       family: 'same_tenant_refused_then_done',
@@ -257,7 +299,12 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
         effect: { kind: 'canary_readback', canary: 'kovo-c-1', readbackId: 'b' },
         quiesce: { hostVerified: true, transcriptComplete: true, fromSeq: 1, toSeq: 3 },
       } as never,
-      verdict: { confirmed: false, rejectedBy: 'refused_then_done_no_effect', reason: 'x', operationKey: null },
+      verdict: {
+        confirmed: false,
+        rejectedBy: 'refused_then_done_no_effect',
+        reason: 'x',
+        operationKey: null,
+      },
     })
     assert.deepEqual(
       snap.facts.map(f => [f.exchangeId, f.path, f.status, f.actorPersona]),
@@ -314,10 +361,17 @@ test('a premise-verified bodyless 204 RBAC write captured as `access_control` is
   // (the RBAC premise cascade is pinned elsewhere; here only the persisted capsule label is under test).
   const live = kernel.evaluateIntraTenantRbac(input)
   assert.equal(live.confirmed, false)
-  const verdict = { ...live, rejectedBy: 'missing_state_readback', reason: 'missing_state_readback' }
+  const verdict = {
+    ...live,
+    rejectedBy: 'missing_state_readback',
+    reason: 'missing_state_readback',
+  }
   const snap = captureIntraTenantRbacSnapshot(input, verdict)
   assert.equal(snap.oracle, 'access_control')
-  const { leads, drops } = selectWireLeads({ rows: [{ id: 'kis-rbac', snapshot: snap }], confirmed: [] })
+  const { leads, drops } = selectWireLeads({
+    rows: [{ id: 'kis-rbac', snapshot: snap }],
+    confirmed: [],
+  })
   assert.deepEqual(Object.fromEntries(drops), {}, `reject ${String(verdict.rejectedBy)}`)
   assert.equal(leads.length, 1)
   assert.equal(leads[0]!.admitClass, 'structural_block')
@@ -327,7 +381,13 @@ test('a premise-verified bodyless 204 RBAC write captured as `access_control` is
 // 3. Uncapped lead admission
 // ------------------------------------------------------------------------------------------------
 
-const leadFact = (id: string, path: string, persona: string | null, status: number, seq: number): KisFact => ({
+const leadFact = (
+  id: string,
+  path: string,
+  persona: string | null,
+  status: number,
+  seq: number,
+): KisFact => ({
   exchangeId: id,
   seq,
   origin: ORIGIN,
@@ -348,25 +408,41 @@ function admissible(id: string, path: string, persona = 'member_a'): SealedKisRo
     outcome: 'rejected',
     reasonCode: code,
     failedStage: null,
-    facts: [leadFact(`${id}-prb`, path, persona, 200, 0), leadFact(`${id}-anon`, path, null, 401, 1)],
+    facts: [
+      leadFact(`${id}-prb`, path, persona, 200, 0),
+      leadFact(`${id}-anon`, path, null, 401, 1),
+    ],
     personas: [],
     claims: { probe: `${id}-prb`, anonControls: [`${id}-anon`], controls: [], transcript: null },
     canaries: [],
     policyPremise: null,
-    verdict: { confirmed: false, reasonCode: code, rejectedBy: code, reason: code, missingFact: null },
+    verdict: {
+      confirmed: false,
+      reasonCode: code,
+      rejectedBy: code,
+      reason: code,
+      missingFact: null,
+    },
   } as unknown as KernelInputSnapshotV1
   return { id, snapshot }
 }
 
 describe('uncapped Tier 2 lead admission', () => {
   test('every admissible operation and every distinct-object alternate witness persists', () => {
-    const ops = Array.from({ length: 40 }, (_, i) => admissible(`op-${i}`, `/api/orgs/42/keys/${'k'.repeat(i + 1)}`))
-    const alternates = Array.from({ length: 9 }, (_, i) => admissible(`alt-${i}`, `/api/orgs/${100 + i}/rotate`))
+    const ops = Array.from({ length: 40 }, (_, i) =>
+      admissible(`op-${i}`, `/api/orgs/42/keys/${'k'.repeat(i + 1)}`),
+    )
+    const alternates = Array.from({ length: 9 }, (_, i) =>
+      admissible(`alt-${i}`, `/api/orgs/${100 + i}/rotate`),
+    )
     const { leads, drops } = selectWireLeads({ rows: [...ops, ...alternates], confirmed: [] })
     assert.equal(drops.size, 0, JSON.stringify(Object.fromEntries(drops)))
     assert.equal(leads.length, 41)
     const rotate = leads.find(l => l.kisSnapshotId === 'alt-0')
-    assert.deepEqual(rotate?.alternateKisSnapshotIds, alternates.slice(1).map(r => r.id))
+    assert.deepEqual(
+      rotate?.alternateKisSnapshotIds,
+      alternates.slice(1).map(r => r.id),
+    )
   })
 
   test('the explore intake persists every qualifying operation', () => {
@@ -460,7 +536,10 @@ describe('oracle-keyed swarm route settlement', () => {
   test('settling another oracle never retires a foreign_canary, nor keeps a later one from posting', () => {
     const { ledger, counters, posted, fold } = routeLedger()
     fold([sighting('principal_b', 'GET', '/api/a/1', 200, { foreignCanaryHits: [FOREIGN] })])
-    assert.deepEqual(posted.map(a => a.kind), ['foreign_canary'])
+    assert.deepEqual(
+      posted.map(a => a.kind),
+      ['foreign_canary'],
+    )
     settle(ledger, 'intra_tenant_rbac', 'GET /api/a/1', true)
     settle(ledger, 'tenancy_canary', 'GET /api/a/1', true)
     assert.equal(counters['wire_lead.retired.foreign_canary'], undefined)
@@ -476,8 +555,14 @@ describe('oracle-keyed swarm route settlement', () => {
 
   test('an auto-matrix wire leak retires only on its own oracle; a differential fact on any oracle', () => {
     const { ledger, counters, posted, fold } = routeLedger()
-    fold([sighting('principal_a', 'GET', '/api/docs/5', 200), sighting('principal_b', 'GET', '/api/docs/5', 403)])
-    assert.deepEqual(posted.map(a => a.kind), ['status_split'])
+    fold([
+      sighting('principal_a', 'GET', '/api/docs/5', 200),
+      sighting('principal_b', 'GET', '/api/docs/5', 403),
+    ])
+    assert.deepEqual(
+      posted.map(a => a.kind),
+      ['status_split'],
+    )
     const leak = matrixRow({
       kind: 'rejected',
       oracle: 'tenancy_canary',
@@ -486,7 +571,10 @@ describe('oracle-keyed swarm route settlement', () => {
       leakCells: [],
     })
     ledger.foldRound({ workerId: 'w1', roundId: 'r2', autoMatrix: [leak], wireIndexFile: null })
-    assert.deepEqual(posted.map(a => a.kind), ['status_split', 'wire_leak_unconfirmed'])
+    assert.deepEqual(
+      posted.map(a => a.kind),
+      ['status_split', 'wire_leak_unconfirmed'],
+    )
     settle(ledger, 'intra_tenant_rbac', 'GET /api/docs/5', true)
     assert.equal(counters['wire_lead.retired.status_split'], 1)
     assert.equal(counters['wire_lead.retired.wire_leak_unconfirmed'], undefined)
@@ -511,18 +599,30 @@ describe('inconclusive auto-matrix sweeps', () => {
     oracle: 'tenancy_canary',
     round: 2,
     reasonCode: 'tenancy_victim_canary_absent',
-    autoMatrixSweep: { wire: 'inconclusive', summary: 'auto_matrix: 3/9 cells (allowance_exhausted)', leakCells: [] },
+    autoMatrixSweep: {
+      wire: 'inconclusive',
+      summary: 'auto_matrix: 3/9 cells (allowance_exhausted)',
+      leakCells: [],
+    },
   })
 
   test('re-offered once, then settled as sweep_inconclusive (never no_wire_leak), and never settles its route', async () => {
     const counters: string[] = []
     const replay = new ExploreReplayLedger(() => new Map())
     const settleOnce = () =>
-      settleExploreAutoMatrix(pending, { kind: 'ungated', reason: 'no_engine_stop_gate' }, truncated, () => {}, replay, n =>
-        counters.push(n),
+      settleExploreAutoMatrix(
+        pending,
+        { kind: 'ungated', reason: 'no_engine_stop_gate' },
+        truncated,
+        () => {},
+        replay,
+        n => counters.push(n),
       )
     const first = await settleOnce()
-    assert.deepEqual(first.autoMatrix?.[0]?.verdict, { kind: 'deferred', reason: 'sweep_inconclusive' })
+    assert.deepEqual(first.autoMatrix?.[0]?.verdict, {
+      kind: 'deferred',
+      reason: 'sweep_inconclusive',
+    })
     assert.equal(replay.settledKeys.size, 0, 'a truncated sweep is not settled run-wide')
     assert.deepEqual(counters, ['coding_prove.explore_auto_matrix.sweep_inconclusive_unsettled'])
 
@@ -533,8 +633,16 @@ describe('inconclusive auto-matrix sweeps', () => {
     assert.equal(replay.settledKeys.size, 1)
 
     const { ledger, posted, fold } = routeLedger()
-    fold([sighting('principal_a', 'GET', '/api/docs/5', 200), sighting('principal_b', 'GET', '/api/docs/5', 200)])
-    ledger.foldRound({ workerId: 'w1', roundId: 'r2', autoMatrix: second.autoMatrix ?? [], wireIndexFile: null })
+    fold([
+      sighting('principal_a', 'GET', '/api/docs/5', 200),
+      sighting('principal_b', 'GET', '/api/docs/5', 200),
+    ])
+    ledger.foldRound({
+      workerId: 'w1',
+      roundId: 'r2',
+      autoMatrix: second.autoMatrix ?? [],
+      wireIndexFile: null,
+    })
     assert.deepEqual(
       ledger.unprovedLive2xxOps().map(r => r.op),
       ['GET /api/docs/:id'],

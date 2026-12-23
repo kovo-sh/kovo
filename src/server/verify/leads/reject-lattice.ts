@@ -146,13 +146,10 @@ export interface RejectCodeWitnessContext {
 /**
  * Every label an intra-tenant RBAC capsule carries: the persisted exchange-family `access_control` tag
  * (`captureIntraTenantRbacSnapshot`), the adjudicator's `intra_tenant_rbac_bfla`, and the causal family
- * `intra_tenant_rbac`. One closed set, so the persisted label never misses the RBAC-scoped ceiling below.
+ * `intra_tenant_rbac`. One predicate, so the persisted label never misses the RBAC-scoped ceiling below.
  */
-const RBAC_LEAD_ORACLES: ReadonlySet<string> = new Set([
-  'access_control',
-  'intra_tenant_rbac',
-  'intra_tenant_rbac_bfla',
-])
+const isRbacLeadOracle = (oracle: string | undefined): boolean =>
+  oracle === 'access_control' || oracle === 'intra_tenant_rbac' || oracle === 'intra_tenant_rbac_bfla'
 
 /**
  * DJ-VIS S3: a premise-verified RBAC write the app answers with no HTTP-readable state delta (a bodyless `204` with no
@@ -164,7 +161,7 @@ function readbacklessCeilingClass(
   c: string,
   witness: RejectCodeWitnessContext,
 ): LeadRejectClass | null {
-  if (witness.oracle === undefined || !RBAC_LEAD_ORACLES.has(witness.oracle)) return null
+  if (!isRbacLeadOracle(witness.oracle)) return null
   if (witness.policyPremiseVerified !== true || witness.anonDeniedOnSameObject !== true) return null
   const readbackGap = c === 'missing_state_readback' || c === 'missing_readback_field'
   if (readbackGap && witness.bodyless204WriteNoReadback === true) return 'structural_block'

@@ -121,10 +121,8 @@ const admissible = (
     { anon: [`${id}-anon`], ...extra },
   )
 
-const select = (
-  rows: readonly SealedKisRow[],
-  confirmed: readonly ConfirmedLeadOperation[] = [],
-) => selectWireLeads({ rows, confirmed })
+const select = (rows: readonly SealedKisRow[], confirmed: readonly ConfirmedLeadOperation[] = []) =>
+  selectWireLeads({ rows, confirmed })
 const dropsOf = (
   rows: readonly SealedKisRow[],
   confirmed: readonly ConfirmedLeadOperation[] = [],

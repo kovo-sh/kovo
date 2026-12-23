@@ -388,7 +388,9 @@ export function evaluateScenarioSnapshot(
 // ------------------------------------------------------------------------------------------------
 
 /** One sealed raw fact-ledger arm (a causal request's `ledger`, a refused-then-done `transcript`). */
-type KisRawLedgerFact = KisCausalProofInput['ledger'][number] | RefusedThenDoneInput['transcript'][number]
+type KisRawLedgerFact =
+  | KisCausalProofInput['ledger'][number]
+  | RefusedThenDoneInput['transcript'][number]
 
 /**
  * `path` + its decoded query record of a recorded `path?query` request line; `null` when a query name repeats (a
@@ -403,13 +405,12 @@ function splitPathAndQuery(
   const path = at === -1 ? line : line.slice(0, at)
   if (!path.startsWith('/')) return null
   if (at === -1 || at === line.length - 1) return { path }
-  const params = new URLSearchParams(line.slice(at + 1))
-  const query: Record<string, string> = {}
-  for (const [k, v] of params) {
-    if (Object.hasOwn(query, k)) return null
-    query[k] = v
+  const query = new Map<string, string>()
+  for (const [k, v] of new URLSearchParams(line.slice(at + 1))) {
+    if (query.has(k)) return null
+    query.set(k, v)
   }
-  return { path, query }
+  return { path, query: Object.fromEntries(query) }
 }
 
 /**
@@ -418,16 +419,19 @@ function splitPathAndQuery(
  */
 function headerBagOf(h: WireHeadersLike | null | undefined): Record<string, string> | undefined {
   if (h === null || h === undefined) return undefined
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [name, value] of Object.entries(h)) {
     if (value === null || value === undefined) continue
-    if (typeof value === 'string') out[name] = value
-    else if (value.length === 1 || name.toLowerCase() !== 'location') out[name] = value.join(', ')
+    if (typeof value === 'string') out.set(name, value)
+    else if (value.length === 1 || name.toLowerCase() !== 'location') out.set(name, value.join(', '))
   }
-  return out
+  return Object.fromEntries(out)
 }
 
-const orderOf = (e: { readonly sentOrder?: number | null; readonly doneOrder?: number | null }) => ({
+const orderOf = (e: {
+  readonly sentOrder?: number | null
+  readonly doneOrder?: number | null
+}) => ({
   ...(typeof e.sentOrder === 'number' ? { sentOrder: e.sentOrder } : {}),
   ...(typeof e.doneOrder === 'number' ? { doneOrder: e.doneOrder } : {}),
 })
@@ -478,12 +482,19 @@ function wireExchangeFactOf(e: KisWireExchange): KisFact | null {
     ...(typeof e.responseBody === 'string' ? { responseBody: e.responseBody } : {}),
     // An absent truncation flag beside binary custody fails closed as a prefix.
     ...(typeof e.responseBodyBase64 === 'string'
-      ? { responseBinary: { bodyBase64: e.responseBodyBase64, truncated: e.responseBodyTruncated !== false } }
+      ? {
+          responseBinary: {
+            bodyBase64: e.responseBodyBase64,
+            truncated: e.responseBodyTruncated !== false,
+          },
+        }
       : {}),
     actorPersona: anonymous ? null : e.principal,
     actorTenant: null,
     ...(anonymous ? { isAnonymous: true } : {}),
-    ...(e.credentialFingerprint !== undefined ? { credentialFingerprint: e.credentialFingerprint } : {}),
+    ...(e.credentialFingerprint !== undefined
+      ? { credentialFingerprint: e.credentialFingerprint }
+      : {}),
     ...(e.wireAuthCustody !== undefined ? { wireAuthCustody: e.wireAuthCustody } : {}),
     ...orderOf(e),
   }
@@ -503,7 +514,8 @@ function factsOf<T>(arms: readonly T[], project: (arm: T) => KisFact | null): Ki
  * The Tier 2 fact view (`facts`) of a causal capsule: every sealed ledger arm, cited by the claim ids
  * (`causalCapsuleClaimsOf`), so the wire selector, wire gate and case file read the probe the kernel judged.
  */
-export const causalCapsuleFactsOf = (c: KisCausalProofInput): KisFact[] => factsOf(c.ledger, rawLedgerFactOf)
+export const causalCapsuleFactsOf = (c: KisCausalProofInput): KisFact[] =>
+  factsOf(c.ledger, rawLedgerFactOf)
 
 /** The Tier 2 fact view of a `header_contract` capsule: every wire arm of its kernel input (witness ids). */
 export function headerContractFactsOf(h: KisHeaderContractInput): KisFact[] {
@@ -520,6 +532,9 @@ function scenarioFactsOf(c: KisScenarioCapsule): KisFact[] {
     case 'same_tenant_refused_then_done':
       return factsOf(c.input.transcript, rawLedgerFactOf)
     case 'economic_conservation':
-      return factsOf([...conservationArms(c.input), ...(c.input.transcript ?? [])], wireExchangeFactOf)
+      return factsOf(
+        [...conservationArms(c.input), ...(c.input.transcript ?? [])],
+        wireExchangeFactOf,
+      )
   }
 }

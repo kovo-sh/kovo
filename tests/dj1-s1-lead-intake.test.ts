@@ -98,8 +98,7 @@ const liveRow = (id: string, code: string, path: string = ROUTES[0]) =>
     { id: `${id}-anon`, status: 401, persona: null, path },
   ])
 
-const select = (rows: readonly SealedKisRow[]) =>
-  selectWireLeads({ rows, confirmed: [] })
+const select = (rows: readonly SealedKisRow[]) => selectWireLeads({ rows, confirmed: [] })
 
 test('TP: every structural block on a live authenticated 2xx probe admits as a structural_block lead', () => {
   for (const code of STRUCTURAL) {

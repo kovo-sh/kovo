@@ -645,7 +645,14 @@ export class SwarmRouteLedger {
     }
     if (ex.redirectCanaryOrigin !== undefined) {
       const detail = `${actor} redirect_canary_origin=${ex.redirectCanaryOrigin}`
-      const redirect = { kind: 'redirect_canary', method, pathTemplate, exchangeIds, origin, detail } as const
+      const redirect = {
+        kind: 'redirect_canary',
+        method,
+        pathTemplate,
+        exchangeIds,
+        origin,
+        detail,
+      } as const
       this.open(redirect, CANARY_WITNESS)
     }
   }

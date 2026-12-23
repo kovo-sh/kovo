@@ -109,8 +109,7 @@ function capsule(
   return { id, snapshot }
 }
 
-const select = (rows: readonly SealedKisRow[]) =>
-  selectWireLeads({ rows, confirmed: [] })
+const select = (rows: readonly SealedKisRow[]) => selectWireLeads({ rows, confirmed: [] })
 
 /** `DELETE <path> -> 204` by a member, anonymous `-> anonStatus` on the same object. */
 const bodyless204 = (id: string, path: string, reasonCode: string, anonStatus = 401) => [
