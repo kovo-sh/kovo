@@ -1,12 +1,12 @@
 /**
- * The clean-twin fuzzer's one `worker_threads` pool (`scripts/kernel-clean-twin-fuzzer.mts`): the relational model
- * check, the bounded model checker's families, the single-mutator fuzz shards and the seeded property world chunks all queue FIFO on the same
- * `W = clamp(floor(cpus / 2), 2, 8)` workers, so each worker loads the kernel module graph once and the lanes overlap
- * instead of running serially on the main thread. A job is plain structured-clone data (seeds, fixtures, the world
- * tables the main thread computed once); a worker never reads disk and never recomputes another job's inputs.
+ * The clean-twin fuzzer's one `worker_threads` pool (`scripts/kernel-clean-twin-fuzzer.mts`): the bounded
+ * model checker's families, the Tier-B axiom check and the single-mutator fuzz shards all queue FIFO on the same `W =
+ * clamp(floor(cpus / 2), 2, 8)` workers, so each worker loads the kernel module graph once and the lanes overlap
+ * instead of running serially on the main thread. A job is plain structured-clone data (seeds, fixtures, a family id);
+ * a worker never recomputes another job's inputs.
  *
  * Workers start on demand: a submit that finds no idle worker starts one more, up to `W`, so a run's thread count follows
- * its queued work (a lone `--input` case or a model-only run never loads the kernel graph on threads it cannot use).
+ * its queued work (a lone `--input` case never loads the kernel graph on threads it cannot use).
  *
  * Outcomes: a job's reply resolves its promise; a job that threw inside its worker rejects with {@link PoolJobThrew}
  * (a deterministic harness / fixture fault: the CLI exits 2, exactly as when the lane ran on the main thread); a worker
@@ -21,15 +21,8 @@ import { Worker } from 'node:worker_threads'
 
 import type { BmcFamilyId, BmcSuiteReport, BmcTier } from './clean-twin-bmc.mts'
 import type { FuzzFixture, FuzzReport } from './clean-twin-mutator.mts'
-import type { ModelReport, ModelSeed } from './clean-twin-model-checker.mts'
-import type { PropertyJob, PropertyShard } from './clean-twin-property-fuzzer.mts'
+import type { ModelSeed } from './clean-twin-model-cells.mts'
 import type { TierBReport } from './clean-twin-tierb-axioms.mts'
-
-/** `modelCheck(seeds, MODEL_EVALUATORS)` over one seed (`runModelShards` in `clean-twin-model-shards.mts`). */
-export interface ModelJob {
-  readonly kind: 'model'
-  readonly seeds: readonly ModelSeed[]
-}
 
 /** `tierBCheck(seeds, MODEL_EVALUATORS)` over one seed (`runTierBShards` in `clean-twin-tierb-axioms.mts`). */
 export interface TierBJob {
@@ -50,7 +43,7 @@ export interface BmcJob {
   readonly tier: BmcTier
 }
 
-export type PoolJob = PropertyJob | ModelJob | TierBJob | FuzzJob | BmcJob
+export type PoolJob = TierBJob | FuzzJob | BmcJob
 
 /** The pool's last message to a worker: end the thread with `process.exit(0)` (its `exit` hooks run). */
 export interface PoolClose {
@@ -62,8 +55,6 @@ export type PoolMessage = PoolJob | PoolClose
 
 /** Each job kind's reply value. */
 export interface PoolReplies {
-  readonly worlds: PropertyShard
-  readonly model: ModelReport
   readonly tierb: TierBReport
   readonly fuzz: FuzzReport
   readonly bmc: BmcSuiteReport

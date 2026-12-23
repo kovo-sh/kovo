@@ -39,12 +39,7 @@ import {
   owned,
   row,
 } from '../../tests/helpers/dj-dbop-bracket.ts'
-import {
-  baselineCellOf,
-  type LifecycleSeed,
-  type ModelEvaluator,
-  type ModelSeed,
-} from './clean-twin-model-checker.mts'
+import { baselineCellOf, type ModelEvaluator, type ModelSeed } from './clean-twin-model-cells.mts'
 import { CSWSH_PIN_KEY, cswshSeedsOf } from './clean-twin-corpus-cswsh-seeds.mts'
 import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
 import { isRec, type FuzzSubject } from './clean-twin-subject.mts'
@@ -163,7 +158,7 @@ export function corpusCausalSeeds(): FuzzFixture[] {
 const ledgerSize = (f: FuzzFixture): number => causalOf(f.subject)?.ledger.length ?? 0
 
 /**
- * The model checker's seeds: per (causal family, seed tenant coordinate) class, the smallest-ledger fixture (ties by
+ * The Tier-B axiom check's seeds: per (causal family, seed tenant coordinate) class, the smallest-ledger fixture (ties by
  * fixture id), so every relational proof shape is covered once without a hand-kept seed list.
  */
 export function modelSeedsOf(fixtures: readonly FuzzFixture[]): ModelSeed[] {
@@ -254,24 +249,16 @@ export const DB_FRAME_EVALUATORS: readonly ModelEvaluator[] = [
 // Auth-Lifecycle seeds: every confirming `temporal_revocation` causal sealer pin of the corpus. (2D-4a1: no recorded
 // legacy `compute_expr` twin confirms on the `algebraic_eval` round, so none seeds; 2D-4a precursor: the legacy
 // `query_differential` `c13Pins` twins no longer seed, so this base-pinned lane never imports a legacy oracle module.)
-const EITHER: ModelEvaluator = {
-  name: 'evaluateCausalProof|evaluateSnapshot',
-  evaluate: s => evaluateEither(s),
-}
 const LIFECYCLE_FAMILIES = new Set(['temporal_revocation'])
-
-export function corpusLifecycleSeeds(): LifecycleSeed[] {
-  return loadAllCorpusSeeds().lifecycle
-}
 
 /** Every corpus seed lane of one walk: relational causal fuzz seeds, Auth-Lifecycle seeds and DB-create seeds. */
 export interface CorpusSeeds {
   readonly causal: FuzzFixture[]
-  readonly lifecycle: LifecycleSeed[]
+  readonly lifecycle: FuzzFixture[]
   /**
    * Every confirming TP `tenancyPin` case whose binding ledger seals a `db_create_span`, as the `tenancy_canary` oracle
    * input `tests/kernel-parity-pin.test.ts` judges (`corpusTenancyInput`): the DB-plane owner-create seeds the Family M
-   * mutators (`clean-twin-mutators-dbrow.mts`) and the DB-create sub-cube rewrite.
+   * mutators (`clean-twin-mutators-dbrow.mts`) rewrite.
    */
   readonly dbCreate: FuzzFixture[]
   /** Every confirming `prerequisiteOmissionPins` input (`clean-twin-corpus-prereq-seeds.mts`): Family N's seeds. */
@@ -304,13 +291,13 @@ function dbCreateSeedOf(file: string, parsed: PinnedCorpusCase): FuzzFixture | n
 /**
  * One pass over this checkout's corpus `CORPUS_DIR` (each file read once, each TP sealer pin judged by
  * `kernel.evaluateCausalProof` exactly once and its capsule captured from that one verdict): the relational causal
- * seeds (`corpusCausalSeeds`), the lifecycle seeds (`corpusLifecycleSeeds`), the DB-create seeds and the Mode-2
+ * seeds (`corpusCausalSeeds`), the lifecycle seeds, the DB-create seeds and the Mode-2
  * `browser_exec` message seeds, each sorted by file then pin order.
  */
 export function loadAllCorpusSeeds(): CorpusSeeds {
   const dir = CORPUS_DIR
   const causal: FuzzFixture[] = []
-  const lifecycle: LifecycleSeed[] = []
+  const lifecycle: FuzzFixture[] = []
   const dbCreate: FuzzFixture[] = []
   const prerequisite: FuzzFixture[] = []
   const cswsh: FuzzFixture[] = []
@@ -344,8 +331,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       const seed = `${CORPUS_REL}/${file}#${pin.id}`
       if (relational) causal.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
       if (message) browserExecMessage.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
-      if (lifecycleFamily)
-        lifecycle.push({ seed, subject: { kind: 'kis', snapshot }, evaluator: EITHER })
+      if (lifecycleFamily) lifecycle.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
     }
   }
   return { causal, lifecycle, dbCreate, prerequisite, cswsh, browserExecMessage }

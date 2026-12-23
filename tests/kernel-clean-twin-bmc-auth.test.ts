@@ -10,23 +10,27 @@
  *
  * The engine's own fail-closed rules (exact guards, enumerated true positives, live pins, frozen shrink candidates) and
  * the auto-discovering registry are proven on the same families with one member replaced.
+ *
+ * Fast tier only: the deep product of every family runs through `scripts/kernel-clean-twin-fuzzer.mts --fast --deep`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import { settleFuzzerRun } from '../scripts/kernel-clean-twin-fuzzer.mts'
 import { headerRedirectCorsBmcFamily } from '../scripts/lib/clean-twin-bmc-family-header.mts'
-import { jwtAuthBmcFamily } from '../scripts/lib/clean-twin-bmc-family-jwt.mts'
+import { type JwtCell, jwtAuthBmcFamily } from '../scripts/lib/clean-twin-bmc-family-jwt.mts'
 import { bmcOuterSignatureOf, formatBmcCorpusPin } from '../scripts/lib/clean-twin-bmc-pin.mts'
 import { bmcFamiliesOf, loadBmcFamilies } from '../scripts/lib/clean-twin-bmc-registry.mts'
-import { deepFreeze, shrinkBmcWitness } from '../scripts/lib/clean-twin-bmc-shrink.mts'
+import { shrinkBmcWitness } from '../scripts/lib/clean-twin-bmc-shrink.mts'
 import {
   type AnyBmcFamily,
+  BMC_FAMILY_IDS,
   type BmcCounterexample,
   type BmcVerdict,
   type BoundedTrace,
   type JwtAuthWireFacts,
   type KnownLiveBmcPin,
+  MALFORMED_SPEC,
   runBmcFamily,
   runBmcSuite,
 } from '../scripts/lib/clean-twin-bmc.mts'
@@ -182,18 +186,17 @@ describe('Wave-0 bounded model checker (real kernel)', () => {
       }
   })
 
-  test('deep tier: the wire reading and the kernel agree on every cell, down to the rejecting guard', () => {
-    for (const family of WAVE0_FAMILIES)
-      for (const cell of family.enumerate('deep')) {
-        const trace = deepFreeze(family.buildTrace(cell))
-        const expected = family.isCleanTwin(trace)
-        const v = family.evaluate(trace)
-        assert.equal(
-          v.confirmed ? 'confirmed' : v.rejectCode,
-          expected.mustReject ? expected.guard : 'confirmed',
-          `${family.id} ${JSON.stringify(cell)}`,
-        )
+  test('every guard a clean twin of either family names is a declared one', () => {
+    for (const family of WAVE0_FAMILIES) {
+      const named = new Set<string>()
+      for (const cell of family.enumerate('fast')) {
+        const e = family.isCleanTwin(family.buildTrace(cell))
+        if (e.mustReject) named.add(e.guard)
       }
+      // A spec the kernel could not judge names no guard of its own.
+      named.delete(MALFORMED_SPEC)
+      assert.deepEqual([...named].sort(), [...family.expectedRejectGuards].sort(), family.id)
+    }
   })
 
   test('fast tier keeps every redirect status and both auth denials as distinct anonymous controls', () => {
@@ -204,6 +207,9 @@ describe('Wave-0 bounded model checker (real kernel)', () => {
       assert.ok(seen.has(status), String(status))
   })
 })
+
+/** The one fast run of the re-opened status seal, shared by every test that reads its counterexamples. */
+const loginSinkRun = runBmcSuite([unsealedLoginSink], { tier: 'fast' })
 
 describe('seeded regressions of the forged-JWT gate are caught, shrunk and pinned', () => {
   test('an unsigned or uncited baseline let through', () => {
@@ -232,7 +238,7 @@ describe('seeded regressions of the forged-JWT gate are caught, shrunk and pinne
   })
 
   test('an anonymous login-sink redirect accepted as a denial: every status is caught and 302 lowers to 301', () => {
-    const { counterexamples } = runBmcSuite([unsealedLoginSink], { tier: 'fast' })
+    const { counterexamples } = loginSinkRun
     const statusOf = (t: BoundedTrace) => armOf(t, 'anon')?.status
     assert.deepEqual(
       [...new Set(counterexamples.map(c => statusOf(c.initial)))].sort(),
@@ -259,10 +265,9 @@ describe('seeded regressions of the forged-JWT gate are caught, shrunk and pinne
 })
 
 test('the fuzzer reports a caught regression as CLEAN_TWIN_FP plus its corpus pin files, exit 1', () => {
-  const report = runBmcSuite([unsealedLoginSink], { tier: 'fast' })
-  const [first] = report.counterexamples
+  const [first] = loginSinkRun.counterexamples
   assert.ok(first)
-  const bmc = { ...report, counterexamples: [first] }
+  const bmc = { ...loginSinkRun, counterexamples: [first] }
   let stderr = ''
   const status = settleFuzzerRun(
     {
@@ -274,13 +279,8 @@ test('the fuzzer reports a caught regression as CLEAN_TWIN_FP plus its corpus pi
         skipped: [],
         counterexamples: [],
       },
-      model: null,
       tierB: null,
       bmc,
-      dbFrame: null,
-      lifecycle: null,
-      dbCreate: null,
-      property: null,
       scenarioSeeds: null,
       allowSealedKnownLive: false,
       elapsedMs: 1,
@@ -312,6 +312,8 @@ describe('family registry', () => {
     assert.equal(new Set(ids).size, ids.length)
     const wave0 = ids.filter(id => id === 'jwt_auth' || id === 'header_redirect_cors')
     assert.deepEqual(wave0, ['header_redirect_cors', 'jwt_auth'])
+    // `BMC_FAMILY_IDS` is what a `Bmc-family:` trailer is checked against: it names exactly the families that run.
+    assert.deepEqual(ids.toSorted(), BMC_FAMILY_IDS.toSorted())
   })
 
   test('an empty registry, an empty or missing export and a repeated id throw', () => {
@@ -331,8 +333,20 @@ describe('family registry', () => {
 })
 
 describe('the engine judges the exact guard, enumerated true positives and live pins', () => {
+  /** Two fast cells per outcome the wire reading names (each guard, and a true positive): enough for every rule. */
+  const perOutcome = new Map<string, JwtCell[]>()
+  for (const cell of jwtAuthBmcFamily.enumerate('fast')) {
+    const e = jwtAuthBmcFamily.isCleanTwin(jwtAuthBmcFamily.buildTrace(cell))
+    const outcome = e.mustReject ? e.guard : 'confirmed'
+    const cells = perOutcome.get(outcome) ?? []
+    if (cells.length < 2) perOutcome.set(outcome, [...cells, cell])
+  }
+  const CELLS = [...perOutcome.values()].flat()
   const run = (patch: Partial<AnyBmcFamily>) =>
-    runBmcFamily({ ...(jwtAuthBmcFamily as AnyBmcFamily), ...patch }, { tier: 'fast' })
+    runBmcFamily(
+      { ...(jwtAuthBmcFamily as AnyBmcFamily), enumerate: () => CELLS, ...patch },
+      { tier: 'fast' },
+    )
   const evaluate = (t: BoundedTrace): BmcVerdict => jwtAuthBmcFamily.evaluate(t as JwtTrace)
   const rejecting =
     (from: string, to: string) =>

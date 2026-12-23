@@ -3,13 +3,11 @@
  * - base-pinned grader `extraBasePaths`: the base's helper is what the base grader reads, never the candidate's;
  * - `PRE_ENQUEUE_CLEAN_TWIN_FUZZ`: a scratch repo whose base fuzzer exits as told (0 pass, 1 / 2 `static`, 75 / 3
  *   inconclusive), and a non-kernel diff runs nothing;
- * - the R3-05 `Mutator-family:` closed loop: a kernel P0 fix (a `Fixes-kernel-review:` trailer or a `Fixes-post-merge:`
- *   kernel P0 id) passes with a registered mutator trailer or a mutator diff and fails closed without (or with an
- *   unknown name); a host branch ref is never consulted (pmr-3bee25ff84d1: a pool node holds no such ref);
+ * - the R3-05 closed loop: a kernel P0 fix (a `Fixes-kernel-review:` trailer or a `Fixes-post-merge:` kernel P0 id)
+ *   passes with a registered `Mutator-family:` / `Bmc-family:` trailer or a mutator / BMC family diff and fails closed
+ *   without (or with an unknown name, or a single-case pin); a host branch ref is never consulted (pmr-3bee25ff84d1: a pool node holds no such ref);
  * - the gate's own grader (`cleanTwinFuzzGrader`) materialized from this checkout's HEAD runs the real `--fast` fuzzer
  *   over this checkout's `src` (0 FP, non-vacuous): the base paths it materializes hold everything the fuzzer reads.
- *   `--worlds 0`: the 10k-world lane itself is `tests/pre-enqueue-clean-twin-fuzz.test.ts`, which only a diff to what
- *   the fuzzer reads selects.
  * Selection: HEAD is read from the git dir (`headSha`), never by a git process over the repo, so the graph selector
  * runs this file only for a diff in its import closure (the kernel, the base-pinned materializer, the gate's fuzzer
  * inputs; pinned by `tests/pre-enqueue-clean-twin-fuzz-selection.test.ts`). A materialization break outside that
@@ -65,7 +63,7 @@ const read = p => readFileSync(new URL('../' + p, import.meta.url), 'utf8').trim
 appendFileSync(process.env.FUZZ_RUNS, process.argv.slice(2).join(' ') + ' helper=' + read('tests/helpers/seed.txt') +
   ' corpus=' + read('tests/parity/corpus/c.json') + ' kernel=' + read('src/server/kernel/k.txt') + '\\n')
 const exit = Number(process.env.FUZZ_EXIT)
-if (exit === 1) process.stderr.write('CLEAN_TWIN_FP {"property":{"world":3}}\\n')
+if (exit === 1) process.stderr.write('CLEAN_TWIN_FP {"bmc":{"cell":3}}\\n')
 process.exit(exit)
 `
 const repo = join(root, 'repo')
@@ -121,6 +119,24 @@ const CASES: readonly CaseSpec[] = [
     name: 'diff',
     message: `fix\n\n${FIX}`,
     extra: ['scripts/lib/clean-twin-mutators-r305-z.mts'],
+  },
+  { name: 'bmc-linked', message: `fix\n\n${FIX}\nBmc-family: state_race` },
+  { name: 'bmc-unknown', message: `fix\n\n${FIX}\nBmc-family: not_a_family` },
+  {
+    name: 'bmc-mixed',
+    message: `fix\n\n${FIX}\nMutator-family: markBodyCut\nBmc-family: not_a_family`,
+  },
+  { name: 'bmc-pin', message: `fix\n\n${FIX}\nBmc-pin: clean-twin-bmc-state_race-0123456789ab-fp` },
+  {
+    name: 'bmc-diff',
+    message: `fix\n\n${FIX}`,
+    extra: ['scripts/lib/clean-twin-bmc-family-sample.mts'],
+  },
+  // The engine and the corpus pin teach the checker no new class.
+  {
+    name: 'bmc-engine-diff',
+    message: `fix\n\n${FIX}`,
+    extra: ['scripts/lib/clean-twin-bmc.mts', 'tests/parity/corpus/clean-twin-bmc-x-fp.json'],
   },
 ]
 
@@ -242,7 +258,7 @@ test('PRE_ENQUEUE_CLEAN_TWIN_FUZZ: exit 0 passes, 1 / 2 fail static, 75 / 3 are 
   assert.deepEqual(pass.verdict, { kind: 'conclusive', value: null })
   assert.equal(
     pass.runs,
-    '--fast --allow-sealed-known-live --worlds 10000 helper=base-helper corpus=base-corpus kernel=v2-exits',
+    '--fast --allow-sealed-known-live helper=base-helper corpus=base-corpus kernel=v2-exits',
   )
   assert.match(
     pass.lines.join('\n'),
@@ -252,7 +268,7 @@ test('PRE_ENQUEUE_CLEAN_TWIN_FUZZ: exit 0 passes, 1 / 2 fail static, 75 / 3 are 
   assert.equal(fp.verdict.kind, 'conclusive')
   const fail = fp.verdict.kind === 'conclusive' ? fp.verdict.value : null
   assert.equal(fail?.reason, 'static')
-  assert.equal(fail?.firstError, 'CLEAN_TWIN_FP {"property":{"world":3}}')
+  assert.equal(fail?.firstError, 'CLEAN_TWIN_FP {"bmc":{"cell":3}}')
   assert.match(fp.lines[0]!, /status=fail exit=1$/)
   const vacuous = gate(t, 2)
   assert.equal(vacuous.verdict.kind === 'conclusive' && vacuous.verdict.value?.reason, 'static')
@@ -300,6 +316,28 @@ test('R3-05 closed loop: a kernel P0 fix must link a registered mutator, else it
   assert.deepEqual(diff.verdict, { kind: 'conclusive', value: null })
 })
 
+test('R3-05 closed loop: a BMC family trailer or diff links the fix; a pin, the engine or an unknown id never does', () => {
+  for (const name of ['bmc-linked', 'bmc-diff']) {
+    const r = gate(mergedTree(name), 0)
+    assert.deepEqual(r.verdict, { kind: 'conclusive', value: null }, name)
+    assert.match(r.runs, new RegExp(`kernel=v2-${name}$`))
+  }
+  for (const [name, why] of [
+    ['bmc-unknown', /Bmc-family: <id>.*\(unknown: not_a_family\)/],
+    ['bmc-mixed', /\(unknown: not_a_family\)/],
+    ['bmc-pin', /\(none given\)/],
+    ['bmc-engine-diff', /\(none given\)/],
+  ] as const) {
+    const r = gate(mergedTree(name), 0)
+    assert.match(
+      r.verdict.kind === 'conclusive' ? (r.verdict.value?.firstError ?? '') : '',
+      why,
+      name,
+    )
+    assert.equal(r.runs, '', `${name}: the fuzzer never runs for an unlinked fix`)
+  }
+})
+
 /**
  * This checkout's HEAD commit, read from its git dir alone (a linked worktree's `.git` pointer file, `commondir`, loose
  * or packed refs): no git process runs over the repo, so this suite stays a graph-selected one (module doc).
@@ -330,7 +368,7 @@ function headSha(repo: string): string {
 test("the gate's grader, materialized from HEAD, runs the real --fast fuzzer over this checkout's src", () => {
   const head = headSha(REPO)
   assert.match(head, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, 'HEAD is a full commit sha')
-  const r = runBasePinnedGrader(cleanTwinFuzzGrader(head, 0), {
+  const r = runBasePinnedGrader(cleanTwinFuzzGrader(head), {
     cwd: REPO,
     env: gitEnv,
     timeoutMs: PROOF_GT_REPLAY_TIMEOUT_MS,
@@ -339,7 +377,6 @@ test("the gate's grader, materialized from HEAD, runs the real --fast fuzzer ove
   assert.equal(r.status, 0, r.stderr)
   assert.match(
     r.stdout,
-    /OK fixtures=[1-9]\d* applied=[1-9]\d* skipped=\d+ fp=0 .*lifecycle_checked=[1-9]\d* elapsedMs=\d+/,
+    /OK fixtures=[1-9]\d* applied=[1-9]\d* skipped=\d+ fp=0 .*bmc_checked=[1-9]\d* bmc_unrealized=0 .*elapsedMs=\d+/,
   )
-  assert.doesNotMatch(r.stdout, /property_worlds=/)
 })

@@ -24,8 +24,8 @@ type Mutate = (subject: FuzzSubject) => MutationResult
 
 interface FamilyOrder {
   /**
-   * Registry position; seeded property worlds draw by registry index, so the original families keep their positions
-   * (1–18). A new family takes 100 and lands after them. Equal orders are legal: ties sort by file name.
+   * Registry position: the order mutants are replayed and reported in; the original families hold 1–18. A new family
+   * takes 100 and lands after them. Equal orders are legal: ties sort by file name.
    */
   readonly order: number
 }

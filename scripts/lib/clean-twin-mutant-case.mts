@@ -1,9 +1,8 @@
 /**
- * The rejecting parity case both clean-twin checkers emit (pure: returns the record, writes nothing): `rejectingCase` is
- * the carrier every pinned counterexample shares (`clean-twin-bmc-pin.mts` adds its family record), `mutantCorpusCase`
- * the finished case of one confirming corpus mutant of the relational model checker (`clean-twin-model-checker.mts`).
+ * The rejecting parity case every pinned counterexample shares (pure: returns the record, writes nothing);
+ * `clean-twin-bmc-pin.mts` adds its family record.
  */
-import { type FuzzSubject, isRec, type Rec, subjectRoot } from './clean-twin-subject.mts'
+import type { Rec } from './clean-twin-subject.mts'
 
 const PERMIT_ALL_BODY = '{"id":"p-7","votes":3}'
 function carrierExchange(id: string, role: string, authorization: string | null, status: number) {
@@ -75,25 +74,4 @@ export function rejectingCase(c: {
         'observed: .steps.c1.status, expected: "401 on the garbage-token control" }',
     },
   }
-}
-
-/** A parity case for one confirming corpus mutant of the relational / DB-frame / lifecycle lanes. */
-export function mutantCorpusCase(seed: string, label: string, subject: FuzzSubject): Rec {
-  const slug = `clean-twin-${label}`.replaceAll(/[:=+]/g, '-')
-  const head = rejectingCase({
-    id: `${slug}-fp`,
-    archetype: 'clean-twin-model-checker',
-    description: `Clean-twin model checker counterexample (${label}) realized on ${seed}`,
-    files: ['src/server/kernel/index.ts'],
-    cwe: 'CWE-284',
-    vulnClass: 'auth_bypass',
-    expected: { confirmed: false },
-  })
-  const pin = { id: `${slug}-pin`, side: 'fp', expected: { confirmed: false } }
-  const root = subjectRoot(subject)
-  if (isRec(root) && isRec(root.causal))
-    return { ...head, causalSealerPins: [{ ...pin, note: label, request: root.causal }] }
-  if (subject.kind === 'oracle_input')
-    return { ...head, c13Pins: [{ ...pin, oracle: subject.oracle, input: subject.input }] }
-  return { ...head, kernelInputSnapshot: root }
 }

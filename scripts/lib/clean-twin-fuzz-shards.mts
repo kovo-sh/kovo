@@ -2,7 +2,8 @@
  * The clean-twin fuzzer's single-mutator lane on the worker pool (`clean-twin-worker-pool.mts`): every fixture of the
  * run (twin-cell scenario seeds, corpus causal seeds, `--input` subjects) is fuzzed by `fuzzCleanTwins` with the one
  * subject evaluator {@link evaluateFuzzSubject}, split into contiguous fixture shards and merged back in fixture order,
- * so the report is identical to one `fuzzCleanTwins(fixtures, evaluateFuzzSubject)` call.
+ * so the report is identical to one `fuzzCleanTwins(fixtures, evaluateFuzzSubject)` call. The seeds only some mutators
+ * turn into a clean twin, or only a re-sealing evaluator can judge, are fuzzed apart ({@link fuzzScopedSeeds}).
  */
 import { createKernel } from '../../src/server/kernel/index.ts'
 import {
@@ -19,8 +20,24 @@ import { assessSignedUrlMintDifferential } from '../../src/server/kernel/support
 import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy-types.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
 import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
-import { evaluateEither, MODEL_EVALUATORS } from './clean-twin-corpus-seeds.mts'
-import type { FuzzFixture, FuzzReport, FuzzSubject, FuzzVerdict } from './clean-twin-mutator.mts'
+import {
+  type CorpusSeeds,
+  DB_FRAME_EVALUATORS,
+  dbFrameSeeds,
+  evaluateEither,
+  MODEL_EVALUATORS,
+} from './clean-twin-corpus-seeds.mts'
+import {
+  CLEAN_TWIN_MUTATORS,
+  type CleanTwinMutator,
+  fuzzCleanTwins,
+  type FuzzEvaluator,
+  type FuzzFixture,
+  type FuzzReport,
+  type FuzzSubject,
+  type FuzzVerdict,
+  mutatorCategoryOf,
+} from './clean-twin-mutator.mts'
 import { type CleanTwinPool, shardRanges } from './clean-twin-worker-pool.mts'
 
 const kernel = createKernel()
@@ -70,7 +87,7 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
 }
 
 /** Shard reports concatenated in shard order: exactly the report of one pass over the concatenated fixtures. */
-function mergeFuzzReports(shards: readonly FuzzReport[]): FuzzReport {
+export function mergeFuzzReports(shards: readonly FuzzReport[]): FuzzReport {
   return {
     fixtures: shards.reduce((n, s) => n + s.fixtures, 0),
     skippedBaselines: shards.flatMap(s => s.skippedBaselines),
@@ -92,4 +109,55 @@ export async function runFuzzShards(
     ),
   )
   return mergeFuzzReports(shards)
+}
+
+/** One seed set fuzzed apart from the all-mutator shards: its own mutators and evaluator. */
+interface ScopedLane {
+  readonly lane: string
+  readonly fixtures: readonly FuzzFixture[]
+  readonly mutators: readonly CleanTwinMutator[]
+  readonly evaluate: FuzzEvaluator
+}
+
+/**
+ * The seeds the all-mutator shards cannot judge, each lane in one in-thread `fuzzCleanTwins` pass:
+ * - `lifecycle`: a revocation proof claims no tenancy, so only the revocation mutator makes a clean twin of it (an owner
+ *   write or an actor-naming role leaves the bug real);
+ * - `db-create`: a `tenancy_canary` input whose credential custody no wire mutator rewrites (a cookie swap leaves the
+ *   sealed prober fingerprint, a mutant no host records), so only the Family M DB-create arms apply;
+ * - `db-frame`: the host DB row brackets, whose planted-row seal a JSON capsule cannot carry (`DB_FRAME_EVALUATORS`
+ *   re-seals it).
+ * A lane that replayed no mutant checked nothing and throws (the CLI exits 2).
+ */
+export function fuzzScopedSeeds(corpus: Pick<CorpusSeeds, 'lifecycle' | 'dbCreate'>): FuzzReport {
+  const lanes: readonly ScopedLane[] = [
+    {
+      lane: 'lifecycle',
+      fixtures: corpus.lifecycle,
+      mutators: CLEAN_TWIN_MUTATORS.filter(m => m.name === 'revokeEffect401To403'),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'db-create',
+      fixtures: corpus.dbCreate,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_m_db_create_binding',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'db-frame',
+      fixtures: dbFrameSeeds().map(({ seed, subject }) => ({ fixture: seed, subject })),
+      mutators: CLEAN_TWIN_MUTATORS,
+      evaluate: s => evaluateEither(s, DB_FRAME_EVALUATORS),
+    },
+  ]
+  return mergeFuzzReports(
+    lanes.map(({ lane, fixtures, mutators, evaluate }) => {
+      const report = fuzzCleanTwins(fixtures, evaluate, mutators)
+      if (report.appliedCount === 0)
+        throw new Error(`VACUOUS ${lane} fuzz lane: ${fixtures.length} seed(s), 0 applied mutants`)
+      return report
+    }),
+  )
 }

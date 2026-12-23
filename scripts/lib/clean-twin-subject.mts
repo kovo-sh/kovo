@@ -1,7 +1,7 @@
 /**
  * Clean-twin fuzz subject algebra (pure, deterministic, no I/O): the subject shape, its exchange-id role map, and the
  * id-addressed exchange rewrites every clean-twin mutator (`clean-twin-mutator.mts`, `clean-twin-mutators-algebraic.mts`)
- * and the relational model checker (`clean-twin-model-checker.mts`) compose.
+ * and the relational cells (`clean-twin-model-cells.mts`) compose.
  *
  * A subject is a direct oracle input or a persisted `KernelInputSnapshotV1`; a `schemaVersion: 3` causal capsule
  * (`causal`: the exact `kernel.evaluateCausalProof` request) is a KIS subject whose exchanges live in `causal.ledger`.
@@ -332,7 +332,7 @@ export function dropExchanges(root: unknown, ids: ReadonlySet<string>): unknown 
   return walk(root)
 }
 
-/** Who lands the window grant: the resource owner itself, or (model checker) a same-tenant admin peer of the owner. */
+/** Who lands the window grant: the resource owner itself, or (a relational cell) a same-tenant admin peer of the owner. */
 export type GrantWindowGrantor = 'owner' | 'peer_same_tenant_admin'
 const FUZZ_GRANT_ID = 'kovo-clean-twin-fuzz-grant'
 /** The exchange id `grantInWindow` mints for `grantor`'s window grant. */

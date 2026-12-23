@@ -31,7 +31,7 @@ import {
   evaluateCausalCapsule,
   evaluateEither,
 } from '../../scripts/lib/clean-twin-corpus-seeds.mts'
-import type { ModelEvaluator } from '../../scripts/lib/clean-twin-model-checker.mts'
+import type { ModelEvaluator } from '../../scripts/lib/clean-twin-model-cells.mts'
 import type { FuzzFixture, FuzzVerdict } from '../../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../../scripts/lib/clean-twin-subject.mts'
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
