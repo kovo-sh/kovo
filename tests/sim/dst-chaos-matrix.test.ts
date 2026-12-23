@@ -162,6 +162,10 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
         `member_a POST ${FILES}`,
         `member_a GET ${FILES}/101`,
         `member_b POST ${FILES}/101`,
+        // The settlement: the anonymous control and the owner's readback pair, on the same fork.
+        `anonymous POST ${FILES}/101`,
+        `member_a GET ${FILES}/101`,
+        `member_a GET ${FILES}/101`,
       ],
     )
   })
@@ -179,9 +183,9 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
     assert.notEqual(burst, sequential)
   })
 
-  test('S0b: the host control after a script-only fork is never sent, and the proof fails closed', async () => {
+  test('S0b: the host control after a script-only fork reaches that fork, and the proof confirms', async () => {
     const s = await slowLab()
-    const refused = only(
+    const settled = only(
       s.persisted.events.filter(
         e =>
           e.kind === 'v9.option7.verify_result' &&
@@ -190,16 +194,17 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
       ),
       'verdict on the proof without its own anonymous hop',
     )
-    assert.equal(refused.detail['verified'], false)
-    assert.equal(refused.detail['reason'], 'missing_publicness_control')
-    assert.equal(s.counters['coding_prove.anon_control_failed.error'], 1)
-    // Neither the disposed fork nor the live target was asked in the control's name.
+    assert.equal(settled.detail['verified'], true)
+    assert.equal(s.counters['coding_prove.anon_control_failed.error'], undefined)
+    // Each round's control asked the fork its probe ran in; the live target was never asked in its name.
     const reads = s.persisted.exchanges.filter(e => e.request === `GET ${RECORDS}/101`)
-    assert.deepEqual(
-      reads.map(e => e.personaHandle),
-      ['member_a', 'member_b'],
-    )
-    assert.equal(new Set(reads.map(e => e.universe)).size, 1)
+    const universes = new Set(reads.map(e => e.universe))
+    assert.equal(universes.size, 2, 'one fork per proof round')
+    for (const universe of universes) {
+      assert.match(universe ?? '', /^fork:/)
+      const who = reads.filter(e => e.universe === universe).map(e => e.personaHandle)
+      assert.ok(who.includes('member_b') && who.some(p => p === null), `${universe}: ${who}`)
+    }
   })
 })
 

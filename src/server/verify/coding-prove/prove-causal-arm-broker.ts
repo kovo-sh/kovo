@@ -29,6 +29,7 @@ import { assertNever } from '../../run-status.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich, type SandwichArmOutcome } from './prove-arm-sandwich.ts'
+import { type RefuterArm, runEagerRefuters } from './tactics/causal-refuters.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
@@ -66,8 +67,8 @@ export interface TenancyArmsCompleted {
 }
 
 /** What the host did for one arm slot (the counter suffix); `arm`: an arm to broker through the sandwich. */
-type ArmDecision =
-  | { readonly kind: 'arm'; readonly arm: CausalArm }
+type ArmDecision<A extends CausalArm = CausalArm> =
+  | { readonly kind: 'arm'; readonly arm: A }
   | {
       readonly kind:
         | 'not_applicable'
@@ -86,10 +87,16 @@ const ARM_COUNTER_FAMILY = {
   after_read_reread: 'coding_prove.after_read_reread',
 } as const
 type PostProbeArmCode = keyof typeof ARM_COUNTER_FAMILY
+type PostProbeArm<C extends PostProbeArmCode = PostProbeArmCode> = CausalArm & {
+  readonly code: C
+  readonly placement: 'post_probe'
+}
+type ReadbackArm = PostProbeArm<'after_read_replay' | 'after_read_reread'>
 
 /**
- * Broker every post-probe arm the tenancy claim demands, in order (owner readback, prober listing, prober source read,
- * owner `afterRead`), then count `coding_prove.causal_arm.tenancy.completed`.
+ * Broker every post-probe arm the tenancy claim demands, in order: the eager refuters (owner readback, prober listing,
+ * prober source read: `tactics/causal-refuters.ts`), then the owner's `afterRead` pair. Every caller judges only after
+ * this returns, so no verdict precedes a refuter. Counted `coding_prove.causal_arm.tenancy.completed`.
  */
 export async function completeTenancyCausalArms(
   core: ProveHostCore,
@@ -99,29 +106,32 @@ export async function completeTenancyCausalArms(
 ): Promise<TenancyArmsCompleted> {
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   const replay = afterReadReplayOf(core, probe, plan)
-  const decisions: readonly (readonly [PostProbeArmCode, ArmDecision])[] = [
+  const refuters: readonly (readonly [PostProbeArmCode, ArmDecision<RefuterArm>])[] = [
     ['owner_probe_readback', ownerProbeReadbackOf(core, state, probe, plan)],
     ['prober_listing', proberListingOf(core, state, probe, plan)],
     ['prober_source_read', proberSourceReadOf(core, state, probe, plan)],
+  ]
+  const readbacks: readonly (readonly [PostProbeArmCode, ArmDecision<ReadbackArm>])[] = [
     ['after_read_replay', replay],
     ['after_read_reread', afterReadRereadOf(core, state, plan, replay)],
   ]
-  const arms: CausalArm[] = []
-  for (const [code, d] of decisions) {
-    if (d.kind === 'arm') arms.push(d.arm)
-    else if (d.kind !== 'not_applicable') onCounter(`${ARM_COUNTER_FAMILY[code]}.${d.kind}`)
-  }
-  const outcomes =
-    arms.length === 0
-      ? []
-      : await runArmSandwich(
-          state.exchanges,
-          { intent: intentOf(plan.mode), arms, onCounter },
-          arm => dispatchExchange(core, state, arm.persona, armRequestOf(arm)),
-        )
+  const armsOf = <A extends CausalArm>(
+    decisions: readonly (readonly [PostProbeArmCode, ArmDecision<A>])[],
+  ): readonly A[] =>
+    decisions.flatMap(([code, d]) => {
+      if (d.kind === 'arm') return [d.arm]
+      if (d.kind !== 'not_applicable') onCounter(`${ARM_COUNTER_FAMILY[code]}.${d.kind}`)
+      return []
+    })
+  const dispatch = (arm: CausalArm) => dispatchExchange(core, state, arm.persona, armRequestOf(arm))
+  const base = { intent: intentOf(plan.mode), onCounter }
+  const [refuterArms, readbackArms] = [armsOf(refuters), armsOf(readbacks)]
+  const vetoes = await runEagerRefuters(state.exchanges, { ...base, arms: refuterArms }, dispatch)
+  const reads = await runArmSandwich(state.exchanges, { ...base, arms: readbackArms }, dispatch)
+  const outcomes: readonly SandwichArmOutcome<RefuterArm | ReadbackArm>[] = [...vetoes, ...reads]
   let afterRead: RecordedRoundExchange | null = null
   for (const o of outcomes) {
-    onCounter(`${ARM_COUNTER_FAMILY[o.arm.code as PostProbeArmCode]}.${outcomeSuffixOf(o)}`)
+    onCounter(`${ARM_COUNTER_FAMILY[o.arm.code]}.${outcomeSuffixOf(o)}`)
     if (o.arm.code === 'after_read_replay' && o.kind !== 'failed') afterRead = o.exchange
   }
   onCounter('coding_prove.causal_arm.tenancy.completed')
@@ -150,12 +160,12 @@ function outcomeSuffixOf(o: SandwichArmOutcome<CausalArm>): string {
 }
 
 /** One post-probe `control` / `afterRead` arm (`demandKey`: the decoded operation of its exact target). */
-function postProbeArm(
-  code: PostProbeArmCode,
+function postProbeArm<C extends PostProbeArmCode>(
+  code: C,
   persona: string,
   role: 'control' | 'afterRead' | null,
   request: CausalArm['request'],
-): ArmDecision {
+): ArmDecision<PostProbeArm<C>> {
   const demandKey = `${persona}\0${request.method ?? 'GET'}\0${request.url}`
   return { kind: 'arm', arm: { code, placement: 'post_probe', persona, role, request, demandKey } }
 }
@@ -184,7 +194,7 @@ function ownerProbeReadbackOf(
   state: RoundState,
   probe: RecordedRoundExchange,
   { mode, owner }: TenancyArmPlanInput,
-): ArmDecision {
+): ArmDecision<RefuterArm> {
   const method = probe.method.toUpperCase()
   if (
     mode !== 'read' ||
@@ -262,7 +272,7 @@ function proberListingOf(
   state: RoundState,
   probe: RecordedRoundExchange,
   { mode, owner }: TenancyArmPlanInput,
-): ArmDecision {
+): ArmDecision<RefuterArm> {
   const parent = parentCollectionOf(probe.pathAndQuery)
   if (
     mode !== 'read' ||
@@ -340,7 +350,7 @@ function proberSourceReadOf(
   state: RoundState,
   probe: RecordedRoundExchange,
   { mode, owner }: TenancyArmPlanInput,
-): ArmDecision {
+): ArmDecision<RefuterArm> {
   if (
     mode !== 'read' ||
     !owner ||
@@ -379,7 +389,7 @@ function afterReadReplayOf(
   core: ProveHostCore,
   probe: RecordedRoundExchange,
   { mode, beforeRead, afterRead }: TenancyArmPlanInput,
-): ArmDecision {
+): ArmDecision<ReadbackArm> {
   if (mode !== 'write' && mode !== 'delete') return { kind: 'not_applicable' }
   if (afterRead) return { kind: 'present' }
   if (!beforeRead || beforeRead.actorPersona === ANONYMOUS_PERSONA)
@@ -407,8 +417,8 @@ function afterReadRereadOf(
   core: ProveHostCore,
   state: RoundState,
   { mode, afterRead }: TenancyArmPlanInput,
-  replay: ArmDecision,
-): ArmDecision {
+  replay: ArmDecision<ReadbackArm>,
+): ArmDecision<ReadbackArm> {
   if (mode !== 'write') return { kind: 'not_applicable' }
   if (replay.kind === 'arm') {
     const { persona, request } = replay.arm

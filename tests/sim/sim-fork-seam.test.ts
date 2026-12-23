@@ -243,7 +243,12 @@ function assertForked(s: Scan): void {
     s.exchanges.filter(e => e.universe === `fork:${forkId}`).map(e => e.request)
   assert.deepEqual(on(explored), [`GET ${RECORDS}`])
   // Both rounds create record 101: the second fork starts from S_0, not from what the first one wrote.
-  const round = [`POST ${RECORDS}`, ...Array<string>(3).fill(`GET ${RECORDS}/101`)]
+  // Last, the host's own veto read of the prober's listing: the settlement still rides the fork the probe ran in.
+  const round = [
+    `POST ${RECORDS}`,
+    ...Array<string>(3).fill(`GET ${RECORDS}/101`),
+    `GET ${RECORDS}`,
+  ]
   for (const forkId of proved) assert.deepEqual(on(forkId), round)
   assert.ok(
     s.exchanges.every(e => e.universe !== 'canonical' || e.request.startsWith('GET ')),
@@ -301,9 +306,11 @@ test('a boot longer than a whole round is credited to the round, to the millisec
 test('a fork whose teardown fails is retained, reported, and reaped with the run', async t => {
   const s = await scan(t, { kind: 'dispose_fails' })
   assertSettled(s)
-  const [explored] = forkIdsOf(s, 'checked_out')
+  const [explored, ...proved] = forkIdsOf(s, 'checked_out')
   assert.ok(explored !== undefined)
-  assert.equal(s.counters['coding_prove.fork.dispose_retained'], 1)
+  // A proof round's fork is torn down after its verdict, so a teardown fault never voids the round.
+  assert.equal(proved.length, 2)
+  assert.equal(s.counters['coding_prove.fork.dispose_retained'], 1 + proved.length)
   assert.ok(
     s.warnings.some(w => w.includes(explored) && w.includes('was not removed')),
     `the warning names the fork and its container: ${s.warnings}`,

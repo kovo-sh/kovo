@@ -161,7 +161,7 @@ export class WarmExploreForks {
 }
 
 /**
- * Dispose an explore fork. A teardown failure never voids a drained round (its wire exchanges are already recorded): the
+ * Dispose an explore round's fork, or a proof round's probe fork at round end. A teardown failure never voids a drained round (its wire exchanges are already recorded): the
  * lab keeps the artifact it could not remove tracked for `disposeRun` / `recoverAll()` orphan reaping, so it surfaces as
  * the `coding_prove.fork.dispose_retained` counter plus a warning naming the fork and the teardown error.
  */
@@ -174,7 +174,7 @@ export async function disposeExploreFork(
   } catch (error) {
     onCounter?.('coding_prove.fork.dispose_retained')
     console.warn(
-      `[coding-prove] explore fork ${fork.forkId}: teardown left artifacts retained for orphan reaping: ` +
+      `[coding-prove] round fork ${fork.forkId}: teardown left artifacts retained for orphan reaping: ` +
         forkErrorText(error),
     )
   }

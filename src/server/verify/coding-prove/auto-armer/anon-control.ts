@@ -76,7 +76,7 @@ export type AnonControlSend = (
  * The write probe's own mutation canary `M` to swap (`none`: no leaf to swap; `body_addressed`: the body may carry an
  * object locator, see the module doc, and keeps `M`).
  */
-function writeCanaryToSwap(
+export function writeCanaryToSwap(
   state: RoundState,
   plan: AnonControlPlan,
   probe: RecordedRoundExchange,
@@ -332,6 +332,22 @@ export async function withoutForeignAntiForgery(
       : withoutForeignBodyCarriers(plane.headers, plane.body, foreign)
   if (body !== plane.body) count('coding_prove.auto_armer.csrf_surface_foreign_body_field_stripped')
   return { headers: asRawCallerHeaders(Object.fromEntries(kept)), body }
+}
+
+/** Whether `plane` carries anti-forgery custody of another principal ({@link foreignCarrierOf}), header or body. */
+export function presentsForeignAntiForgery(
+  state: RoundState,
+  plane: AntiForgeryReplayPlane,
+): boolean {
+  const foreign = foreignCarrierOf(state)
+  const inHeaders = Object.entries(plane.headers).some(
+    ([name, value]) =>
+      CSRF_RESPONSE_HEADER_NAMES.includes(name.trim().toLowerCase()) || foreign(value.trim()),
+  )
+  const { headers, body } = plane
+  return (
+    inHeaders || (body !== undefined && withoutForeignBodyCarriers(headers, body, foreign) !== body)
+  )
 }
 
 const CSRF_PLACEHOLDER_OPEN = '[redacted:csrf:'

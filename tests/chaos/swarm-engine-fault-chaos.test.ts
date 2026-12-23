@@ -713,7 +713,7 @@ test('a fork teardown fault is surfaced as dispose_retained and isolated: round 
       assert.equal(warned.length, 1, JSON.stringify(warned))
       assert.match(
         warned[0] ?? '',
-        new RegExp(`explore fork ${rootRounds[0]}: teardown left artifacts retained`),
+        new RegExp(`round fork ${rootRounds[0]}: teardown left artifacts retained`),
       )
       assert.match(
         warned[0] ?? '',
