@@ -35,7 +35,7 @@ import type { PgForkEnginePrimary } from './helpers/pg-fork-server-engine.ts'
 const RUN = 'run-ro-clone'
 const NETWORK = 'app-a_default'
 const PRIMARY = { name: 'app-a-web-1', id: idOf('app-a-web-1') }
-const REFUSED = { kind: 'unavailable', reason: 'db_env_unrewritable' } as const
+const DRIFTED = { kind: 'unavailable', reason: 'fork_primary_drifted' } as const
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
 
 function scratch(t: TestContext): string {
@@ -165,7 +165,7 @@ test('re-admission re-inspects the primary: a recreate swapping :ro to rw, or a 
     h.state.primary = primary
     const warned: string[] = []
     const warn = t.mock.method(console, 'warn', (line: string) => void warned.push(line))
-    assert.deepEqual(await readmit(), REFUSED, what)
+    assert.deepEqual(await readmit(), DRIFTED, what)
     warn.mock.restore()
     assert.match(warned.join('\n'), detail, what)
   }

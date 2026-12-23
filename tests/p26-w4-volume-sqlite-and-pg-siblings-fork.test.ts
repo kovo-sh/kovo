@@ -551,7 +551,7 @@ test('LabForkRouter refuses a multi-DB fork whose primary mounts a PostgreSQL so
   })
   assert.deepEqual(await refused.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000)), {
     kind: 'unavailable',
-    reason: 'db_env_unrewritable',
+    reason: 'live_mount_shared',
   })
   assert.ok(!refused.calls.some(argv => argv[0] === 'run' && argv[1] === '-d'), 'nothing launched')
   assert.deepEqual(refused.engine.networks, [], 'no fork bridge')

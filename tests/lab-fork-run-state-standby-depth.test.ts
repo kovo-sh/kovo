@@ -38,6 +38,8 @@ function harness(t: TestContext) {
     label: 'lab fork',
     now: () => clock,
     start: async () => ({ kind: 'ready' }),
+    exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
+    survey: async () => ({ kind: 'forkable' }),
     keyOf: () => ({ id: template }),
     launch: async (_runId, _started, _key, signal): Promise<LabForkLaunchOutcome> => {
       const boot = Promise.withResolvers<void>()

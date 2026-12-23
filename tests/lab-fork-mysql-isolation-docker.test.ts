@@ -42,6 +42,7 @@ import {
   type MysqlLiveConnection,
 } from '../src/server/runtime/lab/lab-fork-mysql-server.ts'
 import { hasSharedServerMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { attestedShare } from './helpers/live-mount-share.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
 const execFileAsync = promisify(execFile)
@@ -250,16 +251,18 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
     readOnly,
   })
   const shared = (primaryMounts: Parameters<typeof hasSharedServerMount>[1]['primaryMounts']) =>
-    hasSharedServerMount(
-      exec,
-      {
-        primaryMounts,
-        livePgMounts: spec.mounts,
-        otherMounts: [],
-        unixSocketDirs: spec.socketDirs,
-        signal,
-      },
-      adapter.packagedSocketDirs,
+    attestedShare(
+      hasSharedServerMount(
+        exec,
+        {
+          primaryMounts,
+          livePgMounts: spec.mounts,
+          otherMounts: [],
+          unixSocketDirs: spec.socketDirs,
+          signal,
+        },
+        adapter.packagedSocketDirs,
+      ),
     )
   assert.equal(await shared([configMount(true)]), false, 'mutually read-only config is not shared')
   assert.equal(await shared([configMount(false)]), true, 'a writable side is shared')

@@ -232,7 +232,7 @@ test('the docker shim answers a standing topology and a one-off `compose run` co
   const refusedNames = async () => {
     const { bridgeable, unreachable, unattested } = await peers()
     assert.deepEqual(bridgeable, [])
-    return [...unreachable, ...unattested]
+    return [...unreachable.map(peer => peer.name), ...unattested]
   }
 
   // `docker` resolves to the shim through PATH, as a production spawn would find it.
@@ -274,8 +274,8 @@ test('the docker shim injects a failure or a hang on the matching call only, and
 
   shim.setFault({ kind: 'exit', argvHas: ['info'], code: 1, stderr: 'Cannot connect to daemon' })
   const locality = await attestEngineLocality(shim, signal)
-  assert.equal(locality.kind, 'remote')
-  assert.match(locality.kind === 'remote' ? locality.detail : '', /Cannot connect to daemon/)
+  assert.equal(locality.kind, 'unsettled')
+  assert.match(locality.kind === 'unsettled' ? locality.detail : '', /Cannot connect to daemon/)
   await shim.run(['ps', '-q'], signal)
 
   shim.setFault({ kind: 'exit', argvHas: ['inspect', web.id], code: 1, stderr: 'i/o timeout' })

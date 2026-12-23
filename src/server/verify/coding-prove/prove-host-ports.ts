@@ -16,6 +16,10 @@ import type {
   ReadbackReplyBody,
 } from '../../boundary/transport/canary-broker-types.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
+import type {
+  StandingUnforkableReason,
+  TransientForkFaultReason,
+} from '../../core/ports/target-forkability.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import type { WitnessDispatchOrder } from './prove-host-order.ts'
 import type { CodingProveHostOptions } from './prove-host.ts'
@@ -398,23 +402,8 @@ export interface ProveForkUniverse {
  * compile until `prove-fork-checkout.ts` says whether it is a standing answer or a failed checkout.
  */
 export type ProveForkRefusal =
-  | 'engine_unforkable'
-  | 'pool_exhausted'
-  | 'disposed'
-  | 'not_started'
-  | 'db_env_unrewritable'
-  | 'sqlite_tmpfs_unshareable'
-  | 'no_lab_target'
-  | 'no_lab_db'
-  | 'db_connections_ambiguous'
-  | 'db_discovery_incomplete'
-  | 'db_sibling_discovery_gap'
-  | 'run_disposed'
-  | 'attach_network_ambiguous'
-  | 'sqlite_root_owned'
-  | 'fork_peers_unreachable'
-  | 'fork_peers_unattested'
-  | 'fork_volume_clone_failed'
+  | StandingUnforkableReason
+  | Exclude<TransientForkFaultReason, 'fork_dials_live_target'>
 
 /** A run's fork source (`LabRunner.forkPortFor`, structurally): every call checks out one fresh fork of `S_0`. */
 interface ProveForkPort {

@@ -9,8 +9,8 @@
  * - Primary mounts: every mount of the live primary (volume, anonymous `VOLUME`, host bind; read-only included) is the
  *   fork's own clone on both launch paths, never a `readonly` share (a unix socket connects through one), but a named
  *   volume the primary holds read-only and no container writes: that one is mounted as is, `readonly`.
- * - Refused `db_env_unrewritable`, whatever the universe's engine: a packaged or host socket dir, a bind on an engine on
- *   another host, a read-only mount the primary writes elsewhere, a mount shared with a stopped container (also when it appears under a pre-warmed standby).
+ * - Refused `live_mount_shared`, whatever the universe's engine (a bind on an engine on another host:
+ *   `engine_unforkable`): a packaged or host socket dir, a read-only mount the primary writes elsewhere, a mount shared with a stopped container (also when it appears under a pre-warmed standby).
  * - FS sentinel: an armed run's shared `<hostDir>/write` bind (writable in every live service) is swapped for a private
  *   per-fork dir at the same `writeDir`, named on the fork (`fsSentinel`) for the prove host; dispose removes it.
  */
@@ -87,7 +87,10 @@ const PROXY: PgForkEngineHost = {
   },
 }
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
-const REFUSED = { kind: 'unavailable', reason: 'db_env_unrewritable' } as const
+const REFUSED = { kind: 'unavailable', reason: 'live_mount_shared' } as const
+/** What a checkout answers once the stack changed under a target attested forkable. */
+const MOVED = { kind: 'unavailable', reason: 'fork_mounts_unattested' } as const
+const REMOTE = { kind: 'unavailable', reason: 'engine_unforkable' } as const
 const UNREACHABLE = { kind: 'unavailable', reason: 'fork_peers_unreachable' } as const
 
 function scratch(t: TestContext, prefix: string): string {
@@ -356,7 +359,7 @@ async function attached(t: TestContext, opts: AttachedOptions) {
 /** Refused with `outcome` before anything launched: no fork primary, no bridge. */
 async function assertRefused(
   h: Pick<Awaited<ReturnType<typeof attached>>, 'fork' | 'calls' | 'engine'>,
-  outcome: typeof REFUSED | typeof UNREACHABLE,
+  outcome: typeof REFUSED | typeof REMOTE | typeof UNREACHABLE,
   why: string,
 ): Promise<void> {
   assert.deepEqual(await h.fork(), outcome, why)
@@ -438,6 +441,7 @@ test('a SQLite fork beside an unattested live compose sibling is refused on both
     assert.deepEqual(await h.fork(), { kind: 'unavailable', reason: 'fork_peers_unreachable' })
     assert.equal(forkRunOf(h.calls), undefined, 'no fork primary launched')
     assert.deepEqual(h.engine.networks, [], 'no bridge created')
+    await h.router.disposeRun(RUN)
     assertPoolDropped(h.calls)
   }
 })
@@ -589,7 +593,7 @@ test('a host bind holding a socket, before or after admission, reaches the fork 
 test('an engine on another host attests no bind: refused, while a volumes-only stack still forks', async t => {
   const engineHost = 'some-other-host'
   const bind = { Type: 'bind', Source: hostDir(t), Destination: '/app/static', RW: false }
-  await assertRefused(await attached(t, { engineHost, mounts: [bind] }), REFUSED, 'remote bind')
+  await assertRefused(await attached(t, { engineHost, mounts: [bind] }), REMOTE, 'remote bind')
   const volumes = await attached(t, {
     engineHost,
     mounts: [{ Type: 'volume', Name: 'app-a_run', Destination: '/app/run', RW: true }],
@@ -617,7 +621,7 @@ test('a stopped container sharing a primary mount refuses the fork, also under a
     assert.deepEqual(await h.port.prewarm(standby.signal), { kind: 'ready' })
     const launched = nameOfRun(forkRunOf(h.calls) ?? [])
     stopped.push(sidecar) // created, never started: it can start at any time
-    assert.deepEqual(await h.fork(), REFUSED, 'the standby is not handed over')
+    assert.deepEqual(await h.fork(), MOVED, 'the standby is not handed over')
     await h.router.disposeRun(RUN)
     assert.ok(
       h.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(launched)),
@@ -645,13 +649,27 @@ test('a booted cold fork whose stack changed while it booted is refused once hea
         stopped.push({ container: 'app-a-redis-1', aliases: [], mounts: [run] })
     },
   })
-  assert.deepEqual(await h.fork(), REFUSED)
+  assert.deepEqual(await h.fork(), MOVED)
   const launched = nameOfRun(forkRunOf(h.calls) ?? [])
   assert.ok(launched, 'the fork primary had launched')
   assert.ok(h.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(launched)))
   assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
   assert.deepEqual(h.engine.removedNetworks, h.engine.networks)
   assertPoolDropped(h.calls)
+})
+
+test('a target frozen forkable keeps its S_0 attestation across disposeRun and resume, forking again', async t => {
+  for (const make of [() => booted(t, {}), () => attached(t, {})]) {
+    const h = await make()
+    const first = await h.port.forkability(signal())
+    assert.ok(first.kind === 'attested' && first.value.kind === 'forkable', JSON.stringify(first))
+    assert.equal(first.trialContainerSpawns, 0)
+    assert.equal(forkRunOf(h.calls), undefined, 'attested before any fork launched')
+    assert.equal((await h.fork()).kind, 'forked')
+    await h.router.disposeRun(RUN)
+    assert.equal(await h.port.forkability(signal()), first, 'the same frozen reading')
+    assert.equal((await h.fork()).kind, 'forked', 'the resumed run forks again')
+  }
 })
 
 test('a booted data-volume clone whose create fails is a typed refusal that still removes the volume', async t => {
@@ -698,7 +716,7 @@ test('an in-primary socket dir or a host socket dir bound by its source refuses 
   ]
   for (const { argv, host } of cases) {
     const b = await booted(t, { mountArgs: ['--mount', argv] })
-    assert.deepEqual(await b.fork(), { kind: 'unavailable', reason: 'db_env_unrewritable' }, argv)
+    assert.deepEqual(await b.fork(), REFUSED, argv)
     assert.equal(forkRunOf(b.calls), undefined)
     const fields = new Map(argv.split(',').map(f => [f.split('=')[0], f.split('=')[1] ?? 'true']))
     const mount = host
@@ -710,8 +728,9 @@ test('an in-primary socket dir or a host socket dir bound by its source refuses 
         }
       : { Type: 'volume', Name: fields.get('source'), Destination: fields.get('target'), RW: true }
     const a = await attached(t, { mounts: [mount] })
-    assert.deepEqual(await a.fork(), { kind: 'unavailable', reason: 'db_env_unrewritable' }, argv)
+    assert.deepEqual(await a.fork(), REFUSED, argv)
     assert.equal(forkRunOf(a.calls), undefined)
+    await a.router.disposeRun(RUN)
     assertPoolDropped(a.calls)
   }
 })
@@ -740,7 +759,7 @@ test('a booted fork with an armed FS sentinel gets its own write dir and is neve
     replacedMounts: [],
     externalBridgePeerIds: new Set<string>(),
   })
-  assert.deepEqual(verbatim, { kind: 'unavailable', reason: 'db_env_unrewritable' })
+  assert.deepEqual(verbatim, REFUSED)
 
   const outcome = await h.fork()
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))

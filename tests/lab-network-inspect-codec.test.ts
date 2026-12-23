@@ -151,7 +151,7 @@ describe('lab sensors over both engines', () => {
         })
         assert.deepEqual(attested, {
           bridgeable: [{ container: RELAY.id, name: RELAY.name, aliases: ['kovo-egress'] }],
-          unreachable: [SIBLING.name],
+          unreachable: [{ name: SIBLING.name, containerId: SIBLING.id, standing: true }],
           unattested: [],
         })
       }
@@ -172,7 +172,7 @@ describe('lab sensors over both engines', () => {
       )
       assert.deepEqual(attested, {
         bridgeable: [{ container: RELAY.id, name: RELAY.name, aliases: ['kovo-egress'] }],
-        unreachable: [SIBLING.name],
+        unreachable: [{ name: SIBLING.name, containerId: SIBLING.id, standing: true }],
         unattested: [],
       })
     })

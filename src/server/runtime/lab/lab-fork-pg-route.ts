@@ -13,14 +13,20 @@
  *     no servers): a primary mounting a socket dir (live server or packaged, by target or host source), or a writable
  *     mount source (as the host stores it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) of a live server
  *     or of ANY other container, running or stopped (whatever its env or network; this run's own forks and their helpers aside), is refused
- *     (`db_env_unrewritable`), as is one whose engine cannot attest every container's mounts, one whose read-only
- *     mount the primary itself can write through another mount, and one whose primary no longer is the inspected
- *     container with those mounts; and so is one with a live peer, on any network of the primary, the fork bridge can never carry
- *     (`fork_peers_unreachable`) or could not attest (`fork_peers_unattested`, `lab-fork-pg-peers.ts`); otherwise the fork is admitted with the live peers its bridge
- *     carries. {@link readmitIsolatedFork} asks the same again right before a fork runs and before a standby is handed over.
+ *     (`live_mount_shared`), as is one whose read-only mount the primary itself can write through another mount, and one
+ *     whose mounts this engine never names a host path for (`engine_unforkable`); and so is one with a live peer, on any
+ *     network of the primary, the fork bridge can never carry (`fork_peers_unreachable`, `lab-fork-pg-peers.ts`).
+ *     Those are facts of the standing topology. A fault of the moment refuses too, and says nothing about the target:
+ *     an engine, mount or peer it could not attest, or only a one-off container in the way
+ *     (`fork_engine_locality_unattested`, `fork_mounts_unattested`, `fork_peers_unattested`), or a primary that no
+ *     longer is the inspected container with those mounts (`fork_primary_drifted`). Otherwise the fork is admitted with
+ *     the live peers its bridge carries. {@link surveyForkIsolation} is that decision with what proves it (the `S_0`
+ *     attestation reads it, `lab-s0-forkability.ts`); {@link readmitIsolatedFork} asks the same again right before a
+ *     fork runs and before a standby is handed over, and only ever answers a fault.
  *   - {@link pgForkConnections}: the fork's DB connections, each live member's own database on its server's clone.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_PROXY_IMAGE_ENV } from './lab-proxy-spec.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import {
@@ -43,8 +49,18 @@ import {
   otherContainerMounts,
   primaryMountDrift,
 } from './lab-fork-pg-mounts.ts'
+import type { LiveMountShare } from './lab-fork-pg-mounts.ts'
 import { attestPgForkPeers, refusedOtherNetworkPeers } from './lab-fork-pg-peers.ts'
-import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
+import type { PgForkBridgePeer, PgForkPeerAttestation } from './lab-fork-pg-peers.ts'
+import { standingContainersOf } from './lab-container-lifecycle.ts'
+import { checkoutFaultOf, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
+import type {
+  LabForkFault,
+  RefusedFinding,
+  S0Finding,
+  StandingRefusal,
+  UnsettledFinding,
+} from './lab-s0-forkability.ts'
 import { MARIADB_ADAPTER, MYSQL_ADAPTER } from './lab-fork-mysql-server.ts'
 import { PG_ADAPTER } from './lab-fork-pg-server.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
@@ -142,10 +158,15 @@ async function dropAll(
 /** An isolated fork's admission: the live peers its bridge carries, or the typed reason it is refused. */
 export type IsolatedForkAdmission =
   | { readonly kind: 'admitted'; readonly peers: readonly PgForkBridgePeer[] }
-  | {
-      readonly kind: 'unavailable'
-      readonly reason: 'db_env_unrewritable' | 'fork_peers_unreachable' | 'fork_peers_unattested'
-    }
+  | { readonly kind: 'unavailable'; readonly reason: StandingRefusal['reason'] | LabForkFault }
+
+/** One admission with what proves its refusal. */
+type ForkIsolationSurvey =
+  | Extract<IsolatedForkAdmission, { readonly kind: 'admitted' }>
+  | ForkIsolationRefusal
+type ForkIsolationRefusal =
+  | { readonly kind: 'standing'; readonly refusal: StandingRefusal; readonly detail: string }
+  | UnsettledFinding
 
 /** Everything one fork admission reads; a re-admission asks the engine the same again. */
 export interface IsolatedForkInput {
@@ -168,40 +189,86 @@ export interface IsolatedForkInput {
 }
 
 /**
- * Admit an isolated fork of `primary` over the frozen `servers` (`[]` for a SQLite / pool universe: the same admission,
- * engine-blind): refused when a mount could reach a live process ({@link forkReachesLiveMount}), or
+ * Survey an isolated fork of `primary` over the frozen `servers` (`[]` for a SQLite / pool universe: the same admission,
+ * engine-blind): refused when a mount could reach a live process ({@link liveMountRefusal}), or
  * when any network of the primary holds a peer the fork bridge can never carry; else admitted with every bridgeable
  * peer of `networkName`. Peers this admission could not settle (`unattested`) outrank the ones no bridge carries: the
  * refusal then says nothing standing about the target. Every fork, whatever its engine, then runs only on its own `--internal` bridge.
  */
+async function surveyForkIsolation(
+  io: Pick<ForkIo, 'exec'>,
+  input: IsolatedForkInput,
+): Promise<ForkIsolationSurvey> {
+  const reach = await liveMountRefusal(io, input)
+  if (reach !== null) return reach
+  let here: PgForkPeerAttestation
+  let elsewhere: Awaited<ReturnType<typeof refusedOtherNetworkPeers>>
+  try {
+    here = await attestPgForkPeers(io.exec, input)
+    elsewhere = await refusedOtherNetworkPeers(io.exec, input)
+  } catch (err) {
+    input.signal.throwIfAborted()
+    return unsettled('fork_peers_unattested', err instanceof Error ? err.message : String(err))
+  }
+  const unattested = [...here.unattested, ...elsewhere.unattested]
+  const unreachable = [...here.unreachable, ...elsewhere.unreachable]
+  const lost = [...unattested, ...unreachable.map(peer => peer.name)]
+  if (lost.length === 0) return { kind: 'admitted', peers: here.bridgeable }
+  const detail = `its bridge cannot carry ${lost.join(', ')}`
+  const [peer, ...peers] = standingContainersOf(unreachable)
+  if (unattested.length > 0 || peer === undefined) return unsettled('fork_peers_unattested', detail)
+  const refusal = {
+    proof: 'peers',
+    reason: 'fork_peers_unreachable',
+    peers: [peer, ...peers],
+  } as const
+  return { kind: 'standing', refusal, detail }
+}
+
+/** Whether an isolated fork of `primary` may launch now ({@link surveyForkIsolation}). */
 export async function admitIsolatedFork(
   io: ForkIo,
   input: IsolatedForkInput,
 ): Promise<IsolatedForkAdmission> {
-  const reach = await forkReachesLiveMount(io, input)
-  if (reach !== null) {
-    console.warn(`[lab] fork of ${input.primary.name} refused: ${reach}`)
-    return { kind: 'unavailable', reason: 'db_env_unrewritable' }
-  }
-  const here = await attestPgForkPeers(io.exec, input)
-  const elsewhere = await refusedOtherNetworkPeers(io.exec, input)
-  const unattested = [...here.unattested, ...elsewhere.unattested]
-  const lost = [...unattested, ...here.unreachable, ...elsewhere.unreachable]
-  if (lost.length === 0) return { kind: 'admitted', peers: here.bridgeable }
-  const why = `its bridge cannot carry ${lost.join(', ')}`
-  console.warn(`[lab] fork of ${input.primary.name} refused: ${why}`)
-  const reason = unattested.length > 0 ? 'fork_peers_unattested' : 'fork_peers_unreachable'
+  const survey = await surveyForkIsolation(io, input)
+  if (survey.kind === 'admitted') return survey
+  console.warn(`[lab] fork of ${input.primary.name} refused: ${survey.detail}`)
+  const reason = survey.kind === 'standing' ? survey.refusal.reason : survey.fault
   return { kind: 'unavailable', reason }
 }
+
+/** The same admission as an `S_0` finding: a standing refusal carries the containers that prove it. */
+export async function findForkIsolation(
+  io: Pick<ForkIo, 'exec'>,
+  input: IsolatedForkInput,
+): Promise<S0Finding> {
+  const survey = await surveyForkIsolation(io, input)
+  switch (survey.kind) {
+    case 'admitted':
+      return { kind: 'forkable' }
+    case 'unsettled':
+      return survey
+    case 'standing':
+      return standingRefusalOf(io, input, survey.refusal)
+    default:
+      return assertNever(survey)
+  }
+}
+
+const standingRefusalOf = (
+  io: Pick<ForkIo, 'exec'>,
+  { runId, primary, signal }: IsolatedForkInput,
+  refusal: StandingRefusal,
+): Promise<RefusedFinding> => standingOnPrimary(io.exec, { runId, primary, refusal, signal })
 
 /** Whether an admitted fork still holds: the same admission, with exactly the peers its bridge already carries. */
 export type ForkReadmission =
   | { readonly kind: 'admitted' }
-  | Extract<IsolatedForkAdmission, { readonly kind: 'unavailable' }>
+  | { readonly kind: 'unavailable'; readonly reason: LabForkFault }
 
 /**
- * Re-run {@link admitIsolatedFork} for a fork admitted with `peers`. Any peer it now refuses arrived after that
- * admission, so a changed peer set is always `fork_peers_unattested`: the topology moved, it did not answer.
+ * Re-run {@link admitIsolatedFork} for a fork admitted with `peers`. Whatever it now refuses arrived after that
+ * admission (a changed peer set is `fork_peers_unattested`): the topology moved, so the answer is always a fault.
  */
 export async function readmitIsolatedFork(
   io: ForkIo,
@@ -209,9 +276,11 @@ export async function readmitIsolatedFork(
   peers: readonly PgForkBridgePeer[],
 ): Promise<ForkReadmission> {
   const again = await admitIsolatedFork(io, input)
-  const drifted = { kind: 'unavailable', reason: 'fork_peers_unattested' } as const
-  if (again.kind === 'unavailable') return again.reason === 'db_env_unrewritable' ? again : drifted
-  return isDeepStrictEqual(again.peers, peers) ? { kind: 'admitted' } : drifted
+  if (again.kind === 'unavailable')
+    return { kind: 'unavailable', reason: checkoutFaultOf(again.reason) }
+  return isDeepStrictEqual(again.peers, peers)
+    ? { kind: 'admitted' }
+    : { kind: 'unavailable', reason: 'fork_peers_unattested' }
 }
 
 /** Every registered engine's packaged socket dirs: a fork of ANY universe refuses a mount at or from one of them. */
@@ -231,20 +300,23 @@ export const OWN_FORK_ROLES: ReadonlySet<string> = new Set([
 
 /**
  * How a fork could reach a live process over its mounts, or null when it cannot: the frozen servers' mounts and socket
- * dirs unioned with every other container's mounts (an unattestable container shares everything); then a read-only mount
+ * dirs unioned with every other container's mounts (a container the engine did not attest settles nothing); then a read-only mount
  * the primary also writes through another one (the fork's two clones would diverge where the live mounts agree); then a
  * primary recreated since its mounts were read. A socket inside a mount never matters: the fork holds a copy of every
  * mount, where it has no listener, whenever the live one appears; the one kind it shares, a read-only volume, has no
  * writer to serve one (and a writer that appears later is a writable pair here, refused on re-admission).
  */
-async function forkReachesLiveMount(io: ForkIo, input: IsolatedForkInput): Promise<string | null> {
+async function liveMountRefusal(
+  io: Pick<ForkIo, 'exec'>,
+  input: IsolatedForkInput,
+): Promise<ForkIsolationRefusal | null> {
   const { runId, primary, primaryMounts, signal } = input
   const protectedIds = new Set([primary.id, ...input.servers.map(s0 => s0.spec.liveId)])
   const others = await otherContainerMounts(io.exec, {
     ...{ runId, primary, protectedIds, signal },
     ownForkRoles: OWN_FORK_ROLES,
   })
-  if (others.kind === 'unattested') return others.detail
+  if (others.kind === 'unattested') return unsettled('fork_mounts_unattested', others.detail)
   const live = input.servers.map(s0 => s0.spec)
   const shared = {
     primaryMounts,
@@ -253,8 +325,8 @@ async function forkReachesLiveMount(io: ForkIo, input: IsolatedForkInput): Promi
     unixSocketDirs: live.flatMap(spec => spec.socketDirs),
     signal,
   }
-  if (await hasSharedServerMount(io.exec, shared, PACKAGED_SOCKET_DIRS))
-    return 'it shares a socket dir or a writable mount with a live container'
+  const reached = shareRefusal(await hasSharedServerMount(io.exec, shared, PACKAGED_SOCKET_DIRS))
+  if (reached !== null) return reached
   const held = [...primaryMounts, ...input.replacedMounts]
   const own = {
     primaryMounts: primaryMounts.filter(m => m.readOnly),
@@ -263,9 +335,51 @@ async function forkReachesLiveMount(io: ForkIo, input: IsolatedForkInput): Promi
     unixSocketDirs: [],
     signal,
   }
-  if (await hasSharedServerMount(io.exec, own, []))
-    return 'the primary can write a mount it also holds read-only'
-  return primaryMountDrift(io.exec, { primary, mounts: held, signal })
+  const rewritten = await hasSharedServerMount(io.exec, own, [])
+  if (rewritten.kind === 'shared') {
+    // Both sides are the primary's own mounts: it alone proves the share.
+    const detail = 'the primary can write a mount it also holds read-only'
+    return { kind: 'standing', refusal: { proof: 'primary', reason: 'live_mount_shared' }, detail }
+  }
+  const unproven = shareRefusal(rewritten)
+  if (unproven !== null) return unproven
+  const drift = await primaryMountDrift(io.exec, { primary, mounts: held, signal })
+  return drift.kind === 'held' ? null : unsettled(drift.fault, drift.detail)
+}
+
+/** What a mount share refuses the fork for, or null: only a sharer that stays makes it standing. */
+function shareRefusal(share: LiveMountShare): ForkIsolationRefusal | null {
+  switch (share.kind) {
+    case 'unshared':
+      return null
+    case 'unattested':
+      return unsettled(share.fault, share.detail)
+    case 'unattestable':
+      return {
+        kind: 'standing',
+        refusal: { proof: 'primary', reason: 'engine_unforkable' },
+        detail: share.detail,
+      }
+    case 'shared': {
+      const detail = 'it shares a socket dir or a writable mount with a live container'
+      if (share.via === 'socket_dir')
+        return {
+          kind: 'standing',
+          refusal: { proof: 'primary', reason: 'live_mount_shared' },
+          detail,
+        }
+      const [peer, ...peers] = standingContainersOf(share.sharers)
+      return peer === undefined
+        ? unsettled('fork_mounts_unattested', `${detail} that is no standing one`)
+        : {
+            kind: 'standing',
+            refusal: { proof: 'peers', reason: 'live_mount_shared', peers: [peer, ...peers] },
+            detail,
+          }
+    }
+    default:
+      return assertNever(share)
+  }
 }
 
 /**

@@ -5,10 +5,11 @@
  *
  *   - a bind source is canonicalized on the host (`.` / `..` / duplicate slashes, then `realpath` of its longest
  *     existing prefix, so a symlink to a live server's directory is that directory), but only on an engine attested to
- *     run on this host (`lab-fork-host-paths.ts`); any other engine's host paths are unattested (shared);
+ *     run on this host (`lab-fork-host-paths.ts`); an engine attested elsewhere has no comparable host path
+ *     (`unattestable`, a standing fact), and one that did not answer settles nothing (`unattested`);
  *   - a named volume is `docker volume inspect`ed: its `Mountpoint`, and the host `device` of a bind-backed local
- *     volume (`type=none` + `o=bind`), join the comparison; a volume on any other driver, or one the engine cannot
- *     attest, fails closed (shared);
+ *     volume (`type=none` + `o=bind`), join the comparison; a volume on any other driver or device is `unattestable`, and
+ *     one the engine failed to inspect is `unattested`;
  *   - a mount targeting (inside, at or above) a packaged or attested socket dir refuses whatever its source, and so
  *     does one whose host source is (inside, at or above) a packaged socket dir (a host server's socket bound in);
  *   - a primary/live pair mounted `readOnly` in both containers never shares (neither side can write there).
@@ -22,12 +23,14 @@
  *
  * A container can vanish after its mounts were attested, taking its volumes along: {@link hasSharedPgMount} drops a
  * volume the engine answers `no such volume` for only when it came from an unprotected container a fresh `ps --all` no
- * longer lists. A missing volume of the primary, of a protected container or of one still listed rejects (refused).
+ * longer lists. A missing volume of the primary, of a protected container or of one still listed is `unattested`.
  */
 import { posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { isSameMount } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
+import { isStandingBeside } from './lab-container-lifecycle.ts'
+import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
 import { attestEngineLocality, canonicalHostPath } from './lab-fork-host-paths.ts'
 import type { EngineLocality } from './lab-fork-host-paths.ts'
@@ -42,20 +45,21 @@ const covers = (outer: string, inner: string): boolean =>
   outer === '/' || inner === outer || inner.startsWith(`${outer}/`)
 const overlaps = (a: string, b: string): boolean => covers(a, b) || covers(b, a)
 
-/** Where a mount's data lives on the host: canonical host paths, or `unattested` (compares as shared). */
+/** Where a mount's data lives on the host: canonical host paths, or none this engine or driver will ever name. */
 type MountSource =
   | { readonly kind: 'host_paths'; readonly paths: readonly string[] }
-  | { readonly kind: 'unattested' }
+  | { readonly kind: 'unattestable' }
 
-/** One named volume as the engine inspects it: a local volume's mountpoint and any `Options`, or unattested. */
+/** One named volume as the engine inspects it: a local volume's mountpoint and any `Options`, or another driver's. */
 type InspectedVolume =
   | { readonly kind: 'local'; readonly mountpoint: string; readonly device: 'none' | HostDevice }
-  | { readonly kind: 'unattested' }
+  | { readonly kind: 'unattestable' }
 /** The host path a bind-backed local volume (`type=none` + `o=bind`) mounts. */
 interface HostDevice {
   readonly path: string
 }
 
+/** Inspect volume `name`; an answer that names no driver, or no mountpoint of a local volume, throws. */
 async function inspectVolume(
   exec: DbPlantExecutor,
   name: string,
@@ -68,42 +72,43 @@ async function inspectVolume(
     readonly Mountpoint?: unknown
     readonly Options?: Readonly<Record<string, unknown>> | null
   }
-  if (
-    doc.Driver !== 'local' ||
-    typeof doc.Mountpoint !== 'string' ||
-    !doc.Mountpoint.startsWith('/')
-  )
-    return { kind: 'unattested' }
+  if (typeof doc.Driver !== 'string' || doc.Driver === '')
+    throw new Error(`volume inspect ${name} named no driver`)
+  if (doc.Driver !== 'local') return { kind: 'unattestable' }
+  if (typeof doc.Mountpoint !== 'string' || !doc.Mountpoint.startsWith('/'))
+    throw new Error(`volume inspect ${name} named no mountpoint`)
   const mountpoint = doc.Mountpoint
   const opts = doc.Options ?? {}
   if (opts.device === undefined) return { kind: 'local', mountpoint, device: 'none' }
   const bind = typeof opts.o === 'string' && opts.o.split(',').includes('bind')
   return bind && typeof opts.device === 'string'
     ? { kind: 'local', mountpoint, device: { path: opts.device } }
-    : { kind: 'unattested' }
+    : { kind: 'unattestable' }
 }
 
+type SettledLocality = Exclude<EngineLocality, { readonly kind: 'unsettled' }>
+
 /**
- * A mount's host data. On an engine not attested to run on this host a bind source (or a volume's bind device) is
- * unattested, while a volume's own mountpoint compares as the engine spells it.
+ * A mount's host data. On an engine attested to run elsewhere a bind source (or a volume's bind device) is
+ * unattestable, while a volume's own mountpoint compares as the engine spells it.
  */
 async function mountSource(
   exec: DbPlantExecutor,
   mount: AttachMount,
-  locality: EngineLocality,
+  locality: SettledLocality,
   signal: AbortSignal,
 ): Promise<MountSource> {
   const local = locality.kind === 'local'
   if (mount.kind === 'bind')
     return local
       ? { kind: 'host_paths', paths: [canonicalHostPath(mount.source)] }
-      : { kind: 'unattested' }
+      : { kind: 'unattestable' }
   const volume = await inspectVolume(exec, mount.name, signal)
-  if (volume.kind === 'unattested') return volume
+  if (volume.kind === 'unattestable') return volume
   if (!local)
     return volume.device === 'none'
       ? { kind: 'host_paths', paths: [posix.normalize(volume.mountpoint)] }
-      : { kind: 'unattested' }
+      : { kind: 'unattestable' }
   const paths = [canonicalHostPath(volume.mountpoint)]
   if (volume.device !== 'none') paths.push(canonicalHostPath(volume.device.path))
   return { kind: 'host_paths', paths }
@@ -117,7 +122,7 @@ async function mountSource(
 async function otherMountSource(
   exec: DbPlantExecutor,
   other: OtherContainerMount,
-  locality: EngineLocality,
+  locality: SettledLocality,
   signal: AbortSignal,
 ): Promise<MountSource | 'vanished'> {
   try {
@@ -130,21 +135,49 @@ async function otherMountSource(
   }
 }
 
-/** Whether two mount sources could share host data: an unattested source overlaps everything. */
-const sourcesOverlap = (a: MountSource, b: MountSource): boolean =>
-  a.kind === 'unattested' ||
-  b.kind === 'unattested' ||
-  a.paths.some(path => b.paths.some(other => overlaps(path, other)))
+const pathsOverlap = (a: readonly string[], b: readonly string[]): boolean =>
+  a.some(path => b.some(other => overlaps(path, other)))
+
+/**
+ * How a fork primary's mounts relate to every live process. `shared` and `unattestable` are what the engine attested
+ * (a sharer that is no standing container aside); `unattested` is a fault of this moment. The caller refuses all but
+ * `unshared`.
+ */
+export type LiveMountShare =
+  | { readonly kind: 'unshared' }
+  /** A mount at, inside or above a socket dir: the primary's own mounts prove it. */
+  | { readonly kind: 'shared'; readonly via: 'socket_dir' }
+  /** The other containers holding the shared data; none when only a frozen server's recorded mounts name it. */
+  | {
+      readonly kind: 'shared'
+      readonly via: 'mount'
+      readonly sharers: readonly SurveyedContainer[]
+    }
+  /** A source this engine (attested on another host) or volume driver never names a host path for. */
+  | { readonly kind: 'unattestable'; readonly detail: string }
+  | {
+      readonly kind: 'unattested'
+      readonly fault: 'fork_engine_locality_unattested' | 'fork_mounts_unattested'
+      readonly detail: string
+    }
+
+const SOCKET_DIR = { kind: 'shared', via: 'socket_dir' } as const
+
+/** One live mount a primary mount is weighed against: another container's, or a frozen server's recorded one. */
+type LiveMount =
+  | { readonly kind: 'container'; readonly mount: AttachMount; readonly from: OtherContainerMount }
+  | { readonly kind: 'frozen_server'; readonly mount: AttachMount }
 
 /**
  * Whether a fork primary's mounts could reach a live server: a mount targeting (inside, at or above) a packaged or
  * attested socket dir, or a mount whose HOST source (canonical bind path, volume mountpoint or bind-backed volume
- * device; an unattestable one shares everything) is at, inside or above a packaged socket dir (a host server's socket,
+ * device) is at, inside or above a packaged socket dir (a host server's socket,
  * e.g. `/var/run/postgresql` bound anywhere), whatever its `readOnly` (a unix socket connects through a read-only
  * mount); or a primary/live mount pair sharing data (the same named volume, or overlapping host sources) where either
  * side is writable. A mutually read-only pair (`readOnly` in both containers, e.g. a shared secrets volume) is not
- * shared: neither container can create a socket inode or mutate a file there. `livePgMounts` are always strict: any
- * volume of theirs the engine cannot inspect rejects; `otherMounts` tolerate only a vanished container's removed volume.
+ * shared: neither container can create a socket inode or mutate a file there. A source with no attestable host path
+ * could be any of them. `livePgMounts` are always strict: any volume of theirs the engine cannot inspect is
+ * `unattested`; `otherMounts` tolerate only a vanished container's removed volume. An abort still rejects.
  */
 export async function hasSharedPgMount(
   exec: DbPlantExecutor,
@@ -157,40 +190,79 @@ export async function hasSharedPgMount(
     readonly signal: AbortSignal
   },
   packagedSocketDirs: readonly string[] = PACKAGED_PG_SOCKET_DIRS,
-): Promise<boolean> {
+): Promise<LiveMountShare> {
   const socketDirs = [...packagedSocketDirs, ...input.unixSocketDirs]
   const { primaryMounts, livePgMounts, otherMounts, signal } = input
-  const liveMounts = [...livePgMounts, ...otherMounts.map(other => other.mount)]
   if (primaryMounts.some(m => socketDirs.some(dir => overlaps(posix.normalize(m.target), dir))))
-    return true
-  const writablePair = (primary: AttachMount, live: AttachMount): boolean =>
-    !primary.readOnly || !live.readOnly
-  const sameVolume = (primary: AttachMount, live: AttachMount): boolean =>
-    primary.kind === 'volume' && live.kind === 'volume' && primary.name === live.name
-  if (primaryMounts.some(p => liveMounts.some(l => sameVolume(p, l) && writablePair(p, l))))
-    return true
-  if (primaryMounts.length === 0) return false
+    return SOCKET_DIR
+  const liveMounts: readonly LiveMount[] = [
+    ...livePgMounts.map(mount => ({ kind: 'frozen_server', mount }) as const),
+    ...otherMounts.map(from => ({ kind: 'container', mount: from.mount, from }) as const),
+  ]
+  const writablePair = (primary: AttachMount, live: LiveMount): boolean =>
+    !primary.readOnly || !live.mount.readOnly
+  const sameVolume = (primary: AttachMount, { mount }: LiveMount): boolean =>
+    primary.kind === 'volume' && mount.kind === 'volume' && primary.name === mount.name
+  const byName = liveMounts.filter(l =>
+    primaryMounts.some(p => sameVolume(p, l) && writablePair(p, l)),
+  )
+  // The engine named the shared volume itself: no host path has to be read to settle a standing sharer.
+  if (byName.some(isStandingShare)) return sharedBy(byName)
+  if (primaryMounts.length === 0) return { kind: 'unshared' }
   const locality = await attestEngineLocality(exec, signal)
-  const live: { readonly mount: AttachMount; readonly source: MountSource }[] = []
-  for (const mount of livePgMounts)
-    live.push({ mount, source: await mountSource(exec, mount, locality, signal) })
-  for (const other of otherMounts) {
-    const source = await otherMountSource(exec, other, locality, signal)
-    if (source !== 'vanished') live.push({ mount: other.mount, source })
+  if (locality.kind === 'unsettled') {
+    const { fault, detail } = locality
+    return { kind: 'unattested', fault, detail }
   }
-  const canonicalDirs = locality.kind === 'local' ? packagedSocketDirs.map(canonicalHostPath) : []
-  const hostSocketDirs: MountSource = {
-    kind: 'host_paths',
-    paths: [...new Set([...packagedSocketDirs, ...canonicalDirs])],
+  const sharers = [...byName]
+  const unattestable: LiveMount[] = []
+  try {
+    const live: { readonly at: LiveMount; readonly source: MountSource }[] = []
+    for (const at of liveMounts) {
+      const source =
+        at.kind === 'container'
+          ? await otherMountSource(exec, at.from, locality, signal)
+          : await mountSource(exec, at.mount, locality, signal)
+      if (source !== 'vanished') live.push({ at, source })
+    }
+    const canonicalDirs = locality.kind === 'local' ? packagedSocketDirs.map(canonicalHostPath) : []
+    const hostSocketDirs = [...new Set([...packagedSocketDirs, ...canonicalDirs])]
+    for (const mount of primaryMounts) {
+      const source = await mountSource(exec, mount, locality, signal)
+      const pairs = live.filter(l => writablePair(mount, l.at))
+      if (source.kind === 'unattestable') {
+        if (hostSocketDirs.length === 0 && pairs.length === 0) continue
+        const why = locality.kind === 'remote' ? locality.detail : 'its volume driver names none'
+        const detail = `its mount at ${mount.target} has no attestable host source: ${why}`
+        return { kind: 'unattestable', detail }
+      }
+      if (pathsOverlap(source.paths, hostSocketDirs)) return SOCKET_DIR
+      for (const { at, source: other } of pairs)
+        if (other.kind === 'unattestable') unattestable.push(at)
+        else if (pathsOverlap(source.paths, other.paths)) sharers.push(at)
+    }
+  } catch (err) {
+    signal.throwIfAborted()
+    return { kind: 'unattested', fault: 'fork_mounts_unattested', detail: errDetail(err) }
   }
-  for (const mount of primaryMounts) {
-    const source = await mountSource(exec, mount, locality, signal)
-    if (packagedSocketDirs.length > 0 && sourcesOverlap(source, hostSocketDirs)) return true
-    if (live.some(l => writablePair(mount, l.mount) && sourcesOverlap(source, l.source)))
-      return true
+  if (sharers.some(isStandingShare)) return sharedBy(sharers)
+  if (unattestable.length > 0) {
+    const detail = 'another container holds a mount with no attestable host source'
+    return unattestable.some(isStandingShare)
+      ? { kind: 'unattestable', detail }
+      : { kind: 'unattested', fault: 'fork_mounts_unattested', detail }
   }
-  return false
+  return sharers.length > 0 ? sharedBy(sharers) : { kind: 'unshared' }
 }
+
+const isStandingShare = (live: LiveMount): boolean =>
+  live.kind === 'container' && live.from.standing
+
+const sharedBy = (sharers: readonly LiveMount[]): LiveMountShare => ({
+  kind: 'shared',
+  via: 'mount',
+  sharers: sharers.flatMap(l => (l.kind === 'container' ? [l.from] : [])),
+})
 
 /**
  * {@link hasSharedPgMount} for any cloned-server engine: the caller passes every registered adapter's packaged socket
@@ -199,8 +271,7 @@ export async function hasSharedPgMount(
 export const hasSharedServerMount = hasSharedPgMount
 
 /** One mount of another container, and whether that container may vanish (`protected`: a live server or the primary). */
-export interface OtherContainerMount {
-  readonly containerId: string
+export interface OtherContainerMount extends SurveyedContainer {
   readonly owner: 'protected' | 'unprotected'
   readonly mount: AttachMount
 }
@@ -275,7 +346,8 @@ function containerMounts(
   const mounts = inspectedMounts(doc, name === '' ? shortId(id) : name)
   if ('unattested' in mounts) return mounts
   const owner = isProtected(id, input.protectedIds) ? 'protected' : 'unprotected'
-  return mounts.map(mount => ({ containerId: id, owner, mount }))
+  const standing = isStandingBeside(labels, input.runId)
+  return mounts.map(mount => ({ containerId: id, standing, owner, mount }))
 }
 
 /** Every container id the engine lists, running or stopped (`ps --all --quiet --no-trunc`). */
@@ -407,11 +479,21 @@ export async function writerFreeVolumes(
   return free
 }
 
+/** Whether the live primary still is the one a fork's mounts were read from. */
+export type PrimaryMountDrift =
+  | { readonly kind: 'held' }
+  | {
+      readonly kind: 'moved'
+      readonly fault: 'fork_primary_drifted' | 'fork_mounts_unattested'
+      readonly detail: string
+    }
+
 /**
- * How the live primary differs from the one the fork's mounts were read from, or null when it does not: the engine must
+ * How the live primary differs from the one the fork's mounts were read from: the engine must
  * still answer container `primary.id` under `primary.name`, holding every one of `mounts` with the same source, target
- * and access. A stack that recreated its primary (a `:ro` mount turned `rw`) or an unreadable one is drift (an abort
- * still rejects). Mounts the primary holds beyond `mounts` (its FS sentinel, an anonymous image volume) are not drift.
+ * and access. A stack that removed or recreated its primary (a `:ro` mount turned `rw`) drifted; one the engine failed to
+ * inspect is unattested (an abort still rejects). Neither is a standing fact of the target. Mounts the primary holds
+ * beyond `mounts` (its FS sentinel, an anonymous image volume) are not drift.
  */
 export async function primaryMountDrift(
   exec: DbPlantExecutor,
@@ -420,8 +502,12 @@ export async function primaryMountDrift(
     readonly mounts: readonly AttachMount[]
     readonly signal: AbortSignal
   },
-): Promise<string | null> {
+): Promise<PrimaryMountDrift> {
   const { primary, signal } = input
+  const moved = (
+    fault: Extract<PrimaryMountDrift, { kind: 'moved' }>['fault'],
+    detail: string,
+  ): PrimaryMountDrift => ({ kind: 'moved', fault, detail })
   const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', primary.id]
   assertSandboxRuleArgv(argv, 'lab')
   let doc: Record<string, unknown>
@@ -429,21 +515,23 @@ export async function primaryMountDrift(
     doc = asRecord(JSON.parse((await exec.run(argv, signal)).trim()) as unknown)
   } catch (err) {
     signal.throwIfAborted()
-    return `primary ${primary.name} is unattested: ${errDetail(err)}`
+    const fault = containerGone(err) ? 'fork_primary_drifted' : 'fork_mounts_unattested'
+    return moved(fault, `primary ${primary.name} is unattested: ${errDetail(err)}`)
   }
   if (!isId(asString(doc.Id), primary.id) || inspectedName(doc) !== primary.name)
-    return `primary ${primary.name} was replaced`
+    return moved('fork_primary_drifted', `primary ${primary.name} was replaced`)
   const inspected = inspectedMounts(doc, primary.name)
-  if ('unattested' in inspected) return inspected.unattested
+  if ('unattested' in inspected) return moved('fork_mounts_unattested', inspected.unattested)
   const onHost = (m: AttachMount): AttachMount =>
     m.kind === 'bind' ? { ...m, source: canonicalHostPath(m.source) } : m
   const held = inspected.map(onHost)
   const drifted = input.mounts
     .map(onHost)
     .find(m => !held.some(h => isSameMount(h, m) && h.readOnly === m.readOnly))
-  return drifted === undefined
-    ? null
-    : `primary ${primary.name} no longer holds its ${drifted.readOnly ? 'read-only' : 'writable'} mount at ${drifted.target}`
+  if (drifted === undefined) return { kind: 'held' }
+  const access = drifted.readOnly ? 'read-only' : 'writable'
+  const lost = `primary ${primary.name} no longer holds its ${access} mount at ${drifted.target}`
+  return moved('fork_primary_drifted', lost)
 }
 
 /** {@link otherContainerMounts}' single-pass fallback after a batched `inspect` answered `no such` container. */

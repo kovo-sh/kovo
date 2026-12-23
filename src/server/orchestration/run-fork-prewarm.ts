@@ -3,7 +3,9 @@
  * settled, the run's fork universe freezes its `S_0` and boots ONE hot standby fork in the background, so Turn 1's
  * `kovo.fork()` checks out a warm fork instead of paying the freeze + boot. The standby lives while the run signal is
  * live and until `stop()` (session close, before the Tier 2 Judged pass); a prewarm failure or `unavailable` outcome
- * is an event, never a run failure (an explicit `fork()` still surfaces the real error). Session teardown disposes attach + booted forks.
+ * is an event, never a run failure (an explicit `fork()` still surfaces the real error). The same start attests whether
+ * the target can be forked at all (`LabForkPort.forkability`), reported once as `lab.fork.s0_forkability_attested`
+ * (an unsettled reading as `lab.fork.s0_forkability_unsettled`: the next checkout asks again). Session teardown disposes attach + booted forks.
  */
 import { assertNever } from '../../shared/run-status.ts'
 import type { RunScopeDrainReport } from '../core/ports/run-graph.ts'
@@ -14,7 +16,7 @@ import type { LabForkPort } from '../runtime/lab/lab-fork-router.ts'
 import type { ProveForkUniversePort } from '../verify/coding-prove/prove-host-ports.ts'
 import type { RunSession, TurnSource } from './run-session.ts'
 
-/** The run's fork universe as the session holds it: the prove-host port plus the lab router's standby `prewarm`. */
+/** The run's fork universe as the session holds it: the prove-host port plus the lab router's `forkability` and standby `prewarm`. */
 type RunForkUniverse =
   | { readonly kind: 'bound'; readonly port: LabForkPort }
   | Extract<ProveForkUniversePort, { readonly kind: 'unavailable' }>
@@ -79,7 +81,7 @@ export function startRunForkPrewarm(input: {
   }
   const startedAt = now()
   event('fork_prewarm.started', 'Fork universe prewarm started (S_0 freeze + hot standby).', {})
-  const done = forkUniverse.port.prewarm(signal).then(
+  const prewarmed = forkUniverse.port.prewarm(signal).then(
     outcome => {
       const elapsedMs = now() - startedAt
       switch (outcome.kind) {
@@ -107,6 +109,40 @@ export function startRunForkPrewarm(input: {
         })
     },
   )
+  // Asked after `prewarm`, so both share the one start.
+  const attested = forkUniverse.port.forkability(signal).then(
+    reading => {
+      switch (reading.kind) {
+        case 'attested': {
+          const { value, trialContainerSpawns } = reading
+          const verdict =
+            value.kind === 'forkable'
+              ? { forkability: value.kind, s0Epoch: value.s0Epoch }
+              : { forkability: value.kind, standingReason: value.standingReason }
+          return event('lab.fork.s0_forkability_attested', `Target is ${value.kind} at S_0.`, {
+            ...verdict,
+            trial_container_spawns: trialContainerSpawns,
+          })
+        }
+        case 'unsettled':
+          return event('lab.fork.s0_forkability_unsettled', 'Target forkability is unsettled.', {
+            fault: reading.fault,
+            detail: reading.detail,
+          })
+        default:
+          return assertNever(reading)
+      }
+    },
+    (err: unknown) => {
+      // Only the prewarm's own abort rejects a reading: its release event already says so.
+      if (!signal.aborted)
+        event('lab.fork.s0_forkability_unsettled', 'Target forkability is unsettled.', {
+          fault: 'not_started',
+          detail: messageOf(err),
+        })
+    },
+  )
+  const done = Promise.all([prewarmed, attested]).then(() => undefined)
   return { stop: () => stopCtrl.abort(new Error('run session closed')), done }
 }
 
