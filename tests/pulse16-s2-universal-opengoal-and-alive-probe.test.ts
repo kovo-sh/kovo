@@ -319,6 +319,7 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
     ])
   }
   const rbacJudge = judge('intra_tenant_rbac')
+  const rbacRunScope = {}
   // The real settlement's own witness broker (`ensureParentCollectionWitness`) runs inside it, AFTER the probe.
   const rbac: Candidate = {
     oracle: 'intra_tenant_rbac',
@@ -331,6 +332,7 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
         unresolved: 'no_witness_for_probe_persona',
         witnesses: [],
         ownerCredKey: 'owner',
+        runScope: rbacRunScope,
         port: memberAlive,
         onCounter: () => {},
       })

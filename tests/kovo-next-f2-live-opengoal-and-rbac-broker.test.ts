@@ -380,6 +380,7 @@ describe('(2) one-shot parent-collection GET witness pair', () => {
       unresolved: 'sibling_path_not_prefix' as const,
       witnesses: [],
       ownerCredKey: 'owner',
+      runScope: {},
       port,
       onCounter: (n: string) => void counters.push(n),
     }
@@ -405,6 +406,7 @@ describe('(2) one-shot parent-collection GET witness pair', () => {
       unresolved: 'no_witness_for_probe_persona',
       witnesses: [],
       ownerCredKey: 'owner',
+      runScope: {},
       port: loopbackPort(origin, req => void sent.push(req)),
       onCounter: () => {},
     })
@@ -416,7 +418,7 @@ describe('(2) one-shot parent-collection GET witness pair', () => {
     const origin = await startApp(t, new Set(['owner']))
     const sent: AliveProbeRequest[] = []
     const port = loopbackPort(origin, req => void sent.push(req))
-    const base = { witnesses: [], ownerCredKey: 'owner', port, onCounter: () => {} }
+    const base = { witnesses: [], ownerCredKey: 'owner', runScope: {}, port, onCounter: () => {} }
     const cases = [
       [probeOf(origin, `${COLLECTION}/settings`), 'no_denial_witnesses', 'no_concrete_id_leaf'],
       [probeOf(origin, '/rep-42'), 'no_denial_witnesses', 'no_concrete_id_leaf'],
@@ -441,6 +443,7 @@ test('(3) a query-framed GET probe arms the read-framing witness on a dominance-
     unresolved: 'no_witness_for_probe_persona',
     witnesses: [],
     ownerCredKey: 'owner',
+    runScope: {},
     port,
     onCounter: () => {},
   })
@@ -455,6 +458,7 @@ test('(3) a query-framed GET probe arms the read-framing witness on a dominance-
     unresolved: 'no_witness_for_probe_persona',
     witnesses: [],
     ownerCredKey: 'owner',
+    runScope: {},
     port,
     onCounter: () => {},
   })
@@ -1062,6 +1066,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
     unresolved: 'no_witness_for_probe_persona',
     witnesses: [],
     ownerCredKey: 'owner',
+    runScope: {},
     port: memberAlive,
     onCounter: () => {},
   })

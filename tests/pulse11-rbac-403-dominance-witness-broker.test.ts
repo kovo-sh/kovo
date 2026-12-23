@@ -198,9 +198,15 @@ test('(a) a recorded read 403 replayed as the outranking peer pairs and resolves
   if (out.live.kind === 'bound') assert.equal(out.live.premise.kind, 'dynamic_sibling_denial')
 })
 
+/** The dominance replay, then the next-round parent-collection arm, which stops at the refused owner. */
+const REFUSED_OWNER_READS = [
+  ['GET', 'owner', ENTITY],
+  ['GET', 'owner', '/api/projects'],
+]
+
 test('(b) clean twin: the peer is refused too -> no pair, the premise stays unresolved', async () => {
   const { out, sent, counters } = await scenario(403)
-  assert.deepEqual(pathsOf(sent), [['GET', 'owner', ENTITY]])
+  assert.deepEqual(pathsOf(sent), REFUSED_OWNER_READS)
   assert.equal(counters.get('coding_prove.rbac.dominance_pair.denied'), 1)
   assert.ok(out)
   assert.notEqual(out.unresolved, null)
@@ -236,7 +242,7 @@ test('(e) empty witness ledger: the higher declared-rank peer replays the 403 re
 
 test('(e) clean twin: empty ledger, the declared-rank peer is refused too -> unresolved fail closed', async () => {
   const { out, sent, counters } = await scenario(403, [], 'production')
-  assert.deepEqual(pathsOf(sent), [['GET', 'owner', ENTITY]])
+  assert.deepEqual(pathsOf(sent), REFUSED_OWNER_READS)
   assert.equal(counters.get('coding_prove.rbac.dominance_pair.denied'), 1)
   assert.ok(out)
   assert.notEqual(out.unresolved, null)

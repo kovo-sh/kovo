@@ -5,7 +5,7 @@
  *     each hop carries an attested fingerprint, auth generation and wire seq; a superseded generation, an ambiguous
  *     fingerprint, a truncated body or a non-fresh ledger never feeds it.
  *   - `ensurePreProbeRoleWitness`: over a real 127.0.0.1 server, a GET read-framing gap brokers exactly one owner read and
- *     one member read of the query-stripped probe path; every other shape (cookie-mutating GET, retired parent-entity
+ *     one member read of the query-stripped probe path; every other shape (session-ending GET, retired parent-entity
  *     child route, resolved premise, repeat attempt) sends nothing extra.
  */
 import assert from 'node:assert/strict'
@@ -195,7 +195,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
   const persona = String(req.headers['x-test-persona'] ?? '')
   const path = req.url ?? '/'
   hits.push({ persona, path })
-  if (path.startsWith('/api/session-bump')) res.setHeader('set-cookie', 'sid=rotated; Path=/')
+  if (path.startsWith('/api/session-end')) res.setHeader('set-cookie', 'sid=; Path=/; Max-Age=0')
   const deny = persona === 'member' || (persona === 'admin' && path.startsWith('/api/locked'))
   res.writeHead(deny ? 403 : 200, JSON_HDR)
   res.end(deny ? '{"error":"forbidden"}' : '{"id":1}')
@@ -237,12 +237,13 @@ const boundPort = (): RbacMemberAlivePort => ({
   send: loopbackSend,
   budgetMs: () => 2000,
 })
-const probe = (pathAndQuery: string, over: { method?: string; setCookie?: boolean } = {}) => ({
+const probe = (pathAndQuery: string, over: { method?: string; clearCookie?: boolean } = {}) => ({
   origin: ORIGIN,
   method: over.method ?? 'GET',
   pathAndQuery,
   actorPersona: 'member',
-  responseHeaders: over.setCookie ? { ...JSON_HDR, 'set-cookie': 'sid=x' } : JSON_HDR,
+  status: 200,
+  responseHeaders: over.clearCookie ? { ...JSON_HDR, 'set-cookie': 'sid=; Max-Age=0' } : JSON_HDR,
 })
 async function armOnce(
   p: ReturnType<typeof probe>,
@@ -255,6 +256,7 @@ async function armOnce(
     unresolved: 'read_premise_no_same_handler_denial',
     witnesses: [],
     ownerCredKey: 'admin',
+    runScope: {},
     port: boundPort(),
     onCounter: c => counters.push(c),
     ...over,
@@ -264,8 +266,8 @@ async function armOnce(
 
 describe('RBAC pre-probe witness armer', () => {
   test('a GET read-framing gap brokers owner then member reads of the query-stripped probe path, once', async () => {
-    const port = boundPort()
-    const first = await armOnce(probe('/api/reports/7?view=full'), { port })
+    const runScope = {}
+    const first = await armOnce(probe('/api/reports/7?view=full'), { runScope })
     assert.equal(first.out.kind, 'brokered')
     assert.ok(first.out.kind === 'brokered' && first.out.memberStatus === 403)
     assert.deepEqual(first.sent, [
@@ -273,17 +275,17 @@ describe('RBAC pre-probe witness armer', () => {
       { persona: 'member', path: '/api/reports/7' },
     ])
     assert.deepEqual(first.counters, ['coding_prove.auto_armer.rbac_witness_brokered'])
-    // Zero automatic re-proof loops: the same target on the same run port never re-brokers.
-    const again = await armOnce(probe('/api/reports/7?view=full'), { port })
+    // Zero automatic re-proof loops: the same target in the same run never re-brokers.
+    const again = await armOnce(probe('/api/reports/7?view=full'), { runScope })
     assert.deepEqual(again.out, { kind: 'not_armed', reason: 'already_attempted' })
     assert.equal(again.sent.length, 0)
   })
 
-  test('cookie-mutating GETs are never armed past the first cookie', async () => {
-    const probeCookie = await armOnce(probe('/api/reports/8?view=full', { setCookie: true }))
+  test('session-ending GETs are never armed past the first cleared cookie', async () => {
+    const probeCookie = await armOnce(probe('/api/reports/8?view=full', { clearCookie: true }))
     assert.deepEqual(probeCookie.out, { kind: 'not_armed', reason: 'cookie_mutating_read' })
     assert.equal(probeCookie.sent.length, 0)
-    const ownerCookie = await armOnce(probe('/api/session-bump?view=full'))
+    const ownerCookie = await armOnce(probe('/api/session-end?view=full'))
     assert.equal(ownerCookie.out.kind, 'owner_cookie_mutating')
     assert.deepEqual(
       ownerCookie.sent.map(h => h.persona),

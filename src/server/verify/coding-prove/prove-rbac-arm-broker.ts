@@ -467,6 +467,7 @@ export async function completeRbacCausalArms(
     unresolved: resolved.unresolved,
     witnesses,
     ownerCredKey: replayOwnerOf(deps, probe.actorPersona, tenant, outranks),
+    runScope: ledger.dispatchOrderOf,
     port: deps.memberAlive,
     onCounter: (name: string) => deps.onCounter(name),
   }
@@ -540,6 +541,7 @@ export async function brokerPreProbeRoleRestriction(
       probe,
       ownerCredKeyOf: () =>
         replayOwnerOf(deps, probe.actorPersona, tenant, settlementPersonaOrder(deps).outranks),
+      runScope: roleWitnesses.dispatchOrderOf,
       port: memberAlive,
       onCounter: name => deps.onCounter(name),
     })
