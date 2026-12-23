@@ -134,6 +134,10 @@ export async function copyMountIntoLabVolumeClone(
 /** `cp`'s status once it walked the whole source but could not copy some entry (a killed `cp` exits 128 + n). */
 const CP_PARTIAL_EXIT_CODE = 1
 
+const CP_SOURCE_GONE =
+  // @syntactic-regex: wire-grammar coreutils / busybox `cp` stderr for a source operand that is gone (ENOENT)
+  /^cp: (?:cannot|can't) (?:stat|open) '([^']+)'(?: for reading)?: No such file or directory\r?$/
+
 /**
  * Whether a failed copy is whole but for the warm pool's own files, unlinked between `cp`'s directory read and its
  * stat / open of them: `cp` ran to its end, and every line it printed is an ENOENT on such a file under the source.
@@ -146,12 +150,7 @@ function onlyPoolScratchVanished(err: unknown): boolean {
     .slice(at)
     .split('\n')
     .every(line => {
-      // @syntactic-regex: wire-grammar coreutils / busybox `cp` stderr for a source operand that is gone (ENOENT)
-      const gone =
-        /^cp: (?:cannot|can't) (?:stat|open) '([^']+)'(?: for reading)?: No such file or directory\r?$/.exec(
-          line,
-        )
-      const path = gone?.[1]
+      const path = CP_SOURCE_GONE.exec(line)?.[1]
       return (
         path !== undefined &&
         path.startsWith(`${LAB_VOLUME_CLONE_SOURCE}/`) &&
