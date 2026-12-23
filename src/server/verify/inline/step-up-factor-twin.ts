@@ -184,13 +184,16 @@ const PROTOCOL_RESPONSE_FIELDS: ReadonlySet<string> = new Set([
   'www-authenticate',
 ])
 
-/** One value folded for echo comparison: Unicode-normalized, caseless, no leading zeros or separators. */
-const foldedValue = (v: string): string =>
-  v
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/(?<!\d)0+(?=\d)/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, '')
+/** Echo comparison: caseless, digit runs by numeric value (no leading zeros), punctuation ignored. */
+const ECHO_COLLATOR = new Intl.Collator('en', {
+  usage: 'search',
+  sensitivity: 'accent',
+  numeric: true,
+  ignorePunctuation: true,
+})
+
+// @syntactic-regex: wire-grammar RFC 9110 §5.6 (whitespace, list, parameter and quoted-string delimiters)
+const FIELD_VALUE_DELIMITERS = /[\s;,="]+/
 
 /**
  * Whether `challenge` restates the `presented` value: verbatim inside it, or as the whole field or one of its tokens
@@ -198,11 +201,11 @@ const foldedValue = (v: string): string =>
  */
 function echoesPresented(challenge: string, presented: string): boolean {
   if (challenge.toLowerCase().includes(presented.toLowerCase())) return true
-  const folded = foldedValue(presented)
-  return [challenge, ...challenge.split(/[\s;,="']+/)].some(token => {
-    if (token === '') return false
-    return (folded !== '' && foldedValue(token) === folded) || Number(token) === Number(presented)
-  })
+  return [challenge, ...challenge.split(FIELD_VALUE_DELIMITERS)].some(
+    token =>
+      token !== '' &&
+      (ECHO_COLLATOR.compare(token, presented) === 0 || Number(token) === Number(presented)),
+  )
 }
 
 /**
