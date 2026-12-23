@@ -509,7 +509,10 @@ test('@kernel D2 substring clean twins: an open field, an unmasked post-read or 
     ],
     [
       'post-probe member read case-folding the marker',
-      { ...SUBSTRING, memberAfterRec: { ...MASKED.memberAfterRec, internalNote: P_MARK.toUpperCase() } },
+      {
+        ...SUBSTRING,
+        memberAfterRec: { ...MASKED.memberAfterRec, internalNote: P_MARK.toUpperCase() },
+      },
       'field_mask_actor_exposed',
     ],
     [
