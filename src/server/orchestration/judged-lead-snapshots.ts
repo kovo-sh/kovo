@@ -10,6 +10,9 @@
  *   hash-verified sealed-body resolver. A body that cannot be verified rides as its clipped preview under the broker cut mark (the wire gate then refuses it). No model claim, label or prior
  *   judgment enters the capsule (raw wire facts only); the host wire gate (`checkTier2WireGate`) decides whether it
  *   can reach the attorney at all.
+ * No kernel judged an `explore_unproved` read, so its capsule carries the run's own host-attested pollution as its reason
+ * code (`runPollutionOf`): a sealed attempt rejected on a grant / role change, or a persona of the capsule whose recorded
+ * 403 / 2xx answers flipped across a served write. The wire gate then abstains.
  * An unreadable capsule or a missing cited exchange resolves `null`: that lead stays Tier 3 Suspected.
  */
 import { BROKER_CUT_MARK_HEADER } from '../core/http/stream-horizon.ts'
@@ -17,6 +20,12 @@ import type { StoredVerificationLead } from '../storage/repos/verification-leads
 import type { KisExchangeReader } from '../store.ts'
 import { tryParseJson } from '../verify/coding-prove/support/json-leaves.ts'
 import { alternateWitnessIdsOf } from '../verify/policy-corroboration/attorney-runner.ts'
+import {
+  authorityPollutionOf,
+  PERSONA_AUTHORITY_CHANGED,
+  personasWithChangedAuthority,
+  RUN_CAPSULE_UNREADABLE,
+} from '../verify/policy-corroboration/state-pollution.ts'
 import { isSameOperation } from '../verify/policy-corroboration/wire-facts.ts'
 import {
   readKernelInputSnapshot,
@@ -88,6 +97,7 @@ function exploreUnprovedSnapshotOf(
   lead: StoredVerificationLead,
   readExchange: (id: string) => StoredExchange | null,
   personaOf: (handle: string) => KisPersona,
+  runPollutionOf: (handles: readonly string[]) => string | null,
 ): KernelInputSnapshotV1 | null {
   const [probeId, ...witnessIds] = lead.exchangeIds
   if (probeId === undefined) return null
@@ -101,12 +111,13 @@ function exploreUnprovedSnapshotOf(
   const handles = [
     ...new Set(facts.flatMap(f => (f.actorPersona === null ? [] : [f.actorPersona]))),
   ]
+  const reasonCode = runPollutionOf(handles)
   return {
     schemaVersion: 1,
     oracle: EXPLORE_UNPROVED,
     opId: null,
     outcome: 'rejected',
-    reasonCode: null,
+    reasonCode,
     failedStage: null,
     facts,
     personas: handles.map(personaOf),
@@ -121,7 +132,7 @@ function exploreUnprovedSnapshotOf(
     policyPremise: null,
     verdict: {
       confirmed: false,
-      reasonCode: null,
+      reasonCode,
       rejectedBy: null,
       reason: 'explore_unproved: no prove round sealed this operation',
     },
@@ -148,6 +159,26 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
   // The run's recorded exchange ids, read once on first explore use: an uncited / absent id resolves `null` (the lead
   // stays Tier 3), while a genuine store fault from `getExchange` still propagates (the pass settles `failed`).
   let recorded: ReadonlySet<string> | null = null
+  // The run's host-attested authority pollution, read once on first explore use.
+  let pollution: { readonly code: string | null; readonly changed: ReadonlySet<string> } | null =
+    null
+  const sealedPollution = (): string | null => {
+    for (const row of storage.listKernelInputSnapshots(runId)) {
+      reader ??= storage.createKisExchangeReader(runId)
+      const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
+      const code = read.ok ? authorityPollutionOf(read.snapshot) : RUN_CAPSULE_UNREADABLE
+      if (code !== null) return code
+    }
+    return null
+  }
+  const runPollutionOf = (handles: readonly string[]): string | null => {
+    pollution ??= {
+      code: sealedPollution(),
+      changed: personasWithChangedAuthority(storage.findingsRepo.listRunBrokerOriginRows(runId)),
+    }
+    if (pollution.code !== null) return pollution.code
+    return handles.some(h => pollution?.changed.has(h)) ? PERSONA_AUTHORITY_CHANGED : null
+  }
   const readExchange = (id: string): StoredExchange | null => {
     recorded ??= new Set(storage.findingsRepo.listRunBrokerOriginRows(runId).map(r => r.id))
     return recorded.has(id) ? storage.getExchange(runId, id) : null
@@ -156,7 +187,7 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
     snapshotOf: lead => {
       if (lead.kisSnapshotId === null)
         return lead.admitClass === EXPLORE_UNPROVED
-          ? exploreUnprovedSnapshotOf(lead, readExchange, personaOf)
+          ? exploreUnprovedSnapshotOf(lead, readExchange, personaOf, runPollutionOf)
           : null
       json ??= new Map(
         storage
@@ -174,6 +205,7 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
       reader?.dispose()
       json = null
       recorded = null
+      pollution = null
     },
   }
 }

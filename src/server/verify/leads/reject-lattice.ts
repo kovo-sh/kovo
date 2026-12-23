@@ -207,6 +207,9 @@ function prefixedKernelLiteral(c: string): string | null {
   return null
 }
 
+/** The kernel literal a runtime reject code spells: its `<oracleId>_` protocol-state prefix stripped, else itself. */
+export const bareKernelRejectCode = (code: string): string => prefixedKernelLiteral(code) ?? code
+
 /** True when the code is explicitly classified (kernel table, refuted table, or host table); used by totality checks. */
 export function isClassifiedRejectCode(code: string): boolean {
   const c = code.trim().toLowerCase()

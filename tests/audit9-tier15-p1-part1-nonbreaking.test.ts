@@ -390,13 +390,13 @@ test('F20: a sealed exchange is never a recorded row for a later pass over the s
   const current = storage.run(run.id)
   const candidate = current.candidates[0]!
   const worker = storage.makeWorker(current, 'investigation', candidate, 'worker-1', 'Work')
-  const rowOf = (status: number): string =>
+  const rowOf = (status: number, origin = ORIGIN): string =>
     storage.recordExchange({
       runId: run.id,
       assignmentId: worker.id,
       scopeRevision: 1,
-      origin: ORIGIN,
-      finalOrigin: ORIGIN,
+      origin,
+      finalOrigin: origin,
       redirectOrigins: [],
       method: 'GET',
       pathAndQuery: '/api/orgs/org-a',
@@ -418,4 +418,7 @@ test('F20: a sealed exchange is never a recorded row for a later pass over the s
   )
   await explore(recorder.adjudicator)
   assert.deepEqual(recorded(), [scanned], 'the live refusal is no probe-time fact')
+  // Record order holds across origins: the pass orders a write on one origin against reads on another.
+  const interleaved = [rowOf(200, 'http://zz.test'), rowOf(200, 'http://aa.test'), rowOf(200)]
+  assert.deepEqual(recorded(), [scanned, ...interleaved])
 })
