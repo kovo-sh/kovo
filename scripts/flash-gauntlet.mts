@@ -8,6 +8,10 @@
  *   node scripts/flash-gauntlet.mts --mode smoke [--json]           $0 wire probes, 127.0.0.1 only
  *   node scripts/flash-gauntlet.mts --mode smoke --preset fast      the curated 5-case fast subset (FAST_PRESET)
  *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan --local-lab --worker-concurrency 1`
+ *   node scripts/flash-gauntlet.mts --freeze-from <summary.json>     freeze a live miss / review P0 into cases/<slug>.mts
+ *
+ * freeze (`scripts/lib/flash-gauntlet/case-freezer.mts`): a 100% synthetic case, written only after the fixture-
+ *   contamination + OSS-leak scans pass AND a staged `$0` smoke run of it passes the gate; `--dry-run` writes nothing.
  *
  * smoke: every case's deterministic probe certifies the contrast (vulnerable leaks, clean twin holds), and every
  *   owner-scoped decoy of the clean twin is probed cross-principal (it must hold).
@@ -27,6 +31,11 @@ import { writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  type FreezeRequest,
+  formatFreezeOutcome,
+  freezeCase,
+} from './lib/flash-gauntlet/case-freezer.mts'
 import { assertNever, type GateReason, type GauntletReport } from './lib/flash-gauntlet/gate.mts'
 import {
   type CaseSelection,
@@ -42,7 +51,9 @@ const USAGE = `Usage: node scripts/flash-gauntlet.mts --mode smoke|live [--json]
   cases:  [--cases <csv> | --pick <n> | --preset fast] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
   live:   [--concurrency <n>=4] [--budget-usd <n>=0.05 per scan] [--timeout-sec <n>=60 per scan]
           [--kovo-cli <path>=scripts/cli.ts] [--data-dir <operator data dir>] [--out-dir <dir>]
-  smoke:  [--timeout-sec <n>=60 per cell: AbortSignal.timeout on every probe request]`
+  smoke:  [--timeout-sec <n>=60 per cell: AbortSignal.timeout on every probe request]
+       node scripts/flash-gauntlet.mts --freeze-from <summary.json> [--case-id <slug>] [--cases-dir <dir>] [--dry-run]
+          [--private-targets <file>] [--json]   (live-miss/v1 or review-p0/v1 summary; exit 1 = rejected, 0 files)`
 
 /**
  * `--preset fast`: the curated 5-case loop (2 planted pairs + 3 clean-twin FP traps). One planted cross-user object read,
@@ -58,6 +69,7 @@ const FAST_PRESET: readonly string[] = [
 
 type Parsed =
   | { readonly kind: 'run'; readonly opts: GauntletOptions }
+  | { readonly kind: 'freeze'; readonly req: FreezeRequest; readonly json: boolean }
   | { readonly kind: 'usage'; readonly message: string }
 
 function positive(flag: string, raw: string): number {
@@ -78,6 +90,10 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
   let casesDir = DEFAULT_CASES_DIR
   let dataDir = process.env.KOVO_DATA_DIR || join(homedir(), 'guardian-data')
   let outDir: string | null = null
+  let freezeFrom: string | null = null
+  let caseId: string | null = null
+  let dryRun = false
+  let privateTargets: string | null = null
   try {
     for (let i = 0; i < argv.length; i += 1) {
       const flag = argv[i]
@@ -120,6 +136,10 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
       else if (flag === '--cases-dir') casesDir = resolve(value())
       else if (flag === '--data-dir') dataDir = resolve(value())
       else if (flag === '--out-dir') outDir = resolve(value())
+      else if (flag === '--freeze-from') freezeFrom = resolve(value())
+      else if (flag === '--case-id') caseId = value()
+      else if (flag === '--dry-run') dryRun = true
+      else if (flag === '--private-targets') privateTargets = resolve(value())
       else if (flag === '-h' || flag === '--help') return { kind: 'usage', message: USAGE }
       else throw new Error(`unknown flag ${flag}`)
     }
@@ -129,6 +149,20 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
       message: `${err instanceof Error ? err.message : String(err)}\n${USAGE}`,
     }
   }
+  if (freezeFrom !== null) {
+    if (mode !== null)
+      return { kind: 'usage', message: `--freeze-from and --mode are exclusive\n${USAGE}` }
+    return {
+      kind: 'freeze',
+      req: { inputPath: freezeFrom, caseId, casesDir, dryRun, privateTargets },
+      json,
+    }
+  }
+  if (caseId !== null || dryRun || privateTargets !== null)
+    return {
+      kind: 'usage',
+      message: `--case-id, --dry-run and --private-targets need --freeze-from\n${USAGE}`,
+    }
   if (mode === null) return { kind: 'usage', message: `--mode is required\n${USAGE}` }
   return {
     kind: 'run',
@@ -209,12 +243,22 @@ const PROCESS_IO: GauntletIo = {
   stderr: text => void process.stderr.write(text),
 }
 
-/** Exit code: 0 gate pass, 1 gate fail, 2 usage. */
+/** Exit code: 0 gate pass (freeze: written / dry run), 1 gate fail (freeze: rejected, nothing written), 2 usage. */
 export async function main(argv: readonly string[], io: GauntletIo = PROCESS_IO): Promise<number> {
   const parsed = parseGauntletArgs(argv)
   if (parsed.kind === 'usage') {
     io.stderr(`${parsed.message}\n`)
     return 2
+  }
+  if (parsed.kind === 'freeze') {
+    const outcome = await freezeCase(parsed.req)
+    const text = formatFreezeOutcome(outcome)
+    if (parsed.json) {
+      io.stderr(text)
+      io.stdout(`${JSON.stringify(outcome)}\n`)
+    } else if (outcome.kind === 'rejected') io.stderr(text)
+    else io.stdout(text)
+    return outcome.kind === 'rejected' ? 1 : 0
   }
   const opts = parsed.opts
   process.once('SIGINT', interruptGauntlet)
