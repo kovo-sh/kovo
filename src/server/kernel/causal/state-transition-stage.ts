@@ -32,7 +32,7 @@ import {
   entityBoundAt,
   readCodecPath,
   sameCodecPath,
-  type EntityBinding,
+  type EntityBindResult,
 } from './entity-binding.ts'
 import { sameLeaf } from './delta-witness.ts'
 import { restActionReadbackUnbound } from './rest-action-binding.ts'
@@ -196,7 +196,7 @@ export function smallDomainStage(
         : {}),
     })
   if (!r.ok) return miss(r.reject)
-  if (judged.ok && afterServedBeforeProbe(p, probe, e, after, judged.binding))
+  if (afterServedBeforeProbe(p, probe, e, after, judged))
     return miss('effect_precedes_probe')
   const acceptance = mintPrgAcceptance(p, probe, r)
   const anon = dischargeNegControl(
@@ -294,24 +294,27 @@ function postReadArms(p: FactEvidenceProjection, readback: CustodyArm): readonly
 
 const SERVED_EARLY = need({ kind: 'before', a: 'read', b: 'probe' }, 'unbound')
 const SERVED_PRIOR = need({ kind: 'before', a: 'read', b: 'anchor' }, 'unbound')
+const SAME_READ = need({ kind: 'same', a: 'read', b: 'readback', axis: ROUND_REQUEST }, 'unbound')
 
 /**
- * R3-05 (`state-race-safe-get-served-flip-before-probe`): some sealed exchange served a whole document binding the
- * entity whose field already reads the owner's after leaf, wholly before the probe was sent and not provably before the
- * owner's last pre-probe read (the re-read, else the baseline). Any method counts (a "safe" `GET` may flip state), so
- * the observed transition was on the wire before the probe and nothing the probe did explains it.
+ * R3-05 (`state-race-safe-get-served-flip-before-probe`): some sealed exchange already read the owner's after state,
+ * wholly before the probe was sent and not provably before the owner's last pre-probe read (the re-read, else the
+ * baseline). Any method counts (a "safe" `GET` may flip state), so the observed transition was on the wire before the
+ * probe and nothing the probe did explains it. Per target: a `field` reads the after leaf in a whole document binding
+ * the entity; (`c60-0702bc9c75`) an `html_dom_text` reads the after text at its one element `id` on a page of the
+ * readback's byte-exact resource key (`domTextRead`, `exactResourceKey`); a self `existence` reads a credited `404` on
+ * the readback's exact request (`ROUND_REQUEST`: another principal's `404` is a denial, never an absence). A dependent
+ * `existence` and a `rehome` are judged on their own sealed arms (`judgeLinkedExistence`, `judgeRehomeMove`).
  */
 function afterServedBeforeProbe(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   e: SmallDomainTransitionEffect,
   after: SmallDomainOwnerRead,
-  binding: EntityBinding,
+  judged: EntityBindResult,
 ): boolean {
-  if (e.target.kind !== 'field' || after.kind !== 'served') return false
-  const flipped = readCodecPath(after.document, e.target.fieldPath)
-  if (!flipped.ok) return false
-  const { fieldPath } = e.target
+  const early = earlyAfterRead(p, e, after, judged)
+  if (early === null) return false
   const anchor = e.stability.kind === 're_read' ? e.stability.arm : e.ownerBefore
   return p.facts.some(fact => {
     const arm = p.arm(fact)
@@ -325,11 +328,60 @@ function afterServedBeforeProbe(
     // Served wholly before the probe, and not before the owner's last old-value read (that read proves it reverted).
     if (!evaluateObligationTree(SERVED_EARLY, p.view, at).ok) return false
     if (evaluateObligationTree(SERVED_PRIOR, p.view, at).ok) return false
-    const read = ownerRead(p, arm)
-    if (read.kind !== 'served' || !entityBoundAt(binding, read.document).ok) return false
-    const leaf = readCodecPath(read.document, fieldPath)
-    return leaf.ok && sameLeaf(leaf.leaf, flipped.leaf)
+    return early(arm)
   })
+}
+
+type EarlyAfterRead = (arm: CustodyArm) => boolean
+
+/** The target's after-state reader for `afterServedBeforeProbe` (`null`: no after state this veto reads). */
+function earlyAfterRead(
+  p: FactEvidenceProjection,
+  e: SmallDomainTransitionEffect,
+  after: SmallDomainOwnerRead,
+  judged: EntityBindResult,
+): EarlyAfterRead | null {
+  const t = e.target
+  switch (t.kind) {
+    case 'field': {
+      if (!judged.ok || after.kind !== 'served') return null
+      const flipped = readCodecPath(after.document, t.fieldPath)
+      if (!flipped.ok) return null
+      const { binding } = judged
+      return arm => {
+        const read = ownerRead(p, arm)
+        if (read.kind !== 'served' || !entityBoundAt(binding, read.document).ok) return false
+        const leaf = readCodecPath(read.document, t.fieldPath)
+        return leaf.ok && sameLeaf(leaf.leaf, flipped.leaf)
+      }
+    }
+    case 'html_dom_text': {
+      const flipped = domTextRead(p, e.ownerAfter, t.id)
+      if (flipped.kind !== 'served' || flipped.reading.kind !== 'text') return null
+      const text = flipped.reading.value
+      const page = exactResourceKey({ pathAndQuery: e.ownerAfter.fact.pathAndQuery })
+      return arm => {
+        if (exactResourceKey({ pathAndQuery: arm.fact.pathAndQuery }) !== page) return false
+        const read = domTextRead(p, arm, t.id)
+        return read.kind === 'served' && read.reading.kind === 'text' && read.reading.value === text
+      }
+    }
+    case 'existence':
+      if (t.link !== undefined || after.kind !== 'absent') return null
+      return arm => {
+        const arms = { read: arm.fact.exchangeId, readback: e.ownerAfter.fact.exchangeId }
+        if (!evaluateObligationTree(SAME_READ, p.view, { arms, groups: {} }).ok) return false
+        return ownerRead(p, arm).kind === 'absent'
+      }
+    case 'rehome':
+      return null
+    default:
+      return assertNeverTarget(t)
+  }
+}
+
+function assertNeverTarget(t: never): never {
+  throw new TypeError(`unknown small-domain target ${JSON.stringify(t)}`)
 }
 
 /** The later reads of the readback's request (`postReadArms`), folded like the readback. */
