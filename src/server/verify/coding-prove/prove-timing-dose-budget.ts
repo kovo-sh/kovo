@@ -71,7 +71,9 @@ export function timingDoseRescaledSchedule(
   const unit = Math.min(...schedule.filter(d => d > 0))
   const levels = schedule.map(d => Math.round(d / unit))
   const levelSum = levels.reduce((a, b) => a + b, 0)
-  const unitQuanta = Math.floor((budgetMs * TIMING_DOSE_DEADLINE_CEILING_RATIO) / levelSum / QUANTUM_MS)
+  const unitQuanta = Math.floor(
+    (budgetMs * TIMING_DOSE_DEADLINE_CEILING_RATIO) / levelSum / QUANTUM_MS,
+  )
   const unitSeconds = quantized(unitQuanta)
   // Spread-free floor: before any zero-dose trial is timed the observed spread is 0, so one quantum.
   const floorSeconds = quantized(separableQuanta(0))

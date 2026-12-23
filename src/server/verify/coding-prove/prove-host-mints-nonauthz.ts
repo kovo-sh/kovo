@@ -351,7 +351,8 @@ export const TIMING_DOSE_LITERAL_QUANTUM_MS = 1
 
 /** The dose literal a mechanism's delay argument takes (`WAITFOR DELAY 'hh:mm:ss.fff'`, else decimal seconds). */
 function timingDoseLiteral(mechanism: string, seconds: number): string {
-  const ms = Math.round((seconds * 1000) / TIMING_DOSE_LITERAL_QUANTUM_MS) * TIMING_DOSE_LITERAL_QUANTUM_MS
+  const ms =
+    Math.round((seconds * 1000) / TIMING_DOSE_LITERAL_QUANTUM_MS) * TIMING_DOSE_LITERAL_QUANTUM_MS
   if (mechanism !== 'mssql_waitfor_delay') return String(ms / 1000)
   const pad = (n: number, w = 2) => String(n).padStart(w, '0')
   const [h, m, sec] = [
