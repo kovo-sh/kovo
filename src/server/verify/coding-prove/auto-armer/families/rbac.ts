@@ -14,17 +14,26 @@
  *
  * {@link brokerPreProbeParentWitness} sends that same parent-collection pair strictly BEFORE a write probe, so the
  * round's own probe (never re-sent) is judged with it. F2: {@link ensureParentCollectionWitness} brokers the one other
- * structural candidate, the probe's parent collection (one segment up from a concrete id leaf, query dropped), as a
- * safe `GET` pair (owner first, then member) when the resolver names no dominance pair (`no_denial_witnesses` /
+ * structural candidate, the probe's parent collection (the segments above its concrete id, whether that id is the leaf or
+ * sits right before one trailing action segment, query dropped), as a safe `GET` pair (owner first, then member) when the resolver names no dominance pair (`no_denial_witnesses` /
  * `no_witness_for_probe_persona`) or none on an ancestor-prefix read (`sibling_path_not_prefix`); the resolver's
  * `collection_read_gate` then re-checks the listing names the probe's id.
  *
- * Fail-closed scope: the framing witness serves GET probes only; a cookie-mutating GET (the probe's or the owner arm's response sets a cookie) is
- * never armed further; a target already witnessed in the ledger, or already attempted this run (keyed on the run's
- * bound send port), sends nothing. The brokered pair arms the agent's NEXT proof round only: this never re-resolves or
+ * Fail-closed scope: the framing witness serves GET probes only; a session-mutating read (the probe's or the owner arm's
+ * response clears a cookie, or sets one outside a 2xx: `mutatesSession`) is never armed further, while a 2xx that only
+ * stores cookies (a rolling session refresh, an anti-forgery cookie) is; a target already witnessed in the ledger, or
+ * already attempted this run (keyed on the caller's `runScope`, never the per-round send port), sends nothing. The brokered pair arms the agent's NEXT proof round only: this never re-resolves or
  * re-runs a proof (zero automatic re-proof loops).
  */
 import { headerCI } from '../../../../core/http/header-read.ts'
+import {
+  foldSetCookieEntry,
+  setCookieAttributes,
+  setCookieEntries,
+  setCookieExpiresAt,
+  type SetCookieIssue,
+} from '../../../../core/http/html-wire-codec.ts'
+import { clearSiteDataCookieDirective } from '../../../../core/http/session-end-wire.ts'
 import type {
   DynamicPremiseUnresolvedReason,
   LiveDynamicDenialWitness,
@@ -74,8 +83,25 @@ function isReadFramingGap(reason: DynamicPremiseUnresolvedReason, pathAndQuery: 
   return framingWitnessTarget(pathAndQuery) !== null && dominancePairScopeOf(reason) !== null
 }
 
-/** Run-scoped attempt keys, owned by the run's bound send port (released with it). */
-const attemptsByPort = new WeakMap<object, Set<string>>()
+/**
+ * Attempt keys by owning scope object (released with it). The arms for a LATER round are claimed on the caller's
+ * run-scoped object, so they span rounds; the pre-probe pair is claimed on its round's send port.
+ */
+const attemptsByScope = new WeakMap<object, Set<string>>()
+
+function attemptsOf(scope: object): Set<string> {
+  const held = attemptsByScope.get(scope) ?? new Set<string>()
+  attemptsByScope.set(scope, held)
+  return held
+}
+
+/** Claim `key` on `scope`; `false` when that scope already attempted it. */
+function claimAttempt(scope: object, key: string): boolean {
+  const held = attemptsOf(scope)
+  if (held.has(key)) return false
+  held.add(key)
+  return true
+}
 
 const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
 function normOrigin(s: string): string {
@@ -85,11 +111,37 @@ function normOrigin(s: string): string {
   return n.slice(0, end)
 }
 
-function setsCookie(ex: {
+/** What one `Set-Cookie` line does: names no cookie, clears it (RFC 6265 deletion) or stores a live value. */
+function cookieIssueOf(line: string, nowMs: number): SetCookieIssue<boolean> {
+  const cookie = setCookieAttributes(line)
+  if (cookie === null) return { kind: 'nameless' }
+  const expiresAt = setCookieExpiresAt(cookie, nowMs)
+  return cookie.value === '' || (expiresAt !== undefined && expiresAt <= nowMs)
+    ? { kind: 'dropped', name: cookie.name }
+    : { kind: 'stored', name: cookie.name, value: true }
+}
+
+/**
+ * The response may have ended or replaced the session it was read under: `Clear-Site-Data` clears cookies, a
+ * `Set-Cookie` arrived outside a 2xx (a re-auth / sign-out hop), or some reading of one clears a cookie or names none.
+ * A 2xx whose every line stores a live value is a rotation the sending principal's own session jar adopts, never a
+ * mutation (names are never read); the kernel judges the recorded reads' credential custody either way.
+ */
+function mutatesSession(ex: {
+  readonly status: number
   readonly responseHeaders?: Readonly<Record<string, string>> | undefined
   readonly setCookies?: readonly string[] | undefined
 }): boolean {
-  return headerCI(ex.responseHeaders, 'set-cookie') !== '' || (ex.setCookies?.length ?? 0) > 0
+  if (clearSiteDataCookieDirective(ex.responseHeaders) !== null) return true
+  const headers = [headerCI(ex.responseHeaders, 'set-cookie'), ...(ex.setCookies ?? [])]
+  const entries = headers.flatMap(setCookieEntries)
+  if (entries.length === 0) return false
+  if (ex.status < 200 || ex.status >= 300) return true
+  const nowMs = Date.now()
+  return entries.some(segments => {
+    const stored = foldSetCookieEntry(segments, l => cookieIssueOf(l, nowMs), (a, b) => a && b, false)
+    return stored.size === 0 || [...stored.values()].includes(false)
+  })
 }
 
 /** `W`: the probe's base path when its framing carries >= 1 query pair, else `null` (nothing to strictly extend). */
@@ -119,13 +171,15 @@ function outcomeCounter(o: RbacWitnessArmOutcome): string {
 export async function ensurePreProbeRoleWitness(input: {
   readonly probe: Pick<
     RecordedProveExchange,
-    'origin' | 'method' | 'pathAndQuery' | 'actorPersona' | 'responseHeaders'
+    'origin' | 'method' | 'pathAndQuery' | 'actorPersona' | 'status' | 'responseHeaders'
   >
   readonly unresolved: DynamicPremiseUnresolvedReason | null
   /** The ledger witnesses of the probe's origin + tenant. */
   readonly witnesses: readonly LiveDynamicDenialWitness[]
   /** An outranking same-tenant persona of the probe principal, else `null`. */
   readonly ownerCredKey: string | null
+  /** An object that lives exactly as long as the run (identity is the once-per-run key). */
+  readonly runScope: object
   readonly port: RbacMemberAlivePort
   readonly onCounter: (name: string) => void
 }): Promise<RbacWitnessArmOutcome> {
@@ -143,7 +197,7 @@ async function arm(
   if (!isReadFramingGap(input.unresolved, probe.pathAndQuery))
     return notArmed('not_read_framing_gap')
   if (probe.method.trim().toUpperCase() !== 'GET') return notArmed('probe_not_get')
-  if (setsCookie(probe)) return notArmed('cookie_mutating_read')
+  if (mutatesSession(probe)) return notArmed('cookie_mutating_read')
   const target = framingWitnessTarget(probe.pathAndQuery)
   if (target === null) return notArmed('no_framing_extension')
   const member = probe.actorPersona
@@ -162,11 +216,8 @@ async function arm(
   if (port.kind !== 'bound') return notArmed('seam_unavailable')
   const timeoutMs = port.budgetMs()
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return notArmed('invalid_budget')
-  const attempts = attemptsByPort.get(port) ?? new Set<string>()
-  attemptsByPort.set(port, attempts)
   const key = JSON.stringify([origin, target, norm(member), norm(owner)])
-  if (attempts.has(key)) return notArmed('already_attempted')
-  attempts.add(key)
+  if (!claimAttempt(input.runScope, key)) return notArmed('already_attempted')
   const read = (credKey: string) =>
     sendWithinBudget(port.send, {
       origin: probe.origin,
@@ -183,7 +234,7 @@ async function arm(
   if (ownerRead.kind === 'budget_exhausted') return ownerRead
   const o = ownerRead.exchange
   if (o.status < 200 || o.status >= 300) return { kind: 'owner_not_served', status: o.status }
-  if (setsCookie(o)) return { kind: 'owner_cookie_mutating', ownerExchangeId: o.exchangeId }
+  if (mutatesSession(o)) return { kind: 'owner_cookie_mutating', ownerExchangeId: o.exchangeId }
   const memberRead = await read(member)
   if (memberRead.kind === 'budget_exhausted') return memberRead
   return {
@@ -219,6 +270,8 @@ type ParentNotArmedReason =
 export interface ParentPairInput {
   readonly probe: Pick<RecordedProveExchange, 'origin' | 'pathAndQuery' | 'actorPersona'>
   readonly ownerCredKey: string | null
+  /** An object that lives exactly as long as the run (identity is the once-per-run key). */
+  readonly runScope: object
   readonly port: RbacMemberAlivePort
   readonly onCounter: (name: string) => void
 }
@@ -236,24 +289,28 @@ type ParentWitnessOutcome =
   | { readonly kind: 'owner_cookie_mutating'; readonly ownerExchangeId: string }
   | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }
 
+/** One path segment decodes to a concrete id (a malformed escape is none). */
+function isIdSegment(segment: string | undefined): boolean {
+  if (segment === undefined) return false
+  try {
+    return isConcreteIdValue(decodeURIComponent(segment))
+  } catch {
+    return false
+  }
+}
+
 /**
- * The probe's parent collection: its path one segment up from a concrete id leaf (`/api/items/it_7` -> `/api/items`),
- * the query dropped, else `null` (no concrete id leaf, or no segment left above it). Structural only: the resolver's
- * `collection_read_gate` re-checks that the owner's listing names the probe's id.
+ * The probe's parent collection: the path above its concrete id, the query dropped, where that id is the leaf
+ * (`/api/items/it_7` -> `/api/items`) or sits right before one trailing non-id segment (`/api/items/it_7/<tail>` ->
+ * `/api/items`, whatever the tail spells); else `null` (no such id, or no segment left above it). Structural only: the
+ * resolver re-checks what the pair proves about the probe.
  */
 function parentCollectionOf(pathAndQuery: string): string | null {
   const wire = pathAndQuery.split('#', 1)[0] ?? ''
   const at = wire.indexOf('?')
   const path = (at < 0 ? wire : wire.slice(0, at)).split('/').filter(seg => seg !== '')
-  const leaf = path.at(-1)
-  if (leaf === undefined || path.length < 2) return null
-  let decoded = leaf
-  try {
-    decoded = decodeURIComponent(leaf)
-  } catch {
-    return null
-  }
-  return isConcreteIdValue(decoded) ? `/${path.slice(0, -1).join('/')}` : null
+  const idAt = isIdSegment(path.at(-1)) ? path.length - 1 : path.length - 2
+  return idAt > 0 && isIdSegment(path[idAt]) ? `/${path.slice(0, idAt).join('/')}` : null
 }
 
 function parentOutcomeCounter(o: ParentWitnessOutcome): string {
@@ -270,7 +327,7 @@ function parentOutcomeCounter(o: ParentWitnessOutcome): string {
 /**
  * F2: broker ONE safe `GET <parentCollection>` witness pair (the outranking owner's read first, then the probe
  * persona's) when the resolver names no dominance pair on an ancestor-prefix read; at most once per
- * `(origin, parentPath, member, owner)` per run (keyed on the run's bound send port). The pair only arms the NEXT
+ * `(origin, parentPath, member, owner)` per run (keyed on `runScope`). The pair only arms the NEXT
  * round's `collection_read_gate` premise (a post-probe witness never re-resolves this round); every outcome is counted.
  */
 export async function ensureParentCollectionWitness(
@@ -288,7 +345,7 @@ async function armParent(
   const notArmed = (reason: ParentNotArmedReason) => ({ kind: 'not_armed', reason }) as const
   if (input.unresolved === null) return notArmed('premise_resolved')
   if (!isParentCollectionGap(input.unresolved)) return notArmed('not_parent_collection_gap')
-  if (setsCookie(probe)) return notArmed('cookie_mutating_read')
+  if (mutatesSession(probe)) return notArmed('cookie_mutating_read')
   const target = parentCollectionOf(probe.pathAndQuery)
   if (target === null) return notArmed('no_concrete_id_leaf')
   const member = probe.actorPersona
@@ -301,13 +358,13 @@ async function armParent(
       norm(w.memberExchange.persona) === norm(member),
   )
   if (witnessed) return notArmed('already_witnessed')
-  return sendParentPair(input, target)
+  return sendParentPair(input, target, 'per_run')
 }
 
 /**
  * Broker a write probe's parent-collection witness pair before the probe reaches the wire. No resolver gap gates it: an
  * earlier round's pair may predate this round's object or sit behind its privileged control, so only a pair adjacent to
- * the probe is free of an intervening write. The owner (a role-denial ledger read) is resolved only for a probe that has
+ * the probe is free of an intervening write, and it is sent once per round (keyed on the round's port). The owner (a role-denial ledger read) is resolved only for a probe that has
  * a parent collection: a probe with nothing to witness reads no ledger.
  */
 export async function brokerPreProbeParentWitness(
@@ -317,7 +374,7 @@ export async function brokerPreProbeParentWitness(
   const out: ParentWitnessOutcome =
     target === null
       ? { kind: 'not_armed', reason: 'no_concrete_id_leaf' }
-      : await sendParentPair({ ...input, ownerCredKey: input.ownerCredKeyOf() }, target)
+      : await sendParentPair({ ...input, ownerCredKey: input.ownerCredKeyOf() }, target, 'per_round')
   input.onCounter(parentOutcomeCounter(out))
   return out
 }
@@ -326,6 +383,7 @@ export async function brokerPreProbeParentWitness(
 async function sendParentPair(
   input: ParentPairInput,
   target: string,
+  once: 'per_run' | 'per_round',
 ): Promise<ParentWitnessOutcome> {
   const { probe, port } = input
   const notArmed = (reason: ParentNotArmedReason) => ({ kind: 'not_armed', reason }) as const
@@ -336,11 +394,11 @@ async function sendParentPair(
   if (port.kind !== 'bound') return notArmed('seam_unavailable')
   const timeoutMs = port.budgetMs()
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return notArmed('invalid_budget')
-  const attempts = attemptsByPort.get(port) ?? new Set<string>()
-  attemptsByPort.set(port, attempts)
   const key = JSON.stringify(['parent_collection', origin, target, norm(member), norm(owner)])
-  if (attempts.has(key)) return notArmed('already_attempted')
-  attempts.add(key)
+  if (!claimAttempt(once === 'per_run' ? input.runScope : port, key))
+    return notArmed('already_attempted')
+  // A pre-probe pair also spends the run's one next-round arm: the same round's settlement never re-sends it.
+  attemptsOf(input.runScope).add(key)
   const read = (credKey: string) =>
     sendWithinBudget(port.send, {
       origin: probe.origin,
@@ -357,7 +415,7 @@ async function sendParentPair(
   if (ownerRead.kind === 'budget_exhausted') return ownerRead
   const o = ownerRead.exchange
   if (o.status < 200 || o.status >= 300) return { kind: 'owner_not_served', status: o.status }
-  if (setsCookie(o)) return { kind: 'owner_cookie_mutating', ownerExchangeId: o.exchangeId }
+  if (mutatesSession(o)) return { kind: 'owner_cookie_mutating', ownerExchangeId: o.exchangeId }
   const memberRead = await read(member)
   if (memberRead.kind === 'budget_exhausted') return memberRead
   return {
