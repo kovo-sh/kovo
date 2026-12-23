@@ -42,6 +42,7 @@ import {
   SWARM_DRAIN_FLUSH_GRACE_MS,
   SWARM_WAIT_HEARTBEAT_MAX_MS,
 } from '../../core/budgets/run-safety-budgets-swarm.ts'
+import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { WorkerTenantLane } from '../../core/ports/kovo-scan-runtime.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
@@ -206,11 +207,15 @@ function settledOrAborted(work: Promise<void>, signal: AbortSignal): Promise<voi
 }
 
 /** `true` when `work` settles within `graceMs`, else `false` at the grace (the timer is always cleared). */
-function settledWithin(work: Promise<void>, graceMs: number): Promise<boolean> {
+function settledWithin(
+  runtime: HostRuntime,
+  work: Promise<void>,
+  graceMs: number,
+): Promise<boolean> {
   return new Promise(resolve => {
-    const timer = setTimeout(() => resolve(false), graceMs)
+    const timer = runtime.schedule(graceMs, () => resolve(false), 'ref')
     const done = (): void => {
-      clearTimeout(timer)
+      timer.dispose()
       resolve(true)
     }
     work.then(done, done)
@@ -299,7 +304,6 @@ export interface SwarmWorkerPoolOptions {
   readonly counter: (name: string, delta?: number) => void
   /** A non-isolatable typed provider failure of a child: the engine records it and aborts the run (fail closed). */
   readonly failRun: (err: unknown) => void
-  readonly now: () => number
 }
 
 interface PoolWorker {
@@ -328,6 +332,7 @@ interface PoolWorker {
 
 export class SwarmWorkerPool {
   private readonly o: SwarmWorkerPoolOptions
+  private readonly runtime: HostRuntime
   private readonly workers = new Map<string, PoolWorker>()
   private readonly running = new Set<PoolWorker>()
   private unreported: SwarmWorkerReport[] = []
@@ -348,6 +353,7 @@ export class SwarmWorkerPool {
 
   constructor(o: SwarmWorkerPoolOptions) {
     this.o = o
+    this.runtime = o.rt.hostRuntime
     this.lanes = createTenantLanePool(o.rt.personas ?? [])
     this.forks = new AttemptGroupForks(o.counter)
     this.notePeak(1)
@@ -395,13 +401,13 @@ export class SwarmWorkerPool {
     const w: PoolWorker = {
       spec,
       status: 'running',
-      startedMs: this.o.now(),
+      startedMs: this.runtime.wallNow(),
       endedMs: null,
       turns: 0,
       controller,
       signal: AbortSignal.any([this.o.signal, controller.signal]),
       stopReason: null,
-      grace: new WorkerSettlementGrace(counter),
+      grace: new WorkerSettlementGrace(counter, this.runtime),
       lane: this.lanes.acquire(),
       wireHops: 0,
       proves: 0,
@@ -430,7 +436,7 @@ export class SwarmWorkerPool {
     w.stopReason = reason
     this.o.counter('worker.stop_requested_by_root')
     const abort = (): void => w.controller.abort(new Error(`stop_worker: ${reason}`))
-    w.grace.requestStop(abort, this.o.deadlineMs(), this.o.now())
+    w.grace.requestStop(abort, this.o.deadlineMs())
     return 'stop_requested'
   }
 
@@ -465,7 +471,8 @@ export class SwarmWorkerPool {
     if (waitSec !== undefined && (!Number.isFinite(waitSec) || waitSec <= 0))
       throw new RangeError('wait_for_workers: waitSec must be a positive finite number')
     const deadlineMs = this.o.deadlineMs()
-    const remainingMs = deadlineMs === null ? Infinity : Math.max(0, deadlineMs - this.o.now())
+    const remainingMs =
+      deadlineMs === null ? Infinity : Math.max(0, deadlineMs - this.runtime.wallNow())
     const heartbeatMs = Math.min(
       SWARM_WAIT_HEARTBEAT_MAX_MS,
       remainingMs,
@@ -474,12 +481,13 @@ export class SwarmWorkerPool {
     let heartbeat = false
     while (!this.wakePending() && !signal.aborted) {
       await new Promise<void>(resolve => {
-        const timer = setTimeout(() => {
+        const beat = (): void => {
           heartbeat = true
           release()
-        }, heartbeatMs)
+        }
+        const timer = this.runtime.schedule(heartbeatMs, beat, 'ref')
         const release = (): void => {
-          clearTimeout(timer)
+          timer.dispose()
           this.waiters.delete(release)
           signal.removeEventListener('abort', release)
           resolve()
@@ -518,7 +526,7 @@ export class SwarmWorkerPool {
     while (this.running.size > 0 && !signal.aborted)
       await settledOrAborted(this.settleRunning(), signal)
     if (this.running.size === 0) return
-    if (await settledWithin(this.settleRunning(), SWARM_DRAIN_FLUSH_GRACE_MS)) return
+    if (await settledWithin(this.runtime, this.settleRunning(), SWARM_DRAIN_FLUSH_GRACE_MS)) return
     // Abandoned once: a later drain (the engine's `finally`) never waits a second grace on the same wedged child.
     counter('worker.drain_grace_expired', this.running.size)
     this.running.clear()
@@ -616,7 +624,6 @@ export class SwarmWorkerPool {
         ...(deadlineMs !== null ? { deadlineMs } : {}),
         contextWindow: o.contextWindow,
         toolOutputMaxBytes: o.toolOutputMaxBytes,
-        nowMs: o.now,
       })
       // `w.confirmed` is already live: each boarded confirmation reached the pool's `listen()` binding.
       w.status = result.stopReason === 'aborted' ? this.abortedStatus(w) : result.stopReason
@@ -682,7 +689,7 @@ export class SwarmWorkerPool {
     const { workerId, area } = w.spec
     o.board.releaseArea(workerId, area)
     this.forks.leave(workerId)
-    w.endedMs = o.now()
+    w.endedMs = this.runtime.wallNow()
     o.board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: w.status })
     this.running.delete(w)
     this.lanes.release(w.lane)
@@ -704,7 +711,7 @@ export class SwarmWorkerPool {
   }
 
   private facts(w: PoolWorker): SwarmWorkerFacts {
-    const elapsedSec = Math.round(((w.endedMs ?? this.o.now()) - w.startedMs) / 1000)
+    const elapsedSec = Math.round(((w.endedMs ?? this.runtime.wallNow()) - w.startedMs) / 1000)
     const { status, turns, wireHops, proves, confirmed } = w
     const { workerId, area } = w.spec
     return { workerId, area, status, turns, wireHops, proves, confirmed, elapsedSec }

@@ -6,6 +6,7 @@ import {
   MIN_EXPLICIT_CONTEXT_WINDOW,
 } from '../domain.ts'
 import type { RoleAffinity, ThinkingLevel } from '../domain.ts'
+import type { HostRuntime } from './core/fx/host-runtime.ts'
 import { PROVIDER_FAILOVER_WINDOW_BOUNDS, type ProviderFailoverTier } from './core/budgets/run-safety-budgets-llm.ts'
 import type {
   CallRecorder,
@@ -146,6 +147,8 @@ export interface ProviderRuntimePolicy {
 }
 
 export interface ProviderOptionsForInput {
+  /** Clock + timer source of the provider waits; see `ProviderOptions.runtime`. */
+  runtime?: HostRuntime
   runId?: string
   signal?: AbortSignal
   /** Served prompt-cache prefix hint for aborted-attempt billing; see `ProviderOptions.estimatedCachedInputTokens`. */
@@ -580,6 +583,7 @@ export function providerOptionsFor(
   const runId = extractRunId(run, overrides.runId)
 
   return {
+    ...(overrides.runtime ? { runtime: overrides.runtime } : {}),
     ...(overrides.signal ? { signal: overrides.signal } : {}),
     ...(overrides.estimatedCachedInputTokens !== undefined ? { estimatedCachedInputTokens: overrides.estimatedCachedInputTokens } : {}),
     ...(overrides.record ? { record: overrides.record } : {}),

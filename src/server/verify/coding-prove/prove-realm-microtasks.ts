@@ -91,11 +91,12 @@ const emptyBucket = (): HoldBucket => ({
 
 /** Bounds a round on its run's monotonic clock, so a wall-clock jump never expires (or extends) a live proof. */
 export class ProveRoundClock {
-  readonly #runtime: HostRuntime
+  /** The run's timer source: a wait beside the round clock (the drain grace) shares its timebase. */
+  readonly runtime: HostRuntime
   #state: ClockState = { kind: 'unarmed' }
 
   constructor(runtime: HostRuntime) {
-    this.#runtime = runtime
+    this.runtime = runtime
   }
 
   /** Start a host phase bounded by `budgetMs`; `onExpired` fires at most once, never after {@link end}. */
@@ -103,7 +104,7 @@ export class ProveRoundClock {
     this.end()
     const phase: ArmedPhase = {
       kind: 'armed',
-      deadlineAt: this.#runtime.monotonicNow() + budgetMs,
+      deadlineAt: this.runtime.monotonicNow() + budgetMs,
       segmentAt: 0,
       buckets: { fork: emptyBucket(), queue: emptyBucket() },
       timer: undefined,
@@ -118,7 +119,7 @@ export class ProveRoundClock {
     const s = this.#state
     if (s.kind !== 'armed') return
     s.timer?.dispose()
-    this.#state = { kind: 'ended', deadlineAt: effectiveDeadline(s, this.#runtime.monotonicNow()) }
+    this.#state = { kind: 'ended', deadlineAt: effectiveDeadline(s, this.runtime.monotonicNow()) }
   }
 
   /**
@@ -143,8 +144,8 @@ export class ProveRoundClock {
     const s = this.#state
     if (s.kind === 'unarmed') return undefined
     const deadline =
-      s.kind === 'armed' ? effectiveDeadline(s, this.#runtime.monotonicNow()) : s.deadlineAt
-    return Math.max(1, Math.ceil(deadline - this.#runtime.monotonicNow()))
+      s.kind === 'armed' ? effectiveDeadline(s, this.runtime.monotonicNow()) : s.deadlineAt
+    return Math.max(1, Math.ceil(deadline - this.runtime.monotonicNow()))
   }
 
   /** A realm drain was terminated at the deadline: the live phase (if any) expires now. */
@@ -155,7 +156,7 @@ export class ProveRoundClock {
   #hold(kind: HoldKind): () => QueueWaitCredit {
     const s = this.#state
     if (s.kind !== 'armed') return () => NO_CREDIT
-    const now = this.#runtime.monotonicNow()
+    const now = this.runtime.monotonicNow()
     settleSegment(s, now)
     const bucket = s.buckets[kind]
     if (bucket.holds++ === 0) {
@@ -171,7 +172,7 @@ export class ProveRoundClock {
         bucket.holds--
         return NO_CREDIT
       }
-      settleSegment(s, this.#runtime.monotonicNow())
+      settleSegment(s, this.runtime.monotonicNow())
       const last = --bucket.holds === 0
       this.#reschedule(s)
       if (!last) return NO_CREDIT
@@ -185,15 +186,15 @@ export class ProveRoundClock {
 
   #reschedule(s: ArmedPhase): void {
     s.timer?.dispose()
-    const now = this.#runtime.monotonicNow()
+    const now = this.runtime.monotonicNow()
     // A paused phase cannot expire before its holds' remaining credit runs out: re-check only then.
     const at = s.deadlineAt + headroomMs(s)
-    s.timer = this.#runtime.schedule(Math.max(0, at - now), () => this.#tick(s), 'ref')
+    s.timer = this.runtime.schedule(Math.max(0, at - now), () => this.#tick(s), 'ref')
   }
 
   #tick(s: ArmedPhase): void {
     if (this.#state !== s) return
-    if (effectiveDeadline(s, this.#runtime.monotonicNow()) > this.#runtime.monotonicNow())
+    if (effectiveDeadline(s, this.runtime.monotonicNow()) > this.runtime.monotonicNow())
       this.#reschedule(s)
     else this.#expire(s, 'deadline')
   }

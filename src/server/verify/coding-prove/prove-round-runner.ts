@@ -265,7 +265,7 @@ async function runIsolatedRound(
     roundOut.cleanupWarnings = [...sandbox.cleanupWarnings]
     // Nothing should still be on the wire when the round's quiesce leases release; a write that outlived the drain
     // grace is retired as an uncertain epoch by the release (`retireUncertainEpoch`).
-    await closeAndDrainScope(scope, timeoutMs, core.onCounter)
+    await closeAndDrainScope(core.runtime, scope, timeoutMs, core.onCounter)
     if (releaseQuietWindow(core, state.session))
       countShortCircuit(core, round, 'lazy_quiesce_unacquired')
     releaseRoundQuiesce(core, state.session)
@@ -381,7 +381,7 @@ async function retryRound2OnTimeout(
   const r1 = confirmedRound1.get(usedPlaintexts)
   const timeout = round2TransientTimeoutOf(settled.result)
   if (!r1?.result.confirmed || timeout === null || cancel?.aborted) return settled
-  const budget = round2RetryBudgetOf(core.runHorizon, Date.now())
+  const budget = round2RetryBudgetOf(core.runHorizon, core.runtime.wallNow())
   if (budget.kind === 'no_budget') {
     core.onCounter?.('coding_prove.round2_timeout_retry.no_budget')
     const detail = round2TimeoutNoteDetailOf(input.oracle, r1.result, [timeout], null)

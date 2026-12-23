@@ -7,6 +7,7 @@ import type { ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-gr
 import type { CrossSiteOriginOpener, PersonaCrossOriginReader } from './live-seam-browser.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
+import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import type { KovoConcurrencyTopology, RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
 import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import type { ExternalReportIntake } from '../discovery/external-report-intake.ts'
@@ -95,6 +96,8 @@ export type V9BrokerHttpTransport = (req: V9EngineHttpRequest) => Promise<Engine
 
 export interface V9Option7ExecutionSeam {
   readonly storage: V9Option7StorageSeam
+  /** The run's ONE clock + timer source (`RunGraph.runtime`). */
+  readonly hostRuntime: HostRuntime
   /** Root Agent sub-worker topology (operator `workerConcurrencyOverride` -> `explicitOverride`); absent => scaled. */
   readonly concurrencyTopology?: KovoConcurrencyTopology
   /** Prove-round quiesce lease + session-jar custody on the run broker (absent => counted, per-hop leases only). */

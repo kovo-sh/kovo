@@ -378,7 +378,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         ctx.failures.push(err)
         gate.stop('worker_failed')
       },
-      now: ctx.now,
     })
     pool = p
     const tracked = ctx.coverageFacts ?? untrackedCoverageFacts(counter)
@@ -466,7 +465,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
           signal: gate.signal,
           deadlineMs,
           withinBudget: () => gate.withinBudget(),
-          now: ctx.now,
+          runtime: srt.hostRuntime,
           counter,
         }),
         board: ctx.board,
@@ -484,7 +483,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         ...(rootDeadline !== null ? { deadlineMs: rootDeadline } : {}),
         contextWindow,
         toolOutputMaxBytes,
-        nowMs: ctx.now,
       })
       counter(`root.stop.${root.stopReason}`)
       return root.stopReason
@@ -599,7 +597,7 @@ async function runCodingSwarmCoordinator(
   cfg: KovoEngineConfig,
   browserFloor: 'visit' | 'skip',
 ): Promise<CoordinatorEngineResult> {
-  const now = Date.now
+  const now = hostRt.hostRuntime.wallNow
   const facts = new PassiveRunFactsLedger()
   const roleMeter = createSwarmRoleMeter()
   const observed = facts.observeRuntime(hostRt) as MinimalSwarmRuntime
@@ -625,7 +623,7 @@ async function runCodingSwarmCoordinator(
     onAnomaly: a => postWireFactLead(wireLeads, a),
   })
   const untapHops = srt.hopTap.subscribe(hop => routeLedger.recordHop(hop))
-  const gate = new RunStopGate(hostRt, cfg, now)
+  const gate = new RunStopGate(hostRt, cfg)
   const failures: unknown[] = []
   const liveness = bindOriginLiveness({
     runId: srt.runId,

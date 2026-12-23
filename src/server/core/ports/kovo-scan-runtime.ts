@@ -5,6 +5,7 @@
  * repo / telemetry implementations; an engine never reaches past these ports. `kernel.prove` is the ONLY
  * path to `confirmed: true` — engines report counts from proven receipts, never self-assert a verdict.
  */
+import type { HostRuntime } from '../fx/host-runtime.ts'
 import type { RuntimeConcreteGet } from './runtime-concrete-get.ts'
 import type {
   RuntimeHttpRequest,
@@ -198,6 +199,8 @@ export interface RuntimeCoveragePort {
 }
 
 export interface KovoScanRuntime {
+  /** The run's ONE clock + timer source (`RunGraph.runtime`): every engine deadline, wait and stamp. */
+  readonly hostRuntime: HostRuntime
   /** Host-owned earned-completion ledger (C39); every host tracks coverage obligations. */
   readonly coverage: RuntimeCoveragePort
   getCoverageSummary(): RuntimeCoverageSummary

@@ -8,7 +8,7 @@
  * Mirrors the runtime `providerPool` sibling-cooldown wait (one behavior, both multi-profile loops), including its
  * jittered wake spread (`spreadSiblingWakeMs`): parallel turns parked on one cooldown never re-hit it in one burst.
  */
-import timers from 'node:timers/promises' // read at call time (fake test timers reach it)
+import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
 import { spreadSiblingWakeMs } from '../runtime/llm/retry-backoff.ts'
@@ -19,6 +19,7 @@ import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.
 
 export interface CoolingSiblingWaitInput<T extends { readonly id: string }> {
   readonly storage: Store
+  readonly runtime: HostRuntime
   readonly run: Run
   readonly signal: AbortSignal
   readonly horizon: StallCreditedRunTimeHorizon
@@ -85,9 +86,9 @@ export async function awaitCoolingSibling<T extends { readonly id: string }>(
   if (waitMs > 0) {
     const signal = AbortSignal.any(req.signal ? [input.signal, req.signal] : [input.signal])
     try {
-      await timers.setTimeout(waitMs, undefined, { signal })
+      await input.runtime.sleep(waitMs, signal)
     } catch (err) {
-      if (!(err instanceof Error && err.name === 'AbortError')) throw err
+      if (!signal.aborted) throw err
       return { waitedMs: waitMs, next: [] }
     }
   }

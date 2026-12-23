@@ -23,11 +23,11 @@
  */
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import type { Message } from '@earendil-works/pi-ai'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { ConversationId, EntryId, StorageWrite } from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
+import { type HostRuntime, type HostTimer, liveHostRuntime } from '../core/fx/host-runtime.ts'
 import { type Option7TurnUsage } from '../core/usage/turn-usage.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher, type NamedSecret, type SecretMatcher } from '../redact.ts'
 import { SQLITE_DEFAULT_BUSY_TIMEOUT_MS } from '../storage/store-session.ts'
@@ -145,7 +145,8 @@ export interface V9DurableTranscriptWriterOptions {
   readonly secrets?: readonly NamedSecret[]
   /** Called at most once with a concise diagnostic when opening or writing the transcript fails. */
   readonly onError?: (message: string) => void
-  readonly now?: () => number
+  /** Clock + timer source of the batch window, the busy backoff and row stamps (default: `liveHostRuntime`). */
+  readonly runtime?: HostRuntime
 }
 
 /** Commit acknowledgment state of one durable transcript (`committed + dropped + pending === recorded`). */
@@ -192,8 +193,11 @@ function capJson(value: unknown, depth: number): unknown {
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 240)
 
-async function retryTranscriptBusy<T>(write: () => Promise<T>): Promise<T> {
-  const deadline = performance.now() + SQLITE_DEFAULT_BUSY_TIMEOUT_MS
+/** The busy backoff is bounded by its own deadline, never cancelled. */
+const NEVER_ABORTED = new AbortController().signal
+
+async function retryTranscriptBusy<T>(runtime: HostRuntime, write: () => Promise<T>): Promise<T> {
+  const deadline = runtime.monotonicNow() + SQLITE_DEFAULT_BUSY_TIMEOUT_MS
   let backoff = TRANSCRIPT_BATCH_FLUSH_MS
   for (;;) {
     try {
@@ -201,9 +205,9 @@ async function retryTranscriptBusy<T>(write: () => Promise<T>): Promise<T> {
     } catch (err) {
       // Node SQLite exposes SQLite's result code in `errcode`. The low byte includes all BUSY variants.
       const busy = err instanceof Error && 'errcode' in err && typeof err.errcode === 'number' && (err.errcode & 0xff) === 5
-      const remaining = deadline - performance.now()
+      const remaining = deadline - runtime.monotonicNow()
       if (!busy || remaining <= 0) throw err
-      await delay(Math.min(backoff, remaining))
+      await runtime.sleep(Math.min(backoff, remaining), NEVER_ABORTED)
       backoff *= 2
     }
   }
@@ -213,7 +217,7 @@ async function retryTranscriptBusy<T>(write: () => Promise<T>): Promise<T> {
 export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWriterOptions): V9DurableTranscriptWriter {
   const sessionsDir = join(options.directory, 'agent-sessions')
   const sessionPath = join(sessionsDir, `${options.sessionId}.sqlite`)
-  const now = options.now ?? Date.now
+  const runtime = options.runtime ?? liveHostRuntime
   const secrets = options.secrets ?? []
   const matcher: SecretMatcher | undefined = secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
   let disabled = false
@@ -240,10 +244,10 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
     }
     // A synchronous SQLite busy wait would block other transcripts and timers on this event loop.
-    const storage = await retryTranscriptBusy(() => openNodeSqliteStorage(sessionPath, { busyTimeoutMs: 0 }))
+    const storage = await retryTranscriptBusy(runtime, () => openNodeSqliteStorage(sessionPath, { busyTimeoutMs: 0 }))
     try {
       const conversationId = await storage.mintId<ConversationId>()
-      await retryTranscriptBusy(() =>
+      await retryTranscriptBusy(runtime, () =>
         storage.commit([[{ type: 'conversation', value: { id: conversationId } }]], () => undefined, BACKGROUND_CONTEXT))
       return { storage, conversationId }
     } catch (err) {
@@ -261,7 +265,7 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
   }
 
   const buildMessages = (record: Option7TurnRecord): Array<Record<string, unknown>> | null => {
-    const timestamp = now()
+    const timestamp = runtime.wallNow()
     const content: Array<Record<string, unknown>> = []
     const thinking = record.thinking?.trim()
     const text = record.text?.trim()
@@ -281,11 +285,12 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
   type TurnData = { assetId: string; branchId: string; turn: number; turnsExecuted: number; usage?: Option7TurnUsage }
   type PendingTurn = { model: Array<Record<string, unknown>>; data: TurnData; turnsExecuted: number }
   let pending: PendingTurn[] = []
-  let timer: ReturnType<typeof setTimeout> | null = null
+  let timer: HostTimer | null = null
 
   /** Commit every pending turn in ONE transaction (one commit seq per turn, so read order never depends on ties). */
   const drain = (): void => {
-    if (timer) { clearTimeout(timer); timer = null }
+    timer?.dispose()
+    timer = null
     if (pending.length === 0) return
     const rows = pending
     pending = []
@@ -304,7 +309,7 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
         }])
       }
       // pi-durable rolls back rejected SQLite transactions, so retry the same batch with the same entry IDs.
-      const res = await retryTranscriptBusy(() => handle.storage.commit(batches, () => undefined, BACKGROUND_CONTEXT))
+      const res = await retryTranscriptBusy(runtime, () => handle.storage.commit(batches, () => undefined, BACKGROUND_CONTEXT))
       written += res.stored
       stored = res.stored
       if (res.stored < rows.length) throw new Error(`commit refused ${rows.length - res.stored} of ${rows.length} turns`)
@@ -337,7 +342,7 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
     pending.push({ model, data, turnsExecuted: record.turnsExecuted })
     // Referenced timer: a process with queued turns stays alive until the window commits them.
     if (pending.length >= TRANSCRIPT_BATCH_MAX_ROWS) drain()
-    else timer ??= setTimeout(drain, TRANSCRIPT_BATCH_FLUSH_MS)
+    else timer ??= runtime.schedule(TRANSCRIPT_BATCH_FLUSH_MS, drain, 'ref')
   }
 
   const durability = (): TranscriptDurability => ({ recorded, committed: written, dropped, error: firstError })

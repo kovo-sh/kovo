@@ -201,7 +201,7 @@ function emitCompleted(
       distinct2xxOps: result.distinct2xxOps,
       costUsd: m?.costUsd ?? result.spendUsd,
       tokens: m?.tokens ?? 0,
-      elapsedMs: m?.elapsedMs ?? Date.now() - startedAt,
+      elapsedMs: m?.elapsedMs ?? seam.hostRuntime.wallNow() - startedAt,
       terminationReason: m?.terminationReason ?? UNKNOWN_TERMINATION_REASON,
       terminalDisposition: terminalDispositionOf(snapshot.counters),
       stopReason: stopReasonOf(snapshot.counters),
@@ -228,7 +228,7 @@ export async function runCodingSwarmOnSeam(
   run: V9Option7RunRef,
   engine: KovoEngine = codingSwarmEngine,
 ): Promise<boolean> {
-  const startedAt = Date.now()
+  const startedAt = seam.hostRuntime.wallNow()
   const diag: EngineFailureDiagnostics = {
     snapshot: null,
     roleCost: swarmRoleCostOf(EMPTY_SWARM_ROLE_BREAKDOWN),
@@ -257,7 +257,7 @@ export async function runCodingSwarmOnSeam(
         errorName: err instanceof Error ? err.name : typeof err,
         error: message,
         settlement: swarmRunFailureSettlement(err),
-        elapsedMs: m?.elapsedMs ?? Date.now() - startedAt,
+        elapsedMs: m?.elapsedMs ?? seam.hostRuntime.wallNow() - startedAt,
         probes: m?.probesSent ?? 0,
         confirmedCount: m?.confirmedPersisted ?? 0,
         stopReason: diag.snapshot ? stopReasonOf(diag.snapshot.counters) : null,

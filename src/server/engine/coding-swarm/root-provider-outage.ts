@@ -14,7 +14,7 @@
  *   - a recovery that would end at / past the live (stall-credited) run deadline (the outage outlasts the run).
  * The run horizon bounds the retries; there is no turn or retry cap.
  */
-import timers from 'node:timers/promises' // read at call time (fake test timers reach it)
+import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { SwarmTurnRefusedError } from '../../core/budgets/turn-gate.ts'
 import { decideProfileCooldown } from '../../runtime/llm/failure-policy.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
@@ -31,7 +31,7 @@ export interface RootOutageHorizon {
   readonly deadlineMs: () => number | null
   /** The run's USD budget remains (a pure read; never trips the stop gate). */
   readonly withinBudget: () => boolean
-  readonly now: () => number
+  readonly runtime: HostRuntime
   readonly counter: (name: string, delta?: number) => void
 }
 
@@ -82,7 +82,7 @@ export function absorbRootProviderOutages(llm: SwarmLlmPort, h: RootOutageHorizo
         cause: err,
       })
     }
-    if (deadline === null || h.now() + waitMs >= deadline) {
+    if (deadline === null || h.runtime.wallNow() + waitMs >= deadline) {
       h.counter(`${ROOT_PROVIDER_OUTAGE_COUNTER_PREFIX}.fail_closed`)
       return false
     }
@@ -90,7 +90,7 @@ export function absorbRootProviderOutages(llm: SwarmLlmPort, h: RootOutageHorizo
     h.counter(`${ROOT_PROVIDER_OUTAGE_COUNTER_PREFIX}.absorbed.${err.kind}`)
     h.counter(`${ROOT_PROVIDER_OUTAGE_COUNTER_PREFIX}.wait_ms`, waitMs)
     h.counter(`${ROOT_PROVIDER_OUTAGE_COUNTER_PREFIX}.wait_source.${wait.source}`)
-    await timers.setTimeout(waitMs, undefined, { signal }).catch((e: unknown) => {
+    await h.runtime.sleep(waitMs, signal).catch((e: unknown) => {
       if (!signal.aborted) throw e // only an abort ends the wait early
     })
     return !signal.aborted
@@ -103,7 +103,7 @@ export function absorbRootProviderOutages(llm: SwarmLlmPort, h: RootOutageHorizo
         return res
       } catch (err) {
         if (!(err instanceof ProviderFailureError)) throw err
-        const wait = softOutageWait(err, streak + 1, h.now())
+        const wait = softOutageWait(err, streak + 1, h.runtime.wallNow())
         if (wait === null || !(await absorb(err, wait, req.signal))) throw err
         streak += 1
       }

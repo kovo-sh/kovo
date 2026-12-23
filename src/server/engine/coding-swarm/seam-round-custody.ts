@@ -14,7 +14,7 @@ import type {
   QuiesceLeaseEnd,
 } from '../../verify/coding-prove/prove-host-core.ts'
 import type { V9ProveRoundBroker } from '../index.ts'
-import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { assertNever } from '../../run-status.ts'
 import { withBrowserQuiesce } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { ProveRedeemedTokenPort } from '../../verify/coding-prove/prove-redeemed-token-custody.ts'
@@ -33,7 +33,7 @@ import type { SeamKernelState, SeamProveSend } from './seam-kernel-port.ts'
  * round-end jar disposal, the quiesce port.
  */
 export interface SeamRoundCustody {
-  /** The run broker's runtime (its barrier's timebase); with no round broker there is no barrier: the process one. */
+  /** The run broker's runtime (its barrier's timebase); with no round broker there is no barrier: the run's own. */
   readonly runtime: HostRuntime
   readonly send: SeamProveSend
   readonly sendWebsocket: ProveWebsocketPort
@@ -102,7 +102,7 @@ export function createSeamRoundCustody(
   if (!port) {
     st.bump('kernel.round_custody_unbound')
     return {
-      runtime: liveHostRuntime,
+      runtime: st.seam.hostRuntime,
       send: proveSend,
       sendWebsocket: seamWebsocketPort(st, null),
       browser: seamBrowserBinding(st, null),

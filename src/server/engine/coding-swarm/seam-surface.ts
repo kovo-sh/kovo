@@ -28,6 +28,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import type { KovoScanRuntime, RuntimeSurfaceSnapshot } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   appendLineShared,
@@ -162,6 +163,8 @@ export function bumpSurfaceTopology(
 }
 
 export interface SeamSurfaceDeps {
+  /** Timer source of the code-graph stage wait. */
+  readonly runtime: HostRuntime
   /** White-box repository root; `null` => black-box (no topology, nothing seeded). */
   readonly repoRoot: string | null
   readonly listTemplates: KovoScanRuntime['vault']['listTemplates']
@@ -238,7 +241,7 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
       const build = stageCodeGraph(deps.repoRoot, sharedDir, deps.bump, closing.signal)
       builds.add(build)
       void build.finally(() => builds.delete(build))
-      await awaitCodeGraphStage(build, signal, deps.bump)
+      await awaitCodeGraphStage(deps.runtime, build, signal, deps.bump)
     },
     async drainCodeGraph() {
       closing.abort(new Error('the run surface is closing'))
@@ -281,6 +284,7 @@ type CodeGraphStageWait = 'settled' | 'timeout' | 'aborted'
  * released on every outcome, so nothing outlives the wait.
  */
 async function awaitCodeGraphStage(
+  runtime: HostRuntime,
   build: Promise<void>,
   signal: AbortSignal,
   bump: (name: string, delta?: number) => void,
@@ -289,19 +293,19 @@ async function awaitCodeGraphStage(
     bump('surface.code_graph.stage_wait_aborted')
     return
   }
-  let timer: NodeJS.Timeout | undefined
+  let timer: HostTimer | undefined
   let onAbort: () => void = () => {}
   const outcome = await Promise.race<CodeGraphStageWait>([
     build.then(() => 'settled' as const),
     new Promise(resolve => {
-      timer = setTimeout(() => resolve('timeout'), resolveCodeGraphStageWaitMs())
+      timer = runtime.schedule(resolveCodeGraphStageWaitMs(), () => resolve('timeout'), 'ref')
     }),
     new Promise(resolve => {
       onAbort = () => resolve('aborted')
       signal.addEventListener('abort', onAbort, { once: true })
     }),
   ])
-  clearTimeout(timer)
+  timer?.dispose()
   signal.removeEventListener('abort', onAbort)
   if (outcome !== 'settled') bump(`surface.code_graph.stage_wait_${outcome}`)
 }

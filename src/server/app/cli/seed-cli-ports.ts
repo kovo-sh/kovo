@@ -33,6 +33,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { parseSeedRecipe } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { CrownJewelAsset } from '../../engine/engine-types.ts'
 import { createStallCreditedRunTimeHorizon } from '../../engine/coding-swarm/seam-contracts.ts'
 import { assertRunLimit, checkRunLimit } from '../../engine/live-egress.ts'
@@ -627,24 +628,27 @@ function openSeedSynthSession(
   })
   const run = storage.run(runId)
   const { signal } = host
-  const maxDurationMs = Math.max(0, req.deadlineMs - Date.now())
+  const runtime = liveHostRuntime
+  const maxDurationMs = Math.max(0, req.deadlineMs - runtime.wallNow())
   const horizon = createStallCreditedRunTimeHorizon({
     baseDeadlineMs: req.deadlineMs,
     maxDurationMs,
     signal,
+    runtime,
   })
   const metrics: V9LiveMetrics = {
     probesSent: 0,
     costUsd: 0,
     tokens: 0,
     confirmedPersisted: 0,
-    startedAt: Date.now(),
+    startedAt: runtime.wallNow(),
     terminationReason: 'completed',
   }
-  const limits = { signal, storage }
+  const limits = { signal, storage, runtime }
   const deadline = (): number => horizon.deadlineMs
   const driver = createV9TurnDriver({
     storage,
+    runtime,
     signal,
     run,
     pool,
@@ -771,7 +775,7 @@ export function createSeedCliDeps(input: {
       socketAccess: { kind: 'owner_only' },
     },
     signal: input.signal,
-    nowMs: () => Date.now(),
+    nowMs: liveHostRuntime.wallNow,
     stdout: input.stdout,
     stderr: input.stderr,
   }
