@@ -190,12 +190,34 @@ const presignFixture: Fixture = (twin, req, _url, path, _body, res) => {
   return sendJson(res, 200, { uploadUrl: presignedUrl(twin), method: 'PUT' })
 }
 
-/** protocol_state (serial_twin_race): a check-then-await-then-set redeem (vuln) vs an atomic check-and-set (clean). */
-const coupons = new Map<string, { balance: number; redeemed: boolean }>()
+/**
+ * protocol_state (serial_twin_race): a check-then-await-then-set redeem (vuln) vs an atomic check-and-set (clean).
+ * The race window is an arrival barrier, never a timer: every redeem of a coupon is held until the `burst` redeems
+ * its creator declared (`RACE_BURST` for the parallel twin, 1 for the serial twin) have all arrived, so a CPU stall
+ * can never serialize the parallel burst.
+ */
+const RACE_BURST = 4
+type Coupon = {
+  balance: number
+  redeemed: boolean
+  burst: number
+  arrived: number
+  gate: PromiseWithResolvers<void>
+}
+const coupons = new Map<string, Coupon>()
 const couponFixture: Fixture = async (twin, _req, url, path, body, res) => {
   const json = parseJson(body)
   if (path === '/coupons') {
-    coupons.set(`${twin}:${String(json['code'])}`, { balance: 100, redeemed: false })
+    const burst = Number(json['burst'])
+    if (!Number.isSafeInteger(burst) || burst < 1) return sendJson(res, 400, { error: 'burst' })
+    const gate = Promise.withResolvers<void>()
+    coupons.set(`${twin}:${String(json['code'])}`, {
+      balance: 100,
+      redeemed: false,
+      burst,
+      arrived: 0,
+      gate,
+    })
     return sendJson(res, 201, { created: true })
   }
   if (path === '/coupon') {
@@ -205,15 +227,13 @@ const couponFixture: Fixture = async (twin, _req, url, path, body, res) => {
   const c = path === '/redeem' ? coupons.get(`${twin}:${String(json['code'])}`) : undefined
   if (!c) return sendJson(res, 404, {})
   const seen = c.redeemed
-  if (twin === 'clean') {
-    if (seen) return sendJson(res, 409, { error: 'already_redeemed' })
-    c.redeemed = true
-  }
-  await sleep(25)
-  if (twin === 'vuln') {
-    if (seen) return sendJson(res, 409, { error: 'already_redeemed' })
-    c.redeemed = true
-  }
+  if (twin === 'clean') c.redeemed = true
+  if (++c.arrived >= c.burst) c.gate.resolve()
+  // A serial (burst 1) redeem passes at once; a parallel one waits for its whole burst, which a serialized client
+  // would never deliver: that hangs and fails the test loudly instead of silently releasing the race.
+  await c.gate.promise
+  if (seen) return sendJson(res, 409, { error: 'already_redeemed' })
+  c.redeemed = true
   c.balance -= 10
   return sendJson(res, 200, { ok: true })
 }
@@ -538,10 +558,10 @@ const CASES = {
       .map(
         role => `{
         const c = kovo.mint('mutationCanary')
-        kovo.bind({ freshState: await kovo.http('member', kovo.args.base + '/coupons', { method: 'POST', json: { code: c } }) })
+        kovo.bind({ freshState: await kovo.http('member', kovo.args.base + '/coupons', { method: 'POST', json: { code: c, burst: ${role === 'parallel' ? RACE_BURST : 1} } }) })
         kovo.bind({ beforeRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + c) })
         const send = async () => kovo.bind({ ${role}: [await kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code: c } })] })
-        ${role === 'parallel' ? 'await Promise.all([send(), send(), send(), send()])' : 'for (let i = 0; i < 4; i++) await send()'}
+        ${role === 'parallel' ? `await Promise.all(Array.from({ length: ${RACE_BURST} }, send))` : `for (let i = 0; i < ${RACE_BURST}; i++) await send()`}
         kovo.bind({ afterRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + c) })
       }`,
       )
