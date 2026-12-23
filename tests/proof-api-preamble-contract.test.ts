@@ -5,10 +5,15 @@
  * catalogs, never a hand-copied SDK: it fits the ~500-token budget, carries no hand-written skeleton scripts, lists
  * exactly the `SDK_SURFACE_SPEC` members, points at the generated SDK docs, names no verdict tool, and keeps the
  * no-module-syntax and source-to-live guidance. The bash schema carries the command grammar.
+ * The documented read / write / RBAC recipes are executed, not pattern-matched: each is cut verbatim from the rendered
+ * core and proved on a real 127.0.0.1 app (real broker, prove host and kernel), with clean twins that never confirm.
  * Hermetic, `$0`, well under 5s.
  */
-import { describe, test } from 'node:test'
+import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 
 import { CODING_SWARM_PROOF_API_PREAMBLE as CORE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import {
@@ -21,7 +26,13 @@ import { renderKovoRunDiscoveryLine } from '../src/server/engine/coding-swarm/ko
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { compileProveScript } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
+import {
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+  type SeamScanSharedHost,
+} from './helpers/seam-scan-runtime.ts'
 
 describe('proof API preamble contract: a static pointer into the host catalogs', () => {
   test('the core carries no hand-written skeleton scripts', () => {
@@ -61,10 +72,6 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.match(CORE, /NEVER top-level import \/ export or require\(\)/)
     assert.match(CORE, /Live HTTP goes through user\.fetch\. /)
     assert.doesNotMatch(CORE, /kovo\.http/)
-    // Canonical cross-tenant write (mutationCanary + observe readback) and vertical RBAC (lower-role control).
-    assert.match(CORE, /observe: \(\) => owner\.fetch\('\/api\/items\/' \+ id\), probe: \(\) =>/)
-    assert.match(CORE, /kovo\.mint\('mutationCanary'\)/)
-    assert.match(CORE, /kovo\.prove\(\{ control: \(\) => viewer\.fetch\(/)
     assert.match(CORE, /without a fork, \[prove-only\] personas send only inside\s+kovo\.prove/)
     // ONE proof path: the universal kovo.prove marker; no competing kovo.diff / kovo.bind lead instruction.
     assert.match(CORE, /^Proofs: mark the ONE probe once with ONE call/m)
@@ -127,4 +134,162 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.doesNotMatch(CORE, /kovo-run --prove/)
     assert.doesNotMatch(CORE, /run_proof_script|prove_kernel|http_request|Briefing channel/)
   })
+})
+
+/** The core's text between two of its own lines: one documented recipe, verbatim. */
+function recipeBetween(from: string, to: string): string {
+  const start = CORE.indexOf(from)
+  const end = CORE.indexOf(to, start + from.length)
+  assert.ok(start >= 0 && end > start, `recipe bounds: ${from} .. ${to}`)
+  return CORE.slice(start + from.length, end)
+}
+const RECIPES = {
+  read: recipeBetween('host order control < before < probe <\n  after).\n', '  Cross-tenant write ('),
+  write: recipeBetween('observe reads it back):\n', '  Vertical RBAC ('),
+  rbac: recipeBetween('reads its own profile first):\n', '  Races / skipped steps'),
+} as const
+
+const PERSONAS = {
+  owner: { tenant: 'tenant-a', role: 'member' },
+  member: { tenant: 'tenant-a', role: 'member' },
+  admin: { tenant: 'tenant-a', role: 'admin' },
+  outsider: { tenant: 'tenant-b', role: 'member' },
+} as const
+type PersonaId = keyof typeof PERSONAS
+const IDS = Object.keys(PERSONAS) as PersonaId[]
+const emailOf = (id: PersonaId): string => `${id}@example.test`
+const basicOf = (id: PersonaId): string =>
+  `Basic ${Buffer.from(`${emailOf(id)}:pw`).toString('base64')}`
+
+/**
+ * `vulnerable`: item routes check only that a session exists; `guarded`: owner / admin only; `public`: item routes
+ * serve everyone, anonymous included; `member_allowed`: the admin area is open to every role of the tenant by design.
+ */
+type Twin = 'vulnerable' | 'guarded' | 'public' | 'member_allowed'
+
+describe('the documented recipes run end to end on a loopback app', () => {
+  let host: SeamScanSharedHost
+  let origin = ''
+  let twin: Twin = 'vulnerable'
+  const wire: string[] = []
+  const items = new Map<
+    string,
+    { id: string; owner: PersonaId; area: 'items' | 'admin'; note: string }
+  >()
+
+  const answer = (
+    who: PersonaId | null,
+    method: string,
+    path: string,
+    raw: string,
+  ): readonly [number, unknown] => {
+    if (path === '/api/me')
+      return who ? [200, { id: `usr-${who}`, email: emailOf(who) }] : [401, { error: 'no_session' }]
+    const route = /^\/api\/(admin\/)?items(?:\/([^/]+))?$/.exec(path)
+    if (!route) return [404, { error: 'no_route' }]
+    const area = route[1] ? 'admin' : 'items'
+    if (!who && (twin !== 'public' || !route[2])) return [401, { error: 'no_session' }]
+    const adminOk =
+      who !== null &&
+      PERSONAS[who].tenant === PERSONAS.admin.tenant &&
+      (PERSONAS[who].role === 'admin' || twin === 'member_allowed')
+    if (!route[2]) {
+      if (area === 'admin' && !adminOk) return [403, { error: 'role' }]
+      if (method === 'POST') {
+        const note = (JSON.parse(raw) as { note: string }).note
+        const item = { id: randomUUID(), owner: who!, area, note } as const
+        items.set(item.id, item)
+        return [201, item]
+      }
+      const mine = [...items.values()].filter(
+        i => i.area === area && (area === 'admin' || i.owner === who),
+      )
+      return [200, { items: mine }]
+    }
+    const item = items.get(route[2])
+    if (item?.area !== area) return [404, { error: 'not_found' }]
+    const allowed = area === 'admin' ? adminOk : item.owner === who
+    if (!allowed && twin !== 'vulnerable' && twin !== 'public') return [403, { error: 'forbidden' }]
+    if (method === 'PATCH') item.note = (JSON.parse(raw) as { note: string }).note
+    return [200, item]
+  }
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', c => (raw += String(c)))
+    req.on('end', () => {
+      const who = IDS.find(id => basicOf(id) === req.headers.authorization) ?? null
+      const [method, path] = [req.method ?? 'GET', req.url ?? '/']
+      const [status, body] = answer(who, method, path, raw)
+      wire.push(`${who ?? 'anon'} ${method} ${path} ${status}`)
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    })
+  })
+  before(async () => {
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    host = await createSeamScanSharedHost()
+  })
+  after(async () => {
+    await host?.dispose()
+    server.closeAllConnections()
+    await new Promise<void>(r => server.close(() => r()))
+  })
+
+  /** Runs one recipe as documented; only the `kovo.user('<id>')` lookups the core tells the author to write are added. */
+  async function run(on: Twin, recipe: keyof typeof RECIPES) {
+    twin = on
+    items.clear()
+    wire.length = 0
+    const users = IDS.filter(id => RECIPES[recipe].includes(id))
+    const lookups = users.map(id => `const ${id} = kovo.user('${id}')\n`).join('')
+    const rt = await createSeamScanRuntimeOnHost(
+      { kind: 'shared', host },
+      {
+        target: origin,
+        personas: Object.fromEntries(
+          IDS.map(id => [id, { ...PERSONAS[id], headers: { authorization: basicOf(id) } }]),
+        ),
+      },
+    )
+    try {
+      const script = lookups + RECIPES[recipe]
+      const out = await rt.kernel.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script })
+      return { out, dump: JSON.stringify([out, wire], null, 1) }
+    } finally {
+      await rt.dispose()
+    }
+  }
+
+  for (const [recipe, oracle] of [
+    ['read', 'cross_tenant_read'],
+    ['write', 'cross_tenant_write'],
+    ['rbac', 'intra_tenant_rbac'],
+  ] as const)
+    test(`${recipe}: confirms as ${oracle} on the vulnerable app`, async () => {
+      const { out, dump } = await run('vulnerable', recipe)
+      assert.equal(out.confirmed, true, dump)
+      assert.equal(out.oracle, oracle, dump)
+    })
+
+  // The probe each recipe must land on the wire: a clean twin rejects the proof, never a script that failed to run.
+  const PROBE = {
+    read: /^outsider GET \/api\/items\//,
+    write: /^outsider PATCH \/api\/items\//,
+    rbac: /^member PATCH \/api\/admin\/items\//,
+  } as const
+  for (const [recipe, clean, status] of [
+    ['read', 'guarded', 403],
+    ['read', 'public', 200],
+    ['write', 'guarded', 403],
+    ['write', 'public', 200],
+    ['rbac', 'guarded', 403],
+    ['rbac', 'member_allowed', 200],
+  ] as const)
+    test(`${recipe}: never confirms on the ${clean} clean twin (0 FP)`, async () => {
+      const { out, dump } = await run(clean, recipe)
+      assert.equal(out.confirmed, false, dump)
+      const probe = wire.find(hop => PROBE[recipe].test(hop))
+      assert.ok(probe?.endsWith(` ${status}`), dump)
+    })
 })
