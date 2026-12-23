@@ -31,7 +31,11 @@ import type { EgressLoopbackProxy } from '../egress/gateway-types.ts'
 import { virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { matchLabVendorHost } from '../egress/lab-vendor-route.ts'
-import type { LabGateRoutes, LabVendorRefusal, LabVendorSession } from '../egress/lab-vendor-route.ts'
+import type {
+  LabGateRoutes,
+  LabVendorRefusal,
+  LabVendorSession,
+} from '../egress/lab-vendor-route.ts'
 import { certificatePem, mintEphemeralCa, mintEphemeralLeaf } from './cross-site-proxy.ts'
 import type { MintedCa } from './cross-site-proxy.ts'
 import type { LabVendorRelaySpkiPin } from './launch.ts'
@@ -157,7 +161,10 @@ async function openGateRelay(
 }
 
 /** `proxy` whose `close()` also closes `relay` (after the proxy, so no tunnel outlives its relay). */
-export function withLabVendorRelay(proxy: EgressLoopbackProxy, relay: LabVendorRelay): EgressLoopbackProxy {
+export function withLabVendorRelay(
+  proxy: EgressLoopbackProxy,
+  relay: LabVendorRelay,
+): EgressLoopbackProxy {
   return {
     ...proxy,
     close: async () => {
@@ -243,18 +250,18 @@ async function relayRequest(
     )
     return
   }
-  const headers: Record<string, string> = {}
+  const headers = new Map<string, string>()
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined) continue
-    headers[name] = Array.isArray(value) ? value.join(', ') : value
+    headers.set(name, Array.isArray(value) ? value.join(', ') : value)
   }
-  const hasBody = body.length > 0 || 'content-length' in headers || 'transfer-encoding' in headers
+  const hasBody = body.length > 0 || headers.has('content-length') || headers.has('transfer-encoding')
   const outcome = await options.custody.session.exchange(
     match,
     {
       method: (req.method ?? 'GET').toUpperCase(),
       url,
-      headers: asRawCallerHeaders(headers),
+      headers: asRawCallerHeaders(Object.fromEntries(headers)),
       body: hasBody ? body : null,
     },
     options.custody.secrets(),

@@ -183,7 +183,9 @@ export async function launchChromium(deps?: {
   env?: NodeJS.ProcessEnv
 }): Promise<PlaywrightBrowserLike> {
   // The pooled scan browser may visit a lab's faked vendor pages, served by the lab vendor relay (`lab-vendor-relay.ts`).
-  const launchOptions = buildLabVendorRelayPlaywrightChromiumLaunchOptions(labVendorRelayPin(), { env: deps?.env })
+  const launchOptions = buildLabVendorRelayPlaywrightChromiumLaunchOptions(labVendorRelayPin(), {
+    env: deps?.env,
+  })
   try {
     return await launchPlaywrightChromium(launchOptions, deps?.launch)
   } catch (err) {

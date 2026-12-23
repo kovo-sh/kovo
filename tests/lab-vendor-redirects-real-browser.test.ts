@@ -33,7 +33,10 @@ import {
 } from '../src/server/boundary/egress/lab-vendor-route.ts'
 import type { LabVendorRefusal } from '../src/server/boundary/egress/lab-vendor-route.ts'
 import { newHardenedBrowserContext } from '../src/server/boundary/browser/launch.ts'
-import { openLabVendorRelay, withLabVendorRelay } from '../src/server/boundary/browser/lab-vendor-relay.ts'
+import {
+  openLabVendorRelay,
+  withLabVendorRelay,
+} from '../src/server/boundary/browser/lab-vendor-relay.ts'
 import { launchChromium } from '../src/server/boundary/browser/scoped-browser-launch-guards.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 
@@ -67,7 +70,13 @@ async function startLab() {
     req.on('end', () => {
       const host = String(req.headers.host)
       const path = req.url ?? '/'
-      seen.push({ method: req.method ?? '', host, path, headers: req.headers, body: Buffer.concat(chunks).toString() })
+      seen.push({
+        method: req.method ?? '',
+        host,
+        path,
+        headers: req.headers,
+        body: Buffer.concat(chunks).toString(),
+      })
       const page = (title: string) => {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
         res.end(`<!doctype html><title>${title}</title><p>${title}</p>`)
@@ -89,7 +98,9 @@ async function startLab() {
       if (host === CHECKOUT && path === '/c/pay/cs_1/done') return page('payment confirmed')
       if (host === CHECKOUT && path === '/pixel.gif') {
         res.writeHead(200, { 'content-type': 'image/gif' })
-        return res.end(Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'))
+        return res.end(
+          Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'),
+        )
       }
       res.writeHead(404)
       res.end()
@@ -206,13 +217,21 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
    * A lab context exactly as the scan browser builds one: the app's exact-origin loopback proxy plus `upstreams`
    * (the relay's, or none for the control), a persona `Authorization` header on every request, the persona's cookie.
    */
-  async function labContext(app: { origin: string }, upstreams: VirtualUpstreamMap, extraOrigins: string[] = []) {
+  async function labContext(
+    app: { origin: string },
+    upstreams: VirtualUpstreamMap,
+    extraOrigins: string[] = [],
+  ) {
     const origins = new Set([app.origin, ...extraOrigins])
     const proxy: EgressLoopbackProxy = await EgressGateway.createLoopbackProxy({
       allowLocalLab: true,
       allowLoopbackOrigin: o => o === app.origin,
       allowLocalLabOrigin: o => o === app.origin,
-      allowOrigin: o => origins.has(o) || { allowed: false, reason: `proxy admits only ${[...origins].join(', ')}` },
+      allowOrigin: o =>
+        origins.has(o) || {
+          allowed: false,
+          reason: `proxy admits only ${[...origins].join(', ')}`,
+        },
       allowConnectPort: (port, host) => port === 443 && extraOrigins.includes(`https://${host}`),
       resolveHost: async host => {
         resolved.push(host)
@@ -250,8 +269,15 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
   function assertCredentialless(seen: readonly SeenRequest[]) {
     assert.ok(seen.length > 0, 'the fake vendor was reached')
     for (const req of seen) {
-      assert.equal(req.headers.authorization, undefined, `no persona Authorization reaches ${req.host}${req.path}`)
-      assert.ok(!String(req.headers.cookie ?? '').includes(PERSONA_COOKIE), `no persona cookie reaches ${req.path}`)
+      assert.equal(
+        req.headers.authorization,
+        undefined,
+        `no persona Authorization reaches ${req.host}${req.path}`,
+      )
+      assert.ok(
+        !String(req.headers.cookie ?? '').includes(PERSONA_COOKIE),
+        `no persona cookie reaches ${req.path}`,
+      )
       assert.ok(!req.body.includes(PERSONA_PASSWORD), `no persona password reaches ${req.path}`)
     }
   }
@@ -277,7 +303,11 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
     )
     assert.ok(lab.connects.includes(`${PORTAL}:443`) && lab.connects.includes(`${CHECKOUT}:443`))
     assert.ok(lab.connects.every(c => c === `${PORTAL}:443` || c === `${CHECKOUT}:443`))
-    assert.equal(lab.seen[1]?.headers.cookie, '__portal=p1', "the portal's own cookie comes back to it only")
+    assert.equal(
+      lab.seen[1]?.headers.cookie,
+      '__portal=p1',
+      "the portal's own cookie comes back to it only",
+    )
     assert.equal(lab.seen[2]?.headers.cookie, undefined, 'another vendor host never gets it')
     assertCredentialless(lab.seen)
     assertNoVendorLookup()
@@ -300,7 +330,10 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
 
     await page.goto(`${app.origin}/script`, { timeout: NAV_TIMEOUT_MS })
     await page.waitForURL(`https://${CHECKOUT}/c/pay/cs_1`, { timeout: NAV_TIMEOUT_MS })
-    assert.ok(lab.seen.some(r => r.host === CHECKOUT && r.path === '/pixel.gif'), 'the vendor subresource loaded')
+    assert.ok(
+      lab.seen.some(r => r.host === CHECKOUT && r.path === '/pixel.gif'),
+      'the vendor subresource loaded',
+    )
     assert.ok(lab.seen.some(r => r.host === PORTAL && r.path === '/p/login'))
     assertCredentialless(lab.seen)
     assertNoVendorLookup()
@@ -317,7 +350,9 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
     const res = await denied
     assert.equal(res.status(), 403)
     assert.equal(res.headers()['x-kovo-egress-denied'], 'persona_secret_in_request')
-    assert.deepEqual(refusals, [{ url: `https://${CHECKOUT}/c/pay/cs_1/confirm`, code: 'persona_secret_in_request' }])
+    assert.deepEqual(refusals, [
+      { url: `https://${CHECKOUT}/c/pay/cs_1/confirm`, code: 'persona_secret_in_request' },
+    ])
     assert.deepEqual(lab.seen, [], 'nothing reached the fake vendor')
     assertNoVendorLookup()
   })
@@ -328,7 +363,12 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
     const app = await startApp()
     // The proxy admits the vendor host on its ordinary path, as a context that lets the redirect through would.
     const { proxy, context } = await labContext(app, new Map(), [`https://${PORTAL}`])
-    closers.push(lab.close, app.close, () => proxy.close(), () => context.close())
+    closers.push(
+      lab.close,
+      app.close,
+      () => proxy.close(),
+      () => context.close(),
+    )
     const before = resolved.length
     const page = await context.newPage()
     await page.goto(`${app.origin}/billing`, { timeout: NAV_TIMEOUT_MS }).catch(() => undefined)
@@ -369,7 +409,11 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
     assert.equal(page.url(), `https://${CHECKOUT}/c/pay/cs_1`)
     assert.equal(await page.title(), 'fake checkout')
     assert.equal(routed, 1, 'routing saw only the first URL; the relay carried the 303 hops')
-    assert.equal(lab.seen[1]?.headers.cookie, '__portal=p1', 'the cookie set on the routed answer came back on a relay hop')
+    assert.equal(
+      lab.seen[1]?.headers.cookie,
+      '__portal=p1',
+      'the cookie set on the routed answer came back on a relay hop',
+    )
     assertCredentialless(lab.seen)
     assertNoVendorLookup()
   })

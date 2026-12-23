@@ -167,7 +167,12 @@ export function mintEphemeralCa(label: string, now = Date.now()): MintedCa {
       extension('2.5.29.14', false, octets(keyId(caSpki))),
     ],
   })
-  return { der: signCertificate(caTbs, caKeys.privateKey), key: caKeys.privateKey, spki: caSpki, name }
+  return {
+    der: signCertificate(caTbs, caKeys.privateKey),
+    key: caKeys.privateKey,
+    spki: caSpki,
+    name,
+  }
 }
 
 /** One `serverAuth` leaf for `host` (a DNS name SAN), signed by `ca`. */
