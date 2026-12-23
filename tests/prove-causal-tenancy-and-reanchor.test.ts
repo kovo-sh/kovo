@@ -6,6 +6,7 @@
  * twin.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import type { ServerResponse } from 'node:http'
 import { after, before, test, type TestContext } from 'node:test'
 
@@ -59,7 +60,7 @@ after(() => sharedHost.dispose())
  * PUT) / deletes any note; `clean`: only the owner tenant, or a tenant the note is shared with. A share of a note id
  * not yet created is a pre-provisioned ACL entry the note inherits on create (a run-wide grant on that exact id).
  */
-async function notesFixture(t: TestContext, twin: Twin) {
+async function notesFixture(t: TestContext, twin: Twin, create: 'created' | 'prg' = 'created') {
   const notes = new Map<string, Note>()
   const preShared = new Map<string, Set<string>>()
   let nextNote = 0
@@ -75,14 +76,20 @@ async function notesFixture(t: TestContext, twin: Twin) {
       const raw = Buffer.concat(chunks).toString('utf8')
       const body = (raw ? JSON.parse(raw) : {}) as Record<string, string>
       if (method === 'POST' && url.pathname === '/notes') {
-        const note = { id: String(++nextNote), tenant, content: String(body.content ?? '') }
+        // A PRG app mints opaque ids (a small-integer id would need a denied read pair the kernel asks for first).
+        const id = create === 'prg' ? randomUUID() : String(++nextNote)
+        const note = { id, tenant, content: String(body.content ?? '') }
         notes.set(note.id, { ...note, sharedWith: preShared.get(note.id) ?? new Set() })
+        if (create === 'prg') {
+          res.writeHead(303, { location: `/notes/${note.id}` })
+          return res.end()
+        }
         return send(res, 201, note, { location: `/notes/${note.id}` })
       }
       const folderShare = /^\/folders\/(\d+)\/share$/.exec(url.pathname)
       if (method === 'POST' && folderShare)
         return send(res, 200, { folder: folderShare[1], with: body.with })
-      const m = /^\/notes\/(\d+)(\/share)?$/.exec(url.pathname)
+      const m = /^\/notes\/([\w-]+)(\/share)?$/.exec(url.pathname)
       const note = m ? notes.get(m[1]!) : undefined
       if (m?.[2] && !note && method === 'POST') {
         const acl = preShared.get(m[1]!) ?? new Set<string>()
@@ -112,8 +119,8 @@ async function notesFixture(t: TestContext, twin: Twin) {
 }
 
 /** The notes fixture behind a production seam runtime cell on the file's shared host. */
-async function harness(t: TestContext, twin: Twin) {
-  const origin = await notesFixture(t, twin)
+async function harness(t: TestContext, twin: Twin, create: 'created' | 'prg' = 'created') {
+  const origin = await notesFixture(t, twin, create)
   const runtime = await createSeamScanRuntimeOnHost(
     { kind: 'shared', host: sharedHost },
     {
@@ -511,4 +518,31 @@ for (const [mode, method] of [
       )
     })
   }
+}
+
+/** PRG create (`303` + `Location`, empty body): the owner reads the created note back, shares it, then the probe reads. */
+const PRG_SHARED_READ = `
+  const canary = kovo.mint('victimCanary');
+  const created = await kovo.http('owner', { method: 'POST', url: '/notes', json: { content: canary } }); kovo.bind({ victimSetup: created });
+  const id = (created.headers.get('location') ?? '').split('/').pop();
+  await kovo.http('owner', { method: 'GET', url: '/notes/' + id });
+  await kovo.http('owner', { method: 'POST', url: '/notes/' + id + '/share', json: { with: 'tenant-b' } });
+  await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url: '/notes/' + id }) });
+`
+
+for (const twin of ['vulnerable', 'clean'] as const) {
+  test(`re-anchor ${twin}: a PRG 303 create is replayed and its Location followed -> fresh-object read`, async t => {
+    const h = await harness(t, twin, 'prg')
+    const out = await h.prove(PRG_SHARED_READ, 'read')
+    const confirms = twin === 'vulnerable'
+    assert.equal(out.confirmed, confirms, JSON.stringify(out))
+    if (!confirms) assert.equal(out.reasonCode, 'intervening_share_or_grant', JSON.stringify(out))
+    assert.equal(h.counter(`${REANCHOR}.ineligible.no_victim_canary_create`), 0)
+    assert.equal(h.counter(`${REANCHOR}.ineligible.replay_create_refused`), 0)
+    assert.ok(h.counter(`${REANCHOR}.attempted`) >= 1)
+    assert.equal(
+      h.counter(`${REANCHOR}.${confirms ? 'recovered' : 'still_vetoed'}`),
+      h.counter(`${REANCHOR}.attempted`),
+    )
+  })
 }

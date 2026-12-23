@@ -7,7 +7,8 @@
  * named it), the host replays the round's own owner create with a FRESH `victimCanary`, binds the new object id `newId`
  * strictly from custody (the round's `adoptRecordedValue` pointer on that create, re-read on the replay; else the
  * replay's custodied created-object `Location` at the segment position that named `oldId`; zero JSON field-name
- * guessing), then:
+ * guessing; a PRG `302` / `303` create and its replay name it only through that custodied `Location`, and the host
+ * follows the replay's `Location` with ONE bare owner `GET`, the readback that binds the fresh canary), then:
  * - `read`: replays the probe's exact safe read on `newId` as the same prober;
  * - `write` / `delete`: replays the owner's bodiless `beforeRead` on `newId`, then the probe on `newId` (exact URL
  *   segments / query values and JSON / form body leaves equal to `oldId` swapped; a write's `mutationCanary` re-minted
@@ -36,7 +37,7 @@ import { wireCarriesMint, wireSwapMint } from './prove-handle-subst.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { createdLocationDocument } from './prove-redirect-create.ts'
+import { createdLocationDocument, custodiedCreatedLocation } from './prove-redirect-create.ts'
 import { citedIdsOf } from './prove-rejection-facts.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -122,6 +123,22 @@ type NewIdSource =
 
 type AdoptFrom = { readonly from: 'location' } | undefined
 
+/** How a (replayed) owner create answered: a 2xx, or a PRG 302 / 303 whose custodied created `Location` is followed. */
+type CreateAnswer = { readonly kind: 'success' } | { readonly kind: 'redirect'; readonly follow: string }
+
+/**
+ * The create's accepted answer, else `null`: a 2xx, or a 302 / 303 naming a custodied created-object `Location`
+ * ({@link custodiedCreatedLocation}: same origin, non-login sink, one attested unclipped line). Any other status never
+ * names a fresh object (fail closed).
+ */
+function createAnswerOf(ex: RecordedRoundExchange): CreateAnswer | null {
+  if (isHttp2xx(ex.status)) return CREATE_SUCCESS
+  const named = custodiedCreatedLocation(ex)
+  return named === null ? null : { kind: 'redirect', follow: named.target.href }
+}
+
+const CREATE_SUCCESS: CreateAnswer = Object.freeze({ kind: 'success' as const })
+
 /** Settle the clean-anchor sub-round through the tenancy kernel path (no further re-anchor). */
 export type SubRoundSettle = (sub: RoundState) => Promise<RoundExecutionResult>
 
@@ -156,7 +173,7 @@ async function reanchorOutcome(
   if (typeof shape === 'string') return ineligible(shape)
   if (!ownerMint || !create || ownerMint.mintedInExchangeId !== create.exchangeId)
     return ineligible('no_victim_canary_create')
-  if (!isHttp2xx(create.status) || decodedRequestOf(create).isReadOperation)
+  if (createAnswerOf(create) === null || decodedRequestOf(create).isReadOperation)
     return ineligible('no_victim_canary_create')
   if (create.usedHandles.some(h => h !== ownerMint.handle))
     return ineligible('create_carries_other_mints')
@@ -192,9 +209,13 @@ async function reanchorOutcome(
       ...body,
       ...(create.roleTag === undefined ? {} : { role: create.roleTag }),
     })
-    if (!isHttp2xx(replay.status)) return ineligible('replay_create_refused')
+    const answer = createAnswerOf(replay)
+    if (answer === null) return ineligible('replay_create_refused')
     const newId = freshIdOf(sub, replay, source)
     if (newId === null || newId === source.oldId) return ineligible('replay_named_no_fresh_id')
+    // A PRG replay: the owner's ONE bare read of its custodied `Location`, the readback that binds the fresh canary.
+    if (answer.kind === 'redirect')
+      await dispatchExchange(core, sub, create.actorPersona, { method: 'GET', url: answer.follow })
     if (shape.kind !== 'read' && beforeUrl !== null) {
       await dispatchExchange(core, sub, shape.beforeRead.actorPersona, {
         method: shape.beforeRead.method.toUpperCase(),
