@@ -561,7 +561,11 @@ describe('G1: a selector cookie or credential-class header on the credential pla
     })
     const probe = probeArm()
     const mismatched = probeArm({
-      requestHeaders: { cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-a', 'x-csrf-token': 'tok-rotated' },
+      requestHeaders: {
+        cookie: 'sid=s-1; current_org=org-a',
+        'x-org-id': 'org-a',
+        'x-csrf-token': 'tok-rotated',
+      },
     })
     const ctrl = (requestHeaders: Record<string, string>) =>
       probeArm({ exchangeId: 'ctrl', seq: 2, status: 403, requestHeaders })
@@ -570,7 +574,11 @@ describe('G1: a selector cookie or credential-class header on the credential pla
       ctrl({}),
       ctrl({ 'x-org-id': 'org-a', origin: 'https://evil.example.net' }),
       // A CSRF control differs from its probe on the anti-forgery token carrier by design (valid vs mismatched).
-      ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-a', 'x-csrf-token': 'tok-valid' }),
+      ctrl({
+        cookie: 'sid=s-1; current_org=org-a',
+        'x-org-id': 'org-a',
+        'x-csrf-token': 'tok-valid',
+      }),
     ]
     for (const c of bound) assert.equal(controlArmBound(probe as never, c as never, 'same'), true)
     assert.equal(controlArmBound(mismatched as never, bound[3] as never, 'same'), true)
