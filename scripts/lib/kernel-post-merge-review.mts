@@ -136,6 +136,7 @@ import {
   recordReviewerSessionEnd,
 } from './kernel-review-route.mts'
 import { KERNEL_REVIEW_MODEL } from './kernel-review-spillover-fallback.mts'
+import { startR305Shadow } from './opus56-shadow-review.mts'
 import {
   type ErrorClass,
   type ReviewResult,
@@ -661,6 +662,19 @@ async function runKernelPostMergeReview(
       say('R305_POST_MERGE_ERROR', `class=review_failed ${v.reason}`)
       return 1
     }
+    // OPUS56-NONCYBER-PHASE-IN: a detached, isolated claude-opus-5-6 parity review; never this verdict.
+    const shadow = {
+      reviewId: rid,
+      repoDir: o.repoDir,
+      stateDir,
+      base: o.base,
+      head: o.head,
+      result,
+    }
+    if (source.kind === 'reviewer')
+      startR305Shadow({ ...shadow, authModel: KERNEL_REVIEW_MODEL }, o.env, l =>
+        say('R305_SHADOW', l),
+      )
     if (v.kind === 'approved') {
       say(
         'R305_POST_MERGE_APPROVED',
