@@ -15,7 +15,8 @@
  * the socket only when nothing else reached the server inside the evidence: each ledger hop the host dispatched (its
  * round ticks' clock) and every request a round page issued off its own host-served origin, read from the page's CDP
  * log (any resource type, sealed or not; its enrolled `crossSiteCdp` ledger copies are not counted twice). A request
- * the host clock never placed makes the log `unplaced` (the kernel fails closed).
+ * the host clock never placed, or one the page's wire log dropped past its record ceiling (`overflow`), makes the log
+ * `unplaced` (the kernel fails closed).
  */
 import {
   wsHttpOrigin,
@@ -31,6 +32,7 @@ import {
   type CswshRoundTraffic,
 } from '../../kernel/oracles/browser-cswsh.ts'
 import type { CrossSiteSessionCookie } from '../../boundary/browser/cross-site-browser-session.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   sealCrossSiteWsSession,
   type CrossSiteWsCapture,
@@ -63,13 +65,25 @@ export function cswshRoundTraffic(
     else unplaced += 1
   }
   for (const ex of ledger) if (ex.roleTag !== CROSS_SITE_CDP_TAG) place(clockSpanOf(ex))
-  for (const page of new Set(pages))
-    for (const { exchange } of page.session.exchanges()) {
+  for (const page of new Set(pages)) {
+    const log = page.session.wireLog()
+    switch (log.kind) {
+      case 'lossless':
+        break
+      case 'overflow':
+        // Requests past the recorder's ceiling were never kept: each is one the host clock cannot place.
+        unplaced += log.omitted
+        break
+      default:
+        assertNever(log, 'CrossSiteWireLog')
+    }
+    for (const { exchange } of log.exchanges) {
       const url = URL.parse(exchange.url)
       // The host-served canary page's own origin (and non-network schemes) never reaches the application.
       if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) continue
       if (url.origin !== page.origin) place(exchange.hostSpan)
     }
+  }
   return unplaced > 0 ? { kind: 'unplaced', count: unplaced } : { kind: 'lossless', requests }
 }
 
