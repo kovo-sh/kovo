@@ -299,8 +299,11 @@ export function assessFileBoundaryAsyncReadback(
   }
   const crossOp = operationUnbound(probes, c0, v0)
   if (crossOp) return no(crossOp, cite(v0))
-  if (v0.method !== c0.method || routeShape(v0) !== routeShape(c0))
-    return no('control_surface_mismatch', cite(v0))
+  const sameReadback =
+    v0.method === c0.method &&
+    routeShape(v0) === routeShape(c0) &&
+    operationUnbound(probes, c0, v0) === null
+  if (!sameReadback) return no('control_surface_mismatch', cite(v0))
   if (!reads.every(probes.bodyRecorded)) return no('response_unrecorded')
   const unboundId = readbackIdUnbound(probes, c0, v0, arms, [b, c, ...cs])
   if (unboundId !== null)
