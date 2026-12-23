@@ -13,6 +13,8 @@
  *     race. FP: the same burst followed, inside its window, by a session-rotating GET never confirms (the kernel's own
  *     typed reason, relayed); before PPIR-W0 the causal race confirmed it.
  *   - Corpus pin `r305-ppir-w0-race-quiet-poisoning-write-fp`: every pin settles to its pinned verdict and reason.
+ *   - Corpus pin `r305-ppir-w0-race-quiet-kernel-b5eba5bc1c38-fp` (the sequential twin's interior): each FP twin is
+ *     rejected by the quiet-window guard itself, not by an unrelated earlier veto; its after-runs TP twin confirms.
  *   - A null-status exchange never projects, so its ledger is `ledger_unsealed` (fail closed before any adapter).
  */
 import assert from 'node:assert/strict'
@@ -146,9 +148,13 @@ interface SealerPin {
   }
 }
 const CASE = 'r305-ppir-w0-race-quiet-poisoning-write-fp'
-const corpus = JSON.parse(
-  readFileSync(new URL(`./parity/corpus/${CASE}.json`, import.meta.url), 'utf8'),
-) as { readonly id: string; readonly side: string; readonly causalSealerPins: readonly SealerPin[] }
+const loadCorpus = (id: string) =>
+  JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as {
+    readonly id: string
+    readonly side: string
+    readonly causalSealerPins: readonly SealerPin[]
+  }
+const corpus = loadCorpus(CASE)
 
 describe(`PPIR-W0 corpus pin ${CASE}`, () => {
   const kernel = createKernel()
@@ -182,4 +188,32 @@ describe(`PPIR-W0 corpus pin ${CASE}`, () => {
     assert.ok(!r.ok && 'reason' in r.unsat, JSON.stringify(r))
     assert.equal(r.unsat.reason, 'ledger_unsealed')
   })
+})
+
+const TWIN_CASE = 'r305-ppir-w0-race-quiet-kernel-b5eba5bc1c38-fp'
+
+describe(`PPIR-W0 corpus pin ${TWIN_CASE}`, () => {
+  const kernel = createKernel()
+  const twin = loadCorpus(TWIN_CASE)
+  it('holds the after-runs TP twin and both twin-interior FP pins', () => {
+    assert.equal(twin.id, TWIN_CASE)
+    assert.equal(twin.side, 'fp')
+    const ids = twin.causalSealerPins.map(p => `${p.side} ${p.id}`)
+    for (const id of [
+      'tp r305-ppir-w0-twin-quiet-poisoning-after-runs-tp',
+      'fp r305-ppir-w0-twin-interior-set-cookie-get',
+      'fp r305-ppir-w0-twin-interior-redirect-get',
+    ])
+      assert.ok(ids.includes(id), `${id} missing from ${JSON.stringify(ids)}`)
+  })
+  // The guard is asserted as literals, not read back from the pin's own `expected`.
+  for (const pin of twin.causalSealerPins)
+    it(`${pin.side} ${pin.id}`, () => {
+      const r = kernel.evaluateCausalProof(pin.request)
+      assert.equal(r.ok, pin.side === 'tp', JSON.stringify(r))
+      if (r.ok) return
+      assert.equal(r.rejectCode, 'causal_effect_unwitnessed')
+      assert.ok('reason' in r.unsat, JSON.stringify(r.unsat))
+      assert.equal(r.unsat.reason, 'intervening_mutations_not_excluded')
+    })
 })
