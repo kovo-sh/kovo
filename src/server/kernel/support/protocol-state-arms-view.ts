@@ -81,7 +81,8 @@ const servesStructure = (v: unknown): boolean =>
   typeof v === 'object' && v !== null && Object.values(v).some(c => c !== null && c !== undefined)
 /**
  * c60-ebbb1d7765: a whole-`2xx` structured failure that still served data beside it, a mixed / partial batch: a batch
- * array holding a non-failure item (a succeeded tRPC / JSON-RPC / REST item) or an item serving data beside its own
+ * array holding a non-failure slot (a succeeded tRPC / JSON-RPC / REST item, a `null` / scalar slot included, as in
+ * the multiplexed reader: a non-record slot is never positively dataless) or an item serving data beside its own
  * failure, or an envelope with a non-failure structured member serving something (`{"ok":false,"results":[{...}]}`,
  * `{"errors":[...],"results":[...]}`, GraphQL `data` holding a non-null root). Scalar members beside a failure (`id`,
  * `jsonrpc`, `message`, `code`) are envelope metadata. Never a whole refusal, a denial or a failed grace-opener; credit
@@ -89,13 +90,9 @@ const servesStructure = (v: unknown): boolean =>
  */
 export function failureServesPartialData(json: unknown): boolean {
   if (!isStructuredFailure(json)) return false
+  // qa-207 P0 2a851ed4b0: every non-failure slot counts, `null` included (a succeeded void item serializes as `null`).
   if (Array.isArray(json))
-    return json.some(
-      it =>
-        it !== null &&
-        it !== undefined &&
-        (!isStructuredFailure(it) || failureServesPartialData(it)),
-    )
+    return json.some(it => !isStructuredFailure(it) || failureServesPartialData(it))
   return Object.entries(json as Obj).some(([k, v]) => !isFailureMember(k, v) && servesStructure(v))
 }
 

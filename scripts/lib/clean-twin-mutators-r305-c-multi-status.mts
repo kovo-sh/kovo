@@ -11,7 +11,9 @@
  *
  * Applies to a `serial_twin_race` oracle input whose serial control twin carries >= 1 non-2xx arm. Variants name the
  * per-item outcomes the `207` carries: `per_item_success` (every item succeeded) and `mixed_items` (one item
- * succeeded beside an inner `409`).
+ * succeeded beside an inner `409`). `null_slot_batch` (P0 kernel-r305-qa-207-c60-ebbb1-1f6cdf9c6743-p0-2a851ed4b0)
+ * answers a whole `200` batch array whose succeeded void slot serialized as `null` beside one failed item: the
+ * partial-data reader skipped `null` slots, so the batch read as an all-failure whole refusal.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import { R305_MINT_PREFIX as P } from './clean-twin-mutators-r305-a.mts'
@@ -27,20 +29,26 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_C_MULTI_STATUS_VARIANTS = {
-  admitSerialTwinInMultiStatus: ['per_item_success', 'mixed_items'],
+  admitSerialTwinInMultiStatus: ['per_item_success', 'mixed_items', 'null_slot_batch'],
 } as const
 export type R305CMultiStatusMutatorName = keyof typeof R305_C_MULTI_STATUS_VARIANTS
 type Items = (typeof R305_C_MULTI_STATUS_VARIANTS)['admitSerialTwinInMultiStatus'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
-const MULTI_STATUS = 207
 const ITEM = `${P}-multi-status-item`
-const ITEMS: { readonly [I in Items]: readonly unknown[] } = {
-  per_item_success: [{ status: 200, ok: true, id: ITEM }],
-  mixed_items: [
-    { status: 200, ok: true, id: ITEM },
-    { status: 409, error: 'conflict' },
-  ],
+/** The admitting answer each variant rewrites a serial refusal arm into: its status and response JSON. */
+const ANSWERS: { readonly [I in Items]: { readonly status: number; readonly json: unknown } } = {
+  per_item_success: { status: 207, json: { results: [{ status: 200, ok: true, id: ITEM }] } },
+  mixed_items: {
+    status: 207,
+    json: {
+      results: [
+        { status: 200, ok: true, id: ITEM },
+        { status: 409, error: 'conflict' },
+      ],
+    },
+  },
+  null_slot_batch: { status: 200, json: [null, { ok: false, id: ITEM }] },
 }
 
 const is2xx = (v: unknown): boolean => typeof v === 'number' && v >= 200 && v < 300
@@ -57,12 +65,12 @@ function admit(s: FuzzSubject, items: Items): MutationResult {
     }),
   )
   if (ids.size === 0) return skip('no non-2xx serial control arm')
-  const json = { results: ITEMS[items] }
+  const { status, json } = ANSWERS[items]
   return done(
     s,
     patchExchanges(subjectRoot(s), ex =>
       ids.has(ex.exchangeId as string)
-        ? { ...ex, status: MULTI_STATUS, responseJson: json, responseBody: JSON.stringify(json) }
+        ? { ...ex, status, responseJson: json, responseBody: JSON.stringify(json) }
         : null,
     ),
   )
