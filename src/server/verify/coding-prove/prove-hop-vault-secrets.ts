@@ -19,6 +19,7 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   holdsSecretPlaceholder,
   substituteVaultPlaceholders,
+  type RequestFactorCodes,
   type SecretPlaceholderCustody,
 } from './prove-secret-placeholders.ts'
 
@@ -59,12 +60,32 @@ const JAR_SECRET_USAGE =
 const FACTOR_USAGE =
   "user.fetch(url, { method: 'POST', json: { otp: kovo.mint('stepUpFactor', { persona: user.id }) } })"
 
+/**
+ * A `stepUpFactor` handle asked for a second code in a time step whose code the run already sent: nothing was sent, and
+ * a new code exists `retryAfterMs` from now.
+ */
+export class FactorStepSpentError extends ProveSandboxApiMisuseError {
+  readonly retryAfterMs: number
+  constructor(surface: string, retryAfterMs: number) {
+    super(
+      `${surface}: factor_step_spent: this run already sent the persona's one-time code of the current 30s time step; ` +
+        `the next code is valid in ${retryAfterMs} ms and nothing was sent`,
+      FACTOR_USAGE,
+      'secret_placeholder_unsubstituted',
+    )
+    this.retryAfterMs = retryAfterMs
+  }
+}
+
+const surfaceOf = (plane: HopSecretPlane['kind']): string =>
+  plane === 'factors_only' ? 'kovo.http' : 'kovo.jar'
+
 const hopSecretMisuse = (
   plane: HopSecretPlane['kind'],
   problem: string,
 ): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(
-    `${plane === 'factors_only' ? 'kovo.http' : 'kovo.jar'}: ${problem}`,
+    `${surfaceOf(plane)}: ${problem}`,
     plane === 'factors_only' ? FACTOR_USAGE : JAR_SECRET_USAGE,
     'secret_placeholder_unsubstituted',
   )
@@ -106,9 +127,12 @@ export function substituteHopVaultSecrets(
   }
   let slots = 0
   const masks: NamedSecret[] = []
+  const codes: RequestFactorCodes = new Map()
   const substitute = (text: string): { readonly wire: string; readonly labeled: string } => {
-    const out = substituteVaultPlaceholders(custody, text, hop.origin)
+    const out = substituteVaultPlaceholders(custody, text, hop.origin, codes)
     if (out.kind === 'refused') {
+      if (out.reason === 'factor_step_spent')
+        throw new FactorStepSpentError(surfaceOf(kind), out.retryAfterMs)
       throw hopSecretMisuse(
         kind,
         out.reason === 'secret_not_vault'

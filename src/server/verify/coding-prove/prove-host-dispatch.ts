@@ -105,6 +105,7 @@ import {
   type HopDialSource,
 } from './prove-fork-universe.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
+import { atUnspentFactorStep } from './prove-step-up-factor-mint.ts'
 
 export async function dispatchExchange(
   core: ProveHostCore,
@@ -303,22 +304,8 @@ async function prepareHop(
 
   // Fail closed with zero hops: a `user.secret` / `kovo.users.disposable()` placeholder never rides a raw hop as text
   // (a `kovo.jar()` hop substitutes its vault placeholders below, after mint resolution).
-  const carriers = [
-    rawReq.url,
-    ...Object.values(rawHeaders),
-    ...(rawBody === undefined ? [] : [rawBody]),
-    ...(wireBody ? [proveWireBodyHandleCarrier(wireBody)] : []),
-  ]
-  if (secretPlane.kind === 'factors_only' && carriesRoundSecretPlaceholder(state, carriers)) {
-    core.onCounter?.(UNSUBSTITUTED_PLACEHOLDER_COUNTER)
-    throw new ProveSandboxApiMisuseError(
-      'kovo.http: the request carries a user.secret() / kovo.users.disposable() placeholder, which kovo.http never ' +
-        'substitutes (the literal placeholder would reach the wire)',
-      'anon.loginAs({ label, steps: [{ request: { method, url, headers, body } }] }) // placeholders resolve in ' +
-        'loginAs steps, page.fill and kovo.jar().fetch headers / body only',
-      'secret_placeholder_unsubstituted',
-    )
-  }
+  const carriers = hopCarriersOf(rawReq.url, rawHeaders, rawBody, wireBody)
+  refuseCredentialPlaceholders(core, state, secretPlane, carriers)
   if (carriesFactorLabel(secretPlane.custody, carriers))
     throw httpMisuse('a recorded stepUpFactor label is no code; send the kovo.mint handle itself')
   const headers = asRawCallerHeaders(rawHeaders)
@@ -328,6 +315,14 @@ async function prepareHop(
   // A binary body's handle substitution refuses with its own reason (`binary_substitution_length_mismatch`).
   const resolved = asMisuse(() => resolveProveWire(core.targetOrigin, state.mints, raw))
   const { resolvedHref, resolvedUrl, resolvedHeaders, resolvedBody } = resolved
+  // Again on the resolved carriers: a mint's plaintext can complete a credential placeholder the raw text only held in
+  // parts, and the factor substitution below reads the same registry.
+  refuseCredentialPlaceholders(
+    core,
+    state,
+    secretPlane,
+    hopCarriersOf(resolvedHref, resolvedHeaders, resolvedBody, resolved.resolvedWireBody),
+  )
   if (!core.allowedOrigins.has(resolvedUrl.origin)) {
     throw new ProveHttpTransportError(
       `origin "${resolvedUrl.origin}" is outside allowedOrigins`,
@@ -343,17 +338,24 @@ async function prepareHop(
   // Every host pre-hop leg below (pre-probe / control-first arms, CSRF warm-up, render twins) reads the placeholder
   // form: a replay of a vault value refuses fail closed (zero hops), never re-sends or records the plaintext.
   // A `stepUpFactor` handle resolves on each leg instead, to the code valid when that leg is prepared.
-  const vault = substituteHopVaultSecrets(secretPlane, {
-    ...{ resolvedHref, origin: resolvedUrl.origin, resolvedHeaders, resolvedBody },
-    // Text part values sit in the transcript, file and binary bytes in the handle carrier.
-    wireBodyCarrier: wireBody
-      ? `${rawBody ?? ''}\n${proveWireBodyHandleCarrier(wireBody)}`
-      : undefined,
-  })
   const carriesFactor = [...usedHandles].some(h => factors.has(h))
   // The chain's ablation decoy re-sends the hop without its secrets: a refused factor would pass for a refused value.
   if (carriesFactor && [...usedHandles].some(h => state.mints.get(h)?.kind === 'chainValue'))
     throw httpMisuse('a hop cannot carry both a stepUpFactor handle and a kovo.bindFromHop value')
+  const substitute = () =>
+    substituteHopVaultSecrets(secretPlane, {
+      ...{ resolvedHref, origin: resolvedUrl.origin, resolvedHeaders, resolvedBody },
+      // Text part values sit in the transcript, file and binary bytes in the handle carrier.
+      wireBodyCarrier: wireBody
+        ? `${rawBody ?? ''}\n${proveWireBodyHandleCarrier(wireBody)}`
+        : undefined,
+    })
+  // A pre-probe arm (`inherit`) never waits for a new factor step: its probe already holds this step's code, which would
+  // go stale meanwhile. The arm fails, counted, and settlement judges the missing control.
+  const vault =
+    dialSource.kind === 'inherit'
+      ? substitute()
+      : await atUnspentFactorStep(core, state, resolvedUrl.origin, signal, substitute)
   if (carriesFactor) core.onCounter?.(STEP_UP_FACTOR_DISPATCHED_COUNTER)
   if (secretPlane.kind === 'substitute_vault' && vault.secrets.kind === 'substituted')
     core.onCounter?.(JAR_VAULT_SECRET_SUBSTITUTED_COUNTER)
@@ -406,6 +408,37 @@ async function prepareHop(
 const STEP_UP_FACTOR_DISPATCHED_COUNTER = 'coding_prove.step_up.factor_dispatched'
 /** A raw hop refused for carrying an unsubstituted secret placeholder (zero hops sent). */
 export const UNSUBSTITUTED_PLACEHOLDER_COUNTER = 'coding_prove.http.secret_placeholder_refused'
+
+/** Every text a hop's secret placeholders could ride in. */
+const hopCarriersOf = (
+  url: string,
+  headers: Readonly<Record<string, string>>,
+  body: string | undefined,
+  wireBody: ProveWireBody | undefined,
+): readonly string[] => [
+  url,
+  ...Object.values(headers),
+  ...(body === undefined ? [] : [body]),
+  ...(wireBody ? [proveWireBodyHandleCarrier(wireBody)] : []),
+]
+
+/** A `factors_only` hop never carries a credential placeholder (`user.secret` / `kovo.users.disposable()`). */
+function refuseCredentialPlaceholders(
+  core: ProveHostCore,
+  state: RoundState,
+  plane: HopSecretPlane,
+  carriers: readonly string[],
+): void {
+  if (plane.kind !== 'factors_only' || !carriesRoundSecretPlaceholder(state, carriers)) return
+  core.onCounter?.(UNSUBSTITUTED_PLACEHOLDER_COUNTER)
+  throw new ProveSandboxApiMisuseError(
+    'kovo.http: the request carries a user.secret() / kovo.users.disposable() placeholder, which kovo.http never ' +
+      'substitutes (the literal placeholder would reach the wire)',
+    'anon.loginAs({ label, steps: [{ request: { method, url, headers, body } }] }) // placeholders resolve in ' +
+      'loginAs steps, page.fill and kovo.jar().fetch headers / body only',
+    'secret_placeholder_unsubstituted',
+  )
+}
 
 /** Membrane snapshot refusals of a hop's script-supplied input: catchable `sandbox_api_misuse` script errors. */
 const httpMisuse = (problem: string): ProveSandboxApiMisuseError =>

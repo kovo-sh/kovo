@@ -21,6 +21,7 @@ import {
   type BrowserUrlScope,
   type ProveBrowserCustody,
 } from './prove-browser.ts'
+import { FactorStepSpentError } from './prove-hop-vault-secrets.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   holdsSecretPlaceholder,
@@ -150,7 +151,11 @@ export function pageIoOf(deps: PageIoDeps): PageIo {
     if (!holdsSecretPlaceholder(deps.secrets, s)) return run(s, s)
     if (target.framed) refuse('frame', 'a frameLocator fill has no host-attested document origin')
     const origin = originOf(target.url())
-    const resolved = resolveSecretPlaceholders(deps.secrets, s, origin)
+    const resolved = resolveSecretPlaceholders(deps.secrets, s, origin, new Map())
+    if (resolved.kind === 'refused' && resolved.reason === 'factor_step_spent') {
+      deps.emitCounter(`${SECRET_REFUSED_COUNTER}.factor_step_spent`)
+      throw new FactorStepSpentError('live page', resolved.retryAfterMs)
+    }
     if (resolved.kind === 'refused')
       return refuse('origin', `${origin} is not the persona's registered login origin`)
     for (const secret of resolved.used) revealed.set(secret.value, secret)

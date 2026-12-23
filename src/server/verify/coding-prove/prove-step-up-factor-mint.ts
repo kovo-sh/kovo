@@ -5,8 +5,10 @@
  * persona's own login origins, and the round records its label (`[redacted:kovo.factor:<persona>:<validity>]`).
  */
 import type { FactorValidity } from '../../boundary/auth/factor-custody.ts'
+import { FactorStepSpentError } from './prove-hop-vault-secrets.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { mintHandle } from './prove-host-mints-nonauthz.ts'
+import { yieldRoundSubspanHold } from './prove-round-quiesce.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { roundSecretCustodyOf } from './prove-secret-placeholders.ts'
@@ -36,7 +38,8 @@ export function mintStepUpFactor(
     throw factorMisuse('opts.persona must name the persona whose enrolled factor signs the code')
   const validity = validityOf(opts?.['decoy'])
   const custody = roundSecretCustodyOf(state)[0]
-  if (custody === undefined || custody.port.stepUpFactorCode(persona, validity) === null) {
+  // Asked as a decoy: the check that a factor exists never spends the time step the handle's first hop needs.
+  if (custody === undefined || custody.port.stepUpFactorCode(persona, 'decoy') === null) {
     core.onCounter?.('coding_prove.mint.step_up_factor.no_host_factor_atom')
     throw factorMisuse(
       `no_host_factor_atom: the host vault holds no enrolled TOTP factor for "${persona}"`,
@@ -46,4 +49,36 @@ export function mintStepUpFactor(
   custody.placeholders.set(handle, { kind: 'factor', persona, validity, issued: new Set() })
   core.onCounter?.(`coding_prove.mint.step_up_factor.${validity}`)
   return handle
+}
+
+/**
+ * Run one hop's placeholder substitution, waiting out a time step whose code the run already sent (a proof's round 2
+ * re-runs round 1's script well inside 30s). The wait stays inside the round's own deadline and yields the round's hold on
+ * `origin`; a next step past that deadline rethrows the typed refusal at once.
+ */
+export async function atUnspentFactorStep<T>(
+  core: ProveHostCore,
+  state: RoundState,
+  origin: string,
+  signal: AbortSignal,
+  substitute: () => T,
+): Promise<T> {
+  for (;;) {
+    try {
+      return substitute()
+    } catch (err) {
+      if (!(err instanceof FactorStepSpentError)) throw err
+      const remainingMs = state.clock.drainTimeoutMs()
+      if (remainingMs !== undefined && err.retryAfterMs >= remainingMs) {
+        core.onCounter?.('coding_prove.step_up.factor_step_spent.refused')
+        throw err
+      }
+      core.onCounter?.('coding_prove.step_up.factor_step_spent.waited')
+      const lease = core.roundLeases.get(state.session)?.get(origin)?.settled
+      if (typeof lease === 'string') yieldRoundSubspanHold(core, state.session, origin, lease)
+      await core.runtime.sleep(err.retryAfterMs, signal).catch(() => {
+        throw err
+      })
+    }
+  }
 }

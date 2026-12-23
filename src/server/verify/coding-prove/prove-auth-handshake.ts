@@ -26,7 +26,7 @@
  * Every handshake runs under the caller's signal AND the session's `closed` signal (aborted by `dispose()`): no login or
  * flow hop starts once either aborts, and a login that settles after one aborts rejects (its generation never mints).
  */
-import type { FactorValidity } from '../../boundary/auth/factor-custody.ts'
+import type { FactorCode, FactorValidity } from '../../boundary/auth/factor-custody.ts'
 import { randomBytes } from 'node:crypto'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
@@ -60,6 +60,7 @@ import {
   holdsSecretPlaceholder,
   resolveSecretPlaceholders,
   type SecretPlaceholderEntry,
+  type RequestFactorCodes,
   type SecretRefusal,
 } from './prove-secret-placeholders.ts'
 import { headerOf } from './prove-wire-diff.ts'
@@ -190,8 +191,8 @@ export interface AuthHandshakePort {
   readonly personaLoginOrigins: (persona: string) => ReadonlySet<string>
   /** Raw vault secret of a persona slot, `null` when the vault holds none. */
   readonly vaultSecret: (persona: string, slot: string) => string | null
-  /** The code of a persona's host-held second factor right now, `null` when the vault holds none. */
-  readonly stepUpFactorCode: (persona: string, validity: FactorValidity) => string | null
+  /** The code of a persona's host-held second factor right now (a derived one spends its time step), `null`: none held. */
+  readonly stepUpFactorCode: (persona: string, validity: FactorValidity) => FactorCode | null
   /** Run-scoped broker HMAC (`BrokerWireAuthCustody.bind`). */
   readonly bindWireValue: (value: string) => WireBindingHmac
   readonly onCounter: (name: string, n?: number) => void
@@ -397,9 +398,10 @@ type Substitution =
 function substituteSecrets(session: AuthHandshakeSession, req: RuntimeHttpRequest): Substitution {
   const origin = new URL(req.url).origin
   const used: NamedSecret[] = []
+  const codes: RequestFactorCodes = new Map()
   if (holdsSecretPlaceholder(session, req.url)) return { kind: 'refused', reason: 'secret_in_url' }
   const replace = (text: string): string | { readonly refused: SecretRefusal } => {
-    const resolved = resolveSecretPlaceholders(session, text, origin)
+    const resolved = resolveSecretPlaceholders(session, text, origin, codes)
     if (resolved.kind === 'refused') return { refused: resolved.reason }
     used.push(...resolved.used)
     return resolved.text
