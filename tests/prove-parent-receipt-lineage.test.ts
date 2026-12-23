@@ -56,7 +56,10 @@ test('grammar: --parent-receipt parses distinct trimmed ids; absent = []; empty 
   assert.equal(typeof explore, 'object')
   const why = kovoRunRouteUsageError(explore as Exclude<typeof explore, string>, 'explore')
   assert.match(String(why), /--parent-receipt is only valid in proof mode \(--oracle <o>/)
-  assert.equal(kovoRunRouteUsageError(explore as Exclude<typeof explore, string>, 'prove_inline'), null)
+  assert.equal(
+    kovoRunRouteUsageError(explore as Exclude<typeof explore, string>, 'prove_inline'),
+    null,
+  )
 })
 
 const confirmedOutcome = (receiptId: string): ProofScriptOutcome => ({

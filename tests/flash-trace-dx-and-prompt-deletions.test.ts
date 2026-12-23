@@ -161,11 +161,20 @@ describe('rejected --prove: computed facts reach text and p<N>.json', () => {
     // Wire trace: one computed line per exchange (role tag, sent keys, seen response shape), beyond the timeline row.
     const traceAt = lines.indexOf('trace:')
     assert.ok(traceAt > 0, text)
-    assert.match(lines[traceAt + 1] ?? '', /^ {2}#1 alice \[victimSetup\] GET \/api\/orders\/1 -> 200 /)
-    assert.match(lines[traceAt + 2] ?? '', /^ {2}#2 bob \[probe\] GET \/api\/orders\/2 -> 200 .*seen:/)
+    assert.match(
+      lines[traceAt + 1] ?? '',
+      /^ {2}#1 alice \[victimSetup\] GET \/api\/orders\/1 -> 200 /,
+    )
+    assert.match(
+      lines[traceAt + 2] ?? '',
+      /^ {2}#2 bob \[probe\] GET \/api\/orders\/2 -> 200 .*seen:/,
+    )
     // Obligation operands: the cause's own fields beside its kind.
     const kernel = lines.find(l => l.startsWith('kernel: ')) ?? ''
-    assert.match(kernel, /witness=obligation code=probe_after_grant cause=not_before cause\.relation=after/)
+    assert.match(
+      kernel,
+      /witness=obligation code=probe_after_grant cause=not_before cause\.relation=after/,
+    )
     // The 2nd candidate's own typed facts (the 1st one's are the verdict's `kernel:` line).
     const candidates = lines.filter(l => l.startsWith('candidate: '))
     assert.equal(candidates.length, 1, text)
@@ -222,9 +231,15 @@ describe('flagless kovo.prove: proof flags and coverage', () => {
     assert.equal(typeof args, 'object', String(args))
     const parsed = args as Exclude<typeof args, string>
     assert.equal(kovoRunRouteUsageError(parsed, 'prove_inline'), null)
-    assert.match(String(kovoRunRouteUsageError(parsed, 'explore')), /--op is only valid in proof mode/)
+    assert.match(
+      String(kovoRunRouteUsageError(parsed, 'explore')),
+      /--op is only valid in proof mode/,
+    )
     const mode = parseKovoRunArgv(['--mode', 'read']) as Exclude<typeof args, string>
-    assert.match(String(kovoRunRouteUsageError(mode, 'prove_inline')), /--mode names one oracle's contract/)
+    assert.match(
+      String(kovoRunRouteUsageError(mode, 'prove_inline')),
+      /--mode names one oracle's contract/,
+    )
   })
 
   it('keys a confirmation without --op on its attested probe, under the settled oracle', () => {
@@ -241,7 +256,10 @@ describe('flagless kovo.prove: proof flags and coverage', () => {
     assert.equal(settledOracleOf('universal', { oracle: 'universal' }), 'universal')
     assert.equal(settledOracleOf('cross_tenant_read', { oracle: 'bola' }), 'cross_tenant_read')
     // A rejection names no attested probe: without --op it keys nothing (fail closed).
-    assert.equal(proveDispositionOf({ oracle: 'universal' }, { confirmed: false }).operationKey, null)
+    assert.equal(
+      proveDispositionOf({ oracle: 'universal' }, { confirmed: false }).operationKey,
+      null,
+    )
   })
 })
 

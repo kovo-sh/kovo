@@ -102,7 +102,11 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
     maxChildren: 14,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
-  assert.equal(brief.includes('call spawn_worker several times'), false, 'the spawn order lives once')
+  assert.equal(
+    brief.includes('call spawn_worker several times'),
+    false,
+    'the spawn order lives once',
+  )
   assert.match(brief, /prove each differential with a kovo\.prove script/)
   assert.match(brief, /idle worker slots = max_children - active_children/)
   for (const pointer of ['/kovo-shared/repo-tree.md', '/kovo-shared/repo-files.txt'])

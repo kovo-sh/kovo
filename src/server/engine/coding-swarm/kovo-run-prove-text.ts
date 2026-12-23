@@ -269,7 +269,9 @@ const factFieldOf = (key: string, v: unknown): string =>
 
 /** Every field of a tagged record but its `kind` tag, as `key=value` (verbatim, absent fields skipped). */
 const operandsOf = (r: Readonly<Record<string, unknown>>): string[] =>
-  Object.entries(r).flatMap(([k, v]) => (k === 'kind' || v === undefined ? [] : [factFieldOf(k, v)]))
+  Object.entries(r).flatMap(([k, v]) =>
+    k === 'kind' || v === undefined ? [] : [factFieldOf(k, v)],
+  )
 
 /** The raw obligation fields of the wire witness (structural read; a field of another shape renders as absent). */
 function kernelFieldsOf(facts: ProveRejectionFactsWire | undefined): ProveKernelFields | null {
@@ -434,7 +436,9 @@ export function renderProveRunPlainText(view: ProveTextView): string {
     ...(doc.kernel === null ? [] : [kernelLine(doc.kernel)]),
     ...doc.diagnostics.candidateRejects.map(c => candidateLineOf(c, s.text)),
     ...renderProveTimelineLines(doc.timeline),
-    ...(doc.diagnostics.trace.length === 0 ? [] : ['trace:', ...doc.diagnostics.trace.map(l => `  ${l}`)]),
+    ...(doc.diagnostics.trace.length === 0
+      ? []
+      : ['trace:', ...doc.diagnostics.trace.map(l => `  ${l}`)]),
     ...(doc.codeFrame.length === 0 ? [] : ['frame:', ...doc.codeFrame.map(l => `  ${l}`)]),
     ...doc.hint.map(l => `hint: ${l}`),
     ...(doc.console.length === 0 ? [] : ['console:', ...doc.console.map(l => `  ${l}`)]),

@@ -271,7 +271,8 @@ function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string
   if (inline !== undefined && mode === 'premise') return '-e is an explore / --prove script source'
   // A flagless script run explores OR settles an inline `kovo.prove(...)` (its AST routes it): its proof-only flags are
   // checked against that route by `kovoRunRouteUsageError`, never refused before the script is read.
-  const deferred = (f: KovoRunFlag): boolean => mode === 'explore' && kovoRunFlagAllowsMode(f, 'prove')
+  const deferred = (f: KovoRunFlag): boolean =>
+    mode === 'explore' && kovoRunFlagAllowsMode(f, 'prove')
   const stray = (Object.keys(out) as KovoRunFlag[]).find(
     f => !kovoRunFlagAllowsMode(f, mode) && !deferred(f),
   )
@@ -314,7 +315,11 @@ function proofOnlyFlagsOf(a: KovoRunArgs): KovoRunFlag[] {
     as: a.as !== undefined,
   }
   return KOVO_RUN_FLAGS.filter(
-    f => f !== 'prove' && given[f] && !kovoRunFlagAllowsMode(f, 'explore') && kovoRunFlagAllowsMode(f, 'prove'),
+    f =>
+      f !== 'prove' &&
+      given[f] &&
+      !kovoRunFlagAllowsMode(f, 'explore') &&
+      kovoRunFlagAllowsMode(f, 'prove'),
   )
 }
 
