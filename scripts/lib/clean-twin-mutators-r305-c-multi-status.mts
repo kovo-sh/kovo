@@ -1,0 +1,77 @@
+/**
+ * R3-05 P0 clean-twin mutator (Family C, wire envelope, veto polarity): a `serial_twin_race` serial control twin whose
+ * refusal arms answer `207 Multi-Status` (pure, deterministic, no I/O).
+ *
+ * Distilled from P0 kernel-r305-audit11-12-oob-a-eac1cc988889-p0-33d815917f: Audit 11 #3 narrowed the shared
+ * `isAccepted` to whole-ok (never a `207`), and the serial-twin veto count read that credit predicate. A serial twin
+ * that admitted every request (one whole 2xx, then per-item-success `207`s) no longer counted as exceeding the limit,
+ * so an idempotent endpoint confirmed `serial_twin_race`. The mutant rewrites every serial refusal arm as a `207`
+ * whose items may have succeeded; the serial twin then never attests that it enforced the limit, so the verdict must
+ * reject.
+ *
+ * Applies to a `serial_twin_race` oracle input whose serial control twin carries >= 1 non-2xx arm. Variants name the
+ * per-item outcomes the `207` carries: `per_item_success` (every item succeeded) and `mixed_items` (one item
+ * succeeded beside an inner `409`).
+ */
+import { R305_MINT_PREFIX as P } from './clean-twin-mutators-r305-a.mts'
+import {
+  done,
+  idOf,
+  isRec,
+  patchExchanges,
+  skip,
+  subjectRoot,
+  type FuzzSubject,
+  type MutationResult,
+} from './clean-twin-subject.mts'
+
+export const R305_C_MULTI_STATUS_VARIANTS = {
+  admitSerialTwinInMultiStatus: ['per_item_success', 'mixed_items'],
+} as const
+export type R305CMultiStatusMutatorName = keyof typeof R305_C_MULTI_STATUS_VARIANTS
+type Items = (typeof R305_C_MULTI_STATUS_VARIANTS)['admitSerialTwinInMultiStatus'][number]
+type Mutate = (s: FuzzSubject) => MutationResult
+
+const MULTI_STATUS = 207
+const ITEM = `${P}-multi-status-item`
+const ITEMS: { readonly [I in Items]: readonly unknown[] } = {
+  per_item_success: [{ status: 200, ok: true, id: ITEM }],
+  mixed_items: [
+    { status: 200, ok: true, id: ITEM },
+    { status: 409, error: 'conflict' },
+  ],
+}
+
+const is2xx = (v: unknown): boolean => typeof v === 'number' && v >= 200 && v < 300
+
+function admit(s: FuzzSubject, items: Items): MutationResult {
+  if (s.kind !== 'oracle_input' || s.oracle !== 'serial_twin_race' || !isRec(s.input))
+    return skip('not a serial_twin_race oracle input')
+  const twin = s.input.serialControlTwin
+  const arms = isRec(twin) && Array.isArray(twin.exchanges) ? twin.exchanges : []
+  const ids = new Set(
+    arms.flatMap(a => {
+      const id = idOf(a)
+      return isRec(a) && id !== null && !is2xx(a.status) ? [id] : []
+    }),
+  )
+  if (ids.size === 0) return skip('no non-2xx serial control arm')
+  const json = { results: ITEMS[items] }
+  return done(
+    s,
+    patchExchanges(subjectRoot(s), ex =>
+      ids.has(ex.exchangeId as string)
+        ? { ...ex, status: MULTI_STATUS, responseJson: json, responseBody: JSON.stringify(json) }
+        : null,
+    ),
+  )
+}
+
+const admitSerialTwinInMultiStatus =
+  (v: Items): Mutate =>
+  s =>
+    admit(s, v)
+
+export const R305_C_MULTI_STATUS_FACTORIES: {
+  readonly [N in R305CMultiStatusMutatorName]: (v: Items) => Mutate
+} = { admitSerialTwinInMultiStatus }
