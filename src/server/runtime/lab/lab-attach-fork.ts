@@ -23,10 +23,13 @@
  *     (`lab-attach-sqlite-stage.ts`); a foreign SQLite container stays `sqlite_tmpfs_unshareable`.
  *     Only a SQLite DB env is rewritten ({@link rewriteForkDbEnv}), failing closed on any value that could still
  *     reach a live DB.
- *   - Container: `--cap-drop ALL`, `no-new-privileges`, a non-root numeric `--user`, the stack's own compose network
- *     (never `host`; no live alias) with `--publish 127.0.0.1:0:<port>` (an ephemeral loopback host port), or for a
- *     server-DB fork its own bridge behind a one-way ingress relay that publishes that port instead, zero compose
- *     labels, every argv admitted by `assertSandboxRuleArgv` (a primary's `docker.sock` bind is refused, never copied).
+ *   - Isolation, ONE path for every engine (`admitIsolatedFork`; a SQLite / pool fork clones no server): a primary
+ *     sharing a socket dir (by target or host source) or a writable mount source with a live server or any other
+ *     running container is `db_env_unrewritable`, a live peer its bridge can never carry `fork_peers_unreachable`.
+ *   - Container: `--cap-drop ALL`, `no-new-privileges`, a non-root numeric `--user`, ONLY its own `--internal` bridge
+ *     (never the stack's network or `host`; no live alias) behind a one-way ingress relay on the stack's network that
+ *     publishes `127.0.0.1:0:<port>` (an ephemeral loopback host port), every shared primary mount `readonly`, zero
+ *     compose labels, every argv admitted by `assertSandboxRuleArgv` (a primary's `docker.sock` bind is refused).
  *     Each fork container is named in a supervisor write-ahead record (network `''`: the operator network is never
  *     removed) before `docker run`, so `ContainerSupervisor.recoverAll` reaps it after a crash.
  *   - Teardown (a fork's `dispose`, `disposeRun`, `disposeAll`, a failed launch) reaps the container through the
@@ -34,7 +37,6 @@
  *     drops the DB fork, and `disposeRun` drops the run's universe (`S_0` + standby) and frozen server `S_0`s too.
  */
 import { randomBytes } from 'node:crypto'
-import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import { waitForHealthCheck, DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import { originBootFactsOf } from '../../boundary/transport/origin-recovery-probe.ts'
@@ -58,20 +60,24 @@ import {
   pgClonedServerLaunch,
   rewriteForkDbEnv,
   selectForkDbConnections,
-} from './lab-fork-router.ts'
+} from './lab-fork-db-env.ts'
+import type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
 import type {
-  LabForkDbEnvLaunch,
-  LabForkDbPair,
   LabForkOutcome,
   LabForkPort,
   LabForkUnavailableReason,
   LabForkUniverse,
 } from './lab-fork-router.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
-import { admitPgFork, dropClonedForkServers, freezeClonedForkServers } from './lab-fork-pg-route.ts'
+import {
+  admitIsolatedFork,
+  dropClonedForkServers,
+  freezeClonedForkServers,
+} from './lab-fork-pg-route.ts'
 import type { PgForkRunServers } from './lab-fork-pg-route.ts'
 import { startForkPgIsolation, stopForkPgIsolation } from './lab-fork-pg-server.ts'
-import type { ForkPgIsolation, ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
+import type { ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
+import { withoutClonedVolume } from './lab-fork-shared-mounts.ts'
 import { startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
@@ -95,11 +101,12 @@ import type {
 } from './lab-runner-types.ts'
 import {
   ATTACH_SQLITE_FORK_MOUNT,
-  attachSqliteForkDir,
+  attachDbPlacement,
   attachSqliteForkFile,
   removeAttachSqliteFork,
   stageAttachSqliteFork,
 } from './lab-attach-sqlite-stage.ts'
+import type { AttachDbPlacement } from './lab-attach-sqlite-stage.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { isAttachableOrigin, resolveAttachContainersByOrigin } from './target-log-reader.ts'
 
@@ -140,11 +147,6 @@ export async function labSensorContainers(
   }
 }
 
-/** Where the fork's SQLite file lives: in place (shared volume / Postgres) or streamed to a private host dir. */
-type AttachDbPlacement =
-  | { readonly kind: 'in_place' }
-  | { readonly kind: 'host_staged'; readonly snapshotFile: string; readonly hostDir: string }
-
 type AttachStart =
   | {
       readonly kind: 'ready'
@@ -176,8 +178,11 @@ function attachForkHealthPath(origin: string): string {
   return facts === null ? '/' : facts.healthPath
 }
 
-/** One attach fork's DB: a warm-pool checkout (SQLite), or whole clones of every frozen live server. */
-type AttachForkDb =
+/**
+ * One attach fork's DB (a warm-pool checkout, SQLite; or whole clones of every frozen live server) and the live peers
+ * its own bridge carries under their live names (`attestPgForkPeers`: this run's relays, attested sidecars).
+ */
+type AttachForkDb = { readonly peers: readonly PgForkBridgePeer[] } & (
   | {
       readonly kind: 'pool'
       readonly handle: LabUniverseForkHandle
@@ -188,9 +193,8 @@ type AttachForkDb =
       readonly kind: 'cloned_server'
       readonly forkId: string
       readonly servers: readonly [ClonedServerS0, ...ClonedServerS0[]]
-      /** This run's own relays the fork bridge carries under their live names (`attestPgForkPeers`). */
-      readonly peers: readonly PgForkBridgePeer[]
     }
+)
 
 /**
  * The attached stack's candidate live DBs (the DB snapshot's `attach_origin` discovery), each server expanded
@@ -459,11 +463,7 @@ export class LabAttachForkRouter {
     const { template, pg } = started
     if (pg.kind === 'frozen') {
       const { servers } = pg
-      const { network: networkName } = started
-      const { primaryContainer: primary, mounts: primaryMounts } = template
-      const peerIds = this.#bridgePeers.get(runId) ?? new Set<string>() // unattested: only this run's own relays
-      const admit = { runId, networkName, primary, primaryMounts, servers, signal }
-      const admission = await admitPgFork(this.#io, { ...admit, externalBridgePeerIds: peerIds })
+      const admission = await this.#admit(runId, started, servers, null, signal)
       if (admission.kind === 'unavailable') return admission
       const forkId = `kovo-pgfork-${randomBytes(8).toString('hex')}`
       const db = { kind: 'cloned_server', forkId, servers, peers: admission.peers } as const
@@ -518,8 +518,36 @@ export class LabAttachForkRouter {
       const reason = rewrite.kind === 'refused' ? rewrite.reason : 'db_env_unrewritable'
       return { kind: 'unavailable', reason }
     }
-    const db = { kind: 'pool', handle: checkout.handle, rewrite, placement } as const
+    const cloned = rewrite.kind === 'exact_volume_clone' ? rewrite.volume : null
+    const admission = await this.#admit(runId, started, [], cloned, signal).catch(
+      async (err: unknown) => {
+        await checkout.handle.dispose()
+        throw err
+      },
+    )
+    if (admission.kind === 'unavailable') {
+      await checkout.handle.dispose()
+      return admission
+    }
+    const { handle } = checkout
+    const db = { kind: 'pool', handle, rewrite, placement, peers: admission.peers } as const
     return { kind: 'forked', fork: await this.#launch(runId, started, db, signal) }
+  }
+
+  /** The ONE fork admission, any engine, over the live mounts the fork shares (its cloned data volume its own). */
+  #admit(
+    runId: string,
+    started: AttachReady,
+    servers: readonly ClonedServerS0[],
+    cloned: LabPrimaryVolume | null,
+    signal: AbortSignal,
+  ): ReturnType<typeof admitIsolatedFork> {
+    const { template, network: networkName } = started
+    const primary = template.primaryContainer
+    const primaryMounts = withoutClonedVolume(template.mounts, cloned)
+    const peerIds = this.#bridgePeers.get(runId) ?? new Set<string>() // unattested: only this run's own relays
+    const admit = { runId, networkName, primary, primaryMounts, servers, signal }
+    return admitIsolatedFork(this.#io, { ...admit, externalBridgePeerIds: peerIds })
   }
 
   async #launch(
@@ -541,57 +569,47 @@ export class LabAttachForkRouter {
     const dispose = (): Promise<void> =>
       (teardown ??= (async () => {
         const failures: unknown[] = []
-        let containerGone = !named
-        if (named) {
+        const step = async (run: () => unknown): Promise<void> => {
           try {
+            await run()
+          } catch (error) {
+            failures.push(error)
+          }
+        }
+        let containerGone = !named
+        if (named)
+          await step(async () => {
             const removed = await supervisor.removeContainerOutcome(undefined, runId, containerName)
             if (removed === 'retained')
               throw new Error(`lab attach fork: container ${containerName} was not removed`)
             forgetAttachForkArtifact(supervisor, runId, { kind: 'container', name: containerName })
             containerGone = true
-          } catch (error) {
-            failures.push(error)
-          }
-        }
+          })
         // Isolation and the clone go only once their container is gone; retained ones stay named for `recoverAll`.
-        if (containerGone)
-          try {
-            await stopForkPgIsolation(this.#io, ledger)
-          } catch (error) {
-            failures.push(error)
-          }
+        if (containerGone) await step(() => stopForkPgIsolation(this.#io, ledger))
         if (clone !== undefined && containerGone) {
           const { volume, created } = clone
-          try {
+          await step(async () => {
             if (created) await removeForkVolume(this.#docker, volume, TEARDOWN_SIGNAL)
             forgetAttachForkArtifact(supervisor, runId, { kind: 'volume', name: volume.volumeName })
-          } catch (error) {
-            failures.push(error)
-          }
+          })
         }
-        try {
-          if (placement.kind === 'host_staged') removeAttachSqliteFork(placement.hostDir)
-        } catch (error) {
-          failures.push(error)
-        }
-        try {
-          if (db.kind === 'pool') await db.handle.dispose()
-        } catch (error) {
-          failures.push(error)
-        }
+        if (placement.kind === 'host_staged')
+          await step(() => removeAttachSqliteFork(placement.hostDir))
+        if (db.kind === 'pool') await step(() => db.handle.dispose())
         throwAll(failures, `lab attach fork ${forkId} teardown failed`)
       })())
     try {
       const readyTimeoutMs = this.#deps.healthTimeoutMs
       let rewrite: LabForkDbEnvLaunch
-      let isolation: ForkPgIsolation | null = null
       let connections: LabUniverseMembers | null = null
+      // Every fork, whatever its engine, runs only on its own `--internal` bridge (a pool fork's holds no clone). An
+      // attached stack has no run sinkhole: the fork keeps the engine resolver, as its live primary does.
+      const servers = db.kind === 'cloned_server' ? db.servers : []
+      const resolver = { kind: 'engine_internal' } as const
+      const isolate = { runId, servers, peers: db.peers, resolver, readyTimeoutMs, signal }
+      const isolation = await startForkPgIsolation(this.#io, isolate, ledger)
       if (db.kind === 'cloned_server') {
-        // An attached stack has no run sinkhole: the fork keeps the engine resolver, as its live primary does.
-        const { servers, peers } = db
-        const resolver = { kind: 'engine_internal' } as const
-        const isolate = { runId, servers, peers, resolver, readyTimeoutMs, signal }
-        isolation = await startForkPgIsolation(this.#io, isolate, ledger)
         const { env, primaryContainer } = started.template
         const launch = { env, extraEnv: {}, primaryContainer, live: started.live, isolation }
         ;({ rewrite, connections } = pgClonedServerLaunch(launch))
@@ -642,10 +660,7 @@ export class LabAttachForkRouter {
         rewrite,
         staged,
         volume,
-        forkNetwork:
-          isolation === null
-            ? { kind: 'live_published', name: started.network }
-            : { kind: 'isolated', name: isolation.network },
+        forkNetwork: { kind: 'isolated', name: isolation.network },
         owner: supervisor.ownerExtraLabels(),
         env: this.#deps.env,
       })
@@ -654,26 +669,18 @@ export class LabAttachForkRouter {
       named = true
       await this.#deps.exec.run(argv, signal)
       const { internalPort } = started.template
-      const published =
-        isolation === null
-          ? containerName
-          : (
-              await startForkIngressRelay(
-                this.#io,
-                {
-                  runId,
-                  liveNetwork: started.network,
-                  forkNetwork: isolation.network,
-                  target: containerName,
-                  port: internalPort,
-                  exposure: { kind: 'loopback_publish' },
-                  image: this.#deps.relayImage,
-                  readyTimeoutMs,
-                  signal,
-                },
-                ledger,
-              )
-            ).container
+      const relay = {
+        runId,
+        liveNetwork: started.network,
+        forkNetwork: isolation.network,
+        target: containerName,
+        port: internalPort,
+        exposure: { kind: 'loopback_publish' },
+        image: this.#deps.relayImage,
+        readyTimeoutMs,
+        signal,
+      } as const
+      const published = (await startForkIngressRelay(this.#io, relay, ledger)).container
       if (connections === null) {
         if (db.kind !== 'pool') throw new Error(`lab attach fork ${forkId}: no clone connections`)
         connections = stagedConnection === null ? db.handle.connections : [stagedConnection]
@@ -762,32 +769,5 @@ export class LabAttachForkRouter {
         `lab attach fork: ${container} has no single loopback binding for ${internalPort}/tcp`,
       )
     return port
-  }
-}
-
-/**
- * A SQLite fork whose primary data dir is unshareable (no named volume at the file's dir) is host-staged when the live
- * file is the primary's own; a foreign SQLite container (or any other engine) stays in place, so its env rewrite still
- * refuses `sqlite_tmpfs_unshareable`.
- */
-function attachDbPlacement(
-  started: Extract<AttachStart, { kind: 'ready' }>,
-  pairs: readonly [LabForkDbPair, ...LabForkDbPair[]],
-  stateDir: string,
-  forkId: string,
-): AttachDbPlacement {
-  const { template, primaryData } = started
-  const { id, name } = template.primaryContainer
-  const [{ live, fork }] = pairs
-  if (pairs.length !== 1) return { kind: 'in_place' }
-  if (live.engine !== 'sqlite' || fork.engine !== 'sqlite' || primaryData.kind !== 'none')
-    return { kind: 'in_place' }
-  if (template.user.kind !== 'non_root') return { kind: 'in_place' }
-  if (live.container !== id && live.container !== name) return { kind: 'in_place' }
-  if (fork.container !== live.container) return { kind: 'in_place' }
-  return {
-    kind: 'host_staged',
-    snapshotFile: fork.file,
-    hostDir: attachSqliteForkDir(stateDir, forkId),
   }
 }

@@ -11,6 +11,9 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
+import type { AttachForkTemplate } from './lab-attach-fork-launch.ts'
+import type { LabForkDbPair } from './lab-fork-db-env.ts'
+import type { LabPrimaryData } from './lab-runner-base.ts'
 
 /** Where a host-staged SQLite fork snapshot is mounted inside the fork container. */
 export const ATTACH_SQLITE_FORK_MOUNT = '/kovo-sqlite-fork'
@@ -85,4 +88,36 @@ export async function stageAttachSqliteFork(input: {
 /** Remove a fork's staging dir (idempotent; a never-staged fork is a no-op). */
 export function removeAttachSqliteFork(hostDir: string): void {
   rmSync(hostDir, { recursive: true, force: true })
+}
+
+/** Where an attach fork's SQLite file lives: in place (shared volume / server) or streamed to a private host dir. */
+export type AttachDbPlacement =
+  | { readonly kind: 'in_place' }
+  | { readonly kind: 'host_staged'; readonly snapshotFile: string; readonly hostDir: string }
+
+/**
+ * A SQLite fork whose primary data dir is unshareable (no named volume at the file's dir) is host-staged when the live
+ * file is the primary's own; a foreign SQLite container (or any other engine) stays in place, so its env rewrite still
+ * refuses `sqlite_tmpfs_unshareable`.
+ */
+export function attachDbPlacement(
+  started: { readonly template: AttachForkTemplate; readonly primaryData: LabPrimaryData },
+  pairs: readonly [LabForkDbPair, ...LabForkDbPair[]],
+  stateDir: string,
+  forkId: string,
+): AttachDbPlacement {
+  const { template, primaryData } = started
+  const { id, name } = template.primaryContainer
+  const [{ live, fork }] = pairs
+  if (pairs.length !== 1) return { kind: 'in_place' }
+  if (live.engine !== 'sqlite' || fork.engine !== 'sqlite' || primaryData.kind !== 'none')
+    return { kind: 'in_place' }
+  if (template.user.kind !== 'non_root') return { kind: 'in_place' }
+  if (live.container !== id && live.container !== name) return { kind: 'in_place' }
+  if (fork.container !== live.container) return { kind: 'in_place' }
+  return {
+    kind: 'host_staged',
+    snapshotFile: fork.file,
+    hostDir: attachSqliteForkDir(stateDir, forkId),
+  }
 }

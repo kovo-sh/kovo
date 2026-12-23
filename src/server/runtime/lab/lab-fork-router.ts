@@ -11,29 +11,32 @@
  *     universe starts the pool over that tuple (`LabUniversePort.start`). No DB or a mixed candidate set is a typed
  *     `unavailable` outcome.
  *   - DB redirection fails closed ({@link rewriteForkDbEnv}). Server engines (`cloned_server`): the env stays verbatim
- *     and every fork runs ONLY on its own `--internal` bridge, where a clone of each server answers every name the
- *     live server and its `kovo-db-tap` front answer; a primary sharing a PostgreSQL socket dir or mount source is
- *     `db_env_unrewritable`. The bridge also carries the fork's own `kovo-net-sinkhole` when the live launch names
- *     the run's (its Layer 6C witnesses) and ONLY this run's host-stamped relays (the lab proxy's `kovo-egress` sink,
- *     a `kovo-ext` pipe; `lab-fork-pg-peers.ts`); any other peer (a live compose sibling, another run's container, an
- *     uninspectable one, a live-server front) is `fork_peers_unreachable`. A volume-backed SQLite primary keeps its env verbatim and mounts its own clone of the
+ *     and a clone of each server answers, on the fork's own bridge, every name the live server and its `kovo-db-tap`
+ *     front answer. A volume-backed SQLite primary keeps its env verbatim and mounts its own clone of the
  *     data volume with `S_0` installed over the live file path (`lab-fork-volume-clone.ts`); any other SQLite
  *     placement is `sqlite_tmpfs_unshareable`.
+ *   - Isolation, ONE path for every engine (`admitIsolatedFork`; a SQLite / pool fork just clones no server): a primary
+ *     sharing a socket dir (by target or host source) or a writable mount source with a live server or any other running
+ *     container is `db_env_unrewritable`. Every fork runs ONLY on its own `--internal` bridge, which also carries the
+ *     fork's own `kovo-net-sinkhole` when the live launch names the run's (its Layer 6C witnesses) and ONLY this run's
+ *     host-stamped relays (the lab proxy's `kovo-egress` sink, a `kovo-ext` pipe; `lab-fork-pg-peers.ts`); any other
+ *     peer (a live compose sibling, another run's container, an uninspectable one, a live-server front) is
+ *     `fork_peers_unreachable`.
  *   - Container: the primary's own launch input (already-built image, non-root `--user`, `--cap-drop ALL`,
- *     `no-new-privileges`, `--read-only`; the run's `--internal` network, or the fork's own bridge, with the live
- *     launch's resolver) under a fresh name with NO live service alias, labelled `dev.kovo.role=fork`, named in the
- *     run's write-ahead record before `run`.
- *   - Routing: the host writes `fork-<forkId>.target` (`<container>:<port>`: the fork itself, or the one-way ingress
- *     relay of an isolated fork) into the run's proxy dir and binds a loopback forwarder that prefixes every
+ *     `no-new-privileges`, `--read-only`; only the fork's own bridge, with the live launch's resolver mirrored) under a
+ *     fresh name with NO live service alias, labelled `dev.kovo.role=fork`, named in the run's write-ahead record
+ *     before `run`. Every live mount it shares rides `readonly`; its cloned data volume and a private FS-sentinel write
+ *     dir (in place of the run's shared one) are its own (`lab-fork-shared-mounts.ts`).
+ *   - Routing: the host writes `fork-<forkId>.target` (`<container>:<port>`: the fork's one-way ingress relay on the
+ *     live network) into the run's proxy dir and binds a loopback forwarder that prefixes every
  *     connection with `FORK <forkId>\n`; the proxy's `fork.sock` resolves the id only from that file. N forks run
  *     concurrently; no engine port is ever published.
  *   - Teardown (a fork's `dispose`, `disposeRun`, `disposeAll`, and every failed launch) closes the forwarder, removes
  *     the target file, reaps the container, then its isolation (relay, cloned servers, bridge), removes its
- *     cloned volume and drops the pool fork tuple, rejecting with every failure; `disposeRun` then removes the run's
+ *     cloned volume and sentinel dir and drops the pool fork tuple, rejecting with every failure; `disposeRun` then removes the run's
  *     server `S_0`s.
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { posix } from 'node:path'
 import type { Server as TcpServer } from 'node:net'
 import { assertNever } from '../../../shared/run-status.ts'
 import { canonicalJson } from '../../core/scope/policy-manifest.ts'
@@ -44,29 +47,40 @@ import {
   closeForwarderBounded,
   trackForwarderSockets,
 } from '../sandbox/container-supervisor-reaper.ts'
-import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
+import type { DbPlantExecutor } from './db-plant.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import {
-  admitPgFork,
+  admitIsolatedFork,
   dropClonedForkServers,
   freezeClonedForkServers,
-  pgForkConnections,
-  primaryMountsOfArgs,
 } from './lab-fork-pg-route.ts'
 import type { PgForkRunServers, PgServerFronts } from './lab-fork-pg-route.ts'
 import { startForkPgIsolation, stopForkPgIsolation } from './lab-fork-pg-server.ts'
-import type { ForkPgIsolation, ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
-import { isClonedServerEngine, startForkIngressRelay } from './lab-fork-cloned-server.ts'
+import type { ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
+import { startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
+import {
+  pgClonedServerLaunch,
+  REFUSED_UNREWRITABLE,
+  rewriteForkDbEnv,
+  selectForkDbConnections,
+} from './lab-fork-db-env.ts'
+import type { LabForkDbEnvLaunch, LabForkDbEnvRefusal } from './lab-fork-db-env.ts'
+/** The launchable env rewrite, named here for `lab-attach-fork-launch.ts` (the type lives in `lab-fork-db-env.ts`). */
+export type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
+import { installForkSqliteSnapshot, removeForkVolume } from './lab-fork-volume-clone.ts'
 import {
-  forkVolumeMountArgs,
-  installForkSqliteSnapshot,
-  removeForkVolume,
-} from './lab-fork-volume-clone.ts'
+  bootedForkMountArgs,
+  bootedForkSharedMounts,
+  mintForkSentinelWriteDir,
+  readonlyMountArgs,
+  removeForkSentinelWriteDir,
+} from './lab-fork-shared-mounts.ts'
+import type { ForkSentinelWriteDir, LabForkMountArgs } from './lab-fork-shared-mounts.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerResolver, LabContainerRunArgsInput } from './lab-proxy-container-args.ts'
 import {
@@ -80,6 +94,7 @@ import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostic
 import type { LabPrimaryData, LabPrimaryVolume, LabPrimaryVolumePort } from './lab-runner-base.ts'
 import { reapLabLaunchContainers } from './lab-runner-launch.ts'
 import type {
+  LabFsSentinelMount,
   LabUniverseForkBackend,
   LabUniverseForkHandle,
   LabUniverseMembers,
@@ -108,20 +123,6 @@ export interface LabForkTemplate {
   readonly healthTimeoutMs: number
 }
 
-export type LabForkDbEnvRefusal = 'db_env_unrewritable' | 'sqlite_tmpfs_unshareable'
-
-/**
- * Attach mode: the primary's SQLite fork snapshot was streamed to a private host dir the fork mounts at `mountDir`.
- * `liveDir` says whether the live file's directory is the fork's own (`fork_private`: no primary mount covers it, so
- * the fork's `-wal` / `-shm` / `-journal` siblings land in the fork's own rootfs) or a mount shared with the live
- * primary (`shared_mount`): only a `fork_private` dir admits {@link LabForkDbEnvRewrite} `exact_file_mount`.
- */
-export type LabForkSqliteHostStaged = {
-  readonly kind: 'host_staged'
-  readonly mountDir: string
-  readonly liveDir: 'fork_private' | 'shared_mount'
-}
-
 export type LabForkUnavailableReason =
   | LabUniverseUnsupportedReason
   | LabForkDbEnvRefusal
@@ -136,7 +137,7 @@ export type LabForkUnavailableReason =
   | 'attach_network_ambiguous'
   /** Attach mode: the primary runs as root, so its SQLite file is unshareable with a non-root fork. */
   | 'sqlite_root_owned'
-  /** A cloned-server fork's bridge can never carry a live peer, or the live launch's sinkhole is not re-armable. */
+  /** A fork's bridge can never carry a live peer, or the live launch's sinkhole is not re-armable. */
   | 'fork_peers_unreachable'
 
 /** How a fork's DB was forked: a warm-pool checkout (SQLite), or whole cloned PostgreSQL servers on its own bridge. */
@@ -171,276 +172,26 @@ export interface LabForkPort {
   prewarm(signal: AbortSignal): Promise<LabForkPrewarmOutcome>
 }
 
-export type LabForkDbEnvRewrite =
-  | {
-      readonly kind: 'rewritten'
-      readonly env: Record<string, string>
-      readonly extraEnv: Record<string, string>
-      /** Env keys whose value now names the fork instead of the live DB. */
-      readonly keys: readonly string[]
-    }
-  /**
-   * Attach mode, code-configured SQLite (no env value names the live file): the env stays verbatim and the staged
-   * fork file is bind-mounted at exactly `targetFile` (the live path) inside the fork container.
-   */
-  | {
-      readonly kind: 'exact_file_mount'
-      readonly env: Record<string, string>
-      readonly extraEnv: Record<string, string>
-      readonly targetFile: string
-    }
-  /**
-   * Booted lab, SQLite on the primary's named data volume (env- or code-configured): the env stays verbatim and the
-   * fork mounts its own clone of `volume` instead of it, with the `S_0` fork file (`forkFile`, a sibling of the live
-   * file inside that volume) moved over `liveFile` and the live file's `-wal` / `-shm` / `-journal` removed.
-   */
-  | {
-      readonly kind: 'exact_volume_clone'
-      readonly env: Record<string, string>
-      readonly extraEnv: Record<string, string>
-      readonly volume: LabPrimaryVolume
-      readonly liveFile: string
-      readonly forkFile: string
-    }
-  /**
-   * Server engines: the env stays verbatim; the fork runs on its own `--internal` bridge where a clone of each live server
-   * answers that server's names (`lab-fork-pg-route.ts`).
-   */
-  | {
-      readonly kind: 'cloned_server'
-      readonly env: Record<string, string>
-      readonly extraEnv: Record<string, string>
-    }
-  | { readonly kind: 'refused'; readonly reason: LabForkDbEnvRefusal }
-
-/** A rewrite the fork can launch with. */
-export type LabForkDbEnvLaunch = Exclude<LabForkDbEnvRewrite, { readonly kind: 'refused' }>
-
-/** Booted lab: each fork of the primary's volume-backed SQLite gets its own clone of `volume`. */
-export type LabForkSqliteVolumeClone = {
-  readonly kind: 'volume_clone'
-  readonly volume: LabPrimaryVolume
-}
-
-/** One live DB and its checked-out fork (index-aligned members of one universe tuple). */
-export interface LabForkDbPair {
-  readonly live: DbConnection
-  readonly fork: DbConnection
-}
-
-const REFUSED_UNREWRITABLE = { kind: 'refused', reason: 'db_env_unrewritable' } as const
-
-/** Absolute, normalized, strictly inside `dir`, and safe as one `--mount` / argv path. */
-const fileUnder = (file: string, dir: string): boolean => {
-  const root = posix.normalize(dir)
-  return (
-    posix.isAbsolute(file) &&
-    posix.normalize(file) === file &&
-    file.startsWith(root.endsWith('/') ? root : `${root}/`) &&
-    !file.includes(',') &&
-    !file.includes('"')
-  )
-}
-
-/** Separators of URL / DSN syntax: a token between two of them is one path / connection component. */
-const DSN_SEPARATORS = '/;=&?:@,\'" \t\n\r'
-
-const decodeOrNull = (text: string): string | null => {
-  try {
-    return decodeURIComponent(text)
-  } catch {
-    return null // a malformed `%` escape: the component cannot be attested, so it fails closed below
-  }
-}
-
-/** Whether an un-decoded value carries `name` as one whole URL / DSN component (fails closed: any position counts). */
-function carriesComponent(value: string, name: string): boolean {
-  let token = ''
-  for (const c of `${value} `) {
-    if (!DSN_SEPARATORS.includes(c)) {
-      token += c
-      continue
-    }
-    if (token === name || decodeOrNull(token) === name) return true
-    token = ''
-  }
-  return false
-}
-
-type SqliteEnvValue =
-  | { readonly kind: 'unchanged' }
-  | { readonly kind: 'rewritten'; readonly value: string }
-  | { readonly kind: 'refused' }
-
 /**
- * Redirect the primary from every live DB to its fork, failing closed whenever any env value could still reach a live
- * DB. Server engines (every pair, both sides one engine): the env stays verbatim (`cloned_server`: the launch isolates the fork
- * on its own bridge with a clone of every live server). SQLite (exactly one pair): a
- * booted primary's volume-backed file is `exact_volume_clone` (env verbatim, per-fork volume); attach mode rewrites
- * into a named-volume data dir the fork mounts too, or a host-staged dir ({@link LabForkSqliteHostStaged}); every
- * occurrence of the live file path names the fork file, and a value still naming the live file is refused.
- * Zero rewrites: refused.
+ * The network every fork primary joins, whatever its engine: ONLY the fork's own `--internal` bridge, on that bridge's
+ * resolver (its own sinkhole when the live launch names the run's, else the engine's); never the live network.
  */
-export function rewriteForkDbEnv(input: {
-  readonly env: Readonly<Record<string, string>>
-  readonly extraEnv: Readonly<Record<string, string>>
-  readonly pairs: readonly [LabForkDbPair, ...LabForkDbPair[]]
-  readonly primaryData: LabPrimaryData | LabForkSqliteHostStaged | LabForkSqliteVolumeClone
-  readonly primaryContainer: { readonly name: string; readonly id: string }
-}): LabForkDbEnvRewrite {
-  const [{ live, fork }] = input.pairs
-  let rewrite: (value: string) => SqliteEnvValue
-  switch (live.engine) {
-    case 'postgres':
-    case 'mysql':
-    case 'mariadb':
-      return input.pairs.every(p => isClonedServerEngine(p.live) && p.live.engine === p.fork.engine)
-        ? { kind: 'cloned_server', env: { ...input.env }, extraEnv: { ...input.extraEnv } }
-        : REFUSED_UNREWRITABLE
-    case 'sqlite': {
-      if (input.pairs.length !== 1 || fork.engine !== 'sqlite') return REFUSED_UNREWRITABLE
-      const { name, id } = input.primaryContainer
-      const data = input.primaryData
-      const inPrimary = live.container === name || live.container === id
-      const forkDir = posix.dirname(fork.file)
-      if (data.kind === 'volume_clone')
-        return inPrimary &&
-          fileUnder(live.file, data.volume.dataDir) &&
-          fileUnder(fork.file, data.volume.dataDir) &&
-          forkDir === posix.dirname(live.file) &&
-          fork.file !== live.file
-          ? {
-              kind: 'exact_volume_clone',
-              env: { ...input.env },
-              extraEnv: { ...input.extraEnv },
-              volume: data.volume,
-              liveFile: live.file,
-              forkFile: fork.file,
-            }
-          : { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' }
-      const shared =
-        (data.kind === 'volume' && forkDir === posix.normalize(data.dataDir)) ||
-        (data.kind === 'host_staged' && forkDir === data.mountDir)
-      if (!inPrimary || !shared) return { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' }
-      const liveName = posix.basename(live.file)
-      rewrite = value => {
-        const next = value.replaceAll(live.file, fork.file)
-        if (carriesComponent(next, liveName)) return { kind: 'refused' }
-        return next === value ? { kind: 'unchanged' } : { kind: 'rewritten', value: next }
-      }
-      break
-    }
-    default:
-      return assertNever(live)
-  }
-  const keys: string[] = []
-  let refused = false
-  const apply = (map: Readonly<Record<string, string>>): Record<string, string> =>
-    Object.fromEntries(
-      Object.entries(map).map(([key, value]) => {
-        const next = rewrite(value)
-        switch (next.kind) {
-          case 'unchanged':
-            return [key, value]
-          case 'rewritten':
-            keys.push(key)
-            return [key, next.value]
-          case 'refused':
-            refused = true
-            return [key, value]
-          default:
-            return assertNever(next)
-        }
-      }),
-    )
-  const env = apply(input.env)
-  const extraEnv = apply(input.extraEnv)
-  if (refused) return REFUSED_UNREWRITABLE
-  if (keys.length > 0) return { kind: 'rewritten', env, extraEnv, keys }
-  // No env value names the live DB: only a host-staged SQLite file whose directory is the fork's own can still be
-  // redirected (bind-mounted at the exact live path); anything else could leave the fork on the live DB.
-  const data = input.primaryData
-  if (
-    live.engine === 'sqlite' &&
-    data.kind === 'host_staged' &&
-    data.liveDir === 'fork_private' &&
-    posix.dirname(live.file) !== live.file &&
-    fileUnder(live.file, '/')
-  )
-    return { kind: 'exact_file_mount', env, extraEnv, targetFile: live.file }
-  return REFUSED_UNREWRITABLE
+export interface LabForkNetwork {
+  readonly name: string
+  readonly resolver: LabContainerResolver
 }
 
-export type LabForkDbSelection =
-  | { readonly kind: 'selected'; readonly live: LabUniverseMembers }
-  | { readonly kind: 'unavailable'; readonly reason: 'no_lab_db' | 'db_connections_ambiguous' }
-
-/**
- * The live DBs a fork redirects: a single discovered DB, else every discovered DB when all are server engines (each
- * server is cloned whole, so whichever database a client names is the fork's own; no env value is ever read to choose).
- * A SQLite DB among several (a code-configured SQLite file is reachable without any env value) or a repeated
- * `(server, database)` is ambiguous.
- */
-export function selectForkDbConnections(conns: readonly DbConnection[]): LabForkDbSelection {
-  const [first, ...rest] = conns
-  if (first === undefined) return { kind: 'unavailable', reason: 'no_lab_db' }
-  if (rest.length === 0) return { kind: 'selected', live: [first] }
-  const keys = new Set<string>()
-  for (const conn of conns) {
-    if (!isClonedServerEngine(conn))
-      return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
-    keys.add(JSON.stringify([conn.container, conn.database]))
-  }
-  return keys.size === conns.length
-    ? { kind: 'selected', live: [first, ...rest] }
-    : { kind: 'unavailable', reason: 'db_connections_ambiguous' }
-}
-
-/**
- * A cloned-server fork's launch env and DB connections: {@link rewriteForkDbEnv} decided over the fork's REAL pairs
- * (each live database -> the same database on its server's clone), which keeps the env verbatim; any other answer is
- * an invariant break and throws (the caller tears the fork down).
- */
-export function pgClonedServerLaunch(input: {
-  readonly env: Readonly<Record<string, string>>
-  readonly extraEnv: Readonly<Record<string, string>>
-  readonly primaryContainer: { readonly name: string; readonly id: string }
-  readonly live: LabUniverseMembers
-  readonly isolation: ForkPgIsolation
-}): {
-  readonly rewrite: Extract<LabForkDbEnvLaunch, { kind: 'cloned_server' }>
-  readonly connections: LabUniverseMembers
-} {
-  const connections = pgForkConnections(input.live, input.isolation)
-  const pairs = forkDbPairs(input.live, connections)
-  const rewrite =
-    pairs === null
-      ? REFUSED_UNREWRITABLE
-      : rewriteForkDbEnv({ ...input, pairs, primaryData: { kind: 'none' } })
-  if (rewrite.kind !== 'cloned_server')
-    throw new Error(`lab fork: a cloned-server fork's env rewrite is ${rewrite.kind}`)
-  return { rewrite, connections }
-}
-
-/**
- * The network a fork primary joins: the run's lab network (its resolver kept), or the fork's own isolated bridge with
- * that bridge's resolver (its own sinkhole when the live launch names the run's, else the engine's).
- */
-export type LabForkNetwork =
-  | { readonly kind: 'live' }
-  | { readonly kind: 'isolated'; readonly name: string; readonly resolver: LabContainerResolver }
-
-/** The env and mounts one fork primary launches with (the live mounts, or the per-fork volume swapped in). */
+/** The env and mounts one fork primary launches with (shared live mounts ride `readonly`; its own ones stay writable). */
 export interface LabForkRunInput {
   readonly env: Record<string, string>
   readonly extraEnv: Record<string, string>
-  readonly mountArgs: readonly string[]
+  readonly mounts: LabForkMountArgs
   readonly network: LabForkNetwork
 }
 
 /**
- * The fork primary's `docker run` argv: the live launch under `containerName`, unaliased, labelled `role=fork`; an
- * isolated fork joins only its own bridge, on that bridge's resolver.
+ * The fork primary's `docker run` argv: the live launch under `containerName`, unaliased, labelled `role=fork`, only on
+ * its own bridge (that bridge's resolver), every mount it shares with the live primary forced `readonly`.
  */
 export function buildLabForkRunArgs(
   template: Pick<LabForkTemplate, 'runArgs'>,
@@ -453,12 +204,11 @@ export function buildLabForkRunArgs(
     containerName,
     env: launch.env,
     extraEnv: launch.extraEnv,
-    mountArgs: [...launch.mountArgs],
+    mountArgs: [...readonlyMountArgs(launch.mounts.shared), ...launch.mounts.own],
     networkAliases: [],
     networkIdentity: { kind: 'fork_unaliased' },
-    ...(network.kind === 'isolated'
-      ? { networkName: network.name, resolver: network.resolver }
-      : {}),
+    networkName: network.name,
+    resolver: network.resolver,
   })
   const [verb, detach, ...rest] = argv
   return [verb, detach, '--label', `${LAB_LABELS.role}=fork`, ...rest]
@@ -524,8 +274,14 @@ function templateKeyOf(template: LabForkTemplate): TemplateKey {
 /** A launchable warm-pool rewrite (a booted lab primary is never host-staged; a server never forks in the pool). */
 type PoolForkLaunch = Extract<LabForkDbEnvLaunch, { kind: 'rewritten' | 'exact_volume_clone' }>
 
-/** One fork's DB: a warm-pool checkout (SQLite), or whole clones of every frozen live server. */
-type ForkDb =
+/**
+ * One fork's DB (a warm-pool checkout, or whole clones of every frozen live server) and its admitted isolation: the
+ * live peers its own bridge carries and that bridge's resolver plan.
+ */
+type ForkDb = {
+  readonly peers: readonly PgForkBridgePeer[]
+  readonly resolver: ForkPgResolverPlan
+} & (
   | {
       readonly kind: 'pool'
       readonly handle: LabUniverseForkHandle
@@ -536,9 +292,8 @@ type ForkDb =
       readonly forkId: string
       readonly live: LabUniverseMembers
       readonly servers: readonly [ClonedServerS0, ...ClonedServerS0[]]
-      readonly peers: readonly PgForkBridgePeer[]
-      readonly resolver: ForkPgResolverPlan
     }
+)
 
 export interface LabForkRouterDeps {
   readonly docker: DockerRunner
@@ -556,6 +311,8 @@ export interface LabForkRouterDeps {
   readonly relayImage: LabForkRelayImage
   /** An isolated fork bridge's own sinkhole plan from the run's armed sensors (live: `LabRunWireSensors`). */
   readonly forkResolverFor: (runId: string) => ForkPgResolverPlan
+  /** The run's armed FS sentinel (live: `LabRunner.fsSentinelMountFor`): a fork swaps its write bind for its own. */
+  readonly fsSentinelFor: (runId: string) => LabFsSentinelMount | undefined
 }
 
 /** Run-scoped fork universes over the runner's DB universe pool; disposed on stop / stopAll. */
@@ -653,31 +410,26 @@ export class LabForkRouter {
     return { kind: 'forked', fork: await this.#launch(runId, template, db, signal) }
   }
 
-  /** The fork's DB: clones of the frozen servers (no pool), else one warm-pool checkout and its env rewrite. */
+  /**
+   * The fork's DB and admitted isolation: clones of the frozen servers (no pool), else one warm-pool checkout and its
+   * env rewrite; either way the ONE admission (`admitIsolatedFork`) over the mounts it shares with the live primary.
+   */
   async #forkDb(
     runId: string,
     started: ReadyStart,
     template: LabForkTemplate,
     signal: AbortSignal,
   ): Promise<ForkDb | Extract<LabForkOutcome, { kind: 'unavailable' }>> {
+    // The fork mirrors the live launch's resolver: the run's sinkhole becomes the fork bridge's own one.
+    const liveResolver = template.runArgs.resolver
+    const resolver: ForkPgResolverPlan =
+      liveResolver.kind === 'engine_internal' ? liveResolver : this.#deps.forkResolverFor(runId)
+    const mirrored = liveResolver.kind === 'lab_sinkhole' ? 'fork_sinkhole' : 'engine_internal'
+    if (resolver.kind !== mirrored) return { kind: 'unavailable', reason: 'fork_peers_unreachable' }
     const { pg } = started
     if (pg.kind === 'frozen') {
       const { servers } = pg
-      // The fork mirrors the live launch's resolver: the run's sinkhole becomes the fork bridge's own one.
-      const live = template.runArgs.resolver
-      const resolver: ForkPgResolverPlan =
-        live.kind === 'engine_internal' ? live : this.#deps.forkResolverFor(runId)
-      if (resolver.kind !== (live.kind === 'lab_sinkhole' ? 'fork_sinkhole' : 'engine_internal'))
-        return { kind: 'unavailable', reason: 'fork_peers_unreachable' }
-      const admission = await admitPgFork(this.#io, {
-        runId,
-        networkName: template.runArgs.networkName,
-        primary: template.primaryContainer,
-        primaryMounts: primaryMountsOfArgs(template.runArgs.mountArgs),
-        servers,
-        externalBridgePeerIds: new Set<string>(), // a booted lab's bridge carries only its own relays
-        signal,
-      })
+      const admission = await this.#admit(runId, template, servers, null, signal)
       if (admission.kind === 'unavailable') return admission
       const forkId = `kovo-pgfork-${randomBytes(8).toString('hex')}`
       const { peers } = admission
@@ -702,8 +454,19 @@ export class LabForkRouter {
           })
     switch (rewrite.kind) {
       case 'rewritten':
-      case 'exact_volume_clone':
-        return { kind: 'pool', handle, rewrite }
+      case 'exact_volume_clone': {
+        const cloned = rewrite.kind === 'exact_volume_clone' ? rewrite.volume : null
+        const admission = await this.#admit(runId, template, [], cloned, signal).catch(
+          async (err: unknown) => {
+            await handle.dispose()
+            throw err
+          },
+        )
+        if (admission.kind === 'admitted')
+          return { kind: 'pool', handle, rewrite, peers: admission.peers, resolver }
+        await handle.dispose()
+        return admission
+      }
       case 'refused':
         await handle.dispose()
         return { kind: 'unavailable', reason: rewrite.reason }
@@ -715,6 +478,26 @@ export class LabForkRouter {
       default:
         return assertNever(rewrite)
     }
+  }
+
+  /** The ONE fork admission over the live mounts the fork shares (its cloned data volume and sentinel dir its own). */
+  #admit(
+    runId: string,
+    template: LabForkTemplate,
+    servers: readonly ClonedServerS0[],
+    cloned: LabPrimaryVolume | null,
+    signal: AbortSignal,
+  ): ReturnType<typeof admitIsolatedFork> {
+    const sentinel = this.#deps.fsSentinelFor(runId)
+    return admitIsolatedFork(this.#io, {
+      runId,
+      networkName: template.runArgs.networkName,
+      primary: template.primaryContainer,
+      primaryMounts: bootedForkSharedMounts(template.runArgs.mountArgs, { cloned, sentinel }),
+      servers,
+      externalBridgePeerIds: new Set<string>(), // a booted lab's bridge carries only its own relays
+      signal,
+    })
   }
 
   async #launch(
@@ -731,6 +514,7 @@ export class LabForkRouter {
     const ledger: ForkPgLedger = { runId, created: [] }
     let forwarder: TcpServer | undefined
     let forkVolume: LabPrimaryVolume | undefined
+    let sentinelDir: ForkSentinelWriteDir | null = null
     let teardown: Promise<void> | null = null
     const dispose = (): Promise<void> =>
       (teardown ??= (async () => {
@@ -756,63 +540,70 @@ export class LabForkRouter {
           const volume = forkVolume
           await step(() => removeForkVolume(docker, volume, TEARDOWN_SIGNAL))
         }
+        if (sentinelDir !== null && gone) {
+          const dir = sentinelDir
+          await step(() => removeForkSentinelWriteDir(dir))
+        }
         if (db.kind === 'pool') await step(() => db.handle.dispose())
         throwAll(failures, `lab fork ${forkId} teardown failed`)
       })())
     try {
-      let mountArgs: readonly string[] = template.runArgs.mountArgs
       const readyTimeoutMs = template.healthTimeoutMs
-      let rewrite: LabForkDbEnvLaunch
-      let network: LabForkNetwork = { kind: 'live' }
-      let isolation: ForkPgIsolation | null = null
-      let connections: LabUniverseMembers
+      let clone: { readonly live: LabPrimaryVolume; readonly cloneName: string } | null = null
+      sentinelDir = mintForkSentinelWriteDir(this.#deps.fsSentinelFor(runId))
       if (db.kind === 'pool') {
-        rewrite = db.rewrite
-        connections = db.handle.connections
+        const { rewrite } = db
         if (rewrite.kind === 'exact_volume_clone') {
           const live = rewrite.volume
           const { imageName } = template.runArgs
           const cloned = await volumes.clone(runId, live, live.volumeName, imageName, signal)
           forkVolume = cloned
-          mountArgs = forkVolumeMountArgs(mountArgs, live, cloned.volumeName)
+          clone = { live, cloneName: cloned.volumeName }
           const { liveFile, forkFile } = rewrite
           const install = { runId, forkVolume: cloned, imageName, liveFile, forkFile }
           await installForkSqliteSnapshot(docker, install, signal)
         }
-      } else {
-        const { servers, peers, resolver } = db
-        const isolate = { runId, servers, peers, resolver, readyTimeoutMs, signal }
-        isolation = await startForkPgIsolation(this.#io, isolate, ledger)
-        network = { kind: 'isolated', name: isolation.network, resolver: isolation.resolver }
-        // The env decision over the fork's real (live -> clone) pairs: verbatim, since every live name is a clone's.
-        const { env, extraEnv } = template.runArgs
-        const { primaryContainer } = template
-        const launch = { env, extraEnv, primaryContainer, live: db.live, isolation }
-        ;({ rewrite, connections } = pgClonedServerLaunch(launch))
       }
-      const argv = buildLabForkRunArgs(template, containerName, { ...rewrite, mountArgs, network })
+      // Every fork, whatever its engine, runs only on its own `--internal` bridge (a pool fork's holds no clone).
+      const servers = db.kind === 'cloned_server' ? db.servers : []
+      const { peers, resolver } = db
+      const isolate = { runId, servers, peers, resolver, readyTimeoutMs, signal }
+      const isolation = await startForkPgIsolation(this.#io, isolate, ledger)
+      const network = { name: isolation.network, resolver: isolation.resolver }
+      const { env, extraEnv } = template.runArgs
+      const { primaryContainer } = template
+      // A cloned-server fork's env decision over its real (live -> clone) pairs: verbatim, every live name a clone's.
+      const {
+        rewrite,
+        connections,
+      }: { rewrite: LabForkDbEnvLaunch; connections: LabUniverseMembers } =
+        db.kind === 'pool'
+          ? { rewrite: db.rewrite, connections: db.handle.connections }
+          : pgClonedServerLaunch({ env, extraEnv, primaryContainer, live: db.live, isolation })
+      const mounts = bootedForkMountArgs(template.runArgs.mountArgs, {
+        clone,
+        sentinel: sentinelDir,
+      })
+      const argv = buildLabForkRunArgs(template, containerName, { ...rewrite, mounts, network })
       writeAheadForkContainer(supervisor, runId, containerName)
       named = true
       await docker(argv, signal)
-      let targetHost = containerName
-      if (isolation !== null) {
-        const relay = await startForkIngressRelay(
-          this.#io,
-          {
-            runId,
-            liveNetwork: template.runArgs.networkName,
-            forkNetwork: isolation.network,
-            target: containerName,
-            port: template.internalPort,
-            exposure: { kind: 'live_network' },
-            image: this.#deps.relayImage,
-            readyTimeoutMs,
-            signal,
-          },
-          ledger,
-        )
-        targetHost = relay.container
-      }
+      const relay = await startForkIngressRelay(
+        this.#io,
+        {
+          runId,
+          liveNetwork: template.runArgs.networkName,
+          forkNetwork: isolation.network,
+          target: containerName,
+          port: template.internalPort,
+          exposure: { kind: 'live_network' },
+          image: this.#deps.relayImage,
+          readyTimeoutMs,
+          signal,
+        },
+        ledger,
+      )
+      const targetHost = relay.container
       writeLabForkTarget(template.proxyDir, forkId, targetHost, template.internalPort)
       const bound = await createForkLoopbackForwarder(template.proxyDir, forkId)
       forwarder = bound.server

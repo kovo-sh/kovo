@@ -20,7 +20,7 @@
  * - `hasSharedPgMount`: socket dirs and shared mount sources refuse, compared as the host stores them (symlinked
  *   bind paths, bind-driver volume devices, volume mountpoints; non-local drivers fail closed); unrelated app mounts
  *   pass.
- * - `admitPgFork`: a writable mount the primary shares with ANY other running container (no `POSTGRES_*` env, on no
+ * - `admitIsolatedFork`: a writable mount the primary shares with ANY other running container (no `POSTGRES_*` env, on no
  *   live network) refuses `db_env_unrewritable`, as does an engine that cannot attest every running container's mounts;
  *   a mutually read-only share, the live primary itself and this run's own forks admit.
  */
@@ -35,7 +35,7 @@ import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
-import { admitPgFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
   PG_ADAPTER,
   startForkIngressRelay,
@@ -877,7 +877,7 @@ async function admit(
   const h = harness(t, opts)
   const servers = [await frozen(h)]
   const input = { runId: 'run-iso', networkName: LIVE_NET, primary: PRIMARY, primaryMounts }
-  const admission = await admitPgFork(h.io, {
+  const admission = await admitIsolatedFork(h.io, {
     ...input,
     servers,
     externalBridgePeerIds: new Set<string>(),
@@ -889,7 +889,7 @@ async function admit(
 
 const REFUSED = { kind: 'unavailable', reason: 'db_env_unrewritable' } as const
 
-test('admitPgFork refuses a writable volume shared with ANY running container, env- and network-blind', async t => {
+test('admitIsolatedFork refuses a writable volume shared with ANY running container, env- and network-blind', async t => {
   const unrelated = {
     kind: 'volume',
     name: 'app-a_uploads',
@@ -912,7 +912,7 @@ test('admitPgFork refuses a writable volume shared with ANY running container, e
   assert.deepEqual((await admit(t, [readOnly], { others: [sockSidecar(true)] })).admission, REFUSED)
 })
 
-test("admitPgFork admits a mutually read-only share, the live primary itself and this run's own forks", async t => {
+test("admitIsolatedFork admits a mutually read-only share, the live primary itself and this run's own forks", async t => {
   const readOnly = { ...SOCKETS, readOnly: true }
   assert.deepEqual((await admit(t, [readOnly], { others: [sockSidecar(false)] })).admission, {
     kind: 'admitted',
@@ -936,7 +936,7 @@ test("admitPgFork admits a mutually read-only share, the live primary itself and
   assert.deepEqual((await admit(t, [SOCKETS], { others: [ownProxy] })).admission, REFUSED)
 })
 
-test("admitPgFork fails closed when the engine cannot attest every running container's mounts", async t => {
+test("admitIsolatedFork fails closed when the engine cannot attest every running container's mounts", async t => {
   const unrelated = {
     kind: 'volume',
     name: 'app-a_uploads',

@@ -21,11 +21,11 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import { LabForkRouter } from '../src/server/runtime/lab/lab-fork-router.ts'
 import {
-  LabForkRouter,
   rewriteForkDbEnv,
   selectForkDbConnections,
-} from '../src/server/runtime/lab/lab-fork-router.ts'
+} from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
 import type { LabForkLiveDbDiscovery } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { forkVolumeMountArgs } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
@@ -328,6 +328,7 @@ async function routerHarness(
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
     forkResolverFor: () => ({ kind: 'engine_internal' }),
+    fsSentinelFor: () => undefined,
   })
   return { router, calls, drops, clones, started, engine, mysql }
 }

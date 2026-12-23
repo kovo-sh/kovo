@@ -8,7 +8,8 @@
  *   - a named volume is `docker volume inspect`ed: its `Mountpoint`, and the host `device` of a bind-backed local
  *     volume (`type=none` + `o=bind`), join the comparison; a volume on any other driver, or one the engine cannot
  *     attest, fails closed (shared);
- *   - a mount targeting (inside, at or above) a packaged or attested socket dir refuses whatever its source;
+ *   - a mount targeting (inside, at or above) a packaged or attested socket dir refuses whatever its source, and so
+ *     does one whose host source is (inside, at or above) a packaged socket dir (a host server's socket bound in);
  *   - a primary/live pair mounted `readOnly` in both containers never shares (neither side can write there).
  *
  * {@link otherContainerMounts} widens the live side to EVERY other running container on the engine (`docker ps` +
@@ -104,11 +105,12 @@ const sourcesOverlap = (a: MountSource, b: MountSource): boolean =>
 
 /**
  * Whether a fork primary's mounts could reach a live server: a mount targeting (inside, at or above) a packaged or
- * attested socket dir (whatever its `readOnly`), or a primary/live mount pair sharing data (the same named volume, or a
- * host source — canonical bind path, volume mountpoint or bind-backed volume device — overlapping; an unattestable
- * source overlaps everything) where either side is writable. A mutually read-only pair (`readOnly` in both
- * containers, e.g. a shared secrets volume) is not shared: neither container can create a socket inode or mutate a file
- * there.
+ * attested socket dir, or a mount whose HOST source (canonical bind path, volume mountpoint or bind-backed volume
+ * device; an unattestable one shares everything) is at, inside or above a packaged socket dir (a host server's socket,
+ * e.g. `/var/run/postgresql` bound anywhere), whatever its `readOnly` (a unix socket connects through a read-only
+ * mount); or a primary/live mount pair sharing data (the same named volume, or overlapping host sources) where either
+ * side is writable. A mutually read-only pair (`readOnly` in both containers, e.g. a shared secrets volume) is not
+ * shared: neither container can create a socket inode or mutate a file there.
  */
 export async function hasSharedPgMount(
   exec: DbPlantExecutor,
@@ -134,8 +136,13 @@ export async function hasSharedPgMount(
   const live: { readonly mount: AttachMount; readonly source: MountSource }[] = []
   for (const mount of livePgMounts)
     live.push({ mount, source: await mountSource(exec, mount, signal) })
+  const hostSocketDirs: MountSource = {
+    kind: 'host_paths',
+    paths: [...new Set([...packagedSocketDirs, ...packagedSocketDirs.map(canonicalHostPath)])],
+  }
   for (const mount of primaryMounts) {
     const source = await mountSource(exec, mount, signal)
+    if (packagedSocketDirs.length > 0 && sourcesOverlap(source, hostSocketDirs)) return true
     if (live.some(l => writablePair(mount, l.mount) && sourcesOverlap(source, l.source)))
       return true
   }

@@ -28,7 +28,7 @@ import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-unive
 import {
   rewriteForkDbEnv,
   selectForkDbConnections,
-} from '../src/server/runtime/lab/lab-fork-router.ts'
+} from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
 const LIVE: DbConnection = {

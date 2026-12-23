@@ -185,6 +185,9 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
     network: NETWORK,
     servers: [{ container: 'kovo-lab-db-0011aabbcc', aliases: ['db'] }],
   })
+  // A SQLite lab's engine edge: no live server; every fork still gets its own bridge and ingress relay.
+  const bare = pgForkEngine({ network: NETWORK, servers: [] })
+  const engineOf = engineKind === 'postgres' ? pg : bare
   const calls: string[][] = []
   const execCalls: string[][] = []
   const gate = { hold: false, release: deferred(), parked: 0 }
@@ -194,7 +197,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
       gate.parked++
       await Promise.race([gate.release.promise, rejectOnAbort(signal)])
     }
-    return engineKind === 'postgres' ? (pg.answer(args) ?? '') : ''
+    return engineOf.answer(args) ?? ''
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   writeLabRunRecord(stateDir, {
@@ -224,7 +227,12 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
             pg.answer(argv) ?? assert.fail(argv.join(' '))
           ),
         }
-      : sqlite
+      : {
+          run: async (argv, signal) =>
+            argv[0] === 'exec'
+              ? sqlite.run(argv, signal)
+              : (execCalls.push([...argv]), bare.answer(argv) ?? assert.fail(argv.join(' '))),
+        }
   let template: LabForkTemplate =
     engineKind === 'postgres'
       ? {
@@ -273,6 +281,7 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
     forkResolverFor: () => ({ kind: 'engine_internal' }),
+    fsSentinelFor: () => undefined,
   })
   t.after(() => router.disposeAll())
   const launched = (): string[] =>
@@ -541,7 +550,10 @@ test('pool: a handle dispose racing teardown drops once; a failed drop is retrie
 
 const ORIGIN = 'http://127.0.0.1:18080'
 
-/** The attach resolver, primary inspect, fork `run`, its port inspect and `rm`, plus REAL SQLite execs. */
+/**
+ * The attach resolver, primary inspect, fork `run` on its own bridge, the relay's port inspect and `rm`, plus REAL
+ * SQLite execs; the live network holds only the primary (`network inspect`), so the fork's bridge carries no peer.
+ */
 function attachEngine(
   dataDir: string,
   forkHostPort: number,
@@ -549,12 +561,20 @@ function attachEngine(
 ) {
   const calls: string[][] = []
   const sqlite = sqliteExec(calls)
+  const forkNetworks = new Map<string, string>()
   const run = async (args: readonly string[], signal?: AbortSignal): Promise<string> => {
     const [verb] = args
     if (verb === 'exec' && (args[2] === 'sqlite3' || args[2] === 'rm'))
       return sqlite.run(args, signal ?? SIGNAL())
     calls.push([...args])
     if (verb === 'ps') return `${PRIMARY.id}\n`
+    if (verb === 'network' && args[1] === 'inspect')
+      return JSON.stringify({ [PRIMARY.id]: { Name: PRIMARY.name } })
+    if (verb === 'network' && args[1] === 'create') return `${args.at(-1)}-id\n`
+    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Networks}}') {
+      const network = forkNetworks.get(args.at(-1) ?? '') ?? ''
+      return JSON.stringify({ [network]: { IPAddress: '10.89.0.10' } })
+    }
     if (verb === 'inspect' && args[2]?.startsWith('[{{json .Id}}')) {
       const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
       return JSON.stringify([PRIMARY.id, ports, { 'com.docker.compose.project': 'app-a' }])
@@ -579,6 +599,8 @@ function attachEngine(
       return JSON.stringify({
         '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(forkHostPort) }],
       })
+    if (verb === 'run' && args[1] === '--detach')
+      forkNetworks.set(nameOf(args), args[args.indexOf('--network') + 1] ?? '')
     if (verb === 'run' && args[1] === '--detach' && gate.hold) {
       gate.parked++
       await rejectOnAbort(signal)

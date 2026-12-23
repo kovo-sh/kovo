@@ -42,8 +42,8 @@ import {
   LabForkRouter,
   buildLabForkRunArgs,
   labForkTemplateOf,
-  rewriteForkDbEnv,
 } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
 import type { LabContainerRunArgsInput } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import {
@@ -268,14 +268,13 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
   assert.equal(rewrite.kind, 'cloned_server')
   if (rewrite.kind !== 'cloned_server') return
   const network = {
-    kind: 'isolated',
     name: 'kovo-lab-forknet-001122aabbcc',
     resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
   } as const
   const argv = buildLabForkRunArgs(
     { runArgs: runArgsInput({ DATABASE_URL: 'x' }) },
     'kovo-lab-fork-001122aabbcc',
-    { ...rewrite, mountArgs: [], network },
+    { ...rewrite, mounts: { shared: [], own: [] }, network },
   )
   assertSandboxRuleArgv(argv, 'lab')
   const sep = argv.indexOf('--')
@@ -297,12 +296,19 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
   // Isolated: only the fork's own bridge, on the engine resolver (no sinkhole sits on that bridge).
   assert.deepEqual(flagValues(flags, '--network'), [network.name])
   assert.ok(!flags.includes('--dns'))
-  const live = buildLabForkRunArgs(
+  // Every shared live mount rides `readonly`; only the fork's own mounts (cloned volume, sentinel dir) stay writable.
+  const shared = ['--mount', 'type=volume,source=uploads,target=/data', '--tmpfs', '/run:rw']
+  const own = ['--mount', 'type=volume,source=kovo-lab-fork-clone,target=/db']
+  const mounted = buildLabForkRunArgs(
     { runArgs: runArgsInput({ DATABASE_URL: 'x' }) },
     'kovo-lab-fork-001122aabbcc',
-    { ...rewrite, mountArgs: [], network: { kind: 'live' } },
+    { ...rewrite, mounts: { shared, own }, network },
   )
-  assert.deepEqual(flagValues(live, '--network'), [runArgsInput({}).networkName])
+  assert.deepEqual(flagValues(mounted, '--mount'), [
+    'type=volume,source=uploads,target=/data,readonly',
+    'type=volume,source=kovo-lab-fork-clone,target=/db',
+  ])
+  assert.ok(flagValues(mounted, '--tmpfs').includes('/run:rw'), 'a tmpfs owns no shared source')
   // A bridge-IPv4 pin is never admitted any more (SANDBOX-RULE): `--add-host` is loopback-only.
   assert.throws(() =>
     assertSandboxRuleArgv(
@@ -397,6 +403,7 @@ async function routerHarness(
       runId === 'run-fork-a' && names.includes(LIVE_PG.container) ? [TAP.container] : [],
     relayImage: { kind: 'lab_proxy_default' },
     forkResolverFor: () => opts.forkResolver ?? { kind: 'engine_internal' },
+    fsSentinelFor: () => undefined,
   })
   t.after(() => router.disposeAll())
   return { router, calls, preambles, engine, stateDir, proxyDir }

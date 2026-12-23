@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { pgForkConnections } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
-import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 
 /** The live DB and its owner role share one name (the stock postgres image default). */
 const LIVE = {

@@ -23,7 +23,7 @@ import {
   inspectClonedServerSpec,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
-import { admitPgFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
   PG_ADAPTER,
   startForkPgIsolation,
@@ -133,7 +133,7 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
       signal: signal(),
     })
   const admit = (externalBridgePeerIds: ReadonlySet<string>) =>
-    admitPgFork(io, {
+    admitIsolatedFork(io, {
       runId: RUN_ID,
       networkName: LIVE_NET,
       primary: PRIMARY,

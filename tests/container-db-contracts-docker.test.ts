@@ -19,7 +19,7 @@
  *      writable side, a bind path overlapping a bind-backed volume's device (also through a symlink), a socket dir
  *      target, or an unattestable volume is; on the wire, a `:ro` view reads a writable live server's files (refused)
  *      and refuses writes, and the engine attests `RW` per mount.
- *   7. `admitPgFork` against real `ps` / `inspect`: an unlabelled-role live container with zero `POSTGRES_*` env on
+ *   7. `admitIsolatedFork` against real `ps` / `inspect`: an unlabelled-role live container with zero `POSTGRES_*` env on
  *      `--network none`, sharing a writable `/sockets` volume with the primary, refuses the fork (`db_env_unrewritable`).
  *
  * Gate: an engine is ready when it answers `info` and holds `postgres:16-alpine`. When `KOVO_REQUIRE_DOCKER_TESTS=1`
@@ -42,7 +42,10 @@ import {
   hasSharedPgMount,
   otherContainerMounts,
 } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
-import { admitPgFork, primaryMountsOfArgs } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import {
+  admitIsolatedFork,
+  primaryMountsOfArgs,
+} from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
   DB_IMAGES,
   type DbImage,
@@ -532,7 +535,7 @@ for (const engine of TARGETS) {
   )
 
   test(
-    `[${engine.bin}] admitPgFork: a live container with no POSTGRES_* env on --network none sharing a writable /sockets volume refuses`,
+    `[${engine.bin}] admitIsolatedFork: a live container with no POSTGRES_* env on --network none sharing a writable /sockets volume refuses`,
     { skip, timeout: 120_000 },
     async t => {
       const run = engineRun(t, engine)
@@ -575,7 +578,7 @@ for (const engine of TARGETS) {
         ownerPid: process.pid,
       })
       const before = run.calls.length
-      const admission = await admitPgFork(
+      const admission = await admitIsolatedFork(
         { docker: run.docker, exec: run.exec, supervisor },
         {
           runId: run.runId,

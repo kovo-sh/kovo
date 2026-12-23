@@ -26,7 +26,8 @@ import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
-import { LabForkRouter, rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { LabForkRouter } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
@@ -212,6 +213,7 @@ async function routerHarness(
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
     forkResolverFor: () => ({ kind: 'engine_internal' }),
+    fsSentinelFor: () => undefined,
   })
   return { router, calls, startSignals, proxyDir, engine }
 }

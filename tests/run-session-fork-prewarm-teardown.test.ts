@@ -88,7 +88,15 @@ if (a[0] === 'inspect' && a.at(-1) === ID) {
     }) + '\\n')
   if (fmt.startsWith('[{{json .Name}}')) ok(JSON.stringify(['/app-a-web-1', ENV, '/', [], null]) + '\\n')
 }
-if (a[0] === 'inspect' && fmt === '{{json .NetworkSettings.Ports}}' && String(a.at(-1)).startsWith('kovo-lab-fork-'))
+// Every fork runs on its own bridge (\`net-<fork>\` records it) behind an ingress relay publishing the fork port.
+if (a[0] === 'network' && a[1] === 'inspect') ok(JSON.stringify({ [ID]: { Name: 'app-a-web-1' } }) + '\\n')
+if (a[0] === 'network' && a[1] === 'create') ok(a.at(-1) + '-id\\n')
+if (a[0] === 'network' && ['connect', 'disconnect', 'rm'].includes(a[1])) ok('')
+if (a[0] === 'inspect' && fmt === '{{json .NetworkSettings.Networks}}' && String(a.at(-1)).startsWith('kovo-lab-fork-'))
+  ok(JSON.stringify({ [fs.readFileSync(path.join(DIR, 'net-' + a.at(-1)), 'utf8')]: { IPAddress: '10.89.0.10' } }) + '\\n')
+if (a[0] === 'run' && a.includes('dev.kovo.role=fork-relay')) ok('e'.repeat(64) + '\\n')
+if (a[0] === 'exec' && String(a[1]).startsWith('kovo-lab-forkrelay-')) ok('')
+if (a[0] === 'inspect' && fmt === '{{json .NetworkSettings.Ports}}' && String(a.at(-1)).startsWith('kovo-lab-fork'))
   ok(JSON.stringify({ '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: String(CFG.forkPort) }] }) + '\\n')
 if (a[0] === 'exec' && a[1] === ID) {
   if (a[2] === 'od') ok(' 53 51 4c 69 74 65 20 66 6f 72 6d 61 74 20 33 00\\n')
@@ -99,6 +107,8 @@ if (a[0] === 'exec' && a[1] === ID) {
   if (a[2] === 'base64') ok(fs.readFileSync(CFG.dbFile).toString('base64') + '\\n')
   if (a[2] === 'rm') ok('')
 }
+if (a[0] === 'run' && a.includes('dev.kovo.role=fork'))
+  fs.writeFileSync(path.join(DIR, 'net-' + a[a.indexOf('--name') + 1]), a[a.indexOf('--network') + 1])
 if (a[0] === 'run' && a.includes('dev.kovo.role=fork')) return blockOn('gate-run', 'fork_run', () => ok('f'.repeat(64) + '\\n'))
 if (a[0] === 'container' && (a[1] === 'stop' || a[1] === 'rm')) ok('')
 fail('unhandled ' + JSON.stringify(a))
