@@ -482,10 +482,8 @@ function outsiderProbe(
     anonProbe: a.anonProbe.fact.exchangeId,
   }
   const bound = evaluateObligationTree(OUTSIDER_PROBE, p.view, { arms, groups: {} })
+  // The replay's exact operation and target are bound by `anon_probe_unbound` (`bindEvidence`, never a raw compare).
   if (!bound.ok) return unmet('causal_boundary_uncontrolled', bound)
-  const [anon, own] = [a.anonProbe.fact, probe.fact]
-  if (anon.method !== own.method || anon.pathAndQuery !== own.pathAndQuery)
-    return uncontrolled('anon_probe_unbound')
   return isWireAuthGuardRefusal(p, a.anonProbe, probe, canary)
     ? null
     : uncontrolled('anon_not_auth_guarded')
