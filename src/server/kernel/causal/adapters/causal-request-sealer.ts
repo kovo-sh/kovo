@@ -88,6 +88,12 @@ import {
   type ExportedArtifactCausalRequest,
 } from './exported-artifact-causal-adapter.ts'
 import {
+  floorDisclosure,
+  floorEffect,
+  ledgerWriteFloor,
+  namingCitation,
+} from './ledger-write-floor.ts'
+import {
   assertNever,
   bridgeControl,
   peerEntitlement,
@@ -493,14 +499,17 @@ function settleSealed(
     case 'small_domain_transition':
       return tag(smallDomainTransition(req, p, cite, ledger, handoffs))
     case 'sensitive_disclosure': {
-      const disclosure = readDisclosure(req.disclosure, cite)
+      // CO-T3: every unnamed poisoning ledger write joins the cited write group (`./ledger-write-floor.ts`).
+      const { cite: c, named } = namingCitation(cite)
+      const cited = readDisclosure(req.disclosure, c)
       return tag(
-        withBoundary(req.boundary, cite, boundary =>
-          adaptSensitiveDisclosure(
+        withBoundary(req.boundary, c, boundary => {
+          const disclosure = floorDisclosure(cited, ledgerWriteFloor(p, ledger, named))
+          return adaptSensitiveDisclosure(
             { family: req.family, boundary, disclosure, premises: handoffs },
             p,
-          ),
-        ),
+          )
+        }),
       )
     }
     case 'stream_wire_event':
@@ -571,54 +580,59 @@ function settleSealed(
       return tag(adaptBlindExec(e, p))
     }
     case 'temporal_revocation': {
+      const { cite: c, named } = namingCitation(cite)
       const w = req.effectWitness
       const effectWitness =
         w.kind === 'served_then_denied'
-          ? {
-              kind: w.kind,
-              servedBefore: cite.arm(w.servedBefore),
-              deniedAfter: cite.arm(w.deniedAfter),
-            }
+          ? { kind: w.kind, servedBefore: c.arm(w.servedBefore), deniedAfter: c.arm(w.deniedAfter) }
           : w
       const e = {
         family: req.family,
-        revoke: cite.arm(req.revoke),
+        revoke: c.arm(req.revoke),
         effectWitness,
-        postRevokeReplay: cite.arm(req.postRevokeReplay),
-        revocationScope: mapRevocationScope(req.revocationScope, cite.arm),
-        control: { kind: req.control.kind, ctrl: cite.arm(req.control.ctrl) },
+        postRevokeReplay: c.arm(req.postRevokeReplay),
+        revocationScope: mapRevocationScope(req.revocationScope, c.arm),
+        control: { kind: req.control.kind, ctrl: c.arm(req.control.ctrl) },
         effect:
           req.effect.kind === 'read_replay_post_revoke'
             ? {
                 ...req.effect,
-                ownBefore: cite.arm(req.effect.ownBefore),
-                replay: cite.arm(req.effect.replay),
+                ownBefore: c.arm(req.effect.ownBefore),
+                replay: c.arm(req.effect.replay),
+                otherWrites: c.ids(req.effect.otherWrites),
               }
-            : effect(req.effect, cite),
+            : effect(req.effect, c),
         premises: handoffs,
       }
-      return tag(adaptTemporalRevocation(e, p))
+      // CO-T3: floored only once every role arm is resolved, so no named arm poisons its own window.
+      const floor = ledgerWriteFloor(p, ledger, named)
+      return tag(adaptTemporalRevocation({ ...e, effect: floorEffect(e.effect, floor) }, p))
     }
     case 'jwt_oauth_bypass': {
+      const { cite: c, named } = namingCitation(cite)
       const e = {
         family: req.family,
-        probe: cite.arm(req.probe),
+        probe: c.arm(req.probe),
         carrier: req.carrier,
         forgery: req.forgery,
-        control: { kind: req.control.kind, ctrl: cite.arm(req.control.ctrl) },
+        control: { kind: req.control.kind, ctrl: c.arm(req.control.ctrl) },
         effect:
           req.effect.kind === 'baseline_private_leaf_read'
             ? {
                 ...req.effect,
-                baseline: cite.arm(req.effect.baseline),
-                probe: cite.arm(req.effect.probe),
-                withheld: req.effect.withheld.map(id => cite.arm(id)),
-                otherWrites: cite.ids(req.effect.otherWrites),
+                baseline: c.arm(req.effect.baseline),
+                probe: c.arm(req.effect.probe),
+                withheld: req.effect.withheld.map(id => c.arm(id)),
+                otherWrites: c.ids(req.effect.otherWrites),
               }
-            : effect(req.effect, cite),
+            : effect(req.effect, c),
         premises: handoffs,
       }
-      return tag(adaptJwtOauthBypass(e, p))
+      // The host's invalid-credential control is a role arm too (named by id: the gate judges its own citation).
+      const f = req.forgery
+      const roles = f.kind === 'host_forged' ? [...named, f.invalidControl] : named
+      const floor = ledgerWriteFloor(p, ledger, new Set(roles))
+      return tag(adaptJwtOauthBypass({ ...e, effect: floorEffect(e.effect, floor) }, p))
     }
     case 'mixed_op_race': {
       const [first, second, ...rest] = req.racers
