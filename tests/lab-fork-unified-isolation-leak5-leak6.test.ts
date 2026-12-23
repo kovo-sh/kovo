@@ -205,10 +205,10 @@ async function booted(
     exec,
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
     volumes: {
-      clone: (runId, data, fromVolume, imageName, sig) =>
+      clone: (runId, data, fromVolume, imageName, sig, tolerableVanishedPaths) =>
         cloneLabPrimaryVolume(
           { docker, supervisor },
-          { runId, data, fromVolume, imageName, signal: sig },
+          { runId, data, fromVolume, imageName, signal: sig, tolerableVanishedPaths },
         ),
     },
     supervisor,

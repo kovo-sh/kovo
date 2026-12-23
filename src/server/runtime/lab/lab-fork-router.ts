@@ -83,7 +83,11 @@ import type { LabForkDbEnvLaunch, LabForkDbEnvRefusal } from './lab-fork-db-env.
 export type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
-import { installForkSqliteSnapshot, removeForkVolume } from './lab-fork-volume-clone.ts'
+import {
+  installForkSqliteSnapshot,
+  rebasedSqliteSidecarPaths,
+  removeForkVolume,
+} from './lab-fork-volume-clone.ts'
 import { cloneForkAppMounts, reapForkClones } from './lab-fork-app-mounts.ts'
 import {
   admissionMounts,
@@ -597,12 +601,13 @@ export class LabForkRouter {
       if (db.kind === 'pool') {
         const { rewrite } = db
         if (rewrite.kind === 'exact_volume_clone') {
-          const live = rewrite.volume
+          const { volume: live, liveFile, forkFile } = rewrite
           const { imageName } = template.runArgs
-          const cloned = await volumes.clone(runId, live, live.volumeName, imageName, signal)
+          const from = live.volumeName
+          const sidecars = rebasedSqliteSidecarPaths(live.dataDir, liveFile)
+          const cloned = await volumes.clone(runId, live, from, imageName, signal, sidecars)
           forkVolume = cloned
           clone = { live, cloneName: cloned.volumeName }
-          const { liveFile, forkFile } = rewrite
           const install = { runId, forkVolume: cloned, imageName, liveFile, forkFile }
           await installForkSqliteSnapshot(docker, install, signal)
         }
