@@ -255,7 +255,8 @@ async function relayRequest(
     if (value === undefined) continue
     headers.set(name, Array.isArray(value) ? value.join(', ') : value)
   }
-  const hasBody = body.length > 0 || headers.has('content-length') || headers.has('transfer-encoding')
+  const hasBody =
+    body.length > 0 || headers.has('content-length') || headers.has('transfer-encoding')
   const outcome = await options.custody.session.exchange(
     match,
     {
