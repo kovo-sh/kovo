@@ -1048,6 +1048,7 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
   assert.deepEqual(await attest([tap('kovo-lab-dbtap-0011', ['db', 'pg-primary']), ownRelay]), {
     bridgeable: [],
     unreachable: [],
+    unattested: [],
   })
   // A tap fronting a server no adapter froze (mixed stack): unreachable, alias-free or not.
   for (const aliases of [[], ['mysql']])
@@ -1056,6 +1057,7 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
       {
         bridgeable: [],
         unreachable: ['kovo-lab-dbtap-0022'],
+        unattested: [],
       },
       JSON.stringify(aliases),
     )

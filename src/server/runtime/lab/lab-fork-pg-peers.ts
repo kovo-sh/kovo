@@ -22,11 +22,14 @@
  *   - unreachable (the caller refuses `fork_peers_unreachable`): EVERY other container answering a name, above all a
  *     live application or compose sibling, labelled or not (a connection pooler, an API, a worker, a cache, a second
  *     database server no discovery named: any of them can forward a fork's application-layer writes into a live
- *     server, so none ever joins the fork bridge); a container of another Kovo run, an uninspectable member, a front
+ *     server, so none ever joins the fork bridge); a front
  *     answering some but not every name of a cloned server, a peer on any OTHER network the primary joins that this
- *     run neither stamped nor attested ({@link unreachableOtherNetworkPeers}), or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
+ *     run neither stamped nor attested ({@link refusedOtherNetworkPeers}), or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
  *     covered by clones (it fronts a live server no clone replaces; never bridged nor exempt), or one answering a
- *     name no `network connect --alias` can carry.
+ *     name no `network connect --alias` can carry. The target's own topology: every checkout answers the same.
+ *   - unattested (the caller refuses `fork_peers_unattested`): a member this attestation could not settle, which proves
+ *     nothing standing about the target: one the engine could not inspect, one with no endpoint on the network it was
+ *     just listed on, or a container of another Kovo run (it leaves with that run).
  *
  * A member can vanish between the listing and its own inspect (another fork's relay being reaped). It is skipped only
  * when the engine answers that no such container exists AND one fresh listing of the network holds neither its id nor
@@ -55,6 +58,8 @@ export interface PgForkBridgePeer {
 export interface PgForkPeerAttestation {
   readonly bridgeable: readonly PgForkBridgePeer[]
   readonly unreachable: readonly string[]
+  /** Members no answer of the engine settled now (non-empty: refuse this checkout, never call the target unforkable). */
+  readonly unattested: readonly string[]
 }
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -168,6 +173,7 @@ export async function attestPgForkPeers(
     known.includes(primary.id) || known.includes(primary.name) || known.some(n => servers.has(n))
   const bridgeable: PgForkBridgePeer[] = []
   const unreachable: string[] = []
+  const unattested: string[] = []
   for (const member of members) {
     const { id } = member
     if (replaced([id, member.name, shortId(id)])) continue
@@ -179,7 +185,7 @@ export async function attestPgForkPeers(
         if (!relisted.some(m => m.id === id || (m.name !== '' && m.name === member.name))) continue
       }
       const label = member.name === '' ? shortId(id) : member.name
-      unreachable.push(`${label} (uninspectable: ${inspected.detail})`)
+      unattested.push(`${label} (uninspectable: ${inspected.detail})`)
       continue
     }
     const { doc } = inspected
@@ -190,7 +196,7 @@ export async function attestPgForkPeers(
     const label = name === '' ? shortId(id) : name
     const endpoint = networkEndpoint(doc, networkName)
     if (endpoint.kind === 'missing') {
-      unreachable.push(`${label} (no endpoint on ${networkName})`)
+      unattested.push(`${label} (no endpoint on ${networkName})`)
       continue
     }
     const { ep } = endpoint
@@ -209,6 +215,10 @@ export async function attestPgForkPeers(
       continue
     }
     if (ours && served.length === 0) continue
+    if (kovo && !ours) {
+      unattested.push(`${label} (another Kovo run)`)
+      continue
+    }
     const frontsLive = known.some(n => cloned.has(n)) || served.some(n => cloned.has(n))
     // The absolute invariant: only this run's host-stamped bridge relays ever join a fork bridge, never a live sibling.
     const role = labels[LAB_LABELS.role]
@@ -223,24 +233,26 @@ export async function attestPgForkPeers(
     bridgeable.push({ container: id, name, aliases: served })
   }
   bridgeable.sort((a, b) => a.container.localeCompare(b.container))
-  return { bridgeable, unreachable: unreachable.sort() }
+  return { bridgeable, unreachable: unreachable.sort(), unattested: unattested.sort() }
 }
 
 /**
  * The peers the primary dials on its networks other than the one its fork mirrors: the fork joins none of them, so each
  * one that is not the primary, a cloned server, this run's own infrastructure or a host-attested sidecar (whose network
- * `resolveAttachForkNetwork` drops on purpose) would silently resolve to nothing. Non-empty: refuse the fork.
+ * `resolveAttachForkNetwork` drops on purpose) would silently resolve to nothing. Either list non-empty: refuse the fork.
  */
-export async function unreachableOtherNetworkPeers(
+export async function refusedOtherNetworkPeers(
   exec: DbPlantExecutor,
   input: Omit<Parameters<typeof attestPgForkPeers>[1], 'networkName'> & {
     readonly otherNetworks: readonly string[]
   },
-): Promise<string[]> {
+): Promise<Pick<PgForkPeerAttestation, 'unreachable' | 'unattested'>> {
   const unreachable: string[] = []
+  const unattested: string[] = []
   for (const networkName of input.otherNetworks) {
     const attested = await attestPgForkPeers(exec, { ...input, networkName })
     unreachable.push(...attested.unreachable.map(peer => `${networkName}: ${peer}`))
+    unattested.push(...attested.unattested.map(peer => `${networkName}: ${peer}`))
   }
-  return unreachable
+  return { unreachable, unattested }
 }

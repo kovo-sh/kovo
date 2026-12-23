@@ -38,9 +38,11 @@ function refusalKindOf(reason: ProveForkRefusal): 'unforkable' | 'failed' {
     case 'sqlite_tmpfs_unshareable':
     case 'sqlite_root_owned':
     case 'attach_network_ambiguous':
-      return 'unforkable'
-    // The peers a fork bridge reaches change with the containers running now.
+    // An ordinary multi-service stack: its compose siblings are the target's own topology.
     case 'fork_peers_unreachable':
+      return 'unforkable'
+    // A peer the engine did not attest, or a peer set that changed under the fork: the next checkout may differ.
+    case 'fork_peers_unattested':
     case 'fork_volume_clone_failed':
     case 'pool_exhausted':
     case 'run_disposed':

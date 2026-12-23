@@ -20,8 +20,8 @@
  *     container is `db_env_unrewritable`. Every fork runs ONLY on its own `--internal` bridge, which also carries the
  *     fork's own `kovo-net-sinkhole` when the live launch names the run's (its Layer 6C witnesses) and ONLY this run's
  *     host-stamped relays (the lab proxy's `kovo-egress` sink, a `kovo-ext` pipe; `lab-fork-pg-peers.ts`); any other
- *     peer (a live compose sibling, another run's container, an uninspectable one, a live-server front) is
- *     `fork_peers_unreachable`.
+ *     peer the target itself runs (a live compose sibling, a live-server front) is `fork_peers_unreachable`; one of
+ *     another run or the engine could not inspect is `fork_peers_unattested`.
  *   - Container: the primary's own launch input (already-built image, non-root `--user`, `--cap-drop ALL`,
  *     `no-new-privileges`, `--read-only`; only the fork's own bridge, with the live launch's resolver mirrored) under a
  *     fresh name with NO live service alias, labelled `dev.kovo.role=fork`, named in the run's write-ahead record
@@ -162,8 +162,13 @@ export type LabForkUnavailableReason =
   | 'attach_network_ambiguous'
   /** Attach mode: the primary runs as root, so its SQLite file is unshareable with a non-root fork. */
   | 'sqlite_root_owned'
-  /** A fork's bridge can never carry a live peer, or the live launch's sinkhole is not re-armable. */
+  /** The live topology itself: a peer the primary dials is one no fork bridge ever carries (a compose sibling). */
   | 'fork_peers_unreachable'
+  /**
+   * This checkout could not settle the live peers: one the engine did not attest, one of another run, a peer set that
+   * changed under the fork, or a live sinkhole this run cannot re-arm. It says nothing standing about the target.
+   */
+  | 'fork_peers_unattested'
   /** The engine could not clone a volume or mount the fork must own (e.g. content its user may not read). */
   | 'fork_volume_clone_failed'
 
@@ -458,7 +463,7 @@ export class LabForkRouter {
     const resolver: ForkPgResolverPlan =
       liveResolver.kind === 'engine_internal' ? liveResolver : this.#deps.forkResolverFor(runId)
     const mirrored = liveResolver.kind === 'lab_sinkhole' ? 'fork_sinkhole' : 'engine_internal'
-    if (resolver.kind !== mirrored) return { kind: 'unavailable', reason: 'fork_peers_unreachable' }
+    if (resolver.kind !== mirrored) return { kind: 'unavailable', reason: 'fork_peers_unattested' }
     const { pg } = started
     if (pg.kind === 'frozen') {
       const { servers } = pg

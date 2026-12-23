@@ -23,7 +23,10 @@ import {
   inspectClonedServerSpec,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
-import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import {
+  admitIsolatedFork,
+  readmitIsolatedFork,
+} from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
   PG_ADAPTER,
   startForkPgIsolation,
@@ -133,19 +136,21 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
       externalBridgePeerIds,
       signal: signal(),
     })
-  const admit = (externalBridgePeerIds: ReadonlySet<string>) =>
-    admitIsolatedFork(io, {
-      runId: RUN_ID,
-      networkName: LIVE_NET,
-      primary: PRIMARY,
-      primaryMounts: [],
-      servers: [s0],
-      otherNetworks: [],
-      replacedMounts: [],
-      externalBridgePeerIds,
-      signal: signal(),
-    })
-  return { io, engine, calls, s0, attest, admit }
+  const inputOf = (externalBridgePeerIds: ReadonlySet<string>) => ({
+    runId: RUN_ID,
+    networkName: LIVE_NET,
+    primary: PRIMARY,
+    primaryMounts: [],
+    servers: [s0],
+    otherNetworks: [],
+    replacedMounts: [],
+    externalBridgePeerIds,
+    signal: signal(),
+  })
+  const admit = (ids: ReadonlySet<string>) => admitIsolatedFork(io, inputOf(ids))
+  const readmit = (ids: ReadonlySet<string>, peers: Parameters<typeof readmitIsolatedFork>[2]) =>
+    readmitIsolatedFork(io, inputOf(ids), peers)
+  return { io, engine, calls, s0, attest, admit, readmit }
 }
 
 test('a peers-only 0600 descriptor opens with no ext host and the attested ids; mode / shape refusals hold', async () => {
@@ -257,15 +262,30 @@ test('spoofed harness labels never attest; attested peers fronting a clone or la
   assert.deepEqual(await stack.attest(new Set([sidecar.container])), {
     bridgeable: [sidecar],
     unreachable: [POOLER.container, SPOOF.container, TAP.container].sort(),
+    unattested: [],
   })
   // Listing the pooler and the tap never admits them: they front a live server.
   const listed = new Set([SIDECAR, POOLER, TAP].map(h => idOf(h.container)))
   assert.deepEqual(await stack.attest(listed), {
     bridgeable: [sidecar],
     unreachable: [POOLER.container, SPOOF.container, TAP.container].sort(),
+    unattested: [],
   })
   assert.deepEqual(await stack.admit(listed), {
     kind: 'unavailable',
     reason: 'fork_peers_unreachable',
   })
+})
+
+test('a peer set that changed under an admitted fork is a failed checkout, never an unforkable topology', async t => {
+  const drifted = { kind: 'unavailable', reason: 'fork_peers_unattested' } as const
+  const stack = await liveStack(t, [SIDECAR])
+  const attested = new Set([idOf(SIDECAR.container)])
+  const admission = await stack.admit(attested)
+  assert.equal(admission.kind, 'admitted')
+  if (admission.kind !== 'admitted') return
+  assert.deepEqual(await stack.readmit(attested, admission.peers), { kind: 'admitted' })
+  // The carried sidecar was not there at admission; then a live sibling that arrived after it.
+  assert.deepEqual(await stack.readmit(attested, []), drifted)
+  assert.deepEqual(await stack.readmit(new Set(), admission.peers), drifted)
 })

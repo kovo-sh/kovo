@@ -52,6 +52,7 @@ import {
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
+import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 
 const RUN_ID = 'run-render-sweep-wiring'
 const BINDING = '__kovoAttestExecution'
@@ -239,7 +240,7 @@ describe('render sweep pre-send WireTap guard (real loopback seam)', () => {
       url: `${origin}${path}`,
       timeoutMs: 2_000,
       attestationNonce: 'sweep-wiring-nonce-0123456789',
-      guard: proceedUnlessUnsafe,
+      guard: { kind: 'consult', consult: proceedUnlessUnsafe },
     })
 
   it('refuses a mutating subrequest before it reaches the target (0 hits) and aborts the visit', async () => {
@@ -339,6 +340,7 @@ function sweepOf(state: RoundState) {
     personas: ['alice', 'bob'],
     credentialOf: p => `fp-${p}`,
     budget: { remainingMs: () => 30_000 },
+    openWriteSeal: openTestWriteSeal,
     emitCounter: () => undefined,
   }
   return { sweep, visits }

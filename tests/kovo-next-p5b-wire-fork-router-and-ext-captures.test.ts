@@ -647,10 +647,14 @@ test('LabForkRouter forks a sinkhole-armed booted Postgres lab: own sinkhole, br
 })
 
 test('LabForkRouter still refuses a fork whose bridge can never carry a peer or the live sinkhole', async t => {
-  const check = async (label: string, h: Awaited<ReturnType<typeof routerHarness>>) => {
+  const check = async (
+    label: string,
+    h: Awaited<ReturnType<typeof routerHarness>>,
+    reason: 'fork_peers_unreachable' | 'fork_peers_unattested',
+  ) => {
     assert.deepEqual(
       await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000)),
-      { kind: 'unavailable', reason: 'fork_peers_unreachable' },
+      { kind: 'unavailable', reason },
       label,
     )
     assert.deepEqual(h.engine.networks, [], `${label}: no fork bridge`)
@@ -659,12 +663,20 @@ test('LabForkRouter still refuses a fork whose bridge can never carry a peer or 
     assert.deepEqual(h.engine.removedVolumes, h.engine.volumes, `${label}: the run S_0 is removed`)
   }
   // The live launch names the run sinkhole, but the run's sensors cannot re-arm one for the fork bridge.
-  await check('unarmed sinkhole', await routerHarness(t, FORK_ENV, [], [], RUN_SINKHOLE))
+  const unarmed = await routerHarness(t, FORK_ENV, [], [], RUN_SINKHOLE)
+  await check('unarmed sinkhole', unarmed, 'fork_peers_unattested')
   const foreign = { ...OURS, 'dev.kovo.run': 'run-x' }
   for (const peer of [
-    // Another Kovo run's containers (alias-free or not) are never this run's to bridge.
+    // Another Kovo run's containers (alias-free or not) are never this run's to bridge, and leave with that run.
     { container: 'kovo-lab-relay-ffff', aliases: [], labels: foreign },
     { container: 'kovo-lab-ext-ffff', aliases: ['kovo-ext'], labels: foreign },
+  ])
+    await check(
+      peer.container,
+      await routerHarness(t, FORK_ENV, [], [peer]),
+      'fork_peers_unattested',
+    )
+  for (const peer of [
     // A front answering a live server name AND another: no clone replaces it, the bridge never carries it.
     { container: 'app-a-pgbouncer-1', aliases: ['db', 'pool'] },
     // A live compose sibling answering only its own names (a pooler, a worker, a cache), unlabelled or booted by this
@@ -676,9 +688,14 @@ test('LabForkRouter still refuses a fork whose bridge can never carry a peer or 
     // A live-server tap front is never bridged, even with a bridge role stamped on it.
     { container: 'kovo-lab-dbtap-ffeeddccbb', aliases: ['db', 'pool'], labels: PROXY },
   ])
-    await check(peer.container, await routerHarness(t, FORK_ENV, [], [peer]))
+    await check(
+      peer.container,
+      await routerHarness(t, FORK_ENV, [], [peer]),
+      'fork_peers_unreachable',
+    )
   const uninspectable = { uninspectable: ['app-a-mystery-1'] }
-  await check('uninspectable', await routerHarness(t, FORK_ENV, [], [], undefined, uninspectable))
+  const mystery = await routerHarness(t, FORK_ENV, [], [], undefined, uninspectable)
+  await check('uninspectable', mystery, 'fork_peers_unattested')
 })
 
 test('LabRunWireSensors.frontsOf names a started tap only for the DB container it dials', async t => {

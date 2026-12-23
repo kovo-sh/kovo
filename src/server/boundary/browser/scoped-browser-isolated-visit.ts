@@ -179,15 +179,16 @@ export async function installIsolatedContextGuards(
     grant: Grant
     allowLocalLab: boolean
     assetScope: () => AssetOriginScope | undefined
+    requestGuard: BrowserRequestGuard
     /** Host tap every admitted page socket is relayed through (`browser_observed` frames). */
     wsTap: BrowserWsVisitLedger
   },
 ): Promise<void> {
-  const { grant, allowLocalLab } = opts
+  const { grant, allowLocalLab, requestGuard } = opts
   await context.addInitScript(postMessageInstrumentationScript)
   await installScopedBrowserEgressGuards(
     context,
-    () => ({ grant, allowLocalLab, assetScope: opts.assetScope() }),
+    () => ({ grant, allowLocalLab, assetScope: opts.assetScope(), requestGuard }),
     { kind: 'relay_tap', tap: opts.wsTap },
   )
 }
@@ -589,6 +590,7 @@ export async function runIsolatedVisit(
       grant,
       allowLocalLab,
       assetScope: () => host.assetScopeFor(req),
+      requestGuard: req.requestGuard,
       wsTap,
     })
     const storageSeed = seedStorageInitScript(bundle, initialOrigin)

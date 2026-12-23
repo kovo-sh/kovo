@@ -18,6 +18,17 @@ import type {
   LivePageEntry,
 } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import {
+  classifyBrowserHttpRequest,
+  installScopedBrowserEgressGuards,
+  resolvePersonaForBrowserRequest,
+} from '../src/server/boundary/browser/scoped-browser.ts'
+import {
+  HOP_LEASE_ONLY,
+  interceptBrowserRequest,
+  type WireTapRoute,
+  type WireTapSite,
+} from '../src/server/boundary/browser/wire-tap.ts'
+import {
   admitProxiedHop,
   type BrowserRequestGuard,
 } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
@@ -26,7 +37,8 @@ import {
   createExactOriginLoopbackProxy,
 } from '../src/server/boundary/egress/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
@@ -39,6 +51,10 @@ import {
   type ProveBrowserBinding,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { ProveForkRefusal } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import {
+  openLivePageWriteSeal,
+  withheldPageWriteOf,
+} from '../src/server/verify/coding-prove/prove-live-page-write-seal.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import {
   createCodingProveHost,
@@ -64,16 +80,22 @@ const TRANSIENT = [
   'not_started',
   'db_discovery_incomplete',
   'db_sibling_discovery_gap',
-  'fork_peers_unreachable',
+  'fork_peers_unattested',
 ] as const
 
-/** The live target: it logs every write it serves; `/login` is a 2xx HTML page, anything else JSON. */
+/** The live target: it logs every write; `/login` is a 2xx HTML page, `/moved/<3xx>` redirects to bob. */
 async function serveLive(t: TestContext) {
   const writes: string[] = []
   const server = createServer((req, res) => {
     req.resume()
     req.on('end', () => {
       if (req.method !== 'GET') writes.push(`${req.method} ${req.url}`)
+      const moved = /^\/moved\/(30[78])$/.exec(req.url ?? '')
+      if (moved) {
+        res.writeHead(Number(moved[1]), { location: BOB })
+        res.end()
+        return
+      }
       const html = req.url?.startsWith('/login') === true
       res.setHeader('content-type', html ? 'text/html' : 'application/json')
       res.end(
@@ -314,11 +336,13 @@ describe('a fork checkout that broke never routes a write to the live target', (
     })
   }
 
-  it('engine_unforkable: twins run in order on fresh live state, and the write stays live', async t => {
-    const lab = await labOf(t, 'engine_unforkable')
-    assert.deepEqual(await runTwins(lab), ['live_fresh_state', 'live_fresh_state'])
-    assert.deepEqual(lab.live.writes, [`POST ${NOTE}`, `POST ${NOTE}`])
-  })
+  // `fork_peers_unreachable`: an ordinary multi-service stack, whose compose siblings no fork bridge ever carries.
+  for (const reason of ['engine_unforkable', 'fork_peers_unreachable'] as const)
+    it(`${reason}: twins run in order on fresh live state, and the write stays live`, async t => {
+      const lab = await labOf(t, reason)
+      assert.deepEqual(await runTwins(lab), ['live_fresh_state', 'live_fresh_state'])
+      assert.deepEqual(lab.live.writes, [`POST ${NOTE}`, `POST ${NOTE}`])
+    })
 })
 
 describe('a cross-site page passes the live-write guard at its proxy', () => {
@@ -382,23 +406,179 @@ describe('a cross-site page passes the live-write guard at its proxy', () => {
 describe('every scoped page of a proof round opens behind the live-write seal', () => {
   for (const page of SCOPED_PAGES) {
     it(`${page[0]}: a write to a shared principal is severed before the live target`, async t => {
-      const run = await runScopedPage(t, 'fork_peers_unreachable', BOB, page)
+      const run = await runScopedPage(t, 'fork_peers_unattested', BOB, page)
       assert.ok(run.answers.every(a => a === null))
       assert.deepEqual(run.writes, [])
       assert.equal(run.out.confirmed, false)
-      // A page the script opened itself only sees its request fail; the other reads are the host's own evidence.
-      if (page[0] !== 'user.newPage')
-        assert.match(JSON.stringify(run.out), /fork_scope_unsupported/)
+      assert.match(JSON.stringify(run.out), /fork_scope_unsupported/)
     })
 
     it(`${page[0]}: any other write, and a target that cannot fork, stay live`, async t => {
-      const note = await runScopedPage(t, 'fork_peers_unreachable', NOTE, page)
+      const note = await runScopedPage(t, 'fork_peers_unattested', NOTE, page)
       assert.ok(note.writes.includes(`PATCH ${NOTE}`) && note.answers.every(a => a === 200))
       const standing = await runScopedPage(t, 'engine_unforkable', BOB, page)
       assert.ok(standing.writes.includes(`PATCH ${BOB}`))
       assert.doesNotMatch(JSON.stringify(standing.out), /fork_scope_unsupported/)
     })
   }
+})
+
+describe('a page the script drives never hides what the seal withheld', () => {
+  it('user.newPage: a script that catches the refusal still loses the round to it', async t => {
+    const script = `await kovo.user('bob').newPage().catch(() => null)
+      await kovo.http('bob', '/api/me')`
+    const page = [
+      'user.newPage',
+      'intra_tenant_rbac',
+      script,
+    ] as unknown as (typeof SCOPED_PAGES)[2]
+    const run = await runScopedPage(t, 'pool_exhausted', BOB, page)
+    assert.deepEqual(run.writes, [])
+    assert.equal(run.out.confirmed, false)
+    assert.match(JSON.stringify(run.out), /fork_scope_unsupported/)
+    const note = await runScopedPage(t, 'pool_exhausted', NOTE, page)
+    assert.doesNotMatch(JSON.stringify(note.out), /fork_scope_unsupported/)
+  })
+})
+
+/** One page socket through the context guard a scoped page installs; Playwright's route is the scripted edge. */
+async function openSocket(requestGuard: BrowserRequestGuard, url: string) {
+  type Guarded = Parameters<typeof installScopedBrowserEgressGuards>
+  type SocketHandler = Parameters<NonNullable<Guarded[0]['routeWebSocket']>>[1]
+  const routed: SocketHandler[] = []
+  const grant = { canRead: () => true, audit: () => undefined }
+  await installScopedBrowserEgressGuards(
+    {
+      addInitScript: async () => undefined,
+      routeWebSocket: async (_pattern, handler) => void routed.push(handler),
+    },
+    () => ({ grant, allowLocalLab: true, assetScope: undefined, requestGuard }),
+    { kind: 'auto_forward', reason: 'test: socket admission only' },
+  )
+  const socket = { connected: false, closed: false }
+  const route = {
+    url: () => url,
+    connectToServer: () => void (socket.connected = true),
+    close: async () => void (socket.closed = true),
+  }
+  await routed[0]!(route as unknown as Parameters<SocketHandler>[0])
+  return socket
+}
+
+/** One CONNECT over a real proxy behind `guard`: whether the tunnel opened. */
+async function openTunnel(guard: BrowserRequestGuard, origin: string): Promise<boolean> {
+  const target = new URL(origin)
+  const proxy = await createExactOriginLoopbackProxy(target, hop => admitProxiedHop(guard, hop))
+  try {
+    return await new Promise<boolean>(resolve => {
+      const headers = { 'proxy-authorization': proxy.authorizationHeader }
+      const at = { host: '127.0.0.1', port: proxy.port, method: 'CONNECT', path: target.host }
+      const req = request({ ...at, headers })
+      req.on('connect', (res, socket) => {
+        socket.destroy()
+        resolve(res.statusCode === 200)
+      })
+      req.on('error', () => resolve(false))
+      req.end()
+    })
+  } finally {
+    await proxy.close()
+  }
+}
+
+/** One page `fetch` write through the real WireTap and broker; the broker's transport dials the live target. */
+async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path: string) {
+  const broker = new RequestBroker({
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    transport: async (at, _address, signal, options) => {
+      const method = options?.method ?? 'GET'
+      const res = await fetch(at, { method, redirect: 'manual', signal })
+      const body = await res.text()
+      const headers = Object.fromEntries(res.headers)
+      return { status: res.status, headers, body, bodyBytes: Buffer.byteLength(body) }
+    },
+  })
+  const out = { fulfilled: false, aborted: false }
+  const route: WireTapRoute = {
+    request: () => ({
+      url: () => `${origin}${path}`,
+      method: () => 'PATCH',
+      headers: () => ({ 'content-type': 'text/plain' }),
+      postData: () => 'x',
+      resourceType: () => 'fetch',
+      isNavigationRequest: () => false,
+      frame: () => ({ parentFrame: () => null }),
+    }),
+    abort: async () => void (out.aborted = true),
+    fulfill: async () => void (out.fulfilled = true),
+  }
+  const site: WireTapSite = {
+    ...{ broker, tier: 3, allowLocalLab: true, assetScope: undefined, pageOrigin: origin },
+    grant: {
+      ...{ canRead: (o: string) => o === origin, audit: () => undefined, tier: 3 },
+      ...{ isStateChangeApproved: () => STATE_CHANGE_APPROVED, personas: new Map() },
+      ...{ allowLocalLab: true, allowHttp: true },
+    } as unknown as Grant,
+    persona: undefined,
+    brokerScope: { runId: RUN },
+    ...{ quiesceOf: HOP_LEASE_ONLY, requestGuard, secrets: [], timeoutMs: 2_000 },
+    ...{ signal: AbortSignal.timeout(2_000), xhrBodyBudget: { chars: 0 } },
+    ...{ onDenied: () => undefined, onRecord: () => undefined },
+  }
+  const context = { addInitScript: async () => undefined, route: async () => undefined }
+  const classify = classifyBrowserHttpRequest
+  const deps = { classify, resolvePersona: resolvePersonaForBrowserRequest }
+  await interceptBrowserRequest(route, context, deps, site)
+  return out
+}
+
+describe('the live-write seal judges every way out of a page', () => {
+  const sealOf = async (t: TestContext, reason: ProveForkRefusal) => {
+    const lab = await labOf(t, reason)
+    const state = lab.round()
+    return { lab, state, seal: openLivePageWriteSeal(lab.core, state) }
+  }
+
+  it('a WebSocket to a forkable target is closed unopened, and the refusal is kept', async t => {
+    const { lab, state, seal } = await sealOf(t, 'pool_exhausted')
+    const url = `${lab.live.origin.replace('http:', 'ws:')}/socket`
+    assert.deepEqual(await openSocket(seal.requestGuard, url), { connected: false, closed: true })
+    assert.match(String(seal.refused()), /fork_scope_unsupported/)
+    assert.equal(withheldPageWriteOf(state), seal.refused())
+  })
+
+  it('a socket to another host, or to a target that cannot fork, connects', async t => {
+    const forkable = await sealOf(t, 'pool_exhausted')
+    const elsewhere = await openSocket(forkable.seal.requestGuard, 'wss://push.example/socket')
+    assert.deepEqual(elsewhere, { connected: true, closed: false })
+    assert.equal(forkable.seal.refused(), null)
+    const { lab, seal } = await sealOf(t, 'fork_peers_unreachable')
+    const url = `${lab.live.origin.replace('http:', 'ws:')}/socket`
+    assert.deepEqual(await openSocket(seal.requestGuard, url), { connected: true, closed: false })
+  })
+
+  it('a CONNECT tunnel to a forkable target is severed at the page proxy', async t => {
+    const { lab, seal } = await sealOf(t, 'pool_exhausted')
+    assert.equal(await openTunnel(seal.requestGuard, lab.live.origin), false)
+    assert.match(String(seal.refused()), /fork_scope_unsupported/)
+    const standing = await sealOf(t, 'engine_unforkable')
+    assert.equal(await openTunnel(standing.seal.requestGuard, standing.lab.live.origin), true)
+  })
+
+  for (const status of [307, 308])
+    it(`a page fetch whose ${status} repeats the write at a shared principal stops at the redirect`, async t => {
+      const { lab, seal } = await sealOf(t, 'pool_exhausted')
+      const path = `/moved/${status}`
+      const refused = await pageFetch(seal.requestGuard, lab.live.origin, path)
+      assert.deepEqual(refused, { fulfilled: false, aborted: true })
+      assert.deepEqual(lab.live.writes, [`PATCH ${path}`])
+      assert.match(String(seal.refused()), /fork_scope_unsupported/)
+      const standing = await sealOf(t, 'engine_unforkable')
+      const { origin, writes } = standing.lab.live
+      const followed = await pageFetch(standing.seal.requestGuard, origin, path)
+      assert.deepEqual(followed, { fulfilled: true, aborted: false })
+      assert.deepEqual(writes, [`PATCH ${path}`, `PATCH ${BOB}`])
+    })
 })
 
 describe('a read-only cross-site session admits reads alone', () => {
