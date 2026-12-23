@@ -444,11 +444,7 @@ const labScope = (
 describe('round-close OOB drain', () => {
   it('a host-loopback base and a non-loopback target with no callback over the whole window settle unroutable', async () => {
     const { port, drains } = fakePort(() => [])
-    const { out, watchClosed } = await drainWith(
-      port,
-      LOOPBACK_ARMS,
-      'http://app-a.lab.test:3000',
-    )
+    const { out, watchClosed } = await drainWith(port, LOOPBACK_ARMS, 'http://app-a.lab.test:3000')
     assert.deepEqual(out, {
       kind: 'unroutable',
       loopbackBases: ['http://127.0.0.1:7001'],
