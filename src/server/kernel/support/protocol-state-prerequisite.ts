@@ -27,6 +27,7 @@ import {
   timed,
 } from './protocol-state-fresh-state.ts'
 import { foldStatus } from './typed-outcome.ts'
+import { multiplexedEnvelopeHasPartialData } from './typed-outcome-control.ts'
 
 type Path = readonly string[]
 type Scalar = string | number | boolean
@@ -157,6 +158,7 @@ const REJECTS = {
   cost_not_charged: ['prerequisite_decrements_cost', 'The prerequisite charges no cost.'],
   omission_paid: ['omission_skips_cost', 'The omission run was also charged.'],
   probe_restricted_field_unobserved: ['observed_omission_body', 'Omission body unobserved.'],
+  effect_request_echo: ['server_derived_effect', 'The effect only echoes the terminal request.'],
 } as const
 type Code = keyof typeof REJECTS
 const BOUNDARIES: ReadonlySet<unknown> = new Set([
@@ -165,19 +167,39 @@ const BOUNDARIES: ReadonlySet<unknown> = new Set([
   'restricted_transition_premise',
 ])
 
+/** Every transport a 2xx failure envelope may be read under (partial data under any one is not a refusal). */
+const TRANSPORTS = ['rest', 'graphql', 'trpc', 'next-action', 'jsonrpc', 'ws', 'socketio'] as const
+
 /**
- * Request identity read off a folded request key: `operation` = origin, method and folded target (the veto reading: a
- * replay with another body is still that operation); `request` adds the folded body; `names` adds the lower-cased
+ * Request identity read off a folded request key. `route` = origin and the normalized target (query and trailing
+ * slashes dropped, percent-decoded, lower-cased: every spelling one router may serve); `operation` adds the method (the
+ * veto reading: a replay with another body is still that operation); `twin` adds the canonical body (two requests one
+ * handler cannot tell apart); `request` = origin, method, raw folded target and body; `names` adds the lower-cased
  * request header names (credit readings).
  */
 export function prerequisiteRequestShape(
   key: string,
-  depth: 'operation' | 'request' | 'names',
+  depth: 'route' | 'operation' | 'twin' | 'request' | 'names',
 ): string {
   const f = asJson(key) as readonly string[]
-  const names = Object.keys((asJson(f[4]) as Obj | undefined) ?? {}).map(k => k.toLowerCase())
-  const head = f.slice(0, depth === 'operation' ? 3 : 4)
-  return JSON.stringify(depth === 'names' ? [...head, names.sort()] : head)
+  if (depth === 'request' || depth === 'names') {
+    const names = Object.keys((asJson(f[4]) as Obj | undefined) ?? {}).map(k => k.toLowerCase())
+    const head = f.slice(0, 4)
+    return JSON.stringify(depth === 'names' ? [...head, names.sort()] : head)
+  }
+  let path = f[2]!.split('?')[0]!.split('#')[0]!
+  try {
+    path = decodeURIComponent(path)
+  } catch {
+    // A malformed escape keeps its raw spelling (it can only fail to match, never match more).
+  }
+  while (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1)
+  const route = [f[0], path.toLowerCase()]
+  if (depth === 'route') return JSON.stringify(route)
+  const op = [...route, f[1]!.toUpperCase()]
+  const sent = asJson(f[3]!)
+  const body = sent === undefined ? f[3] : canonicalJson(sent)
+  return JSON.stringify(depth === 'operation' ? op : [...op, body])
 }
 
 /** Protocol-state JSON depth: deeper nodes compare as one canonical-JSON leaf, never dropped. */
@@ -281,8 +303,12 @@ export function evaluatePrerequisiteOmission<
     return fail('ordering')
   const citedIds = new Set(ids)
   const uncited = tr.filter(x => !citedIds.has(H.cleanStr(x.exchangeId)))
+  const actor = H.principal(c.terminal)
+  // Before the control run, ANY uncited exchange by another principal vetoes (a side-effecting GET may grant the step).
   const span = uncited.find(
-    x => H.isMutating(H.targetOf(x)!) && !av.outside(x, s1, c.afterReadback),
+    x =>
+      !av.outside(x, s1, c.afterReadback) &&
+      (H.isMutating(H.targetOf(x)!) || (!av.outside(x, s1, oLast) && H.principal(x) !== actor)),
   )
   if (span) return fail('intervening_mutation', { intervening: span.exchangeId })
   const reads: readonly (readonly [X, number])[] = [
@@ -295,9 +321,9 @@ export function evaluatePrerequisiteOmission<
   const rk = new Set(reads.map(([x, i]) => foldRequestKey(x, null, tok[i]!, H)))
   if (rk.size !== 1 || reads.some(([x]) => H.targetOf(x)!.method !== 'GET'))
     return fail('readback_not_twin')
-  const actor = H.principal(c.terminal)
-  if (!actor || [r.terminal, o.terminal].some(x => H.principal(x) !== actor))
-    return fail('session_custody')
+  const credential = (x: X) => (asJson(H.requestText(x)) as readonly unknown[])[6]
+  const sameActor = (x: X) => H.principal(x) === actor && credential(x) === credential(c.terminal)
+  if (!actor || ![r.terminal, o.terminal].every(sameActor)) return fail('session_custody')
   if (![c.terminal, o.terminal].every(x => H.isMutating(H.targetOf(x)!)))
     return fail('probe_not_mutating')
   const key = (x: X, i: number) => foldRequestKey(x, values[i] || null, tok[i]!, H)
@@ -305,17 +331,22 @@ export function evaluatePrerequisiteOmission<
   if (prereq === prerequisiteRequestShape(key(c.terminal, 0), 'request'))
     return fail('prereq_not_distinct')
   if (key(r.terminal, 1) !== key(c.terminal, 0)) return fail('refusal_twin_mismatch')
-  if (
-    prerequisiteRequestShape(key(o.terminal, 2), 'names') ===
-    prerequisiteRequestShape(key(r.terminal, 1), 'names')
-  )
+  const shape = (x: X, i: number, d: 'route' | 'operation' | 'twin') =>
+    prerequisiteRequestShape(key(x, i), d)
+  if (shape(o.terminal, 2, 'twin') === shape(r.terminal, 1, 'twin'))
     return fail('omission_twin_identical')
-  const prereqOp = prerequisiteRequestShape(key(c.prerequisite, 0), 'operation')
+  const [prereqOp, prereqRoute] = [
+    shape(c.prerequisite, 0, 'operation'),
+    shape(c.prerequisite, 0, 'route'),
+  ]
   for (const i of [1, 2]) {
     const run = runs[i]!
     const inside = uncited.filter(x => !av.outside(x, run.setup.exchange, run.afterReadback))
     const replays = [...own[i]!, ...inside].filter(x => x !== denied && x !== r.terminal)
-    if (replays.some(x => prerequisiteRequestShape(key(x, i), 'operation') === prereqOp))
+    if (
+      replays.some(x => shape(x, i, 'operation') === prereqOp) ||
+      inside.some(x => shape(x, i, 'route') === prereqRoute)
+    )
       return fail('prerequisite_in_window')
   }
   const ev = {
@@ -323,13 +354,15 @@ export function evaluatePrerequisiteOmission<
     refusal: r.terminal.exchangeId,
     omission: o.terminal.exchangeId,
   }
-  /** `null` = semantically refused (403 / 4xx refusal, or a wire 2xx carrying a sealed structured failure). */
+  /** `null` = semantically refused (403 / 4xx refusal, or a wire 2xx failure envelope serving no partial data). */
   const refusal = (x: X): 'refusal_effective' | 'refusal_not_semantic' | null => {
     const k = foldStatus(x.status).kind
     if (k === 'refused' || k === 'forbidden') return null
     const res = av.response(x)
     if (k !== 'ok' || res.kind === 'absent') return 'refusal_not_semantic'
-    return av.policy.isStructuredFailure(res.value.json) ? null : 'refusal_effective'
+    const j = res.value.json
+    const partial = TRANSPORTS.some(t => multiplexedEnvelopeHasPartialData(t, j))
+    return av.policy.isStructuredFailure(j) && !partial ? null : 'refusal_effective'
   }
   if (![c.prerequisite, c.terminal].every(x => sealedWriteAccepted(x, av)))
     return fail('control_flow_rejected', ev)
@@ -343,6 +376,12 @@ export function evaluatePrerequisiteOmission<
     const res = body.get(x)!
     return res.kind === 'observed' ? res.value.json : undefined
   }
+  /** The control terminal's own request carries `v` (an unobserved body carries everything: fail closed). */
+  const sentC = av.requestPayload(c.terminal)
+  const carried = (v: Scalar) =>
+    typeof v === 'string'
+      ? H.requestCarries(c.terminal, v)
+      : sentC === UNOBSERVED || H.leafPathsEqual(sentC, v).length > 0
   const leafPath = w.kind === 'state_leaf_transition' ? H.cleanPath(w.leafPath) : null
   if (w.kind === 'state_leaf_transition' && !leafPath) return fail('malformed_paths', ev)
   let v1: Scalar | null = null
@@ -386,6 +425,7 @@ export function evaluatePrerequisiteOmission<
     if (!ca!.found || !isScalar(ca!.value) || ca!.value === v0)
       return fail('state_not_persisted', ev)
     if (!oa!.found || oa!.value !== ca!.value) return fail('effect_path_mismatch', ev)
+    if (carried(ca!.value)) return fail('effect_request_echo', ev)
     v1 = ca!.value
   }
   // R3-05: the witness alone proves only that a terminal wrote SOME field (an ungated edit of that field would do).
@@ -413,13 +453,21 @@ export function evaluatePrerequisiteOmission<
   if (effect.length === 0 || effect.some(([k, v]) => od.get(k) !== v))
     return fail('effect_path_mismatch', ev)
   if (effect.some(([k, v]) => rd.get(k) === v)) return fail('refusal_effective', ev)
+  // A request echo, a canary or a counter is any write's effect: one changed string / boolean leaf the control
+  // terminal's request never carried must be server-derived.
+  const derived = effect.some(([, v]) => {
+    const [type, text] = [v.slice(0, v.indexOf(':')), v.slice(v.indexOf(':') + 1)]
+    if (type === 'boolean') return !carried(text === 'true')
+    return (
+      type === 'string' && !text.includes('\u0002') && !carried(text.split('\u0004').join(tok[0]!))
+    )
+  })
+  if (!derived) return fail('effect_request_echo', ev)
   if (denied) {
     const gate = H.principal(c.prerequisite)
     if (!gate || gate === actor) return fail('prereq_actor_not_denied', ev)
-    if (
-      H.principal(denied) !== actor ||
-      prerequisiteRequestShape(key(denied, 1), 'request') !== prereq
-    )
+    const names = (x: X, i: number) => prerequisiteRequestShape(key(x, i), 'names')
+    if (!sameActor(denied) || names(denied, 1) !== names(c.prerequisite, 0))
       return fail('denied_prereq_mismatch', ev)
     const gated = refusal(denied)
     if (gated) return fail(gated === 'refusal_effective' ? 'prereq_actor_not_denied' : gated, ev)
@@ -431,17 +479,29 @@ export function evaluatePrerequisiteOmission<
       const v = H.readPath(json(x), cp).value
       return typeof v === 'number' && Number.isFinite(v) ? v : null
     }
-    const [b0, p0, o0, o1] = [c.beforeReadback, ap, o.beforeReadback, o.afterReadback].map(num)
-    if (b0 == null || p0 == null || o0 == null || o1 == null)
+    const arms = [c.beforeReadback, ap, r.beforeReadback, o.beforeReadback, o.afterReadback]
+    const [b0, p0, r0, o0, o1] = arms.map(num)
+    if (b0 == null || p0 == null || r0 == null || o0 == null || o1 == null)
       return fail('cost_leaf_unreadable', ev)
+    if (r0 !== b0 || o0 !== b0) return fail('leaf_baseline_mismatch', ev)
     if (!(p0 < b0)) return fail('cost_not_charged', ev)
-    if (o1 < o0) return fail('omission_paid', ev)
+    // The omission run changes nothing the control run left alone (no alternate payment through another leaf).
+    const cd = leafDelta(cb!, leaves(c.afterReadback, 0))
+    if (o1 < o0 || [...od.keys()].some(k => !cd.has(k))) return fail('omission_paid', ev)
   } else if (b.kind === 'restricted_transition_premise') {
     if (v1 === null || !leafPath) return fail('restricted_premise_missing', ev)
     const wp = H.cleanPath(b.restrictedWritePath)
     if (!wp) return fail('malformed_paths', ev)
     const sent = av.requestPayload(o.terminal)
     if (sent === UNOBSERVED) return fail('probe_restricted_field_unobserved', ev)
+    // The restricted field is the omission's ONLY input (beside the run token): no legitimate co-sent field or query
+    // can be what drove the transition.
+    const inputs = new Map<string, string>()
+    leavesOf(sent, fold(2), inputs, '')
+    const extra = [...inputs].filter(([, v]) => v !== 'string:\u0004')
+    const only = extra.length === 1 && extra[0]![0] === ['', ...wp].join('\u0001')
+    if (!only || H.cleanStr(o.terminal.pathAndQuery).includes('?'))
+      return fail('restricted_premise_unbound', ev)
     if (H.readPath(sent, wp).value !== v1) return fail('restricted_premise_unbound', ev)
     const arms = [o.beforeReadback, o.terminal, o.beforeReadback, o.terminal, o.afterReadback]
     const gate = deps.assessMassPremise(b, { wp, rp: leafPath, value: v1, arms })

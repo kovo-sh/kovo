@@ -121,12 +121,12 @@ export function shapePrerequisiteOmission(
     x => x.seq > (rBefore?.seq ?? Infinity) && key(x, refusal) === want,
   )
   if (!rTerminal) return gap('records no refusal-run replay of the control terminal request')
-  const prereqShape = prerequisiteRequestShape(key(prereq, control), 'request')
+  const prereqShape = prerequisiteRequestShape(key(prereq, control), 'names')
   const denied = refusal.xs.find(
     x =>
       x.seq > rTerminal.seq &&
       x.actorPersona === cTerminal.actorPersona &&
-      prerequisiteRequestShape(key(x, refusal), 'request') === prereqShape,
+      prerequisiteRequestShape(key(x, refusal), 'names') === prereqShape,
   )
   const runOf = (r: Run, terminal: Ex) => {
     const [before, afterRead] = [reads(r)[0], after(r, terminal, 'afterRead')]

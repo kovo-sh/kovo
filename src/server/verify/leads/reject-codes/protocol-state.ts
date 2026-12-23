@@ -118,6 +118,7 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     effect_path_mismatch: 'flash_suppliable',
     leaf_baseline_mismatch: 'flash_suppliable',
     cost_leaf_unreadable: 'flash_suppliable',
+    effect_request_echo: 'flash_suppliable',
     refusal_not_semantic: 'inconclusive',
   },
   host: {
