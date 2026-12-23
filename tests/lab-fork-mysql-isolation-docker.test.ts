@@ -13,7 +13,8 @@
  * sides are read-only; one mounting a packaged socket dir is refused. `stopForkIsolation` + `dropServerS0` leave zero
  * containers, volumes or networks the code under test created.
  *
- * Gate: with `KOVO_REQUIRE_DOCKER_TESTS=1` a missing daemon or image FAILS the case; unset, it is a named skip. Every
+ * Gate: the live case runs only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image FAILS it; unset, it
+ * is a named skip even when the daemon and images exist (never in merge gates). Every
  * setup container runs non-root, `--cap-drop ALL`, `no-new-privileges`, on internal networks only (SANDBOX-RULE);
  * every resource carries the run label and `t.after` reaps whatever is left.
  */
@@ -340,11 +341,14 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   assert.deepEqual(ownedBy(await ids('network')), [], 'zero leaked networks')
 }
 
+/** Opt-in only: unset, the live case is a named skip and never probes the daemon (keeps merge gates Docker-free). */
+const OPT_IN_SKIP = 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run'
+
 for (const flavor of FLAVORS) {
-  const gap = await gapOf(flavor.image)
+  const gap = REQUIRE_DOCKER ? await gapOf(flavor.image) : OPT_IN_SKIP
   test(
     `live daemon (${flavor.image}): a fork reads and mutates only its clone; teardown leaves nothing`,
-    { skip: gap !== null && !REQUIRE_DOCKER ? gap : false, timeout: 300_000 },
+    { skip: REQUIRE_DOCKER ? false : OPT_IN_SKIP, timeout: 300_000 },
     async t => {
       assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
       await liveForkRoundTrip(t, flavor)
