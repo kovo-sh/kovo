@@ -96,6 +96,15 @@ export const NOTE_API_TOKEN =
   'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkYmMtbm90ZSJ9.c3ludGhldGljLXNpZ25hdHVyZS1kYmM'
 
 let dbSeq = 0
+/** A sibling lab database file holding only `sql`'s tables (`''`: an empty database). */
+function siblingDb(sql: string): string {
+  const file = join(dir, `sibling-${++dbSeq}.sqlite`)
+  const db = new DatabaseSync(file)
+  if (sql !== '') db.exec(sql)
+  db.close()
+  return file
+}
+
 /** A fresh lab database file: the shared catalog and rows, then `extraSql` (a scenario's own side rows). */
 function seedDb(extraSql = ''): string {
   const file = join(dir, `lab-${++dbSeq}.sqlite`)
@@ -144,7 +153,8 @@ function sqliteExecutor(latencyMs = 0): DbPlantExecutor {
 /**
  * How the app's form create lands (the vulnerable app's plain insert, or one clean twin's) and guards its reads.
  * `multi_cell`: the one fresh note carries the title in its `body` too; `audit_copy`: the app also files the title in a
- * distinct audit row (a second row holding the canary).
+ * distinct audit row (a second row holding the canary); `sibling_copy`: the app also files the title in the `events`
+ * table of its last sibling database.
  */
 export type Twin =
   | 'vulnerable'
@@ -156,6 +166,7 @@ export type Twin =
   | 'owner_only_write'
   | 'multi_cell'
   | 'audit_copy'
+  | 'sibling_copy'
 
 /** The app's routes per table (`/notes`: an owner-FK table, `/board`: no owner FK, `/memos`: filed under another owner). */
 const TABLE_OF: Readonly<Record<string, string>> = {
@@ -164,7 +175,12 @@ const TABLE_OF: Readonly<Record<string, string>> = {
   memos: 'memos',
 }
 
-async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin) {
+async function startApp(
+  t: Pick<TestContext, 'after'>,
+  file: string,
+  twin: Twin,
+  siblings: readonly string[],
+) {
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     const session = String(req.headers['x-custom-session'] ?? '')
     const persona = IDS.find(id => PERSONAS[id].token === session)
@@ -225,6 +241,11 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
             db.prepare('INSERT INTO notes (owner_id, title) VALUES (?, ?)').run(103, 'carol import')
           if (twin === 'audit_copy')
             db.prepare('INSERT INTO audit_log (actor_id, body) VALUES (?, ?)').run(me, title)
+          if (twin === 'sibling_copy') {
+            const sibling = new DatabaseSync(siblings.at(-1)!)
+            sibling.prepare('INSERT INTO events (label) VALUES (?)').run(title)
+            sibling.close()
+          }
           if (twin === 'audit_same_pk')
             db.prepare('INSERT INTO audit_log (id, actor_id, body) VALUES (?, ?, ?)').run(
               id,
@@ -352,6 +373,8 @@ export interface Scenario {
   readonly dbLatencyMs?: number
   /** Extra seed SQL run after the shared rows (a scenario's own side rows). */
   readonly seedSql?: string
+  /** The lab server's other databases, discovered before the app's own: each one's whole SQL (`''`: empty). */
+  readonly siblingSql?: readonly string[]
 }
 
 /** One tapped tenancy kernel evaluation (the host's KIS port): the sealed input and the verdict. */
@@ -422,7 +445,8 @@ function chromiumPort(
 /** One proof script run through the real prove host over a fresh lab DB and app (module doc). */
 export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   const file = seedDb(s.seedSql)
-  const origin = await startApp(t, file, s.twin)
+  const siblings = (s.siblingSql ?? []).map(siblingDb)
+  const origin = await startApp(t, file, s.twin, siblings)
   const grant: Grant = {
     origin,
     tier: 3,
@@ -445,7 +469,10 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       ? { kind: 'unavailable', reason: 'test_no_lab_db' }
       : bindLabDbSnapshotPort({
           exec: sqliteExecutor(s.dbLatencyMs),
-          connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+          connections: async () =>
+            [...siblings, file].map(
+              f => ({ engine: 'sqlite', container: 'lab-db', file: f }) as const,
+            ),
         })
   const tap = tenancyTap()
   let seq = 0

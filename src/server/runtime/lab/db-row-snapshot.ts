@@ -119,13 +119,22 @@ export type DbSnapshotPort =
       ) => Promise<readonly CanaryLocation[]>
       /** KU-3: one whole-scope read of the ONE lab database (`captureDbScopeSnapshot`). */
       readonly captureScope: (signal: AbortSignal) => Promise<DbSnapshotReadOutcome>
-      /** DB-BINDING S2: the owner-create span's pre-create read of the ONE lab database (`captureCreatePreSnapshot`). */
+      /** Settles the run's catalog discovery under the caller's own signal, before any per-read bound starts. */
+      readonly discover: (signal: AbortSignal) => Promise<DbDiscovery>
+      /** `capture` on the ONE database a post-create read located its row in (`DbCreatePostRead.plantIndex`). */
+      readonly capturePlant: (
+        plantIndex: number,
+        targets: readonly DbRowTarget[],
+        ownership: DbSnapshotOwnershipContext,
+        signal: AbortSignal,
+      ) => Promise<DbSnapshotReadOutcome>
+      /** DB-BINDING S2: the owner-create span's pre-create read of every lab database (`captureCreatePreSnapshot`). */
       readonly captureCreatePre: (
         canary: DbCanary,
         ownership: DbSnapshotOwnershipContext,
         signal: AbortSignal,
       ) => Promise<DbCreatePreRead>
-      /** DB-BINDING S2: the owner-create span's post-create read of the ONE lab database (`captureCreatePostSnapshot`). */
+      /** DB-BINDING S2: the owner-create span's post-create read of the lab databases (`captureCreatePostSnapshot`). */
       readonly captureCreatePost: (
         canary: DbCanary,
         ownership: DbSnapshotOwnershipContext,
@@ -567,6 +576,19 @@ function locationOf(pick: RequestPick<CanaryHitVerdict>, cells: CanaryCellPolicy
   }
 }
 
+/** A canary location naming the database its ONE row sits in (`plantIndex`: the index into the scanned `plants`). */
+export type PlantedCanaryLocation =
+  | (Extract<CanaryLocation, { readonly kind: 'row' }> & { readonly plantIndex: number })
+  | Exclude<CanaryLocation, { readonly kind: 'row' }>
+
+/** {@link locateDbCanariesOnPlants} for a reader that needs no database: each location without its `plantIndex`. */
+export async function locateDbCanaries(
+  ...args: Parameters<typeof locateDbCanariesOnPlants>
+): Promise<CanaryLocation[]> {
+  const located = await locateDbCanariesOnPlants(...args)
+  return located.map(l => (l.kind === 'row' ? { kind: 'row', table: l.table, pk: l.pk } : l))
+}
+
 /**
  * Locate each canary's ONE row across every reachable database (module doc): the row holding the canary's kernel token
  * in exactly one cell, DB-wide unique, or the FK-dominant root of an all-owned set (`requestVerdict`: a foreign copy
@@ -578,14 +600,14 @@ function locationOf(pick: RequestPick<CanaryHitVerdict>, cells: CanaryCellPolicy
  * (aligned with `plants`) are catalogs the caller already introspected on those plants.
  * Throws on a read failure (the port refuses).
  */
-export async function locateDbCanaries(
+export async function locateDbCanariesOnPlants(
   plants: readonly DbPlant[],
   canaries: readonly DbCanary[],
   ownershipContext: DbSnapshotOwnershipContext,
   signal: AbortSignal,
   cells: CanaryCellPolicy,
   knownGraphs?: readonly (DbSchemaGraph | undefined)[],
-): Promise<CanaryLocation[]> {
+): Promise<PlantedCanaryLocation[]> {
   const tokenOf = canaries.map(c => canaryTokenOf(c.plaintext))
   const [first, ...rest] = new Set(tokenOf.flatMap(t => (t === null ? [] : [t])))
   const tokens: readonly string[] = first === undefined ? [] : [first, ...rest]
@@ -598,7 +620,7 @@ export async function locateDbCanaries(
             scanPlant(p, [first, ...rest], ownershipContext, signal, knownGraphs?.[i]),
           ),
         )
-  const out: CanaryLocation[] = []
+  const out: PlantedCanaryLocation[] = []
   for (const [c, canary] of canaries.entries()) {
     const token = tokenOf[c] ?? null
     if (token === null) {
@@ -609,7 +631,9 @@ export async function locateDbCanaries(
     const found = await Promise.all(
       scans.map((scan, p) => hitsIn(plants[p]!, scan, canary, token, at, signal)),
     )
-    const holding = found.filter(d => d.hits.length + d.unkeyed.length > 0)
+    const holding = found.flatMap((d, plantIndex) =>
+      d.hits.length + d.unkeyed.length > 0 ? [{ ...d, plantIndex }] : [],
+    )
     if (holding.length > 1) {
       out.push({ kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_databases' })
       continue
@@ -622,7 +646,8 @@ export async function locateDbCanaries(
     const pick = await requestVerdict(db.hits, db.unkeyed, v => v.standing, {
       kind: 'fk_dominance_only',
     })
-    out.push(locationOf(pick, cells))
+    const location = locationOf(pick, cells)
+    out.push(location.kind === 'row' ? { ...location, plantIndex: db.plantIndex } : location)
   }
   return out
 }
@@ -637,33 +662,47 @@ export type DbKeyScan =
   | { readonly kind: 'refused'; readonly reason: string }
   | { readonly kind: 'truncated'; readonly cause: 'read_aborted' | 'count_mismatch' }
 
+/** A row-free span read: why it named no key. */
+export type DbKeyScanFailure = Exclude<DbKeyScan, { readonly kind: 'complete' }>
+
+/** Whether the run's lab databases are discovered and introspected (kept for the run once `ready`), or why not. */
+export type DbDiscovery = { readonly kind: 'ready' } | DbKeyScanFailure
+
+/** One lab database before the create: its live owner plane and every single-key table's keys (host-side only). */
+export interface PrePlantRead {
+  readonly ownershipDigest: string
+  readonly partyIdentityRows: readonly DbRowObservation[]
+  readonly unresolvedParties: readonly string[]
+  readonly keys: ReadonlyMap<string, ReadonlySet<string>>
+}
+
 /**
  * DB-BINDING S2: the owner-create span's pre-create read, taken right before the owner's create reaches the wire: the
- * live owner plane (`ownershipDigest`, the party identity rows the post-create read's frontier must hold unmoved, and the
- * unresolved parties), the proof that the create's canary sits in NO row yet (`locateDbCanaries`: `row_absent`), and
- * every single-key table's keys (`scanSinglePkKeys`, host-side only). Never a whole-DB row capture: the sealed
+ * proof that the create's canary sits in NO row of ANY lab database holding a table (`row_absent`), and each such
+ * database's own pre read by plant index (the create's database is unknown until it lands): the live owner plane
+ * (`ownershipDigest`, the party identity rows the post-create read's frontier must hold unmoved, and the unresolved
+ * parties) and every single-key table's keys. A database whose own read failed is `dropped` (a create landing there has
+ * no pre read, so it voids the span); `complete` holds at least one. Never a whole-DB row capture: the sealed
  * `sCreatePre` is keyed on the rows the create inserted, named only after the create lands. Never throws.
  */
 export type DbCreatePreRead =
   | {
       readonly kind: 'complete'
-      readonly ownershipDigest: string
-      readonly partyIdentityRows: readonly DbRowObservation[]
-      readonly unresolvedParties: readonly string[]
-      readonly keys: ReadonlyMap<string, ReadonlySet<string>>
+      readonly byPlant: ReadonlyMap<number, PrePlantRead>
+      readonly dropped: readonly DbKeyScanFailure[]
     }
-  | Exclude<DbKeyScan, { readonly kind: 'complete' }>
+  | DbKeyScanFailure
 
 /**
- * DB-BINDING S2: the owner-create span's post-create read, taken the moment the owner's create lands, on the SAME one lab
- * database as its pre read: where the create's canary sits (`locateDbCanaries` under `any_in_one_row`: one fresh row may
- * hold it in several cells; the span arms only on one `row`), then that row's table's keys and the row's key in every
- * other single-key table (`scanCreatedRowKeys`, host-side only), so one locate per create, never a second
- * cross-database one. Never throws.
+ * DB-BINDING S2: the owner-create span's post-create read, taken the moment the owner's create lands: where the create's
+ * canary sits across the SAME lab databases as its pre read (`any_in_one_row`: one fresh row may hold it in several
+ * cells; rows in two databases are ambiguous), then, on that row's database (`plantIndex`) only, its table's keys and
+ * the row's key in every other single-key table (`scanCreatedRowKeys`, host-side only). Never throws.
  */
 export type DbCreatePostRead =
   | {
       readonly kind: 'complete'
+      readonly plantIndex: number
       readonly location: Extract<CanaryLocation, { readonly kind: 'row' }>
       readonly keys: ReadonlyMap<string, ReadonlySet<string>>
     }
@@ -672,4 +711,4 @@ export type DbCreatePostRead =
       readonly kind: 'unlocated'
       readonly location: Exclude<CanaryLocation, { readonly kind: 'row' }>
     }
-  | Exclude<DbKeyScan, { readonly kind: 'complete' }>
+  | DbKeyScanFailure

@@ -12,6 +12,11 @@
  *     (`void.canary_row_ambiguous.<cause>`), never confirmed;
  *   - S4: an owner's in-place `PATCH` of a standing note beside a 5,000-row side table settles with no timed-out or
  *     truncated read on the span or on any sibling DB bracket (the post-create key read is targeted at the row).
+ *   - S5: an empty sibling database and an unrelated populated one (even one sharing the app's table names) on the same
+ *     port -> sealed and confirmed on the app database; a sibling whose own pre read fails is dropped, not fatal;
+ *   - S6 (clean twin, 0 FP): the canary in two sibling databases -> `void.canary_row_ambiguous.multiple_databases`;
+ *   - S7: a create landing in a database with no pre read voids (`pre_plant_missing`), and a refused pre read names its
+ *     cause (`void.pre_refused.<tag>`).
  * Synthetic names only (`notes`, `side_rows`, `alice` / `bob`).
  */
 import assert from 'node:assert/strict'
@@ -124,5 +129,88 @@ describe('DB-BINDING S2 activation clean twins and read cost (0 FP)', () => {
       assert.equal(spanVerdictOf(x.input), 'db_row_diff_target_not_fresh', dump(r))
       assert.equal(x.verdict.confirmed, false, dump(r))
     }
+  })
+})
+
+/** An unrelated populated sibling database. */
+const EVENTS_DB = `
+  CREATE TABLE events (id INTEGER PRIMARY KEY, label TEXT NOT NULL);
+  INSERT INTO events (id, label) VALUES (1, 'boot'), (43, 'login');`
+
+/** A sibling sharing the app's table names, its own rows under other keys. */
+const SAME_NAMES_DB = `
+  CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL, email TEXT NOT NULL);
+  CREATE TABLE notes (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL);
+  INSERT INTO users (id, username, email) VALUES (1, 'erin', 'erin@tenant-e.test');
+  INSERT INTO notes (id, owner_id, title) VALUES (43, 1, 'erin todo');`
+
+/** A table whose key scan fails closed (`row_unkeyed`): SQLite admits a NULL in a TEXT primary key. */
+const UNKEYED_TABLE = `
+  CREATE TABLE loose (code TEXT PRIMARY KEY, label TEXT NOT NULL);
+  INSERT INTO loose (code, label) VALUES (NULL, 'no key');`
+
+const VOID = 'coding_prove.db_create_span.void'
+
+/** No span sealed, never confirmed, and voided for exactly `reason`. */
+function assertVoided(r: Proved, reason: string): void {
+  assert.equal(r.out.confirmed, false, dump(r))
+  assert.equal(counter(r, 'coding_prove.db_create_span.sealed'), 0, dump(r))
+  assert.deepEqual(countersWith(r, VOID), [`${VOID}.${reason}`], dump(r))
+}
+
+describe('DB-BINDING S2 activation over several lab databases', () => {
+  for (const mode of ['write', 'read'] as const)
+    it(`S5 (${mode}): empty, unrelated and same-named siblings beside the app database still confirm`, async t => {
+      const r = await prove(t, {
+        mode,
+        twin: 'vulnerable',
+        script: boundCreate(mode),
+        siblingSql: ['', EVENTS_DB, SAME_NAMES_DB],
+      })
+      assertBoundSpanConfirmed(r)
+      assert.deepEqual(countersWith(r, VOID), [], dump(r))
+    })
+
+  it('S5: a sibling whose own pre read fails is dropped by name, and the app database still confirms', async t => {
+    const r = await prove(t, {
+      mode: 'write',
+      twin: 'vulnerable',
+      script: boundCreate('write'),
+      siblingSql: [UNKEYED_TABLE],
+    })
+    assertBoundSpanConfirmed(r)
+    const dropped = 'coding_prove.db_create_span.pre_plant_dropped.refused.row_unkeyed'
+    assert.ok(counter(r, dropped) >= 1, dump(r))
+  })
+
+  it('S6: the canary in two sibling databases voids the span as ambiguous: never confirms', async t => {
+    const r = await prove(t, {
+      mode: 'write',
+      twin: 'sibling_copy',
+      script: boundCreate('write'),
+      siblingSql: ['', EVENTS_DB],
+    })
+    assertVoided(r, 'canary_row_ambiguous.multiple_databases')
+  })
+
+  it('S7: a create landing in the database whose pre read failed voids: never confirms', async t => {
+    const r = await prove(t, {
+      mode: 'write',
+      twin: 'vulnerable',
+      script: boundCreate('write'),
+      seedSql: UNKEYED_TABLE,
+      siblingSql: [EVENTS_DB],
+    })
+    assertVoided(r, 'pre_plant_missing')
+  })
+
+  it('S7: a refused pre read names its cause and never the table', async t => {
+    const r = await prove(t, {
+      mode: 'write',
+      twin: 'vulnerable',
+      script: boundCreate('write'),
+      seedSql: UNKEYED_TABLE,
+    })
+    assertVoided(r, 'pre_refused.row_unkeyed')
   })
 })
