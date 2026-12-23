@@ -15,6 +15,7 @@
  * A discharger only ever adds the evidence a confirmation still lacks. An arm whose answer would veto the claim is an
  * eager `RefuterArm` (`tactics/causal-refuters.ts`), sent before the first verdict and never a tactic here.
  */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../run-status.ts'
 import type { MissingControlArm } from '../../kernel/primitives/missing-control-unsat.ts'
 import type { AutoArmerPlan } from './auto-armer/types.ts'
@@ -31,6 +32,8 @@ export type DischargerTactic =
   | 'NeedFreshRebracket'
   | 'NeedSecondMetamorphicPair'
   | 'NeedFreshPersistenceRead'
+  | 'NeedUnauthPrivateWitness'
+  | 'NeedSiblingGuardWitness'
 
 /** One open goal: the host tactic that could discharge it and the arms the kernel asks to re-witness. */
 export interface OpenGoal {
@@ -90,6 +93,10 @@ export interface SettlementBrokers {
   readonly secondMetamorphicPair: () => (goal: OpenGoal) => Promise<TacticDischarge>
   /** The owner's anchor read re-sent after a served write probe, as the round's one `afterRead`. */
   readonly freshPersistenceRead: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  /** A served anonymous read's foreign-tenant denial and the owner create's credential-free denial. */
+  readonly unauthPrivateWitness: () => (goal: OpenGoal) => Promise<TacticDischarge>
+  /** A served anonymous create's guarded same-verb sibling, from the run's own observed creates. */
+  readonly siblingGuard: () => (goal: OpenGoal) => Promise<TacticDischarge>
 }
 
 type Unsat = NonNullable<RoundExecutionResult['obligationUnsat']>
@@ -107,6 +114,14 @@ const roleBoundary = (plan: AutoArmerPlan): boolean => {
   return pairing === 'same_tenant' || pairing === 'same_tenant_principals'
 }
 
+/** The plan's declared mode judges only an anonymous probe, so an anonymous replay of that probe is never its control. */
+const anonymousProbeMode = (plan: AutoArmerPlan): boolean => {
+  if (plan.kind !== 'resolved') return false
+  const route = resolveOracleRoute(plan.route.canonical)
+  const mode = plan.mode ?? route?.defaultMode
+  return route?.spec.modes.some(m => m.mode === mode && m.probePrincipal === 'anonymous') ?? false
+}
+
 /** The principal-dimension control tactic of a route row's pairing (tenant boundary, role boundary, else anonymous). */
 function principalTacticOf(plan: AutoArmerPlan): DischargerTactic {
   if (pairingOf(plan) === 'cross_tenant') return 'NeedThirdTenantControl'
@@ -120,12 +135,27 @@ const READBACK_ARM = 'readback'
 /** W0C: the kernel missing-control arms (`missingControlUnsat`) a host broker records; any other stays the script's. */
 const THIRD_TENANT_ARM = 'third_tenant' satisfies MissingControlArm
 const ROLE_WITNESS_ARM = 'role_denial_witness' satisfies MissingControlArm
+const MEMBER_ALIVE_ARM = 'member_alive' satisfies MissingControlArm
+const SIBLING_GUARD_ARM = 'sibling_guard' satisfies MissingControlArm
+
+/**
+ * A role premise gap the role-dominance broker can close: the resolver lacks a dominance pair (never a liveness or shape
+ * miss) and the probe is a safe read. A write probe is never re-sent, so its gap opens no goal.
+ */
+const dominanceWitnessOpen = (facts: RoundExecutionResult['facts']): boolean =>
+  facts?.kind === 'role_premise_gap' &&
+  isReplaySafeReadMethod(facts.probeMethod) &&
+  dominancePairScopeOf(facts.unresolved) !== null
 
 /**
  * The goal state one obligation UNSAT names, read off the route family's pairing, the cause's own fields and the arms
  * the kernel asks to re-witness (`edit.rewitness`, in the unmet leaf's own order).
  */
-function goalOfUnsat(unsat: Unsat, plan: AutoArmerPlan): GoalState {
+function goalOfUnsat(
+  unsat: Unsat,
+  facts: RoundExecutionResult['facts'],
+  plan: AutoArmerPlan,
+): GoalState {
   const open = (tactic: DischargerTactic): GoalState => ({
     kind: 'open_goals',
     goals: [{ tactic, code: unsat.code, rewitness: unsat.edit.rewitness, source: 'unsat' }],
@@ -169,7 +199,7 @@ function goalOfUnsat(unsat: Unsat, plan: AutoArmerPlan): GoalState {
     case 'arm_unsealed':
       switch (cause.arm) {
         case ANON_ARM:
-          return open('NeedAnonControl')
+          return open(anonymousProbeMode(plan) ? 'NeedUnauthPrivateWitness' : 'NeedAnonControl')
         case CONTROL_ARM:
           return open(principalTacticOf(plan))
         case READBACK_ARM:
@@ -177,7 +207,11 @@ function goalOfUnsat(unsat: Unsat, plan: AutoArmerPlan): GoalState {
         case THIRD_TENANT_ARM:
           return open('NeedThirdTenantControl')
         case ROLE_WITNESS_ARM:
-          return open('NeedRoleDominanceWitness')
+          return dominanceWitnessOpen(facts) ? open('NeedRoleDominanceWitness') : llm()
+        case SIBLING_GUARD_ARM:
+          return open('NeedSiblingGuardWitness')
+        // Every settlement pass already sends the one alive read the host can; a miss after it is the script's.
+        case MEMBER_ALIVE_ARM:
         default:
           return llm()
       }
@@ -241,8 +275,7 @@ function goalOfFacts(result: RoundExecutionResult): OpenGoal | null {
           }
         : null
     case 'role_premise_gap':
-      return result.reasonCode === ROLE_PREMISE_GAP_CODE &&
-        dominancePairScopeOf(facts.unresolved) !== null
+      return result.reasonCode === ROLE_PREMISE_GAP_CODE && dominanceWitnessOpen(facts)
         ? {
             tactic: 'NeedRoleDominanceWitness',
             code: ROLE_PREMISE_GAP_CODE,
@@ -258,7 +291,8 @@ function goalOfFacts(result: RoundExecutionResult): OpenGoal | null {
 /** The goal state of a settled candidate (pure): the kernel's own typed miss first, then the reject's host facts. */
 export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): GoalState {
   if (result.confirmed) return { kind: 'qed' }
-  if (result.obligationUnsat !== undefined) return goalOfUnsat(result.obligationUnsat, plan)
+  if (result.obligationUnsat !== undefined)
+    return goalOfUnsat(result.obligationUnsat, result.facts, plan)
   const missed =
     result.primitiveMiss === undefined ? null : goalOfPrimitiveMiss(result.primitiveMiss, plan)
   if (missed?.kind === 'open_goals') return missed
@@ -274,7 +308,8 @@ export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): 
 
 /**
  * The production tactic bindings of a plan: `NeedAnonControl` and `NeedFreshRebracket` on an armed anonymous gate, a
- * same-tenant row's `NeedRoleDominanceWitness`, a cross-tenant row's `NeedThirdTenantControl`, and
+ * same-tenant row's `NeedRoleDominanceWitness`, a cross-tenant row's `NeedThirdTenantControl`, an anonymous-probe
+ * mode's `NeedUnauthPrivateWitness`, and `NeedSiblingGuardWitness` /
  * `NeedSecondMetamorphicPair` / `NeedFreshPersistenceRead` on every plan (each broker fails closed on the round's own
  * recorded facts). A declined anonymous gate is `gate_declined`; a principal control the route row's persona pairing
  * does not name has no host broker on this arm.
@@ -300,6 +335,10 @@ export function settlementTacticTableOf(
     NeedFreshRebracket: armed ? { kind: 'broker', discharge: brokers.freshRebracket() } : ungated,
     NeedSecondMetamorphicPair: { kind: 'broker', discharge: brokers.secondMetamorphicPair() },
     NeedFreshPersistenceRead: { kind: 'broker', discharge: brokers.freshPersistenceRead() },
+    NeedUnauthPrivateWitness: anonymousProbeMode(plan)
+      ? { kind: 'broker', discharge: brokers.unauthPrivateWitness() }
+      : none,
+    NeedSiblingGuardWitness: { kind: 'broker', discharge: brokers.siblingGuard() },
   }
 }
 

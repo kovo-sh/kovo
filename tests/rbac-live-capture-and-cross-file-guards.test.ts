@@ -249,6 +249,7 @@ function settleScenario(sc: Scenario) {
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
     markerMintForTest(MARK),
+    [],
   ).then(out => ({ out, counters }))
 }
 

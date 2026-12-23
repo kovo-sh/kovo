@@ -30,6 +30,8 @@
  *     as a fresh pair; a pair that does not reproduce the first pair's statuses is undone (an unstable target).
  *   - `freshPersistenceRead` (`NeedFreshPersistenceRead`): the owner's anchor read re-sent after a served write probe as
  *     the round's ONE `afterRead`; the write itself is never re-sent.
+ *   - `unauthPrivateWitness` (`NeedUnauthPrivateWitness`) / `siblingGuard` (`NeedSiblingGuardWitness`): the guard denials a
+ *     served anonymous read / create of a `missing_authentication` round lacks (`prove-missing-auth-witness.ts`).
  */
 import { isReplaySafeReadMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -48,12 +50,18 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
+import {
+  brokerSiblingGuard,
+  brokerUnauthPrivateWitness,
+  type MissingAuthWitnessPorts,
+} from './prove-missing-auth-witness.ts'
 import { recordedProbeIntentOf } from './prove-universal-intent.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
 import { replayProveWireBody, retagRecordedExchange } from './prove-wire-body.ts'
 import {
   type AnonControlOutcome,
   sendCustodiedAnonControl,
+  sendWitnessReplay,
 } from './support/anon-control-custody.ts'
 import {
   foreignPeerReplayPort,
@@ -73,6 +81,8 @@ export interface SettlementBrokerPorts {
   readonly anonControl: (probe: RecordedProveExchange) => Promise<AnonControlOutcome>
   /** The host persona custody and the credential-swapping replay of a recorded request as another persona. */
   readonly peerReplay: ForeignPeerReplayPort
+  /** One untagged witness replay of a recorded write as a persona (or credential-free). */
+  readonly replayAs: MissingAuthWitnessPorts['replayAs']
   readonly onCounter: (name: string) => void
 }
 
@@ -100,6 +110,7 @@ export function liveSettlementBrokerPorts(
     roleWitnesses: core.roleWitnesses,
     anonControl: probe => sendCustodiedAnonControl(core, state, call, probe),
     peerReplay: foreignPeerReplayPort(core, state),
+    replayAs: (persona, source) => sendWitnessReplay(core, state, persona, source),
     onCounter: name => core.onCounter?.(name),
   }
 }
@@ -399,6 +410,20 @@ function freshPersistenceReadOf(state: RoundState, ports: SettlementBrokerPorts)
   }
 }
 
+/** A `missing_authentication` guard-witness broker over the round's one tagged probe (module doc). */
+function missingAuthWitnessOf(
+  state: RoundState,
+  ports: SettlementBrokerPorts,
+  tactic: 'NeedUnauthPrivateWitness' | 'NeedSiblingGuardWitness',
+  broker: (probe: RecordedProveExchange) => Promise<string | null>,
+) {
+  return async (_goal: OpenGoal): Promise<TacticDischarge> => {
+    const probe = taggedProbeOf(state)
+    if (probe === null) return unavailable('probe_unbound')
+    return hostSends(state, ports, tactic, () => broker(probe))
+  }
+}
+
 /**
  * The live brokers of one declared round, each bound when its tactic table binds it (before the round's first
  * settlement): the role-denial ledger snapshot taken at that bind is what a later witness counts as new against.
@@ -418,5 +443,13 @@ export function settlementBrokersOf(
     thirdTenantControl: () => thirdTenantControlOf(state, ports),
     secondMetamorphicPair: () => secondMetamorphicPairOf(state, ports),
     freshPersistenceRead: () => freshPersistenceReadOf(state, ports),
+    unauthPrivateWitness: () =>
+      missingAuthWitnessOf(state, ports, 'NeedUnauthPrivateWitness', probe =>
+        brokerUnauthPrivateWitness(ports, probe, state.exchanges),
+      ),
+    siblingGuard: () =>
+      missingAuthWitnessOf(state, ports, 'NeedSiblingGuardWitness', probe =>
+        brokerSiblingGuard(ports, probe),
+      ),
   }
 }

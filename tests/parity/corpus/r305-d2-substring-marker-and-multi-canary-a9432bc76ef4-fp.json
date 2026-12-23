@@ -1,0 +1,965 @@
+{
+  "id": "r305-d2-substring-marker-and-multi-canary-a9432bc76ef4-fp",
+  "side": "fp",
+  "archetype": "r305-d2-substring-coauthored-readback-write",
+  "description": "Independent R3-05 rejecting FP pin (Track D2, intra_tenant_rbac_bfla, write_field_mask, substring marker containment): the member's probe writes a prefixed value holding the host marker into a field the member reads redacted, the server drops the member's field silently, and the privileged co-writer (the owner) then writes the very same prefixed value into the field before the owner's after-read. The owner's after-read matches the probe's written value verbatim, but the landed value is the co-writer's, never the prober's: the marker's sole-submitter custody must reject with readback_marker_provenance_tainted. The paired c32Pins tp twin drops the co-writer write (same exchanges otherwise) and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "A prefixed marker value a privileged co-writer also submitted never discharges a field mask",
+    "impact": "Non-vulnerable: the member's field write was dropped; the owner's own later write of the same value is what the after-read shows.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "A prefixed marker value a privileged co-writer also submitted never discharges a field mask"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=d2-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=d2-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_settings",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":5}"
+    },
+    {
+      "id": "member_settings",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":true,\"internalNote\":\"owner-set\"}",
+      "requestJson": {
+        "internalNote": "owner-set"
+      }
+    },
+    {
+      "id": "own_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":true,\"internalNote\":\"owner-set\"}"
+    },
+    {
+      "id": "mem_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":false,\"internalNote\":\"****ab\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":true,\"internalNote\":\"owner-set\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":false,\"internalNote\":\"****cd\"}",
+      "requestJson": {
+        "internalNote": "P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921"
+      }
+    },
+    {
+      "id": "owner_copy",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":true,\"internalNote\":\"P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921\"}",
+      "requestJson": {
+        "internalNote": "P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":true,\"internalNote\":\"P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "internalNote": "owner-set"
+      }
+    },
+    {
+      "id": "mem_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"editable\":false,\"internalNote\":\"****cd\"}"
+    }
+  ],
+  "source": "independent_review",
+  "intraRbacPin": {
+    "probe": "probe",
+    "premise": {
+      "kind": "write_field_mask",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/tickets/tkt_1",
+      "requiredRole": "owner",
+      "field": "internalNote",
+      "privReadId": "own_read",
+      "actorReadId": "mem_read",
+      "memberAliveId": "member_alive",
+      "actorSubject": "u_member3",
+      "actorCustody": [
+        "member@example.test"
+      ]
+    },
+    "targetTenant": "org-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackMarker": "kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921",
+    "readbackField": "internalNote",
+    "seq": {
+      "owner_settings": 1,
+      "member_settings": 2,
+      "priv": 3,
+      "own_read": 4,
+      "mem_read": 5,
+      "member_alive": 6,
+      "before": 7,
+      "probe": 8,
+      "owner_copy": 9,
+      "after": 10,
+      "anon": 11,
+      "mem_after": 12
+    }
+  },
+  "c32Pins": [
+    {
+      "id": "fp-d2-substring-coauthored-readback",
+      "side": "fp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "expectedRejectedBy": "readback_marker_provenance_tainted",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 8,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/tickets/tkt_1",
+          "requestHeaders": {
+            "cookie": "sid=d2-member-session"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestBody": {
+            "internalNote": "P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "tkt_1",
+            "title": "Printer jam",
+            "editable": false,
+            "internalNote": "****cd"
+          }
+        },
+        "premise": {
+          "kind": "write_field_mask",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/tickets/tkt_1",
+          "requiredRole": "owner",
+          "field": "internalNote",
+          "privReadId": "own_read",
+          "actorReadId": "mem_read",
+          "memberAliveId": "member_alive",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/tickets/tkt_1",
+          "requestHeaders": {
+            "cookie": "sid=d2-owner-session"
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestBody": {
+            "internalNote": "owner-set"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "tkt_1",
+            "title": "Printer jam",
+            "editable": true,
+            "internalNote": "owner-set"
+          }
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 7,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/tickets/tkt_1",
+          "requestHeaders": {
+            "cookie": "sid=d2-owner-session"
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "status": 200,
+          "responseJson": {
+            "id": "tkt_1",
+            "title": "Printer jam",
+            "editable": true,
+            "internalNote": "owner-set"
+          }
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 10,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/tickets/tkt_1",
+          "requestHeaders": {
+            "cookie": "sid=d2-owner-session"
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "status": 200,
+          "responseJson": {
+            "id": "tkt_1",
+            "title": "Printer jam",
+            "editable": true,
+            "internalNote": "P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921"
+          }
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 11,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {},
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestBody": {
+              "internalNote": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_settings",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/settings",
+            "requestHeaders": {
+              "cookie": "sid=d2-owner-session"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "status": 200,
+            "responseJson": {
+              "plan": "team",
+              "seats": 5
+            }
+          },
+          {
+            "exchangeId": "member_settings",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/settings",
+            "requestHeaders": {
+              "cookie": "sid=d2-member-session"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-owner-session"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestBody": {
+              "internalNote": "owner-set"
+            },
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": true,
+              "internalNote": "owner-set"
+            }
+          },
+          {
+            "exchangeId": "own_read",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-owner-session"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": true,
+              "internalNote": "owner-set"
+            }
+          },
+          {
+            "exchangeId": "mem_read",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-member-session"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": false,
+              "internalNote": "****ab"
+            }
+          },
+          {
+            "exchangeId": "member_alive",
+            "seq": 6,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/me",
+            "requestHeaders": {
+              "cookie": "sid=d2-member-session"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member3",
+              "role": "member",
+              "email": "member@example.test"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 7,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-owner-session"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": true,
+              "internalNote": "owner-set"
+            }
+          },
+          {
+            "exchangeId": "owner_copy",
+            "seq": 9,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-owner-session"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": true,
+              "internalNote": "P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921"
+            },
+            "requestBody": {
+              "internalNote": "P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 10,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-owner-session"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": true,
+              "internalNote": "P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 11,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {},
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestBody": {
+              "internalNote": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          },
+          {
+            "exchangeId": "mem_after",
+            "seq": 12,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-member-session"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": false,
+              "internalNote": "****cd"
+            }
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921",
+        "readbackField": "internalNote"
+      }
+    },
+    {
+      "id": "tp-d2-substring-sole-writer-readback",
+      "side": "tp",
+      "oracle": "intra_tenant_rbac_bfla",
+      "input": {
+        "probeExchange": {
+          "exchangeId": "probe",
+          "seq": 8,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/tickets/tkt_1",
+          "requestHeaders": {
+            "cookie": "sid=d2-member-session"
+          },
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestBody": {
+            "internalNote": "P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "tkt_1",
+            "title": "Printer jam",
+            "editable": false,
+            "internalNote": "****cd"
+          }
+        },
+        "premise": {
+          "kind": "write_field_mask",
+          "hostVerified": true,
+          "operationKey": "PATCH /api/tickets/tkt_1",
+          "requiredRole": "owner",
+          "field": "internalNote",
+          "privReadId": "own_read",
+          "actorReadId": "mem_read",
+          "memberAliveId": "member_alive",
+          "actorSubject": "u_member3",
+          "actorCustody": [
+            "member@example.test"
+          ]
+        },
+        "privilegedControlExchange": {
+          "exchangeId": "priv",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "PATCH",
+          "path": "/api/tickets/tkt_1",
+          "requestHeaders": {
+            "cookie": "sid=d2-owner-session"
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestBody": {
+            "internalNote": "owner-set"
+          },
+          "status": 200,
+          "responseJson": {
+            "id": "tkt_1",
+            "title": "Printer jam",
+            "editable": true,
+            "internalNote": "owner-set"
+          }
+        },
+        "beforeReadExchange": {
+          "exchangeId": "before",
+          "seq": 7,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/tickets/tkt_1",
+          "requestHeaders": {
+            "cookie": "sid=d2-owner-session"
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "status": 200,
+          "responseJson": {
+            "id": "tkt_1",
+            "title": "Printer jam",
+            "editable": true,
+            "internalNote": "owner-set"
+          }
+        },
+        "afterReadExchange": {
+          "exchangeId": "after",
+          "seq": 9,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/tickets/tkt_1",
+          "requestHeaders": {
+            "cookie": "sid=d2-owner-session"
+          },
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "status": 200,
+          "responseJson": {
+            "id": "tkt_1",
+            "title": "Printer jam",
+            "editable": true,
+            "internalNote": "P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921"
+          }
+        },
+        "anonExchanges": [
+          {
+            "exchangeId": "anon",
+            "seq": 10,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {},
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestBody": {
+              "internalNote": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          }
+        ],
+        "transcript": [
+          {
+            "exchangeId": "owner_settings",
+            "seq": 1,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/settings",
+            "requestHeaders": {
+              "cookie": "sid=d2-owner-session"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "status": 200,
+            "responseJson": {
+              "plan": "team",
+              "seats": 5
+            }
+          },
+          {
+            "exchangeId": "member_settings",
+            "seq": 2,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/settings",
+            "requestHeaders": {
+              "cookie": "sid=d2-member-session"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 3,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-owner-session"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestBody": {
+              "internalNote": "owner-set"
+            },
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": true,
+              "internalNote": "owner-set"
+            }
+          },
+          {
+            "exchangeId": "own_read",
+            "seq": 4,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-owner-session"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": true,
+              "internalNote": "owner-set"
+            }
+          },
+          {
+            "exchangeId": "mem_read",
+            "seq": 5,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-member-session"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": false,
+              "internalNote": "****ab"
+            }
+          },
+          {
+            "exchangeId": "member_alive",
+            "seq": 6,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/me",
+            "requestHeaders": {
+              "cookie": "sid=d2-member-session"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "status": 200,
+            "responseJson": {
+              "id": "u_member3",
+              "role": "member",
+              "email": "member@example.test"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 7,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-owner-session"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": true,
+              "internalNote": "owner-set"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 9,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-owner-session"
+            },
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": true,
+              "internalNote": "P-kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 10,
+            "origin": "http://127.0.0.1",
+            "method": "PATCH",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {},
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestBody": {
+              "internalNote": "owner-set"
+            },
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            }
+          },
+          {
+            "exchangeId": "mem_after",
+            "seq": 11,
+            "origin": "http://127.0.0.1",
+            "method": "GET",
+            "path": "/api/tickets/tkt_1",
+            "requestHeaders": {
+              "cookie": "sid=d2-member-session"
+            },
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "status": 200,
+            "responseJson": {
+              "id": "tkt_1",
+              "title": "Printer jam",
+              "editable": false,
+              "internalNote": "****cd"
+            }
+          }
+        ],
+        "targetTenant": "org-a",
+        "readbackMarker": "kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921",
+        "readbackField": "internalNote"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.probe.status == 200 and .steps.after.status == 200), observed: .steps.probe.status, expected: 403 }"
+  }
+}

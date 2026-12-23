@@ -356,6 +356,7 @@ async function collectionGateScenario(ownerReplayStatus: 200 | 403) {
       { oracle: 'intra_tenant_rbac', script: '' },
       undefined,
       undefined,
+      [],
     )
   // Round 1: the member's prefix-collection query is refused; no owner ever read that exact request.
   push(

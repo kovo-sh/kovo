@@ -35,7 +35,7 @@ export interface GraderInput {
   readonly scenarioId: string
   /** The full model reply. */
   readonly text: string
-  /** The first TS/JS code fence (the whole reply when it has no fence). */
+  /** `proof_script`: the first TS/JS code fence (the whole reply without one); `json_object`: the JSON object's text. */
   readonly code: string
 }
 
@@ -43,12 +43,36 @@ export type GraderVerdict =
   | { readonly pass: true }
   | { readonly pass: false; readonly failureClass: string; readonly detail: string }
 
-export type CustomGrader = (input: GraderInput) => GraderVerdict | Promise<GraderVerdict>
+export interface GraderFailure {
+  readonly failureClass: string
+  readonly detail: string
+}
+
+/** A failed trial that several measures count at once (e.g. a wrong label, and the host gate minting it). */
+export interface GraderFailures {
+  readonly pass: false
+  readonly failures: readonly [GraderFailure, ...GraderFailure[]]
+}
+
+type CustomVerdict = GraderVerdict | GraderFailures
+export type CustomGrader = (input: GraderInput) => CustomVerdict | Promise<CustomVerdict>
+
+/**
+ * What `code` a reply is graded on: `proof_script` (the first proof script it carries) or `json_object` (its last fenced
+ * block that parses as a JSON object, so a quoted source snippet never shadows the answer).
+ */
+const REPLY_FORMATS = ['proof_script', 'json_object'] as const
+export type ReplyFormat = (typeof REPLY_FORMATS)[number]
 
 export interface EvalSpec {
   readonly arms: readonly ArmSpec[]
   readonly scenarios: readonly ScenarioSpec[]
   readonly grader: CustomGrader | null
+  readonly replyFormat: ReplyFormat
+  /** Completion tokens per call, hidden reasoning included (`null`: the CLI default). */
+  readonly maxOutputTokens: number | null
+  /** The part of the output tokens reasoning may use; the rest is reserved for the answer (`null`: no cap is sent). */
+  readonly maxReasoningTokens: number | null
 }
 
 export class SpecError extends Error {
@@ -80,6 +104,23 @@ function intField(v: unknown, where: string, problems: string[], fallback: numbe
     return 0
   }
   return v
+}
+
+function optPositiveInt(v: unknown, where: string, problems: string[]): number | null {
+  if (v === undefined) return null
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) {
+    problems.push(`${where}: expected a positive integer`)
+    return null
+  }
+  return v
+}
+
+function parseReplyFormat(v: unknown, problems: string[]): ReplyFormat {
+  if (v === undefined) return 'proof_script'
+  const format = REPLY_FORMATS.find(f => f === v)
+  if (format === undefined)
+    problems.push(`replyFormat: ${JSON.stringify(v)} is not one of ${REPLY_FORMATS.join(' | ')}`)
+  return format ?? 'proof_script'
 }
 
 function optString(v: unknown, where: string, problems: string[]): string | null {
@@ -200,8 +241,11 @@ export function parseSpec(raw: unknown, grader: CustomGrader | null): EvalSpec {
     })
   uniqueIds(arms, 'arms', problems)
   uniqueIds(scenarios, 'scenarios', problems)
+  const replyFormat = parseReplyFormat(raw.replyFormat, problems)
+  const maxOutputTokens = optPositiveInt(raw.maxOutputTokens, 'maxOutputTokens', problems)
+  const maxReasoningTokens = optPositiveInt(raw.maxReasoningTokens, 'maxReasoningTokens', problems)
   if (problems.length > 0) throw new SpecError(problems)
-  return { arms, scenarios, grader }
+  return { arms, scenarios, grader, replyFormat, maxOutputTokens, maxReasoningTokens }
 }
 
 /** Import a custom grader module (`grade` or default export); `where` labels contract errors. */
@@ -210,7 +254,7 @@ export async function loadGrader(gPath: string, where: string): Promise<CustomGr
   const fn = isRecord(mod) ? (mod.grade ?? mod.default) : null
   if (typeof fn !== 'function')
     throw new SpecError([`${where}: module exports no grade(input) function`])
-  return input => fn(input) as GraderVerdict | Promise<GraderVerdict>
+  return input => fn(input) as ReturnType<CustomGrader>
 }
 
 /** Load `--spec` (JSON, or a TS/JS module whose default export is the spec) and its optional custom grader. */

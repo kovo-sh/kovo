@@ -18,6 +18,7 @@ import {
 } from '../../proof-receipt.ts'
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import { armRequestDocumentOf } from '../inline/arm-request-document.ts'
+import { wireKeyRecord } from '../wire-key-fold.ts'
 import type { ProveMultipartWirePart } from './prove-http-body.ts'
 
 /** The recorded wire shape of one dispatched prove exchange (the broker's exchange id + the sent request). */
@@ -57,7 +58,7 @@ const MAX_ARM_PARAM_FLATTEN_DEPTH = 8
  * whose raw query keys it replaces), so a captured slot resolves identically on every carrier.
  */
 export function paramMapFromArmArgs(armArgs: Record<string, unknown>): Record<string, string> {
-  const out: Record<string, string> = {}
+  const out = wireKeyRecord<string>()
   const pathStr = String(armArgs.path ?? '/')
   const qIdx = pathStr.indexOf('?')
   const doc = armRequestDocumentOf({ ...armArgs, path: pathStr })
@@ -120,7 +121,7 @@ function multipartSlotsOf(
   parts: readonly ProveMultipartWirePart[] | undefined,
   target: ProveExchangeCustodyTarget,
 ): Record<string, string> | null {
-  const out: Record<string, string> = {}
+  const out = wireKeyRecord<string>()
   if (parts) {
     for (const p of parts) if (p.value !== undefined) out[`body:${p.name}`] = p.value
     return out

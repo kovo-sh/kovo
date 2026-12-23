@@ -101,16 +101,12 @@ function reapedChildCpuMs(): number {
 }
 
 /**
- * Run `work` and measure its CPU and wall time. CPU is `process.threadCpuUsage()` (the JS thread that runs the cells)
- * plus the CPU of children reaped while `work` ran, so both in-process work (quirk shards spawn no child processes or
- * worker threads) and real-process harnesses (a spawned CLI awaited to exit) are measured completely. Process-wide
- * `process.cpuUsage()` is NOT the gate: it also counts V8's parallel GC / compiler helpers and the libuv pool, whose
- * CPU for the same work scales with core count. Calibration slices bracket and interleave the work; their CPU is
- * subtracted and their mean is reported as `calibrationMs`.
+ * Start a calibrated JS-thread CPU clock; the returned `stop` reads what the thread spent since the start. CPU is
+ * `process.threadCpuUsage()` (read live on every call, never captured), minus the calibration slices that bracket and
+ * interleave the span; their mean is `calibrationMs`. Children are not counted: a span that runs across several test
+ * cases (a whole suite) uses this form directly, and `measureShardCost` adds reaped-child CPU on top. Call `stop` once.
  */
-export async function measureShardCost<T>(
-  work: () => Promise<T>,
-): Promise<{ result: T; cost: ShardCost }> {
+export function startShardCpuClock(): () => ShardCost {
   const slices: number[] = []
   const threadCpuMs = (): number => {
     const used = process.threadCpuUsage()
@@ -118,7 +114,6 @@ export async function measureShardCost<T>(
   }
   const wallStart = performance.now()
   const cpuStart = process.threadCpuUsage()
-  const childStart = reapedChildCpuMs()
   slices.push(calibrationSliceCpuMs())
   // Thread CPU at the end of the last slice: the work CPU since then is what makes the next slice due.
   let lastSliceEndCpuMs = threadCpuMs()
@@ -128,25 +123,41 @@ export async function measureShardCost<T>(
     lastSliceEndCpuMs = threadCpuMs()
   }, CALIBRATION_POLL_MS)
   timer.unref()
-  let result: T
-  try {
-    result = await work()
-  } finally {
+  return () => {
     clearInterval(timer)
-  }
-  slices.push(calibrationSliceCpuMs())
-  const cpu = process.threadCpuUsage(cpuStart)
-  const childMs = reapedChildCpuMs() - childStart
-  const sliceTotal = slices.reduce((a, b) => a + b, 0)
-  return {
-    result,
-    cost: {
-      cpuMs: (cpu.user + cpu.system) / 1000 + childMs - sliceTotal,
+    slices.push(calibrationSliceCpuMs())
+    const cpu = process.threadCpuUsage(cpuStart)
+    const sliceTotal = slices.reduce((a, b) => a + b, 0)
+    return {
+      cpuMs: (cpu.user + cpu.system) / 1000 - sliceTotal,
       wallMs: performance.now() - wallStart,
       calibrationMs: sliceTotal / slices.length,
       calibrationSlices: slices.length,
-    },
+    }
   }
+}
+
+/**
+ * Run `work` and measure its CPU and wall time. CPU is the `startShardCpuClock` thread CPU (the JS thread that runs the
+ * cells) plus the CPU of children reaped while `work` ran, so both in-process work (quirk shards spawn no child
+ * processes or worker threads) and real-process harnesses (a spawned CLI awaited to exit) are measured completely.
+ * Process-wide `process.cpuUsage()` is NOT the gate: it also counts V8's parallel GC / compiler helpers and the libuv
+ * pool, whose CPU for the same work scales with core count.
+ */
+export async function measureShardCost<T>(
+  work: () => Promise<T>,
+): Promise<{ result: T; cost: ShardCost }> {
+  const childStart = reapedChildCpuMs()
+  const stop = startShardCpuClock()
+  let result: T
+  let thread: ShardCost
+  try {
+    result = await work()
+  } finally {
+    thread = stop()
+  }
+  const childMs = reapedChildCpuMs() - childStart
+  return { result, cost: { ...thread, cpuMs: thread.cpuMs + childMs } }
 }
 
 /**
@@ -157,7 +168,7 @@ export async function measureShardCost<T>(
 export function checkShardBudget(
   cost: ShardCost,
   budgetMs: number,
-): { readonly ok: boolean; readonly message: string } {
+): { readonly ok: boolean; readonly scaledBudgetMs: number; readonly message: string } {
   const scale = Math.max(1, cost.calibrationMs / REFERENCE_CALIBRATION_MS)
   const scaledBudgetMs = budgetMs * scale
   const ok = cost.cpuMs <= scaledBudgetMs
@@ -166,5 +177,5 @@ export function checkShardBudget(
     `(${budgetMs}ms x${scale.toFixed(2)} calibration ${cost.calibrationMs.toFixed(2)}ms / ` +
     `${REFERENCE_CALIBRATION_MS}ms ref over ${cost.calibrationSlices} slices; ` +
     `wall ${Math.round(cost.wallMs)}ms, not asserted)`
-  return { ok, message }
+  return { ok, scaledBudgetMs, message }
 }

@@ -122,15 +122,18 @@ interface LoweredHeaders {
 function lowerHeaders(
   headers: Readonly<Record<string, string>> | null | undefined,
 ): LoweredHeaders {
-  const out: Record<string, string> = {}
+  // Map accumulator: an `Object.prototype`-named header (`__proto__`, `constructor`) is never a prior value or a re-parent.
+  const acc = new Map<string, string>()
   let repeats = false
   for (const [k, v] of Object.entries(headers ?? {})) {
     if (typeof v !== 'string') continue
     const name = k.trim().toLowerCase()
-    // Own-key test only: an inherited `Object.prototype` member (`constructor`, `toString`) is never a prior value.
-    if (Object.hasOwn(out, name)) repeats = true
-    out[name] = Object.hasOwn(out, name) ? `${out[name]}, ${v}` : v
+    const prior = acc.get(name)
+    if (prior !== undefined) repeats = true
+    acc.set(name, prior === undefined ? v : `${prior}, ${v}`)
   }
+  // `Object.fromEntries` defines (never assigns) each key, so an own `__proto__` header stays an own data key.
+  const out: Record<string, string> = Object.fromEntries(acc)
   return { headers: Object.freeze(out), repeats }
 }
 const msStamp = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0

@@ -271,6 +271,7 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
     roleWitnesses,
     anonControl: async () => assert.fail('not this goal'),
     peerReplay: foreignPeerReplayPort(testProveHostCore(), state),
+    replayAs: async () => assert.fail('not this goal'),
     onCounter: () => {},
   }
   /**
@@ -467,6 +468,7 @@ async function writeRound(t: TestContext, twin: WriteTwin) {
     roleWitnesses: { kind: 'unavailable', reason: 'test_write_round' },
     anonControl: async () => assert.fail('not this goal'),
     peerReplay: foreignPeerReplayPort(testProveHostCore(), state),
+    replayAs: async () => assert.fail('not this goal'),
     onCounter: () => {},
   }
   /**
@@ -563,6 +565,8 @@ describe('(1c) only a 0-confirmation pass discharges a broker', () => {
         thirdTenantControl: refuse,
         secondMetamorphicPair: refuse,
         freshPersistenceRead: refuse,
+        unauthPrivateWitness: refuse,
+        siblingGuard: refuse,
       },
       WRITE_PLAN,
     ),

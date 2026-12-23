@@ -86,6 +86,7 @@ async function settle(cli: Anchor | null, script: Anchor | null) {
     { oracle: 'intra_tenant_rbac', script: '', ...(cli ? { guardAnchor: cli } : {}) },
     undefined,
     undefined,
+    [],
   )
   return { out, kernelCalls }
 }

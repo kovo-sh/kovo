@@ -5,6 +5,7 @@
  * `requestBodyViewOf` (`prove-csrf-token-carrier.ts`).
  */
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
+import { foldWirePairs } from '../wire-key-fold.ts'
 
 export const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -151,10 +152,5 @@ export function multipartPairsOf(
 export function foldPairs(
   pairs: readonly (readonly [string, string])[],
 ): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {}
-  for (const [k, v] of pairs) {
-    const prev = out[k]
-    out[k] = prev === undefined ? v : [...(Array.isArray(prev) ? prev : [prev]), v]
-  }
-  return out
+  return foldWirePairs(pairs)
 }

@@ -22,6 +22,7 @@ import {
   type SourceEvidenceIntakeSelection,
   type Tier2Coverage,
 } from '../verify/source-evidence/intake.ts'
+import { SOURCE_FACT_KEYS } from '../verify/source-evidence/review-facts.ts'
 import {
   runTier3SourceEvidencePass,
   type SourceEvidenceReview,
@@ -150,6 +151,10 @@ function recordAbstentions(
         vulnerabilityCase: reply?.vulnerabilityCase ?? null,
         steelmanDefense: reply?.steelmanDefense ?? null,
         guardCheckTrace: reply?.guardCheckTrace ?? null,
+        facts:
+          reply === null
+            ? null
+            : Object.fromEntries(SOURCE_FACT_KEYS.map(key => [key, reply[key]])),
         citations: reply?.citations ?? null,
         ciExitPolicy: settlement.ciExitPolicy,
       },
@@ -227,7 +232,7 @@ async function reviewCandidates(
           review: (brief, callSignal) =>
             reviewer.review<SourceEvidenceInvocation>(
               brief,
-              createSourceEvidenceSubmissions(brief.labels, {
+              createSourceEvidenceSubmissions(brief.labels, brief.scope, {
                 repo,
                 liveness: LEXICAL_SPAN_LIVENESS,
               }),

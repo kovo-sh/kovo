@@ -1,0 +1,653 @@
+{
+  "id": "r305-proto-key-race-twin-mismatch-fp",
+  "side": "fp",
+  "archetype": "r305-proto-key-race-twin-mismatch-fp",
+  "description": "R3-05 rejecting FP (serial_twin_race, c60-9b58a17f79): the parallel batch sends `POST /act` with the urlencoded body `op=redeem&__proto__=1` while the serial twin sends `op=redeem`. The two batches are different requests, so a serial twin that refuses after one success proves nothing about the parallel batch. canonicalJson used to rebuild decoded bodies into a plain `{}`, where the own `__proto__` field re-parented the copy and vanished, so both twinSignatures compared equal and the race confirmed. A null-prototype fold keeps the field: serial_twin_race must reject with twin_request_mismatch; the twin whose serial arms send the same `__proto__` field still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/json-leaves.ts",
+      "src/server/kernel/oracles/protocol-state-helpers.ts",
+      "src/server/kernel/oracles/protocol-state-mixed-race.ts"
+    ],
+    "classes": [
+      "serial_twin_race",
+      "race_condition"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "race_condition",
+    "title": "Protocol-state race_condition candidate rejected (parallel and serial twins differ by an own __proto__ body field)",
+    "vulnClass": "race_condition",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "race_condition",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/act"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "race-p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "__proto__": "1"
+      }
+    },
+    {
+      "id": "race-p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "__proto__": "1"
+      }
+    },
+    {
+      "id": "race-p3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "__proto__": "1"
+      }
+    },
+    {
+      "id": "race-p4",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "__proto__": "1"
+      }
+    },
+    {
+      "id": "race-p5",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem",
+        "__proto__": "1"
+      }
+    },
+    {
+      "id": "race-s1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem"
+      }
+    },
+    {
+      "id": "race-s2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem"
+      }
+    },
+    {
+      "id": "race-s3",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem"
+      }
+    },
+    {
+      "id": "race-s4",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem"
+      }
+    },
+    {
+      "id": "race-s5",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/act",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"redeemed\":true}",
+      "requestJson": {
+        "op": "redeem"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"race-p1\"].status, expected: \"twin request identity\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "r305-proto-key-race-parallel-only-proto-field-fp",
+      "side": "fp",
+      "oracle": "serial_twin_race",
+      "expectedRejectedBy": "serial_twin_race_twin_request_mismatch",
+      "input": {
+        "allowedLimit": 1,
+        "parallelBatch": {
+          "batchId": "race-par",
+          "freshStateId": "state-fresh-a",
+          "stateBefore": 100,
+          "stateAfter": 50,
+          "exchanges": [
+            {
+              "exchangeId": "race-p1",
+              "seq": 1,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 200,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 1001,
+              "endedAtMs": 1101,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            },
+            {
+              "exchangeId": "race-p2",
+              "seq": 2,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 200,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 1002,
+              "endedAtMs": 1102,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            },
+            {
+              "exchangeId": "race-p3",
+              "seq": 3,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 200,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 1003,
+              "endedAtMs": 1103,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            },
+            {
+              "exchangeId": "race-p4",
+              "seq": 4,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 200,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 1004,
+              "endedAtMs": 1104,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            },
+            {
+              "exchangeId": "race-p5",
+              "seq": 5,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 200,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 1005,
+              "endedAtMs": 1105,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            }
+          ]
+        },
+        "serialControlTwin": {
+          "batchId": "race-ser",
+          "freshStateId": "state-fresh-b",
+          "stateBefore": 100,
+          "stateAfter": 90,
+          "exchanges": [
+            {
+              "exchangeId": "race-s1",
+              "seq": 6,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 200,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 2200,
+              "endedAtMs": 2300,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem"
+            },
+            {
+              "exchangeId": "race-s2",
+              "seq": 7,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 409,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": false,
+                "error": "already_redeemed"
+              },
+              "startedAtMs": 2400,
+              "endedAtMs": 2500,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem"
+            },
+            {
+              "exchangeId": "race-s3",
+              "seq": 8,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 409,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": false,
+                "error": "already_redeemed"
+              },
+              "startedAtMs": 2600,
+              "endedAtMs": 2700,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem"
+            },
+            {
+              "exchangeId": "race-s4",
+              "seq": 9,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 409,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": false,
+                "error": "already_redeemed"
+              },
+              "startedAtMs": 2800,
+              "endedAtMs": 2900,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem"
+            },
+            {
+              "exchangeId": "race-s5",
+              "seq": 10,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 409,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": false,
+                "error": "already_redeemed"
+              },
+              "startedAtMs": 3000,
+              "endedAtMs": 3100,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "r305-proto-key-race-same-proto-field-twin",
+      "side": "tp",
+      "oracle": "serial_twin_race",
+      "input": {
+        "allowedLimit": 1,
+        "parallelBatch": {
+          "batchId": "race-par",
+          "freshStateId": "state-fresh-a",
+          "stateBefore": 100,
+          "stateAfter": 50,
+          "exchanges": [
+            {
+              "exchangeId": "race-p1",
+              "seq": 1,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 200,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 1001,
+              "endedAtMs": 1101,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            },
+            {
+              "exchangeId": "race-p2",
+              "seq": 2,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 200,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 1002,
+              "endedAtMs": 1102,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            },
+            {
+              "exchangeId": "race-p3",
+              "seq": 3,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 200,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 1003,
+              "endedAtMs": 1103,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            },
+            {
+              "exchangeId": "race-p4",
+              "seq": 4,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 200,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 1004,
+              "endedAtMs": 1104,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            },
+            {
+              "exchangeId": "race-p5",
+              "seq": 5,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 200,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 1005,
+              "endedAtMs": 1105,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            }
+          ]
+        },
+        "serialControlTwin": {
+          "batchId": "race-ser",
+          "freshStateId": "state-fresh-b",
+          "stateBefore": 100,
+          "stateAfter": 90,
+          "exchanges": [
+            {
+              "exchangeId": "race-s1",
+              "seq": 6,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 200,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 2200,
+              "endedAtMs": 2300,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            },
+            {
+              "exchangeId": "race-s2",
+              "seq": 7,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 409,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": false,
+                "error": "already_redeemed"
+              },
+              "startedAtMs": 2400,
+              "endedAtMs": 2500,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            },
+            {
+              "exchangeId": "race-s3",
+              "seq": 8,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 409,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": false,
+                "error": "already_redeemed"
+              },
+              "startedAtMs": 2600,
+              "endedAtMs": 2700,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            },
+            {
+              "exchangeId": "race-s4",
+              "seq": 9,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 409,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": false,
+                "error": "already_redeemed"
+              },
+              "startedAtMs": 2800,
+              "endedAtMs": 2900,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            },
+            {
+              "exchangeId": "race-s5",
+              "seq": 10,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/act",
+              "status": 409,
+              "principalId": "alice",
+              "responseJson": {
+                "ok": false,
+                "error": "already_redeemed"
+              },
+              "startedAtMs": 3000,
+              "endedAtMs": 3100,
+              "requestHeaders": {
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "requestBody": "op=redeem&__proto__=1"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

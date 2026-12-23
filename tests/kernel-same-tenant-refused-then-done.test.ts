@@ -929,6 +929,7 @@ async function settle(
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
     markerMintForTest(marker),
+    [],
   )
   return { out, counters, windows }
 }

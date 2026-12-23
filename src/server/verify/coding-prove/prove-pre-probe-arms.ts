@@ -4,6 +4,8 @@
  * (`decodeProtocolRequest`) — never a raw HTTP verb or a canary's mere presence — decide which arms the kernel judging
  * that claim needs strictly BEFORE the probe, and only when the claim's typed custody premise already exists:
  *
+ * - `owner_baseline_read`: a tenancy `write` / `delete` probe whose owner created the entity in-round but never read it:
+ *   the owner's untagged read of it, ahead of every control (`prove-owner-baseline-read.ts`);
  * - `delete_anon_control`: a tenancy `delete` probe's same-object anonymous control (afterwards the object is gone),
  *   for an owner object held as a `victimCanary` mint, an `adoptRecordedValue` binding or an operator `grant_seed`
  *   (RBAC: an HTTP `DELETE` probe, or a disposable-twin form `POST` probe with its `twin_disposal_read`);
@@ -20,7 +22,7 @@
  *
  * The probe hop is a `kovo.diff` probe phase's first hop (`claimDiffProbeHop`) or a host arm tagged `probe`.
  */
-import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { assertNever } from '../../run-status.ts'
@@ -44,10 +46,13 @@ import {
   lacksRoleDenial,
   probeMutationMarkerOf,
 } from './prove-rbac-field-mask-arms.ts'
+import { readMissingBaseline } from './prove-owner-baseline-read.ts'
 import { rbacTwinProbeArms } from './prove-rbac-twin-arms.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
 import { mapProveWireBodyText, type ProveWireBody } from './prove-wire-body.ts'
+import { ownerReadAnchorOf } from './support/prove-armer-helpers.ts'
 
 /** The resolved (handles substituted, scope pinned) probe hop, before it reaches the wire. */
 export interface PreProbeHop {
@@ -88,6 +93,16 @@ export async function brokerPreProbeArms(
     body: hop.resolvedBody, // raw wire bytes: the shared decoder parses JSON itself and flags repeated keys
   })
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
+  // Ahead of every control: the kernel's delete window is owner read < anonymous control < probe.
+  if (intent.kind === 'tenancy' && intent.mode !== 'read' && !isReplaySafeReadMethod(hop.method)) {
+    const anchor = ownerReadAnchorOf(state.exchanges, hop.persona)
+    if (
+      anchor.kind === 'none' &&
+      anchor.reason === 'baseline_missing' &&
+      !ownerReadTarget(state, hop, anchor.owner)
+    )
+      await readMissingBaseline(core, state, hop, anchor, dispatch, onCounter)
+  }
   const arms = armsOf(core, state, hop, decoded, intent, onCounter)
   const plan: ArmPlan = { intent, arms, onCounter }
   if (arms.length > 0) await runArmSandwich(state.exchanges, plan, dispatch)
@@ -113,6 +128,14 @@ export async function brokerPreProbeArms(
       await brokerPreProbeFieldMaskReads(deps, write, state.exchanges)
     }
   }
+}
+
+/** The script's owner already read the probe's exact target since its last write (settlement picks that read itself). */
+function ownerReadTarget(state: RoundState, hop: PreProbeHop, owner: string): boolean {
+  const mine = state.exchanges.filter(e => e.actorPersona === owner)
+  return mine
+    .slice(mine.findLastIndex(e => !isReplaySafeReadMethod(e.method)) + 1)
+    .some(e => isHttp2xx(e.status) && `${e.origin}${e.pathAndQuery}` === hop.resolvedHref)
 }
 
 function armsOf(

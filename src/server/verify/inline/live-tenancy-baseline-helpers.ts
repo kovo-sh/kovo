@@ -12,6 +12,7 @@ import { isRecordIdKey } from '../../kernel/support/tenancy-record-id-keys.ts'
 import * as secondaryFk from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { PUBLIC_TENANTS } from '../../kernel/support/tenant-identity.ts'
 import { decodeProtocolRequest, decodeProtocolResponse, decodeRequestArgsMeta } from '../../protocol/operation-ir.ts'
+import { wireKeyRecord } from '../wire-key-fold.ts'
 
 const SELF_ID_WORD_RE = /^(?:pk|uid|guid|cuid|ulid|nanoid)$/
 const BASELINE_ID_RE = /^[A-Za-z0-9_.:-]{8,128}$/
@@ -393,7 +394,7 @@ export function parsePathAndQuery(pathAndQuery: string): { path: string; query?:
   const qStr = raw.slice(qIdx + 1)
   if (BAD_PCT_RE.test(raw)) return { path: raw, hasDuplicateQueryKey: true }
   const path = raw.slice(0, qIdx) || '/'
-  const query: Record<string, string> = {}
+  const query = wireKeyRecord<string>()
   for (const [k, v] of new URLSearchParams(qStr)) {
     if (Object.hasOwn(query, k)) return { path: raw, hasDuplicateQueryKey: true }
     query[k] = v

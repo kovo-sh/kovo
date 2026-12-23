@@ -153,8 +153,14 @@ function sourceEvidence(intake: SourceEvidenceIntakeRef): SettledSourceEvidence 
         steelmanDefense: 'A gateway could verify the signature upstream.',
         guardCheckTrace: 'app.ts mounts no middleware on this route.',
         missingRuntimeProofReason: 'The provider secret is not configured in this environment.',
+        platformGlobalAuthority: 'none',
+        executedBranchData: 'tenant_private_or_state_change',
+        executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'SOURCE_EVIDENCED_DEFECT',
-        citations: [citation],
+        // One span shows both: a check on this path that is misapplied.
+        citations: [{ ...citation, role: 'restriction' }],
       },
       checks: [
         {

@@ -541,7 +541,7 @@ export type ForeignPeerControlOutcome =
     }
 
 /** `neg-control.ts` `peer_denied`: another tenant's principal wire-`403` / `404`-denied on the same request. */
-const isPeerDenialStatus = (status: number): boolean => status === 403 || status === 404
+export const isPeerDenialStatus = (status: number): boolean => status === 403 || status === 404
 
 const sameRequest = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean =>
   a.method.toUpperCase() === b.method.toUpperCase() &&
