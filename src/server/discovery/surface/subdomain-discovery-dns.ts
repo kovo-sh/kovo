@@ -1,5 +1,7 @@
+import { NODATA, NOTFOUND } from 'node:dns'
 import { resolveCname } from 'node:dns/promises'
 import { normalizeHostname } from './subdomain-discovery-hosts.ts'
+import type { DnsLookupResult } from './subdomain-discovery-types.ts'
 
 const MAX_CNAME_CHAIN_DEPTH = 5
 
@@ -45,28 +47,72 @@ export async function withTimeout<T>(
   }
 }
 
+/** One record-type lookup. `failed` (SERVFAIL, REFUSED, timeout, transport error) is never an empty answer. */
+export type DnsRecordLookup =
+  | { kind: 'answered'; records: string[] }
+  | { kind: 'failed'; reason: string }
+
+/** Settles one query: NXDOMAIN (`NOTFOUND`) and `NODATA` are real empty answers, any other error is `failed`. */
+export async function lookupDnsRecords(
+  query: Promise<string[]>,
+  timeoutMs: number,
+): Promise<DnsRecordLookup> {
+  const outcome = query.then(
+    (records): DnsRecordLookup => ({ kind: 'answered', records: records.filter(Boolean) }),
+    (err: unknown): DnsRecordLookup => {
+      const code = err instanceof Error && 'code' in err ? err.code : undefined
+      if (code === NOTFOUND || code === NODATA) return { kind: 'answered', records: [] }
+      return { kind: 'failed', reason: err instanceof Error ? err.message : String(err) }
+    },
+  )
+  return withTimeout<DnsRecordLookup>(outcome, timeoutMs, {
+    kind: 'failed',
+    reason: `timed out after ${timeoutMs}ms`,
+  })
+}
+
+/**
+ * Merges the per-type lookups of one host. Any record proves the host live, so a partial failure keeps the
+ * records found; with no record at all, a single failed lookup makes the answer unknown and throws, so a
+ * caller can never read a resolver outage as NXDOMAIN.
+ */
+export function mergeDnsLookups(
+  cname: DnsRecordLookup,
+  addressLookups: readonly DnsRecordLookup[],
+): DnsLookupResult {
+  const cnames = cname.kind === 'answered' ? cname.records : []
+  const addresses = addressLookups.flatMap(l => (l.kind === 'answered' ? l.records : []))
+  if (cnames.length === 0 && addresses.length === 0) {
+    const reasons = [cname, ...addressLookups].flatMap(l => (l.kind === 'failed' ? [l.reason] : []))
+    if (reasons.length > 0)
+      throw new Error(`DNS lookup failed: ${[...new Set(reasons)].join('; ')}`)
+  }
+  return { cnames, addresses }
+}
+
+/** Follows the CNAME chain; `failed` only when the first hop fails (a later failure keeps the hops found). */
 export async function resolveCnameChain(
   hostname: string,
   timeoutMs: number,
   signal?: AbortSignal,
-): Promise<string[]> {
+): Promise<DnsRecordLookup> {
   const chain: string[] = []
   const visited = new Set<string>([normalizeHostname(hostname)])
   let current = normalizeHostname(hostname)
   for (let depth = 0; depth < MAX_CNAME_CHAIN_DEPTH; depth += 1) {
     if (signal?.aborted) break
-    const hops = await withTimeout(
-      resolveCname(current).catch(() => [] as string[]),
-      timeoutMs,
-      [] as string[],
-    )
-    const next = hops.map(normalizeHostname).find(h => h && !visited.has(h))
+    const hops = await lookupDnsRecords(resolveCname(current), timeoutMs)
+    if (hops.kind === 'failed') {
+      if (chain.length === 0) return hops
+      break
+    }
+    const next = hops.records.map(normalizeHostname).find(h => h && !visited.has(h))
     if (!next) break
     visited.add(next)
     chain.push(next)
     current = next
   }
-  return chain
+  return { kind: 'answered', records: chain }
 }
 
 export async function mapWithConcurrency<T, R>(
