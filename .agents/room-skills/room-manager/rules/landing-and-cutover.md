@@ -36,6 +36,8 @@ Before merging `agents/c<N>-cutover` unconditionally ON to `main` (with every le
 4. **Arena fairness gate:** read the `fairness:` block of `scripts/arena-race.ts` / `scripts/experiment-smoke.ts`; fix any `PREMATURE_NON_BUDGET_STOP` or `TARGET_LIVENESS_LOST` and re-run (`INCONCLUSIVE (FAIRNESS_VIOLATION: ...)` or non-empty `codes` is never a win);
 5. `scripts/check-seam-reachability.ts` + shrink-only `scripts/pipeline-flags-baseline.json` green.
 
+**Proving and broker cutovers** also need, before `ACCEPTED` sign-off: a net-negative diff on the superseded legacy choreography files, and an unmocked loopback test where a minimal agent script auto-discharges the proof at `0%` clean-twin FP.
+
 ## Post-Wave 4-Lens Seam Audit Exit Gate
 
 A milestone closes ONLY after one ~3m read-only `kovo-dispatch.mjs --dag` 4-lens audit passes all-`live` (`file:line` evidence per Edge ID; any `hollow`/`broken` edge or surviving legacy path routes back to its Owning Stream). Point the lenses at an unmerged cutover branch with `--audit-branch <ref>` (or per-job `"auditBranch"` in the `--dag`) instead of running research lenses on `main` ([`recipes.md`](../recipes.md)).
