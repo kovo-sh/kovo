@@ -42,32 +42,34 @@ function normalizeOrigin(origin: string | undefined): string {
 export function lowerHeaders(
   headers: Readonly<Record<string, string>> | undefined,
 ): Record<string, string> {
-  const out: Record<string, string> = {}
+  // A null-prototype accumulator: a wire header named `__proto__` / `constructor` stays an own key and never reads
+  // as an inherited prior value; the spread copies it (CreateDataProperty) onto a plain record.
+  const out: Record<string, string> = Object.create(null)
   for (const [k, v] of Object.entries(headers ?? {})) {
     if (typeof v !== 'string') continue
     const lk = k.trim().toLowerCase(),
       prev = hasOwn.call(out, lk) ? out[lk] : undefined
     setArg(out, lk, prev === undefined || prev.trim() === v.trim() ? v : `${prev}, ${v}`)
   }
-  return out
+  return { ...out }
 }
 
 export function toRequestView(req: ProtocolRequestInput): ProtocolRequestView {
   const rawPath =
     (typeof req.path === 'string' ? req.path : '/').replace(ABSOLUTE_URL_PREFIX_RE, '') || '/'
   const qIdx = rawPath.indexOf('?'),
-    query: Record<string, string> = {}
+    query = new Map<string, string>()
   let dup = false
   if (qIdx >= 0) {
     for (const [k, v] of new URLSearchParams(rawPath.slice(qIdx + 1).split('#')[0])) {
-      if (hasOwn.call(query, k)) dup = true
-      setArg(query, k, v)
+      if (query.has(k)) dup = true
+      query.set(k, v)
     }
   }
   for (const [k, v] of Object.entries(req.query ?? {})) {
     if (typeof v !== 'string') continue
-    if (hasOwn.call(query, k) && query[k] !== v) dup = true
-    setArg(query, k, v)
+    if (query.has(k) && query.get(k) !== v) dup = true
+    query.set(k, v)
   }
   const bodyText = typeof req.body === 'string' ? req.body : undefined
   const bodyJson =
@@ -78,7 +80,7 @@ export function toRequestView(req: ProtocolRequestInput): ProtocolRequestView {
     origin: normalizeOrigin(req.origin),
     method: (req.method ?? 'GET').trim().toUpperCase() || 'GET',
     pathTemplate: normalizePathTemplate(rawPath),
-    query,
+    query: Object.fromEntries(query),
     headers: lowerHeaders(req.headers),
     ...(dup ? { hasDuplicateQueryKey: true } : {}),
     ...(bodyJson === undefined && isOversizedJsonText(bodyText) ? { oversizedBody: true } : {}),
@@ -245,7 +247,7 @@ export function decodeRequestArgsMeta(
         )
         if (!sel) return ret(false)
         const pfx = decoded.isBatch ? `${i}.` : ''
-        for (const [k, val] of Object.entries(sel.inlineArgs)) out[`${pfx}${k}`] = val
+        for (const [k, val] of Object.entries(sel.inlineArgs)) setArg(out, `${pfx}${k}`, val)
       }
     }
     return ret(true)

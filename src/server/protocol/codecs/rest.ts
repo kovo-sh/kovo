@@ -426,18 +426,15 @@ export function decodeFormFields(
   text: string | string[][],
   query: Readonly<Record<string, string>>,
 ): { fields: Record<string, unknown>; dup: boolean } {
-  const fields: Record<string, unknown> = {}
+  // A Map accumulator: a form key named `__proto__` / `constructor` stays an own key (Object.fromEntries).
+  const fields = new Map<string, unknown>()
   let dup = false
   for (const [k, v] of new URLSearchParams(text)) {
-    const prev = Object.hasOwn(fields, k)
-      ? fields[k]
-      : Object.hasOwn(query, k)
-        ? query[k]
-        : undefined
+    const prev = fields.has(k) ? fields.get(k) : Object.hasOwn(query, k) ? query[k] : undefined
     if (prev !== undefined) dup = true
-    setArg(fields, k, prev === undefined ? v : [...(Array.isArray(prev) ? prev : [prev]), v])
+    fields.set(k, prev === undefined ? v : [...(Array.isArray(prev) ? prev : [prev]), v])
   }
-  return { fields, dup }
+  return { fields: Object.fromEntries(fields), dup }
 }
 
 /** JSON body args; a key shadowing a query arg keeps both readings as `[query, body]`, never overwriting the query value. */

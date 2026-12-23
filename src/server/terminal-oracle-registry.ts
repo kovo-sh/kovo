@@ -216,16 +216,12 @@ type Defined<T> = { [K in keyof T]?: Exclude<T[K], undefined> }
 
 /** Include only truthy entries (mirrors `v ? { k: v } : {}`). */
 function opt<T extends Record<string, unknown>>(obj: T): Defined<T> {
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(obj)) if (v) out[k] = v
-  return out as Defined<T>
+  return Object.fromEntries(Object.entries(obj).filter(([, v]) => v)) as Defined<T>
 }
 
 /** Include every entry whose value is not `undefined` (preserves `false` and `''`). */
 function def<T extends Record<string, unknown>>(obj: T): Defined<T> {
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(obj)) if (v !== undefined) out[k] = v
-  return out as Defined<T>
+  return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Defined<T>
 }
 
 const rejectSingleHop = (
