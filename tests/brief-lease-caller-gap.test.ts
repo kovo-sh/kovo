@@ -11,6 +11,11 @@
  * Also the dispatch-worker velocity preamble's validation contract (PERF-50 A2): the honest ~60-90s self-check runtime
  * + 600000ms tool timeout, `node --test` only (never vitest), the INCONCLUSIVE hand-off, the coordinator-owned checks
  * a worker must not re-run, and a sim-gate step conditional on sim / kernel-prop / chaos / kernel paths.
+ *
+ * Also the drainer's kernel-lease classification (infra-a7057139de; gates opus routing, kernel review, allowKernel):
+ * the compiled-once `kernelFileMatcher` / per-pass memoized `kernelLeaseOf` must agree with the old per-pair rule
+ * (`leaseEntryOverlaps` against every kernel path, kept here as the oracle) on manifest entries, their dirs, and
+ * fuzzed `**` / `*` / `?` / brace / trailing-`/` lease globs, and throw like it on unsupported glob shapes.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -27,12 +32,21 @@ import {
   validateMustExistRules,
 } from '../scripts/lib/cutover-manifest-check.mts'
 import { buildVelocityPreamble } from '../scripts/lib/dispatch-velocity-preamble.mts'
+import {
+  KERNEL_PATHS,
+  kernelFileMatcher,
+  kernelLeaseOf,
+  leaseEntryOverlaps,
+} from '../scripts/lib/coord-backlog-drainer-kernel.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const greening = pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-greening.mjs')).href
 const { fileInLease } = (await import(greening)) as {
   fileInLease: (file: string, lease: readonly string[]) => boolean
 }
+const { loadKernelManifest } = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-kernel-review.mjs')).href
+)) as { loadKernelManifest(root: string): Set<string> }
 const roots: string[] = []
 after(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })))
 const tmp = () => {
@@ -375,6 +389,69 @@ describe('dispatch-worker velocity preamble validation contract', () => {
         /\+ `bash scripts\/sim-gate\.sh`\./,
         'never an unconditional sim-gate step',
       )
+    }
+  })
+})
+
+describe('drainer kernel-lease matcher agrees with the per-pair oracle', () => {
+  const manifest = [...loadKernelManifest(REPO_ROOT)]
+  const kernelPaths = [...KERNEL_PATHS, ...manifest]
+  const oracle = (file: string) => kernelPaths.some(path => leaseEntryOverlaps(file, path))
+  const fuzz = (seed: number, count: number): string[] => {
+    let s = seed
+    const rand = (n: number) => ((s = (s * 1103515245 + 12345) >>> 0) >>> 8) % n
+    const pick = <T>(xs: readonly T[]): T => xs[rand(xs.length)]
+    const segs = manifest.flatMap(f => f.split('/'))
+    const shapes = [
+      () => '**',
+      () => '*',
+      (seg: string) => `${seg.slice(0, 1 + rand(seg.length))}*`,
+      (seg: string) => seg.replace(/[a-z]/, '?'),
+      (seg: string) => `{${seg},${pick(segs)}}`,
+      () => pick(segs),
+      (seg: string) => seg,
+    ]
+    return Array.from({ length: count }, () => {
+      const base = pick(manifest).split('/')
+      const parts = base.slice(0, 1 + rand(base.length)).map(seg => pick(shapes)(seg))
+      return parts.join('/') + (rand(4) === 0 ? '/' : '')
+    })
+  }
+
+  it('on sampled manifest entries, their dirs, hand-picked and fuzzed globs', () => {
+    const fast = kernelFileMatcher(kernelPaths)
+    const sampled = manifest.filter((_, i) => i % 8 === 0)
+    const cases = [
+      ...sampled,
+      ...sampled.map(f => f.split('/').slice(0, -1).join('/')).filter(Boolean),
+      'src/server/kernel',
+      'src/server/kernel/',
+      './src/server/proof-kernel/x.ts',
+      'src/**',
+      '**',
+      'scripts/*.json',
+      'scripts/lib/coord-backlog-drainer.mts',
+      'tests/foo/',
+      'src/server/{engine,kernel}/**',
+      ...fuzz(7, 120),
+    ]
+    let hits = 0
+    for (const file of cases) {
+      const want = oracle(file)
+      if (want) hits++
+      assert.equal(fast(file), want, file)
+    }
+    assert.ok(hits > 0 && hits < cases.length, 'cases cover both verdicts')
+    const lease = kernelLeaseOf(REPO_ROOT)
+    for (const files of [['src/server/kernel/'], ['scripts/lib/a.mts', 'tests/b.test.ts'], [], sampled.slice(0, 2)])
+      assert.equal(lease(files), files.some(oracle), JSON.stringify(files))
+  })
+
+  it('throws like the oracle on unsupported glob shapes', () => {
+    const fast = kernelFileMatcher(kernelPaths)
+    for (const bad of ['src/{a,{b,c}}/x.ts', 'src/a}/x.ts']) {
+      assert.throws(() => oracle(bad))
+      assert.throws(() => fast(bad))
     }
   })
 })
