@@ -2,7 +2,7 @@
  * Plain-object wire keys: a sealed entry's header fields named after `Object.prototype` members round-trip
  * byte-exact through `fulfillHeaders`, and the `check-plain-object-wire-keys` ratchet (spawned as a real process
  * against temp fixture roots) fails a new plain-`{}` runtime-keyed accumulator and passes `Map` /
- * `Object.create(null)`.
+ * `Object.create(null)`; its one ledger pins each fold exactly and can never pin a confirmation-kernel file.
  * Kernel key folds (`canonicalJson`, `canonicalPayload`, `lowerHeaders`, `canonicalRequestHeaderMap`) keep an own
  * `__proto__` / `constructor` / `toString` key as data instead of re-parenting (dropping) it, and so do the non-kernel
  * query / form decoders (`rbacPremiseQuery`, `parsePathAndQuery`, `formRecordOf`).
@@ -10,10 +10,11 @@
 import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { FoldPin } from '../scripts/check-plain-object-wire-keys.mts'
 import { openLiveEntryCustody } from '../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
 import { bindRootDocumentPage } from '../src/server/boundary/browser/wire-tap-document-load.ts'
 import type { WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
@@ -106,7 +107,10 @@ describe('fulfillHeaders round-trips Object.prototype-named wire headers', () =>
   })
 })
 
-function fixture(files: Record<string, string>, sites: Record<string, number> | null): string {
+type PinBody = Omit<FoldPin, 'file'>
+const BASELINE = join('scripts', 'plain-object-wire-keys-baseline.json')
+
+function fixture(files: Record<string, string>, folds: Record<string, PinBody[]> | null): string {
   const root = mkdtempSync(join(tmpdir(), 'kovo-plain-object-keys-'))
   tmps.push(root)
   for (const [rel, text] of Object.entries(files)) {
@@ -115,10 +119,10 @@ function fixture(files: Record<string, string>, sites: Record<string, number> | 
     writeFileSync(abs, text)
   }
   mkdirSync(join(root, 'scripts'), { recursive: true })
-  if (sites)
+  if (folds)
     writeFileSync(
-      join(root, 'scripts', 'plain-object-wire-keys-baseline.json'),
-      JSON.stringify({ version: 1, generator: 'test', description: 'test', sites }),
+      join(root, BASELINE),
+      JSON.stringify({ version: 2, generator: 'test', description: 'test', folds }),
     )
   return root
 }
@@ -135,6 +139,14 @@ const PLAIN = `export function h(fields: [string, string][]): Record<string, str
   return out
 }
 `
+const foldsIn = (root: string) =>
+  (JSON.parse(readFileSync(join(root, BASELINE), 'utf8')) as { folds: Record<string, PinBody[]> })
+    .folds
+const PLAIN_PIN: PinBody = {
+  symbol: 'h',
+  binding: 'out',
+  uses: ['k in out', 'out[k]', 'out[k] ='],
+}
 const SAFE = `export function m(fields: [string, string][]): Record<string, string> {
   const out = new Map<string, string>()
   for (const [k, v] of fields) out.set(k, v)
@@ -331,13 +343,10 @@ describe('check-plain-object-wire-keys ratchet (real process)', () => {
   test('a planted plain-{} runtime-keyed accumulator fails closed', () => {
     const r = run(fixture({ 'a/plain.ts': PLAIN }, {}), '--json')
     assert.equal(r.status, 1, r.stdout + r.stderr)
-    const report = JSON.parse(r.stdout) as {
-      grown: { sites: { file: string; line: number; binding: string }[] }[]
-    }
-    assert.deepEqual(
-      report.grown.flatMap(g => g.sites),
-      [{ file: 'src/server/a/plain.ts', line: 2, binding: 'out' }],
-    )
+    const report = JSON.parse(r.stdout) as { grown: unknown[] }
+    assert.deepEqual(report.grown, [
+      { file: 'src/server/a/plain.ts', line: 2, pos: PLAIN.indexOf('out:'), ...PLAIN_PIN },
+    ])
   })
 
   test('Map / Object.create(null) / literal-key objects pass', () => {
@@ -346,29 +355,89 @@ describe('check-plain-object-wire-keys ratchet (real process)', () => {
     assert.equal((JSON.parse(r.stdout) as { current: number }).current, 0)
   })
 
-  test('a pinned site passes; --write-baseline only lowers pins', () => {
+  test('a pinned site passes; --write-baseline only drops pins', () => {
     const root = fixture(
       { 'a/plain.ts': PLAIN },
-      { 'src/server/a/plain.ts': 1, 'src/server/gone.ts': 2 },
+      { 'src/server/a/plain.ts': [PLAIN_PIN], 'src/server/gone.ts': [PLAIN_PIN] },
     )
     assert.equal(run(root).status, 0)
     assert.equal(run(root, '--write-baseline').status, 0)
-    const doc = JSON.parse(
-      readFileSync(join(root, 'scripts', 'plain-object-wire-keys-baseline.json'), 'utf8'),
+    assert.deepEqual(foldsIn(root), { 'src/server/a/plain.ts': [PLAIN_PIN] })
+  })
+
+  test('a new fold cannot hide behind the fix of an older one in the same file', () => {
+    const pins = { 'src/server/a/plain.ts': [PLAIN_PIN] }
+    const elsewhere = PLAIN.replace('function h(', 'function other(')
+    const otherKey = PLAIN.replace(
+      '  return out',
+      '  for (const [n] of fields) out[n] = n\n  return out',
     )
-    assert.deepEqual(doc.sites, { 'src/server/a/plain.ts': 1 })
+    const sameKey = PLAIN.replace(
+      '  return out',
+      '  for (const [k] of fields) out[k] = k\n  return out',
+    )
+    for (const text of [elsewhere, otherKey, sameKey]) {
+      const root = fixture({ 'a/plain.ts': text }, pins)
+      const r = run(root, '--write-baseline')
+      assert.equal(r.status, 1, text)
+      assert.match(r.stderr, /held by no exact pin/)
+      assert.deepEqual(foldsIn(root), pins, 'a refused write leaves the ledger alone')
+    }
+  })
+
+  test('unrelated edits keep a pin; a removed use narrows it', () => {
+    const moved = `// a new first line\n${PLAIN.replace("k in out ? out[k] + ', ' + v : v", 'v')}`
+    const root = fixture({ 'a/plain.ts': moved }, { 'src/server/a/plain.ts': [PLAIN_PIN] })
+    assert.equal(run(root).status, 0)
+    assert.equal(run(root, '--write-baseline').status, 0)
+    assert.deepEqual(foldsIn(root), {
+      'src/server/a/plain.ts': [{ ...PLAIN_PIN, uses: ['out[k] ='] }],
+    })
+  })
+
+  test('kernel folds are never pinned: a pin fails, holds nothing and is never initialised', () => {
+    // The last one is kernel by manifest membership only (the fixture root inherits this checkout's manifest).
+    for (const rel of ['kernel/x.ts', 'proof-kernel/x.ts', 'oracle-spec.ts']) {
+      const pins = { [`src/server/${rel}`]: [PLAIN_PIN] }
+      const stale = fixture({ 'a/safe.ts': SAFE }, pins)
+      const r = run(stale)
+      assert.equal(r.status, 1, rel)
+      assert.match(r.stderr, /pins kernel file/)
+      assert.equal(run(stale, '--write-baseline').status, 0, 'a dead kernel pin can be dropped')
+      assert.deepEqual(foldsIn(stale), {})
+
+      const live = run(fixture({ [rel]: PLAIN }, pins))
+      assert.equal(live.status, 1, rel)
+      assert.match(live.stderr, /held by no exact pin/)
+      const init = fixture({ [rel]: PLAIN }, null)
+      assert.equal(run(init, '--write-baseline').status, 1, rel)
+      assert.equal(existsSync(join(init, BASELINE)), false)
+    }
+  })
+
+  test('a per-file count ledger is malformed (fail closed)', () => {
+    const root = fixture({ 'a/plain.ts': PLAIN }, {})
+    writeFileSync(
+      join(root, BASELINE),
+      JSON.stringify({ version: 1, sites: { 'src/server/a/plain.ts': 1 } }),
+    )
+    const r = run(root)
+    assert.equal(r.status, 1)
+    assert.match(r.stderr, /malformed baseline/)
   })
 
   test('a missing baseline exits 2', () => {
     assert.equal(run(fixture({ 'a/safe.ts': SAFE }, null)).status, 2)
   })
 
-  test('the live repo is at or below its pins', () => {
-    const r = spawnSync(process.execPath, [SCRIPT], {
+  test('the live repo is at or below its pins, none on a kernel file', () => {
+    const r = spawnSync(process.execPath, [SCRIPT, '--json'], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
       timeout: 20_000,
     })
     assert.equal(r.status, 0, r.stdout + r.stderr)
+    const report = JSON.parse(r.stdout) as { grown: unknown[]; kernelPins: unknown[] }
+    assert.deepEqual([report.grown, report.kernelPins], [[], []])
   })
 })

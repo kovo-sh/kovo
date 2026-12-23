@@ -72,6 +72,35 @@ describe('static-invariants negative controls', () => {
     assert.match(report.rules[0]!.violations[0]!, /^threw: walk root src is absent/)
   })
 
+  test('the wire-key fold rule reads the one exact ledger and never a kernel pin', () => {
+    const rule = rules.find(r => r.id === 'no-plain-object-wire-key-fold')!
+    const fold = (name: string, write = 'out[k] = v') =>
+      `export function ${name}(pairs: Iterable<[string, string]>) {\n` +
+      `  const out: Record<string, string> = {}\n  const sink = out\n` +
+      `  for (const [k, v] of pairs) ${write}\n  return sink\n}\n`
+    const pin = { symbol: 'old', binding: 'out', uses: ['out[k] ='] }
+    const violations = (rel: string, text: string) => {
+      const ledger = JSON.stringify({ version: 2, folds: { [rel]: [pin] } })
+      const root = tree({ [rel]: text, 'scripts/plain-object-wire-keys-baseline.json': ledger })
+      return runInvariants([rule], createRepoContext(root)).rules[0]!.violations
+    }
+    const rel = 'src/server/protocol/decoder.ts'
+    assert.deepEqual(violations(rel, fold('old')), [])
+    // Same per-file count, another fold: the pin of the fixed one does not carry over.
+    assert.match(violations(rel, fold('fresh')).join(), /decoder\.ts:4 folds runtime keys/)
+    // A second fold is reported alone, beside the pinned one.
+    assert.match(violations(rel, fold('old') + fold('fresh')).join(), /decoder\.ts:10 folds/)
+    // A write through an alias of the pinned binding is not the pinned fold.
+    const aliased = fold('old', '{ out[k] = v; sink[k] = v }')
+    assert.match(violations(rel, aliased).join(), /decoder\.ts:4 folds/)
+    for (const kernel of ['kernel/x.ts', 'proof-kernel/x.ts', 'oracle-spec.ts']) {
+      const found = violations(`src/server/${kernel}`, fold('old'))
+      assert.equal(found.length, 2, found.join('\n'))
+      assert.match(found[0]!, /pins kernel file/)
+      assert.match(found[1]!, /folds runtime keys/)
+    }
+  })
+
   test('the prop-mirror detector flags a saved-value mirror and ignores reset or derived effects', () => {
     const parse = (src: string) =>
       ts.createSourceFile('f.tsx', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
