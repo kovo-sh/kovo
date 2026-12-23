@@ -145,9 +145,10 @@ export const invariant: RepoInvariant = {
       const text = ctx.read(file)
       for (const re of patterns) if (re.test(text)) out.push(`${file} must not match ${re}`)
     }
-    const ignore = ctx.read(DOCKERIGNORE)
+    // Whole-line match: a longer entry (`.github`, `build-cache`) or a comment never stands in for a required one.
+    const ignore = new Set(ctx.read(DOCKERIGNORE).split(/\r?\n/).map(line => line.trim()))
     for (const entry of IGNORED)
-      if (!ignore.includes(entry)) out.push(`${DOCKERIGNORE} is missing ${entry}`)
+      if (!ignore.has(entry)) out.push(`${DOCKERIGNORE} is missing ${entry}`)
     // Least privilege: the socket proxy refuses `docker exec` (HTTP 403), and the worker backend never needs it
     // (session IPC via the /kovo-ipc mount, in-band scratch reset).
     const proxy =
@@ -163,6 +164,7 @@ export const invariant: RepoInvariant = {
     clean: CLEAN,
     violating: {
       ...CLEAN,
+      [DOCKERIGNORE]: CLEAN[DOCKERIGNORE].replace('.git\n', '.github\n'),
       [COMPOSE]: CLEAN[COMPOSE].replace('EXEC: "0"', 'EXEC: "1"'),
       [SANDBOX_FILES[1]!]: "const args = ['exec', name, 'sh']\n",
     },
