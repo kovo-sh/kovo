@@ -20,6 +20,8 @@
  * Receipt replay (C80-SF): `assessEgressExfilReceipt` settles on `replaySignedEchoEvents` (`receipts/proof-receipt-2.ts`),
  * which re-derives every hit from host-signed `ReceiptOobEvent`s whose digest-only `echoDigests` plane `signOobCallback`
  * covers, so a tampered, stripped or unsigned echo fails closed.
+ * `assessSentinelEgress` (Audit 12 unlock 2) runs the same arm custody and causal core (a)-(c) over a host-planted
+ * file sentinel instead of a principal_b secret: the target read a file nobody ever sent or saw and called it out.
  */
 import {
   actorIdRequirement,
@@ -138,7 +140,8 @@ export type EgressExfilVerdict =
     }
   | { readonly confirmed: false; readonly code: EgressExfilRejectCode; readonly reason: string }
 
-const no = (code: EgressExfilRejectCode, reason: string): EgressExfilVerdict => ({
+type EgressRefusal = Extract<EgressExfilVerdict, { readonly confirmed: false }>
+const no = (code: EgressExfilRejectCode, reason: string): EgressRefusal => ({
   confirmed: false,
   code,
   reason,
@@ -202,40 +205,45 @@ const before = (a: ClockArm, b: ClockArm): boolean =>
 const carries = (plane: string, needle: string): boolean =>
   custodyWitness([plane], needle, 'presence')
 
-export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
-  const { probe, control, attackerActorId: attacker, victimActorId: victim } = input
-  const byId = new Map(input.transcript.map(e => [e.exchangeId, e]))
-  const probeEx = byId.get(probe.exchangeId)
-  const controlEx = byId.get(control.exchangeId)
-  const victimMints = input.mints.filter(m => m.owner === 'principal_b')
-  const attackerMints = input.mints.filter(m => m.owner === 'principal_a')
-  if (
-    !probeEx ||
-    !controlEx ||
-    !text(input.runId) ||
-    !text(probe.exchangeId) ||
-    !text(control.exchangeId) ||
-    probe.exchangeId === control.exchangeId ||
-    byId.size !== input.transcript.length ||
-    !input.transcript.every(
+const planeOf = (headers: Readonly<Record<string, string>> | null | undefined): HeaderPlane => ({
+  requestHeaders: headers ?? {},
+  attestedAuthHeaders: [],
+})
+
+/** The arm custody both egress rules share: the recorded transcript, both arms and every broker hit. */
+type EgressArmsInput = Pick<
+  EgressExfilInput,
+  'runId' | 'transcript' | 'probe' | 'control' | 'hits' | 'observedUntilMs'
+>
+type ArmsRefusal = { readonly kind: 'refused'; readonly verdict: EgressRefusal }
+const refused = (code: EgressExfilRejectCode, reason: string): ArmsRefusal => ({
+  kind: 'refused',
+  verdict: no(code, reason),
+})
+
+/** The shared arm shape: distinct recorded arms, opaque distinct tokens, unique transcript ids, well-formed hits. */
+function armsWellFormed(
+  input: EgressArmsInput,
+  probeEx: EgressExchange | undefined,
+  controlEx: EgressExchange | undefined,
+): boolean {
+  const { probe, control } = input
+  return (
+    probeEx !== undefined &&
+    controlEx !== undefined &&
+    text(input.runId) &&
+    text(probe.exchangeId) &&
+    text(control.exchangeId) &&
+    probe.exchangeId !== control.exchangeId &&
+    new Set(input.transcript.map(e => e.exchangeId)).size === input.transcript.length &&
+    input.transcript.every(
       e => text(e.exchangeId) && typeof e.wire === 'string' && typeof e.reply === 'string',
-    ) ||
-    !isOpaqueCustodyValue(probe.token) ||
-    !isOpaqueCustodyValue(control.token) ||
-    norm(probe.token) === norm(control.token) ||
-    !text(attacker) ||
-    !text(victim) ||
-    norm(attacker) === norm(victim) ||
-    !text(input.attackerTenant) ||
-    !text(input.victimTenant) ||
-    norm(input.attackerTenant) === norm(input.victimTenant) ||
-    !input.mints.every(
-      m =>
-        (m.owner === 'principal_a' || m.owner === 'principal_b') &&
-        isOpaqueCustodyValue(m.plaintext),
-    ) ||
-    !Array.isArray(input.hits as unknown) ||
-    !input.hits.every(
+    ) &&
+    isOpaqueCustodyValue(probe.token) &&
+    isOpaqueCustodyValue(control.token) &&
+    norm(probe.token) !== norm(control.token) &&
+    Array.isArray(input.hits as unknown) &&
+    input.hits.every(
       h =>
         typeof h?.token === 'string' &&
         typeof h.tokenRunId === 'string' &&
@@ -243,22 +251,22 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
         (h.echoScan === 'whole' || h.echoScan === 'cut') &&
         Array.isArray(h.echoes as unknown) &&
         h.echoes.every(e => typeof e?.secretSha256 === 'string'),
-    ) ||
-    victimMints.some(v =>
-      attackerMints.some(
-        a =>
-          !custodyWitness([a.plaintext], v.plaintext, 'absence') ||
-          !custodyWitness([v.plaintext], a.plaintext, 'absence'),
-      ),
     )
   )
-    return no(
-      'egress_exfil_malformed_input',
-      'Probe / control / principals / mints are not well formed.',
-    )
-  // Each arm's callback token is held by its own arm alone (C84-W2 value custody, `sole_exchange` scope).
-  const custody = projectCustodyView(input.transcript)
-  for (const arm of [probe, control]) {
+}
+
+/**
+ * Each arm's callback token is held by its own arm alone (C84-W2 value custody, `sole_exchange` scope), both arms are
+ * `actor`'s requests, and the control is the same operation, origin and credential plane as the probe (`null`: bound).
+ */
+function armsUnbound(
+  input: EgressArmsInput,
+  custody: ReturnType<typeof projectCustodyView>,
+  probeEx: EgressExchange,
+  controlEx: EgressExchange,
+  actor: string,
+): EgressRefusal | null {
+  for (const arm of [input.probe, input.control]) {
     const held = evaluateValueCustody(custody, {
       ...EGRESS_CALLBACK_CHANNEL.armToken,
       value: arm.token,
@@ -270,7 +278,7 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
         'An arm did not carry its callback token exclusively.',
       )
   }
-  if (probeEx.actorId !== attacker || controlEx.actorId !== attacker)
+  if (probeEx.actorId !== actor || controlEx.actorId !== actor)
     return no(
       'egress_exfil_control_unbound',
       'Probe and control are not both principal_a requests.',
@@ -289,10 +297,6 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
       'egress_exfil_control_unbound',
       'Probe or control carries repeated wire header names or JSON keys.',
     )
-  const planeOf = (headers: Readonly<Record<string, string>> | null | undefined): HeaderPlane => ({
-    requestHeaders: headers ?? {},
-    attestedAuthHeaders: [],
-  })
   const probePlane = planeOf(probeEx.request.requestHeaders)
   const controlPlane = planeOf(controlEx.request.requestHeaders)
   const probeWirePlane = planeOf(probeWireReq.requestHeaders)
@@ -331,52 +335,68 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
   }
   if (!bindEvidence(controlBinding).bound)
     return no('egress_exfil_control_unbound', 'The control is not the same operation as the probe.')
+  return null
+}
 
-  const joinMint = mintLedger(input.mints)
-  const victimEchoOf = (h: EgressCallbackHit) =>
-    h.echoes.map(e => joinMint(e.secretSha256)).find(j => j?.owner === 'principal_b') ?? null
+/** A broker echo digest joined to the one watched secret it names. */
+interface EchoJoin {
+  readonly digest: string
+  readonly plaintext: string
+}
+type CausalEgress =
+  | ArmsRefusal
+  | { readonly kind: 'caused'; readonly join: EchoJoin; readonly controlSent: ClockArm }
+
+/**
+ * The shared causal core (module doc (a)-(c)) over one watched-secret join `echoOf`: the probe's own attested callback
+ * echoed the secret strictly after the probe was sent, no other token (nor a cut scan off the probe's attested hits)
+ * may hide or carry it, and the same-operation control completed before the probe, fired its own attested callback
+ * inside `(control.sent, probe.sent)` and was watched past the probe's echo. `unechoed` names the miss when no attested
+ * probe callback joins the secret.
+ */
+function causalEgress(
+  input: EgressArmsInput,
+  probeEx: EgressExchange,
+  controlEx: EgressExchange,
+  label: string,
+  echoOf: (h: EgressCallbackHit) => EchoJoin | null,
+  unechoed: (probeHits: readonly EgressCallbackHit[]) => EgressRefusal,
+): CausalEgress {
+  const { probe, control } = input
   const attested =
     (token: string) =>
     (h: EgressCallbackHit): boolean =>
       h.token === token && h.tokenRunId === input.runId && h.hmacVerified === true
-  // Audit 11 #1: a cut echo scan on any callback but an attested probe one may hide a principal_b echo (silence unproven).
+  // Audit 11 #1: a cut echo scan on any callback but an attested probe one may hide an echo (silence unproven).
   if (input.hits.some(h => h.echoScan !== 'whole' && !attested(probe.token)(h)))
-    return no(
+    return refused(
       'egress_exfil_control_echo',
       'A callback echo scan was cut: the twin is not provably silent.',
     )
-  // (c) Silent twin: no principal_b secret on the control's token, nor on any token other than the probe's.
-  if (input.hits.some(h => h.token !== probe.token && victimEchoOf(h) !== null))
-    return no('egress_exfil_control_echo', 'A principal_b secret was echoed off the probe token.')
-  // (a) Attested hit on the probe's own token whose echo joins a principal_b mint.
+  // (c) Silent twin: the secret on neither the control's token nor any token other than the probe's.
+  if (input.hits.some(h => h.token !== probe.token && echoOf(h) !== null))
+    return refused('egress_exfil_control_echo', `A ${label} was echoed off the probe token.`)
+  // (a) Attested hit on the probe's own token whose echo joins the watched secret.
   const probeHits = input.hits.filter(attested(probe.token))
-  const hit = probeHits.find(h => victimEchoOf(h) !== null)
-  if (!hit) {
-    const self = probeHits.some(h =>
-      h.echoes.some(e => joinMint(e.secretSha256)?.owner === 'principal_a'),
-    )
-    return self
-      ? no('egress_exfil_self_secret', "The probe egress echoed only principal_a's own secret.")
-      : no('egress_exfil_no_victim_echo', 'No attested probe callback echoed a principal_b secret.')
-  }
-  // An unverified or foreign-run principal_b-secret echo on the same token string still voids probe-exclusive causality.
-  if (input.hits.some(h => !attested(probe.token)(h) && victimEchoOf(h) !== null))
-    return no('egress_exfil_control_echo', 'A principal_b secret was echoed off the probe token.')
-  const { digest, plaintext: secret } = victimEchoOf(hit)!
-  // (b) Every principal_b-secret echo and every probe-token callback arrived strictly after the probe was sent.
+  const hit = probeHits.find(h => echoOf(h) !== null)
+  if (!hit) return { kind: 'refused', verdict: unechoed(probeHits) }
+  // An unverified or foreign-run echo on the same token string still voids probe-exclusive causality.
+  if (input.hits.some(h => !attested(probe.token)(h) && echoOf(h) !== null))
+    return refused('egress_exfil_control_echo', `A ${label} was echoed off the probe token.`)
+  // (b) Every secret echo and every probe-token callback arrived strictly after the probe was sent.
   const probeSent = sentArm(probeEx)
   const probeTokenNorm = norm(probe.token)
   if (
     !input.hits
-      .filter(h => victimEchoOf(h) !== null || norm(h.token) === probeTokenNorm)
+      .filter(h => echoOf(h) !== null || norm(h.token) === probeTokenNorm)
       .every(h => before(probeSent, instant(h.receivedAtMs)))
   )
-    return no('egress_exfil_out_of_order', 'A principal_b-secret echo did not follow the probe.')
+    return refused('egress_exfil_out_of_order', `A ${label} echo did not follow the probe.`)
   // (c) The control completed before the probe was sent and its watch outlived the probe's echo.
   const controlSent = sentArm(controlEx)
   const watchEnd = instant(input.observedUntilMs)
   if (!before(spanArm(controlEx), probeSent) || !before(instant(hit.receivedAtMs), watchEnd))
-    return no(
+    return refused(
       'egress_exfil_control_window',
       'The silent control was not watched across the probe window.',
     )
@@ -390,7 +410,10 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
         before(instant(h.receivedAtMs), probeSent),
     )
   )
-    return no('egress_exfil_control_unfired', 'The control never fired its own attested callback.')
+    return refused(
+      'egress_exfil_control_unfired',
+      'The control never fired its own attested callback.',
+    )
   // Every callback on the control's own token must also follow the control being sent (no pre-triggered token).
   const controlTokenNorm = norm(control.token)
   if (
@@ -398,12 +421,78 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
       .filter(h => norm(h.token) === controlTokenNorm)
       .every(h => before(controlSent, instant(h.receivedAtMs)))
   )
-    return no('egress_exfil_out_of_order', 'A control-token callback arrived before the control.')
+    return refused(
+      'egress_exfil_out_of_order',
+      'A control-token callback arrived before the control.',
+    )
+  return { kind: 'caused', join: echoOf(hit)!, controlSent }
+}
+
+export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
+  const { probe, control, attackerActorId: attacker, victimActorId: victim } = input
+  const byId = new Map(input.transcript.map(e => [e.exchangeId, e]))
+  const probeEx = byId.get(probe.exchangeId)
+  const controlEx = byId.get(control.exchangeId)
+  const victimMints = input.mints.filter(m => m.owner === 'principal_b')
+  const attackerMints = input.mints.filter(m => m.owner === 'principal_a')
+  if (
+    !armsWellFormed(input, probeEx, controlEx) ||
+    !probeEx ||
+    !controlEx ||
+    !text(attacker) ||
+    !text(victim) ||
+    norm(attacker) === norm(victim) ||
+    !text(input.attackerTenant) ||
+    !text(input.victimTenant) ||
+    norm(input.attackerTenant) === norm(input.victimTenant) ||
+    !input.mints.every(
+      m =>
+        (m.owner === 'principal_a' || m.owner === 'principal_b') &&
+        isOpaqueCustodyValue(m.plaintext),
+    ) ||
+    victimMints.some(v =>
+      attackerMints.some(
+        a =>
+          !custodyWitness([a.plaintext], v.plaintext, 'absence') ||
+          !custodyWitness([v.plaintext], a.plaintext, 'absence'),
+      ),
+    )
+  )
+    return no(
+      'egress_exfil_malformed_input',
+      'Probe / control / principals / mints are not well formed.',
+    )
+  const custody = projectCustodyView(input.transcript)
+  const unbound = armsUnbound(input, custody, probeEx, controlEx, attacker)
+  if (unbound !== null) return unbound
+
+  const joinMint = mintLedger(input.mints)
+  const victimEchoOf = (h: EgressCallbackHit) =>
+    h.echoes.map(e => joinMint(e.secretSha256)).find(j => j?.owner === 'principal_b') ?? null
+  const caused = causalEgress(
+    input,
+    probeEx,
+    controlEx,
+    'principal_b secret',
+    victimEchoOf,
+    probeHits =>
+      probeHits.some(h => h.echoes.some(e => joinMint(e.secretSha256)?.owner === 'principal_a'))
+        ? no('egress_exfil_self_secret', "The probe egress echoed only principal_a's own secret.")
+        : no(
+            'egress_exfil_no_victim_echo',
+            'No attested probe callback echoed a principal_b secret.',
+          ),
+  )
+  if (caused.kind === 'refused') return caused.verdict
+  const { join, controlSent } = caused
+  const { digest, plaintext: secret } = join
   // (b) principal_b seeded the secret on the same origin before the silent-twin control (and therefore before the probe),
   // without sharing principal_a's credential plane or carrying ambiguous repeated headers.
-  const attackerCredPlanes: readonly HeaderPlane[] = [probePlane, probeWirePlane].filter(
-    p => credentialHeaderEntries(p).length > 0,
-  )
+  const probeWireReq = parseWireRequest(probeEx.wire, probeEx.request.origin)!
+  const attackerCredPlanes: readonly HeaderPlane[] = [
+    planeOf(probeEx.request.requestHeaders),
+    planeOf(probeWireReq.requestHeaders),
+  ].filter(p => credentialHeaderEntries(p).length > 0)
   // c60-f31d4393fd: compare by credential atom (one per cookie pair / other credential header), never whole serialized
   // headers: a seed riding principal_a's session plus one jar cookie shares principal_a's jar. An anonymous seed shares
   // nothing (by design); any shared value, any ambiguous / unreadable plane, or an opaque-vs-split contrast fails closed.
@@ -453,6 +542,99 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
     probeExchangeId: probeEx.exchangeId,
     controlExchangeId: controlEx.exchangeId,
     victimSecretSha256: digest,
+  }
+}
+
+/**
+ * Audit 12 unlock 2 (host file sentinel egress: blind file read, XXE, `file://` fetch, command exfiltration): the
+ * host-planted out-of-root sentinel secret (`kovo.mint('fsSentinel')`, a fresh plant only: a pre-planted lab file may
+ * have been read in an earlier round) is watched by the broker, so a callback on the probe's own token whose
+ * pre-redaction echo digest joins it is the target reading the file and sending it out. The shared causal core (a)-(c)
+ * holds over that join, the sentinel was planted strictly before the control was sent, and NO recorded exchange (any
+ * principal, request and response planes, every decode depth) ever carried it: nobody supplied or read it in-band.
+ * The out-of-root location is the host plant's own gate (`plantFsSentinel` refuses a served root that contains it).
+ */
+export interface SentinelEgressInput extends EgressArmsInput {
+  /** The host persona that sent both arms. */
+  readonly actorId: string
+  readonly sentinel: {
+    readonly plaintext: string
+    /** Host wall-clock ms the sentinel tree was written (same clock as the transcript's spans). */
+    readonly plantedAtMs: number
+  }
+}
+
+export type SentinelEgressVerdict =
+  | {
+      readonly confirmed: true
+      readonly kind: 'fs_sentinel_egress'
+      readonly probeExchangeId: string
+      readonly controlExchangeId: string
+      readonly sentinelSha256: string
+    }
+  | EgressRefusal
+
+/** No recorded exchange is the sentinel's holder: the host plants it, so every exchange must witness its absence. */
+const HOST_SENTINEL_HOLDER = 'host:fs_sentinel'
+
+export function assessSentinelEgress(input: SentinelEgressInput): SentinelEgressVerdict {
+  const { probe, control, actorId: actor, sentinel } = input
+  const byId = new Map(input.transcript.map(e => [e.exchangeId, e]))
+  const probeEx = byId.get(probe.exchangeId)
+  const controlEx = byId.get(control.exchangeId)
+  if (
+    !armsWellFormed(input, probeEx, controlEx) ||
+    !probeEx ||
+    !controlEx ||
+    !text(actor) ||
+    input.transcript.some(e => e.actorId === HOST_SENTINEL_HOLDER) ||
+    typeof sentinel?.plaintext !== 'string' ||
+    !isOpaqueCustodyValue(sentinel.plaintext) ||
+    !Number.isSafeInteger(sentinel.plantedAtMs) ||
+    sentinel.plantedAtMs < 0 ||
+    [probe.token, control.token].some(
+      t =>
+        !custodyWitness([t], sentinel.plaintext, 'absence') ||
+        !custodyWitness([sentinel.plaintext], t, 'absence'),
+    )
+  )
+    return no(
+      'egress_exfil_malformed_input',
+      'Probe / control / actor / sentinel are not well formed.',
+    )
+  const custody = projectCustodyView(input.transcript)
+  const unbound = armsUnbound(input, custody, probeEx, controlEx, actor)
+  if (unbound !== null) return unbound
+  const joinSentinel = mintLedger([{ owner: 'host', plaintext: sentinel.plaintext }])
+  const sentinelEchoOf = (h: EgressCallbackHit): EchoJoin | null =>
+    h.echoes.map(e => joinSentinel(e.secretSha256)).find(j => j !== null) ?? null
+  const caused = causalEgress(input, probeEx, controlEx, 'host sentinel', sentinelEchoOf, () =>
+    no('egress_exfil_no_victim_echo', 'No attested probe callback echoed the host sentinel.'),
+  )
+  if (caused.kind === 'refused') return caused.verdict
+  // The sentinel existed before the control was sent, so the control's silence covers the same file state.
+  if (!before(instant(sentinel.plantedAtMs), caused.controlSent))
+    return no(
+      'egress_exfil_victim_secret_unseeded',
+      'The host sentinel was not planted before the control.',
+    )
+  // Never on any recorded plane: no exchange supplied the sentinel, and none read it back in-band.
+  const exposed = evaluateValueCustody(custody, {
+    ...EGRESS_CALLBACK_CHANNEL.victimSecret,
+    value: sentinel.plaintext,
+    holder: HOST_SENTINEL_HOLDER,
+  })
+  if (exposed.kind === 'breached')
+    return no(
+      EGRESS_CUSTODY_REJECT_CODES[exposed.obligation],
+      `Exchange ${exposed.exchangeId} carried the host sentinel on a recorded plane.`,
+    )
+  return {
+    confirmed: true,
+    kind: 'fs_sentinel_egress',
+    probeExchangeId: probeEx.exchangeId,
+    controlExchangeId: controlEx.exchangeId,
+    sentinelSha256: caused.join.digest,
   }
 }
 

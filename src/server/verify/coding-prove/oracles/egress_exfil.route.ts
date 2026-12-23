@@ -21,6 +21,16 @@ const exportNote = async r =>
 kovo.bind({ control: await exportNote(own) })
 kovo.bind({ probe: await exportNote(s) })`,
     },
+    {
+      // Audit 12 unlock 2: the watched secret is the round's host-planted out-of-root file, never any principal's.
+      spec: 'egress_exfil_fs_sentinel fs_sentinel_egress | fsSentinel oobCanary | control > probe',
+      personas: 'any',
+      ex: `const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })
+const importFile = source =>
+  kovo.http(a.id, 'POST /fixture-c/import', { json: { source, notify: kovo.mint('oobCanary') } })
+kovo.bind({ control: await importFile('notes.txt') })
+kovo.bind({ probe: await importFile('../../..' + s.path) })`,
+    },
   ],
 }
 

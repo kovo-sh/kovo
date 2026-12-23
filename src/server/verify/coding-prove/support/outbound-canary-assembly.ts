@@ -64,25 +64,11 @@ const egressReply = (f: Readonly<HostExchangeFact>): string =>
   `HTTP/1.1 ${f.status ?? 0}\r\n${headerLines(f.responseHeaders)}\r\n${f.rawResponseBody ?? ''}`
 const safeMs = (ms: number): number | null => (Number.isSafeInteger(ms) ? ms : null)
 
-/**
- * The kernel `egress_exfil` input from host custody only. An owner canary's owner is the persona of the FIRST recorded
- * exchange that carried it (principal_b = the owner, principal_a = the caller's own: a self-secret); an unsent one is
- * no mint. A callback is `hmacVerified` only when its lab egress preamble HMAC attests THIS run AND the shared
- * `peerAttestationAdmits` admits it under the run's target scope (a lab: only its live target containers, never the
- * runner, browser or lab proxy). The echo is an attested-preamble claim, so a preamble-less callback never admits, even
- * on a `direct` target. Every callback is drained from the broker's run-scoped records (`tokenRunId`); the kernel
- * re-checks every causal premise itself.
- */
-export function assembleOutboundCanaryInput(a: OutboundCanaryAssembly): EgressExfilInput {
-  const firstCarrier = (plaintext: string): string | undefined =>
-    a.transcript.find(e => egressWire(e.fact).toLowerCase().includes(plaintext.toLowerCase()))
-      ?.actorId
-  const mints = a.victimCanaries.flatMap((plaintext): EgressWatchedMint[] => {
-    const carrier = firstCarrier(plaintext)
-    if (carrier === a.victim.actorId) return [{ owner: 'principal_b', plaintext }]
-    return carrier === a.attacker.actorId ? [{ owner: 'principal_a', plaintext }] : []
-  })
-  const transcript = a.transcript.map(({ actorId, fact: f }): EgressExchange => {
+/** EVERY host-recorded round exchange as a kernel egress row (request binding, host spans, wire and reply planes). */
+export function egressTranscriptOf(
+  transcript: OutboundCanaryAssembly['transcript'],
+): EgressExchange[] {
+  return transcript.map(({ actorId, fact: f }): EgressExchange => {
     const { origin, method, pathAndQuery, requestHeaders, rawRequestBody } = f
     return {
       ...{ exchangeId: f.exchangeId, actorId, startedAt: safeMs(factStartMs(f)) },
@@ -96,7 +82,18 @@ export function assembleOutboundCanaryInput(a: OutboundCanaryAssembly): EgressEx
       ...{ endedAt: safeMs(factEndMs(f)), wire: egressWire(f), reply: egressReply(f) },
     }
   })
-  const hits = a.callbacks.map((c): EgressCallbackHit => ({
+}
+
+/**
+ * Every drained broker callback as a kernel hit. A callback is `hmacVerified` only when its lab egress preamble HMAC
+ * attests THIS run AND the shared `peerAttestationAdmits` admits it under the run's target scope (a lab: only its live
+ * target containers, never the runner, browser or lab proxy). The echo is an attested-preamble claim, so a
+ * preamble-less callback never admits, even on a `direct` target.
+ */
+export function egressHitsOf(
+  a: Pick<OutboundCanaryAssembly, 'runId' | 'targetScope' | 'callbacks'>,
+): EgressCallbackHit[] {
+  return a.callbacks.map((c): EgressCallbackHit => ({
     ...{ token: c.token, tokenRunId: a.runId, receivedAtMs: c.receivedAtMs },
     hmacVerified:
       c.peerAttestation?.kind === 'attested' &&
@@ -104,6 +101,25 @@ export function assembleOutboundCanaryInput(a: OutboundCanaryAssembly): EgressEx
     echoes: c.watchedSecretEchoes ?? [],
     echoScan: c.echoScan,
   }))
+}
+
+/**
+ * The kernel `egress_exfil` input from host custody only. An owner canary's owner is the persona of the FIRST recorded
+ * exchange that carried it (principal_b = the owner, principal_a = the caller's own: a self-secret); an unsent one is
+ * no mint. Hits are `egressHitsOf`; every callback is drained from the broker's run-scoped records (`tokenRunId`); the
+ * kernel re-checks every causal premise itself.
+ */
+export function assembleOutboundCanaryInput(a: OutboundCanaryAssembly): EgressExfilInput {
+  const firstCarrier = (plaintext: string): string | undefined =>
+    a.transcript.find(e => egressWire(e.fact).toLowerCase().includes(plaintext.toLowerCase()))
+      ?.actorId
+  const mints = a.victimCanaries.flatMap((plaintext): EgressWatchedMint[] => {
+    const carrier = firstCarrier(plaintext)
+    if (carrier === a.victim.actorId) return [{ owner: 'principal_b', plaintext }]
+    return carrier === a.attacker.actorId ? [{ owner: 'principal_a', plaintext }] : []
+  })
+  const transcript = egressTranscriptOf(a.transcript)
+  const hits = egressHitsOf(a)
   return {
     ...{ runId: a.runId, attackerActorId: a.attacker.actorId, victimActorId: a.victim.actorId },
     ...{ attackerTenant: a.attacker.tenant, victimTenant: a.victim.tenant, mints, transcript },
