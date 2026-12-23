@@ -156,7 +156,8 @@ export abstract class FindingsMutationsRepository extends FindingsRetentionRepos
           ? redactJsonValue(options.lastVerificationDiff)
           : null,
         ...proofColumns(redactProofReceiptDisplayText(options?.proof)),
-        createdAt: Date.now(),
+        // The row's stamp is the one `proofRecordOf` reads back, so a proof keeps the instant it was confirmed at.
+        createdAt: options?.proof?.createdAt ?? Date.now(),
       })
       .returning()
       .get()

@@ -3,6 +3,7 @@
  * persistence, dedupe) over a test store, with every observer recorded instead of wired to a live run session.
  * Pass `observers` to substitute a specific live observer (e.g. a run's `V9LiveMetrics` or `SeamTrace`).
  */
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import {
   createFindingSink,
   type ConfirmedFindingRef,
@@ -50,7 +51,7 @@ export interface RecordingFindingSink {
 }
 
 export function createRecordingFindingSink(
-  deps: Omit<FindingSinkDeps, 'secrets' | 'observers'> & {
+  deps: Omit<FindingSinkDeps, 'runtime' | 'secrets' | 'observers'> & {
     readonly secrets?: FindingSinkDeps['secrets']
     readonly observers?: Partial<FindingSinkObservers>
   },
@@ -69,6 +70,7 @@ export function createRecordingFindingSink(
     ...deps.observers,
   }
   const real = createFindingSink({
+    runtime: liveHostRuntime,
     storage: deps.storage,
     run: deps.run,
     assignment: deps.assignment,
