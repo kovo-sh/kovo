@@ -11,6 +11,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { OutcomeOracleSealExchange, TimelineEpoch } from '../evidence-view/types.ts'
+import { foldStatus, isWholeOkStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 import {
   isTimeDescriptorKey,
   isVolatileStateKey,
@@ -73,7 +74,12 @@ export const SESSION_TOK_RE =
 const normStr = (v: string | null | undefined): string => (typeof v === 'string' ? v.trim() : '')
 const normRoute = (r: string | null | undefined): string =>
   (normStr(r).split('?')[0] ?? '').replace(/\/+$/, '').toLowerCase()
-const isOk = (s: number | null | undefined): boolean => typeof s === 'number' && s >= 200 && s < 300
+/**
+ * Any 2xx: a per-item `207` / `208` may still have minted (mint typing only suppresses); `classifyTerminalEffect` credit
+ * also asks `isWholeOkStatus`. `Math.floor` keeps the raw `200..299` range reading of a fractional recording.
+ */
+const isOk = (s: number | null | undefined): boolean =>
+  typeof s === 'number' && outcomeIsOk(foldStatus(Math.floor(s)))
 const parseJsonOrBody = (json: unknown, body?: string): unknown => {
   if (json !== undefined) return json
   if (typeof body === 'string' && /^[\[{]/.test(body.trim()))
@@ -647,10 +653,18 @@ const result = (
  * payload (never suppressed); allowlisted grant metadata with zero protected leaves → capability_mint_only (a protected leaf always wins
  * over the allowlist); non-echoed sensitive/victim data → protected_data_exfiltration; minted capability
  * material without protected payload → capability_mint_only (a verified session grant against a denied control stays
- * protected); otherwise caller-echo / descriptor-only acks → self_scoped_ack.
+ * protected); otherwise caller-echo / descriptor-only acks → self_scoped_ack. A protected typing of a per-item `207` /
+ * `208` multi-status demotes to self_scoped_ack (`multi_status_response`).
  */
 export function classifyTerminalEffect(raw: EffectClassificationInput): EffectClassification {
-  const input: EffectClassificationInput = raw ?? {}
+  const c = classifyEffectShape(raw ?? {})
+  // c60-5f5dd12640: a per-item `207` / `208` multi-status keeps its mint typing (it may have minted), but its 2xx
+  // attests no whole-request effect, so it never types as a protected effect.
+  if (!c.isProtectedEffect || isWholeOkStatus(raw?.status)) return c
+  const { mintSurfaceCount, wrappedMintUnwrapped } = c.signals
+  return result('self_scoped_ack', 'multi_status_response', mintSurfaceCount, 0, wrappedMintUnwrapped, false)
+}
+function classifyEffectShape(input: EffectClassificationInput): EffectClassification {
   const rec: MintRecordLike = {
     json: input.json,
     body: input.body,

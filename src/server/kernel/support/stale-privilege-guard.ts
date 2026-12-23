@@ -30,6 +30,7 @@ import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
 import { isHttp2xx as is2xx, isHttpAuthDenied as isDeniedStatus } from '../fact-graph/predicates.ts'
+import { isWholeOkStatus } from './typed-outcome.ts'
 import { normalizeGuardPath } from '../../v8-oracle-families.ts'
 import { isSignatureCarrierKey } from '../invariants/crypto-forgery.ts'
 import { decodeEntryRequest, protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
@@ -543,14 +544,14 @@ export function evaluateStalePrivilegeUseGuard<T extends StalePrivilegeEntry>(
     p.temporalOracleConfirmed &&
     Boolean(rev && prim && sec) &&
     cited.has(rev!.exchangeId) &&
-    is2xx(rev!.step.status) &&
+    isWholeOkStatus(rev!.step.status) &&
     !reads(rev!) &&
     revBound &&
     isDeniedStatus(prim!.step.status) &&
-    is2xx(sec!.step.status) &&
+    isWholeOkStatus(sec!.step.status) &&
     order.before(rev!, prim!) &&
     order.before(rev!, sec!) &&
-    (!base || (is2xx(base.step.status) && order.before(base, rev!))) &&
+    (!base || (isWholeOkStatus(base.step.status) && order.before(base, rev!))) &&
     secReplaysRevoked &&
     effectOk &&
     (sec!.exchangeId === term.exchangeId || reads(sec!) || independentRb)

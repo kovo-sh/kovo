@@ -142,7 +142,11 @@ export function isSubstantive(value: unknown): boolean {
   return substantiveAt(value, 0)
 }
 
-/** Map an HTTP status alone onto a semantic outcome (2xx/3xx -> `ok`). */
+/**
+ * Map an HTTP status alone onto a semantic outcome (2xx/3xx -> `ok`). A per-item `207` / `208` multi-status stays `ok`
+ * here (a veto reader must still see it may have succeeded); kernel credit additionally requires the whole-request
+ * `isWholeOkStatus` reading (c60-5f5dd12640), so this `ok` never credits a multi-status on its own.
+ */
 export function outcomeFromHttpStatus(status: number): SemanticOutcome {
   if (isHttpAuthDeniedStatus(status)) return 'denied'
   if (status === 404 || status === 410) return 'not_found'
