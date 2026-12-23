@@ -132,7 +132,9 @@ export function formatInjectedRulesSection(rules: RuleFile[], maxBytes = Infinit
  * naming one literally is refused (`autofixOwnedLeaseRefusal`), a bot-only write is exempt from DAG_LEASE_VIOLATION
  * (`withAutofixRegenerated`), and a held companion copy never makes a `sibling_collision`. Only the manifest bytes are
  * exempt: every confirmation-kernel lane file keeps the `--allow-kernel` + R3-05 rule (the landing gate reads the lane
- * from the landing repo's manifest, never the branch's), and the manifest itself keeps its `kernelOptIn` rule.
+ * from the landing repo's manifest, never the branch's), and the manifest itself keeps its `kernelOptIn` rule. A branch
+ * landing on a non-main `--target-branch` never reaches the train: the host rebuilds them there as the same bot commit
+ * (dispatch-target-manifest-regen.mts, before the pre-merge lanes).
  */
 export const KERNEL_MANIFEST_LEASE_PATH = 'scripts/kernel-manifest.json'
 export const MERGE_REGENERATED_SHARED_MANIFESTS: readonly string[] = Object.freeze([

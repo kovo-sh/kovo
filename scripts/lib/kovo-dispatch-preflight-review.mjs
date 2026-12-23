@@ -49,6 +49,7 @@ import {
 } from './merge-infra-verdict.mts'
 import { gateRangeBase } from './kovo-dispatch-target-ref.mts'
 import { preflightGateCauseLines } from './preflight-gate-cause.mts'
+import { regenTargetManifests } from './dispatch-target-manifest-regen.mts'
 import {
   PREFLIGHT_GATE_CMD,
   PREFLIGHT_TAIL_LINES,
@@ -667,6 +668,16 @@ export function runTargetPreflightGate(job, deps) {
   return { ok: true, head, base }
 }
 
+/** dispatch-target-manifest-regen.mts on the job worktree (re-attached when absent) for its landing ref. */
+function regenJobTargetManifests(job, deps) {
+  const { repoRoot, env = process.env, say = () => {} } = deps
+  const spawnSync = deps.spawnSync ?? nodeSpawnSync
+  const exists = deps.exists ?? existsSync
+  const attach = () =>
+    ensureWorktree(job, { repoRoot, env, spawnSync, exists }) ? job.localWorktree : null
+  return regenTargetManifests({ target: preflightReviewBase(job), attach, env, say })
+}
+
 /**
  * The pre-merge chain outcome (ADT): a passing chain ALWAYS names the one head every lane's gates + reviews ran on.
  *   { kind: 'ok', ok: true, head, base?, noted?, repaired?, kernelFiles? }
@@ -693,7 +704,8 @@ const failedOutcome = r => ({ ...r, kind: 'failed', ok: false })
 /**
  * The job-done pre-merge seam (`runJobDone` deps.runKernelReview): R3-05 kernel lane first (it may add
  * Reviewed-by commits), then the preflight review binds its note to the final head, or (int-branch landings
- * without the review) the gate-only `runTargetPreflightGate` fails the row fast. A head that moved past the
+ * without the review) the gate-only `runTargetPreflightGate` fails the row fast. A non-main landing first gets its
+ * merge-regenerated manifests rebuilt by the host (`chains.regen`, dispatch-target-manifest-regen.mts). A head that moved past the
  * R3-05-passed head (preflight self-repair) gets the R3-05 lane re-run on it; a re-run that moves the head
  * again, or any branch tip no lane ran on, is `needs-review` (fail closed). `chains.head` reads the branch tip.
  */
@@ -727,6 +739,16 @@ export function runPreMergeChain(job, deps, chains = {}) {
     if (r.head != null && r.head !== head)
       return unattested(job, head, reviewedHead ?? r.head, `lane passed on ${short(r.head)}`, say)
     return { ...r, kind: 'ok', ok: true, head }
+  }
+  if (next) {
+    // A non-main target never passes through the merge train: the host regenerates its shared manifests first, so
+    // the R3-05 lane and the gate's kernel guards judge an accurate manifest (main: `strict-main`, untouched).
+    const regen = (chains.regen ?? regenJobTargetManifests)(job, deps)
+    if (regen.kind === 'failed')
+      return failedOutcome({
+        detail: job.preflightReview ? PREFLIGHT_REVIEW_FAILED : PREFLIGHT_GATE_FAILED,
+        reason: regen.reason,
+      })
   }
   if (!kernelLane) return next ? bind(next(job, deps), null) : { kind: 'skipped', ok: true }
   const k = bind(kernel(job, deps), null)
