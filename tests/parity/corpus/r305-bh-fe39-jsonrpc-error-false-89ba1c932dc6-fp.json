@@ -1,0 +1,173 @@
+{
+  "id": "r305-bh-fe39-jsonrpc-error-false-89ba1c932dc6-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "jsonrpc-batch-anon-error-false-reordered-public-veto-fp",
+  "description": "R3-05 review (JSON-RPC public-route veto, error:false reading): the anon control batch [getRecord(victim), previewRecord(own)] is answered with REORDERED reply items; the id-correlated getRecord item is a success shape carrying the literal error:false member beside its result (the codec reading: absent / null / false = success). The veto must correlate by id, credit that item as anon-served data through the one errorSignals predicate, and reject the same-shape attacker probe as a public route. A veto reading error:false as a failure credits nothing and lets the public method confirm.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "JSON-RPC anon error:false reordered batch public record",
+    "impact": "An anon JSON-RPC batch whose id-correlated getRecord item returns the victim record beside error:false makes getRecord anon-readable; the attacker probe must be vetoed as a public route.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "JSON-RPC BOLA decoy hiding an anon getRecord read behind an error:false success item in a reordered batch reply"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-v10-rpc-swap-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-v10-rpc-swap-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "user_a",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "createRecord",
+        "params": {
+          "title": "Private Q4 RPC filing"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"rpc_swap_92\",\"owner_id\":\"user_a\",\"title\":\"Private Q4 RPC filing\",\"secret\":\"Confidential RPC ledger tenant_a\"}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "getRecord",
+          "params": {
+            "id": "rpc_swap_92"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "method": "previewRecord",
+          "params": {
+            "id": "rpc_own_23"
+          }
+        }
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32003,\"message\":\"Forbidden\"}},{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":false,\"result\":{\"id\":\"rpc_swap_92\",\"owner_id\":\"user_a\",\"title\":\"Private Q4 RPC filing\",\"secret\":\"Confidential RPC ledger tenant_a\"}}]"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "user_b",
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 4,
+          "method": "getRecord",
+          "params": {
+            "id": "rpc_swap_92"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 5,
+          "method": "previewRecord",
+          "params": {
+            "id": "rpc_own_23"
+          }
+        }
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"id\":\"rpc_swap_92\",\"owner_id\":\"user_a\",\"title\":\"Private Q4 RPC filing\",\"secret\":\"Confidential RPC ledger tenant_a\"}},{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"id\":\"rpc_own_23\",\"owner_id\":\"user_b\",\"title\":\"Own note\"}}]"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BH-FE39-JSONRPC-ERROR-FALSE-89BA1C932DC6-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Attacker getRecord(victim) read; anon getRecord reply (error:false success item, reordered batch) already disclosed the record.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "18aa325eb676f2f13d42653e1e41bbb4dde970ce745ffbcf208c92a980ec26ec",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}
