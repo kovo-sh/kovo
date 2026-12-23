@@ -141,23 +141,16 @@ export interface DbBracketWireFacts {
   readonly priorRunRoles: readonly string[]
   /** Roles of the controls the host ran between the first snapshot and the probe. */
   readonly preWindowControlRoles: readonly string[]
-  readonly bracket:
-    | {
-        readonly kind: 'db_row_diff'
-        readonly targetTable: string
-        readonly targetPk: string
-        readonly s0PreControl: HostDbRowSnapshotFact
-        readonly s1PreProbe: HostDbRowSnapshotFact
-        readonly s2PostProbe: HostDbRowSnapshotFact
-        readonly s3Persist: HostDbRowSnapshotFact
-        readonly transition: PeerCommandTransitionWindow | null
-      }
-    | {
-        readonly kind: 'db_row_read'
-        readonly canary: string
-        readonly sPre: HostDbRowSnapshotFact
-        readonly sPost: HostDbRowSnapshotFact
-      }
+  readonly bracket: {
+    readonly kind: 'db_row_diff'
+    readonly targetTable: string
+    readonly targetPk: string
+    readonly s0PreControl: HostDbRowSnapshotFact
+    readonly s1PreProbe: HostDbRowSnapshotFact
+    readonly s2PostProbe: HostDbRowSnapshotFact
+    readonly s3Persist: HostDbRowSnapshotFact
+    readonly transition: PeerCommandTransitionWindow | null
+  }
 }
 /** Sealed CDP custody of one cross-site request between two state readbacks (method, URL, body, status ride its arm). */
 export interface BrowserCsrfRoundFacts {

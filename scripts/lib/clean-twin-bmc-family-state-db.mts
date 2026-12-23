@@ -279,7 +279,7 @@ const samePath = (a: Exchange, b: Exchange): boolean =>
 function dbCleanTwin(t: BoundedTrace<DbBracketWireFacts>): CleanTwinExpectation {
   const { bracket: b, originQuiesce: q, grantPremise, priorRunRoles } = t.wireFacts
   const [probe, ctrl, peerOwn] = ['probe', 'ctrl', 'peerOwn'].map(role => armOf(t, role))
-  if (!probe || !ctrl || b.kind !== 'db_row_diff') return malformed('an arm is not in the round')
+  if (!probe || !ctrl) return malformed('an arm is not in the round')
   const reads = [b.s0PreControl, b.s1PreProbe, b.s2PostProbe, b.s3Persist]
   const judged = reads.map(s =>
     rowsOf(s).find(r => r.table === b.targetTable && r.pk === b.targetPk),

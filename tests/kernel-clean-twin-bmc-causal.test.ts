@@ -2,7 +2,7 @@
 /**
  * The causal tenancy, RBAC and grant-window family of the bounded model checker (`clean-twin-bmc-family-causal.mts`),
  * end to end on the real kernel: every constructed cell is realized and judged by its own guard, every paired positive
- * confirms, and each live false positive on `main` is pinned by a witness that replays.
+ * confirms, and no false positive is pinned live.
  *
  * A seeded regression never edits the kernel: when the real kernel rejects a round only through the veto under test, the
  * round is re-judged with that one fact repaired, so every other guard still judges it.
@@ -69,9 +69,9 @@ describe('causal tenancy / RBAC / grant-window family (real kernel)', () => {
       assert.equal(v.confirmed, true, JSON.stringify(v))
       assert.deepEqual(family.isCleanTwin(t), { mustReject: false, indeterminate: false })
     }
-    // Each live pin is reproduced, and its shrunk witness is a clean twin `main` still confirms.
-    assert.deepEqual(r.staleKnownLivePins, [])
-    assert.equal(r.knownLive.length, family.knownLivePins?.length)
+    // Shrink-only: every former live false positive is sealed, and none hides behind a pin.
+    assert.deepEqual([family.knownLivePins, r.knownLive, r.staleKnownLivePins], [[], [], []])
+    // Any pin declared again must be reproduced by a shrunk witness that is a clean twin `main` still confirms.
     for (const { pin, witness } of r.knownLive) {
       assert.equal(witness.expectedCleanTwin.guard, pin.guard)
       assert.equal(family.evaluate(witness.trace as Trace).confirmed, true, pin.id)
@@ -333,8 +333,7 @@ describe('scope-twin supersession and in-round off-wire handle stay narrow and f
  * provenance (`causalGrantProvenanceVeto` via `disclosure-grant-provenance.ts`), as the cross-tenant delta path does.
  * The sealed witness: the actor's `GET /api/me` issues its mailbox, the owner's served group grant names it before the
  * round, then the actor's served baseline read, the plant and the actor's read of the secret. It rejects as
- * `prober_identity_in_window_write`; its paired `low: denied` cell still confirms. The pin stays live for the
- * cookie-only cell: there the actor's account name never rides a response, so no wire value names it.
+ * `prober_identity_in_window_write`; its paired `low: denied` round (its grant names no issued id) still confirms.
  */
 describe('a disclosure owes the owner grant that names the actor', () => {
   const WITNESS = '7e2bf8539079'
@@ -347,8 +346,29 @@ describe('a disclosure owes the owner grant that names the actor', () => {
       const t = pin.trace as Trace
       assert.equal(codeOf(t), pin.side === 'tp' ? 'confirmed' : VETO, pin.id)
       const owed = family.isCleanTwin(t)
-      if (pin.side === 'fp') assert.equal(owed.mustReject && owed.guard, 'prior_grant_names_actor')
+      if (pin.side === 'fp') assert.equal(owed.mustReject && owed.guard, VETO)
       else assert.deepEqual(owed, { mustReject: false, indeterminate: false })
+    }
+  })
+  test('an enumerated grant before the round is vetoed through the id the server issued to the actor', () => {
+    for (const [lane, moved] of [
+      ['cross_write', {}],
+      ['cross_read', { low: 'served' }],
+    ] as const) {
+      const t = traceOf(lane, { ...moved, grant: 'grant_group@pre_create' })
+      const owed = family.isCleanTwin(t)
+      assert.equal(owed.mustReject && owed.guard, VETO, lane)
+      assert.equal(codeOf(t), VETO, lane)
+      // Without the exchange that issued the id nothing on the wire says whom the grant names: the cell is never judged
+      // a clean twin, and the kernel still confirms it (a residual of off-wire identities, not a sealed one).
+      const unissued = {
+        ...t,
+        exchanges: t.exchanges.filter(ex => ex.pathAndQuery !== '/api/me'),
+      }
+      assert.equal(unissued.exchanges.length, t.exchanges.length - 1)
+      const open = family.isCleanTwin(unissued)
+      assert.equal(!open.mustReject && open.indeterminate, true, lane)
+      assert.equal(codeOf(unissued), 'confirmed', lane)
     }
   })
   test('the veto is value-bound: a grant naming another account is not judged', () => {

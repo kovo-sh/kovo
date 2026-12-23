@@ -78,6 +78,7 @@ describe('state_race and db_bracket (real kernel, real HMAC)', () => {
       assert.ok(f.checked > 0 && f.enumeratedTpConfirmed > 0, `${f.family} is one-sided`)
     // Shrink-only: both former live false positives are sealed (recorded corpus pins), and none hides behind a pin.
     assert.deepEqual(report.knownLive, [])
+    for (const f of BMC_FAMILIES) assert.deepEqual(f.knownLivePins ?? [], [], f.id)
   })
 
   test('the registry discovers both families', async () => {

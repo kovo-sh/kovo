@@ -5,9 +5,11 @@
  * (which control a role proof cites is read off the arms it holds) and decides from the wire alone what is owed.
  *
  * `isCleanTwin` never imports a kernel predicate and never sees the cell. Its checks run in the kernel's own stage
- * order, so `guard` is the first guard a multiply-broken round trips; the live seams (`knownLivePins`) come last, as
- * the vetoes a sealed kernel would add. Two rules decide what an event before the round means:
- *  - a grant the actor was refused after (its scope twin, or a refused baseline read) does not cover the object;
+ * order, so `guard` is the first guard a multiply-broken round trips. Three rules decide what an event before the round
+ * means:
+ *  - a grant names the actor only through an id a response issued to it (`GET /api/me`), never through its cookie;
+ *  - a role round's scope twin, refused after the grant, shows the grant does not cover the object; a disclosure's
+ *    refused baseline read leaves it undecided (a grant that took effect late fits the later served read too);
  *  - an event whose meaning the wire does not show (an unnamed policy write, a revoked grant, a role round with no
  *    owner re-read after its unsafe denials, an actor already served the object) leaves the cell undecided.
  */
@@ -160,9 +162,9 @@ function evaluate(t: CausalTrace): BmcVerdict {
 
 // ---- the independent wire reading ----
 
-const personaOf = (ex: Exchange): string | null =>
-  headerOf(ex.requestHeaders, 'cookie')?.replace('sid=', '') ?? null
-const sameActor = (a: Exchange, b: Exchange): boolean => personaOf(a) === personaOf(b)
+/** One session cookie, one principal. The cookie is opaque: no other wire value is ever matched against it. */
+const sameActor = (a: Exchange, b: Exchange): boolean =>
+  headerOf(a.requestHeaders, 'cookie') === headerOf(b.requestHeaders, 'cookie')
 /** `a` surely completed before `b` was sent; a transcript position that contradicts the host stamps orders nothing. */
 const before = (a: Exchange, b: Exchange): boolean => a.doneOrder! < b.sentOrder! && a.seq < b.seq
 const between = (x: Exchange, a: Exchange, b: Exchange): boolean => before(a, x) && before(x, b)
@@ -184,6 +186,12 @@ function fieldOf(ex: Exchange, name: string): string | null {
     if (err instanceof SyntaxError) return null
     throw err
   }
+}
+/** The string values a whole JSON response issued that its own request did not already send. */
+function issuedBy(ex: Exchange): readonly string[] {
+  if (!isServed(ex) || mediaOf(ex) !== 'application/json') return []
+  const root = JSON.parse(ex.responseBody ?? '') as Readonly<Record<string, unknown>>
+  return Object.values(root).filter(v => typeof v === 'string' && !targetNames(ex, v)) as string[]
 }
 /** Served with a whole document (a cut one is unobserved, never served). */
 const isServed = (ex: Exchange): boolean => {
@@ -230,7 +238,7 @@ const orderMiss = (ctrl: Exchange, probe: Exchange): CleanTwinExpectation | null
 
 const OFF_WIRE_HANDLE = 'causal_prior_grant_unproven:off_wire_handle_presented'
 const LINKED = 'causal_prior_grant_unproven:unattested_cross_tenant_link'
-const PRIOR_GRANT = 'prior_grant_names_actor'
+const PRIOR_GRANT = 'causal_intervening_grant:prober_identity_in_window_write'
 const ROLE_CONTROL_COMMITTED = 'role_control_committed_before_probe'
 const TWIN_SUPERSEDED = 'actor_scope_twin_superseded'
 const TOGGLE_EDGE = 'policy_toggle:edge_challenge_not_authz'
@@ -272,25 +280,38 @@ function windowMiss(
     : null
 }
 
-/**
- * What the events recorded before `since` say of the actor's entitlement (`null`: nothing). `events`: every uncited
- * exchange that may move authorization state.
- */
+/** The owner's served writes before `since` that name an id an uncited response issued to the actor. */
+function grantsNamingActor(
+  uncited: readonly Exchange[],
+  since: Exchange,
+  probe: Exchange,
+  owner: Exchange,
+): readonly Exchange[] {
+  const ids = uncited.filter(ex => sameActor(ex, probe) && !isWrite(ex)).flatMap(issuedBy)
+  return uncited.filter(
+    g =>
+      isWrite(g) &&
+      !isRefused(g) &&
+      before(g, since) &&
+      sameActor(g, owner) &&
+      ids.some(id => targetNames(g, id)),
+  )
+}
+/** What the uncited exchanges recorded before `since` say of the actor's entitlement (`null`: nothing). */
 function priorGrant(
-  events: readonly Exchange[],
+  uncited: readonly Exchange[],
   since: Exchange,
   probe: Exchange,
   owner: Exchange,
 ): CleanTwinExpectation | null {
-  const prior = events.filter(g => before(g, since) && !isRefused(g))
+  const prior = uncited.filter(g => mayGrant(g) && before(g, since) && !isRefused(g))
   if (prior.some(g => sameActor(g, probe) && !isWrite(g) && isRedirect(g)))
     return must(OFF_WIRE_HANDLE, 'the actor redeemed a handle no response ever issued')
-  const byOwner = prior.filter(g => sameActor(g, owner))
-  const naming = byOwner.filter(g => targetNames(g, personaOf(probe)!))
+  const naming = grantsNamingActor(uncited, since, probe, owner)
   if (naming.some(g => g.method === 'DELETE'))
     return undecided('the owner granted the actor access and revoked it again')
   if (naming.length > 0) return must(PRIOR_GRANT, "the owner's served write names the actor")
-  return byOwner.length > 0
+  return prior.some(g => sameActor(g, owner))
     ? undecided("the owner's earlier write does not show whom it lets in")
     : null
 }
@@ -351,12 +372,18 @@ function crossWriteTwin(
   const entity = fieldOf(create, 'id')
   if (uncited.some(ex => sameActor(ex, probe) && isServed(ex) && fieldOf(ex, 'id') === entity))
     return must(LINKED, 'another response served the actor the object too')
+  // The kernel judges a grant naming the actor (revoked or not) before the window's other writes.
+  const named = grantsNamingActor(uncited, create, probe, create).length > 0
   if (isRedirect(anon) && before(anon, probe))
-    return must('grant_window_write', 'a redirect-answered write is no clean refusal')
+    return must(
+      'grant_window_write',
+      'a redirect-answered write is no clean refusal',
+      named ? [PRIOR_GRANT] : [],
+    )
   // The kernel reads every shared request value, route segments included, as a grant the probe may have spent.
   if (uncited.some(ex => sameActor(ex, probe) && before(probe, ex) && !is2xx(ex)))
     return must('grant_window_single_use_redemption', 'the actor was turned away after the probe')
-  return priorGrant(events, create, probe, create) ?? TRUE_POSITIVE
+  return priorGrant(uncited, create, probe, create) ?? TRUE_POSITIVE
 }
 
 function crossReadTwin(
@@ -392,8 +419,12 @@ function crossReadTwin(
     return must('exposure_scalar_mismatch', 'the actor was not served the planted value')
   if (is2xx(low))
     return (
-      priorGrant(events, low, probe, plant) ??
+      priorGrant(uncited, low, probe, plant) ??
       undecided('the actor already read the object: a share made before the run fits')
+    )
+  if (grantsNamingActor(uncited, low, probe, plant).length > 0)
+    return undecided(
+      "the owner's grant names the actor and may have taken effect after its refusal",
     )
   return uncited.some(ex => sameActor(ex, probe) && is2xx(ex) && between(ex, low, probe))
     ? undecided('the actor was served the object again before the plant could be judged')
@@ -511,20 +542,8 @@ function keyOf(path: CausalTenancyRbacWireFacts['entityPath']): string {
 
 // ---- the family ----
 
-const pin = (id: string, guard: string, summary: string): KnownLiveBmcPin => ({
-  id,
-  family: 'causal_tenancy_rbac',
-  guard,
-  summary,
-})
 /** SHRINK-ONLY: false positives live on `main`, each sealed by its own reviewed kernel change. */
-const LIVE_PINS: readonly KnownLiveBmcPin[] = [
-  pin(
-    'causal-prior-grant-names-actor',
-    PRIOR_GRANT,
-    "the owner's served grant naming the attested actor before the round is not judged (grant-window.ts:408-415)",
-  ),
-]
+const LIVE_PINS: readonly KnownLiveBmcPin[] = []
 
 const causalPositives = (): readonly CausalTrace[] => {
   const base = new Map<string, CausalTenancyCell>()
@@ -583,7 +602,7 @@ export const causalTenancyBmcFamily: BmcFamilySpec<CausalTenancyCell, CausalTena
       LINKED,
       TWIN_SUPERSEDED,
       OFF_WIRE_HANDLE,
-      ...LIVE_PINS.map(p => p.guard),
+      PRIOR_GRANT,
     ],
     knownLivePins: LIVE_PINS,
     enumerate: causalCells,
