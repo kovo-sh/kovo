@@ -19,7 +19,7 @@ export function hasMediaType(headers: HeaderBag, type: string): boolean {
 }
 
 /** Per-exchange transport framing the client stack rewrites (body length, connection reuse, transfer coding). */
-// @syntactic-regex: wire-grammar
+// @syntactic-regex: wire-grammar RFC 9112 §6 / §9 — message framing and connection field names
 export const TRANSPORT_FRAMING_REQUEST_HEADERS: readonly string[] = Object.freeze([
   'content-length',
   'connection',
@@ -27,7 +27,7 @@ export const TRANSPORT_FRAMING_REQUEST_HEADERS: readonly string[] = Object.freez
 ])
 
 /** Per-request trace / correlation identifiers (W3C Trace Context + de-facto request ids): volatile, never identity. */
-// @syntactic-regex: wire-grammar
+// @syntactic-regex: wire-grammar W3C Trace Context Level 1 — trace / correlation request field names
 export const TRACE_CORRELATION_REQUEST_HEADERS: readonly string[] = Object.freeze([
   'x-request-id',
   'x-correlation-id',
@@ -44,7 +44,7 @@ export const TRACE_CORRELATION_REQUEST_HEADERS: readonly string[] = Object.freez
  * same-request identity checks read a different `content-type` / `accept` as a different request. `host` is excluded
  * too (a different target authority is a real differential). Lowercased wire names.
  */
-// @syntactic-regex: wire-grammar
+// @syntactic-regex: wire-grammar RFC 9112 §6, W3C Trace Context Level 1 — volatile transport field names
 export const VOLATILE_TRANSPORT_REQUEST_HEADERS: ReadonlySet<string> = new Set([
   ...TRACE_CORRELATION_REQUEST_HEADERS,
   'x-kovo-trace-id',
@@ -62,7 +62,7 @@ export const isVolatileTransportHeader = (lower: string): boolean =>
  * (never volatile), but never a principal or target differential on their own: a differential-existence check (the
  * Server Action control-vs-terminal differential) skips them on top of the volatile set. Lowercased wire names.
  */
-// @syntactic-regex: wire-grammar
+// @syntactic-regex: wire-grammar RFC 9110 §8.3 / §12 — content negotiation field names
 const CONTENT_NEGOTIATION_REQUEST_HEADERS: ReadonlySet<string> = new Set([
   'content-type',
   'accept',

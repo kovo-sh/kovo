@@ -109,7 +109,7 @@ import type {
  * mutable entity slots: the slot codec keeps them immutable and the credential vocabulary never promotes them to a
  * principal. Exact lowercase wire names.
  */
-// @syntactic-regex: wire-grammar
+// @syntactic-regex: wire-grammar `RFC_SHAPING_REQUEST_HEADERS` — exact RPC / RSC framing request-header names, never a credential
 export const PROTOCOL_FRAMING_HEADERS: readonly string[] = Object.freeze([
   'next-action',
   'next-router-state-tree',

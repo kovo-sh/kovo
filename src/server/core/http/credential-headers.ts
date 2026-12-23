@@ -50,7 +50,7 @@ export const BROKER_OWNED_HEADERS: ReadonlySet<string> = new Set([
  * negotiation, caching), never a credential. The shared core of the kernel's per-oracle transport allowlists; each
  * extends it with its own purpose-specific names. Lowercased wire names.
  */
-// @syntactic-regex: wire-grammar
+// @syntactic-regex: wire-grammar RFC 9110, RFC 6454 — user-agent baseline request field names (target, origin, negotiation)
 export const USER_AGENT_BASELINE_REQUEST_HEADERS: readonly string[] = Object.freeze([
   'host',
   'origin',
@@ -99,7 +99,7 @@ export const ANTI_FORGERY_HEADER_NAMES: readonly string[] = Object.freeze([
  * and content negotiation, origin / routing, protocol framing (`PROTOCOL_FRAMING_HEADERS`), method override and
  * anti-forgery replay. Exact lowercase wire names.
  */
-// @syntactic-regex: wire-grammar
+// @syntactic-regex: wire-grammar RFC 9110 — request-shaping field names (framing, negotiation, routing, override, replay)
 const RFC_SHAPING_REQUEST_HEADERS: readonly string[] = Object.freeze([
   'host',
   'origin',
@@ -134,7 +134,7 @@ const RFC_SHAPING_REQUEST_HEADERS: readonly string[] = Object.freeze([
  * not RFC / Fetch grammar, and stay tenant-context candidates (`isTenantContextHeaderName`). Only ever a deny-set (a name
  * here can never be promoted to a credential) and a candidate seed: no authorization verdict reads this list.
  */
-// @syntactic-regex: wire-grammar
+// @syntactic-regex: wire-grammar `isTenantContextHeaderName` — exact request-header names; deny-set only, never a credential
 export const TENANCY_ROLE_SELECTOR_HEADERS: readonly string[] = Object.freeze([
   'x-tenant',
   'x-tenant-id',
@@ -214,7 +214,7 @@ export function isRedactionCandidateHeader(name: string): boolean {
  * `csrf-token` / `csrftoken`, the `xsrf` variants, `csrfmiddlewaretoken`, `authenticity_token`,
  * `__RequestVerificationToken`, `_token` and `anti_forgery_token`.
  */
-// @syntactic-regex: wire-grammar
+// @syntactic-regex: wire-grammar `classifyAntiForgeryFormField` — exact anti-forgery form-field names, whole-name match
 const CANONICAL_ANTI_FORGERY_FIELD_RE =
   /^(?:_?csrf(?:[_-]?token)?|csrfmiddlewaretoken|_token|_?xsrf(?:[_-]?token)?|authenticity_token|__requestverificationtoken|anti_?forgery_?token)$/i
 

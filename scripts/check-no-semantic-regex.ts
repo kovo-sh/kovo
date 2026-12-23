@@ -26,9 +26,13 @@
  *   - Base-relative ratchet — with `KOVO_GATE_BASE_REF` set, the committed ratchet may not raise any allowance (ledger
  *     conserved mass) or drop any tombstone relative to the base ref's ratchet (`scripts/lib/ratchet-base-compare.ts`).
  *
- * Exemption: a regex / word list tagged `// @syntactic-regex: <rfc|wire-grammar|canary|redaction|lexer>` (same
- * line or the contiguous comment block directly above) is exempt ONLY inside `SYNTACTIC_ALLOWLIST_FILES` (exact codec,
- * redaction, lexer, and grammar-only files; no directory waivers). The tag is ignored (and reported in the reason) anywhere else.
+ * Exemption: a regex / word list tagged `// @syntactic-regex: <rfc|wire-grammar|canary|redaction|lexer> <citation>
+ * [— reason]` in a real comment (same line or the contiguous comment block directly above; grammar shared with the
+ * Bitter-Lesson ratchet in `scripts/lib/syntactic-tag.mts`) is exempt ONLY inside `SYNTACTIC_ALLOWLIST_FILES` (exact
+ * codec, redaction, lexer, and grammar-only files; no directory waivers). A free-text tag (unknown kind, bare kind, prose
+ * citation) is rejected; a rejected or out-of-allowlist tag is ignored and reported in the reason. A word list of an
+ * AST-verified closed enum (`scripts/lib/bl-vocabulary-source.mts`: same-file literal-union pin, exact membership only,
+ * not exported) is a discriminant set, never a hit.
  *
  * Usage:
  *   node scripts/check-no-semantic-regex.ts [--root <repo>] [--json]

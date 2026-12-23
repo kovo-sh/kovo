@@ -11,7 +11,9 @@
  *
  * `regexHits` = distinct lines hosting an AST regex definition (literal / `RegExp(...)`) or a `_RE`-named reference
  * (`BL_REGEX_AGGREGATION`), so template literals / path strings never count. `--json` adds `provenance`
- * (scan-root HEAD `commit`, or null off-git; `timestamp`; `aggregation`).
+ * (scan-root HEAD `commit`, or null off-git; `timestamp`; `aggregation`), the counted `vocabulary` sources per
+ * variant, and `exemptions[]` (+ `exemptionSummary`): every valid / rejected `@syntactic-regex` tag and every
+ * AST-verified closed enum the scan exempted.
  *
  * With `KOVO_GATE_BASE_REF` set, the committed baseline may not be raised above the base ref either.
  *
@@ -44,10 +46,13 @@ import {
   scanBlHeuristicFiles,
 } from './lib/bl-audit-debt.mts'
 import type {
+  BlExemption,
   BlFileCountTable,
+  BlFileScan,
   BlHeuristicBaseline,
   BlRatchetVerdict,
 } from './lib/bl-audit-debt.mts'
+import { emptyVocabularyCounts, VOCABULARY_VARIANTS } from './lib/bl-vocabulary-source.mts'
 import { decodeBlHeuristicBaseline, writeBlHeuristicBaseline } from './lib/bl-baseline-format.mts'
 import { liveShimSplits, loadRepoMoveLedger, validateLedgerEntries } from './lib/path-aliases.ts'
 import { enforceBaseRatchet, raisedCountTables } from './lib/ratchet-base-compare.ts'
@@ -164,6 +169,25 @@ function poolLiveShimPair(
   ]
 }
 
+/**
+ * `--json` telemetry: counted vocabulary sources per variant (`bl-vocabulary-source.mts`; only `V1_frozen_list` is
+ * ratcheted, as `wordlistSets`) and every exemption the scan granted (`exemptions[]`, scan-root-relative files), with a
+ * per-kind summary so a `rejected_syntactic_tag` backlog is visible without paging the list.
+ */
+function exemptionTelemetry(scanned: readonly BlFileScan[]) {
+  const vocabulary = emptyVocabularyCounts()
+  const exemptionSummary: Record<BlExemption['kind'], number> = {
+    syntactic_tag: 0,
+    rejected_syntactic_tag: 0,
+    closed_enum: 0,
+  }
+  for (const f of scanned) {
+    for (const v of VOCABULARY_VARIANTS) vocabulary[v] += f.vocabulary[v]
+    for (const e of f.exemptions) exemptionSummary[e.kind] += 1
+  }
+  return { vocabulary, exemptionSummary, exemptions: scanned.flatMap(f => f.exemptions) }
+}
+
 /** Which tree and which aggregation produced the scan (`commit` is null off-git, never guessed). */
 function scanProvenance(root: string) {
   const r = spawnSync('git', ['-C', root, 'rev-parse', 'HEAD'], {
@@ -269,6 +293,7 @@ export function main(args: readonly string[], ctx?: StaticCheckContext): number 
         shrunk: verdict.shrunk,
         baseline: committed.total,
         current: current.total,
+        ...exemptionTelemetry(scanned),
         provenance: scanProvenance(root),
       })}\n`,
     )

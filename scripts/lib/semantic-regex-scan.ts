@@ -1,11 +1,17 @@
 /**
  * The pure per-file scan of `scripts/check-no-semantic-regex.ts` (locked lexicon, stem search, regex / word-list
- * detection, tombstones; see that check for the rule catalogue). Split out so the per-file findings cache
+ * detection, tombstones; see that check for the rule catalogue). `@syntactic-regex` tags follow the shared grammar of
+ * `./syntactic-tag.mts` (real comments only, `<kind> <citation>`); word lists of an AST-verified closed enum
+ * (`./bl-vocabulary-source.mts`) are exempt. Split out so the per-file findings cache
  * (`static-check-file-cache.mts`) pins exactly this code closure: a scan result depends only on the file's
  * `src/server`-relative path, its text and the tombstones that text mentions.
  */
 import ts from 'typescript-v6'
 import { unwrapExpression } from './ts-unwrap-expression.mts'
+import { closedEnumContainers, type ClosedEnumFact } from './bl-vocabulary-source.mts'
+import { collectSyntacticTags, SYNTACTIC_TAG_KINDS, type SyntacticTag } from './syntactic-tag.mts'
+
+export { SYNTACTIC_TAG_KINDS }
 
 /** The findings-cache rule module of `scanSemanticSource` (`perFileFindingsCache(..)` pins this closure). */
 export const SEMANTIC_REGEX_SCAN_MODULE_URL = import.meta.url
@@ -63,14 +69,6 @@ const INCIDENTAL_WORDS: readonly string[] = Object.freeze([
   'parole',
 ])
 
-export const SYNTACTIC_TAG_KINDS: ReadonlySet<string> = new Set([
-  'rfc',
-  'wire-grammar',
-  'canary',
-  'redaction',
-  'lexer',
-])
-
 /**
  * Exact `src/server`-relative files where a `@syntactic-regex` tag is honoured. Files only — never a directory
  * prefix: a blanket directory waiver would exempt every future semantic regex added beneath it.
@@ -90,7 +88,11 @@ export const MIN_REGEX_STEMS = 2
 export const MIN_WORDLIST_STRINGS = 4
 export const MIN_WORDLIST_STEMS = 3
 const MAX_CONST_RESOLVE_DEPTH = 4
-const TAG_RE = /@syntactic-regex:\s*([a-z-]+)/
+
+/** 0-based marker line -> parsed tag, for every `@syntactic-regex` marker in a real comment of `sf`. */
+function syntacticTagLines(sf: ts.SourceFile): Map<number, SyntacticTag> {
+  return new Map(collectSyntacticTags(sf).map(t => [t.line - 1, t.tag]))
+}
 
 export interface Tombstone {
   readonly identifier: string
@@ -165,14 +167,22 @@ export function isSyntacticAllowlisted(rel: string): boolean {
   return SYNTACTIC_ALLOWLIST_FILES.has(rel)
 }
 
-function syntacticTagOf(lines: readonly string[], line0: number): string | null {
-  const same = TAG_RE.exec(lines[line0] ?? '')
-  if (same) return same[1]!
+/**
+ * The `@syntactic-regex` tag (shared grammar, real comments only) on 0-based `line0` or in the contiguous comment
+ * block directly above it (up to 6 lines), else null.
+ */
+function syntacticTagOf(
+  lines: readonly string[],
+  tagsByLine: ReadonlyMap<number, SyntacticTag>,
+  line0: number,
+): SyntacticTag | null {
+  const same = tagsByLine.get(line0)
+  if (same) return same
   for (let k = line0 - 1; k >= 0 && k >= line0 - 6; k -= 1) {
     const t = (lines[k] ?? '').trim()
     if (!/^(?:\/\/|\/\*|\*)/.test(t)) break
-    const m = TAG_RE.exec(t)
-    if (m) return m[1]!
+    const tag = tagsByLine.get(k)
+    if (tag) return tag
   }
   return null
 }
@@ -348,6 +358,8 @@ export function scanSemanticSource(
       .map(t => [t.identifier, t.reason]),
   )
   let consts: Map<string, ts.Expression> | null = null
+  let tagsByLine: Map<number, SyntacticTag> | null = null
+  let closedEnums: Map<ts.Node, ClosedEnumFact> | null = null
   const hits: SemanticViolation[] = []
   const tombstones: SemanticViolation[] = []
 
@@ -359,13 +371,14 @@ export function scanSemanticSource(
     what: string,
   ): void => {
     const line0 = lineOf(node)
-    const tag = syntacticTagOf(lines, line0)
-    if (tag !== null && SYNTACTIC_TAG_KINDS.has(tag) && allowlisted) return
+    const tag = syntacticTagOf(lines, (tagsByLine ??= syntacticTagLines(sf)), line0)
+    if (tag?.kind === 'valid' && allowlisted) return
     const tagNote =
       tag === null
         ? ''
-        : !SYNTACTIC_TAG_KINDS.has(tag)
-          ? ` (tag '@syntactic-regex: ${tag}' is not a recognised kind)`
+        : tag.kind === 'rejected'
+          ? ` (tag '@syntactic-regex: ${tag.raw}' rejected: ${tag.rejection}; grammar is` +
+            ` '<${SYNTACTIC_TAG_KINDS.join('|')}> <citation> [— reason]')`
           : ' (@syntactic-regex tags are honoured only in allowlisted codec / redaction / lexer files)'
     hits.push({
       invariant,
@@ -405,7 +418,11 @@ export function scanSemanticSource(
       const words = wordlistStrings(node)
       if (words !== null) {
         const stems = semanticStems(words.join(' '))
-        if (stems.length >= MIN_WORDLIST_STEMS)
+        // An AST-verified closed enum (same-file literal-union pin, exact membership only) is a discriminant set.
+        if (
+          stems.length >= MIN_WORDLIST_STEMS &&
+          !(closedEnums ??= closedEnumContainers(sf)).has(node)
+        )
           report(
             'NO-SEMANTIC-WORDLIST-MATCHER',
             node,

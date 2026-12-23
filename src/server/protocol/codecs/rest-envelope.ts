@@ -54,7 +54,7 @@ export interface EnvelopeClassifiers {
   readonly failureToken: (token: string) => boolean
 }
 
-// @syntactic-regex: JSON error-envelope wire member names (RFC 9457 + common serializers), not a semantic wordlist
+// @syntactic-regex: wire-grammar RFC 9457 §3 — JSON error-envelope member names (+ common serializers), not a wordlist
 const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   'status',
   'statusCode',

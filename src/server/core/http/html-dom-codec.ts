@@ -87,7 +87,7 @@ export interface HtmlDomTokenization {
 }
 
 /** RCDATA, RAWTEXT and script-data elements (`noscript` as RAWTEXT: the scripting flag is on). */
-// @syntactic-regex: whatwg — HTML tokenizer RCDATA / RAWTEXT / script-data element names (HTML Standard 13.2.6).
+// @syntactic-regex: lexer HTML Standard 13.2.6 — tokenizer RCDATA / RAWTEXT / script-data element names.
 export const TEXT_ELEMENTS: ReadonlySet<string> = new Set([
   'script',
   'style',

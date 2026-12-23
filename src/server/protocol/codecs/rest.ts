@@ -565,7 +565,7 @@ function decodeFlightOverRest(res: ProtocolResponseView): CodecResponseDecode {
   }
 }
 
-// @syntactic-regex: JSON error-envelope wire slot names (subset of ENVELOPE_KEYS), not a semantic wordlist
+// @syntactic-regex: wire-grammar `ENVELOPE_KEYS` — JSON error-envelope slot names (a subset), not a semantic wordlist
 const DIRECT_REST_CODE_KEYS: ReadonlySet<string> = new Set(['code', 'type', 'error'])
 
 /**

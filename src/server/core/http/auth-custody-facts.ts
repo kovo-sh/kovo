@@ -138,7 +138,7 @@ export function freezeObservedAuthCustodyFacts(
 }
 
 /** Registered authorization-response `error` wire tokens: RFC 6749 §4.1.2.1 + OIDC Core 1.0 §3.1.2.6. */
-// @syntactic-regex: rfc
+// @syntactic-regex: rfc RFC 6749 §4.1.2.1, OIDC Core 1.0 §3.1.2.6 — registered authorization-response `error` codes
 const AUTHORIZATION_RESPONSE_ERROR_CODES: ReadonlySet<string> = new Set([
   'invalid_request',
   'unauthorized_client',
