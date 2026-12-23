@@ -27,6 +27,7 @@ import type { CausalAdapterFail } from './causal/adapters/non-authz-causal-adapt
 import type { CausalProofResult } from './causal/evaluator.ts'
 import { assessMissingAuthenticationDifferential as rawAssessMissingAuthenticationDifferential } from './causal/anon-create-entitlement.ts'
 import { settleQueryDifferentialRound as rawSettleQueryDifferentialRound } from './causal/adapters/observational-quotient-adapter.ts'
+import { settleAlgebraicEvalRound as rawSettleAlgebraicEvalRound } from './causal/adapters/algebraic-eval-adapter.ts'
 import { evaluateAntiAbuseParity as rawEvaluateAntiAbuseParity } from './oracles/anti-abuse-parity.ts'
 import { evaluateAppStatedLimits as rawEvaluateAppStatedLimits } from './oracles/app-stated-limits.ts'
 import { evaluateAuthStateMachineOracle as rawEvaluateAuthStateMachineOracle } from './oracles/auth-state-machine.ts'
@@ -259,7 +260,35 @@ export const evaluateScaCorroboratedCve = (
 export const evaluateXffRateLimitBypass = (
   input: Parameters<typeof rawEvaluateXffRateLimitBypass>[0],
 ) => witnessKernelVerdict(rawEvaluateXffRateLimitBypass(input), 'kernel.evaluateXffRateLimitBypass')
-// Relayed by `relayCustodyOutcome` (non-authz custody dispatch): query-differential, protocol-state, timing-dose.
+// Relayed by `relayCustodyOutcome` (non-authz custody dispatch): compute-expr, query-differential, protocol-state,
+// timing-dose.
+
+type RawAlgebraicEvalResult = ReturnType<typeof rawSettleAlgebraicEvalRound>
+/** The confirmation an `algebraic_eval` discharge leaves the kernel as (its minted witness). */
+export type AlgebraicEvalConfirmedVerdict = KernelConfirmedVerdict<{
+  readonly confirmed: true
+  readonly reason: 'confirmed'
+}>
+/**
+ * `settleAlgebraicEvalRound`'s facade result: a discharge keeps every adapter field (`ok`, `entropyBits`) and adds its
+ * minted `verdict` witness; a miss stays the adapter's own unbranded typed reject (never minted).
+ */
+export type AlgebraicEvalFacadeResult =
+  | (Extract<RawAlgebraicEvalResult, { readonly ok: true }> & {
+      readonly verdict: AlgebraicEvalConfirmedVerdict
+    })
+  | Extract<RawAlgebraicEvalResult, { readonly ok: false }>
+export const settleAlgebraicEvalRound = (
+  input: Parameters<typeof rawSettleAlgebraicEvalRound>[0],
+): AlgebraicEvalFacadeResult => {
+  const r = assertSynchronousVerdict(
+    rawSettleAlgebraicEvalRound(input),
+    'kernel.settleAlgebraicEvalRound',
+  )
+  if (r.ok !== true) return r
+  const verdict = mintKernelConfirmedVerdict({ confirmed: true, reason: 'confirmed' } as const)
+  return Object.freeze({ ...r, verdict })
+}
 export const settleQueryDifferentialRound = (
   input: Parameters<typeof rawSettleQueryDifferentialRound>[0],
 ) =>

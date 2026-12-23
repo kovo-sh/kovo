@@ -6,7 +6,7 @@
  * Compile time (`tsc` checks every `@ts-expect-error` below): `kernel.evaluateTerminalOracle` keeps the brand on its
  * declared return type, a narrowed `confirmed: true` facade verdict is assignable to the witness, and neither a
  * rejected branch nor the raw oracle module's own confirmed verdict ever is. Runtime: the real corpus confirming
- * twins (browser CSRF / SSO, egress exfil, query differential, protocol state, a terminal v8 decision) come back as
+ * twins (browser CSRF / SSO, egress exfil, query differential, protocol state, algebraic eval, a terminal v8 decision) come back as
  * fresh frozen witnesses that are verdict-identical to the raw oracle, and their rejecting / clean-twin pins (plus a
  * sentinel-egress clean twin) come back as the oracle's own unminted verdict.
  */
@@ -32,7 +32,9 @@ import {
   evaluateSignedUrlUploadPolicy,
   evaluateUniversalImpact,
   evaluateXffRateLimitBypass,
+  settleAlgebraicEvalRound,
   settleQueryDifferentialRound,
+  type AlgebraicEvalConfirmedVerdict,
   type BoundKernel,
   type KernelConfirmedVerdict,
   type KernelWitnessedVerdict,
@@ -65,6 +67,11 @@ import {
   type XffRateLimitExchange,
 } from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
 import type { TerminalOracleResult } from '../src/server/terminal-oracle-registry.ts'
+import {
+  settleAlgebraicEvalRound as rawSettleAlgebraicEvalRound,
+  type AlgebraicEvalRound,
+} from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
+import { buildAlgebraicRound } from './helpers/algebraic-eval-round-kit.ts'
 import { qdiffPinInput, sixArmRound, type QdiffPin } from './helpers/query-diff-canaries.ts'
 
 type Equal<A, B> =
@@ -83,6 +90,7 @@ export function witnessTypeChecks(
   log: HostFactLog,
   csrf: BrowserCsrfInput,
   sentinel: SentinelEgressInput,
+  round: AlgebraicEvalRound,
 ): void {
   const terminal = kernel.evaluateTerminalOracle(log, { kind: 'single_hop', receipt: {} })
   const terminalKeepsBrand: Equal<
@@ -103,6 +111,12 @@ export function witnessTypeChecks(
   if (egress.confirmed) settle<SentinelEgressVerdict>(egress)
   // @ts-expect-error A sentinel-egress refusal is never a kernel-minted witness.
   else settle<SentinelEgressVerdict>(egress)
+
+  const algebraic = settleAlgebraicEvalRound(round)
+  if (algebraic.ok)
+    settle<{ readonly confirmed: true; readonly reason: 'confirmed' }>(algebraic.verdict)
+  // @ts-expect-error An `algebraic_eval` miss carries no kernel-minted witness.
+  else settle(algebraic.verdict)
 
   const raw = rawAssessSentinelEgress(sentinel)
   // @ts-expect-error The raw oracle module's own confirmed verdict was never minted by the facade.
@@ -322,4 +336,33 @@ test('every non-authz facade binding is its witnessed free export (one path)', (
   assert.equal(kernel.evaluateFlowCanary, evaluateFlowCanary)
   assert.equal(kernel.evaluateIdentityBindingOracle, evaluateIdentityBindingOracle)
   assert.equal(kernel.evaluateUniversalImpact, evaluateUniversalImpact)
+})
+
+test('settleAlgebraicEvalRound mints its discharge and never its missing-twin miss', () => {
+  const confirming = buildAlgebraicRound().round as AlgebraicEvalRound
+  const raw = rawSettleAlgebraicEvalRound(confirming)
+  const got = settleAlgebraicEvalRound(confirming)
+  assert.equal(raw.ok, true, 'the kit round discharges on the raw adapter')
+  assert.ok(got.ok, 'the facade discharges the same round')
+  assert.ok(Object.isFrozen(got), 'a discharge leaves the kernel frozen')
+  assert.equal(
+    got.entropyBits,
+    raw.ok ? raw.entropyBits : Number.NaN,
+    'entropyBits relayed verbatim',
+  )
+  const { verdict, ...adapterFields } = got
+  assert.deepEqual(adapterFields, raw, 'every adapter field is preserved')
+  const witness: AlgebraicEvalConfirmedVerdict = verdict
+  assert.ok(Object.isFrozen(witness), 'the confirmation is its frozen minted witness')
+  assert.deepEqual({ ...witness }, { confirmed: true, reason: 'confirmed' })
+
+  const draft = buildAlgebraicRound()
+  draft.round.challenges[0]!.malformedTwin = { kind: 'missing' }
+  const missRound = draft.round as AlgebraicEvalRound
+  const rawMiss = rawSettleAlgebraicEvalRound(missRound)
+  const miss = settleAlgebraicEvalRound(missRound)
+  assert.equal(miss.ok, false, 'a round missing its malformed-eval twin never discharges')
+  assert.equal('verdict' in miss, false, 'a miss carries no witness')
+  assert.equal(Object.isFrozen(miss), Object.isFrozen(rawMiss), 'no witness envelope on a miss')
+  assert.deepEqual(miss, rawMiss, 'the adapter miss passes through unchanged')
 })
