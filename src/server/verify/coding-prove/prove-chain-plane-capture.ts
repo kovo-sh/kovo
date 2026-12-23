@@ -427,9 +427,10 @@ export function readPlaneValue(
   const captures = ports.captures
   if (captures.kind === 'unavailable')
     throw refusal('chain_plane_unavailable', `plane_capture_unavailable — ${captures.reason}`)
-  const status = captures.port.sensors.status()
+  const kind = plane === 'smtp' ? 'smtp_delivery' : 'webhook_delivery'
+  const status = captures.port.sensors.status(kind)
   if (status !== 'complete')
-    throw refusal('chain_plane_truncated', `the lab sensor journal is ${status}`)
+    throw refusal('chain_plane_truncated', `the lab sensor journal's ${kind} capture is ${status}`)
   const stamp = ports.orderStampOf(producer.exchangeId)
   if (stamp?.kind !== 'stamped') {
     const why = stamp === undefined ? 'no host fact log stamp' : stamp.reason
@@ -450,7 +451,6 @@ export function readPlaneValue(
     if (!(err instanceof TypeError)) throw err
     throw misuse(`kovo.bindFromHop: ${err.message}`)
   }
-  const kind = plane === 'smtp' ? 'smtp_delivery' : 'webhook_delivery'
   const answers: { readonly value: string; readonly source: PlaneDeliverySource }[] = []
   for (const record of captures.port.sensors.envelope().records) {
     if (record.kind !== kind) continue

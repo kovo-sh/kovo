@@ -94,7 +94,7 @@ async function boundCaptures(oidc: IdpIssuanceLedgerPlane): Promise<ProvePlaneCa
       attachSensors: async () => undefined,
       close: async () => undefined,
     },
-    { containers: [], docker: async () => '' },
+    { containers: [], docker: async () => '', attachDbWireJournal: () => () => undefined },
   )
   const captures = services.planeCapturesFor('run-e1a')
   if (captures.kind !== 'bound') return assert.fail(captures.reason)

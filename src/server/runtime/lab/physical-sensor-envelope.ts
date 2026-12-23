@@ -5,9 +5,10 @@
  * `hostOrder` is a single strictly monotonic host order across every sensor (a blind command execution orders
  * against a webhook). A sensor that loses observations records a gap, which truncates the envelope like an eviction.
  *
- * Bounds: the journal is a {@link CaptureRing} charged with the operator capture budget (itself validated against the
- * registered `CAPTURED_WIRE_VAULT_MAX_BYTES` ceiling); evictions and oversize rejections are counted, and a query that
- * could only have been answered by an evicted record raises `SEED_RECIPE_DRIFT` instead of returning a partial list.
+ * Bounds: every sensor kind has its own {@link CaptureRing}, each charged with the operator capture budget (itself
+ * validated against the registered `CAPTURED_WIRE_VAULT_MAX_BYTES` ceiling), so a flood of one kind never evicts
+ * another. Evictions and oversize rejections are counted per kind, and a query that could only have been answered by an
+ * evicted record raises `SEED_RECIPE_DRIFT` instead of returning a partial list.
  *
  * Content is never stored: each record carries the canonical SHA-256 of the observed bytes (HMAC-ready: a keyed seal
  * can be layered over the same canonical digest) plus the SHA-256 digests of every host-watched secret whose exact bytes
@@ -76,6 +77,10 @@ class MonotonicHostOrderClock implements HostOrderClock {
   }
 }
 
+type SensorRings = {
+  readonly [K in LabPhysicalSensorKind]: CaptureRing<LabPhysicalSensorRecord>
+}
+
 let processClock: HostOrderClock | null = null
 
 /** The ONE shared host order clock of this process (a new process opens a new `orderEpochId`). */
@@ -84,17 +89,27 @@ export function processHostOrderClock(): HostOrderClock {
   return processClock
 }
 
-/** One lab's shared, bounded physical sensor journal. */
+/** One lab's shared physical sensor journal: one bounded ring per sensor kind under one host order. */
 export class LabPhysicalSensorJournal {
-  readonly #ring: CaptureRing<LabPhysicalSensorRecord>
+  readonly #rings: SensorRings
   readonly #nowMs: () => number
   readonly #clock: HostOrderClock
   readonly #watched = new Map<string, Buffer>()
-  /** Observations a sensor reported as lost before they reached the journal (sticky: truncates the envelope). */
-  #sensorGaps = 0
+  /** Kinds whose sensor lost observations before they reached the journal (sticky: truncates the kind). */
+  readonly #gapped = new Set<LabPhysicalSensorKind>()
+  #lastHostOrder = 0
 
   constructor(captureBudgetBytes: number, nowMs: () => number, clock: HostOrderClock) {
-    this.#ring = new CaptureRing('physical_sensor', captureBudgetBytes, record => [record.kind])
+    const ring = (kind: LabPhysicalSensorKind): CaptureRing<LabPhysicalSensorRecord> =>
+      new CaptureRing(`physical_sensor.${kind}`, captureBudgetBytes, record => [record.kind])
+    this.#rings = {
+      smtp_delivery: ring('smtp_delivery'),
+      webhook_delivery: ring('webhook_delivery'),
+      vfs_access: ring('vfs_access'),
+      db_wire_ast: ring('db_wire_ast'),
+      net_sinkhole: ring('net_sinkhole'),
+      host_exec_observer: ring('host_exec_observer'),
+    }
     this.#nowMs = nowMs
     this.#clock = clock
   }
@@ -123,14 +138,15 @@ export class LabPhysicalSensorJournal {
 
   /**
    * Host-only: a sensor lost observations before they reached the journal (a dropped stream, an unparseable frame,
-   * a kernel ring-buffer overrun). Sticky like an eviction: absence over this journal is never `silent` again.
+   * a kernel ring-buffer overrun) of any of `kinds`. Sticky like an eviction: absence of those kinds is never `silent`
+   * again.
    */
-  recordSensorGap(lost: number): void {
+  recordSensorGap(lost: number, kinds: readonly LabPhysicalSensorKind[]): void {
     if (!Number.isSafeInteger(lost) || lost < 1)
       throw new Error(
         `physical sensor journal: a sensor gap must lose >= 1 observation (got ${lost})`,
       )
-    this.#sensorGaps += lost
+    for (const kind of kinds) this.#gapped.add(kind)
   }
 
   /** Seal and append one observation; `null` (counted) when the record alone exceeds the capture budget. */
@@ -146,18 +162,19 @@ export class LabPhysicalSensorJournal {
         : observed
     const watchedSecretDigests =
       observed.kind === 'bytes' ? this.watchedSecretDigestsIn(observed.bytes) : []
-    const seal = (hostOrder: number): LabPhysicalSensorRecord => ({
+    const sealed: LabPhysicalSensorRecord = {
       ...draft,
-      hostOrder,
+      hostOrder: this.#lastHostOrder + 1,
       orderEpochId,
       monotonicNs,
       timestampMs,
       content,
       watchedSecretDigests,
-    })
-    const bytes = Buffer.byteLength(JSON.stringify(seal(this.#ring.peekNextSeq())))
-    const seq = this.#ring.append(bytes, seal)
-    return seq === null ? null : this.#ring.get(seq)
+    }
+    const bytes = Buffer.byteLength(JSON.stringify(sealed))
+    if (this.#rings[draft.kind].append(bytes, () => sealed) === null) return null
+    this.#lastHostOrder = sealed.hostOrder
+    return sealed
   }
 
   /** Host-only: retained records of one sensor kind in host order; a possibly evicted match raises drift. */
@@ -167,24 +184,49 @@ export class LabPhysicalSensorJournal {
     const isKind = (
       r: LabPhysicalSensorRecord,
     ): r is Extract<LabPhysicalSensorRecord, { kind: K }> => r.kind === kind
-    return this.#ring.query(isKind, kind).filter(isKind)
+    return this.#rings[kind].query(isKind, kind).filter(isKind)
   }
 
+  /** Capture telemetry summed over every kind's ring. */
   telemetry(): CaptureRingTelemetry {
-    return this.#ring.telemetry()
+    const total: CaptureRingTelemetry = {
+      evictedEntries: 0,
+      evictedBytes: 0,
+      rejectedOversize: 0,
+      tombstonesCollapsed: 0,
+    }
+    for (const ring of Object.values(this.#rings)) {
+      const t = ring.telemetry()
+      total.evictedEntries += t.evictedEntries
+      total.evictedBytes += t.evictedBytes
+      total.rejectedOversize += t.rejectedOversize
+      total.tombstonesCollapsed += t.tombstonesCollapsed
+    }
+    return total
   }
 
-  /** Sticky: telemetry only grows, so one eviction, tombstone collapse, oversize drop or sensor gap truncates for good. */
-  status(): SensorCaptureStatus {
-    const t = this.#ring.telemetry()
-    return t.evictedEntries + t.tombstonesCollapsed + t.rejectedOversize + this.#sensorGaps > 0
-      ? 'truncated'
-      : 'complete'
+  /**
+   * Capture status of one sensor kind, or of the whole journal (`any`: truncated once any kind is). Sticky: one
+   * eviction, tombstone collapse, oversize drop or sensor gap truncates that kind for good, and no other kind.
+   */
+  status(scope: LabPhysicalSensorKind | 'any' = 'any'): SensorCaptureStatus {
+    if (scope === 'any') {
+      const kinds = Object.keys(this.#rings) as LabPhysicalSensorKind[]
+      return kinds.some(kind => this.status(kind) === 'truncated') ? 'truncated' : 'complete'
+    }
+    const t = this.#rings[scope].telemetry()
+    const lost = t.evictedEntries + t.tombstonesCollapsed + t.rejectedOversize
+    return lost > 0 || this.#gapped.has(scope) ? 'truncated' : 'complete'
   }
 
-  /** Host-only: every retained record (host order) under the journal's epoch and sticky capture status. */
+  /**
+   * Host-only: every retained record of every kind (host order) under the journal's epoch. Its one status covers all
+   * kinds, so it is `truncated` once any kind is; a single-kind reader asks {@link status} for that kind.
+   */
   envelope(): SensorFactEnvelope {
-    const records = this.#ring.query(() => true, null)
+    const records = Object.values(this.#rings)
+      .flatMap(ring => ring.query(() => true, null))
+      .sort((a, b) => a.hostOrder - b.hostOrder)
     return Object.freeze({ orderEpochId: this.orderEpochId, status: this.status(), records })
   }
 
@@ -193,8 +235,13 @@ export class LabPhysicalSensorJournal {
     return signSensorFactEnvelope(this.envelope(), signingKey)
   }
 
-  /** Host-only: silence control for one sensor kind; truncated or unread captures are never `silent`. */
+  /** Host-only: silence control over one sensor kind's own capture; truncated or unread is never `silent`. */
   silenceControl(sensor: LabPhysicalSensorKind, watchedSecretDigest: string): SensorSilenceControl {
-    return sensorSilenceControl(this.envelope(), sensor, watchedSecretDigest)
+    const own: SensorFactEnvelope = {
+      orderEpochId: this.orderEpochId,
+      status: this.status(sensor),
+      records: this.#rings[sensor].query(() => true, null),
+    }
+    return sensorSilenceControl(own, sensor, watchedSecretDigest)
   }
 }
