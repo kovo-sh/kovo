@@ -34,6 +34,9 @@ export function entryNetwork(model, service) {
   return typeof name === 'string' ? { key, name } : null
 }
 
+/** The origin Kovo opens a lab service at. @param {string} alias the service's lab-unique name @param {number} port */
+export const entryOrigin = (alias, port) => `http://${alias}:${port}`
+
 /**
  * Every candidate as a probe target. A candidate on no lab network fails closed as unreachable instead of being dropped:
  * Kovo cannot probe it, so dropping it would let the remaining candidate(s) become the entry by elimination, a guess.
@@ -46,7 +49,7 @@ export function entryTargets(model, candidates, aliasOf) {
     const network = entryNetwork(model, service)
     if (network === null) return { kind: 'unreachable', service }
     const alias = aliasOf(service)
-    targets.push({ service, port, network, alias, origin: `http://${alias}:${port}` })
+    targets.push({ service, port, network, alias, origin: entryOrigin(alias, port) })
   }
   return { kind: 'targets', targets }
 }

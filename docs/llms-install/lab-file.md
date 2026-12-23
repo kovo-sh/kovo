@@ -24,11 +24,18 @@ variable of a vendor set to `off` and every other service the lab does not run. 
 too. One complete list saves a boot per missing variable.
 
 **The app's own public URL** (such as `APP_URL`, `FRONTEND_URL` or `NEXTAUTH_URL`) must be the address Kovo opens, or
-sign-in redirects, cookies and links lead away from the lab. Kovo makes that address up from the repo's folder, so you
-only learn it from the first boot: set `http://web:3000` (the app's service name and port) for now, run
-`kovo lab boot --json`, then replace it in the lab file with `data.origin` and boot once more. The address stays the same
-on later boots of this folder; another clone has its own, so whoever boots that one sets it again. Put it directly in the
-lab file, not in `.kovo/.env`: Kovo hides every value of that file in what it reports.
+sign-in redirects, cookies and links lead away from the lab. Ask Kovo for that address before the first boot, with the
+app's service name in the lab file and the port the app listens on in its container (the lab file need not exist yet):
+
+```sh
+kovo lab boot --plan --service web --port 3000 --json
+```
+
+It starts nothing. Set every such variable to its `data.origin`, allowed-origin lists such as `CORS_ALLOWED_ORIGINS` too,
+in the same pass as the other variables (and in `build.args` when the build reads them), then boot with the
+`remediation[].command` it returns. The address stays the same on later boots of this folder; renaming the service or
+changing its port changes it, and another clone has its own, so whoever boots that one sets it again. Put it directly in
+the lab file, not in `.kovo/.env`: Kovo hides every value of that file in what it reports.
 
 ## Seed test data with a one-shot service
 

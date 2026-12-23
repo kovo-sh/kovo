@@ -119,11 +119,17 @@ case not listed here.
   where it left off." If they restart later, resume after the restart (step 3).
 - **Virtualization is off in BIOS/UEFI.** "Hardware virtualization is turned off. Please turn it on in your
   computer's BIOS/UEFI settings, then restart." Kovo cannot do this for the user.
+- **One-time sandbox script (Linux without KVM access).** Kovo wrote `enable-sandbox.sh` and someone with admin rights
+  on this computer must run it once. Copy the `remediation[].message` text, with its full `sudo sh …/enable-sandbox.sh`
+  (or `pkexec sh …`) line, into your reply word for word. Never run that line yourself, and never ask for the admin
+  password. Wait until the user says it is done, then run `kovo setup --json`. If the text also offers the `kvm` group
+  route, the user picks one; details: "The one-time sandbox script (Linux)" in
+  https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troubleshooting.md.
 - **Reused sandbox.** If `data.runtimeNotice` is set (an earlier macOS install left its VM in `~/.colima`), tell the
   user that sentence.
 
 **What the user will see:** at most one admin dialog (Windows only), one browser sign-in page, and maybe a restart
-prompt. Nothing else asks them for input.
+prompt. On Linux without KVM access, maybe one admin command to run. Nothing else asks them for input.
 
 ## Step 3: after a restart, or in a new session
 

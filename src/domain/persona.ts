@@ -427,12 +427,15 @@ export type PersonaTenancyScope =
 /** Operator-declared platform (cross-tenant) scope of a persona; omitted on create = `false`, on update = unchanged. */
 export const personaPlatformScopeSchema = z.boolean().optional()
 
+/** Free-text role label of a persona; empty = none given (it never defaults to the handle, which names no role). */
+export const personaRoleLabelSchema = z.string().trim().max(160)
+
 export const createPersona = z
   .object({
     requestId: id,
     projectId: id,
     handle: personaHandle,
-    roleLabel: shortText,
+    roleLabel: personaRoleLabelSchema,
     tenantRef: personaTenantRefSchema,
     parentTenantRef: personaTenantRefSchema,
     platformScope: personaPlatformScopeSchema,
@@ -498,7 +501,7 @@ export const updatePersona = z
     requestId: id,
     projectId: id,
     personaId: id,
-    roleLabel: shortText,
+    roleLabel: personaRoleLabelSchema,
     tenantRef: personaTenantRefSchema,
     parentTenantRef: personaTenantRefSchema,
     platformScope: personaPlatformScopeSchema,
