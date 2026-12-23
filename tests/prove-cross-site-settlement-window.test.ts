@@ -19,6 +19,7 @@ import {
   settleCrossSiteRound,
   type CrossSitePageRecord,
 } from '../src/server/verify/coding-prove/prove-cross-site-settlement.ts'
+import { crossSiteContextActor } from '../src/server/verify/coding-prove/prove-cross-site-enrol.ts'
 import { CROSS_SITE_CDP_TAG } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -32,7 +33,12 @@ const COOKIE: CrossSiteSessionCookie = { name: 'sid', valueHmac: 'h', sameSite: 
 function round() {
   const state = { exchanges: [] as RecordedProveExchange[], deferred: [] } as unknown as RoundState
   let tick = 0
-  const commit = (method: string, body: string, roleTag?: string): RecordedProveExchange => {
+  const commit = (
+    method: string,
+    body: string,
+    roleTag?: string,
+    actor = 'owner',
+  ): RecordedProveExchange => {
     const seq = state.exchanges.length + 1
     const ex = {
       exchangeId: `x${seq}`,
@@ -42,7 +48,7 @@ function round() {
       pathAndQuery: '/api/me',
       responseHeaders: {},
       responseBody: body,
-      actorPersona: 'owner',
+      actorPersona: actor,
       usedHandles: [],
       ...(roleTag !== undefined ? { roleTag } : {}),
     } as unknown as RecordedProveExchange
@@ -92,17 +98,19 @@ function diff(opts: {
   readonly inControl?: (r: ReturnType<typeof round>) => void
   readonly inProbe?: (r: ReturnType<typeof round>) => void
   readonly readbackMethod?: string
+  /** The browser context the probe arm's CDP row is attributed to (default: the probe page's own). */
+  readonly probeCdpContext?: string
 }) {
   const r = round()
   const m = opts.readbackMethod ?? 'GET'
   const twinBefore = r.commit(m, '{"email":"a"}')
   const twinPage = page('ctx-twin', false, r.now())
-  r.commit('POST', '', CROSS_SITE_CDP_TAG)
+  r.commit('POST', '', CROSS_SITE_CDP_TAG, crossSiteContextActor('ctx-twin'))
   opts.inControl?.(r)
   const twinAfter = r.commit(m, '{"email":"a"}')
   const victimBefore = r.commit(m, '{"email":"a"}')
   const ownerPage = page('ctx-victim', true, r.now())
-  r.commit('POST', '', CROSS_SITE_CDP_TAG)
+  r.commit('POST', '', CROSS_SITE_CDP_TAG, crossSiteContextActor(opts.probeCdpContext ?? 'ctx-victim'))
   opts.inProbe?.(r)
   const victimAfter = r.commit(m, '{"email":"b"}')
   const input = {
@@ -120,6 +128,12 @@ function diff(opts: {
 test('a clean cross-site diff (only CDP hops between readbacks) is recorded', () => {
   const { r, input } = diff({})
   assert.equal(buildCrossSiteDiffRecord(input, r.state).record.kind, 'recorded')
+})
+
+test("C7: another context's CDP hop inside the probe window fails the record closed", () => {
+  const { r, input } = diff({ probeCdpContext: 'ctx-concurrent' })
+  const { record } = buildCrossSiteDiffRecord(input, r.state)
+  assert.equal(record.kind === 'incomplete' && record.reasonCode, 'cross_site_window_contaminated')
 })
 
 test('a direct owner write inside the probe window fails the record closed', () => {

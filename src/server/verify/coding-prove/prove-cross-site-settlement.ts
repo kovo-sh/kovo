@@ -544,7 +544,7 @@ function settleCswshRound(
     return rejectedSettlement(fallbackPath(), judged.reasonCode, `${judged.reason}. ${CSWSH_HINT}`, stage)
   }
   const path = URL.parse(judged.wsUrl)?.pathname ?? fallbackPath()
-  const { verdict } = judged
+  const verdict = judged.judgement
   if (!verdict.confirmed) {
     count(`rejected.${verdict.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', verdict.reasonCode)

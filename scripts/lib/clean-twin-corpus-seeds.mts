@@ -43,6 +43,7 @@ import {
   type ModelEvaluator,
   type ModelSeed,
 } from './clean-twin-model-checker.mts'
+import { CSWSH_PIN_KEY, cswshSeedsOf } from './clean-twin-corpus-cswsh-seeds.mts'
 import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
 import { isRec, type FuzzSubject } from './clean-twin-subject.mts'
 
@@ -265,6 +266,8 @@ export interface CorpusSeeds {
   readonly dbCreate: FuzzFixture[]
   /** Every confirming `prerequisiteOmissionPins` input (`clean-twin-corpus-prereq-seeds.mts`): Family N's seeds. */
   readonly prerequisite: FuzzFixture[]
+  /** Every confirming TP `browserCswshPins` input (`clean-twin-corpus-cswsh-seeds.mts`): Family Q's seeds. */
+  readonly cswsh: FuzzFixture[]
 }
 
 /**
@@ -298,6 +301,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const lifecycle: LifecycleSeed[] = []
   const dbCreate: FuzzFixture[] = []
   const prerequisite: FuzzFixture[] = []
+  const cswsh: FuzzFixture[] = []
   for (const file of readdirSync(dir)
     .filter(f => f.endsWith('.json'))
     .sort()) {
@@ -309,6 +313,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     }
     if (text.includes(PREREQUISITE_PIN_KEY))
       prerequisite.push(...prerequisiteSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(CSWSH_PIN_KEY)) cswsh.push(...cswshSeedsOf(file, JSON.parse(text) as unknown))
     if (!text.includes(PIN_KEY)) continue
     const parsed: unknown = JSON.parse(text)
     if (!isRec(parsed)) continue
@@ -328,7 +333,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
         lifecycle.push({ seed, subject: { kind: 'kis', snapshot }, evaluator: EITHER })
     }
   }
-  return { causal, lifecycle, dbCreate, prerequisite }
+  return { causal, lifecycle, dbCreate, prerequisite, cswsh }
 }
 
 /** The pin's `schemaVersion: 3` capsule when the kernel confirms it (one evaluation), else null (a throw included). */

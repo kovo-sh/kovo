@@ -15,11 +15,7 @@ import {
   wsHttpOrigin,
   type SealedBrowserStackCustody,
 } from '../../kernel/support/browser-stack-custody.ts'
-import {
-  evaluateBrowserCswsh,
-  type BrowserCswshVerdict,
-  type CswshEvidence,
-} from '../../kernel/oracles/browser-cswsh.ts'
+import { evaluateBrowserCswsh, type CswshEvidence } from '../../kernel/oracles/browser-cswsh.ts'
 import type { CrossSiteSessionCookie } from '../../boundary/browser/cross-site-browser-session.ts'
 import {
   sealCrossSiteWsSession,
@@ -36,6 +32,14 @@ export interface CrossSiteCswshDeps {
   readonly windowBreach: (input: CrossSiteDiffInput) => CrossSiteWindowBreach | null
 }
 
+/** The kernel's oracle / code / reason for one recording, relayed unchanged. */
+export interface CrossSiteCswshJudgement {
+  readonly oracle: 'browser_cswsh'
+  readonly confirmed: boolean
+  readonly reasonCode: string
+  readonly reason: string
+}
+
 export type CrossSiteCswshOutcome =
   | {
       readonly kind: 'incomplete'
@@ -45,7 +49,7 @@ export type CrossSiteCswshOutcome =
     }
   | {
       readonly kind: 'judged'
-      readonly verdict: BrowserCswshVerdict
+      readonly judgement: CrossSiteCswshJudgement
       readonly mode: CswshEvidence['kind']
       readonly wsUrl: string
       readonly targetOrigin: string
@@ -173,7 +177,7 @@ export function judgeCrossSiteCswsh(
       'cswsh_missing_evidence',
       'no host-minted canary to scan frames for and no observe readbacks bracketing both arms',
     )
-  let first: { verdict: BrowserCswshVerdict; mode: CswshEvidence['kind'] } | null = null
+  let first: { judgement: CrossSiteCswshJudgement; mode: CswshEvidence['kind'] } | null = null
   for (const custody of custodiesOf(ownerPage, owner.capture)) {
     for (const candidate of evidence) {
       const [ev, canary] = candidate.build()
@@ -184,18 +188,19 @@ export function judgeCrossSiteCswsh(
         principalB: sealCrossSiteWsSession(owner.capture, canary),
         evidence: ev,
       })
-      const judged = { verdict, mode: candidate.kind }
-      if (verdict.confirmed) {
+      const { oracle, confirmed, reasonCode, reason } = verdict
+      const judged = { judgement: { oracle, confirmed, reasonCode, reason }, mode: candidate.kind }
+      if (confirmed) {
         first = judged
         break
       }
       first ??= judged
     }
-    if (first?.verdict.confirmed === true) break
+    if (first?.judgement.confirmed === true) break
   }
   return {
     kind: 'judged',
-    verdict: first!.verdict,
+    judgement: first!.judgement,
     mode: first!.mode,
     wsUrl: owner.capture.wsUrl,
     targetOrigin: ownerPage.targetOrigin,

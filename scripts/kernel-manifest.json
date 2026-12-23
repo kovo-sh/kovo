@@ -187,6 +187,7 @@
     "src/server/kernel/oracles/boundary-witness.ts",
     "src/server/kernel/oracles/browser-clickjacking.ts",
     "src/server/kernel/oracles/browser-csrf.ts",
+    "src/server/kernel/oracles/browser-cswsh.ts",
     "src/server/kernel/oracles/browser-sso.ts",
     "src/server/kernel/oracles/conservation.ts",
     "src/server/kernel/oracles/effect-typing.ts",
@@ -3258,6 +3259,17 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/oracles/browser-cswsh.ts",
+      "reasons": [
+        "call_graph_reachable",
+        "confirmation_entrypoint"
+      ],
+      "matchedExports": [
+        "evaluateBrowserCswsh"
+      ],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/oracles/browser-sso.ts",
       "reasons": [
         "call_graph_reachable",
@@ -4531,6 +4543,7 @@
       "reachableFrom": [
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
+        "src/server/kernel/oracles/browser-cswsh.ts::evaluateBrowserCswsh",
         "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso"
       ]
     },
@@ -5045,6 +5058,7 @@
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
+        "src/server/kernel/oracles/browser-cswsh.ts::evaluateBrowserCswsh",
         "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
@@ -6287,6 +6301,7 @@
       "reachableFrom": [
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
+        "src/server/kernel/oracles/browser-cswsh.ts::evaluateBrowserCswsh",
         "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",

@@ -5,8 +5,8 @@
  * - Handshake: the URL (`webSocketCreated`), every raw request header line Chromium put on the wire
  *   (`webSocketHandshakeResponseReceived.response.requestHeaders`, else `webSocketWillSendHandshakeRequest.request
  *   .headers`; WebSockets emit no `requestWillBeSentExtraInfo`), the cookies Chromium attached read off its own
- *   `Cookie` line(s) (no line reported = `truncated`, never "none attached"), and the outcome: an RFC 6455 `101` (with `Sec-WebSocket-Accept` checked against
- *   `SHA-1(key + GUID)` on the host), a refused handshake (`webSocketFrameError` `Unexpected response code: N`, or a
+ *   `Cookie` line(s) (no line reported = `truncated`, never "none attached"), and the outcome: an RFC 6455 `101`
+ *   (with `Sec-WebSocket-Accept` checked against `SHA-1(key + GUID)` on the host), a refused handshake (`webSocketFrameError` `Unexpected response code: N`, or a
  *   non-`101` response), or a socket the browser closed before any handshake left it.
  * - Frames: every data frame (`webSocketFrameSent` / `...Received`, opcode 1 text or 2 base64 binary) in CDP order,
  *   its decoded payload bytes SHA-256'd at receipt; control frames (close / ping / pong) carry no data.

@@ -12,6 +12,14 @@ import {
   type BrowserCswshInput,
 } from '../src/server/kernel/oracles/browser-cswsh.ts'
 import { wsHttpOrigin } from '../src/server/kernel/support/browser-stack-custody.ts'
+import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
+import {
+  fuzzCleanTwins,
+  mutatorCategoryOf,
+  PARAMETERIZED_MUTATOR_VARIANTS,
+} from '../scripts/lib/clean-twin-mutator.mts'
+import { R305_CSWSH_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-cswsh.mts'
 
 interface Pin {
   readonly id: string
@@ -142,5 +150,41 @@ describe('browser_cswsh confirming twins fail closed under single-field forgery 
     assert.equal(wsHttpOrigin('ws://127.0.0.1:9/x'), 'http://127.0.0.1:9')
     for (const bad of ['https://app-a.example/', 'wss://u:p@app-a.example/', 'not a url', 7, null])
       assert.equal(wsHttpOrigin(bad), null)
+  })
+})
+
+describe('clean-twin Family Q: browser_cswsh negative-control forgeries (@kernel)', () => {
+  const seeds = loadAllCorpusSeeds().cswsh
+  const familyQ = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+    v => mutatorCategoryOf(v.name) === 'r305_q_cswsh_negative_control',
+  )
+
+  it('seeds every confirming corpus TP and registers every C1-C7 variant', () => {
+    assert.equal(seeds.length, pins.filter(p => p.side === 'tp').length)
+    assert.deepEqual(
+      familyQ.map(v => v.variant),
+      [...R305_CSWSH_VARIANTS.forgeCswshNegativeControlBinding],
+    )
+  })
+
+  for (const v of familyQ) {
+    it(`${v.variant}: applies to >= 1 seed and every mutant rejects`, () => {
+      let applied = 0
+      for (const seed of seeds) {
+        const r = v.mutate(seed.subject)
+        if (!r.applied) continue
+        applied += 1
+        const verdict = evaluateFuzzSubject(r.mutated)
+        assert.equal(verdict.confirmed, false, `${seed.fixture} ${v.variant}`)
+      }
+      assert.ok(applied > 0, `${v.variant} applies to no seed`)
+    })
+  }
+
+  it('the single-mutator clean-twin fuzz finds 0 counterexamples on the cswsh seeds', () => {
+    const report = fuzzCleanTwins(seeds, evaluateFuzzSubject)
+    assert.equal(report.skippedBaselines.length, 0)
+    assert.ok(report.appliedCount > 0)
+    assert.deepEqual(report.counterexamples, [])
   })
 })

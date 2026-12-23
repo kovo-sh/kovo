@@ -244,7 +244,7 @@ async function runLanes(
       dbFrame = modelCheckDbFrame(dbFrameSeeds(), DB_FRAME_EVALUATORS)
       lifecycle = checkLifecycleInvariants(corpus.lifecycle)
       dbCreate = modelCheckDbCreate(corpus.dbCreate, evaluateFuzzSubject)
-      fixtures = [...corpus.causal, ...corpus.prerequisite, ...fixtures]
+      fixtures = [...corpus.causal, ...corpus.prerequisite, ...corpus.cswsh, ...fixtures]
     }
     if (args.scenarios && !args.fast && lane.kind === 'twin_cells') {
       const seeded = await lane.load()
