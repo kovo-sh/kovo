@@ -13,6 +13,7 @@
     "scripts/lib/kovo-tmpdir.mjs",
     "scripts/lib/fast-test-batches.mjs",
     "scripts/lib/recall-canary-collect.mjs",
-    "scripts/lib/harness-contracts.mts"
+    "scripts/lib/harness-contracts.mts",
+    "scripts/lib/clean-twin-mutators-*.mts"
   ]
 }

@@ -11,6 +11,7 @@
  * Applies to a `mixed_op_race` oracle input with a `redeemed_artifact` witness whose parallel run carries >= 1 2xx
  * redemption. Variants name the wire codec of the refusal envelope: `xml`, `csv`.
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import { R305_MINT_PREFIX as P } from './clean-twin-mutators-r305-a.mts'
 import {
   done,
@@ -104,3 +105,17 @@ const refuseRedemptionInCodecEnvelope =
 export const R305_C_CODEC_FACTORIES: {
   readonly [N in R305CCodecMutatorName]: (v: Codec) => Mutate
 } = { refuseRedemptionInCodecEnvelope }
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 5,
+  variants: R305_C_CODEC_VARIANTS,
+  factories: R305_C_CODEC_FACTORIES,
+  families: {
+    refuseRedemptionInCodecEnvelope: 'r305_c_wire_envelope',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305CCodecMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
+}

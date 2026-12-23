@@ -17,6 +17,7 @@
  *     the probe readback bracket), so the socket alone did not cause the effect;
  *   - `idle_socket` (P0 78ab731fb5c4): neither socket exchanges a data frame (an idle socket exercises no authority).
  */
+import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   done,
   isRec,
@@ -166,4 +167,18 @@ export const R305_CSWSH_FACTORIES: {
   readonly [N in R305CswshMutatorName]: (v: V) => Mutate
 } = {
   forgeCswshNegativeControlBinding,
+}
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'parameterized',
+  order: 13,
+  variants: R305_CSWSH_VARIANTS,
+  factories: R305_CSWSH_FACTORIES,
+  families: {
+    forgeCswshNegativeControlBinding: 'r305_q_cswsh_negative_control',
+  },
+} as const satisfies ParameterizedMutatorFamily<R305CswshMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
 }

@@ -9,6 +9,7 @@
  * `challenges`, `sink`, decoded `leaves` / `planes`), never by route or field vocabulary. A subject carrying no such
  * input, or one already framed, skips with a reason.
  */
+import type { CategoriesOf, PlainMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   done,
   isRec,
@@ -100,3 +101,14 @@ export const EVAL_FRAME_MUTATORS: readonly {
   readonly name: EvalFrameMutatorName
   readonly mutate: (subject: FuzzSubject) => MutationResult
 }[] = [{ name: 'frameAlgebraicEvalSlotLeaf', mutate: frameAlgebraicEvalSlotLeaf }]
+
+/** Registration, discovered by `clean-twin-mutator-registry.mts`. */
+export const MUTATOR_FAMILY_MODULE = {
+  kind: 'plain',
+  order: 17,
+  category: 'eval_frame',
+  mutators: EVAL_FRAME_MUTATORS,
+} as const satisfies PlainMutatorFamily<EvalFrameMutatorName>
+declare module './clean-twin-mutator-registry.mts' {
+  interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
+}
