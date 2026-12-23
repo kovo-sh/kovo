@@ -12,7 +12,10 @@
  *   - {@link PgForkBridgePeer bridgeable}: ONLY this run's own host-stamped infrastructure answering service names: a
  *     container labelled `dev.kovo.lab=1`, `dev.kovo.run=<runId>` AND a relay role the host itself stamps at launch
  *     (`LAB_RELAY_ROLES`: the lab proxy's `kovo-egress` sink, the `kovo-ext` pipes), none of
- *     whose names a clone answers. The fork bridge carries it, dual-homed under exactly those names
+ *     whose names a clone answers, OR an external sidecar whose full 64-hex engine id the operator's 0600
+ *     `KOVO_LAB_SENSORS_FILE` descriptor attests (`bridgePeers`, `externalBridgePeerIds`; a label or a container name
+ *     never attests anything: a target compose file can stamp either). Either way it fronts no cloned server, is no
+ *     `db-tap`, is named, and answers only plain host aliases. The fork bridge carries it, dual-homed under exactly those names
  *     (`lab-fork-pg-bridge.ts`); a container never forwards packets between its networks, so no live server becomes
  *     L3-reachable through it. The egress sink attributes peers across every network the proxy is attached to
  *     (`lab-proxy-egress-sink.ts`), so a fork primary's tunnel through the bridged `kovo-egress` keeps its wire witness.
@@ -121,6 +124,8 @@ export async function attestPgForkPeers(
     readonly networkName: string
     readonly primary: { readonly name: string; readonly id: string }
     readonly servers: readonly ClonedServerS0[]
+    /** Full engine ids the host-only sensors descriptor attests as external bridge sidecars (booted mode: empty). */
+    readonly externalBridgePeerIds: ReadonlySet<string>
     readonly signal: AbortSignal
   },
 ): Promise<PgForkPeerAttestation> {
@@ -177,7 +182,10 @@ export async function attestPgForkPeers(
     // The absolute invariant: only this run's host-stamped bridge relays ever join a fork bridge, never a live sibling.
     const role = labels[LAB_LABELS.role]
     const relay = ours && (role === LAB_RELAY_ROLES.proxy || role === LAB_RELAY_ROLES.extSidecar)
-    if (!relay || frontsLive || name === '' || !served.every(isPlainHostAlias)) {
+    // A host-attested external sidecar: only its exact engine id in the descriptor counts, never its labels or name.
+    const attested = input.externalBridgePeerIds.has(id)
+    const carried = (relay || attested) && role !== 'db-tap'
+    if (!carried || frontsLive || name === '' || !served.every(isPlainHostAlias)) {
       unreachable.push(label)
       continue
     }

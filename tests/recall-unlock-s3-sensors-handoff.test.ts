@@ -121,15 +121,16 @@ test('valid 0600 descriptor binds live SMTP / webhook / sensor capture planes fo
     signal: AbortSignal.timeout(5_000),
   })
   assert.equal(env[LAB_SENSORS_FILE_ENV], undefined, 'the env entry is always consumed')
-  assert.equal(handoff.kind, 'opened')
-  if (handoff.kind !== 'opened') return
+  assert.equal(handoff.kind === 'opened' && handoff.extHost.kind, 'bound')
+  if (handoff.kind !== 'opened' || handoff.extHost.kind !== 'bound') return
+  const { binding } = handoff.extHost
   const services = new LabRunExtServices()
   t.after(() => services.releaseAll())
   assert.deepEqual(services.planeCapturesFor('run-1'), {
     kind: 'unbound',
     reason: 'no_ext_services_bound',
   })
-  await services.bind('run-1', handoff.binding, {
+  await services.bind('run-1', binding, {
     containers: [],
     docker: async () => '',
   })
@@ -140,7 +141,7 @@ test('valid 0600 descriptor binds live SMTP / webhook / sensor capture planes fo
     readdirSync(stack.socketDir).includes('http.sock'),
     'listeners bind in the stack relay dir',
   )
-  const loopback = handoff.binding.endpoints.http.loopback
+  const loopback = binding.endpoints.http.loopback
   assert.ok(loopback)
   await post(loopback.port, '/hooks/billing')
   assert.equal(
@@ -148,7 +149,7 @@ test('valid 0600 descriptor binds live SMTP / webhook / sensor capture planes fo
     1,
     'webhook captured live by the host',
   )
-  const smtp = handoff.binding.endpoints.smtp.loopback
+  const smtp = binding.endpoints.smtp.loopback
   assert.ok(smtp)
   await sendMail(smtp.port, 'victim@app.test')
   assert.equal(
@@ -246,10 +247,10 @@ async function scanHandoff(
   t.after(() => runner.stopAll())
   const runId = `run-${seq++}`
   try {
-    if (handoff.kind === 'opened')
+    if (handoff.kind === 'opened' && handoff.extHost.kind === 'bound')
       await runner.bindExternalServices(
         runId,
-        handoff.binding,
+        handoff.extHost.binding,
         labRunAttachScope(false, ORIGIN),
         new AbortController().signal,
       )

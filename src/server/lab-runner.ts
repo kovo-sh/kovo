@@ -298,6 +298,8 @@ export class LabRunner extends LabRunnerBase {
     const port = (): LabForkPort => (this.getTarget(runId) ? lab : this.attachForks.portFor(runId, scope.origin))
     return { fork: signal => port().fork(signal), prewarm: signal => port().prewarm(signal) }
   }
+  /** The attached stack's host-attested external sidecars (`KOVO_LAB_SENSORS_FILE` `bridgePeers`) an attach fork bridges. */
+  attestAttachBridgePeers(runId: string, ids: ReadonlySet<string>): void { this.attachForks.attestBridgePeers(runId, ids) }
   /** Session close: tear down the run's attach-mode / booted-lab forks + DB universe (the run id may start again). */
   disposeAttachForks(runId: string): Promise<void> { return this.attachForks.disposeRun(runId) }
   disposeBootedForks(runId: string): Promise<void> { return this.forks.disposeRun(runId) }

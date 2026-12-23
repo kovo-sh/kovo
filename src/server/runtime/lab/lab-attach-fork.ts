@@ -243,6 +243,8 @@ export class LabAttachForkRouter {
   readonly #state: LabForkRunState<AttachReady, OriginKey>
   /** Each live run's attached origin (one per run); dropped with the run. */
   readonly #origins = new Map<string, string>()
+  /** Each run's host-attested external bridge sidecar ids (`KOVO_LAB_SENSORS_FILE`); dropped with the run. */
+  readonly #bridgePeers = new Map<string, ReadonlySet<string>>()
 
   constructor(deps: LabAttachForkDeps) {
     this.#deps = deps
@@ -265,19 +267,31 @@ export class LabAttachForkRouter {
     }
   }
 
+  /** Record the run's host-attested external bridge sidecars (the sensors descriptor's `bridgePeers`; once per run). */
+  attestBridgePeers(runId: string, ids: ReadonlySet<string>): void {
+    if (this.#bridgePeers.has(runId))
+      throw new Error(`lab attach fork: run ${runId} already has attested bridge peers`)
+    this.#bridgePeers.set(runId, new Set(ids))
+  }
+
   async disposeRun(runId: string): Promise<void> {
     try {
       await this.#state.disposeRun(runId)
     } finally {
-      if (!this.#state.isLive(runId)) this.#origins.delete(runId)
+      if (!this.#state.isLive(runId)) this.#forget(runId)
     }
   }
 
   disposeAll(): Promise<void> {
     return this.#state.disposeAll().finally(() => {
-      for (const runId of [...this.#origins.keys()])
-        if (!this.#state.isLive(runId)) this.#origins.delete(runId)
+      for (const runId of new Set([...this.#origins.keys(), ...this.#bridgePeers.keys()]))
+        if (!this.#state.isLive(runId)) this.#forget(runId)
     })
+  }
+
+  #forget(runId: string): void {
+    this.#origins.delete(runId)
+    this.#bridgePeers.delete(runId)
   }
 
   /** Pin the run to `origin` (its first caller's): a live run attached to another origin throws. */
@@ -445,8 +459,9 @@ export class LabAttachForkRouter {
       const { servers } = pg
       const { network: networkName } = started
       const { primaryContainer: primary, mounts: primaryMounts } = template
+      const peerIds = this.#bridgePeers.get(runId) ?? new Set<string>() // unattested: only this run's own relays
       const admit = { runId, networkName, primary, primaryMounts, servers, signal }
-      const admission = await admitPgFork(this.#io, admit)
+      const admission = await admitPgFork(this.#io, { ...admit, externalBridgePeerIds: peerIds })
       if (admission.kind === 'unavailable') return admission
       const forkId = `kovo-pgfork-${randomBytes(8).toString('hex')}`
       const db = { kind: 'cloned_server', forkId, servers, peers: admission.peers } as const

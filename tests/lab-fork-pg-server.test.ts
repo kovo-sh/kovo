@@ -877,7 +877,12 @@ async function admit(
   const h = harness(t, opts)
   const servers = [await frozen(h)]
   const input = { runId: 'run-iso', networkName: LIVE_NET, primary: PRIMARY, primaryMounts }
-  const admission = await admitPgFork(h.io, { ...input, servers, signal: signal() })
+  const admission = await admitPgFork(h.io, {
+    ...input,
+    servers,
+    externalBridgePeerIds: new Set<string>(),
+    signal: signal(),
+  })
   for (const argv of h.calls) assertSandboxRuleArgv(argv, 'lab')
   return { admission, calls: h.calls }
 }
@@ -1009,7 +1014,11 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
       run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
     }
     const input = { runId: 'run-iso', networkName: LIVE_NET, primary: PRIMARY, servers: [s0] }
-    return attestPgForkPeers(exec, { ...input, signal: signal() })
+    return attestPgForkPeers(exec, {
+      ...input,
+      externalBridgePeerIds: new Set<string>(),
+      signal: signal(),
+    })
   }
   // Control: the cloned server's own front (every name a clone answers) and an alias-free relay of this run are exempt.
   const ownRelay: PgForkEngineHost = {

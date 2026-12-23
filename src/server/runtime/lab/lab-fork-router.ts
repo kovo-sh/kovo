@@ -679,6 +679,7 @@ export class LabForkRouter {
         primary: template.primaryContainer,
         primaryMounts: primaryMountsOfArgs(template.runArgs.mountArgs),
         servers,
+        externalBridgePeerIds: new Set<string>(), // a booted lab's bridge carries only its own relays
         signal,
       })
       if (admission.kind === 'unavailable') return admission
