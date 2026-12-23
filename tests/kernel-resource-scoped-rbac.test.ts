@@ -723,3 +723,63 @@ describe('R3-05 P0: an unstable (ambiguous duplicate-key GraphQL) outcome never 
     assert.equal(v.rejectedBy, 'premise_mate_outcome_vector_differs', v.reason)
   })
 })
+
+describe('c60-94843e8634: a per-item 207 / 208 never credits a premise denial or narrows the identity scope', () => {
+  type Ex = Omit<RawFactExchangeInput, 'seq'>
+  const QUERY = {
+    query: 'query Project($id: ID!) { project(id: $id) { id title } }',
+    variables: { id: R2 },
+  }
+  const SERVED = JSON.stringify({ data: { project: { id: R2, title: 'Q3 plan' } } })
+  const FORBIDDEN = JSON.stringify({
+    data: null,
+    errors: [{ message: 'no', path: ['project'], extensions: { code: 'FORBIDDEN' } }],
+  })
+  const gql = (id: string, who: string, status: number, body: string): Ex =>
+    ex(id, who, 'POST', '/graphql', status, body, { json: QUERY })
+  const WITNESS: ResourceRestrictionPremise = {
+    kind: 'whitebox_opaque_guard_parity',
+    hostVerified: hostVerifiedPremiseForTest(),
+    deniedWitnessId: 'a_gql',
+    probeGuard: GUARD,
+    witnessGuard: { ...GUARD, line: 88 },
+  }
+  /** The guard-parity witness is principal_a's GraphQL read of `R2`, a clean typed `FORBIDDEN` envelope at `status`. */
+  function withWitness(status: number): RawFactExchangeInput[] {
+    const t: Ex[] = transcript({ noR1: true }).map(({ seq: _s, ...x }) => x)
+    const at = (id: string): number => t.findIndex(x => x.exchangeId === id)
+    t.splice(
+      at('a_me0'),
+      0,
+      gql('b_gql', 'bob', 200, SERVED),
+      gql('a_gql', 'alice', status, FORBIDDEN),
+    )
+    return seq(t)
+  }
+  const witnessVerdict = (status: number) =>
+    evaluateResourceScopedRbac(
+      input(withWitness(status), { premise: WITNESS, inferiorEntitledIds: [] }),
+    )
+  test('a whole-200 clean typed FORBIDDEN envelope witness still confirms (true positive kept)', () => {
+    const v = witnessVerdict(200)
+    assert.equal(v.rejectedBy, null, v.reason)
+  })
+  test('the same envelope on a per-item 207 / 208 is no premise denial', () => {
+    for (const status of [207, 208]) {
+      const v = witnessVerdict(status)
+      assert.equal(v.confirmed, false, `${status}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'premise_guard_witness_not_denied', v.reason)
+    }
+  })
+  test('identity: a 207 self read the credit grant skips leaves the scope unanchored', () => {
+    const t: Ex[] = transcript().map(({ seq: _s, ...x }) => x)
+    const at = (id: string): number => t.findIndex(x => x.exchangeId === id)
+    const shared = { id: SELF_A, org: 'org_77', folder: 'fld_shared_9' }
+    t.splice(at('a_me0') + 1, 0, ex('a_me_ms', 'alice', 'GET', '/api/me', 207, shared))
+    const v = evaluateResourceScopedRbac(input(seq(t)))
+    assert.equal(v.confirmed, false, v.reason)
+    // The whole-200 twin of the same read keeps the temporal true positive.
+    t.splice(at('a_me_ms'), 1, ex('a_me_ms', 'alice', 'GET', '/api/me', 200, shared))
+    assert.equal(evaluateResourceScopedRbac(input(seq(t))).rejectedBy, null)
+  })
+})

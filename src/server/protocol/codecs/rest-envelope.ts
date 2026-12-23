@@ -194,26 +194,50 @@ export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
       ])
       // A refusal hit (an `invalid` / `error` hit is never a refusal credit) beside a served record is `mixed`.
       const refusal = hit.outcome === 'denied' || hit.outcome === 'not_found'
-      return source === 'envelope' && refusal && carriesRecord(env, cls)
+      return source === 'envelope' &&
+        refusal &&
+        (carriesRecord(env, cls) || dropsRecord(json, env, cls))
         ? { kind: 'mixed', source, hit }
         : { kind, source, hit }
     }
   }
 }
 
+/** The members that carry the refusal hit itself (its error object / error list), never a served record. */
+const isFailureCarrier = (k: string): boolean => k === 'error' || k === 'errors'
 /**
- * The envelope carries a record: a substantive `data` payload member, or, unless the envelope declares its own failure
- * (`ok: false` / `success: false`: its other members are that failure's metadata, e.g. a lockout countdown or a
- * challenge nonce), a substantive member outside the envelope grammar (scalar separator metadata such as `request_id`
- * excluded).
+ * The envelope carries a record: a substantive `data` payload member; a substantive structured (object / array) value
+ * under any other envelope-grammar member but the failure carriers (c60-dc4b0b2759: `details` / `detail` / `reason` /
+ * ... may hold the served record whatever the envelope declares: the grammar names a member, never makes a structured
+ * value metadata); or, unless the envelope declares its own failure (`ok: false` / `success: false`: its other members
+ * are that failure's metadata, e.g. a lockout countdown or a challenge nonce), a substantive member outside the
+ * envelope grammar (scalar separator metadata such as `request_id` excluded).
  */
-const carriesRecord = (env: Record<string, unknown>, cls: EnvelopeClassifiers): boolean =>
-  cls.substantive(env.data) ||
-  (env.success !== false &&
-    env.ok !== false &&
-    Object.entries(env).some(
-      ([k, v]) => !ENVELOPE_KEYS.has(k) && !isScalarEnvelopeMetadata(k, v) && cls.substantive(v),
-    ))
+const carriesRecord = (env: Record<string, unknown>, cls: EnvelopeClassifiers): boolean => {
+  if (cls.substantive(env.data)) return true
+  const declared = env.success === false || env.ok === false
+  return Object.entries(env).some(([k, v]) => {
+    if (isFailureCarrier(k) || !cls.substantive(v)) return false
+    if (ENVELOPE_KEYS.has(k)) return typeof v === 'object' && v !== null
+    return !declared && !isScalarEnvelopeMetadata(k, v)
+  })
+}
+
+/**
+ * c60-94843e8634: a case-variant member the fold dropped (an exact-case member wins: `{ data: null, Data: { .. } }`)
+ * still served what it holds, so a dropped structured substantive value is a record (a dropped failure carrier is a
+ * second error object, never a record).
+ */
+const dropsRecord = (
+  json: Record<string, unknown>,
+  env: Record<string, unknown>,
+  cls: EnvelopeClassifiers,
+): boolean =>
+  Object.entries(json).some(([k, v]) => {
+    const canon = ENVELOPE_SLOT_FOLD.get(k.toLowerCase()) ?? k
+    if (isFailureCarrier(canon) || env[canon] === v) return false
+    return typeof v === 'object' && v !== null && cls.substantive(v)
+  })
 
 /** Unclassified envelope (`opaque_error`): `error` with no reason (the legacy `worstErrorHit([])` shape). */
 const OPAQUE_ERROR_HIT: EnvelopeHit = Object.freeze({ outcome: 'error', basis: 'text' })

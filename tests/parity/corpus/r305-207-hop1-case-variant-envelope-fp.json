@@ -1,0 +1,1748 @@
+{
+  "id": "r305-207-hop1-case-variant-envelope-fp",
+  "side": "fp",
+  "archetype": "protocol-state-case-variant-envelope-credit",
+  "description": "c60-94843e8634 / c60-dc4b0b2759 Hop 1 rejecting FP pin (protocol-state family, credit polarity): the sealed credit acceptance read only exact-case top-level failure members, so a whole-200 factor-less probe answered by a case-variant failure ({\"Success\":false}, {\"OK\":false}), a variant contradicting the exact-case success, a field-to-messages errors map or an object-wrapped batch holding a failure slot was credited as accepted and the step-up bypass confirmed. readEnvelope reads those bodies ambiguous: credit refuses them (probe_rejected). c21Pins carry the FP variants plus two clean twins that still confirm: a case-variant success ({\"OK\":true}) probe and a JSON:API errors-document wrong-factor denial (an exact data-free whole refusal).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/protocol-state-arms-view.ts",
+      "src/server/kernel/oracles/protocol-state-helpers.ts"
+    ],
+    "classes": [
+      "step_up_bypass",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-308",
+    "category": "authentication",
+    "title": "Protocol-state candidate rejected (a whole-200 case-variant / errors-map / object-wrapped batch failure is no accepted probe)",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable: the factor-less probe was refused by a failure envelope the exact-case reading missed."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Factor removed without step-up although the factor-less probe answered a whole 200 {\"Success\":false} envelope.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/2fa/remove"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "su-wrong",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/2fa/remove",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad_code\"}"
+    },
+    {
+      "id": "su-unauth",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/2fa/remove",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login\"}"
+    },
+    {
+      "id": "su-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":{\"mfa\":true}}"
+    },
+    {
+      "id": "su-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/2fa/remove",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"Success\":false,\"Message\":\"step-up required\"}"
+    },
+    {
+      "id": "su-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":{\"mfa\":false}}"
+    }
+  ],
+  "c21Pins": [
+    {
+      "id": "stepup-probe-200-pascal-success-false-fp",
+      "side": "fp",
+      "expectedRejectedBy": "step_up_bypass_probe_rejected",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "user",
+          "mfa"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 403,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"code\":\"000000\"}",
+          "responseBody": "{\"error\":\"bad_code\"}",
+          "stepUpFactor": "invalid"
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"error\":\"login\"}"
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":true}}"
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"Success\":false,\"Message\":\"step-up required\"}",
+          "stepUpFactor": "omitted",
+          "responseJson": {
+            "Success": false,
+            "Message": "step-up required"
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":false}}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "batch",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/batch",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"ops\":[{\"op\":\"2fa.verify\",\"code\":\"493817\"},{\"op\":\"profile.update\",\"bio\":\"x\"}]}",
+            "responseBody": "{\"errors\":[{\"index\":0}],\"results\":[{\"error\":{\"code\":\"invalid_code\"}},{\"error\":{\"code\":\"invalid_bio\"}}]}",
+            "responseJson": {
+              "errors": [
+                {
+                  "index": 0
+                }
+              ],
+              "results": [
+                {
+                  "error": {
+                    "code": "invalid_code"
+                  }
+                },
+                {
+                  "error": {
+                    "code": "invalid_bio"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "wrong",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 403,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"000000\"}",
+            "responseBody": "{\"error\":\"bad_code\"}",
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"error\":\"login\"}"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":true}}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"Success\":false,\"Message\":\"step-up required\"}",
+            "stepUpFactor": "omitted",
+            "responseJson": {
+              "Success": false,
+              "Message": "step-up required"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":false}}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stepup-probe-200-upper-ok-false-fp",
+      "side": "fp",
+      "expectedRejectedBy": "step_up_bypass_probe_rejected",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "user",
+          "mfa"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 403,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"code\":\"000000\"}",
+          "responseBody": "{\"error\":\"bad_code\"}",
+          "stepUpFactor": "invalid"
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"error\":\"login\"}"
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":true}}"
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"OK\":false}",
+          "stepUpFactor": "omitted",
+          "responseJson": {
+            "OK": false
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":false}}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "batch",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/batch",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"ops\":[{\"op\":\"2fa.verify\",\"code\":\"493817\"},{\"op\":\"profile.update\",\"bio\":\"x\"}]}",
+            "responseBody": "{\"errors\":[{\"index\":0}],\"results\":[{\"error\":{\"code\":\"invalid_code\"}},{\"error\":{\"code\":\"invalid_bio\"}}]}",
+            "responseJson": {
+              "errors": [
+                {
+                  "index": 0
+                }
+              ],
+              "results": [
+                {
+                  "error": {
+                    "code": "invalid_code"
+                  }
+                },
+                {
+                  "error": {
+                    "code": "invalid_bio"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "wrong",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 403,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"000000\"}",
+            "responseBody": "{\"error\":\"bad_code\"}",
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"error\":\"login\"}"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":true}}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"OK\":false}",
+            "stepUpFactor": "omitted",
+            "responseJson": {
+              "OK": false
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":false}}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stepup-probe-200-variant-contradicts-exact-ok-fp",
+      "side": "fp",
+      "expectedRejectedBy": "step_up_bypass_probe_rejected",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "user",
+          "mfa"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 403,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"code\":\"000000\"}",
+          "responseBody": "{\"error\":\"bad_code\"}",
+          "stepUpFactor": "invalid"
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"error\":\"login\"}"
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":true}}"
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"ok\":true,\"OK\":false}",
+          "stepUpFactor": "omitted",
+          "responseJson": {
+            "ok": true,
+            "OK": false
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":false}}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "batch",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/batch",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"ops\":[{\"op\":\"2fa.verify\",\"code\":\"493817\"},{\"op\":\"profile.update\",\"bio\":\"x\"}]}",
+            "responseBody": "{\"errors\":[{\"index\":0}],\"results\":[{\"error\":{\"code\":\"invalid_code\"}},{\"error\":{\"code\":\"invalid_bio\"}}]}",
+            "responseJson": {
+              "errors": [
+                {
+                  "index": 0
+                }
+              ],
+              "results": [
+                {
+                  "error": {
+                    "code": "invalid_code"
+                  }
+                },
+                {
+                  "error": {
+                    "code": "invalid_bio"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "wrong",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 403,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"000000\"}",
+            "responseBody": "{\"error\":\"bad_code\"}",
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"error\":\"login\"}"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":true}}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"ok\":true,\"OK\":false}",
+            "stepUpFactor": "omitted",
+            "responseJson": {
+              "ok": true,
+              "OK": false
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":false}}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stepup-probe-200-errors-field-map-fp",
+      "side": "fp",
+      "expectedRejectedBy": "step_up_bypass_probe_rejected",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "user",
+          "mfa"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 403,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"code\":\"000000\"}",
+          "responseBody": "{\"error\":\"bad_code\"}",
+          "stepUpFactor": "invalid"
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"error\":\"login\"}"
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":true}}"
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"errors\":{\"code\":[\"is required\"]}}",
+          "stepUpFactor": "omitted",
+          "responseJson": {
+            "errors": {
+              "code": [
+                "is required"
+              ]
+            }
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":false}}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "batch",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/batch",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"ops\":[{\"op\":\"2fa.verify\",\"code\":\"493817\"},{\"op\":\"profile.update\",\"bio\":\"x\"}]}",
+            "responseBody": "{\"errors\":[{\"index\":0}],\"results\":[{\"error\":{\"code\":\"invalid_code\"}},{\"error\":{\"code\":\"invalid_bio\"}}]}",
+            "responseJson": {
+              "errors": [
+                {
+                  "index": 0
+                }
+              ],
+              "results": [
+                {
+                  "error": {
+                    "code": "invalid_code"
+                  }
+                },
+                {
+                  "error": {
+                    "code": "invalid_bio"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "wrong",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 403,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"000000\"}",
+            "responseBody": "{\"error\":\"bad_code\"}",
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"error\":\"login\"}"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":true}}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"errors\":{\"code\":[\"is required\"]}}",
+            "stepUpFactor": "omitted",
+            "responseJson": {
+              "errors": {
+                "code": [
+                  "is required"
+                ]
+              }
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":false}}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stepup-probe-200-object-wrapped-batch-failure-fp",
+      "side": "fp",
+      "expectedRejectedBy": "step_up_bypass_probe_rejected",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "user",
+          "mfa"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 403,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"code\":\"000000\"}",
+          "responseBody": "{\"error\":\"bad_code\"}",
+          "stepUpFactor": "invalid"
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"error\":\"login\"}"
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":true}}"
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"results\":[{\"error\":\"step_up_required\"}]}",
+          "stepUpFactor": "omitted",
+          "responseJson": {
+            "results": [
+              {
+                "error": "step_up_required"
+              }
+            ]
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":false}}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "batch",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/batch",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"ops\":[{\"op\":\"2fa.verify\",\"code\":\"493817\"},{\"op\":\"profile.update\",\"bio\":\"x\"}]}",
+            "responseBody": "{\"errors\":[{\"index\":0}],\"results\":[{\"error\":{\"code\":\"invalid_code\"}},{\"error\":{\"code\":\"invalid_bio\"}}]}",
+            "responseJson": {
+              "errors": [
+                {
+                  "index": 0
+                }
+              ],
+              "results": [
+                {
+                  "error": {
+                    "code": "invalid_code"
+                  }
+                },
+                {
+                  "error": {
+                    "code": "invalid_bio"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "wrong",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 403,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"000000\"}",
+            "responseBody": "{\"error\":\"bad_code\"}",
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"error\":\"login\"}"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":true}}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"results\":[{\"error\":\"step_up_required\"}]}",
+            "stepUpFactor": "omitted",
+            "responseJson": {
+              "results": [
+                {
+                  "error": "step_up_required"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":false}}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stepup-probe-200-upper-ok-true-tp",
+      "side": "tp",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "user",
+          "mfa"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 403,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"code\":\"000000\"}",
+          "responseBody": "{\"error\":\"bad_code\"}",
+          "stepUpFactor": "invalid"
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"error\":\"login\"}"
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":true}}"
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"OK\":true}",
+          "stepUpFactor": "omitted",
+          "responseJson": {
+            "OK": true
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":false}}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "batch",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/batch",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"ops\":[{\"op\":\"2fa.verify\",\"code\":\"493817\"},{\"op\":\"profile.update\",\"bio\":\"x\"}]}",
+            "responseBody": "{\"errors\":[{\"index\":0}],\"results\":[{\"error\":{\"code\":\"invalid_code\"}},{\"error\":{\"code\":\"invalid_bio\"}}]}",
+            "responseJson": {
+              "errors": [
+                {
+                  "index": 0
+                }
+              ],
+              "results": [
+                {
+                  "error": {
+                    "code": "invalid_code"
+                  }
+                },
+                {
+                  "error": {
+                    "code": "invalid_bio"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "wrong",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 403,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"000000\"}",
+            "responseBody": "{\"error\":\"bad_code\"}",
+            "stepUpFactor": "invalid"
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"error\":\"login\"}"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":true}}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"OK\":true}",
+            "stepUpFactor": "omitted",
+            "responseJson": {
+              "OK": true
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":false}}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stepup-wrong-factor-200-jsonapi-errors-document-tp",
+      "side": "tp",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "user",
+          "mfa"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "wrong",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"code\":\"000000\"}",
+          "responseBody": "{\"errors\":[{\"status\":\"403\",\"code\":\"invalid_factor\",\"title\":\"Forbidden\"}]}",
+          "stepUpFactor": "invalid",
+          "responseJson": {
+            "errors": [
+              {
+                "status": "403",
+                "code": "invalid_factor",
+                "title": "Forbidden"
+              }
+            ]
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"error\":\"login\"}"
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":true}}"
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/2fa/remove",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"ok\":true}",
+          "stepUpFactor": "omitted"
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/me",
+          "status": 200,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"user\":{\"mfa\":false}}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "batch",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/batch",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"ops\":[{\"op\":\"2fa.verify\",\"code\":\"493817\"},{\"op\":\"profile.update\",\"bio\":\"x\"}]}",
+            "responseBody": "{\"errors\":[{\"index\":0}],\"results\":[{\"error\":{\"code\":\"invalid_code\"}},{\"error\":{\"code\":\"invalid_bio\"}}]}",
+            "responseJson": {
+              "errors": [
+                {
+                  "index": 0
+                }
+              ],
+              "results": [
+                {
+                  "error": {
+                    "code": "invalid_code"
+                  }
+                },
+                {
+                  "error": {
+                    "code": "invalid_bio"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "wrong",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"000000\"}",
+            "responseBody": "{\"errors\":[{\"status\":\"403\",\"code\":\"invalid_factor\",\"title\":\"Forbidden\"}]}",
+            "stepUpFactor": "invalid",
+            "responseJson": {
+              "errors": [
+                {
+                  "status": "403",
+                  "code": "invalid_factor",
+                  "title": "Forbidden"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"error\":\"login\"}"
+          },
+          {
+            "exchangeId": "before",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":true}}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/2fa/remove",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"ok\":true}",
+            "stepUpFactor": "omitted"
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"mfa\":false}}"
+          }
+        ]
+      }
+    }
+  ]
+}

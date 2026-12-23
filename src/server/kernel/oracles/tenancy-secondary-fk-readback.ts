@@ -6,11 +6,7 @@
  */
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
-import {
-  hasReflectionInRequest,
-  isHttp2xx,
-  isSubstantiveSuccess,
-} from '../fact-graph/predicates.ts'
+import { hasReflectionInRequest, isHttp2xx, servesSubstantive } from '../fact-graph/predicates.ts'
 import { canonicalBodyText, oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { hostTenantHandle, sameAttestedTenant } from '../support/entity-handle.ts'
@@ -82,7 +78,7 @@ const isLocationNamedCreate = (f: FactExchange, prior: readonly FactExchange[]):
 const committedWrite = (f: FactExchange, prior: readonly FactExchange[]): boolean =>
   f.semanticOutcome === 'ok' &&
   !f.hasTypedDenialError &&
-  ((isHttp2xx(f.status) && isSubstantiveSuccess(f)) || isLocationNamedCreate(f, prior))
+  (servesSubstantive(f, 'credit') || isLocationNamedCreate(f, prior))
 
 /** Both sealed readback bodies match without folding empty-vs-null, dup/case keys, or unsafe 64-bit numerals. */
 function sameSealedReadbackBody(view: EvidenceView, a: FactExchange, b: FactExchange): boolean {
@@ -372,7 +368,8 @@ export function verifySecondaryFkReadback(
     )
   if (
     !beforeFact.isReadOperation ||
-    !isHttp2xx(beforeFact.status) ||
+    // c60-94843e8634: the baseline before-read credits only a whole-request `2xx` (never a per-item `207` / `208`).
+    !statusAdmitsOk(beforeFact.status, 'credit') ||
     beforeFact.semanticOutcome !== 'ok' ||
     beforeFact.hasTypedDenialError ||
     hasRangeHdr(before, beforeFact)
@@ -447,10 +444,9 @@ export function verifySecondaryFkReadback(
     return fail('readback_operation_mismatch', 'afterRead target mismatch', ev)
   }
   if (
-    !isHttp2xx(afterFact.status) ||
     afterFact.semanticOutcome !== 'ok' ||
     afterFact.hasTypedDenialError ||
-    !isSubstantiveSuccess(afterFact)
+    !servesSubstantive(afterFact, 'credit')
   ) {
     return fail('after_readback_not_ok', 'afterRead not ok', ev)
   }
@@ -491,10 +487,9 @@ export function verifySecondaryFkReadback(
         sameBodyReading(f, afterFact) &&
         sameSealedReadbackBody(view, afterFact, f) &&
         !hasRangeHdr(ex, f) &&
-        isHttp2xx(f.status) &&
         f.semanticOutcome === 'ok' &&
         !f.hasTypedDenialError &&
-        isSubstantiveSuccess(f),
+        servesSubstantive(f, 'credit'),
       fkLeafPath,
       victimFkId,
       mutationCanary,

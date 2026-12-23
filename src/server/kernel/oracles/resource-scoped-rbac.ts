@@ -37,6 +37,7 @@ import {
   isWholeOkStatus,
   outcomeIsRedirect,
   projectFactEvidence,
+  statusAdmitsOk,
 } from '../support/typed-outcome.ts'
 import { requestOperation } from '../support/observed-operation.ts'
 import { bodyNamesId, responseBodyPlane } from '../support/response-body-names.ts'
@@ -447,7 +448,9 @@ function denied(c: Ctx, x: Fx, tokens: Path): boolean {
   if (x.isSubstantive) return false
   if (o.kind === 'forbidden') return true
   // Gen10-W2: a 2xx GraphQL / tRPC clean typed `forbidden` envelope over the sealed raw body (never partial data).
+  // c60-94843e8634: the premise denial credits only a whole-request `2xx` (a per-item `207` / `208` item may be served).
   if (o.kind === 'ok') {
+    if (!statusAdmitsOk(x.status, 'credit')) return false
     const req = c.v.recordedRequest(x)
     return isTypedEnvelopeForbidden(x.status, c.v.responseText(x), req && requestOperation(req))
   }
@@ -825,12 +828,18 @@ export function evaluateResourceScopedRbac(i: ResourceScopedRbacInput): Resource
     return reject('anon_denial_unbound')
   if (!hasPublicAccessVeto(g, { probeExchangeId: probe.exchangeId }).ok)
     return reject('public_access_veto')
+  // c60-94843e8634: the scope vetoes (shared container, seat symmetry), so a `207` / `208` read the credit grant skips
+  // may carry the vetoing leaves: it leaves the identity unanchored (fail closed), never a narrower scope.
   const identity = (actor: string, tokens: Path): ReadonlySet<string> | null => {
-    for (const x of g.exchanges.filter(x => by(x, actor) && x.isReadOperation && granted(x))) {
+    const carried = (x: Fx): ReadonlySet<string> | null => {
       const l = leaves(x.responseJson)
-      if (l && tokens.every(s => l.has(s))) return l
+      return l && tokens.every(s => l.has(s)) ? l : null
     }
-    return null
+    const reads = g.exchanges.filter(x => by(x, actor) && x.isReadOperation && carried(x))
+    if (reads.some(x => servesSubstantive(x, 'veto') && !servesSubstantive(x, 'credit')))
+      return null
+    const x = reads.find(granted)
+    return x ? carried(x) : null
   }
   const denials = pre.filter(x => by(x, a) && isAuthDenied(x))
   const aliveOk =

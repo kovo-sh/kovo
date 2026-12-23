@@ -15,6 +15,7 @@ import {
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { assessRowRemovalSlotDelta } from '../src/server/kernel/support/rbac-slot-delta.ts'
+import { isGraphqlNullDelete } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
@@ -78,14 +79,19 @@ interface Knobs {
   readonly writeInWindow?: boolean
   readonly objectReadback?: boolean
   readonly reader?: Who
+  /** c60-94843e8634: reads answered by a per-item `207 Multi-Status` instead of a whole `200`. */
+  readonly multiStatus?: readonly ('null_step' | 'before' | 'after' | 'later')[]
+  /** A quiet post-`after` calibration read of the same collection. */
+  readonly later?: unknown
 }
 
 /** A disposable-twin REST DELETE answered by a bare `204`, read back through admin collection reads. */
 function slotInput(k: Knobs = {}): IntraTenantRbacInput {
+  const status = (id: string): number => ((k.multiStatus ?? []).some(m => m === id) ? 207 : 200)
   const read = (id: string, seq: number, json: unknown) =>
     k.objectReadback
-      ? ex(id, seq, 'admin', 'GET', `/api/keys/${T}`, 200, row(T, 'CI deploy key'))
-      : ex(id, seq, k.reader ?? 'admin', 'GET', '/api/keys', 200, json)
+      ? ex(id, seq, 'admin', 'GET', `/api/keys/${T}`, status(id), row(T, 'CI deploy key'))
+      : ex(id, seq, k.reader ?? 'admin', 'GET', '/api/keys', status(id), json)
   const rows: Ex[] = [
     ex('mint_target', 1, 'admin', 'POST', '/api/keys', 201, row(T, 'CI deploy key')),
     ex('mint_priv', 2, 'admin', 'POST', '/api/keys', 201, row(W, 'Disposable twin key')),
@@ -99,6 +105,7 @@ function slotInput(k: Knobs = {}): IntraTenantRbacInput {
     k.objectReadback
       ? ex('after', 10, 'admin', 'GET', `/api/keys/${T}`, 200, row(T, 'CI deploy key'))
       : read('after', 10, k.after ?? list(row(K, 'Keep'))),
+    ...(k.later === undefined ? [] : [read('later', 11, k.later)]),
   ]
   const by = (id: string) => rows.find(r => r.exchangeId === id)!
   const probe = by('probe')
@@ -204,4 +211,55 @@ test('@kernel R3-05 P0 slot delta: a prober-only collection view (admin view may
     sameObject: (a, b) => a.pathAndQuery === b.pathAndQuery,
   })
   assert.deepEqual(r, { kind: 'refuted', code: 'slot_delta_readback_unbound' })
+})
+
+test('@kernel c60-94843e8634 slot delta: a per-item 207 bound or calibration read never credits (fail closed)', () => {
+  const code = (k: Knobs) => {
+    const i = slotInput(k)
+    const g = buildOracleFactGraph([...(i.transcript ?? []), i.probeExchange])
+    const f = (id: string) => g.exchanges.find(x => x.exchangeId.startsWith(`${id}#`))!
+    const r = assessRowRemovalSlotDelta(g.exchanges, f('probe'), f('before'), f('after'), T, {
+      before: (a, b) => a.seq < b.seq,
+      sameObject: (a, b) => a.pathAndQuery === b.pathAndQuery,
+    })
+    return r.kind === 'verified' ? 'verified' : r.code
+  }
+  const kept = list(row(K, 'Keep'))
+  // Whole-200 twins stay verified, a quiet whole-200 calibration read included.
+  assert.equal(code({}), 'verified')
+  assert.equal(code({ later: kept }), 'verified')
+  // Pre-fix the any-2xx reader bound these multi-status reads as whole reads and the slot delta verified.
+  assert.equal(code({ multiStatus: ['before'] }), 'slot_delta_readback_unbound')
+  assert.equal(code({ multiStatus: ['after'] }), 'slot_delta_readback_unbound')
+  assert.equal(code({ multiStatus: ['null_step'] }), 'slot_delta_null_step_missing')
+  // The 207 calibration read is still selected (never skipped for an earlier one), then refuses credit.
+  assert.equal(code({ later: kept, multiStatus: ['later'] }), 'slot_delta_readback_unbound')
+  for (const m of ['before', 'after', 'null_step'] as const) {
+    const v = verdict({ multiStatus: [m] })
+    assert.equal(v.confirmed, false, `${m}: ${v.reason}`)
+  }
+})
+
+test('@kernel c60-94843e8634 GraphQL null delete: both reads credit only a whole-request 2xx', () => {
+  const Q = { query: 'query Key($id: ID!) { key(id: $id) { id name } }', variables: { id: T } }
+  const gql = (id: string, seq: number, status: number, json: unknown): Ex =>
+    ({
+      ...ex(id, seq, 'admin', 'POST', '/graphql', status, json),
+      requestHeaders: { cookie: 'sid=k4-admin', 'content-type': 'application/json' },
+      requestBody: JSON.stringify(Q),
+      requestJson: Q,
+    }) as Ex
+  const nullDelete = (beforeStatus: number, afterStatus: number): boolean => {
+    const before = gql('gb', 1, beforeStatus, { data: { key: row(T, 'CI deploy key') } })
+    const after = gql('ga', 2, afterStatus, { data: { key: null } })
+    const g = buildOracleFactGraph([before, after])
+    const f = (id: string) => g.exchanges.find(x => x.exchangeId.startsWith(`${id}#`))!
+    return isGraphqlNullDelete(before, f('gb'), after, f('ga'), () => true)
+  }
+  assert.equal(nullDelete(200, 200), true)
+  // Pre-fix the any-2xx reader credited a per-item multi-status `null` slot as the deletion.
+  for (const ms of [207, 208]) {
+    assert.equal(nullDelete(200, ms), false, `after ${ms}`)
+    assert.equal(nullDelete(ms, 200), false, `before ${ms}`)
+  }
 })

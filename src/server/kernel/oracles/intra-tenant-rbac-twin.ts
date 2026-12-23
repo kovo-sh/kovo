@@ -31,6 +31,7 @@ import {
   outcomeAdmits,
   outcomeIsRedirect,
   projectFactEvidence,
+  statusAdmitsOk,
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
 import { isRefusedExchange } from '../support/canonical-refusal.ts'
@@ -637,8 +638,10 @@ export function isGraphqlNullDelete(
     aFact.transport === 'graphql' &&
     bFact.isReadOperation &&
     aFact.isReadOperation &&
-    isHttp2xx(bFact.status) &&
-    isHttp2xx(aFact.status) &&
+    // c60-94843e8634: a deletion credit (substantive -> all-null) reads both sides as whole-request `2xx`, never a
+    // per-item `207` / `208` whose `null` item may be one refused slot.
+    statusAdmitsOk(bFact.status, 'credit') &&
+    statusAdmitsOk(aFact.status, 'credit') &&
     bFact.isSubstantive &&
     !aFact.isSubstantive &&
     aFact.semanticOutcome === 'ok' &&

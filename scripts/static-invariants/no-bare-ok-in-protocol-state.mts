@@ -40,10 +40,13 @@
  * a scope-resolved local helper: `isSubstantiveSuccess`, `isWholeOkStatus`, `outcomeIsWholeOk`, or a polarity-typed reader
  * (`servesSubstantive` / `statusAdmitsOk` / `statusReadingAdmits`) asked `'credit'`. A `207` read that served the vetoing
  * fact must still veto (the resource-scoped RBAC `sharedContainer` leak).
+ *
+ * c60-94843e8634 (Leak 8): the sealed envelope reading tier (`../lib/no-bare-ok-envelope-tier.mts`).
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
+import * as envelope from '../lib/no-bare-ok-envelope-tier.mts'
 
 const ROOT = 'src/server/kernel'
 const SCOPE_DIRS = ['src/server/kernel/oracles/', 'src/server/kernel/support/'] as const
@@ -356,11 +359,7 @@ const CREDIT_READERS: ReadonlySet<string> = new Set([
   'outcomeIsWholeOk',
 ])
 /** Polarity-typed readers: credit polarity when a `'credit'` literal is among their arguments. */
-const POLARITY_READERS: ReadonlySet<string> = new Set([
-  'servesSubstantive',
-  'statusAdmitsOk',
-  'statusReadingAdmits',
-])
+const POLARITY_READERS: ReadonlySet<string> = envelope.POLARITY_TYPED_READERS
 /** The kernel's rejection constructors (`return reject(...)`), besides an `{ err }` literal. */
 const REJECTORS: ReadonlySet<string> = new Set(['reject', 'fail', 'rejected', 'no', 'peerFail'])
 
@@ -574,6 +573,10 @@ function check(ctx: RepoInvariantContext): string[] {
     if (!rel.endsWith('.ts')) continue
     const sf = ctx.sourceFile(rel)
     for (const line of creditInVeto(sf)) out.push(`${rel}:${line} ${VETO_MESSAGE}`)
+    for (const line of envelope.deprecatedEnvelopeReads(sf, rel))
+      out.push(`${rel}:${line} ${envelope.ADOPTION_MESSAGE}`)
+    for (const line of envelope.computedPolarityCalls(sf))
+      out.push(`${rel}:${line} ${envelope.POLARITY_MESSAGE}`)
     if (inScope(rel)) {
       for (const line of bareReads(sf, rel)) out.push(`${rel}:${line} ${MESSAGE}`)
       continue
@@ -766,7 +769,10 @@ export const invariant: RepoInvariant = {
     'numeric 200..300 status range, so a per-item 207 Multi-Status is never read as a whole success or a refusal; ' +
     'any other kernel file reading the typed whole-request credit (isWholeOkStatus / outcomeIsWholeOk) never also ' +
     'reads a raw 2xx status range or 2xx status-number membership; no kernel veto (an un-negated rejecting if ' +
-    'condition) reads credit polarity directly or through a scope-resolved local helper',
+    'condition) reads credit polarity directly or through a scope-resolved local helper; a kernel file reading the ' +
+    'sealed envelope reading (readEnvelope / envelopeReadingAdmits) never reads the deprecated polarity-free ' +
+    'isStructuredFailure / failureServesPartialData / isAccepted, and every polarity-typed reader is asked a ' +
+    "'credit' / 'veto' literal or a forwarded polarity parameter",
   check,
   fixtures: {
     clean: {
@@ -776,6 +782,7 @@ export const invariant: RepoInvariant = {
       'src/server/kernel/oracles/lateral-reader.ts': CLEAN_LATERAL,
       'src/server/kernel/oracles/other-leak7.ts': VIOLATING_LEAK7,
       'src/server/kernel/oracles/veto-reader.ts': CLEAN_VETO,
+      'src/server/kernel/oracles/envelope-reader.ts': envelope.CLEAN_ENVELOPE,
     },
     violating: {
       [READING_HOME]: CLEAN_HOME,
@@ -785,6 +792,7 @@ export const invariant: RepoInvariant = {
       'src/server/kernel/invariants/lateral-reader.ts': VIOLATING_LATERAL,
       'src/server/kernel/oracles/protocol-state-leak7.ts': VIOLATING_LEAK7,
       'src/server/kernel/oracles/veto-reader.ts': VIOLATING_VETO,
+      'src/server/kernel/oracles/envelope-reader.ts': envelope.VIOLATING_ENVELOPE,
     },
   },
 }

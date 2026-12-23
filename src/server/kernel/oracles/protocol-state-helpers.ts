@@ -15,11 +15,19 @@ import type {
 } from '../evidence-view/types.ts'
 import { asJson, canonicalJson } from '../support/json-leaves.ts'
 import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
-import { foldStatus, outcomeIsAuthDenial } from '../support/typed-outcome.ts'
 import {
+  foldStatus,
+  outcomeIsAuthDenial,
+  statusReadingAdmits,
+  type OutcomePolarity,
+} from '../support/typed-outcome.ts'
+import {
+  envelopeReadingAdmits,
   failureServesPartialData,
   isStructuredFailure,
   okReading,
+  readEnvelope,
+  type EnvelopeReading,
   type OkReading,
 } from '../support/protocol-state-arms-view.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
@@ -298,18 +306,35 @@ export function armsDistinct(arms: readonly ProtocolExchange[]): boolean {
   )
 }
 
-/** Accepted write/read: a whole `2xx` (never a per-item `207 Multi-Status`) and no structured failure envelope. */
+/**
+ * Accepted write/read: a whole `2xx` (never a per-item `207 Multi-Status`) and no structured failure envelope.
+ * @deprecated c60-94843e8634 Hop 2: no declared polarity (read as credit and as veto); ask {@link accepted}.
+ */
 export const isAccepted = (ex: ProtocolExchange): boolean =>
   okReading(ex.status) === 'whole_ok' && !isStructuredFailure(ex.responseJson)
 
 /**
+ * c60-94843e8634 (Leak 8): THE polarity-typed acceptance reading over the status and envelope readings. `credit`
+ * ("accepted as a whole") needs a whole `2xx` whose envelope reads `clean`; `veto` ("may have been accepted") holds
+ * on any per-item `207` / `208` and on a whole `2xx` whose envelope is no exact data-free refusal.
+ */
+export function accepted(ex: ProtocolExchange, polarity: OutcomePolarity): boolean {
+  const status = okReading(ex.status)
+  if (!statusReadingAdmits(status, polarity)) return false
+  return status === 'multi_status' || envelopeReadingAdmits(readEnvelope(ex.responseJson), polarity)
+}
+
+/** c60-94843e8634: an envelope with one reading (no partial data, no second reading). */
+const oneReading = (r: EnvelopeReading): boolean => r === 'clean' || r === 'whole_failure'
+/**
  * Semantic refusal (2xx failure envelope, conflict/validation, denial, gone): never throttle / 5xx / auth noise.
  * P0 925732f11620: never a per-item `207` (`multi_status`, any envelope: any item may have succeeded), so a serial
  * control twin is never read as having enforced a limit off arms the whole-ok credit count skipped. c60-ebbb1d7765: nor
- * a whole-2xx mixed / partial batch (`failureServesPartialData`: items succeeded beside the failure envelope).
+ * a whole-2xx mixed / partial batch (items succeeded beside the failure envelope), nor (c60-94843e8634) a two-reading
+ * envelope (`readEnvelope` `ambiguous`: a case-variant failure member, an object-wrapped batch with a failure slot).
  */
 export const isSemanticRefusal = (ex: ProtocolExchange): boolean =>
-  (okReading(ex.status) === 'whole_ok' && !failureServesPartialData(ex.responseJson)) ||
+  (okReading(ex.status) === 'whole_ok' && oneReading(readEnvelope(ex.responseJson))) ||
   ['refused', 'forbidden', 'not_found'].includes(foldStatus(ex.status).kind)
 
 const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k)
@@ -611,7 +636,7 @@ export function isSubstantiveObject(json: unknown): boolean {
     typeof j === 'object' &&
     !Array.isArray(j) &&
     Object.keys(j).length > 0 &&
-    !isStructuredFailure(j)
+    envelopeReadingAdmits(readEnvelope(j), 'credit')
   )
 }
 
@@ -657,13 +682,13 @@ export function assessArmCustody<K extends string>(
 const DENIAL_KINDS: ReadonlySet<string> = new Set(['unauthenticated', 'forbidden', 'refused'])
 /**
  * Enforcement: 401/403/4xx refusal or whole-2xx structured failure (never 404, 5xx, throttle). A per-item `207`
- * (`multi_status`, any envelope) whose items may have succeeded, or a whole-2xx failure serving data beside it
- * (`failureServesPartialData`, c60-ebbb1d7765), is never an explicit denial.
+ * (`multi_status`, any envelope) whose items may have succeeded, a whole-2xx failure serving data beside it
+ * (c60-ebbb1d7765), or a two-reading envelope (c60-94843e8634: a case-variant member, an object-wrapped batch) may
+ * have been accepted ({@link accepted} `veto`), so it is never an explicit denial.
  */
 export const isExplicitDenial = (ex: ProtocolExchange): boolean =>
-  !isAccepted(ex) &&
-  (DENIAL_KINDS.has(foldStatus(ex.status).kind) ||
-    (okReading(ex.status) === 'whole_ok' && !failureServesPartialData(ex.responseJson)))
+  !accepted(ex, 'veto') &&
+  (DENIAL_KINDS.has(foldStatus(ex.status).kind) || okReading(ex.status) === 'whole_ok')
 
 type Span = ProtocolExchange & { readonly startedAtMs: number; readonly endedAtMs: number }
 const span = (x: Arm): x is Span =>

@@ -64,6 +64,8 @@ interface Shape {
   readonly probeStatus?: number
   /** Whether the app stored the submitted FK (false = clean twin: the attacker row keeps its own parent). */
   readonly stored?: boolean
+  /** c60-94843e8634: the before-read's status (a per-item `207` / `208` is no whole baseline read). */
+  readonly beforeStatus?: number
 }
 
 /** Victim parent listing (anchor) + attacker parent baseline, then the attacker attaches an entry to `vid`. */
@@ -75,7 +77,7 @@ function input(s: Shape): TenancyCanaryInput {
   const baseline = ex('attacker_media', 2, OWNER_B, 'GET', '/api/media', 200, {
     results: s.attackerRows,
   })
-  const before = ex('before_entries', 3, OWNER_B, 'GET', '/api/entries', 200, {
+  const before = ex('before_entries', 3, OWNER_B, 'GET', '/api/entries', s.beforeStatus ?? 200, {
     results: [ownEntry],
   })
   const probe = ex(
@@ -312,5 +314,21 @@ describe('secondary FK anchor: `pk` and positional `<entity>_id` own-id keys', (
       },
       'victim_anchor_unverified',
     )
+  })
+})
+
+describe('c60-94843e8634: the baseline before-read credits only a whole-request 2xx', () => {
+  const shape: Shape = {
+    victimRows: [
+      { id: V1, title: 'Dune' },
+      { id: V2, title: 'Arrival' },
+    ],
+    attackerRows: [{ id: B1, title: 'Heat' }],
+    vid: V1,
+  }
+  it('a whole-200 before-read confirms; a per-item 207 / 208 before-read rejects', () => {
+    confirms(shape)
+    for (const beforeStatus of [207, 208])
+      rejects({ ...shape, beforeStatus }, 'before_readback_not_ok')
   })
 })

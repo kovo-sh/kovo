@@ -16,7 +16,7 @@ import type {
   TimelineEpoch,
 } from '../evidence-view/types.ts'
 import type { ObservedOrAbsentBaseline } from './typed-baseline.ts'
-import { statusReading, type StatusReading } from './typed-outcome.ts'
+import { statusReading, type OutcomePolarity, type StatusReading } from './typed-outcome.ts'
 
 /** The oracle-owned readings a sealed arms view needs (each single-sourced in the oracle family). */
 export interface ArmsPolicy<X extends ProtocolStateSealExchange> {
@@ -62,6 +62,9 @@ const isRecord = (v: unknown): v is Obj => typeof v === 'object' && v !== null &
  * Typed structured failure envelope inside a 2xx (`{ ok: false }` / `{ success: false }` / `{ error }` / a non-empty
  * `errors`). c60-ebbb1d7765: a JSON array (a tRPC / JSON-RPC / REST batch) carries one when ANY item does, so a batch
  * holding an error item is never credited as a whole-request success.
+ *
+ * @deprecated c60-94843e8634 Hop 2: an exact-case, top-level-only boolean read under no declared polarity; migrated
+ * callers read {@link readEnvelope} through {@link envelopeReadingAdmits} instead.
  */
 export function isStructuredFailure(json: unknown): boolean {
   if (Array.isArray(json)) return json.some(isStructuredFailure)
@@ -104,6 +107,8 @@ const servesData = (v: unknown): boolean => {
  * `{"ok":false,"results":[{...}]}`, `{"errors":[...],"results":[null]}`, GraphQL `data` holding a non-null root).
  * Scalar members (`id`, `jsonrpc`, `message`, `code`) beside a top-level failure are envelope metadata. Never a whole
  * refusal, a denial or a failed grace-opener; credit readers already refuse it (`isStructuredFailure`). `false` for a body that carries no structured failure at all.
+ *
+ * @deprecated c60-94843e8634 Hop 2: migrated callers read the `partial_data` arm of {@link readEnvelope}.
  */
 export function failureServesPartialData(json: unknown): boolean {
   if (!isStructuredFailure(json)) return false
@@ -111,6 +116,80 @@ export function failureServesPartialData(json: unknown): boolean {
   if (Array.isArray(json))
     return json.some(it => !isStructuredFailure(it) || failureServesPartialData(it))
   return Object.entries(json as Obj).some(([k, v]) => !isFailureMember(k, v) && servesData(v))
+}
+
+/**
+ * A member name the exact grammar ({@link isStructuredFailure}) reads, derived from that one grammar (never a second
+ * name list): `ok` / `success` read a `false`, `error` / `errors` a non-empty list.
+ */
+const readsFailureMember = (canon: string): boolean =>
+  isStructuredFailure({ [canon]: false }) || isStructuredFailure({ [canon]: [0] })
+/** `canon: v` signals a failure: the exact grammar, or a non-empty field-to-messages `errors` map (Rails / ActiveModel). */
+const memberSignalsFailure = (canon: string, v: unknown): boolean =>
+  isStructuredFailure({ [canon]: v }) ||
+  (canon === 'errors' && isRecord(v) && Object.keys(v).length > 0)
+/**
+ * c60-94843e8634 (Leak 8): a record whose failure-grammar members the exact-case reading misreads. A case variant
+ * (`Success`, `OK`, `Error`, `ERRORS`) or an `errors` map signals a failure the exact reading misses, or a variant
+ * `ok` / `success: true` contradicts the exact-case failure: either way the record has two readings.
+ */
+function caseVariantAmbiguous(rec: Obj): boolean {
+  const exact = isStructuredFailure(rec)
+  return Object.entries(rec).some(([k, v]) => {
+    const canon = k.toLowerCase()
+    if (!readsFailureMember(canon)) return false
+    const signals = memberSignalsFailure(canon, v)
+    if (k === canon) return signals && !isStructuredFailure({ [k]: v })
+    return signals ? !exact : exact && (canon === 'ok' || canon === 'success') && v === true
+  })
+}
+/** A batch slot (or a top-level record) carrying a failure under either reading. */
+const slotSignalsFailure = (it: unknown): boolean =>
+  isStructuredFailure(it) || (isRecord(it) && caseVariantAmbiguous(it))
+/**
+ * The two-reading envelope shapes: a case-variant failure member (top level or a top-level batch slot), or an
+ * object-wrapped batch (`{"results":[{"error":..}, {..}]}`) whose slot carries a failure while the wrapper does not.
+ */
+function envelopeAmbiguous(json: unknown): boolean {
+  if (Array.isArray(json)) return json.some(it => isRecord(it) && caseVariantAmbiguous(it))
+  if (!isRecord(json)) return false
+  if (caseVariantAmbiguous(json)) return true
+  return (
+    !isStructuredFailure(json) &&
+    Object.values(json).some(v => Array.isArray(v) && v.some(slotSignalsFailure))
+  )
+}
+/**
+ * c60-94843e8634 / c60-dc4b0b2759 (Leak 8): THE protocol-state family's one sealed envelope reading of a whole-`2xx`
+ * JSON body. `clean` carries no structured failure under any reading; `whole_failure` is an exact, data-free refusal;
+ * `partial_data` is a failure serving data beside it ({@link failureServesPartialData}); `ambiguous` has two readings
+ * (a case-variant failure member, a variant contradicting the exact failure, an `errors` map, or an object-wrapped
+ * batch holding a failure slot). A caller never reads it as a bare boolean: it states its polarity through
+ * {@link envelopeReadingAdmits}.
+ */
+export type EnvelopeReading = 'clean' | 'whole_failure' | 'partial_data' | 'ambiguous'
+export function readEnvelope(json: unknown): EnvelopeReading {
+  if (envelopeAmbiguous(json)) return 'ambiguous'
+  if (!isStructuredFailure(json)) return 'clean'
+  return failureServesPartialData(json) ? 'partial_data' : 'whole_failure'
+}
+/**
+ * `credit` ("the whole request succeeded") admits only `clean`: partial data and every two-reading body fail closed.
+ * `veto` ("it may have succeeded") admits all but an exact data-free `whole_failure`, so a partial or ambiguous body
+ * still vetoes; its complement is the only whole-refusal credit.
+ */
+export function envelopeReadingAdmits(r: EnvelopeReading, polarity: OutcomePolarity): boolean {
+  switch (r) {
+    case 'clean':
+      return true
+    case 'partial_data':
+    case 'ambiguous':
+      return polarity === 'veto'
+    case 'whole_failure':
+      return false
+    default:
+      throw new TypeError(`unhandled envelope reading: ${String(r satisfies never)}`)
+  }
 }
 
 /** A sealed response: complete raw text (`''` = a recorded empty body), its JSON (`undefined` = not JSON), and `text/html`. */
@@ -214,7 +293,8 @@ export function sealArms<X extends ProtocolStateSealExchange>(
 
 /**
  * R3-05 credit-side sealed acceptance: `isAccepted(ex)` plus an observed raw-wire response must not carry a
- * structured failure envelope (raw wire wins over pre-parsed `responseJson`). An `absent` body stays unhandled here so
+ * structured failure envelope under any reading (`readEnvelope` read `credit`: a case-variant, `errors`-map or
+ * object-wrapped batch failure never credits; raw wire wins over pre-parsed `responseJson`). An `absent` body stays unhandled here so
  * callers that require an observed body fail under their own unobserved-body code (e.g. `readback_failed`,
  * `rotation_not_fresh`) rather than misclassifying a cut response as a refuting rejection.
  */
@@ -224,14 +304,15 @@ export function sealedAccepted<X extends ProtocolStateSealExchange>(
 ): boolean {
   if (!av.policy.isAccepted(ex)) return false
   const r = av.response(ex)
-  return r.kind === 'absent' || !av.policy.isStructuredFailure(r.value.json)
+  return r.kind === 'absent' || envelopeReadingAdmits(readEnvelope(r.value.json), 'credit')
 }
 
 /**
  * R3-05 veto-side sealed acceptance: true when `isAccepted(ex)` holds, on any per-item `207` (an item may have taken
  * effect whatever top-level envelope sits beside it: c60-7ae2b573b2), OR when a whole-`2xx` arm's sealed raw-wire
  * response is absent / cut / contradicted or lacks a structured failure envelope (a stale pre-parsed failure never
- * masks wire 2xx), or whose structured failure still served data beside it (`failureServesPartialData`).
+ * masks wire 2xx), or whose structured failure still served data beside it or reads two ways (`readEnvelope` read
+ * `veto`: only an exact data-free `whole_failure` is a refusal).
  */
 export function sealedControlAccepted<X extends ProtocolStateSealExchange>(
   ex: X,
@@ -247,9 +328,7 @@ export function sealedControlAccepted<X extends ProtocolStateSealExchange>(
     case 'whole_ok': {
       // c60-ebbb1d7765: a mixed / partial 200 batch (data beside the failure envelope) is never a whole refusal.
       const r = av.response(ex)
-      if (r.kind === 'absent') return true
-      const j = r.value.json
-      return !av.policy.isStructuredFailure(j) || failureServesPartialData(j)
+      return r.kind === 'absent' || envelopeReadingAdmits(readEnvelope(r.value.json), 'veto')
     }
     default:
       return assertNeverOk(ok)
