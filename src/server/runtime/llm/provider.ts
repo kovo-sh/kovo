@@ -394,7 +394,9 @@ function makeFetch(
 
         const hookCooldown2xx = runProviderResponseCooldownHooks({ endpoint: settings.endpoint, status: response.status, headers: response.headers })
         if (hookCooldown2xx && internal.attemptBurstCooldownState) internal.attemptBurstCooldownState.cooldown = hookCooldown2xx
-        else if (hookCooldown2xx) notifyProactiveBurstCooldown(profileId, response.status, hookCooldown2xx, runtime.wallNow(), options.onProfileFailure)
+        else if (hookCooldown2xx) {
+          notifyProactiveBurstCooldown(profileId, response.status, hookCooldown2xx, runtime.wallNow(), options.onProfileFailure)
+        }
         if (!response.body || !contentType.toLowerCase().includes('text/event-stream')) {
           clearFirstEventTimer()
           await response.body?.cancel()

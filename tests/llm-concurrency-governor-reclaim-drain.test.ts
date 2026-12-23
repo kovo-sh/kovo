@@ -13,7 +13,12 @@ const runtimeAt = (monotonicNow: () => number) => ({ ...liveHostRuntime, monoton
 const flush = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 
 const singleSlot = (clock: { t: number }) =>
-  createLlmConcurrencyGovernor({ initialLimit: 1, minLimit: 1, maxLimit: 1, runtime: runtimeAt(() => clock.t) })
+  createLlmConcurrencyGovernor({
+    initialLimit: 1,
+    minLimit: 1,
+    maxLimit: 1,
+    runtime: runtimeAt(() => clock.t),
+  })
 
 test('reclaiming a stale permit on acquire wakes the queued FIFO head immediately', async () => {
   const clock = { t: 0 }

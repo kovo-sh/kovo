@@ -34,7 +34,10 @@ import {
   type ProviderTestSeams,
 } from './provider-core-options.ts'
 import { buildSingleStreamImpl, providerWithHost } from './provider-core-stream.ts'
-import { llmConcurrencyGovernorFor, type LlmConcurrencyGovernor } from './llm-concurrency-governor.ts'
+import {
+  llmConcurrencyGovernorFor,
+  type LlmConcurrencyGovernor,
+} from './llm-concurrency-governor.ts'
 import { noteProfileCooldownHandoff, resolveSecretSource } from './provider-stream.ts'
 import { HardFailedProfiles, PoolExhaustionFailure } from './pool-hard-failures.ts'
 import type { ProviderResponseCooldown } from './provider-transport-hooks.ts'
@@ -89,8 +92,7 @@ function reportPoolCandidateFailureHelper(
 ): number | null {
   const { recordedAt: nowMs, cooldownUntilMs } = pool.noteFailure(candidate.id, typed)
   // C26 W0: provider back-pressure shrinks the profile's AIMD in-flight limit.
-  if (typed.status === 429 || typed.kind === 'rate_limited')
-    governor.noteThrottle('http_429')
+  if (typed.status === 429 || typed.kind === 'rate_limited') governor.noteThrottle('http_429')
   circuitRouter.recordFailure(
     candidate.id,
     { kind: typed.kind, status: typed.status, retryAfterMs: typed.retryAfterMs, hard: typed.hard },

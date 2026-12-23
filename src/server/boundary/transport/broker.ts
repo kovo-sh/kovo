@@ -479,7 +479,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       const admissible = retryAfterWait <= 0 && concurrencyOk && apexTokensOk && ipTokensOk && ipConcurrencyOk
       // A live exclusive-holder burst rides token debt (still debited) so its arms reach the wire together, not 1/rps apart.
       if (admissible && (state.tokens >= 1 || this.claimHolderBurstDebt(groupRunKey, origin, state.tokens, inFlightCap))) {
-        const wire = acquireOriginWirePermit(telemetryRunId, origin, this.options.originBudgetBreaker, this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass), this.runtime)
+        const emitBudget = this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass)
+        const wire = acquireOriginWirePermit(telemetryRunId, origin, this.options.originBudgetBreaker, emitBudget, this.runtime)
         if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent')
         const settleHalfOpenProbe = this.claimHalfOpenProbe(state)
         state.tokens -= 1

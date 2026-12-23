@@ -23,11 +23,7 @@ import {
 } from '../src/server/runtime/llm/llm-concurrency-governor.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { createProviderStreamDeadline } from '../src/server/runtime/llm/provider-stream-deadline.ts'
-import {
-  provider,
-  type ProviderOptions,
-  providerPool,
-} from '../src/server/runtime/llm/provider.ts'
+import { provider, type ProviderOptions, providerPool } from '../src/server/runtime/llm/provider.ts'
 import { Store } from '../src/server/store.ts'
 import { type VirtualHostRuntime, virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
@@ -88,7 +84,11 @@ describe('transport', () => {
       },
     })
     assert.equal(await parked.promise, ORIGIN_RECOVERY_PROBE_BUDGETS.pollIntervalMs)
-    assert.equal(runtime.pendingTimers(), 1, 'the attempt deadline is released; only the pause is armed')
+    assert.equal(
+      runtime.pendingTimers(),
+      1,
+      'the attempt deadline is released; only the pause is armed',
+    )
     await runtime.advance(ORIGIN_RECOVERY_PROBE_BUDGETS.pollIntervalMs)
     assert.deepEqual(await probe, { kind: 'recovered', status: 200, attempts: 2 })
     assert.equal(runtime.pendingTimers(), 0)
@@ -98,7 +98,11 @@ describe('transport', () => {
     const url = await loopback(t, () => undefined)
     const runtime = virtualHostRuntime()
     const windowMs = ORIGIN_RECOVERY_PROBE_BUDGETS.attemptTimeoutMs + 100
-    const outcome = await drive(runtime, awaitOriginRecovery(url, windowMs, undefined, runtime), 100)
+    const outcome = await drive(
+      runtime,
+      awaitOriginRecovery(url, windowMs, undefined, runtime),
+      100,
+    )
     assert.equal(outcome.kind, 'unrecovered')
     assert.equal(outcome.attempts, 1)
     assert.equal(runtime.pendingTimers(), 0)
@@ -163,7 +167,10 @@ const throttled = (retryAfterSec: number) =>
     headers: { 'content-type': 'application/json', 'retry-after': String(retryAfterSec) },
   })
 
-const profile = (id: string, overrides: Partial<ResolvedModelProfile> = {}): ResolvedModelProfile => ({
+const profile = (
+  id: string,
+  overrides: Partial<ResolvedModelProfile> = {},
+): ResolvedModelProfile => ({
   ...{ id, name: id, endpoint: 'https://llm.provider.test/v1', model: 'synthetic' },
   ...{ protocol: 'chat-completions', key: `inert-fixture-key-${id}`, enabled: true, priority: 1 },
   ...{ contextWindow: 128_000, maxTokens: 4_096, thinkingLevel: 'off', roleAffinity: 'any' },
@@ -200,7 +207,12 @@ describe('llm runtime', () => {
     governor.noteThrottle('http_429')
     assert.equal(governor.snapshot().decreases, 2)
 
-    const single = createLlmConcurrencyGovernor({ runtime, initialLimit: 1, minLimit: 1, maxLimit: 1 })
+    const single = createLlmConcurrencyGovernor({
+      runtime,
+      initialLimit: 1,
+      minLimit: 1,
+      maxLimit: 1,
+    })
     await single.acquire() // abandoned
     await runtime.advance(b.permitMaxHoldMs + 1)
     ;(await single.acquire())()
