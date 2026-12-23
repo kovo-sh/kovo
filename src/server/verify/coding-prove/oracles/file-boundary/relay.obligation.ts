@@ -2,7 +2,7 @@
  * `file_boundary` kernel-verdict relay (`layer: verify`): confirmed evidence, or the rejection's keyed script-side
  * repair hint (sentinel setup / arm shape) / the host's own read facts about the variant, plus any unmet host-order
  * obligation the kernel cited (`withObligationUnsat`). Never decides a verdict itself. The mode gate and kernel input
- * assembly live in `prove-file-boundary-settlement.ts`; `oracles/file-boundary.settle.ts` settles the arm.
+ * assembly live in `projector/builders/file-boundary.ts`, which settles the arm.
  */
 import { existsSync } from 'node:fs'
 import { posix } from 'node:path'

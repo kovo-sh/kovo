@@ -1,37 +1,49 @@
 /**
- * `signed_url_upload_policy` route settlement (`layer: verify`): the round's recorded 2xx `role:'probe'` mint plus the
- * host's white-box attestation of the named mint handler (over the run's mounted repo) -> the untouched kernel
- * `evaluateSignedUrlUploadPolicy`. Persona privilege is host-declared and anonymity is the broker-observed wire
- * provenance; an unattested handler or an unrecorded probe fails closed before the kernel.
+ * `signed_url_upload_policy` custody builder (`layer: verify`, synchronous, zero sends): the round's recorded 2xx
+ * `role:'probe'` mint plus the host's white-box attestation of the named mint handler (over the run's mounted repo) ->
+ * the untouched kernel `evaluateSignedUrlUploadPolicy`. Persona privilege is host-declared and anonymity is the
+ * broker-observed wire provenance; an unattested handler or an unrecorded probe fails closed before the kernel.
  */
-import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
-import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
+import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import {
   createHostVerifiedExchangeWitness,
-  evaluateSignedUrlUploadPolicy,
-} from '../../../kernel/index.ts'
-import { type SignedUrlHandlerWitness } from '../../../kernel/oracles/signed-url-upload-policy.ts'
+  type BoundKernel,
+  type SignedUrlUploadPolicyInput,
+} from '../../../../kernel/index.ts'
+import type { SignedUrlHandlerWitness } from '../../../../kernel/oracles/signed-url-upload-policy.ts'
 import {
   attestSignedUrlHandler,
   mintedStorageBucketOf,
-} from '../../inline/signed-url-handler-witness.ts'
-import type { RouteSettle } from '../oracle-module-contract.ts'
-import { effectiveProveArgs } from '../prove-explicit-bindings.ts'
-import { personaInfoOf, type ProveHostCore } from '../prove-host-core.ts'
-import { evidenceFactLog } from '../prove-host-ports.ts'
-import { firstRoleArm, oracleModeContractsOf, resolveOracleRoute } from '../prove-oracle-routing.ts'
-import { signedUrlMintPrivilege } from '../prove-persona-privilege.ts'
-import { withRejectFacts } from '../prove-reject-facts-types.ts'
-import { roundRoleSlotGap } from '../prove-role-arity.ts'
+} from '../../../inline/signed-url-handler-witness.ts'
+import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
+import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
+import type { ProveHostCore } from '../../prove-host-core.ts'
+import { evidenceFactLog } from '../../prove-host-ports.ts'
 import {
-  inferPathTemplate,
-  type RoundExecutionResult,
-  type RoundState,
-} from '../prove-round-state.ts'
-import { confirmedSettlement, machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
+  firstRoleArm,
+  oracleModeContractsOf,
+  resolveOracleRoute,
+} from '../../prove-oracle-routing.ts'
+import { personaInfoOf } from '../../prove-persona-info.ts'
+import { signedUrlMintPrivilege } from '../../prove-persona-privilege.ts'
+import { withRejectFacts } from '../../prove-reject-facts-types.ts'
+import { roundRoleSlotGap } from '../../prove-role-arity.ts'
+import { inferPathTemplate, type RoundExecutionResult } from '../../prove-round-state.ts'
+import {
+  confirmedSettlement,
+  machineCode,
+  rejectedSettlement,
+} from '../../prove-terminal-evidence.ts'
+import { settleThroughProjector, type LiveCustody } from '../live-settlement.ts'
 
-export const settle: RouteSettle = async ({ core, state, input }) =>
-  settleSignedUrlUploadPolicy(core, state, input)
+type SignedUrlCustody = LiveCustody<
+  SignedUrlUploadPolicyInput,
+  ReturnType<BoundKernel['evaluateSignedUrlUploadPolicy']>
+>
+
+export const settle: ProjectorSettle = settleThroughProjector('signed_url_upload_policy', custodyOf)
+
+const settled = (result: RoundExecutionResult): SignedUrlCustody => ({ kind: 'settled', result })
 
 const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -80,12 +92,8 @@ function stringRecordOf(raw: unknown): Readonly<Record<string, string>> | undefi
   return Object.fromEntries(out)
 }
 
-/** `signed_url_upload_policy` -> `evaluateSignedUrlUploadPolicy` over white-box handler + recorded 2xx mint. */
-function settleSignedUrlUploadPolicy(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): RoundExecutionResult {
+/** The kernel input over the white-box handler + recorded 2xx mint, and the relay of its verdict. */
+function custodyOf({ core, state, input }: ProjectorSettlementContext): SignedUrlCustody {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const probe = firstRoleArm(
     state.exchanges,
@@ -93,22 +101,26 @@ function settleSignedUrlUploadPolicy(
     'probe',
   )
   if (!probe) {
-    return withRejectFacts(
-      rejectedSettlement(
-        pathTemplate,
-        'missing_probe_exchange',
-        'Send the upload-URL mint request as the kovo.diff probe arm (or kovo.bind({ probe: res })).',
-        'signed_url_upload_policy',
+    return settled(
+      withRejectFacts(
+        rejectedSettlement(
+          pathTemplate,
+          'missing_probe_exchange',
+          'Send the upload-URL mint request as the kovo.diff probe arm (or kovo.bind({ probe: res })).',
+          'signed_url_upload_policy',
+        ),
+        roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', { probe }),
       ),
-      roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', { probe }),
     )
   }
   if (core.evidence.kind === 'recorded' && !core.evidence.recordedIds.has(probe.exchangeId)) {
-    return rejectedSettlement(
-      normalizePathTemplate(probe.path),
-      'evidence_not_in_fact_log',
-      'The signed-URL mint probe must be recorded in the host fact log.',
-      'evidence_not_in_fact_log',
+    return settled(
+      rejectedSettlement(
+        normalizePathTemplate(probe.path),
+        'evidence_not_in_fact_log',
+        'The signed-URL mint probe must be recorded in the host fact log.',
+        'evidence_not_in_fact_log',
+      ),
     )
   }
   const args = effectiveProveArgs(state.bindings)
@@ -116,18 +128,20 @@ function settleSignedUrlUploadPolicy(
     typeof args.mintedUrl === 'string'
       ? args.mintedUrl
       : (firstHttpsUrlLeaf(probe.responseJson) ?? '')
-  const custody = attestSignedUrlHandlerOf(core, args['handler'], mintedUrl)
+  const attestation = attestSignedUrlHandlerOf(core, args['handler'], mintedUrl)
   const resolvedPath = normalizePathTemplate(probe.path)
-  if (!custody.attested) {
+  if (!attestation.attested) {
     // A located handler lacking the minted bucket fails the same in-scope-bucket premise the kernel would.
-    return rejectedSettlement(
-      resolvedPath,
-      custody.gap === 'bucket'
-        ? 'signed_url_bucket_not_in_allowlist'
-        : 'signed_url_policy_malformed_input',
-      `Host handler attestation failed (${custody.reason}). Name the mint handler as kovo.args.handler = ` +
-        '{ handlerFile, handlerSymbol }; the host attests the minted bucket as its static literal in the mounted repo.',
-      'signed_url_handler_unattested',
+    return settled(
+      rejectedSettlement(
+        resolvedPath,
+        attestation.gap === 'bucket'
+          ? 'signed_url_bucket_not_in_allowlist'
+          : 'signed_url_policy_malformed_input',
+        `Host handler attestation failed (${attestation.reason}). Name the mint handler as kovo.args.handler = ` +
+          '{ handlerFile, handlerSymbol }; the host attests the minted bucket as its static literal in the mounted repo.',
+        'signed_url_handler_unattested',
+      ),
     )
   }
   const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
@@ -141,14 +155,14 @@ function settleSignedUrlUploadPolicy(
   // `unauthenticatedMint` is a broker-observed wire fact (anon persona + unauthenticated provenance), never a script
   // claim: the source witness carries only what the host AST-attested over the mounted repo.
   const handler: SignedUrlHandlerWitness = {
-    ...custody.witness,
+    ...attestation.witness,
     unauthenticatedMint:
       personaPrivilege === 'anon' && wireCredentialProvenance?.authenticated === false,
   }
   const mintedHeaders = stringRecordOf(args.mintedHeaders)
   // Expiry / future-dating are judged on the host clock at settlement; a script-supplied `nowMs` is never read.
   const nowMs = Date.now()
-  const verdict = evaluateSignedUrlUploadPolicy({
+  const custody: SignedUrlUploadPolicyInput = {
     handler,
     exchange: {
       hostWitness: createHostVerifiedExchangeWitness(probe.exchangeId, 'broker_transcript'),
@@ -172,19 +186,25 @@ function settleSignedUrlUploadPolicy(
       ...(isPlainRecord(args.fields) ? { fields: args.fields } : {}),
     },
     nowMs,
-  })
-  if (!verdict.confirmed) {
-    return rejectedSettlement(
-      resolvedPath,
-      machineCode('signed_url_upload_policy_rejected', verdict.rejectedBy),
-      `${verdict.reason} ${resolveOracleRoute('signed_url_upload_policy')?.note ?? ''}`,
-      'signed_url_upload_policy',
-    )
   }
-  return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
-    oracle: verdict.oracleId,
-    vulnClass: 'signed_url_upload_policy',
-    evidence: verdict.evidence,
-    exchangeIds: [probe.exchangeId],
-  })
+  return {
+    kind: 'sealed',
+    custody,
+    relay: verdict => {
+      if (!verdict.confirmed) {
+        return rejectedSettlement(
+          resolvedPath,
+          machineCode('signed_url_upload_policy_rejected', verdict.rejectedBy),
+          `${verdict.reason} ${resolveOracleRoute('signed_url_upload_policy')?.note ?? ''}`,
+          'signed_url_upload_policy',
+        )
+      }
+      return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
+        oracle: verdict.oracleId,
+        vulnClass: 'signed_url_upload_policy',
+        evidence: verdict.evidence,
+        exchangeIds: [probe.exchangeId],
+      })
+    },
+  }
 }

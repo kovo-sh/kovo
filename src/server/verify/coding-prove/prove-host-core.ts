@@ -23,6 +23,7 @@ import {
   type ProveDialectsCatalog,
 } from './prove-dialects-catalog.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
+import { personaInfoOf } from './prove-persona-info.ts'
 import { rosterPersonasOf } from './support/host-persona-directory.ts'
 import { sandboxPersonaViewOf } from './sandbox-persona-view.ts'
 import { sharedReconExplorePersonasOf } from './support/boot-persona-custody.ts'
@@ -386,15 +387,7 @@ export function kernelVulnClassOf(
   return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null)
 }
 
-/**
- * Configured persona metadata. Unconfigured ids are never treated as authenticated: an unauthenticated
- * alias or unknown id classifies as unauthenticated with no tenant/role (no label inference).
- */
-export function personaInfoOf(core: ProveHostCore, persona: string): CodingProvePersonaInfo {
-  const known = core.personaMap.get(persona) ?? core.personaMap.get(canonicalPersonaId(persona))
-  if (known) return known
-  return { id: persona, tenant: null, role: null, authenticated: false, routingHeaders: {} }
-}
+export { personaInfoOf }
 
 /**
  * The host's per-persona credential identity, never synthesized: the persona's latest broker-attested wire fingerprint
