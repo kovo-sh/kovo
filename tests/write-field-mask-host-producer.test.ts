@@ -111,6 +111,10 @@ interface Script {
   readonly liveProbe?: boolean
   /** `false`: the script never reads the listing, so it records no role denial itself. */
   readonly listing?: boolean
+  /** The probe's written value, a JS expression over the round's marker `mark` (default: exactly `mark`). */
+  readonly value?: string
+  /** `true`: the round mints a second (control) `mutationCanary` first and the privileged control writes it. */
+  readonly controlMint?: boolean
 }
 const LISTING = `for (const p of ['boss', 'member']) await kovo.http(p, { method: 'GET', url: '/api/items' });`
 const script = (o: Script = {}): string => {
@@ -120,11 +124,12 @@ const script = (o: Script = {}): string => {
   ${o.listing === false ? '' : LISTING}
   await kovo.http('member', { method: 'GET', url: '/api/me' });
   const url = '${ITEM}';
-  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'PATCH', url, json: { ${field}: 'boss-set' } }) });
+  ${o.controlMint === true ? "const ctl = kovo.mint('mutationCanary');" : ''}
+  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'PATCH', url, json: { ${field}: ${o.controlMint === true ? 'ctl' : "'boss-set'"} } }) });
   ${o.prelude ?? ''}
   kovo.bind({ beforeRead: await kovo.http('boss', { method: 'GET', url: '${back}' }) });
   const mark = kovo.mint('mutationCanary');
-  const write = () => kovo.http('member', { method: 'PATCH', url, json: { ${field}: mark } });
+  const write = () => kovo.http('member', { method: 'PATCH', url, json: { ${field}: ${o.value ?? 'mark'} } });
   ${o.liveProbe === false ? 'kovo.bind({ probe: await write() });' : 'await kovo.diff({ probe: write });'}
   kovo.bind({ afterRead: await kovo.http('boss', { method: 'GET', url: '${back}' }) });
 `
@@ -207,6 +212,22 @@ describe('vulnerable: a member writes a field hidden from its own read', () => {
     assert.ok(out.wire.slice(probe + 1).includes(`member GET ${ITEM} 200`), out.wire.join(' | '))
   })
 
+  for (const prefix of ['P-', 'probe-'])
+    test(`a "${prefix}" + marker write persists verbatim for the manager behind a redaction, and confirms`, async () => {
+      const out = await prove({ memberView: redacted }, { value: `'${prefix}' + mark` })
+      assert.equal(out.result.confirmed, true, dump(out))
+      assert.ok((out.counters[`${PREMISE}.bound`] ?? 0) >= 1, dump(out.counters))
+      const item = items.get('itm-4107')!
+      assert.ok(item.payoutAccount.startsWith(prefix), item.payoutAccount)
+    })
+
+  test('a round minting a control and a probe marker arms the mask on the probe marker, and confirms', async () => {
+    const out = await prove({}, { controlMint: true })
+    assert.equal(out.result.confirmed, true, dump(out))
+    assert.ok((out.counters['coding_prove.rbac.field_mask_pre_probe.armed'] ?? 0) >= 1, dump(out))
+    assert.ok((out.counters[`${PREMISE}.bound`] ?? 0) >= 1, dump(out.counters))
+  })
+
   test('a round that already recorded every arm settles with no extra read', async () => {
     const out = await prove(
       {},
@@ -260,6 +281,29 @@ describe('clean twins never confirm', () => {
       {},
     ],
     ['an open field and no recorded denial', {}, { field: 'comment', listing: false }],
+    [
+      'a "P-" + marker write into an open field the member reads back',
+      { memberView: i => ({ ...withoutPayout(i) }) },
+      { field: 'comment', value: "'P-' + mark" },
+    ],
+    [
+      'a "P-" + marker write the member reads back unmasked after the probe',
+      {
+        memberView: i => ({
+          ...withoutPayout(i),
+          editable: false,
+          payoutAccount: i.payoutAccount.startsWith('P-')
+            ? i.payoutAccount
+            : `****${i.payoutAccount.slice(-2)}`,
+        }),
+      },
+      { value: "'P-' + mark" },
+    ],
+    [
+      'a control and a probe marker on an open field the member reads',
+      { memberView: i => ({ ...withoutPayout(i) }) },
+      { field: 'comment', controlMint: true },
+    ],
     ["the member's own record", { assignee: 'member@example.test' }, {}],
   ]
   for (const [label, over, o] of twins)
