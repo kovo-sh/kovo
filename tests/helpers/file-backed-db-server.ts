@@ -17,12 +17,24 @@ export interface DbServerState {
 export type FileBackedEngine = 'postgres' | 'mysql'
 export const FILE_BACKED_DB_ID = 'e'.repeat(64)
 
+/** The one container running the server: its id, and the volume its data directory is mounted from (`null`: none). */
+export interface FileBackedContainer {
+  readonly id: string
+  readonly volume: string | null
+}
+export const FILE_BACKED_CONTAINER: FileBackedContainer = {
+  id: FILE_BACKED_DB_ID,
+  volume: 'app-a-db-data',
+}
+const DATA_DIR = '/var/lib/db/data'
+
 export const readDbServer = (file: string): DbServerState =>
   JSON.parse(readFileSync(file, 'utf8')) as DbServerState
 export const writeDbServer = (file: string, state: DbServerState): void =>
   writeFileSync(file, JSON.stringify(state))
 
 function sqlAnswer(state: DbServerState, command: string): string {
+  if (command === 'SHOW data_directory' || command === 'SELECT @@GLOBAL.datadir') return `${DATA_DIR}\n`
   if (command === 'SHOW logging_collector') return 'off\n'
   if (command.includes('FROM pg_file_settings')) return `${state.system ?? ''}\n`
   if (command === 'SELECT pg_reload_conf()') state.running = state.system
@@ -39,15 +51,23 @@ function sqlAnswer(state: DbServerState, command: string): string {
   return ''
 }
 
-/** The engine's answer to `argv` for the server kept in `file`. */
+/** The engine's answer to `argv` for the server kept in `file`, run by `container`. */
 export function dbServerAnswer(
   file: string,
   engine: FileBackedEngine,
   argv: readonly string[],
+  container: FileBackedContainer = FILE_BACKED_CONTAINER,
 ): string {
   const last = argv.at(-1) ?? ''
-  if (argv[0] === 'ps') return `${FILE_BACKED_DB_ID}\n`
-  if (argv.includes('{{.Id}}')) return `${FILE_BACKED_DB_ID}\n`
+  const { id, volume } = container
+  if (argv[0] === 'ps')
+    return argv.includes('--filter') && last !== `volume=${volume}` ? '' : `${id}\n`
+  if (argv[0] === 'volume') return volume === null ? '' : `${volume}\n`
+  if (argv.includes('{{.Id}}')) return `${id}\n`
+  if (argv.includes('{{json .Mounts}}'))
+    return JSON.stringify(
+      volume === null ? [] : [{ Type: 'volume', Name: volume, Destination: '/var/lib/db' }],
+    )
   if (argv.includes('{{.HostConfig.LogConfig.Type}}')) return 'json-file\n'
   if (argv[0] === 'inspect') {
     const env =

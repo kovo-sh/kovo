@@ -146,7 +146,9 @@ describe('discoverTargetLogFacts + reader: a lab target registers its DB secrets
           const out = argv.includes('{{.Id}}')
             ? `${'d'.repeat(64)}\n`
             : argv[0] === 'inspect'
-              ? 'json-file\n'
+              ? argv.includes('{{json .Mounts}}')
+                ? '[]\n'
+                : 'json-file\n'
               : argv[0] === 'logs'
                 ? `${stamp(0)} FATAL: password authentication failed: ${PG_PASSWORD} / ${ENV_SECRET}\n`
                 : 'on\n' // `SHOW logging_collector`: the SQL channel refuses typed, after the login was admitted

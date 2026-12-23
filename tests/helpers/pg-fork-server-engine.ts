@@ -102,6 +102,8 @@ export const PG_FORK_ENGINE_HBA_FILE = '/var/lib/postgresql/data/pg_hba.conf'
 
 export const PG_FORK_ENGINE_IMAGE = `sha256:${'9'.repeat(64)}`
 export const PG_FORK_ENGINE_DATA_DIR = '/var/lib/postgresql/data'
+export const PG_FORK_ENGINE_CONFIG_FILE = `${PG_FORK_ENGINE_DATA_DIR}/postgresql.conf`
+export const PG_FORK_ENGINE_AUTO_CONF = `${PG_FORK_ENGINE_DATA_DIR}/postgresql.auto.conf`
 export const PG_FORK_ENGINE_SOCKET_DIR = '/var/run/postgresql'
 
 const nameOf = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
@@ -124,6 +126,12 @@ export function pgForkEngine(input: {
   readonly engineHost?: string
   /** The live identity's `pg_authid` read privilege (default `t`: a superuser). */
   readonly authid?: 't' | 'f'
+  /** The live identity's `pg_file_settings` read privilege (default: `authid`'s, as a superuser holds both). */
+  readonly fileSettingsReadable?: 't' | 'f'
+  /** What `pg_settings` answers of the config files and what beats them (`n`, `v`, `s` source, `f` source file). */
+  readonly runningSettings?: readonly Readonly<Record<'n' | 'v' | 's' | 'f', string | null>>[]
+  /** Config files by path (default: an empty `postgresql.conf` and `postgresql.auto.conf` in the data directory). */
+  readonly configFiles?: Readonly<Record<string, string>>
   readonly hba?: string
   /** The live config files' settings (`pg_file_settings`, every include resolved), in file order (default: none). */
   readonly fileSettings?: readonly (readonly [string, string])[]
@@ -150,6 +158,10 @@ export function pgForkEngine(input: {
     volumes: [],
     removedNetworks: [],
     removedVolumes: [],
+  }
+  const configFiles: Readonly<Record<string, string>> = input.configFiles ?? {
+    [PG_FORK_ENGINE_CONFIG_FILE]: '',
+    [PG_FORK_ENGINE_AUTO_CONF]: '',
   }
   const appIps = new Map<string, { network: string; ip: string }>()
   const inspected = new Set<string>()
@@ -215,6 +227,13 @@ export function pgForkEngine(input: {
       return `${PG_FORK_ENGINE_SOCKET_DIR}\n`
     if (argv.includes('--command=SHOW hba_file')) return `${PG_FORK_ENGINE_HBA_FILE}\n`
     if (argv.includes('--command=SELECT rolname FROM pg_roles WHERE oid = 10')) return 'postgres\n'
+    if (argv.includes('--command=SHOW config_file')) return `${PG_FORK_ENGINE_CONFIG_FILE}\n`
+    if (argv.some(a => a.startsWith("--command=SELECT has_table_privilege('pg_catalog.pg_file_")))
+      return `${input.fileSettingsReadable ?? input.authid ?? 't'}\n`
+    if (argv.some(a => a.startsWith('--command=') && a.includes('FROM pg_catalog.pg_settings')))
+      return `${JSON.stringify(input.runningSettings ?? [])}\n`
+    if (verb === 'exec' && argv.includes('cat') && Object.hasOwn(configFiles, target))
+      return configFiles[target]
     if (argv.some(a => a.startsWith('--command=SELECT has_table_privilege(')))
       return `${input.authid ?? 't'}\n`
     if (

@@ -2,11 +2,12 @@
  * Crash-safe statement-log arming (hermetic, < 5s, zero mocks inside the reader): a real child process arms a DB
  * server's statement log and is SIGKILLed before it can restore it. The next process puts the server back, at startup
  * (`LabRunner.recoverOnStartup`) or before it arms the same server. Beside it: `dispose()` against an arm in flight, a
- * failed MySQL arm, and an arm another live reader holds.
+ * failed MySQL arm, an arm another live reader holds, a container recreated on the crashed one's data, and a recovery
+ * that fails after it took the record over.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -15,10 +16,12 @@ import { LabRunner } from '../src/server/lab-runner.ts'
 import { createTargetLogReader } from '../src/server/runtime/lab/target-log-reader.ts'
 import {
   dbServerAnswer,
+  FILE_BACKED_CONTAINER,
   FILE_BACKED_DB_ID,
   readDbServer,
   writeDbServer,
   type DbServerState,
+  type FileBackedContainer,
   type FileBackedEngine,
 } from './helpers/file-backed-db-server.ts'
 
@@ -207,4 +210,101 @@ for (const { name, applied, rows } of [
     assert.equal(read.sqlUnavailableReason, 'query_log_arm_failed')
     await reader.dispose()
     assert.deepEqual(h.server(), { ...UNARMED, rows })
+  })
+
+/** The server's container after `docker compose up --force-recreate`: another id, the same data volume. */
+const RECREATED: FileBackedContainer = { ...FILE_BACKED_CONTAINER, id: 'f'.repeat(64) }
+
+for (const engine of ['postgres', 'mysql'] as const)
+  test(`${engine}: startup restores a server whose container was recreated on the same volume`, async t => {
+    const h = lab(t, engine)
+    h.crash('armed')
+    await h.startup(argv => dbServerAnswer(h.file, engine, argv, RECREATED))
+    assert.deepEqual(h.server(), UNARMED)
+    assert.deepEqual(h.ledger(), [])
+  })
+
+test('the next reader restores a recreated container before it saves the prior state as its own', async t => {
+  const h = lab(t, 'postgres')
+  h.crash('armed')
+  const reader = h.reader(argv => dbServerAnswer(h.file, 'postgres', argv, RECREATED))
+  assert.ok((await reader.read({ source: 'sql' })).available)
+  await reader.dispose()
+  assert.deepEqual(h.server(), UNARMED)
+  assert.deepEqual(h.ledger(), [])
+})
+
+test('a removed container whose volume no container serves yet stays ledgered until one does', async t => {
+  const h = lab(t, 'postgres')
+  h.crash('armed')
+  await h.startup(argv =>
+    argv[0] === 'ps' ? '' : dbServerAnswer(h.file, 'postgres', argv, RECREATED),
+  )
+  assert.equal(h.ledger().length, 1)
+  assert.equal(h.server().system, 'all')
+  await h.startup(argv => dbServerAnswer(h.file, 'postgres', argv, RECREATED))
+  assert.deepEqual(h.server(), UNARMED)
+})
+
+test('a container that mounts the volume but serves another data directory is never touched', async t => {
+  const h = lab(t, 'postgres')
+  h.crash('armed')
+  await h.startup(argv =>
+    argv.at(-1) === '--command=SHOW data_directory'
+      ? '/srv/other\n'
+      : dbServerAnswer(h.file, 'postgres', argv, RECREATED),
+  )
+  assert.equal(h.server().system, 'all')
+  assert.equal(h.ledger().length, 1)
+})
+
+test('clean twin: an arm whose container and volume are both gone owes nothing', async t => {
+  const h = lab(t, 'postgres')
+  h.crash('armed')
+  await h.startup(argv =>
+    dbServerAnswer(h.file, 'postgres', argv, { id: 'f'.repeat(64), volume: 'app-b-db-data' }),
+  )
+  assert.deepEqual(h.ledger(), [])
+  assert.equal(h.server().system, 'all', 'another server is left alone')
+})
+
+test('a record older than its storage field survives its container: kept, never dropped', async t => {
+  const h = lab(t, 'postgres')
+  h.crash('armed')
+  const [entry = ''] = h.ledger()
+  const path = join(h.stateDir, 'sql-log-arms', entry)
+  const record = JSON.parse(readFileSync(path, 'utf8')) as { arm: { storage?: unknown } }
+  delete record.arm.storage
+  writeFileSync(path, JSON.stringify(record))
+  await h.startup(argv => dbServerAnswer(h.file, 'postgres', argv, RECREATED))
+  assert.equal(h.ledger().length, 1)
+  await h.startup()
+  assert.deepEqual(h.server(), UNARMED, 'its own container still recovers it')
+})
+
+for (const retry of ['startup', 'reader'] as const)
+  test(`a restore that fails after the record was taken over is retried by the next ${retry}`, async t => {
+    const h = lab(t, 'postgres')
+    h.crash('armed')
+    let restores = 0
+    await h.startup(argv => {
+      if ((argv.at(-1) ?? '').includes("ALTER SYSTEM SET log_statement = 'ddl'")) {
+        restores += 1
+        throw new Error('server closed the connection unexpectedly')
+      }
+      return dbServerAnswer(h.file, 'postgres', argv)
+    })
+    assert.equal(restores, 1, 'the restore itself failed, not a step before it')
+    assert.equal(h.server().system, 'all')
+    assert.equal(h.ledger().length, 1)
+    // Same process, still alive: the record must not count as held by it.
+    if (retry === 'startup') await h.startup()
+    else {
+      const reader = h.reader()
+      const read = await reader.read({ source: 'sql' })
+      assert.ok(read.available, JSON.stringify(read))
+      await reader.dispose()
+    }
+    assert.deepEqual(h.server(), UNARMED)
+    assert.deepEqual(h.ledger(), [])
   })

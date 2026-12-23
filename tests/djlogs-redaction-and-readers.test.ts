@@ -119,7 +119,11 @@ function mockEngine(handler: (argv: readonly string[]) => string | EngineArgvTai
       run: async argv => {
         assertSandboxRuleArgv(argv, 'lab')
         calls.push([...argv])
-        const out = argv.includes('{{.Id}}') ? idOf(argv.at(-1) ?? '') : handler(argv)
+        const out = argv.includes('{{.Id}}')
+          ? idOf(argv.at(-1) ?? '')
+          : argv.includes('{{json .Mounts}}')
+            ? '[]\n'
+            : handler(argv)
         if (typeof out !== 'string') return out
         const bytes = Buffer.from(out, 'utf8')
         return { bytes, truncated: false, totalBytes: bytes.length }

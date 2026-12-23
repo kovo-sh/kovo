@@ -3,8 +3,9 @@
  * per DB container under the lab state dir, written before its server is touched and removed once its settings are back.
  * A process that dies in between leaves the file, and the next one restores the server from it.
  *
- * A file names its container by full engine id, the prior settings, how far the arm got, and the owning process; never a
- * login (recovery resolves it from the container again). Creating it is the claim: one process arms one server at a
+ * A file names its container by full engine id, the storage its data directory lives on (which a recreated container
+ * serves again), the prior settings, how far the arm got, and the owning process; never a login (recovery resolves it
+ * from the container again). Creating it is the claim: one process arms one server at a
  * time, else the second would record the first one's armed state as the operator's own.
  */
 import { createHash, randomUUID } from 'node:crypto'
@@ -19,6 +20,7 @@ import {
   readProcStartTicks,
 } from '../sandbox/worker-backend-owner.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { dataStorageSchema } from './target-log-data-storage.ts'
 
 const priorPg = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('no_system_setting') }),
@@ -33,6 +35,8 @@ const priorMysql = z.strictObject({
 })
 /** `arming`: the arm statement may or may not have run; `armed`: it succeeded. */
 const phase = z.enum(['arming', 'armed'])
+/** A record written before this field existed names no storage: it is kept, never read as gone. */
+const storage = dataStorageSchema.default({ kind: 'unattested' })
 // @syntactic-regex: wire-grammar (the engine's full container `Id`)
 export const fullContainerId = z.string().regex(/^[0-9a-f]{64}$/)
 
@@ -40,18 +44,21 @@ const sqlLogArmSchema = z.discriminatedUnion('engine', [
   z.strictObject({
     engine: z.literal('postgres'),
     containerId: fullContainerId,
+    storage,
     phase,
     prior: priorPg,
   }),
   z.strictObject({
     engine: z.literal('mysql'),
     containerId: fullContainerId,
+    storage,
     phase,
     prior: priorMysql,
   }),
   z.strictObject({
     engine: z.literal('mariadb'),
     containerId: fullContainerId,
+    storage,
     phase,
     prior: priorMysql,
   }),
@@ -62,11 +69,14 @@ export type SqlLogArm = z.infer<typeof sqlLogArmSchema>
 const recordSchema = z.strictObject({
   version: z.literal(1),
   arm: sqlLogArmSchema,
-  owner: z.strictObject({
-    pid: z.number().int().positive(),
-    pidNs: z.string().nullable(),
-    startTime: z.string().nullable(),
-  }),
+  /** `null`: given up by a recovery that failed, so any process may take it over. */
+  owner: z
+    .strictObject({
+      pid: z.number().int().positive(),
+      pidNs: z.string().nullable(),
+      startTime: z.string().nullable(),
+    })
+    .nullable(),
   armedAtMs: z.number(),
 })
 type SqlLogArmRecord = z.infer<typeof recordSchema>
@@ -82,18 +92,20 @@ const keyOf = (id: string): string => createHash('sha256').update(id).digest('he
 const pathOf = (stateDir: string, id: string): string =>
   join(ledgerDir(stateDir), `${keyOf(id)}.json`)
 
-/** Write `arm` as this process's own to a fresh file beside the ledger's (flushed), for one atomic link / rename. */
-function stage(stateDir: string, arm: SqlLogArm): string {
+const ownProcess = (): SqlLogArmRecord['owner'] => ({
+  pid: process.pid,
+  pidNs: currentPidNamespace(),
+  startTime: readProcStartTicks(process.pid),
+})
+
+/** Write `arm` as `owner`'s to a fresh file beside the ledger's (flushed), for one atomic link / rename. */
+function stage(stateDir: string, arm: SqlLogArm, owner: SqlLogArmRecord['owner']): string {
   const dir = ledgerDir(stateDir)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const record: SqlLogArmRecord = {
     version: 1,
     arm,
-    owner: {
-      pid: process.pid,
-      pidNs: currentPidNamespace(),
-      startTime: readProcStartTicks(process.pid),
-    },
+    owner,
     armedAtMs: Date.now(),
   }
   const staged = join(dir, `.${keyOf(arm.containerId)}.${randomUUID()}.tmp`)
@@ -105,7 +117,7 @@ const codeOf = (err: unknown): string | undefined => (err as NodeJS.ErrnoExcepti
 
 /** Claim `arm`'s server for this process, or `null` when any process already holds it. */
 export function claimSqlLogArm(stateDir: string, arm: SqlLogArm): SqlLogArmClaim | null {
-  const staged = stage(stateDir, arm)
+  const staged = stage(stateDir, arm, ownProcess())
   const path = pathOf(stateDir, arm.containerId)
   try {
     linkSync(staged, path)
@@ -121,7 +133,7 @@ export function claimSqlLogArm(stateDir: string, arm: SqlLogArm): SqlLogArmClaim
 /** Record that the claimed arm statement succeeded. */
 export function markSqlLogArmed(stateDir: string, claim: SqlLogArmClaim): SqlLogArmClaim {
   const arm: SqlLogArm = { ...claim.arm, phase: 'armed' }
-  renameSync(stage(stateDir, arm), claim.path)
+  renameSync(stage(stateDir, arm, ownProcess()), claim.path)
   return { path: claim.path, arm }
 }
 
@@ -130,13 +142,18 @@ export function releaseSqlLogArm(claim: SqlLogArmClaim): void {
   rmSync(claim.path, { force: true })
 }
 
+/** Give a claimed arm up with its restore still owed: the next recovery pass, of any process, takes it over. */
+export function yieldSqlLogArm(stateDir: string, claim: SqlLogArmClaim): void {
+  renameSync(stage(stateDir, claim.arm, null), claim.path)
+}
+
 export interface OrphanedSqlLogArm {
   readonly path: string
   readonly arm: SqlLogArm
 }
 
 export interface SqlLogArmScan {
-  /** Arms whose owner is gone: a restore nobody else will run. */
+  /** Arms whose owner is gone or gave them up: a restore nobody else will run. */
   readonly orphaned: readonly OrphanedSqlLogArm[]
   /** Arms a live process owns. */
   readonly live: readonly SqlLogArm[]
@@ -145,6 +162,7 @@ export interface SqlLogArmScan {
 }
 
 function isOrphaned({ owner, armedAtMs }: SqlLogArmRecord): boolean {
+  if (owner === null) return true
   const liveness = classifyOwnerLiveness(owner)
   switch (liveness) {
     case 'dead':

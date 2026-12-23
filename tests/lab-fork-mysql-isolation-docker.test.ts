@@ -145,7 +145,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   const cfgDir = scratchDir(t, 'kfmi-cfg-')
   chmodSync(cfgDir, 0o755)
   const cfgFile = join(cfgDir, 'kovo.cnf')
-  writeFileSync(cfgFile, '[mysqld]\nmax_connections=77\n')
+  writeFileSync(cfgFile, '[mysqld]\nmax_connections=77\ninit_connect="SET NAMES utf8mb4"\n')
   chmodSync(cfgFile, 0o644)
   const liveDb = `kovo-lab-livemy-${runId}`
   const p = flavor.envPrefix
@@ -317,6 +317,11 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
     await rootSql(accountsSql),
     'exactly the live accounts',
   )
+
+  // The live conf.d file is mounted into no clone: its settings came as arguments.
+  const configSql = 'SELECT @@GLOBAL.max_connections, @@GLOBAL.init_connect, @@GLOBAL.sql_mode'
+  assert.ok((await rootSql(configSql)).startsWith('77\tSET NAMES utf8mb4\t'))
+  assert.equal(await fork(configSql, root), await rootSql(configSql))
 
   // 2. Destructive fork statements stay in the fork (the trigger fires there only).
   await fork("INSERT INTO app.t VALUES (2, 'fork-only')")

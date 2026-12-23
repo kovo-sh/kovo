@@ -6,7 +6,7 @@
  *
  *   - `inspect` of the admin-login format answers the server's env (`<PREFIX>_ROOT_PASSWORD` when `rootPassword`);
  *   - `<bin> --version` answers only the flavor's own binaries (`mariadb*` / `mysql*`), `cat /proc/1/cmdline` the
- *     scripted PID 1 argv (NUL-separated);
+ *     scripted PID 1 argv (NUL-separated), `<server> [--defaults-*] --print-defaults` the `optionFiles` settings;
  *   - client `--execute=` reads answer `VERSION()` and the server variables, `mysqlx_socket` (MySQL only), the
  *     login's `CURRENT_USER()` and `SELECT` privilege, `mysql.user` / `mysql.role_edges` / `mysql.plugin` rows, the
  *     sibling `SCHEMATA` listing, and `SHOW CREATE USER` / `SHOW GRANTS` per account from `accounts`;
@@ -105,6 +105,8 @@ export function mysqlForkEngine(input: {
   readonly hostname?: string
   /** PID 1's argv (default: the image's own server, no flags). */
   readonly cmdline?: readonly string[]
+  /** The live option files' settings, as `--print-defaults` lists them (default: none), by the flags naming the files. */
+  readonly optionFiles?: (fileFlags: readonly string[]) => readonly string[]
   /** Sibling databases the `SCHEMATA` listing answers (default `app2`). */
   readonly siblings?: readonly string[]
   readonly roleEdges?: readonly (readonly [string, string])[]
@@ -219,6 +221,11 @@ export function mysqlForkEngine(input: {
         : undefined
     if (verb === 'exec' && argv.includes('cat') && target === '/proc/1/cmdline')
       return `${(input.cmdline ?? [BINS[flavor][3] ?? '']).join('\u0000')}\u0000`
+    if (verb === 'exec' && target === '--print-defaults' && isServer(argv[1] ?? '')) {
+      const options = input.optionFiles?.(argv.slice(3, -1)) ?? []
+      const listed = options.map(option => `${option} `).join('')
+      return `${argv[2]} would have been started with the following arguments:\n${listed}\n`
+    }
     const execute = argv.find(a => a.startsWith('--execute='))
     if (verb === 'exec' && execute !== undefined) return query(execute.slice('--execute='.length))
     if (verb === 'exec' && argv.includes('--databases')) {

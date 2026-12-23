@@ -480,6 +480,7 @@ if (a[0] === 'inspect') {
   const fmt = a[a.indexOf('--format') + 1]
   const ids = a.slice(a.indexOf('--format') + 2)
   if (fmt.includes('LogConfig')) out('json-file\\n')
+  if (fmt === '{{json .Mounts}}') out('[]\\n')
   if (fmt === '{{json .Config.Env}}') out(JSON.stringify(ctr(ids[0]).env) + '\\n')
   if (fmt.startsWith('[{{json .Id}},{{json .NetworkSettings.Ports}}'))
     out(ids.map(id => JSON.stringify([id, ctr(id).ports, { 'com.docker.compose.project': sc.project }])).join('\\n') + '\\n')

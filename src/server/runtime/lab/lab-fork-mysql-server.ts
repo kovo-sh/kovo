@@ -7,8 +7,8 @@
  *   - `inspectEngine`: through the admin login (`resolveAdminDbConnection`: `root` whenever `*_ROOT_PASSWORD` is
  *     attested, else the app login) the server's `VERSION()`, `@@port`, `@@datadir`, `@@socket` (and MySQL's
  *     `mysqlx_socket`), `@@lower_case_table_names` and `@@hostname`; the client / dump / admin binaries the image ships
- *     (`resolveMysqlFamilyBin`); the server binary and its own flags (`lab-fork-live-primary.ts`, every flag
- *     the clone sets itself stripped); and every account's host: an account answering only some network spelling
+ *     (`resolveMysqlFamilyBin`); the server binary, its option files' settings
+ *     (`--print-defaults`) and its own flags (`lab-fork-live-primary.ts`, every flag the clone sets itself stripped); and every account's host: an account answering only some network spelling
  *     (`'app'@'172.18.%'`, an IP, a hostname) would admit different clients on the fork bridge, so it throws.
  *   - `stageS0`: every user database dumped (`--single-transaction --routines --triggers --events --hex-blob`) between
  *     the accounts (`pre-users.sql`: plugins, roles, `CREATE USER` with each live hash) and their grants
@@ -18,7 +18,7 @@
  *   - The `S_0` init container initialises a fresh data dir offline (`--network none`, `--skip-networking`, a `/tmp`
  *     socket), restores the three files in order and stops the server with `SIGTERM` (a clean InnoDB shutdown,
  *     exit 0 required; no SQL `SHUTDOWN` privilege involved).
- *   - Each clone serves `<server> <live flags> --datadir --port --bind-address=* --socket`, ready once the image's own
+ *   - Each clone serves `<server> --no-defaults <live flags> --datadir --port --bind-address=* --socket`, ready once the image's own
  *     admin tool answers `ping` over TCP.
  */
 import { chmodSync, writeFileSync } from 'node:fs'
@@ -28,7 +28,7 @@ import { authEnv } from './db-plant-read-session.ts'
 import { resolveAdminDbConnection } from './lab-db-anchor.ts'
 import { resolveMysqlFamilyBin } from './lab-db-mysql-client.ts'
 import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
-import { snapshotLivePrimary } from './lab-fork-live-primary.ts'
+import { snapshotLivePrimary, type LivePrimarySnapshot } from './lab-fork-live-primary.ts'
 import { assertPlainPath } from './lab-fork-cloned-server.ts'
 import type {
   ClonedServerAdapter,
@@ -63,7 +63,7 @@ interface MysqlEngineFacts {
   readonly clientBin: string
   readonly dumpBin: string
   readonly adminBin: string
-  /** PID 1's own server flags, minus every flag the clone sets itself. */
+  /** The live option files' settings, then PID 1's own flags, minus every flag the clone sets itself. */
   readonly passthroughArgs: readonly string[]
   readonly lowerCaseTableNames: '0' | '1' | '2'
   /** The live `@@socket`: the clone listens there too (its directory is the clone's own tmpfs). */
@@ -92,14 +92,26 @@ const S0_RESTORE_SCRIPT = [
   'case "$KOVO_MYFLAVOR" in',
   '  mariadb)',
   '    if command -v mariadb-install-db >/dev/null 2>&1; then I=mariadb-install-db; else I=mysql_install_db; fi',
-  '    "$I" "$@" --datadir="$KOVO_MYDATA" --lower-case-table-names="$KOVO_MYLCTN" \\',
-  '      --auth-root-authentication-method=normal --skip-test-db >/dev/null ;;',
+  // `mariadb-install-db` splits its arguments on spaces: a setting holding one reaches its server in an option file.
+  '    (',
+  '      echo "[mysqld]" > /tmp/kovo-s0.cnf',
+  '      n=$#',
+  '      while [ "$n" -gt 0 ]; do',
+  '        a=$1; shift; n=$((n-1))',
+  '        case "$a" in',
+  `          *" "*) printf "%s\\n" "$a" | sed 's/^--//; s/[\\\\"]/\\\\&/g; s/=\\(.*\\)$/="\\1"/' >> /tmp/kovo-s0.cnf ;;`,
+  '          *) set -- "$@" "$a" ;;',
+  '        esac',
+  '      done',
+  '      "$I" --defaults-file=/tmp/kovo-s0.cnf "$@" --datadir="$KOVO_MYDATA" --lower-case-table-names="$KOVO_MYLCTN" \\',
+  '        --auth-root-authentication-method=normal --skip-test-db >/dev/null',
+  '    ) ;;',
   '  mysql)',
   '    X=--mysqlx=0',
-  '    "$KOVO_MYSERVER" "$@" --initialize-insecure --datadir="$KOVO_MYDATA" --lower-case-table-names="$KOVO_MYLCTN" ;;',
+  '    "$KOVO_MYSERVER" --no-defaults "$@" --initialize-insecure --datadir="$KOVO_MYDATA" --lower-case-table-names="$KOVO_MYLCTN" ;;',
   '  *) exit 64 ;;',
   'esac',
-  '"$KOVO_MYSERVER" "$@" --datadir="$KOVO_MYDATA" --lower-case-table-names="$KOVO_MYLCTN" --skip-networking $X \\',
+  '"$KOVO_MYSERVER" --no-defaults "$@" --datadir="$KOVO_MYDATA" --lower-case-table-names="$KOVO_MYLCTN" --skip-networking $X \\',
   '  --skip-log-bin --socket=/tmp/kovo-s0.sock --pid-file=/tmp/kovo-s0.pid --tmpdir=/tmp &',
   'PID=$!',
   'until "$KOVO_MYADMIN" --socket=/tmp/kovo-s0.sock ping >/dev/null 2>&1; do kill -0 "$PID"; sleep 0.2; done',
@@ -116,7 +128,7 @@ const SERVER_BINS: Readonly<Record<MysqlFlavor, readonly string[]>> = {
   mysql: ['mysqld'],
 }
 
-/** Server flags the clone sets itself (or that name a live-only path): stripped from PID 1's argv. */
+/** Server flags the clone sets itself, or that name a file only the live server mounts: stripped from the live ones. */
 // @syntactic-regex: wire-grammar MySQL mysqld / mariadbd command-line option names — argv grammar, never a semantic classification
 const CLONE_OWNED_FLAGS = new Set([
   'user',
@@ -131,11 +143,21 @@ const CLONE_OWNED_FLAGS = new Set([
   'log-error',
   'general-log-file',
   'slow-query-log-file',
+  'no-defaults',
+  'defaults-file',
+  'defaults-extra-file',
+  'defaults-group-suffix',
+  'ssl-ca',
+  'ssl-capath',
+  'ssl-cert',
+  'ssl-key',
+  'ssl-crl',
+  'ssl-crlpath',
 ])
 /** Their short spellings (`-u` user, `-h` datadir, `-P` port), each taking a value. */
 const CLONE_OWNED_SHORT = ['-u', '-h', '-P']
 
-/** PID 1's argv minus every flag the clone owns (`--flag=v`, `--flag v`, `-xv`, `-x v`; `_` spells `-` too). */
+/** The live server's arguments minus every flag the clone owns (`--flag=v`, `--flag v`, `-xv`, `-x v`; `_` spells `-` too). */
 function cloneMysqlServerArgs(args: readonly string[]): string[] {
   const kept: string[] = []
   for (let at = 0; at < args.length; at++) {
@@ -154,6 +176,36 @@ function cloneMysqlServerArgs(args: readonly string[]): string[] {
     else if (arg === short && takesNext) at++
   }
   return kept
+}
+
+/** Leading options naming the option files a server reads (the server itself accepts them nowhere else). */
+const isOptionFileFlag = (arg: string): boolean =>
+  arg === '--no-defaults' || arg.startsWith('--defaults-')
+
+/**
+ * The settings of every option file the live server reads (`my.cnf`, its `conf.d` includes, `--defaults-file`), as the
+ * server's own `--print-defaults` lists them: one line of space-joined `--name[=value]`, so a value may hold spaces and
+ * only ` --` starts the next one. A piece that is no option (a value holding ` -- `) throws, never half a setting.
+ */
+async function optionFileArgs(
+  run: Run,
+  container: string,
+  { serverBin, args }: LivePrimarySnapshot,
+): Promise<string[]> {
+  const other = args.findIndex(arg => !isOptionFileFlag(arg))
+  const fileFlags = other < 0 ? args : args.slice(0, other)
+  const out = await run(['exec', container, serverBin, ...fileFlags, '--print-defaults'])
+  const [header = '', line, ...rest] = out.split('\n')
+  if (!header.endsWith(' would have been started with the following arguments:'))
+    throw new Error(`lab fork mysql: --print-defaults answered ${JSON.stringify(header)}`)
+  if (line === undefined || rest.some(more => more !== ''))
+    throw new Error('lab fork mysql: --print-defaults listed no single line of options')
+  if (line.trim() === '') return []
+  // Each option is printed with one trailing space.
+  const [before, ...options] = ` ${line.endsWith(' ') ? line.slice(0, -1) : line}`.split(' --')
+  if (before !== '' || options.some(option => option === '' || option.startsWith(' ')))
+    throw new Error('lab fork mysql: --print-defaults options are ambiguous')
+  return options.map(option => `--${option}`)
 }
 
 /** The server's own settings, binaries, flags and accounts; any odd answer throws. */
@@ -200,7 +252,7 @@ async function inspectMysqlEngine(input: {
     run,
     container: live.container,
     serverBins: SERVER_BINS[flavor],
-    configArgs: [], // the image's own option files are the clone's too
+    configArgs: started => optionFileArgs(run, live.container, started),
   })
   const accounts = await accountSource(run, { login, clientBin, flavor, hostname })
   const facts: MysqlEngineFacts = {
@@ -325,6 +377,8 @@ function mysqlFamilyAdapter(
     serverCommand: spec => ({
       entrypoint: spec.serverBin,
       args: [
+        // Every option file setting the live server runs is in the arguments: the image's own files add none.
+        '--no-defaults',
         ...spec.passthroughArgs,
         `--datadir=${spec.dataDirectory}`,
         `--lower-case-table-names=${spec.lowerCaseTableNames}`,
