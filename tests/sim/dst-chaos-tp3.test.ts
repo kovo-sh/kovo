@@ -1,0 +1,105 @@
+/**
+ * TP-3 over whole simulated scans (`sim-scan.ts` + `sim-fault.ts`): a seeded multi-worker fault schedule that breaks a
+ * planted invariant shrinks to the two faults that matter and replays from its `ksim2_` token; a token of another world
+ * is refused.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { CHAOS, labelOf } from './dst-chaos-shared.ts'
+import { type ChaosRun, type Fault, simulateChaos } from './sim-fault.ts'
+import { createSimTapes, overridesOf, type SimTapes } from './sim-provider.ts'
+import { assertSound } from './sim-scan.ts'
+import {
+  check,
+  decodeReplayTokenV2,
+  encodeReplayTokenV2,
+  runStatefulSim,
+  type SimIdentity,
+  simIdentityOf,
+  type SimTrace,
+  type StatefulModel,
+} from './stateful-sim.ts'
+
+interface ChaosWorld {
+  readonly tapes: SimTapes
+  run: ChaosRun | null
+}
+
+/** What the planted bug needs, among faults that do not matter to it. */
+const PLANTED: readonly Fault[] = [
+  { kind: 'http', fault: { kind: 'http_429', retryAfter: 'numeric', seconds: 7 } },
+  { kind: 'sse', fault: { kind: 'keepalive_comments' } },
+  { kind: 'target', fault: 'reset' },
+  { kind: 'target', fault: 'throttled', retryAfterS: 1 },
+]
+const PLANTED_ID = 'inv:planted_reset_meets_rate_limit'
+
+const chaosModel: StatefulModel<ChaosWorld> = {
+  name: 'dst-chaos',
+  worldConfig: { twin: 'hardened', seed: CHAOS.seed, faults: PLANTED.map(labelOf) },
+  actions: [
+    {
+      name: 'scan',
+      run: async world => {
+        const { tapes } = world
+        world.run = await simulateChaos({ ...CHAOS, twin: 'hardened', tapes }, PLANTED)
+        assertSound(world.run.scan)
+      },
+    },
+  ],
+  setup: replay => ({
+    tapes: createSimTapes(CHAOS.seed, { ...replay, canonicalDefault: replay !== undefined }),
+    run: null,
+  }),
+  teardown: () => {},
+  overridesOf: world => overridesOf(world.tapes),
+  invariants: ({ run }) => {
+    const landed = new Set(run?.landed.map(f => f.kind === 'target' && f.fault))
+    const limited = run?.landed.some(f => f.kind === 'http') ?? false
+    check(!(landed.has('reset') && limited), PLANTED_ID, () => 'a reset met a rate limit')
+  },
+}
+
+describe('TP-3: a chaos failure is one replayable token', () => {
+  const search = { seed: 1n, trials: 1, stepsPerTrial: 1 } as const
+  const asIs = { maxShrinkTrials: 0, maxShrinkStalls: 0 } as const
+  const id = simIdentityOf(chaosModel) as SimIdentity
+  const replay = (token: string) =>
+    runStatefulSim(chaosModel, { ...search, replay: token, shrinkBudget: asIs })
+
+  test('it shrinks to the faults that matter, replays, and is refused by any other world', async t => {
+    const report = await runStatefulSim(chaosModel, { ...search, replay: null })
+    assert.ok(report.kind === 'failed')
+    t.diagnostic(`shrunk in ${report.shrinkTrials} scans: ${report.token}`)
+    assert.equal(report.origin.id, PLANTED_ID)
+    assert.match(report.token, /^ksim2_/)
+    const kept = report.trace.overrides ?? []
+    assert.deepEqual(kept.map(o => o.key.slice(o.key.lastIndexOf('\0') + 1)).sort(), [
+      'fault.model',
+      'fault.target',
+    ])
+
+    const again = await replay(report.token)
+    assert.ok(again.kind === 'failed')
+    assert.deepEqual(
+      [again.origin, again.token, again.trace],
+      [report.origin, report.token, report.trace],
+    )
+
+    const trace: SimTrace = decodeReplayTokenV2(report.token, id)
+    const other = Buffer.alloc(id.modelIdHash.length)
+    await assert.rejects(
+      replay(encodeReplayTokenV2(trace, { ...id, modelIdHash: other })),
+      /model hash mismatch/,
+    )
+    await assert.rejects(
+      replay(encodeReplayTokenV2(trace, { ...id, worldConfigHash: other })),
+      /world config hash mismatch/,
+    )
+    const stale = { key: 'target\0GET /gone\x000\x000\0fault.target', value: 1 }
+    await assert.rejects(
+      replay(encodeReplayTokenV2({ ...trace, overrides: [...kept, stale] }, id)),
+      { message: /^sim:stale_override/ },
+    )
+  })
+})
