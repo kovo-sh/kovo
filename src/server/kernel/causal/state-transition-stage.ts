@@ -128,7 +128,9 @@ export function smallDomainStage(
   // byte-exact resource key (a probe on a sub-resource or sibling route of the entity never binds its owner page).
   if (e.target.kind === 'html_dom_text' && pageObjectUnbound(probe, e.ownerAfter))
     return primitiveMiss('causal_effect_unwitnessed', 'small_domain_transition', 'readback_unbound')
-  if (binding === 'rest_resource' && !action && e.target.kind !== 'existence') {
+  // A seizure's owner readback is a wire denial with no JSON state: `judgeSeizure` owes it `wireDenied` instead.
+  const deniedAfter = e.target.kind === 'existence' || move === 'rehome_seizure'
+  if (binding === 'rest_resource' && !action && !deniedAfter) {
     const delta = evaluateObligationTree(TRANSITION_REST_DELTA, p.view, { arms, groups: {} })
     if (!delta.ok) return fail('causal_effect_unwitnessed', delta)
   }
