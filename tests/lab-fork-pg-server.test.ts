@@ -37,17 +37,20 @@ import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.t
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { admitPgFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
-  freezePgServerS0,
-  inspectPgServerSpec,
+  PG_ADAPTER,
   startForkIngressRelay,
   startForkPgIsolation,
   stopForkPgIsolation,
 } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import type {
+  PgServerSpec,
+  PgForkIo,
   ForkPgLedger,
   PgLiveConnection,
   PgServerS0,
 } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import { freezeServerS0, inspectClonedServerSpec } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { releaseLabNetworkSubnet } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
@@ -60,6 +63,27 @@ import {
   pgForkEngine,
 } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
+
+/** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
+const inspectPgServerSpec = (
+  exec: DbPlantExecutor,
+  input: {
+    readonly live: PgLiveConnection
+    readonly networkName: string
+    readonly fronts: (serverNames: readonly string[]) => readonly string[]
+    readonly signal: AbortSignal
+  },
+) => inspectClonedServerSpec(PG_ADAPTER, exec, input)
+const freezePgServerS0 = (
+  io: PgForkIo,
+  input: {
+    readonly runId: string
+    readonly spec: PgServerSpec
+    readonly identities: readonly PgLiveConnection[]
+    readonly signal: AbortSignal
+  },
+) => freezeServerS0(PG_ADAPTER, io, input)
+
 
 /** An isolated fork on the engine resolver (no run sinkhole: an attached stack). */
 const ENGINE = { kind: 'engine_internal' } as const

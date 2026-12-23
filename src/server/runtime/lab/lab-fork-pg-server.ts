@@ -3,10 +3,10 @@
  * choreography lives in `lab-fork-cloned-server.ts`, shared by `lab-fork-router.ts` and `lab-attach-fork.ts` through
  * `lab-fork-pg-route.ts`):
  *
- *   - {@link inspectPgServerSpec}: the live server's own `SHOW port`, `SHOW data_directory`,
+ *   - `inspectEngine`: the live server's own `SHOW port`, `SHOW data_directory`,
  *     `SHOW unix_socket_directories`, its live `pg_hba.conf` (`SHOW hba_file`, network-independent), its bootstrap role
  *     and whether its identity reads `pg_authid`, beside the engine-attested container facts.
- *   - {@link freezePgServerS0}: `pg_dumpall` (roles, every sibling database) restored into the labelled `S_0` volume by
+ *   - `stageS0`: `pg_dumpall` (roles, every sibling database) restored into the labelled `S_0` volume by
  *     the init container on the server's own image, which then installs the live `pg_hba.conf` (`lab-fork-pg-hba.ts`):
  *     the clone admits exactly whom the live server admits. Role password hashes ride the dump when the live identity
  *     reads `pg_authid`; otherwise each attested identity's own password is set on its role (every other role keeps
@@ -26,9 +26,6 @@ import { assertNetworkIndependentHba } from './lab-fork-pg-hba.ts'
 import { PACKAGED_PG_SOCKET_DIRS } from './lab-fork-pg-mounts.ts'
 import {
   assertPlainPath,
-  dropServerS0,
-  freezeServerS0,
-  inspectClonedServerSpec,
   startForkIngressRelay,
   startForkIsolation,
   stopForkIsolation,
@@ -261,38 +258,6 @@ export const PG_ADAPTER: ClonedServerAdapter<PgLiveConnection, PgEngineFacts> = 
   readinessProbe: (container, spec) => [
     ...['exec', container, 'pg_isready', '--host=127.0.0.1', `--port=${spec.port}`, '--quiet'],
   ],
-}
-
-/** Inspect one live PostgreSQL server on `networkName` (`inspectClonedServerSpec` with {@link PG_ADAPTER}). */
-export function inspectPgServerSpec(
-  exec: DbPlantExecutor,
-  input: {
-    readonly live: PgLiveConnection
-    readonly networkName: string
-    readonly fronts: (serverNames: readonly string[]) => readonly string[]
-    readonly signal: AbortSignal
-  },
-): Promise<PgServerSpec> {
-  return inspectClonedServerSpec(PG_ADAPTER, exec, input)
-}
-
-/** Freeze one live PostgreSQL server's `S_0` (`freezeServerS0` with {@link PG_ADAPTER}). */
-export function freezePgServerS0(
-  io: PgForkIo,
-  input: {
-    readonly runId: string
-    readonly spec: PgServerSpec
-    /** Every attested client identity of this server (the spec's own included). */
-    readonly identities: readonly PgLiveConnection[]
-    readonly signal: AbortSignal
-  },
-): Promise<PgServerS0> {
-  return freezeServerS0(PG_ADAPTER, io, input)
-}
-
-/** Remove a frozen `S_0` volume (after every fork cloned from it is gone). */
-export function dropPgServerS0(io: PgForkIo, runId: string, s0: PgServerS0): Promise<void> {
-  return dropServerS0(io, runId, s0)
 }
 
 /** Start a fork's isolation over frozen servers (`startForkIsolation`). */
