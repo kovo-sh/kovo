@@ -1,8 +1,9 @@
 /**
- * Session headers a sign-in handed out, found by value flow alone (no header-name list): a request header the signed-in
- * page sends to the app is a session credential when its value was issued by the response to the sign-in itself (a
- * response header, or a JSON leaf of the body) and no signed-out request carried it. An app whose API reads its own
- * token headers and ignores cookies stays signed in this way.
+ * Candidate session headers a sign-in handed out, found by value flow alone (no header-name list): a request header the
+ * signed-in page sends to the app is a candidate when its value was issued by the response to the sign-in itself (a
+ * response header, or a JSON leaf of the body) and no signed-out request carried it. Value flow cannot tell a session
+ * token from a project id the sign-in also returned, so a candidate is no credential until the app's own answers prove
+ * it (`issued-session-header-proof.ts`).
  *
  * `Cookie` and `Authorization: Bearer` keep their own custody paths (the jar, `session-wire-truth.ts`), a value issued
  * by `Set-Cookie` alone is the jar's, and a request-shaping name (`isNonCredentialShapingHeader`: anti-forgery, tenant
@@ -14,6 +15,7 @@ import {
   TRACE_CORRELATION_REQUEST_HEADERS,
 } from '../../core/http/credential-headers.ts'
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
+import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import {
   parseWireJsonText,
   readSpelledLeaf,
@@ -22,6 +24,14 @@ import {
 import { isAcceptableSecretNeedle } from '../custody/vault-secret-needles.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
+
+/** One origin's unproven candidates and where to prove them. */
+export interface SessionHeaderCandidates {
+  /** The last value the page sent per header name. */
+  readonly headers: ReadonlyMap<string, string>
+  /** URLs of the signed-in `GET`s that carried a candidate and were answered `2xx`, in page order. */
+  readonly witnesses: readonly string[]
+}
 
 /** What the sign-in responses handed out so far. */
 interface IssuedValues {
@@ -101,7 +111,7 @@ function sessionHeadersOf(
 }
 
 /**
- * Per request origin, the session headers the signed-in page sent there (the last value per name). `typed` are the
+ * Per request origin, the candidate session headers the signed-in page sent there. `typed` are the
  * values Kovo entered into the sign-in form: the response to a request that carries one is the sign-in's, and every
  * request before the first of them is signed out. Empty when no captured request carries one (nothing is guessed).
  */
@@ -112,11 +122,11 @@ export function issuedSessionHeaders(input: {
   readonly issuesSessions: (origin: string) => boolean
   /** Origins the persona's credentials may go to. */
   readonly receivesCredentials: (origin: string) => boolean
-}): Map<string, Record<string, string>> {
+}): Map<string, SessionHeaderCandidates> {
   const typed = new Set(input.typed.filter(value => value.length > 0))
   const issued: IssuedValues = { values: new Set(), headers: new Set() }
   const signedOut = new Set<string>()
-  const byOrigin = new Map<string, Record<string, string>>()
+  const byOrigin = new Map<string, SessionHeaderCandidates>()
   let signInSent = false
   for (const exchange of input.exchanges) {
     if (!URL.canParse(exchange.url)) continue
@@ -132,8 +142,14 @@ export function issuedSessionHeaders(input: {
         recordIssued(issued, exchange)
     } else if (signInSent && input.receivesCredentials(origin)) {
       const headers = sessionHeadersOf(exchange, issued, signedOut)
-      if (headers.length > 0)
-        byOrigin.set(origin, { ...byOrigin.get(origin), ...Object.fromEntries(headers) })
+      if (headers.length === 0) continue
+      const seen = byOrigin.get(origin)
+      const isWitness =
+        exchange.method.toUpperCase() === 'GET' && isHttp2xxStatus(exchange.status ?? null)
+      byOrigin.set(origin, {
+        headers: new Map([...(seen?.headers ?? []), ...headers]),
+        witnesses: [...(seen?.witnesses ?? []), ...(isWitness ? [exchange.url] : [])],
+      })
     }
   }
   return byOrigin

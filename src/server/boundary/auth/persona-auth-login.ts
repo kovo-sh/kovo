@@ -59,6 +59,7 @@ import { detectInteractiveProxyResponseError } from './browser-session-auth-inte
 import { isLabCredentialOrigin, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
+import { proveSessionHeaders } from './issued-session-header-proof.ts'
 import { issuedSessionHeaders } from './issued-session-headers.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
@@ -431,14 +432,42 @@ export async function browserLoginStrategy(
     }
 
     const cookieRecords = personaCookieRecords(await context.cookies([...persona.originAllowlist]))
-    // The app's own token headers, as its signed-in page sent them.
-    const issuedHeaders = issuedSessionHeaders({
+    // The app's own token headers, as its signed-in page sent them: only those the app's answers prove sign it in.
+    const candidateHeaders = issuedSessionHeaders({
       exchanges: seen.exchanges,
       typed,
       issuesSessions: origin => responderOf(origin) !== null,
       receivesCredentials: origin => isOriginInScope(origin, persona.originAllowlist),
     })
-    const issuedValues = [...issuedHeaders.values()].flatMap(headers => Object.values(headers))
+    const verifyUrl = config.verifyPath
+      ? URL.parse(config.verifyPath, config.verifyOrigin ?? targetOrigin)
+      : null
+    const issuedHeaders = new Map<string, ReadonlyMap<string, string>>()
+    for (const [origin, candidates] of candidateHeaders) {
+      const proof = await proveSessionHeaders({
+        deps,
+        candidates,
+        verifyUrl: verifyUrl?.origin === origin ? verifyUrl.href : null,
+        scope: { allowlist: persona.originAllowlist, plaintext },
+        signal,
+        tenantId: tenantId ?? null,
+      })
+      if (proof.kind === 'proven') issuedHeaders.set(origin, proof.headers)
+      const refused = [...candidates.headers.keys()].filter(
+        name => proof.kind === 'unproven' || !proof.headers.has(name),
+      )
+      if (refused.length === 0) continue
+      console.info(
+        JSON.stringify({
+          type: 'auth.session_headers.unproven',
+          persona: persona.handle,
+          origin,
+          names: refused,
+          reason: proof.kind === 'proven' ? 'not_necessary' : proof.reason,
+        }),
+      )
+    }
+    const issuedValues = [...issuedHeaders.values()].flatMap(headers => [...headers.values()])
     const storage = await harvestStorageTokenCandidates(page)
     const storageTokens = storage.map(candidate => candidate.value)
     // Token headers seen on the wire are that origin's credential: its storage never adds a guessed bearer beside them.
@@ -457,7 +486,7 @@ export async function browserLoginStrategy(
     // An operator-declared header keeps its declared value.
     const declared = new Set(Object.keys(ext.headers ?? {}).map(name => name.toLowerCase()))
     for (const [origin, headers] of issuedHeaders) {
-      const added = Object.entries(headers).filter(([name]) => !declared.has(name.toLowerCase()))
+      const added = [...headers].filter(([name]) => !declared.has(name.toLowerCase()))
       headersByOrigin.set(origin, {
         ...headersByOrigin.get(origin),
         ...Object.fromEntries(added),
@@ -475,6 +504,12 @@ export async function browserLoginStrategy(
 
     if (!cookieRecords.length && !bearerToken && issuedHeaders.size === 0) {
       await assertNoDroppedSecureCookie()
+      if (candidateHeaders.size > 0)
+        throw new PersonaAuthError(
+          'AUTH_FAILED',
+          `Browser login on ${validatedLoginUrl} issued request headers, but no replayed GET proved that they alone ` +
+            'sign the persona in; set a verify path that answers 2xx only when signed in.',
+        )
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
         `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.`,
