@@ -38,7 +38,7 @@ const siblingDoc = {
 const siblingMounts = [
   {
     containerId: SIBLING,
-    standing: true,
+    service: null,
     owner: 'unprotected',
     mount: { kind: 'volume', name: 'app-b_data', target: '/data', readOnly: false },
   },
@@ -341,7 +341,6 @@ async function admit(input: {
   return { admission, calls }
 }
 const ADMITTED = { kind: 'admitted', peers: [] }
-const REFUSED = { kind: 'unavailable', reason: 'live_mount_shared' }
 const UNATTESTED = { kind: 'unavailable', reason: 'fork_mounts_unattested' }
 
 test('every own-run fork helper role is skipped; another run, role or an unstamped container still refuses', async () => {
@@ -354,19 +353,19 @@ test('every own-run fork helper role is skipped; another run, role or an unstamp
   for (const role of ['fork', 'fork-pg', 'fork-mysql', 'pg-s0', 'mysql-s0', 'fork-relay']) {
     const labels = { ...own, 'dev.kovo.role': role }
     assert.deepEqual((await admit({ others: [helper(labels)] })).admission, ADMITTED, role)
-    // Another run's helper leaves with that run; an unstamped one is a container of the stack.
-    for (const [foreign, refused] of [
-      [{ ...labels, 'dev.kovo.run': 'run-b' }, UNATTESTED],
-      [{ 'dev.kovo.run': 'run-a', 'dev.kovo.role': role }, REFUSED],
-    ] as const)
+    // Neither another run's helper nor an unstamped one is a service of the primary's compose project.
+    for (const foreign of [
+      { ...labels, 'dev.kovo.run': 'run-b' },
+      { 'dev.kovo.run': 'run-a', 'dev.kovo.role': role },
+    ])
       assert.deepEqual(
         (await admit({ others: [helper(foreign)] })).admission,
-        refused,
+        UNATTESTED,
         JSON.stringify(foreign),
       )
   }
   for (const labels of [own, { ...own, 'dev.kovo.role': 'db-tap' }, {}])
-    assert.deepEqual((await admit({ others: [helper(labels)] })).admission, REFUSED)
+    assert.deepEqual((await admit({ others: [helper(labels)] })).admission, UNATTESTED)
 })
 
 test('a vanished unprotected container takes its removed volume along: the fork is admitted', async () => {

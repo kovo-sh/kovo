@@ -75,7 +75,7 @@ export function recordingForkUniverse(
   universe: ProveForkUniversePort,
   onUnavailable: (reason: string) => void,
 ): ProveForkUniversePort {
-  if (universe.kind === 'unavailable') return universe
+  if (universe.kind !== 'bound') return universe
   const record = (fact: RefusedWriteForkFact): void => {
     latestCheckout.set(universe, fact)
     if (fact.kind === 'fork_unavailable') onUnavailable(fact.reason)
@@ -83,6 +83,7 @@ export function recordingForkUniverse(
   return {
     kind: 'bound',
     port: {
+      forkability: signal => universe.port.forkability(signal),
       async fork(signal) {
         try {
           const out = await universe.port.fork(signal)
@@ -106,7 +107,7 @@ export function recordingForkUniverse(
 export function forkFactOf(universe: ProveForkUniversePort | undefined): RefusedWriteForkFact {
   if (universe === undefined)
     return { kind: 'fork_unavailable', reason: 'seam_fork_universe_undeclared' }
-  if (universe.kind === 'unavailable') return { kind: 'fork_unavailable', reason: universe.reason }
+  if (universe.kind !== 'bound') return { kind: 'fork_unavailable', reason: universe.reason }
   return latestCheckout.get(universe) ?? { kind: 'fork_available' }
 }
 

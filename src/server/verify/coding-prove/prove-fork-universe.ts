@@ -25,6 +25,7 @@
  * catchable script error; a chain whose hops straddle universes refuses before the kernel.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import type { HopCustody, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { ChainAblationNotSent } from './prove-chain-ablation.ts'
 import {
@@ -157,6 +158,7 @@ export function exploreForkStateOf(
   switch (core.forkUniverse.kind) {
     case 'bound':
       return { kind: 'fork_on_first_hop', checkout: null }
+    case 'no_lab':
     case 'unavailable':
       return SHARED_EXPLORE_FORK
     default:
@@ -631,10 +633,16 @@ export function runInFork(
   )
 }
 
+/** The live target as a twin universe: only a target attested as never forkable has one. */
+const liveTwinUniverse = (witness: PermanentlyUnforkableWitness): ProveTwinUniverse => ({
+  kind: 'live_fresh_state',
+  forkUnavailable: witness.standingReason,
+})
+
 /**
  * `kovo.prove({ twins })` custody: the round's one fork scope runs `twin(i, universe)` for each role in order, each on
  * its own fresh fork of `S_0` checked out after the previous twin's fork was disposed (never interleaved). When the
- * run cannot fork (the FIRST checkout is `unforkable` and the lab never served one), every twin runs in order on the live target
+ * target is attested as never forkable (the FIRST checkout is `unforkable` and the lab never served one), every twin runs in order on the live target
  * instead (`live_fresh_state`): the caller then owes the proof that each twin's setup minted state no other twin shares.
  * A `failed` checkout proves nothing about the lab ({@link ForkCheckout}), so it, and any later checkout
  * failure (twins straddling universes), fails closed as `fork_unavailable`: a forkable run never writes live here.
@@ -652,7 +660,7 @@ export function runTwinForks<T>(
     if (first.kind === 'unforkable' && !hasServedFork(core)) {
       core.onCounter?.(`${FORK_COUNTER}.twins_live_fresh_state`)
       state.fork.used = 'live'
-      const live: ProveTwinUniverse = { kind: 'live_fresh_state', forkUnavailable: first.reason }
+      const live = liveTwinUniverse(first.witness)
       for (const i of roles.keys()) out.push(await twin(i, live))
       return out
     }

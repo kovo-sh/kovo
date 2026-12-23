@@ -1,26 +1,30 @@
 /**
  * Why an attached origin has no ONE container behind it (`layer: runtime`): a standing fact only when a healthy engine
- * attests that nothing it manages publishes the port (a host-native loopback server) or that standing containers of
- * several compose projects do. A container about to publish it, or replicas of one project overlapping while they are
- * replaced, is the stack moving (`template_retargeting`). An engine fault rejects.
+ * attests that no container it manages, running or not, is configured to publish the port (a host-native loopback
+ * server) or that running services of several compose projects do. A container that published it and exited, one about
+ * to, or replicas of one project overlapping while they are replaced, is the stack moving (`template_retargeting`). An
+ * engine fault rejects.
  */
 import type { DbPlantExecutor } from './db-plant.ts'
-import { isComposeOneOff } from './lab-container-lifecycle.ts'
+import { composeServiceOf } from './lab-container-lifecycle.ts'
 import { unsettled } from './lab-s0-forkability.ts'
 import type { RefusedFinding } from './lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-import { attachOriginPort, composeProjectsOf, originPublishers } from './target-log-reader.ts'
+import { attachOriginPort, originPublishers } from './target-log-reader.ts'
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {}
 
-/** Whether a container still publishes, or is yet to: it runs, restarts, or was created and never started. */
-const mayPublish = (state: Record<string, unknown>): boolean =>
-  state.Running === true || state.Restarting === true || state.Status === 'created'
+/** Whether a configured `HostPort` (one port, or a `from-to` range the engine picks from) can be `port`. */
+function coversPort(hostPort: unknown, port: string): boolean {
+  if (typeof hostPort !== 'string') return false
+  const [from = '', to = from] = hostPort.split('-')
+  return from !== '' && Number(from) <= Number(port) && Number(port) <= Number(to)
+}
 
-/** A listed container configured to publish `port` that is not stopped for good, or null. */
+/** A listed container, in any state (an exited one may be restarted), configured to publish `port`, or null. */
 async function pendingPublisher(
   exec: DbPlantExecutor,
   port: string,
@@ -37,8 +41,8 @@ async function pendingPublisher(
     const doc = asRecord(JSON.parse(line) as unknown)
     const configured = Object.values(asRecord(asRecord(doc.HostConfig).PortBindings))
       .flatMap(bindings => (Array.isArray(bindings) ? (bindings as unknown[]) : []))
-      .some(binding => asRecord(binding).HostPort === port)
-    if (configured && mayPublish(asRecord(doc.State))) return String(doc.Name)
+      .some(binding => coversPort(asRecord(binding).HostPort, port))
+    if (configured) return String(doc.Name)
   }
   return null
 }
@@ -54,19 +58,17 @@ export async function attachUnresolvedFinding(
   if (publishers.length === 0) {
     const pending = await pendingPublisher(exec, port, signal)
     if (pending !== null)
-      return unsettled('template_retargeting', `${pending} is about to publish port ${port}`)
+      return unsettled('template_retargeting', `${pending} is configured to publish port ${port}`)
     const topology = { kind: 'host_native_loopback', publishingContainers: 0 } as const
     return { kind: 'standing', reason: 'attach_target_unresolvable', topology }
   }
   const byProject = new Map(
-    publishers
-      .filter(({ labels }) => !isComposeOneOff(labels))
-      .flatMap(({ id, labels }) =>
-        composeProjectsOf(labels).map(project => {
-          const container = { containerId: id, composeOneOff: false } as const
-          return [project, { project, container }] as const
-        }),
-      ),
+    publishers.flatMap(({ id, labels }) => {
+      const container = composeServiceOf(id, labels)
+      if (container === null) return []
+      const { composeProject: project } = container
+      return [[project, { project, container }] as const]
+    }),
   )
   const [first, second, ...rest] = byProject.values()
   if (first === undefined || second === undefined)

@@ -17,6 +17,7 @@ import {
   proveHostTestPorts,
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const OTHER_ORIGIN = 'http://127.0.0.1:4200'
@@ -35,7 +36,7 @@ async function exploreOver(
   const counters: string[] = []
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
-    forkUniverse: { kind: 'bound', port: { fork } },
+    forkUniverse: { kind: 'bound', port: { forkability: forkableAtS0, fork } },
     runId: 'p30-sg3-fork',
     targetOrigin: ORIGIN,
     personas: PERSONAS,

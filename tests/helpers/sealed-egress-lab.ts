@@ -471,7 +471,7 @@ export function composeTopology(input: {
     containers.push(
       container('migrate', { kind: 'one_off', slug: sha256(`${project} migrate`) }, app),
     )
-  return { network: `${project}_default`, containers }
+  return { network: `${project}_default`, moreNetworks: [], containers }
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
@@ -485,6 +485,8 @@ export interface DockerShim {
   calls(): readonly (readonly string[])[]
   setFault(fault: ShimFault): void
   setTopology(topology: ShimTopology): void
+  /** The host name `docker info` answers: another one than this machine's is a remote engine. */
+  setEngineHost(host: string): void
 }
 
 export function dockerShim(t: Teardown, topology: ShimTopology): DockerShim {
@@ -530,5 +532,6 @@ export function dockerShim(t: Teardown, topology: ShimTopology): DockerShim {
         : [],
     setFault: fault => update({ fault }),
     setTopology: next => update({ topology: next }),
+    setEngineHost: host => update({ engine: { host, rootDir } }),
   }
 }

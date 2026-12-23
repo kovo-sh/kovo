@@ -50,11 +50,15 @@ import {
   buildProveHostCore,
   type ProveBrowserBinding,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { ProveForkRefusal } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type {
+  ProveForkRefusal,
+  ProveForkUniversePort,
+} from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   openLivePageWriteSeal,
   withheldPageWriteOf,
 } from '../src/server/verify/coding-prove/prove-live-page-write-seal.ts'
+import { noLabForkPort } from '../src/server/runtime/lab/lab-no-lab-fork-port.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import {
   createCodingProveHost,
@@ -66,6 +70,7 @@ import {
   sessionEndingRoundsOver,
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
+import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 
 const RUN = 'fork-transient-refusal'
 const ADMIN_ID = '6f0c1b52-3f0e-4c1a-9a55-0d2f3a7b1c01'
@@ -115,8 +120,21 @@ async function serveLive(t: TestContext) {
   return { writes, origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }
 }
 
-/** A run whose lab refuses every checkout with `reason`, its broker already attesting bob's own id. */
-async function labOf(t: TestContext, reason: ProveForkRefusal, browser?: ProveBrowserBinding) {
+/** A lab that refuses every checkout with `reason`, its target attested as that reason says. */
+const refusing = (reason: ProveForkRefusal): ProveForkUniversePort => ({
+  kind: 'bound',
+  port: {
+    forkability: refusedAtS0(reason),
+    fork: async () => ({ kind: 'unavailable', reason }),
+  },
+})
+
+/** A run whose lab refuses every checkout (with this reason), its broker already attesting bob's own id. */
+async function labOf(
+  t: TestContext,
+  refusal: ProveForkRefusal | ProveForkUniversePort,
+  browser?: ProveBrowserBinding,
+) {
   const live = await serveLive(t)
   const custody = new PersonaAuthCustody()
   for (const [handle, id] of [
@@ -134,10 +152,7 @@ async function labOf(t: TestContext, reason: ProveForkRefusal, browser?: ProveBr
   const opts: CodingProveHostOptions = {
     ...proveHostTestPorts(),
     ...(browser === undefined ? {} : { browserPort: browser }),
-    forkUniverse: {
-      kind: 'bound',
-      port: { fork: async () => ({ kind: 'unavailable', reason }) },
-    },
+    forkUniverse: typeof refusal === 'string' ? refusing(refusal) : refusal,
     sessionEndingRounds: sessionEndingRoundsOver(custody, RUN),
     runId: RUN,
     targetOrigin: live.origin,
@@ -353,6 +368,46 @@ describe('a fork checkout that broke never routes a write to the live target', (
       assert.deepEqual(await runTwins(lab), ['live_fresh_state', 'live_fresh_state'])
       assert.deepEqual(lab.live.writes, [`POST ${NOTE}`, `POST ${NOTE}`])
     })
+})
+
+describe('only the attested witness puts a write on the live target', () => {
+  const patchBob = async (lab: Awaited<ReturnType<typeof labOf>>) => {
+    const script = `await kovo.http('bob', '${BOB}', { method: 'PATCH', json: {} })`
+    const round = { oracle: 'intra_tenant_rbac', script, timeoutMs: 4_000 } as const
+    return JSON.stringify(await createCodingProveHost(lab.opts).runProofScript(round))
+  }
+  const standingRefusal = async () =>
+    ({ kind: 'unavailable', reason: 'fork_peers_unreachable' }) as const
+  const UNATTESTED: Readonly<Record<string, ProveForkUniversePort>> = {
+    'a standing refusal reason over an unsettled reading': {
+      kind: 'bound',
+      port: { forkability: refusedAtS0('fork_peers_unattested'), fork: standingRefusal },
+    },
+    'a standing refusal reason over a target attested forkable': {
+      kind: 'bound',
+      port: { forkability: forkableAtS0, fork: standingRefusal },
+    },
+    'an attestation that throws': {
+      kind: 'bound',
+      port: { forkability: () => Promise.reject(new Error('engine gone')), fork: standingRefusal },
+    },
+    'an unavailable universe': { kind: 'unavailable', reason: 'retest_no_lab_fork' },
+  }
+  for (const [name, universe] of Object.entries(UNATTESTED))
+    it(`${name}: twins and the guarded write fail closed`, async t => {
+      const lab = await labOf(t, universe)
+      await assert.rejects(runTwins(lab), /fork_unavailable/)
+      assert.match(await patchBob(lab), /fork_scope_unsupported/)
+      assert.deepEqual(lab.live.writes, [])
+    })
+
+  it('a run opened without a lab attests that itself: twins and the write stay live', async t => {
+    const { forkability } = noLabForkPort()
+    const lab = await labOf(t, { kind: 'no_lab', reason: 'run_no_lab_runner', forkability })
+    assert.deepEqual(await runTwins(lab), ['live_fresh_state', 'live_fresh_state'])
+    assert.doesNotMatch(await patchBob(lab), /fork_scope_unsupported/)
+    assert.deepEqual(lab.live.writes.slice(0, 2), [`POST ${NOTE}`, `POST ${NOTE}`])
+  })
 })
 
 describe('a cross-site page passes the live-write guard at its proxy', () => {

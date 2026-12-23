@@ -42,6 +42,7 @@ import { fromTest } from './helpers/disposable.ts'
 import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import type { MysqlForkFlavor } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 const pg = (database: string, container = 'kovo-lab-db-0011aabbcc'): DbConnection => ({
@@ -314,6 +315,7 @@ async function routerHarness(
     checkout: () => ({ kind: 'forked', handle, checkoutMs: 0, backend: handle.backend }),
   }
   const router = new LabForkRouter({
+    s0: new S0Ledger(),
     docker,
     exec: { run: async argv => engine.answer(argv) ?? assert.fail(argv.join(' ')) },
     discover: async () => opts.discovery,

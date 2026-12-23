@@ -71,6 +71,7 @@ import { LabForkRouter, labForkTemplateOf } from './runtime/lab/lab-fork-router.
 import { discoverLabForkLiveDbs } from './runtime/lab/lab-fork-universe-discovery.ts'
 import { LabAttachForkRouter, discoverAttachLiveDbs, labSensorContainers, type LabRunAttachScope } from './runtime/lab/lab-attach-fork.ts'
 import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
+import { S0Ledger } from './runtime/lab/lab-s0-forkability.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
 import { noLabForkPort } from './runtime/lab/lab-no-lab-fork-port.ts'
 import type { LabForkPort, LabForkPrimaryLaunch } from './runtime/lab/lab-fork-router.ts'
@@ -272,8 +273,10 @@ export class LabRunner extends LabRunnerBase {
 
   /** Per-run fork universes (isolated primary + DB fork behind the run's proxy `fork.sock`); torn down on stop/stopAll. */
   private readonly forkExec: DbPlantExecutor = { run: (argv, signal) => this.docker([...argv], signal) }
+  /** Each run's one frozen `S_0`, whichever of the two routers attests it. */
+  private readonly s0 = new S0Ledger()
   private readonly forks = new LabForkRouter({
-    docker: this.docker,
+    docker: this.docker, s0: this.s0,
     exec: this.forkExec,
     discover: (runId, signal) => discoverLabForkLiveDbs(this.forkExec, { kind: 'kovo_lab', runId }, signal),
     volumes: this.primaryVolumes,
@@ -290,7 +293,7 @@ export class LabRunner extends LabRunnerBase {
   })
   /** Attach-mode fork universes (`--local-lab --origin`): the template is read from the running stack itself. */
   private readonly attachForks = new LabAttachForkRouter({
-    exec: this.forkExec, supervisor: this.supervisor, universe: this.universePort,
+    exec: this.forkExec, supervisor: this.supervisor, universe: this.universePort, s0: this.s0,
     healthTimeoutMs: LAB_COLD_BOOT_DISCOVERY_MAX_MS, // no labConfig in attach mode: the cold-boot physical ceiling
     relayImage: labForkRelayImage(this.env),
     fsSentinelFor: id => this.fsSentinelMountFor(id),

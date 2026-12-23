@@ -28,6 +28,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { listenDisposable } from './helpers/disposable.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
@@ -136,6 +137,7 @@ function harness(t: TestContext, engine: ReturnType<typeof fakeEngine>, healthTi
     ownerPid: process.pid,
   })
   const router = new LabAttachForkRouter({
+    s0: new S0Ledger(),
     exec: { run: (argv, signal) => engine.docker([...argv], signal) },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     supervisor,

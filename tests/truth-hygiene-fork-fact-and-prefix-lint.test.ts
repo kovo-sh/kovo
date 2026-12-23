@@ -26,6 +26,7 @@ import type {
   ProveForkRefusal,
   ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -54,6 +55,7 @@ function boundUniverse(
   return {
     kind: 'bound',
     port: {
+      forkability: outcome.kind === 'forked' ? forkableAtS0 : refusedAtS0(outcome.reason),
       fork: async () =>
         outcome.kind === 'forked'
           ? {
@@ -119,6 +121,7 @@ describe('refused-write lead: honest host fork fact', () => {
     const universe: ProveForkUniversePort = {
       kind: 'bound',
       port: {
+        forkability: forkableAtS0,
         fork: async () => {
           throw new Error('launch refused')
         },

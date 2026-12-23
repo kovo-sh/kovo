@@ -27,6 +27,7 @@ import {
   sessionEndingRoundsOver,
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
+import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 
 const RUN = 'p0-live-seal'
 const ID = {
@@ -77,6 +78,7 @@ async function labOf(t: TestContext, lab: Lab) {
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
     port: {
+      forkability: lab === 'unforkable' ? refusedAtS0('no_lab_db') : forkableAtS0,
       fork: async () => {
         if (lab === 'unforkable') return { kind: 'unavailable', reason: 'no_lab_db' }
         if (lab === 'checkout_throws') throw new Error('container start failed')

@@ -21,7 +21,7 @@
  *   bind paths, bind-driver volume devices, volume mountpoints; non-local drivers fail closed); unrelated app mounts
  *   pass.
  * - `admitIsolatedFork`: a writable mount the primary shares with ANY other running container (no `POSTGRES_*` env, on no
- *   live network) refuses `live_mount_shared`; an engine that cannot attest every running container's mounts is `fork_mounts_unattested`;
+ *   live network) refuses as `fork_mounts_unattested`, as an engine that cannot attest every running container's mounts does;
  *   a mutually read-only share, the live primary itself and this run's own forks admit.
  */
 import assert from 'node:assert/strict'
@@ -915,7 +915,6 @@ async function admit(
   return { admission, calls: h.calls }
 }
 
-const REFUSED = { kind: 'unavailable', reason: 'live_mount_shared' } as const
 const UNATTESTED = { kind: 'unavailable', reason: 'fork_mounts_unattested' } as const
 
 test('admitIsolatedFork refuses a writable volume shared with ANY running container, env- and network-blind', async t => {
@@ -933,12 +932,15 @@ test('admitIsolatedFork refuses a writable volume shared with ANY running contai
   for (const rw of [true, false])
     assert.deepEqual(
       (await admit(t, [SOCKETS], { others: [sockSidecar(rw)] })).admission,
-      REFUSED,
+      UNATTESTED, // no service of the primary's compose project: refused, but proves nothing standing
       `sidecar RW=${rw}`,
     )
   // A read-only primary mount refuses too while the sidecar can write there.
   const readOnly = { ...SOCKETS, readOnly: true }
-  assert.deepEqual((await admit(t, [readOnly], { others: [sockSidecar(true)] })).admission, REFUSED)
+  assert.deepEqual(
+    (await admit(t, [readOnly], { others: [sockSidecar(true)] })).admission,
+    UNATTESTED,
+  )
 })
 
 test("admitIsolatedFork admits a mutually read-only share, the live primary itself and this run's own forks", async t => {
@@ -965,7 +967,7 @@ test("admitIsolatedFork admits a mutually read-only share, the live primary itse
     UNATTESTED,
   )
   const ownProxy = sockSidecar(true, { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso' })
-  assert.deepEqual((await admit(t, [SOCKETS], { others: [ownProxy] })).admission, REFUSED)
+  assert.deepEqual((await admit(t, [SOCKETS], { others: [ownProxy] })).admission, UNATTESTED)
 })
 
 test("admitIsolatedFork fails closed when the engine cannot attest every running container's mounts", async t => {
@@ -1076,7 +1078,7 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
           {
             name: 'kovo-lab-dbtap-0022',
             containerId: idOf('kovo-lab-dbtap-0022'),
-            standing: true,
+            service: null,
           },
         ],
         unattested: [],

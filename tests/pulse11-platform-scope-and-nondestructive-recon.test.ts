@@ -49,6 +49,7 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas } from './helpers/prove-host-test-ports.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { refusedAtS0 } from './helpers/forkable-at-s0.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -310,7 +311,8 @@ describe('local-lab shared explore/recon hops never destroy seeded world state',
       kind: 'unavailable' as const,
       reason: 'engine_unforkable' as const,
     })
-    assert.equal(reconIsolatedAlternativeOf({ kind: 'bound', port: { fork } }), 'prove_or_fork')
+    const port = { forkability: refusedAtS0('engine_unforkable'), fork }
+    assert.equal(reconIsolatedAlternativeOf({ kind: 'bound', port }), 'prove_or_fork')
     assert.equal(
       reconIsolatedAlternativeOf({ kind: 'unavailable', reason: 'run_no_lab_runner' }),
       'prove_only',

@@ -13,8 +13,9 @@
  *     every registered fork, then drops what the start left (`dropStarted`), and removes the entry so the same run id
  *     starts cleanly again (pause / resume).
  *   - Frozen forkability: the run's `S_0` attestation (`lab-s0-forkability.ts`) runs once its universe started and before
- *     any fork launches, single-flight on the run's lifetime. An attested value lives beside the runs, not in one:
- *     `disposeRun` and a resume keep it, and only the end of the run (`run-disposers.ts`) or `disposeAll` drops it.
+ *     any fork launches, single-flight on the run's lifetime. An attested value lives in the ledger both routers share,
+ *     not in a run: `disposeRun`, `disposeAll` and a resume keep it, and only the end of the run (`run-disposers.ts`)
+ *     drops it. Whichever router attests a run first settles it for the other.
  *     `permanently_unforkable` answers every later call without starting anything. An `unsettled` one freezes nothing:
  *     its caller gets the fault and the next caller asks again (a start it refused is started again too). Once a
  *     target is frozen `forkable`, no start, launch or re-admission can answer a standing reason (`checkoutFaultOf`).
@@ -34,9 +35,7 @@
  *   - A launch whose volume clone failed ({@link LabVolumeCloneError}, already torn down) is the typed `unavailable`
  *     `fork_volume_clone_failed`, its engine error logged.
  */
-import { randomUUID } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
-import { deferRunCleanup } from '../../run-disposers.ts'
 import { resolveLabForkStandbyDepth } from '../../run-safety-budgets.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import type {
@@ -46,8 +45,19 @@ import type {
   LabForkUniverse,
 } from './lab-fork-router.ts'
 import type { ForkReadmission } from './lab-fork-pg-route.ts'
-import { attestS0Forkability, checkoutFaultOf, unsettled } from './lab-s0-forkability.ts'
-import type { LabForkFault, RefusedFinding, S0Finding, S0Reading } from './lab-s0-forkability.ts'
+import {
+  attestS0Forkability,
+  checkoutFaultOf,
+  ContainerSpawnMeter,
+  unsettled,
+} from './lab-s0-forkability.ts'
+import type {
+  LabForkFault,
+  RefusedFinding,
+  S0Finding,
+  S0Ledger,
+  S0Reading,
+} from './lab-s0-forkability.ts'
 import { untilAborted } from './until-aborted.ts'
 import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
 
@@ -85,7 +95,10 @@ export interface LabForkRunEngine<S extends LabForkStarted, K extends LabForkSta
   readonly label: string
   /** Monotonic milliseconds: times each fork boot, which sets the run's standby depth. */
   now(): number
-  start(runId: string, signal: AbortSignal): Promise<S | RefusedFinding>
+  /** Start the run's universe; every container it launches goes through `meter`. */
+  start(runId: string, signal: AbortSignal, meter: ContainerSpawnMeter): Promise<S | RefusedFinding>
+  /** The frozen `S_0` readings, shared with every other router of the runner. */
+  readonly s0: S0Ledger
   /** The executor the `S_0` survey reads the engine through. */
   readonly exec: Pick<DbPlantExecutor, 'run'>
   /** Whether the started universe can be forked, read through `exec` alone (no container is started). */
@@ -146,6 +159,8 @@ interface LiveRun<S extends LabForkStarted, K> {
   readonly kind: 'live'
   readonly lifetime: AbortController
   readonly started: Promise<S | RefusedFinding>
+  /** The containers its start and `S_0` survey launched. */
+  readonly meter: ContainerSpawnMeter
   /** The `S_0` attestation in flight, shared by every caller. */
   attesting: Promise<S0Reading> | null
   readonly forks: Map<string, LabForkUniverse>
@@ -196,9 +211,6 @@ export const TEARDOWN_SIGNAL = new AbortController().signal
 export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyKey> {
   readonly #engine: LabForkRunEngine<S, K>
   readonly #runs = new Map<string, RunEntry<S, K>>()
-  /** Each run's frozen `S_0` attestation: never cleared by `disposeRun`, so a resumed run keeps it. */
-  readonly #frozen = new Map<string, Extract<S0Reading, { readonly kind: 'attested' }>>()
-  readonly #cleanupKey = `lab-s0-forkability:${randomUUID()}`
 
   constructor(engine: LabForkRunEngine<S, K>) {
     this.#engine = engine
@@ -215,7 +227,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
    */
   async forkability(runId: string, signal: AbortSignal): Promise<S0Reading> {
     signal.throwIfAborted()
-    const frozen = this.#frozen.get(runId)
+    const frozen = this.#engine.s0.get(runId)
     if (frozen !== undefined) return frozen
     if (this.#runs.get(runId)?.kind === 'disposing')
       return unsettled('run_disposed', `run ${runId} is being disposed`)
@@ -229,7 +241,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
 
   /** The refusal a permanently unforkable target answers every call with, or null. */
   #standing(runId: string): LabForkUnavailable | null {
-    const value = this.#frozen.get(runId)?.value
+    const value = this.#engine.s0.get(runId)?.value
     return value?.kind === 'permanently_unforkable'
       ? { kind: 'unavailable', reason: value.standingReason }
       : null
@@ -237,7 +249,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
 
   /** The frozen reading, else the one attestation in flight; rejects with the start's or the survey's failure. */
   #attest(runId: string, run: LiveRun<S, K>): Promise<S0Reading> {
-    const frozen = this.#frozen.get(runId)
+    const frozen = this.#engine.s0.get(runId)
     if (frozen !== undefined) return Promise.resolve(frozen)
     if (run.attesting !== null) return run.attesting
     const attesting = this.#attestOnce(runId, run)
@@ -259,6 +271,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     try {
       reading = await attestS0Forkability({
         exec: this.#engine.exec,
+        meter: run.meter,
         survey: async exec =>
           started.kind === 'ready' ? this.#engine.survey(runId, started, exec, signal) : started,
         signal,
@@ -267,11 +280,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
       if (!signal.aborted) throw error
       return unsettled('run_disposed', `run ${runId} is being disposed`)
     }
-    if (reading.kind === 'attested') {
-      this.#frozen.set(runId, reading)
-      deferRunCleanup(runId, this.#cleanupKey, () => void this.#frozen.delete(runId))
-    }
-    return reading
+    return reading.kind === 'attested' ? this.#engine.s0.freeze(runId, reading) : reading
   }
 
   /** The run's started universe once its target is attested forkable, else why this call cannot fork. */
@@ -379,7 +388,6 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
 
   async disposeAll(): Promise<void> {
     const settled = await Promise.allSettled([...this.#runs.keys()].map(id => this.disposeRun(id)))
-    this.#frozen.clear()
     throwAll(rejectionsOf(settled), `${this.#engine.label} disposeAll failed`)
   }
 
@@ -387,10 +395,12 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     const existing = this.#runs.get(runId)
     if (existing?.kind === 'live') return existing
     const lifetime = new AbortController()
+    const meter = new ContainerSpawnMeter()
     const run: LiveRun<S, K> = {
       kind: 'live',
       lifetime,
-      started: this.#engine.start(runId, lifetime.signal),
+      started: this.#engine.start(runId, lifetime.signal, meter),
+      meter,
       attesting: null,
       forks: new Map(),
       inflight: new Set(),

@@ -38,7 +38,12 @@ const shape: JudgeShape = {
   firstRefusal: () => null,
 }
 
-const standing: AttestedStandingContainer = { containerId: 'a'.repeat(64), composeOneOff: false }
+const standing: AttestedStandingContainer = {
+  containerId: 'a'.repeat(64),
+  composeProject: 'app-a',
+  composeService: 'web',
+  composeOneOff: false,
+}
 
 test('the ports are type-only modules', async () => {
   assert.deepEqual(Object.keys(await import('../src/server/core/ports/egress-judge.ts')), [])
@@ -136,8 +141,9 @@ test('TargetForkability is exhaustive and each standing reason carries its topol
 
 test('a one-off compose container is never standing topology', () => {
   // @ts-expect-error a `compose run` container leaves on its own
-  const oneOff: AttestedStandingContainer = { containerId: 'b'.repeat(64), composeOneOff: true }
-  const unread: { containerId: string; composeOneOff: boolean } = oneOff
+  const oneOff: AttestedStandingContainer = { ...standing, composeOneOff: true }
+  const unread: Omit<AttestedStandingContainer, 'composeOneOff'> & { composeOneOff: boolean } =
+    oneOff
   // @ts-expect-error an unchecked one-off label does not attest a standing container
   const unchecked: AttestedStandingContainer = unread
 
@@ -146,6 +152,23 @@ test('a one-off compose container is never standing topology', () => {
   const noPeers: Peers = { kind: 'primary_with_peers', primary: standing, peers: [] }
   // @ts-expect-error the primary alone does not prove an unreachable peer
   const primaryOnly: Peers = { kind: 'primary', primary: standing }
+
+  // @ts-expect-error a peer no compose project and service name is not standing
+  const unlabelled: AttestedStandingContainer = {
+    containerId: 'c'.repeat(64),
+    composeOneOff: false,
+  }
+  const { composeService: _service, ...projectOnly } = standing
+  // @ts-expect-error a project without a service is not enough
+  const noService: AttestedStandingContainer = projectOnly
+  // @ts-expect-error nor may the primary beside standing peers be unlabelled
+  const strayPrimary: Peers = { kind: 'primary_with_peers', primary: unread, peers: [standing] }
+  // The primary alone proves its own facts, whoever launched it.
+  const booted: StandingTopologyByReason['sqlite_root_owned'] = {
+    kind: 'primary',
+    primary: { containerId: 'd'.repeat(64), composeOneOff: false },
+  }
+  assert.ok(unlabelled && noService && strayPrimary && booted)
 
   type Unresolvable = StandingTopologyByReason['attach_target_unresolvable']
   const project = { project: 'app-a', container: standing }

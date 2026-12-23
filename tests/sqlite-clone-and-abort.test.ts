@@ -37,6 +37,7 @@ import {
   proveHostTestPorts,
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
 const RUN = 'run-p33'
 const LIVE_VOLUME = 'app-a-data'
@@ -246,7 +247,7 @@ describe('an aborted checkout is recorded as aborted', () => {
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       forkUniverse: recordingForkUniverse(
-        { kind: 'bound', port: { fork } },
+        { kind: 'bound', port: { forkability: forkableAtS0, fork } },
         reason => void persisted.push(reason),
       ),
       runId: RUN,

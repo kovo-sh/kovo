@@ -5,11 +5,11 @@
  *
  * - ONE engine-agnostic admission (`admitIsolatedFork`, `servers: []` for a SQLite / pool universe): a booted or
  *   attached SQLite fork runs only on its own `--internal`, IPv6-less bridge behind a one-way ingress relay, carries
- *   this run's own relays, and is `fork_peers_unreachable` beside an unattested live peer on ANY network of the primary.
+ *   this run's own relays, and is `fork_peers_unattested` beside an unattested live peer on ANY network of the primary.
  * - Primary mounts: every mount of the live primary (volume, anonymous `VOLUME`, host bind; read-only included) is the
  *   fork's own clone on both launch paths, never a `readonly` share (a unix socket connects through one), but a named
  *   volume the primary holds read-only and no container writes: that one is mounted as is, `readonly`.
- * - Refused `live_mount_shared`, whatever the universe's engine (a bind on an engine on another host:
+ * - Refused `live_mount_shared` (`fork_mounts_unattested` when only another, unlabelled container proves it), whatever the universe's engine (a bind on an engine on another host:
  *   `engine_unforkable`): a packaged or host socket dir, a read-only mount the primary writes elsewhere, a mount shared with a stopped container (also when it appears under a pre-warmed standby).
  * - FS sentinel: an armed run's shared `<hostDir>/write` bind (writable in every live service) is swapped for a private
  *   per-fork dir at the same `writeDir`, named on the fork (`fsSentinel`) for the prove host; dispose removes it.
@@ -36,7 +36,7 @@ import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import {
   admitIsolatedFork,
-  primaryMountsOfArgs,
+  readableMountsOfArgs,
 } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import { LabForkRouter } from '../src/server/runtime/lab/lab-fork-router.ts'
 import type { LabForkOutcome, LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
@@ -56,6 +56,7 @@ import { labUniverseLedger } from './helpers/lab-universe-ledger.ts'
 import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const RUN = 'run-leak56'
 const NETWORK = 'kovo-lab-runleak-0011aabb'
@@ -88,10 +89,10 @@ const PROXY: PgForkEngineHost = {
 }
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
 const REFUSED = { kind: 'unavailable', reason: 'live_mount_shared' } as const
-/** What a checkout answers once the stack changed under a target attested forkable. */
+/** A share no running compose service proves, or a stack that changed under a target attested forkable. */
 const MOVED = { kind: 'unavailable', reason: 'fork_mounts_unattested' } as const
 const REMOTE = { kind: 'unavailable', reason: 'engine_unforkable' } as const
-const UNREACHABLE = { kind: 'unavailable', reason: 'fork_peers_unreachable' } as const
+const UNATTESTED_PEER = { kind: 'unavailable', reason: 'fork_peers_unattested' } as const
 
 function scratch(t: TestContext, prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -205,6 +206,7 @@ async function booted(
     healthTimeoutMs: 3_000,
   }
   const router = new LabForkRouter({
+    s0: new S0Ledger(),
     docker,
     exec,
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
@@ -341,6 +343,7 @@ async function attached(t: TestContext, opts: AttachedOptions) {
   t.after(() => universe.disposeAll())
   const conn = opts.mysql ? LIVE_MYSQL : LIVE_SQLITE
   const router = new LabAttachForkRouter({
+    s0: new S0Ledger(),
     exec: { run },
     discover: async () => ({ kind: 'discovered', conns: [conn] }),
     supervisor,
@@ -359,7 +362,7 @@ async function attached(t: TestContext, opts: AttachedOptions) {
 /** Refused with `outcome` before anything launched: no fork primary, no bridge. */
 async function assertRefused(
   h: Pick<Awaited<ReturnType<typeof attached>>, 'fork' | 'calls' | 'engine'>,
-  outcome: typeof REFUSED | typeof REMOTE | typeof UNREACHABLE,
+  outcome: typeof REFUSED | typeof MOVED | typeof REMOTE | typeof UNATTESTED_PEER,
   why: string,
 ): Promise<void> {
   assert.deepEqual(await h.fork(), outcome, why)
@@ -438,7 +441,7 @@ test('a SQLite fork beside an unattested live compose sibling is refused on both
     () => attached(t, { peers: [SIBLING] }),
   ]) {
     const h = await make()
-    assert.deepEqual(await h.fork(), { kind: 'unavailable', reason: 'fork_peers_unreachable' })
+    assert.deepEqual(await h.fork(), UNATTESTED_PEER)
     assert.equal(forkRunOf(h.calls), undefined, 'no fork primary launched')
     assert.deepEqual(h.engine.networks, [], 'no bridge created')
     await h.router.disposeRun(RUN)
@@ -604,7 +607,7 @@ test('an engine on another host attests no bind: refused, while a volumes-only s
 test('a stopped container sharing a primary mount refuses the fork, also under a pre-warmed standby', async t => {
   const run = { Type: 'volume', Name: 'app-a_run', Destination: '/app/run', RW: true }
   const sidecar: PgForkEngineHost = { container: 'app-a-redis-1', aliases: [], mounts: [run] }
-  await assertRefused(await attached(t, { mounts: [run], stopped: [sidecar] }), REFUSED, 'cold')
+  await assertRefused(await attached(t, { mounts: [run], stopped: [sidecar] }), MOVED, 'cold')
 
   for (const make of [
     (stopped: PgForkEngineHost[]) => attached(t, { mounts: [run], stopped }),
@@ -697,10 +700,10 @@ test('an attached MySQL fork is refused by the router: socket dir, stopped sidec
   const packaged = { ...run, Destination: '/run/mysqld' }
   await assertRefused(await attached(t, { ...base, mounts: [packaged] }), REFUSED, 'socket dir')
   const stopped = [{ container: 'app-a-proxysql-1', aliases: [], mounts: [run] }]
-  await assertRefused(await attached(t, { ...base, mounts: [run], stopped }), REFUSED, 'sidecar')
+  await assertRefused(await attached(t, { ...base, mounts: [run], stopped }), MOVED, 'sidecar')
 
   const edge = ['app-a-edge-1']
-  await assertRefused(await attached(t, { ...base, edge }), UNREACHABLE, 'an unattested edge peer')
+  await assertRefused(await attached(t, { ...base, edge }), UNATTESTED_PEER, 'edge peer')
   const alone = await attached(t, { ...base, edge: [] })
   assert.equal((await alone.fork()).kind, 'forked', 'a second network holding only the primary')
   const attested = await attached(t, { ...base, edge })
@@ -754,12 +757,12 @@ test('a booted fork with an armed FS sentinel gets its own write dir and is neve
   // The live launch's mounts verbatim would share the writable sentinel bind with the worker: refused.
   const verbatim = await admitIsolatedFork(h.io, {
     ...{ runId: RUN, networkName: NETWORK, primary: PRIMARY, servers: [], signal: signal() },
-    primaryMounts: primaryMountsOfArgs(sentinelArgs),
+    primaryMounts: readableMountsOfArgs(sentinelArgs),
     otherNetworks: [],
     replacedMounts: [],
     externalBridgePeerIds: new Set<string>(),
   })
-  assert.deepEqual(verbatim, REFUSED)
+  assert.deepEqual(verbatim, MOVED)
 
   const outcome = await h.fork()
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))

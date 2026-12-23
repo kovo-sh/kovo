@@ -34,6 +34,7 @@ import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -197,6 +198,7 @@ async function routerHarness(
     healthTimeoutMs: 3_000,
   }
   const router = new LabForkRouter({
+    s0: new S0Ledger(),
     docker,
     exec: {
       run: async (argv, signal) => {
