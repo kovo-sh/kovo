@@ -62,19 +62,17 @@ describe('(a) busy spec-less rows', () => {
       personas: PERSONAS,
       onAnomaly: () => {},
     })
-    const exchanges = sends.map(
-      ([method, path, status], i): ExploreScriptExchange => ({
-        exchangeId: `e${i}`,
-        persona: 'alice',
-        method,
-        path,
-        status,
-        bytes: 2,
-        preview: '{}',
-        bodyDigest: `sha256:${i}`,
-        foreignCanaryHits: [],
-      }),
-    )
+    const exchanges = sends.map(([method, path, status], i): ExploreScriptExchange => ({
+      exchangeId: `e${i}`,
+      persona: 'alice',
+      method,
+      path,
+      status,
+      bytes: 2,
+      preview: '{}',
+      bodyDigest: `sha256:${i}`,
+      foreignCanaryHits: [],
+    }))
     const round = { workerId: 'w1', roundId: 'r1', personaCount: 2, plane: tempDir() }
     ledger.foldExplore({ ...round, exchanges })
     return rootIdleSurfaceOf({
@@ -121,7 +119,13 @@ const reply = (text: string, name?: string, args?: unknown): SwarmLlmResponse =>
   toolCalls:
     name === undefined
       ? []
-      : [{ id: `c${++seq}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+      : [
+          {
+            id: `c${++seq}`,
+            type: 'function',
+            function: { name, arguments: JSON.stringify(args) },
+          },
+        ],
   finishReason: name === undefined ? 'stop' : 'tool_calls',
   usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
   model: 'scripted',
