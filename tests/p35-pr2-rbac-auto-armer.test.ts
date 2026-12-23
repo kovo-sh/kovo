@@ -273,7 +273,7 @@ describe('(c) run-scoped attempts', () => {
         onCounter: name => void counters.push(name),
       }
       const outranks = (a: string, b: string) => a === 'owner' && b === 'member'
-      await completeRbacCausalArms(deps, probe, [probe], TENANT, () => outranks)
+      await completeRbacCausalArms(deps, probe, [probe], TENANT, () => outranks, null)
       const settled = counters.filter(c => c.includes('rbac_parent_witness'))
       counters.length = 0
       await brokerPreProbeRoleRestriction(deps, probe)

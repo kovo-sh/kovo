@@ -180,6 +180,7 @@ async function scenario(
     exchanges,
     TENANT,
     rank,
+    null,
   )
   return { out, sent, counters }
 }

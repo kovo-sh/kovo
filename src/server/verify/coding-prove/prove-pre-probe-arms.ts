@@ -7,8 +7,10 @@
  * - `delete_anon_control`: a tenancy `delete` probe's same-object anonymous control (afterwards the object is gone),
  *   for an owner object held as a `victimCanary` mint, an `adoptRecordedValue` binding or an operator `grant_seed`
  *   (RBAC: an HTTP `DELETE` probe, or a disposable-twin form `POST` probe with its `twin_disposal_read`);
- * - RBAC role-restriction witness (`brokerPreProbeRoleRestriction`): a REST write probe's parent collection read by an
+ * - RBAC role-restriction witness (`brokerPreProbeRoleRestriction`): a REST `DELETE` probe's parent collection read by an
  *   outranking persona, then by the probe persona itself, on the round's own jar (authenticated, never the `control` jar);
+ * - RBAC field-mask reads (`brokerPreProbeFieldMaskReads`): any other REST marker write's exact target read by an
+ *   outranking persona, then by the probe persona (the kernel's `write_field_mask` premise);
  * - `attacker_baseline`: a tenancy `read` / `write` peer pair (the probe persona in the resource owner's tenant, a
  *   distinct persona): the probe persona's REST parent-collection read (no query, no body) the kernel requires.
  *
@@ -36,6 +38,7 @@ import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { rbacRunScopedDeps } from './prove-authz-peer-retarget.ts'
 import { memberAliveProbeOf } from './prove-rbac-alive-send.ts'
 import { brokerPreProbeRoleRestriction } from './prove-rbac-arm-broker.ts'
+import { brokerPreProbeFieldMaskReads } from './prove-rbac-field-mask-arms.ts'
 import { rbacTwinProbeArms } from './prove-rbac-twin-arms.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
@@ -88,15 +91,21 @@ export async function brokerPreProbeArms(
     intent.kind === 'intra_tenant_rbac' &&
     decoded.transport === 'rest' &&
     !decoded.isReadOperation
-  )
-    await brokerPreProbeRoleRestriction(
-      { ...rbacRunScopedDeps(core), memberAlive: memberAliveProbeOf(core, state) },
-      {
-        origin: hop.resolvedUrl.origin,
-        pathAndQuery: `${hop.resolvedUrl.pathname}${hop.resolvedUrl.search}`,
-        actorPersona: hop.persona,
-      },
-    )
+  ) {
+    const deps = { ...rbacRunScopedDeps(core), memberAlive: memberAliveProbeOf(core, state) }
+    const probe = {
+      origin: hop.resolvedUrl.origin,
+      pathAndQuery: `${hop.resolvedUrl.pathname}${hop.resolvedUrl.search}`,
+      actorPersona: hop.persona,
+    }
+    // The parent-collection pair feeds `collection_read_gate`, which licenses only a durable `DELETE`.
+    if (canonicalMethod(hop.method) === 'DELETE') await brokerPreProbeRoleRestriction(deps, probe)
+    else {
+      const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext ?? null
+      const write = { ...probe, requestBody: hop.resolvedBody, marker }
+      await brokerPreProbeFieldMaskReads(deps, write, state.exchanges)
+    }
+  }
 }
 
 function armsOf(

@@ -15,7 +15,8 @@
  *      persona (the stable twin), then re-resolve.
  * Still unresolved beside an unpaired same-actor denial on the probe's parent collection read, ONE replay of that exact
  * read as an outranking same-tenant owner (`replayCollectionGateOwner`) arms the next round's `collection_read_gate`.
- * {@link brokerPreProbeRoleRestriction} sends a write probe's role-restriction witness before the probe itself.
+ * {@link brokerPreProbeRoleRestriction} sends a delete probe's role-restriction witness before the probe itself; a
+ * non-delete write's `write_field_mask` arms (Track D2) live in `prove-rbac-field-mask-arms.ts`.
  * {@link selectPrivilegedControl} names the round's privileged control arm (bound slot, else the latest exchange the
  * kernel's K3 `verifyPrivilegedControl` admits). Custody invariant: the broker-jar session secrets a response hands the
  * client — `Set-Cookie` values, the anti-forgery
@@ -58,6 +59,11 @@ import {
   resolveRoundWireRoleDominance,
   type RbacMemberAlivePort,
 } from './prove-rbac-cutover-wiring.ts'
+import {
+  fieldMaskReadbackOf,
+  resolveRoundFieldMask,
+  type RbacReadbackArms,
+} from './prove-rbac-field-mask-arms.ts'
 import { ledgerWitnessesOf, settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
 import { ensureMarkupAliveTriad, sendWithinBudget } from './prove-rbac-witness-plumbing.ts'
@@ -235,6 +241,8 @@ export interface RbacCausalArms {
   readonly live: RbacLivePremise
   /** The broker's `memberAlive` read outcome (`not_probed`: the resolver named no liveness miss). */
   readonly aliveProbe: RbacAliveProbeFact
+  /** The before / after reads the settlement hands the kernel. */
+  readonly readback: RbacReadbackArms
 }
 
 /** A `probeMemberAlive` outcome reduced to host codes + host-minted ids (never the target path or body). */
@@ -349,6 +357,8 @@ export async function completeRbacCausalArms(
   exchanges: readonly RecordedProveExchange[],
   tenant: string,
   orderOf: () => (persona: string, than: string, tenant: string | null) => boolean,
+  /** The round's host-minted mutation marker (`null`: none was minted). */
+  marker: string | null,
 ): Promise<RbacCausalArms | null> {
   const ledger = ledgerWitnessesOf(deps.roleWitnesses, { origin: probe.origin, tenant })
   if (ledger === null) return null
@@ -374,6 +384,8 @@ export async function completeRbacCausalArms(
       (persona, than, t) => outranks(persona, than, t),
     )
   let resolved = resolve()
+  let aliveProbe: RbacAliveProbeFact = { kind: 'not_probed' }
+  const outranksActor = (persona: string) => outranks(persona, probe.actorPersona, tenant)
   if (resolved.premise === null) {
     // KU-2: a write round that already carries a complete wire-dominance arm set binds before any brokered send.
     const dominance = resolveRoundWireRoleDominance(probe, exchanges, tenant)
@@ -383,6 +395,39 @@ export async function completeRbacCausalArms(
       resolved = {
         premise: dominance.premise,
         injectedExchanges: [],
+        aliveSource: 'round',
+        unresolved: null,
+      }
+  }
+  if (resolved.premise === null) {
+    // Track D2: a marker write into a field masked only from the prober's own read binds from the recorded round.
+    const resolveMask = () =>
+      resolveRoundFieldMask({
+        deps,
+        probe,
+        exchanges,
+        tenant,
+        marker,
+        witnesses: custodyWithoutSessionSecrets(witnesses, exchanges, deps.onCounter),
+        transcript: ledger.sameOriginExchanges(probe.origin),
+        outranksProbe: outranksActor,
+      })
+    let mask = resolveMask()
+    if (mask.outcome.kind === 'unresolved' && mask.outcome.reason === 'member_alive_missing') {
+      const { memberAlive, roleWitnesses } = deps
+      aliveProbe = aliveProbeFactOf(
+        await probeMemberAlive(memberAlive, roleWitnesses, probe.actorPersona, probe.origin),
+      )
+      mask = resolveMask()
+    }
+    const { outcome, witness } = mask
+    deps.onCounter(
+      `coding_prove.rbac.write_field_mask.${outcome.kind === 'bound' ? 'bound' : outcome.reason}`,
+    )
+    if (outcome.kind === 'bound')
+      resolved = {
+        premise: outcome.premise,
+        injectedExchanges: witness ? [witness.ownerExchange, witness.memberExchange] : [],
         aliveSource: 'round',
         unresolved: null,
       }
@@ -435,7 +480,6 @@ export async function completeRbacCausalArms(
       resolved = resolve()
     }
   }
-  let aliveProbe: RbacAliveProbeFact = { kind: 'not_probed' }
   if (isLivenessMiss(resolved.unresolved)) {
     // No post-denial liveness read: one host-brokered `memberAlive` read joins the round, then re-resolve.
     const alive = await probeMemberAlive(
@@ -494,11 +538,20 @@ export async function completeRbacCausalArms(
       `coding_prove.rbac.collection_gate_owner_replay.${collectionGateReplayLabel(replay)}`,
     )
   }
+  // Before the merge: a brokered after read joins the round the transcript is merged from.
+  const readback = await fieldMaskReadbackOf(
+    deps,
+    resolved.premise,
+    probe,
+    exchanges,
+    outranksActor,
+  )
   return {
     witnesses,
     unresolved: resolved.unresolved,
     live: bindLivePremise(deps, resolved, exchanges, ledger),
     aliveProbe,
+    readback,
   }
 }
 
@@ -519,7 +572,7 @@ function replayOwnerOf(
 }
 
 /**
- * R1: the role-restriction witness of a write probe, sent on the round jar strictly before it (the owner's, then the low
+ * R1: the role-restriction witness of a `DELETE` probe (the only effect `collection_read_gate` licenses), sent on the round jar strictly before it (the owner's, then the low
  * role's own authenticated read of the probe's parent collection), then, once the low role was refused, its id-free
  * `memberAlive` read: an earlier round's witness that already holds one would otherwise hide this round's liveness miss
  * from the settlement. The live ledger pairs the reads (or not) and the settlement's resolver and the untouched kernel
