@@ -131,7 +131,11 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
       [{ ...req({ 'x-otp': '000000' }), method: 'DELETE' }, req({})],
       [req({ 'x-otp': '000000' }, '{"r":"x"}', '/b'), req({})],
     ] as const)
-      assert.equal(stepUpFactorTwinAttested(challenged(wrong, 'x-otp', 'x-mfa-code'), probe), false, JSON.stringify(wrong))
+      assert.equal(
+        stepUpFactorTwinAttested(challenged(wrong, 'x-otp', 'x-mfa-code'), probe),
+        false,
+        JSON.stringify(wrong),
+      )
   })
 })
 
@@ -229,7 +233,11 @@ describe('stepUpFactorTwinAttested: a residual factor on the probe (0-FP pins)',
       // a factor-capable header (never credential / shaping / framing) rides on the probe
       [req({}, '{"r":"x","otp":"000000"}'), req({ 'x-mfa-code': '424242' })],
     ] as const)
-      assert.equal(stepUpFactorTwinAttested(challenged(wrong, 'x-otp'), probe), false, JSON.stringify(wrong))
+      assert.equal(
+        stepUpFactorTwinAttested(challenged(wrong, 'x-otp'), probe),
+        false,
+        JSON.stringify(wrong),
+      )
   })
 
   it('still attests a factor-less probe whose base request carries shaping / credential headers', () => {

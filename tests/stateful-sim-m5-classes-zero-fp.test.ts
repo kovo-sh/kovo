@@ -258,8 +258,9 @@ function serveProto(
     .filter(c => w.app.otp.includes(c))
     .map(c => (c === 'header' ? h['x-otp'] : body.otp))
     .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
-  if (factors.length === 0) return [401, { error: 'step_up_required' }]
-  if (factors[0] !== OTP[pid]) return [403, { error: 'invalid_otp' }]
+  const challenge: Hdrs = w.app.otp.includes('header') ? { 'x-otp': 'required; app' } : {}
+  if (factors.length === 0) return [401, { error: 'step_up_required' }, challenge]
+  if (factors[0] !== OTP[pid]) return [403, { error: 'invalid_otp' }, challenge]
   if (path.endsWith('/disable')) {
     a.mfa = false
     return [200, { ok: true }]
@@ -323,12 +324,19 @@ const ledgerHop = (x: Rx) => ({
   responseHeaders: x.responseHeaders,
   responseBody: x.responseBody,
 })
-/** Planted relaxation: the attestation reads `Authorization` as a plain (non-credential) factor header. */
+/**
+ * Planted relaxation: the attestation reads `Authorization` as a plain (non-credential) factor header the refusal
+ * challenged for (both carrier gates of `stepUpFactorTwinOf` bypassed).
+ */
 const authAsFactor = (x: Rx): Rx => {
   const { authorization, ...rest } = x.requestHeaders
   return authorization === undefined
     ? x
-    : { ...x, requestHeaders: { ...rest, 'x-step-up-auth': authorization } }
+    : {
+        ...x,
+        requestHeaders: { ...rest, 'x-step-up-auth': authorization },
+        responseHeaders: { ...x.responseHeaders, 'x-step-up-auth': 'required' },
+      }
 }
 
 /** Every accepted-or-refused step-up POST, bound to the most TP-shaped arms anywhere earlier/later in the transcript. */
