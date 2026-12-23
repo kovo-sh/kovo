@@ -17,6 +17,9 @@
  *
  *  6-11. six RFC wire-encoding edge cases (`helpers/wire-codec-fuzz-cases.ts`: duplicate keys, nested multipart, UTF-8
  *     BOM, chunked, case-mixed headers, 303 vs 307/308) as stored `browser_sink` rounds, each with clean twins (0 FP).
+ *  12. composable metamorphic transforms (numeric mount prefix, JSON / form / multipart encoding, Bearer vs cookie +
+ *     CSRF broker persona carrier, 302 / 303 PRG hop, parallel admin noise) over a strength-3 covering array: the
+ *     vulnerable arm confirms 100% and three clean twins reject 0.0% FP on host-attested persona custody.
  *
  * Synthetic (labelled) inputs the loopback cannot produce: the Playwright sink navigation custody (cases 2-3), the
  * broker persona wire-auth custody overlay (live anonymous egress carries none) and the OOB broker receipts (cases
@@ -82,9 +85,17 @@ import {
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   codecRoute,
+  META_CLEAN_TWINS,
+  META_SCENARIOS,
+  META_VULNERABLE,
+  metamorphicArm,
+  metaPersonas,
   WIRE_CODEC_CASES,
   type CodecRound,
   type CodecRoundSpec,
+  type MetaArm,
+  type MetaRound,
+  type MetaRoundSpec,
 } from './helpers/wire-codec-fuzz-cases.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 
@@ -206,7 +217,7 @@ interface Egress {
   ) => Promise<HostExchangeFact>
 }
 
-function liveEgress(): Egress {
+function liveEgress(personas: Grant['personas'] = new Map()): Egress {
   const factLog = new HostFactLog()
   const grant: Grant = {
     origin,
@@ -216,7 +227,7 @@ function liveEgress(): Egress {
     canRead: o => o === origin,
     isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
-    personas: new Map(),
+    personas,
   }
   let n = 0
   const ctx = {
@@ -786,5 +797,53 @@ describe('cases 6-11: RFC wire-codec edge encodings through live-egress, the hos
           assert.notEqual(verdict, 'confirmed', 'a clean twin never confirms')
           assert.equal(verdict, twin.expect)
         })
+    })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Case 12: composable metamorphic transforms (mount prefix, encoding, auth carrier, PRG hop, parallel admin noise) over
+// broker persona egress; the kernel reads each fact's host-attested wire-auth custody (no synthetic overlay).
+// ---------------------------------------------------------------------------------------------------------------------
+
+const attested = (f: HostExchangeFact): Raw => ({
+  ...rawOf(f, null),
+  wireAuthCustody: { kind: 'projected', custody: f.wireAuthCustody ?? assert.fail(`${f.exchangeId} unattested`) },
+})
+
+/** One stored round on one persona egress; background noise rides the same fact log and joins the ledger in host order. */
+async function metaRound(spec: MetaRoundSpec): Promise<MetaRound> {
+  const e = liveEgress(metaPersonas(origin, spec.carrier))
+  const background = Promise.all(spec.noise.map(n => e.send(n)))
+  const twin = await e.send(spec.twin)
+  const write = await e.send(spec.write)
+  const view = await e.send(spec.view)
+  const noise = await background
+  const core = storedSink({
+    ...{ twin: attested(twin), write: attested(write), view: attested(view) },
+    ...{ viewPath: view.pathAndQuery, twinPath: twin.pathAndQuery },
+  })
+  const roles = new Map([twin, write, view].map((f, i) => [f.exchangeId, core.ledger[i]!]))
+  const ledger = e.factLog.orderedExchanges().map((f, i) => ({
+    ...(roles.get(f.exchangeId) ?? { origin, ...attested(f), exchangeId: `noise-${i}` }),
+    seq: i + 1,
+  }))
+  return { twin, write, view, noise, verdict: verdictOf({ ...core, ledger }) }
+}
+
+describe('case 12: composable metamorphic loopback transforms over persona egress, the host fact log and the kernel', () => {
+  const sweep = async (arm: MetaArm): Promise<readonly string[]> => {
+    const off: string[] = []
+    for (const { name, scenario } of META_SCENARIOS) {
+      const verdict = await metamorphicArm(metaRound, scenario, arm)
+      if (verdict !== arm.expect) off.push(`${name}: ${verdict}`)
+    }
+    return off
+  }
+  test(`vulnerable: ${META_VULNERABLE.title} under all ${META_SCENARIOS.length} compositions (100% confirm)`, async () => {
+    assert.deepEqual(await sweep(META_VULNERABLE), [], 'every composition confirms')
+  })
+  for (const arm of META_CLEAN_TWINS)
+    test(`clean twin (0.0% FP): ${arm.title} under every composition`, async () => {
+      assert.deepEqual(await sweep(arm), [], `every composition rejects ${arm.expect}`)
     })
 })

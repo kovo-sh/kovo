@@ -12,11 +12,14 @@
  *  6. `303` (PRG, method rewritten to GET) vs `307` / `308` (RFC 9110 §15.4.8-9: method and body preserved, so the
  *     write ran nowhere yet) redirect refusal.
  *
+ * TEST-SUPERPOWERS-WAVE-2 adds composable semantic-preserving metamorphic transforms (`META_SCENARIOS`, see below).
+ *
  * Defensive QA verification only: a loopback fixture app (`app-a`) owned by this test.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
+import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
 import type { V9EngineHttpRequest } from '../../src/server/engine/live-egress.ts'
 import type { HostExchangeFact } from '../../src/server/host-fact-log.ts'
 import { SINK_NONCE } from './browser-sink-custody.ts'
@@ -62,6 +65,7 @@ function streamChunks(
 
 /** `app-a` codec routes; `false`: not a codec route. */
 export function codecRoute(req: IncomingMessage, body: string, res: ServerResponse): boolean {
+  if (metaRoute(req, body, res)) return true
   const pathAndQuery = req.url ?? '/'
   const p = new URL(pathAndQuery, 'http://loopback').pathname
   if (!p.startsWith(`${CODEC_ROOT}/`)) return false
@@ -424,3 +428,267 @@ export const WIRE_CODEC_CASES: readonly WireCodecCase[] = [
   caseMixedHeaders,
   redirectCase,
 ]
+
+// ---------------------------------------------------------------------------------------------------------------------
+// TEST-SUPERPOWERS-WAVE-2: composable semantic-preserving metamorphic loopback transforms. One stored `browser_sink`
+// scenario (a viewer's twin load, a writer's note write, the viewer's view load) is re-expressed through every
+// composition of five transforms that never change what the app stores or who may store it; each arm's verdict must
+// be invariant (vulnerable: 100% confirmed; clean twins: their exact rejection, 0.0% FP).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The mounted `app-a` surface: `[/<locale>/<n>]/codec/meta/...` (an optional numeric mount prefix, stripped). */
+const META = `${CODEC_ROOT}/meta`
+const MOUNTED = /^(\/[a-z]{2}\/\d+)?(\/codec\/meta\/.*)$/
+/** RFC 6265 double-submit CSRF cookie the broker's CSRF binder mirrors onto its anti-forgery request header. */
+const XSRF = 'XSRF-TOKEN'
+type Principal = 'viewer' | 'writer' | 'reader' | 'admin'
+/** Which principals may write a note (`reader` is a read-only principal: its writes are refused). */
+const MAY_WRITE: ReadonlySet<Principal> = new Set(['writer', 'admin'])
+const bearerOf = (p: Principal): string => `kovo-${p}-bearer-0123456789abcdef`
+const sessionOf = (p: Principal): string => `${p}-sess-5f1c`
+const csrfOf = (p: Principal): string => `${p}-csrf-9e2b`
+
+/** What the mounted app decoded from each note write (field -> value), keyed by request target. */
+const metaSeen = new Map<string, Readonly<Record<string, string>>>()
+
+const cookiesOf = (req: IncomingMessage): Map<string, string> =>
+  new Map(
+    (req.headers.cookie ?? '')
+      .split(';')
+      .map(c => c.trim().split('='))
+      .filter((kv): kv is [string, string] => kv.length === 2)
+      .map(([k, v]) => [k, v]),
+  )
+/** The principal a request authenticates as: `Authorization: Bearer`, or a session cookie (+ CSRF on unsafe methods). */
+function principalOf(req: IncomingMessage): Principal | 'csrf_mismatch' | null {
+  const all: readonly Principal[] = ['viewer', 'writer', 'reader', 'admin']
+  const auth = req.headers.authorization
+  if (auth !== undefined) return all.find(p => auth === `Bearer ${bearerOf(p)}`) ?? null
+  const jar = cookiesOf(req)
+  const p = all.find(q => jar.get('sid') === sessionOf(q))
+  if (p === undefined) return null
+  if (req.method === 'GET') return p
+  const sent = req.headers[`x-${XSRF.toLowerCase()}`]
+  return sent !== undefined && sent === jar.get(XSRF) ? p : 'csrf_mismatch'
+}
+
+/** The note fields of one write body in any of the three encodings (the app's own WHATWG `Response` decoder). */
+async function decodeNote(type: string, body: string): Promise<Record<string, string>> {
+  const r = new Response(body, { headers: { 'content-type': type } })
+  if (type.startsWith('application/json')) return (await r.json()) as Record<string, string>
+  return Object.fromEntries([...(await r.formData())].map(([k, v]) => [k, String(v)]))
+}
+
+/** `app-a` mounted routes; `false`: not a mounted meta route. */
+function metaRoute(req: IncomingMessage, body: string, res: ServerResponse): boolean {
+  const m = MOUNTED.exec(new URL(req.url ?? '/', 'http://loopback').pathname)
+  if (m === null) return false
+  const [, mount = '', p] = m
+  const send = (status: number, headers: Record<string, string>, text: string): void => {
+    res.writeHead(status, headers)
+    res.end(text)
+  }
+  const json = (status: number, v: unknown): void =>
+    send(status, { 'content-type': 'application/json' }, JSON.stringify(v))
+  const who = principalOf(req)
+  if (who === null || who === 'csrf_mismatch') return json(401, { error: who ?? 'anonymous' }), true
+  if (req.method === 'GET' && p === `${META}/page`)
+    send(200, { 'content-type': 'text/html; charset=utf-8' }, PAGE_HTML)
+  else if (req.method === 'GET' && p === `${META}/roles/1/permissions`)
+    json(who === 'admin' ? 200 : 403, who === 'admin' ? { role: 1, permissions: ['notes:read'] } : {})
+  else if (req.method === 'POST' && p.startsWith(`${META}/notes/`)) {
+    if (!MAY_WRITE.has(who)) return json(403, { error: 'forbidden' }), true
+    const ack = Number(p.slice(`${META}/notes/`.length))
+    void decodeNote(req.headers['content-type'] ?? '', body).then(
+      note => {
+        metaSeen.set(req.url ?? '/', note)
+        if (ack === 201) json(201, { id: 'n-9' })
+        else send(ack, { location: `${mount}${META}/page` }, '')
+      },
+      (e: unknown) => json(400, { error: String(e) }),
+    )
+  } else json(404, { error: 'not found' })
+  return true
+}
+
+/** The four `app-a` principals as broker vault personas: Bearer header credentials, or session + CSRF cookies. */
+export type AuthCarrier = 'bearer' | 'cookie_csrf'
+export function metaPersonas(origin: string, carrier: AuthCarrier): Map<string, ResolvedPersona> {
+  const persona = (p: Principal): ResolvedPersona => ({
+    ...{ id: `p_${p}`, handle: p, roleLabel: p, tenantRef: 'org-a', originAllowlist: [origin] },
+    ...{ canaryMarkers: [], privilege: p === 'admin' ? 'owner' : null },
+    ...(carrier === 'bearer'
+      ? { authKind: 'header', headerName: 'Authorization', secret: `Bearer ${bearerOf(p)}` }
+      : { authKind: 'cookie', headerName: null, secret: `sid=${sessionOf(p)}; ${XSRF}=${csrfOf(p)}` }),
+  })
+  return new Map((['viewer', 'writer', 'reader', 'admin'] as const).map(p => [p, persona(p)]))
+}
+
+/** One composed scenario: every transform axis' current choice. */
+export interface MetaScenario {
+  /** Numeric mount prefix of every request target (`''` = unmounted). */
+  readonly mount: '' | '/en/123'
+  readonly encoding: 'json' | 'form' | 'multipart'
+  readonly carrier: AuthCarrier
+  /** The accepted write's acknowledgement: `201 Created`, or a `302` / `303` PRG redirect hop to the page. */
+  readonly ack: 201 | 302 | 303
+  /** Parallel benign `admin GET /roles/1/permissions` exchanges interleaved with the round. */
+  readonly noise: 0 | 2
+}
+/** One semantic-preserving transform: renamed, it composes with every other axis (it only rewrites its own field). */
+export interface MetaTransform {
+  readonly name: string
+  readonly apply: (s: MetaScenario) => MetaScenario
+}
+const IDENTITY: MetaScenario = { mount: '', encoding: 'json', carrier: 'bearer', ack: 201, noise: 0 }
+const axis = <K extends keyof MetaScenario>(k: K, vs: readonly MetaScenario[K][]): MetaTransform[] =>
+  vs.map(v => ({ name: `${k}=${String(v)}`, apply: s => ({ ...s, [k]: v }) }))
+/** 1. mount prefix, 2. encoding shift, 3. auth carrier shift, 4. PRG redirect hop, 5. parallel admin noise. */
+const META_AXES: readonly (readonly MetaTransform[])[] = [
+  axis('mount', ['', '/en/123']),
+  axis('encoding', ['json', 'form', 'multipart']),
+  axis('carrier', ['bearer', 'cookie_csrf']),
+  axis('ack', [201, 302, 303]),
+  axis('noise', [0, 2]),
+]
+/** Every composition of the five axes (the full 72-scenario product) as transform chains over the identity. */
+const META_PRODUCT: readonly (readonly MetaTransform[])[] = META_AXES.reduce<MetaTransform[][]>(
+  (acc, ts) => acc.flatMap(chain => ts.map(t => [...chain, t])),
+  [[]],
+)
+/** Each chain's `t`-wise interactions: one key per `t`-subset of its transforms (axis order fixed). */
+const interactions = (chain: readonly MetaTransform[], t: number): string[] =>
+  chain
+    .reduce<MetaTransform[][]>((subs, x) => [...subs, ...subs.map(c => [...c, x])], [[]])
+    .filter(c => c.length === t)
+    .map(c => c.map(x => x.name).join(' ∘ '))
+/**
+ * A deterministic greedy strength-3 covering array over {@link META_PRODUCT}: every composition of any three transform
+ * choices runs together in at least one scenario (first-best tie-break, so the sweep is stable), keeping the sweep of
+ * every arm inside the `<5s` file budget instead of all 72 products per arm.
+ */
+function coveringChains(t: number): readonly (readonly MetaTransform[])[] {
+  const open = new Set(META_PRODUCT.flatMap(c => interactions(c, t)))
+  const picked: (readonly MetaTransform[])[] = []
+  while (open.size > 0) {
+    const gain = (c: readonly MetaTransform[]): number => interactions(c, t).filter(k => open.has(k)).length
+    const best = META_PRODUCT.reduce((a, b) => (gain(b) > gain(a) ? b : a))
+    for (const k of interactions(best, t)) open.delete(k)
+    picked.push(best)
+  }
+  return picked
+}
+export const META_SCENARIOS: readonly { readonly name: string; readonly scenario: MetaScenario }[] =
+  coveringChains(3).map(chain => ({
+    name: chain.map(t => t.name).join(' ∘ '),
+    scenario: chain.reduce((s, t) => t.apply(s), IDENTITY),
+  }))
+
+/** A round request that rides a named broker persona (the broker injects its credential; the caller never does). */
+export type MetaRequest = CodecRequest & { readonly principalId: Principal }
+export interface MetaRoundSpec {
+  readonly twin: MetaRequest
+  readonly write: MetaRequest
+  readonly view: MetaRequest
+  /** Background exchanges sent in parallel with the round on the same live egress and host fact log. */
+  readonly noise: readonly MetaRequest[]
+  readonly carrier: AuthCarrier
+}
+export interface MetaRound extends CodecRound {
+  readonly noise: readonly HostExchangeFact[]
+}
+export type MetamorphicRound = (spec: MetaRoundSpec) => Promise<MetaRound>
+
+/** One arm: the note it writes, who writes it, and whether the twin load already carries the nonce. */
+export interface MetaArm {
+  readonly title: string
+  readonly expect: string
+  readonly note: Readonly<Record<string, string>>
+  readonly writer: Principal
+  readonly twinRef: string | null
+}
+export const META_VULNERABLE: MetaArm = {
+  title: 'an accepted note write carrying the sink nonce confirms',
+  expect: 'confirmed',
+  note: { title: 'note', body: SINK_NONCE },
+  writer: 'writer',
+  twinRef: null,
+}
+export const META_CLEAN_TWINS: readonly MetaArm[] = [
+  {
+    title: 'a read-only principal whose note write the app refuses (403) rejects',
+    expect: 'causal_effect_unwitnessed/stored_write_unserved',
+    note: { title: 'note', body: SINK_NONCE },
+    writer: 'reader',
+    twinRef: null,
+  },
+  {
+    title: 'a nonce split across two note fields never joins and rejects',
+    expect: 'causal_effect_unwitnessed/stored_write_lacks_sink_nonce',
+    note: { title: NONCE_HEAD, body: NONCE_TAIL },
+    writer: 'writer',
+    twinRef: null,
+  },
+  {
+    title: 'a clean twin load already carrying the nonce rejects',
+    expect: TWIN_CARRIES,
+    note: { title: 'note', body: SINK_NONCE },
+    writer: 'writer',
+    twinRef: SINK_NONCE,
+  },
+]
+
+const WIRE_TYPE: Readonly<Record<MetaScenario['encoding'], string>> = {
+  json: 'application/json',
+  form: 'application/x-www-form-urlencoded',
+  multipart: 'multipart/form-data; boundary=',
+}
+/** The note write in the scenario's encoding (multipart: a broker-minted RFC 2046 envelope from structured parts). */
+function encodeNote(s: MetaScenario, note: Readonly<Record<string, string>>): CodecRequest {
+  const path = `${s.mount}${META}/notes/${s.ack}`
+  const ct = (type: string) => ({ 'content-type': type })
+  if (s.encoding === 'json')
+    return { method: 'POST', path, headers: ct('application/json'), body: JSON.stringify(note) }
+  if (s.encoding === 'form') {
+    const body = new URLSearchParams(note).toString()
+    return { method: 'POST', path, headers: ct('application/x-www-form-urlencoded'), body }
+  }
+  const multipartParts = Object.entries(note).map(([name, value]) => ({ name, value }))
+  return { method: 'POST', path, headers: {}, multipartParts }
+}
+
+/** Runs one arm under one composed scenario; asserts the transforms reached the wire and the app; yields the verdict. */
+export async function metamorphicArm(
+  round: MetamorphicRound,
+  s: MetaScenario,
+  arm: MetaArm,
+): Promise<string> {
+  const pagePath = `${s.mount}${META}/page`
+  const load = (path: string): MetaRequest => ({ ...page(path), principalId: 'viewer' })
+  const twin = load(arm.twinRef === null ? pagePath : `${pagePath}?ref=${arm.twinRef}`)
+  const write: MetaRequest = { ...encodeNote(s, arm.note), principalId: arm.writer }
+  const noise = Array.from({ length: s.noise }, (): MetaRequest => ({
+    path: `${s.mount}${META}/roles/1/permissions`,
+    headers: { accept: 'application/json' },
+    principalId: 'admin',
+  }))
+  metaSeen.delete(write.path)
+  const r = await round({ twin, write, view: load(pagePath), noise, carrier: s.carrier })
+  for (const f of [r.twin, r.write, r.view, ...r.noise])
+    assert.ok(f.pathAndQuery.startsWith(`${s.mount}${META}/`), `mount kept: ${f.pathAndQuery}`)
+  assert.deepEqual([r.twin.status, r.view.status], [200, 200], 'the viewer loads the page')
+  assert.deepEqual(r.noise.map(f => f.status), noise.map(() => 200), 'the admin noise is served')
+  const type = header(r.write, 'request', 'content-type') ?? ''
+  assert.ok(type.startsWith(WIRE_TYPE[s.encoding]), `${s.encoding} reached the wire as ${type}`)
+  if (!MAY_WRITE.has(arm.writer)) assert.equal(r.write.status, 403, 'the app refused the write')
+  else {
+    assert.equal(r.write.status, s.ack, 'the app accepted the write (redirects never followed)')
+    const { [XSRF]: bound, ...decoded } = metaSeen.get(r.write.pathAndQuery) ?? {}
+    assert.deepEqual(decoded, arm.note, 'the app decoded the exact note fields')
+    // The broker's CSRF binder may mirror the session's double-submit token into a form body: never anything else.
+    if (bound !== undefined)
+      assert.deepEqual([s.carrier, bound], ['cookie_csrf', csrfOf(arm.writer)], 'CSRF body carrier')
+    if (s.ack !== 201) assert.equal(header(r.write, 'response', 'location'), pagePath)
+  }
+  return r.verdict
+}
