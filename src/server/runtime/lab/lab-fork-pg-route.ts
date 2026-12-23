@@ -174,7 +174,9 @@ async function pgForkSharesLiveMount(
   },
 ): Promise<boolean> {
   const { primaryMounts, signal } = input
-  const others = await otherContainerMounts(io.exec, input)
+  const { runId, primary } = input
+  const protectedIds = new Set([primary.id, ...input.servers.map(s0 => s0.spec.liveId)])
+  const others = await otherContainerMounts(io.exec, { runId, primary, protectedIds, signal })
   if (others.kind === 'unattested') {
     console.warn(`[lab] pg fork of ${input.primary.name} refused: ${others.detail}`)
     return true

@@ -203,19 +203,30 @@ function containerMounts(
   return inspectedMounts(doc, name === '' ? shortId(id) : name)
 }
 
-/** The engine's running container ids but `primary`'s (`ps --quiet --no-trunc`). */
-async function runningOthers(
-  exec: DbPlantExecutor,
-  primary: { readonly id: string },
-  signal: AbortSignal,
-): Promise<string[]> {
+/** Every running container id the engine lists (`ps --quiet --no-trunc`). */
+async function runningIds(exec: DbPlantExecutor, signal: AbortSignal): Promise<string[]> {
   const ps = ['ps', '--quiet', '--no-trunc']
   assertSandboxRuleArgv(ps, 'lab')
-  const ids = (await exec.run(ps, signal)).split('\n').map(line => line.trim())
-  return ids.filter(id => id !== '' && id !== primary.id && shortId(id) !== primary.id)
+  return (await exec.run(ps, signal))
+    .split('\n')
+    .map(line => line.trim())
+    .filter(id => id !== '')
 }
 
+/** Whether engine id `id` (full, as `ps --no-trunc` lists it) is `ref`, a full or 12-hex short id. */
+const isId = (id: string, ref: string): boolean => id === ref || shortId(id) === ref
+
+/** The listed ids but `primary`'s. */
+const othersOf = (ids: readonly string[], primary: { readonly id: string }): string[] =>
+  ids.filter(id => !isId(id, primary.id))
+
 const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/**
+ * Whether an engine CLI rejection is the engine's own answer that a container no longer exists (Docker `No such
+ * container`, Podman `no such container` / `no such object`); a daemon error, timeout or abort never is.
+ */
+const vanished = (err: unknown): boolean => /no such (container|object)/i.test(errDetail(err))
 
 /**
  * The mounts of every running container but the fork's live `primary` (which every fork already shares) and this run's
@@ -224,30 +235,35 @@ const errDetail = (err: unknown): string => (err instanceof Error ? err.message 
  * never matter. A failed `ps` / `inspect`, an id the engine did not answer for (a truncated `ps` id answers its full
  * `Id`), or a mount without an attested source is `unattested` (an abort still rejects).
  *
- * A batched `inspect` that rejects (an unrelated container exiting between `ps` and `inspect` fails the whole batch)
- * falls back once to a fresh `ps` and per-container `inspect`s: a container whose own `inspect` fails is skipped only
- * when a confirming `ps` no longer lists it (an exited container holds no live socket or mount); one still running
- * stays `unattested`.
+ * A batched `inspect` the engine rejects ONLY because a container no longer exists (an unrelated container exiting
+ * between `ps` and `inspect`) falls back once to a fresh `ps` and per-container `inspect`s; any other rejection
+ * (daemon error, timeout) is `unattested`. In the fallback a container is skipped only when it is not one of
+ * `protectedIds` (the primary and every live server the fork clones), its own `inspect` answers `no such`, and a
+ * confirming `ps` no longer lists it (an exited container holds no live socket or mount). A protected container
+ * missing from the fallback `ps` or vanishing, or one still running, stays `unattested`.
  */
 export async function otherContainerMounts(
   exec: DbPlantExecutor,
   input: {
     readonly runId: string
     readonly primary: { readonly name: string; readonly id: string }
+    /** Engine ids (full or 12-hex short) the fallback never skips as vanished: the primary and every live server. */
+    readonly protectedIds: ReadonlySet<string>
     readonly signal: AbortSignal
   },
 ): Promise<OtherContainerMounts> {
   const { primary, signal } = input
   try {
-    const others = await runningOthers(exec, primary, signal)
+    const others = othersOf(await runningIds(exec, signal), primary)
     if (others.length === 0) return { kind: 'attested', mounts: [] }
     const inspect = ['inspect', '--type', 'container', ...others]
     assertSandboxRuleArgv(inspect, 'lab')
     let batch: string
     try {
       batch = await exec.run(inspect, signal)
-    } catch {
+    } catch (err) {
       signal.throwIfAborted()
+      if (!vanished(err)) return { kind: 'unattested', detail: errDetail(err) }
       return await inspectEachLive(exec, input)
     }
     const docs = JSON.parse(batch.trim()) as unknown
@@ -270,15 +286,19 @@ export async function otherContainerMounts(
   }
 }
 
-/** {@link otherContainerMounts}' single-pass fallback after a batched `inspect` rejected. */
+/** {@link otherContainerMounts}' single-pass fallback after a batched `inspect` answered `no such` container. */
 async function inspectEachLive(
   exec: DbPlantExecutor,
   input: Parameters<typeof otherContainerMounts>[1],
 ): Promise<OtherContainerMounts> {
-  const { primary, signal } = input
-  const live = await runningOthers(exec, primary, signal)
+  const { primary, protectedIds, signal } = input
+  const listed = await runningIds(exec, signal)
+  const gone = [...protectedIds].filter(ref => !listed.some(id => isId(id, ref)))
+  if (gone.length > 0)
+    return { kind: 'unattested', detail: `protected container ${gone.join(', ')} is not running` }
+  const isProtected = (id: string): boolean => [...protectedIds].some(ref => isId(id, ref))
   const mounts: AttachMount[] = []
-  for (const id of live) {
+  for (const id of othersOf(listed, primary)) {
     const inspect = ['inspect', '--type', 'container', id]
     assertSandboxRuleArgv(inspect, 'lab')
     let out: string
@@ -286,7 +306,9 @@ async function inspectEachLive(
       out = await exec.run(inspect, signal)
     } catch (err) {
       signal.throwIfAborted()
-      if ((await runningOthers(exec, primary, signal)).includes(id))
+      if (isProtected(id) || !vanished(err))
+        return { kind: 'unattested', detail: `container ${id}: ${errDetail(err)}` }
+      if (othersOf(await runningIds(exec, signal), primary).includes(id))
         return { kind: 'unattested', detail: `running container ${id}: ${errDetail(err)}` }
       continue
     }

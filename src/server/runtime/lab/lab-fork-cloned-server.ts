@@ -95,6 +95,8 @@ export interface ForkIo {
 /** One live server as the container engine attests it (the adapter's engine facts join it in {@link ClonedServerSpec}). */
 export interface ClonedServerBase {
   readonly live: ClonedServerLive
+  /** The live container's full 64-hex engine id (`inspect` `Id`): a fork's mount check never skips it as vanished. */
+  readonly liveId: string
   /** The live container's image id: the clone runs the same server binary and extensions. */
   readonly image: string
   readonly port: number
@@ -351,9 +353,13 @@ export async function inspectClonedServerSpec<L extends ClonedServerLive, X exte
     owner,
     `lab fork ${adapter.engine} data directory owner`,
   )
+  const liveId = asString(doc.Id)
+  if (!/^[0-9a-f]{64}$/.test(liveId))
+    throw new Error(`lab fork server: ${adapter.engine} container ${live.container} has no full engine id`)
   const mounts = mountsOf(doc)
   const base = {
     live,
+    liveId,
     image,
     port: engine.port,
     user,
