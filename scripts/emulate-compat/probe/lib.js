@@ -76,10 +76,10 @@ export const tokenAnswers = mark =>
 /**
  * Classify a token request made with a wrong client credential, from the last POST to `tokenEndpoint` since `mark` and
  * the response body the client surfaced (`body`: the parsed token response, or null when the client exposed none).
- * `works` only when that endpoint itself refused: 401, any other 4xx carrying an OAuth `error` code (RFC 6749 §5.2),
- * or 200 carrying `error` and no `access_token` (GitHub's and Slack's style). `unsafe` when the body holds an
+ * A refusal is no `access_token` and an OAuth `error` code (RFC 6749 §5.2) at any status: a vendor may document 200
+ * plus `error` (GitHub, Slack) as its refusal. A bare 401 is a refusal too. `unsafe` when the body holds an
  * `access_token`. Everything else proves nothing (sign-in form POSTs and authorize-redirect errors never hit the token
- * path; a 5xx or a body-less 2xx is ambiguous) and is `differs`.
+ * path; a code-less 5xx or 2xx is ambiguous) and is `differs`.
  * @param {string} what @param {number} mark @param {string} tokenEndpoint @param {any} body
  */
 export function refusedAtTokenEndpoint(what, mark, tokenEndpoint, body) {
@@ -93,24 +93,31 @@ export function refusedAtTokenEndpoint(what, mark, tokenEndpoint, body) {
   if (answer === undefined)
     return differs(`${what}: failed before the token endpoint answered`, 'unknown')
   const code = typeof body?.error === 'string' ? body.error : null
-  if (answer.status === 401) return works()
-  if (answer.status >= 400 && answer.status < 500 && code !== null) return works()
-  if (answer.status === 200 && code !== null) return works()
+  if (code !== null || answer.status === 401) return works()
   return differs(
-    `${what}: token endpoint answered ${answer.status}${code === null ? ' without an OAuth error code' : ` ${code}`}`,
+    `${what}: token endpoint answered ${answer.status} without an OAuth error code`,
     'unknown',
   )
 }
 
 /**
  * The token response body an `openid-client` / `oauth4webapi` error carries: the OAuth error of a non-200 answer
- * (`ResponseBodyError`), or the parsed 200 body a later check rejected; null when the error carries none.
+ * (`ResponseBodyError`), or the parsed 200 body a later check rejected, found anywhere on the `cause` chain
+ * (openid-client wraps oauth4webapi's error, whose own `cause` holds `{ body }`); null when the error carries none.
  * @param {any} err
  */
 export function tokenErrorBody(err) {
   if (err?.code === 'OAUTH_RESPONSE_BODY_ERROR') return { error: err.error }
-  const body = err?.cause?.body
-  return body !== null && typeof body === 'object' ? body : null
+  const seen = new Set()
+  for (
+    let cause = err?.cause;
+    cause !== null && typeof cause === 'object' && !seen.has(cause);
+    cause = cause.cause
+  ) {
+    seen.add(cause)
+    if (cause.body !== null && typeof cause.body === 'object') return cause.body
+  }
+  return null
 }
 
 /**

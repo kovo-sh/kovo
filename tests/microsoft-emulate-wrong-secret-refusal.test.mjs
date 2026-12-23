@@ -1,9 +1,8 @@
 /**
  * Emulate compatibility probe: a wrong-client-secret token request counts as refused only when the token endpoint
  * itself refused on the wire (`refusedAtTokenEndpoint`, shared by the OAuth code-flow, the Microsoft
- * client_credentials and the Slack oauth.v2.access probes): 401, another 4xx with an OAuth `error` code, or 200 with
- * `error` and no `access_token`. A sign-in form POST, an authorize-redirect error, a 5xx or a body-less 2xx is not a
- * refusal; a body holding an `access_token` is `unsafe`. Real 127.0.0.1 loopback server; no Docker.
+ * client_credentials and the Slack oauth.v2.access probes): no `access_token` plus an OAuth `error` code at any
+ * status, or a bare 401. A sign-in form POST, an authorize-redirect error, a code-less 5xx or 2xx is not a refusal; a body holding an `access_token` is `unsafe`. Real 127.0.0.1 loopback server; no Docker.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
