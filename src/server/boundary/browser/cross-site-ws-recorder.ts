@@ -5,7 +5,8 @@
  * - Handshake: the URL (`webSocketCreated`), every raw request header line Chromium put on the wire
  *   (`webSocketHandshakeResponseReceived.response.requestHeaders`, else `webSocketWillSendHandshakeRequest.request
  *   .headers`; WebSockets emit no `requestWillBeSentExtraInfo`), the cookies Chromium attached read off its own
- *   `Cookie` line(s) (no line reported = `truncated`, never "none attached"), and the outcome: an RFC 6455 `101`
+ *   `Cookie` line(s) or, when CDP reports none, off the session proxy's wire record of the upgrade with this exact
+ *   `Sec-WebSocket-Key` (no record = `truncated`, never "none attached"), and the outcome: an RFC 6455 `101`
  *   (with `Sec-WebSocket-Accept` checked against `SHA-1(key + GUID)` on the host), a refused handshake (`webSocketFrameError` `Unexpected response code: N`, or a
  *   non-`101` response), or a socket the browser closed before any handshake left it.
  * - Frames: every data frame (`webSocketFrameSent` / `...Received`, opcode 1 text or 2 base64 binary) in CDP order,
@@ -164,13 +165,30 @@ function refusedStatusOf(errorMessage: string): number | null {
 }
 
 /**
- * Every cookie of Chromium's own `Cookie` line(s), values HMAC'd (an unparsable pair fails the whole list). NO `Cookie`
- * line is `truncated`, never an empty list: Chromium 159 (headless shell) attaches cookies to the handshake yet reports
- * no `Cookie` line in either `Network.webSocket*` header set, so an absent line proves neither absence nor presence.
+ * The cookies the session proxy read off the wire for the one upgrade CDP and the proxy both saw (same random
+ * `Sec-WebSocket-Key`). An upgrade joins only once the host verified its `Sec-WebSocket-Accept` for that key; a refused
+ * handshake has none to verify and joins on the key alone (it can never confirm: the kernel requires a verified `101`).
  */
-function attachedOf(headers: Json, hmac: (v: string) => string): CrossSiteAttachedCookies {
+function wireAttachedOf(
+  headers: Json,
+  handshake: CrossSiteWsHandshake,
+  lookup: (secWebSocketKey: string) => CrossSiteAttachedCookies | null,
+): CrossSiteAttachedCookies {
+  const [key, ...extra] = headerOf(headers, 'sec-websocket-key')
+  const joinable =
+    handshake.kind === 'refused' || (handshake.kind === 'upgraded' && handshake.acceptVerified)
+  if (key === undefined || extra.length > 0 || !joinable) return { kind: 'truncated' }
+  return lookup(key.trim()) ?? { kind: 'truncated' }
+}
+
+/**
+ * Every cookie of Chromium's own `Cookie` line(s), values HMAC'd (an unparsable pair fails the whole list), or `null`
+ * when CDP reports no line: Chromium 159 (headless shell) attaches cookies to the handshake yet reports no `Cookie`
+ * line in either `Network.webSocket*` header set, so an absent line proves neither absence nor presence.
+ */
+function attachedOf(headers: Json, hmac: (v: string) => string): CrossSiteAttachedCookies | null {
   const lines = headerOf(headers, 'cookie')
-  if (lines.length === 0) return { kind: 'truncated' }
+  if (lines.length === 0) return null
   const cookies: { name: string; valueHmac: string }[] = []
   for (const line of lines) {
     for (const piece of line.split(';')) {
@@ -209,6 +227,8 @@ export function createCrossSiteWsRecorder(deps: {
   readonly headerLines: (raw: unknown) => CrossSiteHeaderLine[]
   readonly hostNow: () => number
   readonly initiatorOrigin: () => string
+  /** The session proxy's wire record of the upgrade carrying this `Sec-WebSocket-Key` (values HMAC'd by `hmac`). */
+  readonly lookupWsHandshakeCookies: (secWebSocketKey: string) => CrossSiteAttachedCookies | null
 }): CrossSiteWsRecorder {
   const sockets = new Map<string, MutableSocket>()
   let omittedSockets = 0
@@ -298,7 +318,11 @@ export function createCrossSiteWsRecorder(deps: {
         wsUrl: s.wsUrl,
         handshakeHeaders:
           raw === null ? { kind: 'truncated' } : { kind: 'lossless', lines: deps.headerLines(raw) },
-        attachedCookies: raw === null ? { kind: 'truncated' } : attachedOf(raw, deps.hmac),
+        attachedCookies:
+          raw === null
+            ? { kind: 'truncated' }
+            : (attachedOf(raw, deps.hmac) ??
+              wireAttachedOf(raw, handshake, deps.lookupWsHandshakeCookies)),
         handshake,
         handshakeSpan: { sent: s.sent ?? s.done, done: s.done },
         frames: [...s.frames],

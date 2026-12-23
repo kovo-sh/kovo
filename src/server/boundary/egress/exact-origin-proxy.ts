@@ -4,16 +4,21 @@
  * host:port; every other origin (including sibling ports and names rebinding to loopback) is refused by the gateway's
  * own SSRF / DNS-pinning checks. Used by one-shot probes that must let Chromium's real network stack (not a routed,
  * fulfilled response) carry exactly one target exchange. The cross-site variant additionally reaches the host-owned
- * virtual upstreams it is given (a cross-site canary document server), each dialed only at its registered loopback port.
+ * virtual upstreams it is given (a cross-site canary document server), each dialed only at its registered loopback port,
+ * and passively observes the target's own plaintext WebSocket upgrades (`ws-handshake-wire-observer.ts`).
  */
-import type { EgressLoopbackProxy } from './gateway-types.ts'
+import type { CrossSiteLoopbackProxy, EgressLoopbackProxy } from './gateway-types.ts'
 import type { LoopbackProxyPolicy } from './gateway.ts'
 import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
 import { defaultEgressBoundary } from './spi.ts'
+import { createWsHandshakeWireObserver } from './ws-handshake-wire-observer.ts'
+
+const dialPort = (target: URL): number =>
+  Number(target.port || (target.protocol === 'https:' ? 443 : 80))
 
 function exactOriginPolicy(target: URL): LoopbackProxyPolicy {
   const origin = target.origin
-  const port = Number(target.port || (target.protocol === 'https:' ? 443 : 80))
+  const port = dialPort(target)
   return {
     allowLocalLab: true,
     allowLoopbackOrigin: o => o === origin,
@@ -27,13 +32,31 @@ export function createExactOriginLoopbackProxy(target: URL): Promise<EgressLoopb
   return defaultEgressBoundary.createLoopbackProxy(exactOriginPolicy(target))
 }
 
+/**
+ * Whether the session records WebSocket handshake cookies: `sealed` HMACs each value under the session's own key as it
+ * is observed; `unobserved` (a session with no cookie recording) taps nothing, so every lookup is `null`.
+ */
+export type WsHandshakeCookieCustody =
+  | { readonly kind: 'sealed'; readonly hmac: (value: string) => string }
+  | { readonly kind: 'unobserved' }
+
 /** The exact-origin proxy plus host-owned virtual upstreams (decided before the target's own scope checks). */
-export function createCrossSiteLoopbackProxy(
+export async function createCrossSiteLoopbackProxy(
   target: URL,
   virtualUpstreams: VirtualUpstreamMap,
-): Promise<EgressLoopbackProxy> {
-  return defaultEgressBoundary.createLoopbackProxy({
-    ...exactOriginPolicy(target),
-    virtualUpstreams,
+  wsCookies: WsHandshakeCookieCustody,
+): Promise<CrossSiteLoopbackProxy> {
+  const policy = { ...exactOriginPolicy(target), virtualUpstreams }
+  if (wsCookies.kind === 'unobserved') {
+    const proxy = await defaultEgressBoundary.createLoopbackProxy(policy)
+    return { ...proxy, lookupWsHandshakeCookies: () => null }
+  }
+  const observer = createWsHandshakeWireObserver(wsCookies.hmac)
+  const targetAuthority = `${target.hostname}:${dialPort(target)}`
+  const proxy = await defaultEgressBoundary.createLoopbackProxy({
+    ...policy,
+    // Only the target's own tunnels (the gateway never offers a virtual upstream's).
+    tapConnectTunnel: authority => (authority === targetAuthority ? observer.openTunnel() : null),
   })
+  return { ...proxy, lookupWsHandshakeCookies: observer.lookupByKey }
 }

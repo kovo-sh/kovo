@@ -15,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { redact, type NamedSecret } from '../../redact.ts'
 import type { PersonaCookieRecord } from '../custody/vault-bundle.ts'
-import type { EgressLoopbackProxy } from '../egress/gateway-types.ts'
+import type { CrossSiteLoopbackProxy } from '../egress/gateway-types.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
 import { wsRedactionSecrets } from '../transport/broker-ws-redaction.ts'
 import { attachCrossSiteCdpWitness, CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
@@ -96,7 +96,7 @@ export interface CrossSiteOriginServer {
   /** Canonical virtual origin (`http(s)://kovo-xs-<hex>.invalid`). */
   readonly origin: string
   readonly tls: CrossSiteTls
-  readonly proxy: EgressLoopbackProxy
+  readonly proxy: CrossSiteLoopbackProxy
   setRoutes(routes: ReadonlyMap<string, CrossSiteServedRoute>): void
   requests(): readonly CrossSiteCapturedRequest[]
   onRequest(listener: (req: CrossSiteCapturedRequest) => void): () => void
@@ -553,6 +553,7 @@ export async function openCrossSiteOriginPage(deps: {
       p,
       browserContextId,
       deps.sessionKey,
+      deps.server.proxy.lookupWsHandshakeCookies,
     ).then(r => {
       recorders.push(r)
     })
