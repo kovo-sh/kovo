@@ -16,7 +16,10 @@ import { MAX_SHELL_HOST_WAIT_MS } from '../src/server/core/budgets/run-safety-bu
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { openBuiltinSandboxRelay } from '../src/server/engine/coding-swarm/builtin-sandbox-relay.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
-import { shellHostWaitMsOf, shellTimeoutMsOf } from '../src/server/engine/coding-swarm/tool-surface.ts'
+import {
+  shellHostWaitMsOf,
+  shellTimeoutMsOf,
+} from '../src/server/engine/coding-swarm/tool-surface.ts'
 import {
   shellExecRequestSchema,
   type ShellExecRequest,
@@ -61,7 +64,10 @@ function lab(t: TestContext) {
         forks.checkedOut.push(forkId)
         const origin = await serveUniverse(t)
         const dispose = async () => void forks.disposed.push(forkId)
-        return { kind: 'forked', fork: { forkId, origin, fsSentinel: { kind: 'not_mounted' }, dispose } }
+        return {
+          kind: 'forked',
+          fork: { forkId, origin, fsSentinel: { kind: 'not_mounted' }, dispose },
+        }
       },
     },
   }
@@ -78,7 +84,11 @@ function lab(t: TestContext) {
       sent.push({ universe: req.forkDial?.forkId ?? 'live', custody: req.hopCustody })
       const dial = `${req.forkDial?.loopbackOrigin ?? url.origin}${url.pathname}`
       const res = await fetch(dial, { method: req.method, signal })
-      return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() }
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+        body: await res.text(),
+      }
     },
   })
   const explore = (caller: RuntimeRoundCaller, script: string, timeoutMs = 4_000) =>
@@ -141,9 +151,17 @@ describe('P34: one warm explore fork per worker across read-only rounds', () => 
   it('concurrent rounds, of one worker or of two, never share a fork', async t => {
     const l = lab(t)
     const [a, b] = [worker('w1'), worker('w2')]
-    await Promise.all([l.explore(a.caller, READ), l.explore(a.caller, READ), l.explore(b.caller, READ)])
+    await Promise.all([
+      l.explore(a.caller, READ),
+      l.explore(a.caller, READ),
+      l.explore(b.caller, READ),
+    ])
     assert.equal(l.forks.checkedOut.length, 3)
-    assert.equal(l.forks.disposed.length, 1, 'one idle fork per worker, the surplus one is disposed')
+    assert.equal(
+      l.forks.disposed.length,
+      1,
+      'one idle fork per worker, the surplus one is disposed',
+    )
     await l.host.closeExploreForks()
     assert.deepEqual([...l.forks.disposed].sort(), l.forks.checkedOut)
   })
@@ -159,7 +177,11 @@ describe('P34: an errored round, a worker stop and a close leak no fork', () => 
   for (const [name, script, timeoutMs] of [
     ['a thrown script', `await kovo.http('alice', '/notes'); throw new Error('boom')`, 4_000],
     ['a round timeout', `await kovo.http('alice', '/hang')`, 200],
-    ['an FS sentinel', `kovo.mint('fsSentinel', { webRoot: '/srv/app' }); await kovo.http('alice', '/notes')`, 4_000],
+    [
+      'an FS sentinel',
+      `kovo.mint('fsSentinel', { webRoot: '/srv/app' }); await kovo.http('alice', '/notes')`,
+      4_000,
+    ],
     ['an OOB canary', `await kovo.http('alice', '/notes?cb=' + kovo.mint('oobCanary'))`, 4_000],
   ] as const)
     it(`${name} disposes the round's fork`, async t => {

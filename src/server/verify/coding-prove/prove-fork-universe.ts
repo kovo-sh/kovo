@@ -395,7 +395,8 @@ async function checkoutExploreFork(
   state: ExploreForkRound,
 ): Promise<ForkCheckout> {
   const idle = core.warmExploreForks.take(state.caller)
-  const out = idle === null ? await checkoutFork(core, state) : ({ kind: 'forked', fork: idle } as const)
+  const out =
+    idle === null ? await checkoutFork(core, state) : ({ kind: 'forked', fork: idle } as const)
   if (out.kind === 'unavailable') return out
   return { kind: 'forked', fork: core.warmExploreForks.leaseTo(state, out.fork) }
 }
