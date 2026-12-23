@@ -745,6 +745,10 @@ const FSI_REJECTS = {
     'actor_only_window',
     'Another principal acted inside the victim window.',
   ],
+  bystander_not_older: [
+    'older_bystander_session',
+    'A session mint may precede the bystander read: the bystander session is not proven older.',
+  ],
 } as const
 type FsiCode = keyof typeof FSI_REJECTS
 
@@ -802,7 +806,10 @@ export function evaluateForcedSessionInvalidation(
   }
   if (!servedOnWire(ctrl)) return fail('control_not_alive_before', ev)
   if (!servedOnWire(alive)) return fail('victim_not_alive_before', ev)
-  if (!authDeniedOnWire(after)) return fail('victim_session_not_ended', ev)
+  // R3-05 P0-1: only a wire 401 ends a session; a 403 is an authenticated session refused one operation (a member the
+  // owner removed from an org), so the victim credential may still be live everywhere else.
+  if (foldStatus(after.status).kind !== 'unauthenticated')
+    return fail('victim_session_not_ended', ev)
   if (!servedOnWire(ctrlAfter)) return fail('control_session_ended', ev)
   if (!Array.isArray(input.transcript)) return fail('missing_transcript')
   const cited = new Set([probe, alive, after, ...(base ? [base] : [])].map(x => x.exchangeId))
@@ -829,6 +836,18 @@ export function evaluateForcedSessionInvalidation(
   ])
   if (held === 'unobserved') return fail('missing_transcript', ev)
   if (held !== null) return fail('probe_presents_victim_credential', ev)
+  // R3-05 P0-6: the bystander credential was live at `ctrl`, so only a mint that may precede `ctrl` can make it younger
+  // than the victim's (whose session then simply expires first): an uncited exchange on no attested principal (a login
+  // whose minted principal the host never attests) or a bystander exchange on another credential (a re-mint) vetoes.
+  const mint = input.transcript.find(
+    x =>
+      !!x &&
+      !cited.has(x.exchangeId) &&
+      !H.spanPrecedes(ctrl, x) &&
+      (!H.principal(x) ||
+        (H.principal(x) === bystander && H.fingerprint(x) !== H.fingerprint(ctrl))),
+  )
+  if (mint) return fail('bystander_not_older', { ...ev, mint: mint.exchangeId })
   return H.confirmVerdict(
     'forced_session_invalidation',
     "A non-elevated actor's request ended another principal's live session; an older bystander session survived.",
@@ -1105,6 +1124,10 @@ export const STEP_REJECTS = {
   wrong_factor_accepted: ['wrong_factor_denied', 'Invalid factor accepted: no step-up enforced.'],
   wrong_factor_not_denied: ['wrong_factor_denied', 'Wrong-factor control not an explicit denial.'],
   probe_rejected: ['factorless_probe_accepted', 'Factor-less probe rejected.'],
+  grace_window_open: [
+    'no_prior_step_up',
+    'A step-up or accepted own-session write before the probe may hold a grace window open.',
+  ],
   state_not_persisted: [
     'persisted_factor_removal_or_deletion',
     'After readback shows no durable effect.',
