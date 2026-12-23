@@ -102,7 +102,10 @@ test(
   { skip: !linux },
   t => {
     const state = fixture(t)
-    writeFileSync(`${state}.lock`, `${process.pid}:deadbeef0000:${hostname()}:${OTHER_BOOT}:${START}`)
+    writeFileSync(
+      `${state}.lock`,
+      `${process.pid}:deadbeef0000:${hostname()}:${OTHER_BOOT}:${START}`,
+    )
     assert.equal(acquire(state, FOREVER), 'held')
   },
 )
