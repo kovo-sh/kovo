@@ -131,8 +131,11 @@ function subOracleOf(
   input: Pick<ProofScriptInput, 'oracle' | 'mode'>,
   state: Pick<RoundState, 'proveCalls'>,
 ): ProtocolSubOracle | null {
+  const alias = named(input.oracle)
+  if (alias !== null) return alias
+  // Only an un-aliased round reads its twin custody (an alias names its sub-oracle whatever the round recorded).
   const twins = roundTwinsOf(state.proveCalls)
-  return named(input.oracle) ?? (twins ? twinSubOracleOf(twins.of) : named(input.mode))
+  return twins ? twinSubOracleOf(twins.of) : named(input.mode)
 }
 
 /** Whether the kernel refused with exactly `code` (its verdict id is `<sub-oracle>_<code>`, never a suffix match). */

@@ -19,17 +19,20 @@ const MIXED_OP_RACE_MODE: ModeRow = {
       'count_exceeds_serial: max effects the invariant permits per fresh state.',
     ),
   ],
-  ex: `// The host runs every thunk once per twin on a fresh target copy: the kovo.sync burst twin, then its serial twin.
-kovo.bind({ params: { allowedLimit: 1 } })
-const memo = () => kovo.mint('mutationCanary', { format: 'slug' })
-const op = w => () => kovo.http(a.id, 'POST /fixture-a/wallets/' + w.id + '/payout', { json: { memo: memo() } })
-await kovo.prove({
-  twins: 'race', // 'race_mutual': A->B and B->A serial twins (mutually_exclusive_ops)
-  setup: () => kovo.http(a.id, 'POST /fixture-a/wallets', { json: {} }).then(r => r.json()),
-  before: w => kovo.http(a.id, '/fixture-a/wallets/' + w.id + '/ledger'),
-  probe: w => kovo.sync([op(w), op(w)]),
-  after: w => kovo.http(a.id, '/fixture-a/wallets/' + w.id + '/ledger'),
-})`,
+  ex: `kovo.bind({ params: { invariant: 'mutually_exclusive_ops' } })
+const fresh = async () =>
+  kovo.bind({ freshState: await kovo.http(a.id, 'POST /fixture-a/wallet/reset', { json: { nonce: kovo.mint('mutationCanary') } }) })
+const op = path => kovo.http(a.id, 'POST /fixture-a/wallet/' + path, { json: { memo: kovo.mint('mutationCanary') } })
+const serial = []
+for (const pair of [['payout', 'transfer'], ['transfer', 'payout']]) {
+  await fresh()
+  for (const path of pair) serial.push(await op(path))
+  kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/wallet/ledger') })
+}
+kovo.bind({ serial })
+await fresh()
+kovo.bind({ parallel: await kovo.sync([() => op('payout'), () => op('transfer')]) })
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/wallet/ledger') })`,
 }
 
 const PREREQUISITE_OMISSION_MODE: ModeRow = {
@@ -86,19 +89,20 @@ export const spec: RouteRow = {
     'prerequisite_omission',
   ],
   note:
-    `${AUTHZ_ROUTE_ROWS.protocol_state.note ?? ''} mixed_op_race = kovo.prove({ twins: 'race' | 'race_mutual' }): ` +
-    'the kovo.sync burst twin then its serial twin(s), each on a fresh target copy (count_exceeds_serial: 1 same-op ' +
-    'serial twin; mutually_exclusive_ops: A->B then B->A). prerequisite_omission = 3 sibling freshState runs in order ' +
+    `${AUTHZ_ROUTE_ROWS.protocol_state.note ?? ''} mixed_op_race = ONE kovo.sync run of \`parallel\` ` +
+    'arms + `serial` controls (sent first), each on its own freshState (count_exceeds_serial: 1 same-op serial run; ' +
+    'mutually_exclusive_ops: A->B then B->A). prerequisite_omission = 3 sibling freshState runs in order ' +
     'refusal (the control terminal, no prerequisite: refused) < omission (a different terminal request, same effect) ' +
     "< control (prerequisite < terminal); the omission writes only params.restrictedWritePath, a field the round's " +
-    'recorded schema (or a cited source line) restricts.',
+    'recorded schema (or a cited source line) restricts. On a lab fork universe, kovo.prove({ twins: ' +
+    "'race' | 'race_mutual' | 'prerequisite', setup, before, probe, after }) runs those same runs on fresh target copies.",
   modes: [...AUTHZ_ROUTE_ROWS.protocol_state.modes, MIXED_OP_RACE_MODE, PREREQUISITE_OMISSION_MODE],
 }
 
 /**
  * Whether the round's host twin custody is a `protocol_state` shape: prerequisite / mutual-race twins always, a
  * `race` twin pair when its arms carry host `mutationCanary` effect witnesses (a canary-free race is
- * `conservation_race`'s numeric-leaf shape).
+ * `economic_conservation`'s numeric-leaf shape).
  */
 const protocolTwins = (f: SealedRoundFacts): boolean =>
   f.twinKind === 'prerequisite' ||
