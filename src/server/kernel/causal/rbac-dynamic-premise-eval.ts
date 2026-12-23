@@ -1632,13 +1632,14 @@ export function validatedPremiseCalibration(
  *     is masked: the privileged record holds one non-null `F` = `P`, the actor's omits it, holds `null`, or holds a
  *     redacted string revealing neither a string `P` nor the marker (`****ab`). A disjoint summary projection sharing
  *     only the id is no field mask; `F` open to the actor in any of its reads of the target is an open field.
- *  2. Probe: a REST non-delete write on that target whose sealed request JSON carries the host readback marker as its
- *     one own `F` member, on a target that is not the actor's (no attested self id named, never minted by the actor).
+ *  2. Probe: a REST non-delete write on that target whose sealed request JSON writes a string holding the host readback
+ *     marker (`P-` + marker included) into its one own `F` member, no other member carrying the marker, on a target
+ *     that is not the actor's (no attested self id named, never minted by the actor).
  *  3. Quiet window: no write lands inside `[min(privileged read, actor read), probe]` but the probe and the host
  *     privileged control (`hasInterveningWindowMutation`), and no write at all, that control included, lands between
  *     the two reads (`writeSeparatesReads`: both reads observe one record state).
  *  4. Readback (`verifyFieldMaskReadback`): one privileged non-prober principal's before / after reads of the target
- *     record show a prior non-null `F` overwritten by exactly the marker (the shared marker custody, anon control and
+ *     record show a prior non-null `F` overwritten by exactly the written value (the shared marker custody, anon control and
  *     readback window run in the oracle's Stage 2 / 3 unchanged). A redacted mask also needs the prober's own read of
  *     the target after the probe still hiding the marker, and no read served to the prober holding it (`actorHidesMarker`).
  * Every arm is resolved from host custody by transcript id; an unresolved, unsealed, ambiguous (repeated key, cut body,
@@ -1853,13 +1854,21 @@ function sameRecord(pr: ResourceRecord, mr: ResourceRecord, field: string, id: s
   })
 }
 
-/** The prober's request JSON carries the marker as its one own `F` member (no second spelling anywhere in it). */
-function probeWritesField(ctx: Ctx, field: string): boolean {
+/**
+ * The string the prober's request JSON writes into its one own `F` member, holding the 128-bit host marker (`P-` +
+ * marker included), with no second spelling of `F` and no other member carrying the marker; else `null`.
+ */
+function probeWrittenField(ctx: Ctx, field: string): string | null {
   const body = ctx.v.requestPayload(ctx.pf)
   const marker = ctx.readbackMarker
-  if (marker === null || body.kind !== 'wire' || !isJsonRecord(body.json)) return false
-  const m = fieldMembers(body.json, field)
-  return m !== null && m.total === 1 && body.json[field] === marker
+  if (marker === null || body.kind !== 'wire' || !isJsonRecord(body.json)) return null
+  const json = body.json
+  const m = fieldMembers(json, field)
+  const v = json[field]
+  if (m === null || m.total !== 1 || typeof v !== 'string' || !v.includes(marker)) return null
+  return Object.keys(json).every(k => k === field || !stableJson(json[k]).includes(marker))
+    ? v
+    : null
 }
 
 /** Premise check (Stage 1): the field-mask differential, probe binding, non-self target and quiet window. */
@@ -1876,7 +1885,7 @@ function validateWriteFieldMask(p: WriteFieldMaskPremise, ctx: Ctx): DynamicChec
   )
     return no('field_mask_probe_unsupported', 'field mask binds a REST record write by its leaf id')
   const marker = ctx.readbackMarker
-  if (marker === null || !probeWritesField(ctx, field))
+  if (marker === null || probeWrittenField(ctx, field) === null)
     return no('field_mask_probe_unsupported', 'probe request must carry the host marker as F')
   const tx = indexTx(ctx.graph, ctx.transcript)
   const priv = getTx(tx, p.privReadId, ctx.probe.exchangeId),
@@ -1959,7 +1968,8 @@ function writeSeparatesReads(ctx: Ctx, a: FactExchange, b: FactExchange): boolea
 
 /**
  * Readback check (Stage 3, after the shared marker custody): one privileged non-prober principal's before / after reads
- * of the target record, the before holding a prior non-null `F`, the after exactly the marker in its one `F`.
+ * of the target record, the before holding a prior non-null `F`, the after exactly the probe's written marker value
+ * in its one `F`.
  */
 function verifyFieldMaskReadback(
   p: WriteFieldMaskPremise,
@@ -2008,7 +2018,10 @@ function verifyFieldMaskReadback(
   const prior = br.rec[field]
   if (prior === null || prior === undefined || stableJson(prior).includes(marker))
     return unbound('before read must hold a prior F')
-  if (ar.rec[field] !== marker) return unbound('after read must hold exactly the marker in F')
+  // The after read holds the probe's written `F` verbatim: a string carrying the marker (`P-` + marker included).
+  const written = probeWrittenField(ctx, field)
+  if (written === null || ar.rec[field] !== written)
+    return unbound('after read must hold exactly the written marker value in F')
   const tx = indexTx(ctx.graph, ctx.transcript)
   const alive = getTx(tx, p.memberAliveId, ctx.probe.exchangeId)
   const self = alive ? aliveSelfIds(alive, p, ctx) : null

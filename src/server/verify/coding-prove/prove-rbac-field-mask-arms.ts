@@ -81,6 +81,24 @@ export interface FieldMaskProbe extends Target {
   readonly marker: string | null
 }
 
+/**
+ * The round's `mutationCanary` plaintext the probe's resolved wire body actually carries. A round may mint a control
+ * marker beside the probe's own: exactly one mint in the body selects it; none or several (ambiguous) is `null`.
+ */
+export function probeMutationMarkerOf(
+  canaries: readonly { readonly kind: string; readonly plaintext: string }[],
+  body: string | undefined,
+): string | null {
+  if (body === undefined) return null
+  const carried = new Set(
+    canaries
+      .filter(c => c.kind === 'mutationCanary' && c.plaintext !== '' && body.includes(c.plaintext))
+      .map(c => c.plaintext),
+  )
+  const [only] = carried
+  return carried.size === 1 && only !== undefined ? only : null
+}
+
 /** The record id and marked field of a marker write on one item, else `null`. */
 function markedItemOf(
   probe: FieldMaskProbe,

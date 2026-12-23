@@ -76,7 +76,7 @@ export async function settleTenantWideRbac(
     smallDomainK6: (claim: CausalDeltaClaim) => settleRbacSmallDomainK6(core, state, claim),
   }
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const marker = state.canaries.find(c => c.kind === 'mutationCanary')
+  const marker = settlementMarkerMintOf(state.canaries, state.exchanges)
   const verdict = await settleProveIntraTenantRbac(
     deps,
     state.exchanges,
@@ -86,6 +86,21 @@ export async function settleTenantWideRbac(
   )
   // C93 M4: a peer pivot on bound peer owner custody retargets to a FRESH tenancy proof (never re-judged in-round).
   return rbacRoundResultOf(retargetPeerTenancy(verdict, state.canaries, n => core.onCounter?.(n)))
+}
+
+/**
+ * The round's `mutationCanary` mint the RBAC settlement judges: the sole mint (as before), or, when the round minted a
+ * control marker beside the probe's own, the one mint the round's tagged probe carried (none or several: no marker).
+ */
+function settlementMarkerMintOf(
+  canaries: readonly ProveCanaryMint[],
+  exchanges: readonly RecordedProveExchange[],
+): ProveCanaryMint | undefined {
+  const mints = canaries.filter(c => c.kind === 'mutationCanary')
+  if (mints.length <= 1) return mints[0]
+  const probe = exchanges.find(e => e.roleTag === 'probe')
+  const carried = probe === undefined ? [] : mints.filter(c => probe.usedHandles.includes(c.handle))
+  return carried.length === 1 ? carried[0] : undefined
 }
 
 /** The round-independent `intra_tenant_rbac` settlement inputs (the zero-send premise query reads exactly these). */
