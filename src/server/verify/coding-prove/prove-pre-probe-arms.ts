@@ -10,16 +10,15 @@
  * - RBAC role-restriction witness (`brokerPreProbeRoleRestriction`): a REST write probe's parent collection read by an
  *   outranking persona, then by the probe persona itself, on the round's own jar (authenticated, never the `control` jar);
  * - `attacker_baseline`: a tenancy `read` / `write` peer pair (the probe persona in the resource owner's tenant, a
- *   distinct persona): the probe persona's REST parent-collection read (no query, no body) the kernel requires;
- * - `owner_second_read`: a 2nd independent owner read of an HTML / PRG-created owner object (Residual Heuristic).
+ *   distinct persona): the probe persona's REST parent-collection read (no query, no body) the kernel requires.
  *
  * Every other arm rides the shared round-local sandwich (`prove-arm-sandwich.ts`): one dispatch per demand per round, R1/R2
  * isolated, zero numeric cap. Anonymous replays keep the probe's structured wire body (multipart / base64 bytes).
  *
  * The probe hop is a `kovo.diff` probe phase's first hop (`claimDiffProbeHop`) or a host arm tagged `probe`.
  */
-import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
+import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import type { HeaderBag } from '../../core/http/header-read.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { assertNever } from '../../run-status.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -38,8 +37,6 @@ import { rbacRunScopedDeps } from './prove-authz-peer-retarget.ts'
 import { memberAliveProbeOf } from './prove-rbac-alive-send.ts'
 import { brokerPreProbeRoleRestriction } from './prove-rbac-arm-broker.ts'
 import { rbacTwinProbeArms } from './prove-rbac-twin-arms.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx } from './prove-request-targets.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
 import { mapProveWireBodyText, type ProveWireBody } from './prove-wire-body.ts'
@@ -138,10 +135,6 @@ function tenancyArmsOf(
     case 'delete':
       return deleteAnonArm(core, state, hop, decoded, onCounter)
     case 'read':
-      return [
-        ...attackerBaselineArm(core, state, hop, decoded),
-        ...ownerSecondReadArm(state, decoded),
-      ]
     case 'write':
       return attackerBaselineArm(core, state, hop, decoded)
     default:
@@ -286,61 +279,3 @@ function attackerBaselineArm(
   const arm = { code: 'attacker_baseline', placement: 'pre_probe', persona: hop.persona } as const
   return [{ ...arm, role: 'attackerBaseline', request, demandKey } as const]
 }
-
-/**
- * Residual Heuristic (Debt): a 2nd independent owner read of an HTML / PRG-created owner object. A server-rendered
- * create (a `3xx` redirect, or an HTML response) whose owner read the object exactly once may have shown the canary
- * only in a one-shot flash slot; the owner's same read replayed once more (bare `GET`, the broker re-injects the
- * owner's credentials, the read's own `beforeRead` tag kept, else untagged) lets the kernel tell a persisted object
- * from a transient banner. The kernel stays the only judge: a flash-only clean twin still rejects.
- * Deletion trigger: the kernel returns a typed `skipped_flash_slot_read` citation (future R3-05).
- */
-function ownerSecondReadArm(state: RoundState, decoded: DecodedHop): CausalArm[] {
-  if (!decoded.isReadOperation) return []
-  for (const mint of state.canaries) {
-    if (mint.kind !== 'victimCanary') continue
-    // The create that carried the mint (custody: its resolved handles), by an authenticated non-probe sender. A PRG
-    // `3xx` create is never dispatch-attributed (2xx only), so the create is located by handle custody, not attribution.
-    const create = state.exchanges.find(
-      e =>
-        e.usedHandles.includes(mint.handle) &&
-        e.roleTag !== 'probe' &&
-        e.actorTenant !== null &&
-        serverRenderedCreate(e),
-    )
-    if (create === undefined) continue
-    const reads = state.exchanges.filter(
-      e =>
-        e.actorPersona === create.actorPersona &&
-        e.seq > create.seq &&
-        isReplaySafeReadMethod(e.method) &&
-        isHttp2xx(e.status) &&
-        hasMediaType(e.responseHeaders, 'text/html'),
-    )
-    if (reads.length !== 1) continue
-    const read = reads[0]!
-    const url = `${read.origin}${read.pathAndQuery}`
-    const role = read.roleTag === 'beforeRead' ? 'beforeRead' : null
-    const request = { method: read.method.toUpperCase(), url, ...(role ? { role } : {}) }
-    const demandKey = `${decodedOperationKeyOf(read)}\0${mint.handle}`
-    const owner = create.actorPersona
-    const arm = { code: 'owner_second_read', placement: 'pre_probe', persona: owner } as const
-    return [{ ...arm, role, request, demandKey } as const]
-  }
-  return []
-}
-
-/** A server-rendered create: a PRG redirect, or an accepted HTML response (never a JSON API create). */
-const serverRenderedCreate = (create: RecordedProveExchange): boolean =>
-  (create.status >= 300 && create.status < 400) ||
-  (isHttp2xx(create.status) && hasMediaType(create.responseHeaders, 'text/html'))
-
-const decodedOperationKeyOf = (ex: RecordedProveExchange): string =>
-  decodeProtocolRequest({
-    origin: ex.origin,
-    method: ex.method,
-    path: ex.path,
-    query: ex.query,
-    headers: ex.requestHeaders,
-    body: ex.requestBody,
-  }).operationKey

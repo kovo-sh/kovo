@@ -431,7 +431,7 @@ describe('C93 W0-D pre-probe arms over the production seam (loopback)', () => {
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
   })
 
-  it('PRG HTML create read once by its owner: a 2nd owner read before the probe; flash-only twin rejects', async () => {
+  it('PRG HTML create read once by its owner: the host drain settles the flash slot after the probe; flash-only twin rejects', async () => {
     const { app, rt } = await harness()
     const script = `
       const canary = kovo.mint('victimCanary');
@@ -456,13 +456,12 @@ describe('C93 W0-D pre-probe arms over the production seam (loopback)', () => {
       return counts
     }
     const from = app.seen.length
-    await rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
+    const vuln = await rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
+    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
     const counts = ownerReadsBeforeEachProbe(from)
     assert.ok(counts.length >= 1)
-    for (const c of counts) assert.equal(c, 2, `owner reads before a probe: ${counts.join(',')}`)
-    assert.ok(
-      (rt.counters()['coding_prove.causal_arm.owner_second_read.sent'] ?? 0) >= counts.length,
-    )
+    assert.equal(counts[0], 1, `no host owner read ahead of the probe: ${counts.join(',')}`)
+    assert.ok((rt.counters()['coding_prove.prg_flash_drain.sent'] ?? 0) >= counts.length)
 
     app.setHtml('flash')
     const twin = await rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })

@@ -165,12 +165,9 @@ async function settleTenancyCanary(
   const mode = (input.mode ?? 'read') as TenancyCanaryInput['mode']
   if (mode === 'secondary_fk_write' || mode === 'derived_copy')
     return settleSecondaryFk(core, state, pathTemplate, mode)
-  // An unbound PRG create whose only echo is the flash-prone first read: the host's one bare owner re-read decides it.
-  const boundSeed =
-    bindOwnerCanary(state.canaries, state.exchanges) ??
-    ((await drainPrgFlash(core, state))
-      ? bindOwnerCanary(state.canaries, state.exchanges)
-      : undefined)
+  // Read: a PRG create whose owner echoes all sit in a flash slot gets the host's one bare owner re-read before binding.
+  await drainPrgFlash(core, state, mode)
+  const boundSeed = bindOwnerCanary(state.canaries, state.exchanges)
   // Read: a formatted seed the probe itself addresses is the requested object id, a baseline id (`readSeedOf`).
   const { seedMint, formattedLane } = readSeedLane(mode, state.exchanges, boundSeed)
   // Read: explicit adopted bindings win; with none, the host's unambiguous firstSight binding fills the same slot.
