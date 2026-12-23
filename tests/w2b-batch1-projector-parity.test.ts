@@ -162,7 +162,10 @@ describe('live projector settlement', () => {
       assert.equal(clean.confirmed, false, 'a clean twin never confirms')
       assert.equal(clean.reasonCode, c.cleanReason, JSON.stringify(clean))
       assert.equal(clean.receiptId, undefined)
-      assert.ok((rt.counters()[counter] ?? 0) >= dispatched + 3, 'both rounds + the twin dispatched')
+      assert.ok(
+        (rt.counters()[counter] ?? 0) >= dispatched + 3,
+        'both rounds + the twin dispatched',
+      )
     })
 })
 

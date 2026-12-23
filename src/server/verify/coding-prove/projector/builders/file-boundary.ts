@@ -139,7 +139,7 @@ export const settle: ProjectorSettle = settleThroughProjector('file_boundary', c
 function custodyOf({ core, state, input }: ProjectorSettlementContext): FileBoundaryCustody {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const reject: Reject = (code, why) => ({
-    kind: 'rejected',
+    kind: 'settled',
     result: rejectedSettlement(pathTemplate, code, why, 'file_boundary'),
   })
   const mode = fileBoundaryModeOf(input.mode)
@@ -257,7 +257,7 @@ function writeModeCustody(
       'Call kovo.mint("fsSnapshot") before the benignControl slot, between benignControl and variant, and after variant.'
     const path = normalizePathTemplate(variant.path)
     return {
-      kind: 'rejected',
+      kind: 'settled',
       result: rejectedSettlement(path, 'missing_fs_snapshots', why, 'file_boundary'),
     }
   }

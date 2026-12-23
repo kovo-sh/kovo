@@ -185,7 +185,11 @@ describe('file_boundary rejections carry the fsSentinel repair', () => {
           /pass the narrowest directory the target actually serves/.test(err.message),
       )
       // Nothing was planted: settlement sees no sentinel at all.
-      const out = settleFileBoundary({ core, state, input: { oracle: 'file_boundary', script: '' } })
+      const out = settleFileBoundary({
+        core,
+        state,
+        input: { oracle: 'file_boundary', script: '' },
+      })
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, 'missing_fs_sentinel')
     } finally {

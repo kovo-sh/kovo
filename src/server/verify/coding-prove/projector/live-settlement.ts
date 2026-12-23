@@ -35,14 +35,14 @@ type LiveProjectors = {
   }
 }
 
-/** A builder's reading of the round: sealed custody plus its verdict relay, or a rejection before any kernel call. */
+/** A builder's reading of the round: sealed custody plus its verdict relay, or the round settled before any kernel call. */
 export type LiveCustody<C, V> =
   | {
       readonly kind: 'sealed'
       readonly custody: C
       readonly relay: (verdict: V) => RoundExecutionResult
     }
-  | { readonly kind: 'rejected'; readonly result: RoundExecutionResult }
+  | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
 
 /** Settle a round through `family`'s projector over the custody `build` seals from the host's records. */
 export function settleThroughProjector<F extends LiveFamily>(
@@ -53,7 +53,7 @@ export function settleThroughProjector<F extends LiveFamily>(
 ): ProjectorSettle {
   return ctx => {
     const built = build(ctx)
-    if (built.kind === 'rejected') return built.result
+    if (built.kind === 'settled') return built.result
     const projectors: LiveProjectors = GENERATED_ORACLE_PROJECTORS
     const out = projectors[family].project({
       facts: [],

@@ -43,7 +43,7 @@ type SignedUrlCustody = LiveCustody<
 
 export const settle: ProjectorSettle = settleThroughProjector('signed_url_upload_policy', custodyOf)
 
-const rejected = (result: RoundExecutionResult): SignedUrlCustody => ({ kind: 'rejected', result })
+const settled = (result: RoundExecutionResult): SignedUrlCustody => ({ kind: 'settled', result })
 
 const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -101,7 +101,7 @@ function custodyOf({ core, state, input }: ProjectorSettlementContext): SignedUr
     'probe',
   )
   if (!probe) {
-    return rejected(
+    return settled(
       withRejectFacts(
         rejectedSettlement(
           pathTemplate,
@@ -114,7 +114,7 @@ function custodyOf({ core, state, input }: ProjectorSettlementContext): SignedUr
     )
   }
   if (core.evidence.kind === 'recorded' && !core.evidence.recordedIds.has(probe.exchangeId)) {
-    return rejected(
+    return settled(
       rejectedSettlement(
         normalizePathTemplate(probe.path),
         'evidence_not_in_fact_log',
@@ -132,7 +132,7 @@ function custodyOf({ core, state, input }: ProjectorSettlementContext): SignedUr
   const resolvedPath = normalizePathTemplate(probe.path)
   if (!attestation.attested) {
     // A located handler lacking the minted bucket fails the same in-scope-bucket premise the kernel would.
-    return rejected(
+    return settled(
       rejectedSettlement(
         resolvedPath,
         attestation.gap === 'bucket'

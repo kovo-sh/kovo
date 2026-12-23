@@ -4,7 +4,11 @@
  * Every settlement module, keyed by its snake_case settlement arm (sorted): the pure projector builders
  * `projector/builders/<name>.ts` and the flat route settlements `oracles/<name>.settle.ts`.
  */
-import type { ProjectorSettlementIndex, RouteSettlementIndex } from '../oracle-module-contract.ts'
+import type {
+  ArmSettlementTable,
+  ProjectorSettlementIndex,
+  RouteSettlementIndex,
+} from '../oracle-module-contract.ts'
 import { settle as file_boundary_settle } from '../projector/builders/file-boundary.ts'
 import { settle as signed_url_upload_policy_settle } from '../projector/builders/signed-url-upload-policy.ts'
 import { settle as auth_state_machine_settle } from './auth-state-machine.settle.ts'
@@ -39,7 +43,7 @@ const ROUTE_SETTLEMENTS = {
   timing_dose: timing_dose_settle,
 } satisfies RouteSettlementIndex
 
-/** The arms `prove-host-settlement.ts` still settles through a route settlement. */
+/** The arms still settled through a route settlement. */
 export const GENERATED_ROUTE_SETTLEMENTS = Object.freeze(ROUTE_SETTLEMENTS)
 
 const PROJECTOR_SETTLEMENTS = {
@@ -47,5 +51,11 @@ const PROJECTOR_SETTLEMENTS = {
   signed_url_upload_policy: signed_url_upload_policy_settle,
 } satisfies ProjectorSettlementIndex
 
-/** The arms `prove-host-settlement.ts` settles synchronously through their pure oracle projector. */
+/** The arms settled synchronously through their pure oracle projector. */
 export const GENERATED_PROJECTOR_SETTLEMENTS = Object.freeze(PROJECTOR_SETTLEMENTS)
+
+/** Every arm's one settlement, the table `prove-host-settlement.ts` dispatches (an unclaimed arm is a tsc error). */
+export const GENERATED_ARM_SETTLEMENTS: ArmSettlementTable = Object.freeze({
+  ...GENERATED_ROUTE_SETTLEMENTS,
+  ...GENERATED_PROJECTOR_SETTLEMENTS,
+})

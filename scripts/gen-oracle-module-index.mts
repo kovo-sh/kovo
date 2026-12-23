@@ -43,8 +43,8 @@
  *     `export const projector = <builder>({ family: '<family>', ... })`, `<builder>` one of `PROJECTOR_BUILDERS`
  *     (`defineSlotProjector`, `defineIdSlotProjector`, `defineGraphProjector`), whose `family` literal is its file
  *     name.
- * `prove-host-settlement.ts` merges both settlement indexes into the exhaustive `ArmSettlementTable`: an arm neither one
- * claims is a tsc error.
+ * `GENERATED_ARM_SETTLEMENTS` merges both settlement indexes into the exhaustive `ArmSettlementTable`: an arm neither
+ * one claims is a tsc error.
  *
  * Usage:
  *   node scripts/gen-oracle-module-index.mts --check   # verify both committed outputs are fresh (default)
@@ -517,7 +517,11 @@ export function renderSettlementsIndex({
     ' * Every settlement module, keyed by its snake_case settlement arm (sorted): the pure projector builders',
     ' * `projector/builders/<name>.ts` and the flat route settlements `oracles/<name>.settle.ts`.',
     ' */',
-    importLine('ProjectorSettlementIndex, RouteSettlementIndex', CONTRACT_IMPORT, true),
+    'import type {',
+    '  ArmSettlementTable,',
+    '  ProjectorSettlementIndex,',
+    '  RouteSettlementIndex,',
+    `} from '${CONTRACT_IMPORT}'`,
     ...projectorSettlements.map(r =>
       importLine(`settle as ${r.key}_settle`, `../projector/builders/${r.file}`, false),
     ),
@@ -529,7 +533,7 @@ export function renderSettlementsIndex({
       'RouteSettlementIndex',
     ),
     '',
-    '/** The arms `prove-host-settlement.ts` still settles through a route settlement. */',
+    '/** The arms still settled through a route settlement. */',
     'export const GENERATED_ROUTE_SETTLEMENTS = Object.freeze(ROUTE_SETTLEMENTS)',
     '',
     ...satisfiesLiteral(
@@ -538,8 +542,14 @@ export function renderSettlementsIndex({
       'ProjectorSettlementIndex',
     ),
     '',
-    '/** The arms `prove-host-settlement.ts` settles synchronously through their pure oracle projector. */',
+    '/** The arms settled synchronously through their pure oracle projector. */',
     'export const GENERATED_PROJECTOR_SETTLEMENTS = Object.freeze(PROJECTOR_SETTLEMENTS)',
+    '',
+    "/** Every arm's one settlement, the table `prove-host-settlement.ts` dispatches (an unclaimed arm is a tsc error). */",
+    'export const GENERATED_ARM_SETTLEMENTS: ArmSettlementTable = Object.freeze({',
+    '  ...GENERATED_ROUTE_SETTLEMENTS,',
+    '  ...GENERATED_PROJECTOR_SETTLEMENTS,',
+    '})',
     '',
   ].join('\n')
 }
