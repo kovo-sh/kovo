@@ -5,7 +5,7 @@
  * ref-amplified, or dangling-ref streams never read as `success` data.
  */
 import { authWireGrammarSink } from './auth-sink-custody.ts'
-import { bareNavigationDirective } from './flight-row-classify.ts'
+import { bareNavigationDirective, navigationMembers } from './flight-row-classify.ts'
 import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
 import { type HeaderBag, hasMediaType, headerCI, isVolatileTransportHeader } from './header-read.ts'
 import {
@@ -366,7 +366,11 @@ function classifyFlightObjectRow(
     }
   }
 
-  if (!hasAnyError) return 'data'
+  // A mixed row carrying an auth-sink navigation member is ambiguous (denial or data): fail closed, never served data.
+  if (!hasAnyError)
+    return navigationMembers(obj).some(t => isAuthRedirectTarget(t, requestOrigin))
+      ? 'error'
+      : 'data'
   if (explicitlySucceeded || hasNonEmptyDataPayload(obj)) return 'error'
   return hasExplicitAuthSignal ? 'auth_denial' : 'error'
 }

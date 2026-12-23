@@ -2,7 +2,8 @@
  * Structural Flight row shapes (pure, zero I/O). A bare navigation-directive row is an object whose ONLY substantive
  * member is a string that is strictly an absolute `http(s)://` URL or a root-relative `/...` path: its member name is
  * never read (no redirect-key vocabulary), and a bare word (`{"name":"alice"}`) is never resolved as a relative
- * reference, so ordinary data rows keep their data semantics.
+ * reference, so ordinary data rows keep their data semantics. A mixed row is never a directive, but its navigation
+ * members ({@link navigationMembers}) still bound it: an auth-sink member beside other payload is never served data.
  */
 
 /** Absent / empty members carry no payload beside the directive (`null`, `''`, `[]`, `{}`). */
@@ -32,4 +33,15 @@ export function bareNavigationDirective(row: Readonly<Record<string, unknown>>):
     target = value.trim()
   }
   return target !== null && isNavigationReference(target) ? target : null
+}
+
+/** Every top-level string member that is strictly a navigation reference (member names are never read). */
+export function navigationMembers(row: Readonly<Record<string, unknown>>): string[] {
+  const targets: string[] = []
+  for (const value of Object.values(row)) {
+    if (typeof value !== 'string') continue
+    const target = value.trim()
+    if (isNavigationReference(target)) targets.push(target)
+  }
+  return targets
 }
