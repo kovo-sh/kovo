@@ -22,7 +22,13 @@ import {
   stepUpContractCustodyRequest,
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
-import { STEP_UP_FACTOR_TWIN_GAP, stepUpFactorTwinAttested } from '../inline/step-up-factor-twin.ts'
+import {
+  STEP_UP_FACTOR_TWIN_GAP,
+  stepUpFactorFields,
+  stepUpFactorTwinOf,
+  UNTAGGED_STEP_UP_ARM,
+  type StepUpFactorTag,
+} from '../inline/step-up-factor-twin.ts'
 import {
   STEP_UP_IN_SESSION_ARMS,
   STEP_UP_SESSION_ELEVATION_CONTRACT,
@@ -336,7 +342,7 @@ function sessionElevationArmOf(
   ex: RecordedRoundExchange,
   jarFact: AuthJarTransitionFact,
   afterPrincipal: string | null,
-  stepUpFactor?: 'invalid' | 'omitted',
+  tag: StepUpFactorTag,
 ): StepUpArm {
   const base = timedArmOf(core, state, ex)
   const fact = factLog.getExchange(ex.exchangeId)
@@ -369,7 +375,7 @@ function sessionElevationArmOf(
     ...(resJson !== undefined ? { responseJson: resJson } : {}),
     principalId,
     credentialFingerprint,
-    ...(stepUpFactor ? { stepUpFactor } : {}),
+    ...stepUpFactorFields(tag),
   }
 }
 
@@ -431,7 +437,8 @@ function shapeSessionElevation(
   const probeFact = factLog.getExchange(probe.exchangeId)
   if (!wrongFact) return unsealedTranscriptGap(wrong.exchangeId)
   if (!probeFact) return unsealedTranscriptGap(probe.exchangeId)
-  if (!stepUpFactorTwinAttested(wrongFact, probeFact)) {
+  const twin = stepUpFactorTwinOf(wrongFact, probeFact)
+  if (twin.kind === 'unattested') {
     const subGap = armTargetMismatchOf(contract[0]!, state.exchanges, 'wrongFactor')
     return { reasonCode: 'missing_protocol_state_custody', gap: STEP_UP_FACTOR_TWIN_GAP, subGap }
   }
@@ -444,8 +451,8 @@ function shapeSessionElevation(
     }
   }
   const afterPrincipal = resolveElevatedPrincipal(core, identityPath, enroll, before, after)
-  const arm = (ex: RecordedRoundExchange, factor?: 'invalid' | 'omitted') =>
-    sessionElevationArmOf(core, state, factLog, ex, sealed.fact, afterPrincipal, factor)
+  const arm = (ex: RecordedRoundExchange, tag: StepUpFactorTag = UNTAGGED_STEP_UP_ARM) =>
+    sessionElevationArmOf(core, state, factLog, ex, sealed.fact, afterPrincipal, tag)
   // Every round hop (the 7 cited arms included) must hold a sealed fact-log row: an arm shaped from the script view
   // alone could hide the intervening write the kernel's order checks look for.
   const transcript = sealedTranscript(state.exchanges, ex =>
@@ -458,11 +465,11 @@ function shapeSessionElevation(
       effect: 'session_elevation',
       statePath: [...statePath],
       enrollmentWitness: arm(enroll),
-      wrongFactorControl: arm(wrong, 'invalid'),
+      wrongFactorControl: arm(wrong, { kind: 'invalid', twin }),
       wrongFactorReadback: arm(wrongRb),
       unauthControl: arm(unauth),
       beforeStateReadback: arm(before),
-      factorlessProbe: arm(probe, 'omitted'),
+      factorlessProbe: arm(probe, { kind: 'omitted' }),
       afterStateReadback: arm(after),
       transcript: transcript.facts,
     },

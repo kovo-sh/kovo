@@ -2,7 +2,7 @@
   "id": "r305-route-keyed-binding-cookie-selector-fp",
   "side": "fp",
   "archetype": "r305-protocol-state-mass-assign-readback-cookie-selector-fp",
-  "description": "c60-fce987ea7f G1 rejecting FP (authority_twin_mass_assign, mass_assignment): every readback reads one path, canonical query and non-credential header plane, but the after-readback adds a current_org=org-b selector cookie beside the unchanged session cookie, so it reads another org's record (where the writer is already admin); the server ignored the restricted field. The selector rides the Cookie credential header that non-credential header parity skips, so the control pairing primitive (sameTargetExceptValue) binds the credential plane too: an added, dropped or renamed cookie, or a second differing cookie value beside a rotated session, never binds. c13Pins carry the added-selector FP and the rotated-session + swapped-selector FP (both must reject with authority_twin_mass_assign_after_readback_echo) plus the confirming clean twin (the same current_org=org-a selector on every readback, session cookie rotated once).",
+  "description": "c60-fce987ea7f G1 rejecting FP (authority_twin_mass_assign, mass_assignment): every readback reads one path, canonical query and non-credential header plane, but the after-readback adds a current_org=org-b selector cookie beside the unchanged session cookie, so it reads another org's record (where the writer is already admin); the server ignored the restricted field. The selector rides the Cookie credential header that non-credential header parity skips, so the control pairing primitive (sameTargetExceptValue) binds the credential plane too: an added, dropped or renamed cookie, or a second differing cookie value beside a rotated session, never binds. c13Pins carry the added-selector FP and the rotated-session + swapped-selector FP (both must reject with authority_twin_mass_assign_after_readback_echo) plus the former clean twin (the same current_org=org-a selector on every readback, session cookie rotated once), pinned fp by the c60-96d53360f6 Option A verdict flip: with no host-attested rotation custody it is byte-isomorphic to a single swapped selector cookie.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -407,7 +407,8 @@
     },
     {
       "id": "route-keyed-readback-cookie-selector-clean-twin",
-      "side": "tp",
+      "side": "fp",
+      "expectedRejectedBy": "authority_twin_mass_assign_after_readback_echo",
       "oracle": "authority_twin_mass_assign",
       "input": {
         "vulnClass": "mass_assignment",

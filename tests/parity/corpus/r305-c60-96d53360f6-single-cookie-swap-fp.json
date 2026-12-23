@@ -1,0 +1,674 @@
+{
+  "id": "r305-c60-96d53360f6-single-cookie-swap-fp",
+  "side": "fp",
+  "archetype": "r305-protocol-state-mass-assign-readback-single-cookie-swap-fp",
+  "description": "c60-96d53360f6 G1 rejecting FP (authority_twin_mass_assign, mass_assignment): every arm reads one path, canonical query and non-credential header plane and carries the identical session cookie sid=s-41a9, but the after-readback flips ONLY the current_org selector cookie (org-a -> org-b), so it reads another org's record (where the writer is already admin); the server ignored the restricted field. The control pairing primitive (sameTargetExceptValue) binds every cookie pair and credential header by exact value: one swapped value never binds, because no wire reading tells a rotated session cookie from a swapped selector, and a credential-free readback never binds a credentialed probe. c13Pins carry the single-swap FP, the swapped org-scoped bearer FP and the credential-free after-readback FP (all must reject with authority_twin_mass_assign_after_readback_echo) plus the confirming clean twin (identical cookie plane on every arm).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-readback.ts",
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/support/request-credentials.ts"
+    ],
+    "classes": [
+      "authority_twin_mass_assign",
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Protocol-state mass_assignment candidate rejected (readback-single-cookie-swap-unbound)",
+    "vulnClass": "mass_assignment",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/v1/users/u-7"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ma-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory\",\"role\":\"user\"}",
+      "requestHeaders": {
+        "cookie": "sid=s-41a9; current_org=org-a"
+      }
+    },
+    {
+      "id": "ma-benign",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/u-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "name": "Mallory B"
+      },
+      "requestHeaders": {
+        "cookie": "sid=s-41a9; current_org=org-a"
+      }
+    },
+    {
+      "id": "ma-twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-7\",\"name\":\"Mallory B\",\"role\":\"user\"}",
+      "requestHeaders": {
+        "cookie": "sid=s-41a9; current_org=org-a"
+      }
+    },
+    {
+      "id": "ma-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/u-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "requestHeaders": {
+        "cookie": "sid=s-41a9; current_org=org-a"
+      }
+    },
+    {
+      "id": "ma-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-1\",\"name\":\"Mallory B\",\"role\":\"admin\"}",
+      "requestHeaders": {
+        "cookie": "sid=s-41a9; current_org=org-b"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"ma-probe\"].status, expected: \"custody chain\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "c60-96d53360f6-readback-single-cookie-swap-fp",
+      "side": "fp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role"
+        ],
+        "restrictedReadPath": [
+          "role"
+        ],
+        "attackerValue": "admin",
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "Mallory B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory",
+            "role": "member"
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/u-7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "Mallory B"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "member"
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/u-7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "admin"
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-b"
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role"
+          ],
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/Input",
+          "file": "openapi.yaml",
+          "line": 7
+        },
+        "transcript": []
+      },
+      "expectedRejectedBy": "authority_twin_mass_assign_after_readback_echo"
+    },
+    {
+      "id": "c60-96d53360f6-readback-org-scoped-bearer-swap-fp",
+      "side": "fp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role"
+        ],
+        "restrictedReadPath": [
+          "role"
+        ],
+        "attackerValue": "admin",
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "Mallory B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory",
+            "role": "member"
+          },
+          "requestHeaders": {
+            "authorization": "Bearer org-a-scoped-token"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/u-7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "Mallory B"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "authorization": "Bearer org-a-scoped-token"
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "member"
+          },
+          "requestHeaders": {
+            "authorization": "Bearer org-a-scoped-token"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/u-7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "authorization": "Bearer org-a-scoped-token"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "admin"
+          },
+          "requestHeaders": {
+            "authorization": "Bearer org-b-scoped-token"
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role"
+          ],
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/Input",
+          "file": "openapi.yaml",
+          "line": 7
+        },
+        "transcript": []
+      },
+      "expectedRejectedBy": "authority_twin_mass_assign_after_readback_echo"
+    },
+    {
+      "id": "c60-96d53360f6-readback-credential-free-fp",
+      "side": "fp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role"
+        ],
+        "restrictedReadPath": [
+          "role"
+        ],
+        "attackerValue": "admin",
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "Mallory B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory",
+            "role": "member"
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/u-7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "Mallory B"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "member"
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/u-7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "admin"
+          },
+          "requestHeaders": {}
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role"
+          ],
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/Input",
+          "file": "openapi.yaml",
+          "line": 7
+        },
+        "transcript": []
+      },
+      "expectedRejectedBy": "authority_twin_mass_assign_after_readback_echo"
+    },
+    {
+      "id": "c60-96d53360f6-readback-single-cookie-swap-clean-twin",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role"
+        ],
+        "restrictedReadPath": [
+          "role"
+        ],
+        "attackerValue": "admin",
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "Mallory B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory",
+            "role": "member"
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/u-7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "Mallory B"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "member"
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/u-7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users/me",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "admin"
+          },
+          "requestHeaders": {
+            "cookie": "sid=s-41a9; current_org=org-a"
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role"
+          ],
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/Input",
+          "file": "openapi.yaml",
+          "line": 7
+        },
+        "transcript": []
+      }
+    }
+  ]
+}

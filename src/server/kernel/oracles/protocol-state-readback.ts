@@ -34,6 +34,12 @@ export interface ProtocolReadArm extends H.ProtocolExchange {
   /** Prove-host event-order stamps (`prove-host-order.ts`); absent or `null` = unstamped (never fabricated). */
   readonly sentOrder?: number | null
   readonly doneOrder?: number | null
+  /**
+   * Host-attested factor carrier header name(s) this arm presents beyond its probe (a step-up wrong-factor control's
+   * one wire-attested factor header, `stepUpFactorTwinOf`); absent = none. They ride this arm's credential plane as
+   * attested custody, the only header a `denied_control` may add (`credentialPlaneMatch` `control_subset`).
+   */
+  readonly attestedFactorHeaders?: readonly string[]
 }
 export type ReadArm = ProtocolReadArm | null | undefined
 
@@ -83,6 +89,18 @@ export function controlArmBound(
     principal,
   })
 }
+
+/**
+ * `ctrl` is the accepted same-origin `validCsrfControl` of the cross-origin `probe` (`csrf_valid_control`: the
+ * `controlArmBound` `same` pairing with the browser-ambient framing a same-origin page adds left free). Never for a
+ * denied control.
+ */
+export function csrfValidControlBound(probe: ProtocolReadArm, ctrl: ProtocolReadArm): boolean {
+  if (decodeOp(probe).isBatch || decodeOp(ctrl).isBatch) return false
+  return sameTargetExceptValue(armPlanes(probe), armPlanes(ctrl), CSRF_VALID_CONTROL)
+}
+
+const CSRF_VALID_CONTROL = Object.freeze({ kind: 'csrf_valid_control' } as const)
 
 /** c60-fce987ea7f G2: `benign` writes `probe`'s exact target (every plane, credentials included) with another body. */
 export const benignWriteBound = (probe: ProtocolReadArm, benign: ProtocolReadArm): boolean =>
@@ -200,10 +218,14 @@ function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
     method: ex.method,
     pathAndQuery: ex.pathAndQuery,
     // r305-pmr-6e0df3405a6e review: a `null` header record is an unobserved plane (fails closed), never an empty one.
+    // c60-96d53360f6: only host-attested factor carriers are custody; any other added header stays a selector mismatch.
     headers:
       ex.requestHeaders === null
         ? null
-        : { requestHeaders: ex.requestHeaders ?? {}, attestedAuthHeaders: [] },
+        : {
+            requestHeaders: ex.requestHeaders ?? {},
+            attestedAuthHeaders: ex.attestedFactorHeaders ?? [],
+          },
     body,
   }
 }

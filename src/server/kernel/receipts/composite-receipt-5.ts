@@ -1,7 +1,7 @@
 import { isHttpAuthDenied, isHttpDeniedOrNotFound } from '../fact-graph/predicates.ts'
 import * as HO from '../support/host-order.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
-import { sameTargetExceptValue, type SealedRequestPlanes } from '../support/evidence-binding.ts'
+import { entryRequestPlanes, sameTargetExceptValue } from '../support/evidence-binding.ts'
 import {
   deriveHostDualTenantRawInput,
   isBoundModeAReplay,
@@ -74,27 +74,17 @@ import {
 } from './composite-receipt-1.ts'
 import type { ReceiptCtx } from './composite-receipt-3.ts'
 
-/** A pre-chain denied control: the terminal probe's own principal and exact object, another operation on it. */
-const DENIED_PRE_CHAIN = Object.freeze({ kind: 'any_operation', principal: 'same' } as const)
-/** A post-chain readback: the terminal object read by any principal (the readback's reader binds elsewhere). */
-const READBACK = Object.freeze({ kind: 'any_operation', principal: 'other' } as const)
-
 /**
- * The sealed request planes of a transcript entry (its request-target, never the `route` template). An entry without
- * its own origin is the hop target's (the family's origin rule); `null` headers = unrecorded (fails closed). The body
- * stays unread here (`any_operation` is body-free): a body-addressed GraphQL / RPC entry binds its decoded operation
- * and arguments through {@link envelopeBinds}, over the codec's sealed decode (c60-fce987ea7f G4).
+ * A pre-chain denied control: the terminal probe's exact object, another operation on it, anonymous or the probe's own
+ * credential plane (`denied`: a control holding the terminal credential before the chain minted it carries none).
  */
-const entryRequestPlanes = (e: Ex, hopOrigin: string | null | undefined): SealedRequestPlanes => ({
-  origin: e.origin?.trim() ? e.origin : (hopOrigin ?? null),
-  method: e.step.method,
-  pathAndQuery: e.step.pathAndQuery ?? null,
-  headers:
-    e.step.requestHeaders === null
-      ? null
-      : { requestHeaders: e.step.requestHeaders ?? {}, attestedAuthHeaders: [] },
-  body: null,
-})
+const DENIED_PRE_CHAIN = Object.freeze({
+  kind: 'any_operation',
+  principal: 'denied',
+  body: 'same_method',
+} as const)
+/** A post-chain readback: the terminal object read by any principal (the readback's reader binds elsewhere). */
+const READBACK = Object.freeze({ kind: 'any_operation', principal: 'other', body: 'free' } as const)
 
 /**
  * c60-fce987ea7f G4: a structured-envelope (GraphQL / RPC) pair addresses one object only through its decoded
@@ -150,7 +140,9 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
   if (!c.rbIds.length) return no('Mode B requires a post-chain readback proving persisted impact.')
   const preSet = new Set(c.preIds),
     modeBRefs = termProbes.length ? termProbes : [modeBAnchor],
-    planes = (x: Ex) => entryRequestPlanes(x, c.termHop.target.origin)
+    // c60-96d53360f6 G4: the sealed planes carry each entry's request body, so a same-method one-shot REST control binds
+    // its body too (a GraphQL / RPC envelope also binds its decoded arguments through `envelopeBinds`).
+    planes = (x: Ex) => entryRequestPlanes(x, c.termHop.target.origin ?? null)
   const hasPre = c.preIds.some(id => {
     const e = c.exOf(id)!,
       eReq = decodeEntryRequest(e),

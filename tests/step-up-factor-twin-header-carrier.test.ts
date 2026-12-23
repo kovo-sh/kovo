@@ -10,9 +10,13 @@ import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { stepUpFactorTwinAttested } from '../src/server/verify/inline/step-up-factor-twin.ts'
+import { stepUpFactorTwinOf } from '../src/server/verify/inline/step-up-factor-twin.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+/** The twin attests iff the host reads a `field` or `header` factor carrier (`stepUpFactorTwinOf`). */
+const stepUpFactorTwinAttested = (...a: Parameters<typeof stepUpFactorTwinOf>): boolean =>
+  stepUpFactorTwinOf(...a).kind !== 'unattested'
 
 type Headers = Readonly<Record<string, string>>
 const req = (
@@ -40,6 +44,14 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
     ] as const
     for (const [wrong, probe] of pairs)
       assert.equal(stepUpFactorTwinAttested(wrong, probe), true, JSON.stringify(wrong))
+    // The host hands the kernel the one attested lowercase carrier name (a body / query factor names none).
+    const header = stepUpFactorTwinOf(req({ 'X-OTP': '000000' }), req({}))
+    assert.deepEqual(header, { kind: 'header', name: 'x-otp' })
+    const field = stepUpFactorTwinOf(req({}, '{"r":"x","otp":"000000"}'), req({}))
+    assert.deepEqual(field, { kind: 'field' })
+    assert.deepEqual(stepUpFactorTwinOf(req({ 'x-tenant-id': 't2' }), req({})), {
+      kind: 'unattested',
+    })
   })
 
   it('never attests a credential, session, anti-forgery or request-shaping header difference', () => {

@@ -14,8 +14,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { stepUpFactorTwinAttested } from '../src/server/verify/inline/step-up-factor-twin.ts'
+import { stepUpFactorTwinOf } from '../src/server/verify/inline/step-up-factor-twin.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+/** The twin attests iff the host reads a `field` or `header` factor carrier (`stepUpFactorTwinOf`). */
+const stepUpFactorTwinAttested = (...a: Parameters<typeof stepUpFactorTwinOf>): boolean =>
+  stepUpFactorTwinOf(...a).kind !== 'unattested'
 
 type Variant = 'nostep' | 'vuln' | 'clean'
 const MEMBER_SID = 'member-session-5b2e81c04f9d7a36'

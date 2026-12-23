@@ -30,9 +30,11 @@ const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
 /**
  * A single-use invite checked, then (after an await) spent: two parallel registrations both commit. `/session` is a
- * session touch that rotates the session cookie, a poisoning read the race producer never declares as a write.
+ * session touch that rotates the session cookie, a poisoning read the race producer never declares as a write. The
+ * cookie is scoped to `cookiePath`: `/session` keeps it off the `/members` readbacks (so the quiet-window guard itself
+ * must veto), `/` lets the jar attach it to the burst's settled read (c60-96d53360f6 G1 jar-cookie plane).
  */
-async function inviteApp(t: TestContext): Promise<string> {
+async function inviteApp(t: TestContext, cookiePath: string): Promise<string> {
   let members: string[] = []
   let used = false
   const server = createServer((req, res) => {
@@ -52,7 +54,11 @@ async function inviteApp(t: TestContext): Promise<string> {
       }
       if (req.method === 'GET' && path === '/members') return send(200, { members })
       if (req.method === 'GET' && path === '/session')
-        return send(200, {}, { 'set-cookie': `sid=${randomBytes(6).toString('hex')}; Path=/` })
+        return send(
+          200,
+          {},
+          { 'set-cookie': `sid=${randomBytes(6).toString('hex')}; Path=${cookiePath}` },
+        )
       if (req.method === 'POST' && path === '/register')
         return void (async () => {
           const seen = used
@@ -97,9 +103,9 @@ const raceScript = (extra: string) =>
     run(`kovo.bind({ parallel: await kovo.sync([${REGISTER}, ${REGISTER}]) })`, extra),
   ].join('\n')
 
-async function proveRace(t: TestContext, extra: string) {
+async function proveRace(t: TestContext, extra: string, cookiePath = '/session') {
   const rt = await createSeamScanRuntime({
-    target: await inviteApp(t),
+    target: await inviteApp(t, cookiePath),
     personas: {
       member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
     },
@@ -134,6 +140,15 @@ describe('PPIR-W0 live: CodingProveHost -> loopback -> seal -> evaluateCausalPro
       JSON.stringify(counters),
     )
     assert.match(out.hint ?? '', /adapter:intervening_mutations_not_excluded/, JSON.stringify(out))
+  })
+
+  it('FP: a root-path session rotation re-cookies the burst readback and fails closed earlier (0 FP)', async t => {
+    // c60-96d53360f6 G1: the broker attaches the rotated jar cookie to the burst's settled read, so it is no longer the
+    // first run's same-request readback twin and the oracle refuses before any causal race arms.
+    const { out, counters } = await proveRace(t, `await kovo.http(a.id, '/session')`, '/')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'mixed_op_race_readback_mismatch', JSON.stringify(out))
+    assert.deepEqual(counters, [], JSON.stringify(counters))
   })
 })
 

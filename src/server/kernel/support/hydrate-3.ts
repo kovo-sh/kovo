@@ -10,11 +10,12 @@ import {
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
+import { restReadbackOnTarget } from './evidence-binding.ts'
 import {
   sha256Hex,
   isBoundReadbackDelta,
-  isReadbackBoundToTarget,
   isReadbackOfNewlyCreatedEntity,
+  readbackRefsTargetEntity,
   selectHostBoundCryptoTargetTenant,
 } from '../invariants/crypto-forgery.ts'
 import {
@@ -865,6 +866,30 @@ function bearerActorOwnTenantsAndAuth(
   }
   return { ownTenants, authorizedInTarget }
 }
+/**
+ * c60-96d53360f6 G4: the replay's request-target less the query pairs carrying its own replayed signature artifact
+ * (the capability, never an object selector), dropped on both sides alike, so a readback of the signed object (with
+ * or without the signed query) binds on every other plane. Only a
+ * pair whose decoded value digests to the carried artifact drops; an ambiguous carrier or undecodable pair keeps all.
+ */
+function withoutReplayedArtifact(e: HEntry, plane: CarrierPlane): HEntry {
+  const pq = e.step.pathAndQuery
+  const at = pq?.indexOf('?') ?? -1
+  if (plane.kind !== 'carried' || !plane.artifact || !pq || at < 0) return e
+  const kept = pq
+    .slice(at + 1)
+    .split('&')
+    .filter(seg => {
+      const parsed = parseQueryPairs(`?${seg}`)
+      const value = parsed.kind === 'parsed' ? parsed.pairs[0]?.[1] : undefined
+      return value === undefined || sha256Hex(value.trim()) !== plane.artifact
+    })
+  const path = pq.slice(0, at)
+  return {
+    ...e,
+    step: { ...e.step, pathAndQuery: kept.length ? `${path}?${kept.join('&')}` : path },
+  }
+}
 export function hydrateCryptoScope(h: HCtx): void {
   const { out, idx } = h
   rolesOf(h, CRYPTO_ROLES)
@@ -909,7 +934,11 @@ export function hydrateCryptoScope(h: HCtx): void {
             hasEntryBody(rb) &&
             !isEntryStub(rb) &&
             !isMaskedReadPayload(rb.step.json, rb.step.body) &&
-            isReadbackBoundToTarget(rb, rE) &&
+            (restReadbackOnTarget(
+              withoutReplayedArtifact(rb, planes[2]),
+              withoutReplayedArtifact(rE, planes[2]),
+            ) ||
+              readbackRefsTargetEntity(rb, rE)) &&
             // c60-dcd72edc4a: a thin replay owns the delta only as the sole bound writer in host order (BH38).
             (!replayThin ||
               isBoundReadbackDelta(rb, rE, idx.entriesById) ||

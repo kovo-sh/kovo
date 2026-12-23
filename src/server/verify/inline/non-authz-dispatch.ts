@@ -22,7 +22,12 @@ import { type TimingDoseInput, type TimingDoseUnsat } from '../../kernel/oracles
 import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'
 import { raceArmRequestIdentity, type RaceTranscript } from './race-twin-request-identity.ts'
 import type { KernelRelayInput, KernelWitnessRelay } from './kernel-witness-relay.ts'
-import { stepUpFactorTwinAttested } from './step-up-factor-twin.ts'
+import {
+  stepUpFactorFields,
+  stepUpFactorTwinOf,
+  UNTAGGED_STEP_UP_ARM,
+  type StepUpFactorTag,
+} from './step-up-factor-twin.ts'
 import {
   evaluateProtocolStateOracle,
   settleAlgebraicEvalRound,
@@ -212,7 +217,7 @@ export function serialTwinRaceCustodyRequest(args: {
 
 /**
  * Host-recorded step-up arms. The factor tags are never taken from script role tags: they are stamped only when the
- * wire attests the wrong-factor control is the probe's request plus the presented factor (`stepUpFactorTwinAttested`).
+ * wire attests the wrong-factor control is the probe's request plus the presented factor (`stepUpFactorTwinOf`).
  */
 export interface StepUpCustodyArms {
   readonly effect: 'factor_removal' | 'resource_deletion' | 'secret_rotation' | 'identity_rebind'
@@ -231,7 +236,7 @@ export interface StepUpCustodyArms {
 function stepUpArmOf(
   f: Readonly<HostExchangeFact>,
   fingerprintOf: (persona: string | null) => string | null,
-  stepUpFactor?: 'invalid' | 'omitted',
+  tag: StepUpFactorTag = UNTAGGED_STEP_UP_ARM,
 ) {
   const requestJson = safeJsonParse<unknown>(f.rawRequestBody ?? '', undefined),
     responseJson = safeJsonParse<unknown>(f.rawResponseBody ?? '', undefined)
@@ -252,7 +257,7 @@ function stepUpArmOf(
     // Host wall-clock span: the kernel straddle veto needs it (seq is completion-ordered).
     startedAtMs: f.startedAt ?? null,
     endedAtMs: f.endedAt ?? null,
-    ...(stepUpFactor ? { stepUpFactor } : {}),
+    ...stepUpFactorFields(tag),
   }
 }
 
@@ -261,15 +266,17 @@ function stepUpArmOf(
  * tags are unattested (the wrong-factor control is not the probe's factor twin), so nothing reaches the kernel.
  */
 export function stepUpContractCustodyRequest(a: StepUpCustodyArms): NonAuthzCustodyRequest | null {
-  if (!stepUpFactorTwinAttested(a.wrongFactorControl, a.factorlessProbe)) return null
+  const twin = stepUpFactorTwinOf(a.wrongFactorControl, a.factorlessProbe)
+  if (twin.kind === 'unattested') return null
   const fp = a.credentialFingerprintOf
+  const [invalid, omitted] = [{ kind: 'invalid', twin } as const, { kind: 'omitted' } as const]
   // A cited arm's transcript copy carries the same host-attested factor tag, so no exchange has two factor readings.
-  const tagOf = (f: Readonly<HostExchangeFact>) =>
+  const tagOf = (f: Readonly<HostExchangeFact>): StepUpFactorTag =>
     f.exchangeId === a.wrongFactorControl.exchangeId
-      ? 'invalid'
+      ? invalid
       : f.exchangeId === a.factorlessProbe.exchangeId
-        ? 'omitted'
-        : undefined
+        ? omitted
+        : UNTAGGED_STEP_UP_ARM
   return {
     family: 'protocol_state',
     input: {
@@ -278,9 +285,9 @@ export function stepUpContractCustodyRequest(a: StepUpCustodyArms): NonAuthzCust
         effect: a.effect,
         statePath: [...a.statePath],
         beforeStateReadback: stepUpArmOf(a.beforeStateReadback, fp),
-        wrongFactorControl: stepUpArmOf(a.wrongFactorControl, fp, 'invalid'),
+        wrongFactorControl: stepUpArmOf(a.wrongFactorControl, fp, invalid),
         unauthControl: stepUpArmOf(a.unauthControl, fp),
-        factorlessProbe: stepUpArmOf(a.factorlessProbe, fp, 'omitted'),
+        factorlessProbe: stepUpArmOf(a.factorlessProbe, fp, omitted),
         afterStateReadback: stepUpArmOf(a.afterStateReadback, fp),
         transcript: a.transcript.map(f => stepUpArmOf(f, fp, tagOf(f))),
       },

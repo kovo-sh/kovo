@@ -2,7 +2,7 @@
   "id": "c13-fp-protocol-bh76-review3-bool-caster-header-echo",
   "side": "fp",
   "archetype": "c13-protocol-state-bh76-review3-bool-caster-header-echo-fp",
-  "description": "Third R3-05 review of BH76 (authority_twin_mass_assign after-readback reflection). The typed-scalar header veto coerced booleans only as true/false/1/0, but common string-to-boolean casters (Go ParseBool, Python strtobool, Spring, Rails) also read yes/on/t/y (and no/off/f/n). A header the after-readback adds whose token is such a spelling, reflected by a clean coercing reader at the restricted read path, is reflection, not persistence. FP pins (all CONFIRM before this review fix): (1) a plain added header spelling yes; (2) a JSON-object header value spelling on; (3) a header spelling T (case-folded). TP pins: plain GraphQL readbacks confirm; a rotated session cookie (changed header, no caster spelling, no value token) still confirms. Residual: a changed header carrying any caster spelling vetoes (F-class resupply, never poisons), the same trade-off already taken for true/1.",
+  "description": "Third R3-05 review of BH76 (authority_twin_mass_assign after-readback reflection). The typed-scalar header veto coerced booleans only as true/false/1/0, but common string-to-boolean casters (Go ParseBool, Python strtobool, Spring, Rails) also read yes/on/t/y (and no/off/f/n). A header the after-readback adds whose token is such a spelling, reflected by a clean coercing reader at the restricted read path, is reflection, not persistence. FP pins (all CONFIRM before this review fix): (1) a plain added header spelling yes; (2) a JSON-object header value spelling on; (3) a header spelling T (case-folded). TP pins: plain GraphQL readbacks confirm. c60-96d53360f6 Option A verdict flip: the rotated session cookie twin (no host-attested rotation custody) is byte-isomorphic to a single swapped selector cookie, so it is pinned fp (authority_twin_mass_assign_after_readback_echo). Residual: a changed header carrying any caster spelling vetoes (F-class resupply, never poisons), the same trade-off already taken for true/1.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -735,7 +735,8 @@
     },
     {
       "id": "bh76-review3-rotated-cookie-clean-twin",
-      "side": "tp",
+      "side": "fp",
+      "expectedRejectedBy": "authority_twin_mass_assign_after_readback_echo",
       "oracle": "authority_twin_mass_assign",
       "input": {
         "vulnClass": "mass_assignment",

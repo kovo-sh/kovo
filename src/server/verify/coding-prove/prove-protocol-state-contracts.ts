@@ -27,7 +27,10 @@ import { evidenceFactLog } from './prove-host-ports.ts'
 import { describeOracles, firstRoleArm, resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RaceShape } from './prove-protocol-race-settlement.ts'
 import type { ProtocolParamSubGap } from './prove-protocol-state-witness.ts'
-import { protocolWireCredentialsOf } from './prove-protocol-wire-credentials.ts'
+import {
+  protocolWireCredentialsOf,
+  wireJarCookiePlaneOf,
+} from './prove-protocol-wire-credentials.ts'
 import type {
   ProtocolSubOracle,
   ResolvedProtocolCustodySubGap,
@@ -218,7 +221,8 @@ export function protocolArmOf(
         : personaFingerprint,
     requestOrigin: headerOf(fact?.requestHeaders ?? ex.requestHeaders, 'origin'),
     credentialCarrier: carrier,
-    requestHeaders: ex.requestHeaders,
+    // c60-96d53360f6 G1: broker-attached jar cookies ride the paired plane by attested value, never off it unseen.
+    requestHeaders: wireJarCookiePlaneOf(ex.requestHeaders, fact),
     responseHeaders: ex.responseHeaders,
     responseBody: ex.responseBody,
     ...protocolArmWireOf(state, ex),

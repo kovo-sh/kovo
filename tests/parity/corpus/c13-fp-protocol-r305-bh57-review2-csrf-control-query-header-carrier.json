@@ -2,7 +2,7 @@
   "id": "c13-fp-protocol-r305-bh57-review2-csrf-control-query-header-carrier",
   "side": "fp",
   "archetype": "c13-protocol-state-csrf-control-target-header-carrier-fp",
-  "description": "R3-05 BH57 second independent review (csrf_bypass): the controls carry the canary outside their JSON bodies (a raw or percent-encoded query value shared by every write arm, or a request header on the valid control), the server applies that control write lagged, and the token-less cross-origin probe returns 200 but persists nothing. The canary first appears in the after-readback, so the old body-only control check confirmed. csrf_bypass must reject with control_carries_canary; readbacks that differ only in a request header are not one request (readback_mismatch). A control with an innocuous query and header plus identical readback headers still confirms (clean twin).",
+  "description": "R3-05 BH57 second independent review (csrf_bypass): the controls carry the canary outside their JSON bodies (a raw or percent-encoded query value shared by every write arm, or a request header on the valid control), the server applies that control write lagged, and the token-less cross-origin probe returns 200 but persists nothing. The canary first appears in the after-readback, so the old body-only control check confirmed. csrf_bypass must reject with control_carries_canary; readbacks that differ only in a request header are not one request (readback_mismatch). A valid control adding a non-ambient header the probe omits (the canary-bearing X-Profile-Bio) is another request (target_mismatch, c60-96d53360f6); a canary on browser-ambient framing (X-Requested-With) binds and is vetoed as control_carries_canary. A control with an innocuous query and an X-Requested-With framing header (an accepted same-origin valid control may add only browser-ambient framing the probe omits; a denied control never) plus identical readback headers still confirms (clean twin).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -338,6 +338,104 @@
           },
           "requestHeaders": {
             "x-profile-bio": "kovo-csrf-canary-71d4be09a3"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "unauth-bio"
+          },
+          "responseJson": {
+            "error": "login_required"
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "control-bio"
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-71d4be09a3"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "credentialCarrier": "cookie",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-71d4be09a3"
+          }
+        },
+        "transcript": [],
+        "sessionCookieSameSite": "None"
+      },
+      "expectedRejectedBy": "csrf_bypass_target_mismatch"
+    },
+    {
+      "id": "r305-bh57-review2-csrf-valid-control-ambient-header-canary",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-71d4be09a3",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "control-bio"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "x-requested-with": "kovo-csrf-canary-71d4be09a3"
           }
         },
         "unauthControl": {

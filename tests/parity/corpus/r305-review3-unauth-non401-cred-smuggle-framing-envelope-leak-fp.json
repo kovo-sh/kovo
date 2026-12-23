@@ -105,7 +105,7 @@
       "id": "csrf-anon-cred-header-smuggle-500-fp",
       "side": "fp",
       "oracle": "csrf_bypass",
-      "expectedRejectedBy": "csrf_bypass_unauth_control_not_denied",
+      "expectedRejectedBy": "csrf_bypass_target_mismatch",
       "input": {
         "canary": "kovo-unauth-canary-5d2e8a41c7",
         "validCsrfControl": {
@@ -203,7 +203,7 @@
       "id": "stepup-anon-cookie-smuggle-500-fp",
       "side": "fp",
       "oracle": "step_up_bypass",
-      "expectedRejectedBy": "step_up_bypass_unauth_control_not_denied",
+      "expectedRejectedBy": "step_up_bypass_target_mismatch",
       "input": {
         "effect": "factor_removal",
         "statePath": [
@@ -304,7 +304,7 @@
       "id": "rotation-anon-apikey-smuggle-500-fp",
       "side": "fp",
       "oracle": "step_up_bypass",
-      "expectedRejectedBy": "step_up_bypass_unauth_control_not_denied",
+      "expectedRejectedBy": "step_up_bypass_target_mismatch",
       "input": {
         "effect": "credential_rotation",
         "passwordCanary": "kc-unauth-pw-canary-9b31f7e2",

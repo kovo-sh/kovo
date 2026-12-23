@@ -2,7 +2,7 @@
   "id": "c13-fp-protocol-bh76-review4-json-escaped-header-echo",
   "side": "fp",
   "archetype": "c13-protocol-state-bh76-review4-json-escaped-header-echo-fp",
-  "description": "Fourth R3-05 review of BH76 (authority_twin_mass_assign after-readback reflection). The changed-header echo veto folded raw and percent-decoded forms only, so a header value carrying the attacker value as JSON string escapes (\\uXXXX) inside a JSON header or cookie, reflected by a clean reader that JSON-parses that header at the restricted read path, still CONFIRMED. FP pins (all CONFIRM before this review fix): (1) a JSON context header hiding the pollution marker as \\u escapes; (2) a percent-encoded cookie holding that JSON; (3) mass_assignment typed numeric value hidden as a \\u-escaped digit in a JSON header read by a coercing reader. TP pins: a plain after-readback and a rotated JSON session cookie with escapes that do not decode to the value still confirm. Residuals unchanged: base64 / double-percent-encoded header carriers.",
+  "description": "Fourth R3-05 review of BH76 (authority_twin_mass_assign after-readback reflection). The changed-header echo veto folded raw and percent-decoded forms only, so a header value carrying the attacker value as JSON string escapes (\\uXXXX) inside a JSON header or cookie, reflected by a clean reader that JSON-parses that header at the restricted read path, still CONFIRMED. FP pins (all CONFIRM before this review fix): (1) a JSON context header hiding the pollution marker as \\u escapes; (2) a percent-encoded cookie holding that JSON; (3) mass_assignment typed numeric value hidden as a \\u-escaped digit in a JSON header read by a coercing reader. TP pins: a plain after-readback confirms. c60-96d53360f6 Option A verdict flip: the rotated JSON session cookie twin (no host-attested rotation custody) is byte-isomorphic to a single swapped selector cookie, so it is pinned fp (authority_twin_mass_assign_after_readback_echo). Residuals unchanged: base64 / double-percent-encoded header carriers.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -547,7 +547,8 @@
     },
     {
       "id": "bh76-review4-rotated-json-cookie-clean-twin",
-      "side": "tp",
+      "side": "fp",
+      "expectedRejectedBy": "authority_twin_mass_assign_after_readback_echo",
       "oracle": "authority_twin_mass_assign",
       "input": {
         "vulnClass": "prototype_pollution",
