@@ -13,7 +13,8 @@
  *        decoy conviction as a clean-twin FP, a violation acquittal as a recall miss, and a comment-only citation.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -90,6 +91,18 @@ const POLYGLOT_APPS = [
   'claims-dotnet',
   'live-collab',
 ] as const
+
+test('real CLI: an --input bundle with zero cassettes fails the gate (never a vacuous PASS)', async t => {
+  const empty = mkdtempSync(join(tmpdir(), 'tier2-replay-empty-'))
+  t.after(() => rmSync(empty, { recursive: true, force: true }))
+  const res = await spawnAsync(t, process.execPath, [CLI, '--input', empty], {
+    cwd: REPO_ROOT,
+    signal: t.signal,
+  })
+  assert.equal(res.status, 1, res.stderr || res.stdout)
+  assert.match(res.stdout, /FAIL .*empty corpus: no Proof-GT cassettes read/)
+  assert.doesNotMatch(res.stdout, /^PASS/m)
+})
 
 test('corpus: every polyglot app covers all 7 trap families, one violation, and fits one Judged budget', () => {
   const cases = loadG4Cases()
