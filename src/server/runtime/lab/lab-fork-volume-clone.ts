@@ -16,7 +16,8 @@
  *   - Every helper is unprivileged (`--cap-drop ALL`, non-root, `--network none`, `--read-only`), and this module admits
  *     its argv through `assertSandboxRuleArgv` (role `lab`) before the engine sees it. A clone helper is named after the
  *     volume it fills, so one whose engine CLI was cut off (timeout or abort) is force-removed, never left holding it.
- *   - A refused `volume create` or copy (by the engine, or an engine-socket source by the sandbox rule) is a {@link LabVolumeCloneError}; the caller's own abort stays that abort.
+ *   - A refused `volume create` or copy (by the engine, or an engine-socket source by the sandbox rule) is a
+ *     {@link LabVolumeCloneError}; the caller's own abort stays that abort.
  */
 import { LAB_CONTAINER_RM_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import {

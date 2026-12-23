@@ -107,7 +107,8 @@ export function bootedForkMountArgs(
 
 /**
  * Mint a fork's private sentinel write dir beside the run's (`<hostDir>/fork-*`, `0777` like the live one, so any
- * container uid writes it; the read bind rides as live, `readonly`), or null when none of the live primary's `mounts` is the run's writable sentinel bind.
+ * container uid writes it; the read bind rides as live, `readonly`), or null when
+ * none of the live primary's `mounts` is the run's writable sentinel bind.
  * {@link removeForkSentinelWriteDir} drops it.
  */
 export function mintForkSentinelWriteDir(
