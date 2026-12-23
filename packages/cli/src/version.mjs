@@ -52,10 +52,13 @@ export function compareVersions(a, b) {
  *   `exact` = the image built from the CLI's own commit; `nearest_image` = a non-main branch whose tip has no image
  *   runs the image of its nearest published ancestor
  * @typedef {{ kind: 'package' }
- *   | { kind: 'installed', ref: string, commit: string | null, server: ServerRecord | null }} InstallSource
+ *   | { kind: 'installed', ref: string, commit: string | null, server: ServerRecord | null,
+ *     behind: InstallBehind | null }} InstallSource
  *   `installed`: the CLI came from install/install.sh or install.ps1 at a git ref (`install.json` beside package.json;
  *   `server: null` for installers older than the image pin); `package`: npm / a source checkout, where the package
- *   version is the whole story.
+ *   version is the whole story. `behind: null` when the installer recorded no skipped commits.
+ * @typedef {{ newestCommit: string, skipped: number }} InstallBehind the ref's newest commit at install time, and how many
+ *   commits the installed one is behind it, because their server images were not published yet
  * @typedef {{ kind: 'release', tag: string }
  *   | { kind: 'exact', tag: string, commit: string }
  *   | { kind: 'nearest_image', tag: string, imageCommit: string, cliCommit: string | null }} ServerPin
@@ -96,8 +99,17 @@ function parseServerRecord(server, commit) {
   }
 }
 
+/** @param {unknown} value `install.json` `behind` member @returns {InstallBehind} */
+function parseBehind(value) {
+  const { newestCommit, skipped } = /** @type {Record<string, unknown>} */ (value ?? {})
+  if (typeof newestCommit !== 'string' || !COMMIT_RE.test(newestCommit)) throw malformed('"behind.newestCommit" must be a 40-hex commit')
+  if (typeof skipped !== 'number' || !Number.isInteger(skipped) || skipped < 1) throw malformed('"behind.skipped" must be a positive integer')
+  return { newestCommit, skipped }
+}
+
 /**
- * Parse the installer's metadata: install.sh and install.ps1 write `install.json` (`{"ref", "commit", "server"}`;
+ * Parse the installer's metadata: install.sh and install.ps1 write `install.json` (`{"ref", "commit", "server"}`, plus
+ * `"behind"` when newer commits were skipped;
  * installers older than the image pin write no `server`); installs by an older install.ps1 carry only the plain
  * `.install-ref`. A malformed `install.json` is refused (never silently treated as a release install).
  * @param {{ json: string | null, ref: string | null }} files
@@ -106,7 +118,7 @@ function parseServerRecord(server, commit) {
 export function parseInstallMetadata(files) {
   if (files.json === null) {
     const ref = files.ref?.trim() ?? ''
-    return INSTALL_REF_RE.test(ref) ? { kind: 'installed', ref, commit: null, server: null } : { kind: 'package' }
+    return INSTALL_REF_RE.test(ref) ? { kind: 'installed', ref, commit: null, server: null, behind: null } : { kind: 'package' }
   }
   let parsed
   try {
@@ -122,7 +134,8 @@ export function parseInstallMetadata(files) {
   }
   const commit = typeof parsed.commit === 'string' && parsed.commit !== '' ? parsed.commit : null
   const server = parsed.server === undefined ? null : parseServerRecord(parsed.server, commit)
-  return { kind: 'installed', ref: parsed.ref, commit, server }
+  const behind = parsed.behind === undefined ? null : parseBehind(parsed.behind)
+  return { kind: 'installed', ref: parsed.ref, commit, server, behind }
 }
 
 /**

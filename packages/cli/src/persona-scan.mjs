@@ -176,10 +176,11 @@ const PAIR_ORDER = ['cross_tenant', 'privilege', 'entitlement']
  * check was `ok` count: a pair that needs an untested or failing account is missing until that account signs in.
  * Advisory: it never blocks a scan.
  * @param {PersonaView[]} personas @param {string | null} [projectId] the project the check commands name
+ * @param {SentKeys} [sent]
  * @returns {PersonaCoverage}
  */
-export function personaCoverage(personas, projectId = null) {
-  const { duplicates, unconfirmed, distinct, note } = distinctAccounts(personas)
+export function personaCoverage(personas, projectId = null, sent = {}) {
+  const { duplicates, unconfirmed, distinct, note } = distinctAccounts(personas, sent)
   const notWorking = personas.flatMap(p => notWorkingOf(p, projectId))
   const accounts = { duplicates, unconfirmed, notWorking }
   const counted = pairsOf(distinct.filter(p => p.signIn.state === 'working'))
@@ -221,28 +222,36 @@ function notWorkingOf(p, projectId) {
 }
 
 /** What makes two personas one account, by the key they share. @param {string} key */
-function sharedIdentity(key) {
+export function sharedIdentity(key) {
   if (key.startsWith('credential:')) return 'the same credential'
   return key.startsWith('user:') ? 'the same user id on the checked page' : 'one sign-in email'
 }
 
 /**
- * Which personas are one account: two that share an identity key (the normalized sign-in email, the credential Kovo sent or
- * the user id the checked page answered, never a name) are one account however many handles or tenants it is added
- * under; only one of them counts, a working one first. A persona with neither a sign-in email nor an attested user id
- * cannot be told apart, so a set holding one says so instead of claiming distinct accounts.
- * @param {PersonaView[]} personas
- * @returns {{ duplicates: string[][], unconfirmed: string[], distinct: PersonaView[], note: string }}
+ * @typedef {Record<string, string>} SentKeys account keys this CLI knows before any sign-in check recorded them, by persona
+ *   id: the digest of the token `kovo persona add` has just sent
+ * @typedef {{ members: PersonaView[], keys: Set<string>, shared: Set<string>, counted: PersonaView }} AccountGroup the
+ *   personas that are one account, the keys two of them share, and the one coverage counts
  */
-function distinctAccounts(personas) {
-  const keysOf = (/** @type {PersonaView} */ p) => [
+
+/** @param {PersonaView} p @param {SentKeys} sent @returns {string[]} */
+function accountKeysOf(p, sent) {
+  return [
     ...(p.accountKey === null ? [] : [`email:${p.accountKey}`]),
     ...(p.signIn.state === 'working' ? p.signIn.accountKeys : []),
+    ...(sent[p.id] === undefined ? [] : [sent[p.id]]),
   ]
-  /** @type {{ members: PersonaView[], keys: Set<string>, shared: Set<string> }[]} */
+}
+
+/**
+ * The personas grouped by account; the counted one is the first that signs in, else the first.
+ * @param {PersonaView[]} personas @param {SentKeys} [sent] @returns {AccountGroup[]}
+ */
+export function accountGroups(personas, sent = {}) {
+  /** @type {Omit<AccountGroup, 'counted'>[]} */
   let groups = []
   for (const p of personas) {
-    const keys = keysOf(p)
+    const keys = accountKeysOf(p, sent)
     const same = groups.filter(g => keys.some(key => g.keys.has(key)))
     groups = [...groups.filter(g => !same.includes(g)), {
       members: [...same.flatMap(g => g.members), p],
@@ -250,10 +259,23 @@ function distinctAccounts(personas) {
       shared: new Set([...same.flatMap(g => [...g.shared]), ...keys.filter(key => same.some(g => g.keys.has(key)))]),
     }]
   }
+  return groups.map(g => ({ ...g, counted: g.members.find(p => p.signIn.state === 'working') ?? g.members[0] }))
+}
+
+/**
+ * Which personas are one account: two that share an identity key (the normalized sign-in email, the credential Kovo sent or
+ * the user id the checked page answered, never a name) are one account however many handles or tenants it is added
+ * under; only one of them counts, a working one first. A persona with neither a sign-in email nor an attested user id
+ * cannot be told apart, so a set holding one says so instead of claiming distinct accounts.
+ * @param {PersonaView[]} personas @param {SentKeys} sent
+ * @returns {{ duplicates: string[][], unconfirmed: string[], distinct: PersonaView[], note: string }}
+ */
+function distinctAccounts(personas, sent) {
+  const groups = accountGroups(personas, sent)
   const repeated = groups.filter(g => g.members.length > 1)
   const handles = (/** @type {{ members: PersonaView[] }} */ g) => g.members.map(p => p.handle)
-  const counted = new Set(groups.map(g => (g.members.find(p => p.signIn.state === 'working') ?? g.members[0]).id))
-  const identified = (/** @type {PersonaView} */ p) => keysOf(p).some(key => !key.startsWith('credential:'))
+  const counted = new Set(groups.map(g => g.counted.id))
+  const identified = (/** @type {PersonaView} */ p) => accountKeysOf(p, sent).some(key => !key.startsWith('credential:'))
   const unconfirmed = personas.length > 1 ? personas.filter(p => !identified(p)).map(p => p.handle) : []
   const notes = repeated.map(g => `${handles(g).join(' and ')} sign in as the same account `
     + `(${[...new Set([...g.shared].map(sharedIdentity))].join(', ')}), so coverage counts them once: add a different user instead.`)

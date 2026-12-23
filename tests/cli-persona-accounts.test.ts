@@ -466,10 +466,13 @@ test('persona test maps the server verdict to ok, inconclusive and error', async
     ...conn(home, fake.url),
   ])
   assert.equal(ok.code, 0, ok.stdout)
-  assert.deepEqual(fake.calls.at(-1), {
-    name: 'testPersonaAuthAction',
-    data: { projectId: PROJECT_ID, personaId: ALICE_ID, path: '/account' },
-  })
+  assert.deepEqual(
+    fake.calls.find(c => c.name === 'testPersonaAuthAction'),
+    {
+      name: 'testPersonaAuthAction',
+      data: { projectId: PROJECT_ID, personaId: ALICE_ID, path: '/account' },
+    },
+  )
   fake.handlers.testPersonaAuthAction = () => ({
     ok: false,
     outcome: 'inconclusive',

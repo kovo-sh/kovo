@@ -457,6 +457,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
       ref: 'v9.9.9',
       commit: picked,
       server: { kind: 'exact', imageTag: tag7(picked) },
+      behind: { newestCommit: log[0].sha, skipped: 1 },
     })
     assert.match(
       res.stderr,
@@ -488,6 +489,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
       ref: 'main',
       commit: p4,
       server: { kind: 'exact', imageTag: tag7(p4) },
+      behind: { newestCommit: m0, skipped: 4 },
     })
     assert.match(
       res.stderr,

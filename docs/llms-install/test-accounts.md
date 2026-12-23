@@ -142,6 +142,8 @@ that pair is in `data.coverage.missing`.
 Only accounts that sign in count: one whose last `kovo persona test` is missing or was not `ok` is in
 `data.coverage.accounts.notWorking` with the `command` that tests it. Run each, fix what it names, then list again.
 Two accounts that sent the same credential, or whose `--verify-path` answered the same user id, are duplicates too.
+`kovo persona add` returns the same `data.coverage`, and both `add` and `test` list the accounts it repeats in
+`data.duplicateOf`: a fresh secret never fixes that, so replace the account with a different user.
 Kovo cannot tell other cookie, token or `--storage-state` accounts apart, so it lists them in
 `data.coverage.accounts.unconfirmed`: make sure each one is a different user. A thin set
 never blocks a scan: add the missing account if you can, else tell the user in one sentence what the scan cannot
@@ -178,7 +180,8 @@ kovo persona test alice --json
 Without `--verify-path` it opens the path saved with `kovo persona add --verify-path`, else `/`.
 `inconclusive` (exit 7) asks for a page only signed-in users can open (`--verify-path /<path>`); ask the user for one
 if the app's code does not tell you. When `message` says Kovo blocked a request the sign-in page needs, the problem is
-in Kovo: do not change `--login-url` or the secret. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
+in Kovo: do not change `--login-url` or the secret. When it says the account signed in but the page refused the session,
+the API may read only a token: see "Token accounts for an API that ignores cookies" above. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
 to that address, so the secret is fine: do not remove the account. `rate_limited` means the app is throttling sign-ins,
 so the secret is fine too: wait `data.check.retryAfterSec` seconds, then test again. To test several accounts, name them all
 in one command (`kovo persona test ada alice bob --json`): Kovo waits as long as the app asks between them and answers one

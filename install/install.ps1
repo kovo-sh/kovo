@@ -232,7 +232,8 @@ function Install-Kovo {
 // Picks the commit whose server images exist, so a git-ref install runs the server built from its own commit.
 // main and tags install the CLI from the picked commit (exact pair); any other branch keeps its tip CLI and pins the
 // nearest ancestor with images when its tip has none. argv: <ref> <owner/repo> <GitHub API base> <ghcr.io base> <walk limit>
-// stdout: line 1 = the commit to install the CLI from, line 2 = install.json `server` (JSON). Notes go to stderr.
+// stdout: line 1 = the commit to install the CLI from, line 2 = install.json `server` (JSON), line 3 only when newer
+// commits were skipped = install.json `behind` (JSON). Notes go to stderr.
 const [ref, repo, apiBase, ghcrBase, walkLimit] = process.argv.slice(2)
 const owner = repo.split('/')[0]
 const images = [`${owner}/kovo`, `${owner}/kovo-worker`]
@@ -357,7 +358,8 @@ if (picked === tip) {
     `skipped ${plural(skipped, 'newer commit')} on ${ref} whose server images are still building; ` +
       `installing ${short(picked)} (CLI and server from the same commit)`,
   )
-  process.stdout.write(`${picked}\n${JSON.stringify({ kind: 'exact', imageTag })}\n`)
+  const behind = JSON.stringify({ newestCommit: tip, skipped })
+  process.stdout.write(`${picked}\n${JSON.stringify({ kind: 'exact', imageTag })}\n${behind}\n`)
 } else {
   say(
     `warning: ${ref} (${short(tip)}) has no published server image, so the server is older than the CLI: ` +
@@ -379,6 +381,7 @@ if (picked === tip) {
       if ($pickCode -ne 0) { throw "kovo-install: could not pick a commit of $ref with published server images (see above)." }
       $commit = if ($pick.Count -ge 1) { [string]$pick[0] } else { '' }
       $serverJson = if ($pick.Count -ge 2) { [string]$pick[1] } else { '' }
+      $behindMember = if ($pick.Count -ge 3) { ",`"behind`":$([string]$pick[2])" } else { '' }
       if ($commit -cnotmatch '^[0-9a-f]{40}$' -or -not $serverJson.StartsWith('{')) {
         throw "kovo-install: could not pick a commit of $ref (got '$commit')."
       }
@@ -429,8 +432,8 @@ if (picked === tip) {
     if ($ref) {
       # Install metadata for `kovo --version` and the server image pin, the same install.json install.sh writes ($ref
       # passed the ref check above, $commit is 40 hex, $serverJson is the picker's own JSON.stringify: no escaping needed).
-      # An npm install needs none: it pins v<version>.
-      Set-Content -LiteralPath (Join-Path $cliDir 'install.json') -Value "{`"ref`":`"$ref`",`"commit`":`"$commit`",`"server`":$serverJson}" -Encoding ASCII
+      # An npm install needs none: it pins v<version>. `behind` lists the newer commits this install skipped.
+      Set-Content -LiteralPath (Join-Path $cliDir 'install.json') -Value "{`"ref`":`"$ref`",`"commit`":`"$commit`",`"server`":$serverJson$behindMember}" -Encoding ASCII
     }
 
     # 3. Shim + user PATH ---------------------------------------------------------------------------------------
