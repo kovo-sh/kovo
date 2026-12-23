@@ -240,7 +240,7 @@ async function removeTree(ctx, path) {
   const res = await runWindowsPowerShell(
     ctx,
     '$ErrorActionPreference = "Stop"; ' +
-      "Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -Command " +
+      "Start-Process (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -Command " +
       '"Wait-Process -Id $env:KOVO_UNINSTALL_PID -ErrorAction SilentlyContinue; ' +
       'Remove-Item -LiteralPath $env:KOVO_UNINSTALL_PATH -Recurse -Force"\'',
     {

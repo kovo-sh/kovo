@@ -18,7 +18,7 @@ $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Fi
 if ($EnableFeatures) { $argList += '-EnableFeatures' }
 if ($MsiPath -ne '') { $argList += @('-MsiPath', "`"$MsiPath`"", '-MsiSha256', $MsiSha256) }
 try {
-  $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -PassThru -WindowStyle Hidden -ArgumentList $argList
+  $p = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Verb RunAs -PassThru -WindowStyle Hidden -ArgumentList $argList
 } catch [System.ComponentModel.Win32Exception] {
   if ($_.Exception.NativeErrorCode -eq 1223) { Write-Output 'KOVO_UAC_DECLINED'; exit 0 }
   throw

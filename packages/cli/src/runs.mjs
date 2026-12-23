@@ -10,8 +10,8 @@ import {
   BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion,
   confirmationRemediation, gateScanTarget, liveApprovalPolicy, normalizeOrigin, unscannableLiveMessage,
 } from './live-target.mjs'
-import { labProjectName, readLabRecord } from './lab-boot.mjs'
 import { planScanPersonas } from './persona-scan.mjs'
+import { labForCwd } from './project-resolve.mjs'
 import { exportRunToRepo } from './run-export.mjs'
 import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold } from './run-hold.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
@@ -401,18 +401,6 @@ const SCAN_STATUS = Object.freeze({ 0: 'ok', 1: 'error', 2: 'findings_or_reprodu
 /** `kovo scan`: with `--json`, exactly one `kovo.agent/v1` envelope on stdout, also for usage and server errors. */
 export function cmdScan(ctx, flags) {
   return agentCommand(ctx, flags, 'scan', emit => scan(ctx, flags, emit))
-}
-
-/**
- * The lab `kovo lab boot` registered for the repo containing `cwd` (the record is keyed by the repo path), or null.
- * @param {string} home @param {string} cwd @returns {import('./lab-boot.mjs').LabRecord | null}
- */
-export function labForCwd(home, cwd) {
-  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-    const record = readLabRecord(home, labProjectName(dir))
-    if (record !== null) return record
-    if (dirname(dir) === dir) return null
-  }
 }
 
 async function scan(ctx, flags, emit) {

@@ -6,7 +6,7 @@ import { test } from 'node:test'
 // @ts-expect-error untyped zero-dependency CLI module
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
 // @ts-expect-error untyped zero-dependency CLI module
-import { labForCwd } from '../packages/cli/src/runs.mjs'
+import { labForCwd } from '../packages/cli/src/project-resolve.mjs'
 // @ts-expect-error untyped zero-dependency CLI module
 import { waitingResult } from '../packages/cli/src/openrouter-signin.mjs'
 // @ts-expect-error untyped zero-dependency CLI module

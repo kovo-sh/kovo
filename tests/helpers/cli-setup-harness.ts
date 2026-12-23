@@ -100,6 +100,8 @@ export function harness(t: TestContext, platform = 'linux') {
             : { kind: 'repo', path: repo },
       }
     },
+    // Reads the picked folder with git; tests that need it pass the real one (`crlfScripts: undefined`).
+    crlfScripts: async (): Promise<string[]> => [],
     // The browser sign-in is a detached listener; tests must never spawn it.
     browserSignIn: async (): Promise<Record<string, unknown>> => {
       calls.push('model_key')

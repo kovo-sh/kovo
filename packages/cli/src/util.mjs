@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { windowsExe } from './windows-exe.mjs'
 
 /** An expected, user-facing failure with an explicit exit code and an optional 1-line fix hint. */
 export class CliError extends Error {
@@ -68,16 +69,19 @@ export function isNonTerminalRunStatus(status) {
 
 /**
  * Default command runner (injectable for tests). `stdio: 'inherit'` streams to the terminal;
- * otherwise stdout/stderr are captured (bounded) and returned.
+ * otherwise stdout/stderr are captured (bounded) and returned. A Windows system program runs by full path.
  */
 export function defaultRunner(command, args, options = {}) {
   return new Promise(resolve => {
-    const child = spawn(command, args, {
+    const child = spawn(windowsExe(command), args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
       stdio: options.stdio === 'inherit' ? 'inherit' : ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
+    // Decode as a stream: a multi-byte character (a file name) may be split across two chunks.
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
     let stdout = ''
     let stderr = ''
     const cap = 16 * 1024 * 1024

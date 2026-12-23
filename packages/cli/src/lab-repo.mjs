@@ -19,9 +19,9 @@ import { CliError } from './util.mjs'
  * @param {{ cwd: string, platform: string }} ctx @param {{ repo?: string }} flags
  * @param {{ gitTopLevel: (ctx: { cwd: string }) => Promise<string | null> }} deps
  * @param {{ app: import('./setup-state.mjs').SetupApp | null }} state
- * @returns {Promise<LabRepo>}
+ * @returns {Promise<LabRepo | null>} null when neither the current folder nor setup names a local app
  */
-export async function resolveLabRepo(ctx, flags, deps, state) {
+export async function findLabRepo(ctx, flags, deps, state) {
   const selected = state.app && state.app.kind !== 'url' ? state.app.path : null
   const selectedRepo = selected === null ? null : resolve(ctx.cwd, selected)
   const { platform } = ctx
@@ -34,7 +34,14 @@ export async function resolveLabRepo(ctx, flags, deps, state) {
     return { kind: 'cwd', repo: cwdRepo, selectedRepo, platform }
   if (selectedRepo !== null) return { kind: 'setup_app', repo: selectedRepo, selectedRepo, platform }
   if (cwdRepo !== null) return { kind: 'cwd', repo: cwdRepo, selectedRepo, platform }
-  throw new CliError('Choose a local app with kovo setup or pass --repo.', { exitCode: 8 })
+  return null
+}
+
+/** {@link findLabRepo} for a command that needs a repo. @type {(...args: Parameters<typeof findLabRepo>) => Promise<LabRepo>} */
+export async function resolveLabRepo(...args) {
+  const lab = await findLabRepo(...args)
+  if (lab === null) throw new CliError('Choose a local app with kovo setup or pass --repo.', { exitCode: 8 })
+  return lab
 }
 
 /** The envelope's account of which repo the call used. @param {LabRepo} lab */

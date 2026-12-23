@@ -130,6 +130,7 @@ must be in another one. After the `emulate` service restarts, the fake Stripe is
 kovo persona list --json
 ```
 
+Without `--project`, `kovo persona` commands use the lab booted for the current folder, else the app chosen in setup.
 `data.personas` lists the accounts the project already has. `data.coverage` says whether they cover the pairs above:
 `covered`, or `thin` with `data.coverage.missing` (`cross_tenant`, `privilege`) and a one-line `data.coverage.hint`.
 Two accounts with different roles in one tenant are `covered` with `data.coverage.notApplicable: ["cross_tenant"]`:
@@ -181,7 +182,8 @@ kovo persona test alice --json
 Without `--verify-path` it opens the saved path (from `kovo persona add --verify-path`, or the last `--verify-path` test
 that was `ok`), else `/`.
 `inconclusive` (exit 7) asks for a page only signed-in users can open (`--verify-path /<path>`); ask the user for one
-if the app's code does not tell you. When `message` says Kovo blocked a request the sign-in page needs, the problem is
+if the app's code does not tell you. If the app's API does not read the browser session at all, use a token account: see
+"Token accounts for an API that ignores cookies" above. When `message` says Kovo blocked a request the sign-in page needs, the problem is
 in Kovo: do not change `--login-url` or the secret. When it says the account signed in but the page refused the session,
 the API may read only a token: see "Token accounts for an API that ignores cookies" above. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
 to that address, so the secret is fine: do not remove the account. `rate_limited` means the app is throttling sign-ins,
