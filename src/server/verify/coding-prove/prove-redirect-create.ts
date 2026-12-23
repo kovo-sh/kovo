@@ -29,6 +29,7 @@
 import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/transport/broker-response-custody.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import type { AttestedSentCookieSource } from '../../core/ports/kernel-host-ports.ts'
 import {
   exchangeIsCanonicalPathRedirect,
   exchangeIsPostRedirectGet,
@@ -151,12 +152,58 @@ const setsCookie = (ex: RecordedProveExchange): boolean =>
 type CredentialLineages = ReadonlyMap<RecordedProveExchange, number>
 
 /**
+ * One hop's sent cookie entries contain the other's (never empty). Cookies differing only by `Path` reach leave one
+ * side short; two hops that each sent an entry the other did not may ride two sessions of one jar (fail closed).
+ */
+function nestedCookieSources(
+  a: readonly AttestedSentCookieSource[],
+  b: readonly AttestedSentCookieSource[],
+): boolean {
+  const [few, many] = a.length <= b.length ? [a, b] : [b, a]
+  return (
+    few.length > 0 &&
+    few.every(s =>
+      many.some(
+        m => m.name === s.name && m.source === s.source && m.entryKeyHmac === s.entryKeyHmac,
+      ),
+    )
+  )
+}
+
+/**
+ * The broker attests that `next` rode the credential state `prev` left behind: one origin, persona and jar, the same
+ * non-cookie selector context (a vault `Authorization` included), nested sent cookie entries, and a jar incarnation and
+ * principal epoch unmoved between `prev`'s settle and `next`'s send (so every shared entry kept its value). The wire
+ * fingerprint can still differ: it hashes the whole `Cookie` header, and a CSRF cookie scoped to the form's `Path` rides
+ * the write but not the bare `GET` of the created object. An absent or unattested lineage, or a redirect the broker
+ * followed, never bridges (fail closed).
+ */
+function sameAttestedJar(prev: RecordedProveExchange, next: RecordedProveExchange): boolean {
+  const a = prev.jarLineage
+  const b = next.jarLineage
+  if (a?.kind !== 'attested' || b?.kind !== 'attested') return false
+  return (
+    prev.origin === next.origin &&
+    a.personaHandle === b.personaHandle &&
+    a.jarId === b.jarId &&
+    a.redirectHopCount === 0 &&
+    b.redirectHopCount === 0 &&
+    a.incarnationAtSettle === b.incarnationAtSend &&
+    a.principalEpochAtSettle === b.principalEpochAtSend &&
+    a.nonCookieContextHeaderDigest === b.nonCookieContextHeaderDigest &&
+    nestedCookieSources(a.sentCookieSources, b.sentCookieSources)
+  )
+}
+
+/**
  * Session-jar credential lineages over one round. A cookie-store app re-encrypts its session cookie on every response,
  * so the broker's wire fingerprint of ONE persona jar changes between consecutive exchanges. Walking each persona +
  * tenant in `seq` order, the next exchange stays on the current lineage when its fingerprint is unchanged, or when it
- * changed after a host-observed `Set-Cookie` on that lineage and neither it nor the previous exchange carries a
- * script-supplied credential header (a swap could plant a foreign session in the jar). Anything else starts a new
- * lineage: a fingerprint change with no observed rotation is a different credential (fail closed).
+ * changed after a host-observed `Set-Cookie` on that lineage or on one broker-attested jar state
+ * ({@link sameAttestedJar}), and neither it nor the previous exchange carries a script-supplied credential header (a
+ * swap could plant a foreign session in the jar; the broker attests such a hop too, so its lineage never excuses it).
+ * Anything else starts a new lineage: a fingerprint change with neither
+ * is a different credential (fail closed).
  */
 function credentialLineagesOf(exchanges: readonly RecordedProveExchange[]): CredentialLineages {
   const out = new Map<RecordedProveExchange, number>()
@@ -167,7 +214,9 @@ function credentialLineagesOf(exchanges: readonly RecordedProveExchange[]): Cred
     const continues =
       prev !== undefined &&
       (prev.last.credentialFingerprint === ex.credentialFingerprint ||
-        (prev.rotated && !carriesCallerCredential(prev.last) && !carriesCallerCredential(ex)))
+        ((prev.rotated || sameAttestedJar(prev.last, ex)) &&
+          !carriesCallerCredential(prev.last) &&
+          !carriesCallerCredential(ex)))
     const id = continues ? prev.id : out.size
     const rotated = (continues && prev.rotated) || (setsCookie(ex) && !carriesCallerCredential(ex))
     open.set(key, { id, rotated, last: ex })
