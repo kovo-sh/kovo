@@ -50,8 +50,9 @@ const UNATTESTED_JAR_VALUE = '[redacted]'
 
 /**
  * c60-96d53360f6 G1: the request header plane a kernel arm pairs on, with every session-jar cookie the broker attached
- * (`wireCredentialProvenance.jarCookieNames` the script never set) appended to `Cookie` as `name=<run-scoped HMAC>`
- * from the broker's projected wire-auth atoms. A jar cookie (a `current_org` selector minted by an earlier response)
+ * (`wireCredentialProvenance.jarCookieNames`) appended to `Cookie` as `name=<run-scoped HMAC>` from the broker's
+ * projected wire-auth atoms. The broker overwrites the script's `Cookie` with the jar's, so a script pair of a jar
+ * cookie's name never reached the wire: the jar's attested value replaces it. A jar cookie (a `current_org` selector minted by an earlier response)
  * then binds by value across control and probe like a script cookie, instead of diverging off the plane unseen. A jar
  * cookie whose value custody does not attest reads masked, so every pairing over it fails closed. An unrecorded header
  * plane, no host fact, or no jar cookie leaves the script's plane unchanged.
@@ -63,16 +64,18 @@ export function wireJarCookiePlaneOf<H extends HeaderBag>(
   if (requestHeaders === null || requestHeaders === undefined) return requestHeaders
   const headers: Record<string, string> = { ...requestHeaders }
   const cookieKey = Object.keys(headers).find(k => k.trim().toLowerCase() === 'cookie')
-  const scriptSet = new Set(parseCookieHeaderNames(headerCI(requestHeaders, 'cookie')))
-  const jar = (fact?.wireCredentialProvenance?.jarCookieNames ?? []).filter(n => !scriptSet.has(n))
-  if (jar.length === 0) return requestHeaders
+  const jar = new Set(fact?.wireCredentialProvenance?.jarCookieNames ?? [])
+  if (jar.size === 0) return requestHeaders
   const atoms = fact?.wireAuthCustody?.wireCredentialAtoms.filter(a => a.carrier === 'cookie') ?? []
-  const pairs = [...new Set(jar)].map(name => {
+  const pairs = [...jar].map(name => {
     const hmacs = [...new Set(atoms.filter(a => a.name === name).map(a => a.valueHmac))]
     return `${name}=${hmacs.length === 1 ? hmacs[0] : UNATTESTED_JAR_VALUE}`
   })
-  const script = cookieKey === undefined ? '' : (headers[cookieKey] ?? '').trim()
-  headers[cookieKey ?? 'cookie'] = [...(script ? [script] : []), ...pairs].join('; ')
+  const script = (cookieKey === undefined ? '' : (headers[cookieKey] ?? ''))
+    .split(';')
+    .map(pair => pair.trim())
+    .filter(pair => pair !== '' && !jar.has((pair.split('=', 1)[0] ?? '').trim()))
+  headers[cookieKey ?? 'cookie'] = [...script, ...pairs].join('; ')
   return headers
 }
 
