@@ -359,7 +359,7 @@ async function exploreHopDialOf(
 
 /**
  * A refusal reason as one counter-safe enum token: the typed head before any `:` detail (a failed launch's
- * `checkout failed: <message>` -> `checkout_failed`), lowercased, every char outside `[a-z0-9_]` -> `_`.
+ * `checkout failed: <message>` -> `checkout_failed`, a cancelled one's `aborted: <message>` -> `aborted`), lowercased, every char outside `[a-z0-9_]` -> `_`.
  */
 function forkReasonToken(reason: string): string {
   const colon = reason.indexOf(':')
@@ -423,9 +423,15 @@ function forkErrorText(error: unknown, seen: ReadonlySet<unknown> = new Set()): 
   return `${error.message}${members}${caused}`
 }
 
-/** The redacted reason a thrown checkout persists as: `checkout failed: <every aggregated and chained cause>`. */
-export const checkoutFailureReasonOf = (error: unknown): string =>
-  redactedForkReason(`checkout failed: ${forkErrorText(error)}`)
+/**
+ * The redacted reason a thrown checkout persists as: `<head>: <every aggregated and chained cause>`. The head is
+ * `aborted` when the checkout's own `signal` fired (its reason need not be an `AbortError`) or the error is an
+ * `AbortError`: the round or run ended, the lab did not fail. Anything else is `checkout failed`.
+ */
+export const checkoutFailureReasonOf = (error: unknown, signal: AbortSignal): string => {
+  const aborted = signal.aborted || (error instanceof Error && error.name === 'AbortError')
+  return redactedForkReason(`${aborted ? 'aborted' : 'checkout failed'}: ${forkErrorText(error)}`)
+}
 
 /** The universe a dial reaches (`canonical` / `fork:<forkId>`): host per-universe memo keys (CSRF warm-up). */
 export const hopUniverseKeyOf = (dial: HopDial): string =>
@@ -498,9 +504,10 @@ async function checkoutFork(
 ): Promise<ForkCheckout> {
   const universe = core.forkUniverse
   if (universe.kind === 'unavailable') return universe
+  const signal = effectiveRoundSignal(state.signal)
   const release = state.clock.holdForForkWait()
   try {
-    const outcome = await universe.port.fork(effectiveRoundSignal(state.signal))
+    const outcome = await universe.port.fork(signal)
     if (outcome.kind !== 'forked')
       return { kind: 'unavailable', reason: redactedForkReason(outcome.reason) }
     const { fork } = outcome
@@ -510,7 +517,7 @@ async function checkoutFork(
     return isolated ? outcome : { kind: 'unavailable', reason: 'fork_dials_live_target' }
   } catch (err) {
     if (err instanceof InvariantViolationError) throw err
-    return { kind: 'unavailable', reason: checkoutFailureReasonOf(err) }
+    return { kind: 'unavailable', reason: checkoutFailureReasonOf(err, signal) }
   } finally {
     const credit = release()
     if (credit.creditedMs > 0)

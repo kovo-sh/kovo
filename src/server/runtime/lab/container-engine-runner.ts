@@ -67,6 +67,18 @@ export function spawnEngineArgv(
   })
 }
 
+/** An engine command that ended unsuccessfully, with how it ended kept apart from what it printed. */
+export class EngineArgvExitError extends Error {
+  /** The CLI's exit status (`null`: a signal ended the CLI itself). */
+  readonly exitCode: number | null
+
+  constructor(message: string, exitCode: number | null) {
+    super(message)
+    this.name = 'EngineArgvExitError'
+    this.exitCode = exitCode
+  }
+}
+
 /** The newest bytes of an engine command's output (`logs` merges stderr), with how much was cut from the head. */
 export interface EngineArgvTail {
   readonly bytes: Buffer
@@ -168,7 +180,7 @@ export async function runEngineArgvTail(
       const detail = stderrIsPayload
         ? `${status} (container output withheld)`
         : stderrText || status
-      reject(new Error(`Docker command failed (${verb}): ${detail}`))
+      reject(new EngineArgvExitError(`Docker command failed (${verb}): ${detail}`, code))
     })
   })
 }
