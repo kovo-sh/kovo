@@ -382,6 +382,7 @@ describe('(b) kovo.browser caller-minted attestation nonce + #fragment', () => {
             seen.push(req)
             // The planted payload runs in an `about:srcdoc` frame and presents the script's nonce.
             const attestor = createHostExecutionAttestor({
+              now: Date.now,
               nonce: req.attestationNonce,
               expectedOrigin: APP,
               priorNonces: NO_PRIOR_NONCES,
@@ -467,6 +468,7 @@ describe('(c) C-8 binding frame origin for non-HTTP frames (callback-time frameI
     })
     for (const f of frames) fake.addFrame(f)
     const attestor = createHostExecutionAttestor({
+      now: Date.now,
       expectedOrigin: APP,
       priorNonces: NO_PRIOR_NONCES,
     })

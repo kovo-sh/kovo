@@ -39,7 +39,7 @@ async function withOrigin(
   assert.equal(opened.kind, 'open')
   if (opened.kind !== 'open') return
   try {
-    await run(persona => opened.newPage(persona, controller.signal))
+    await run(persona => opened.newPage(persona, controller.signal, { kind: 'unarmed' }))
   } finally {
     await opened.close()
   }

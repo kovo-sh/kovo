@@ -92,7 +92,11 @@ describe('attestor tallies prior-round nonces instead of rejecting them', () => 
     presented: string,
   ): Promise<BrowserExecutionAttestation> {
     const fake = new FakeCdpBrowserPage({ url: `${ORIGIN}/notes/8`, securityOrigin: ORIGIN })
-    const attestor = createHostExecutionAttestor({ expectedOrigin: ORIGIN, priorNonces })
+    const attestor = createHostExecutionAttestor({
+      now: Date.now,
+      expectedOrigin: ORIGIN,
+      priorNonces,
+    })
     await attestor.attachToPage(fake.page())
     await callLongBinding(fake, 'main', presented)
     return attestor.snapshot()
@@ -132,6 +136,7 @@ describe('callback-time frame ancestry (TOCTOU)', () => {
       securityOrigin: ORIGIN,
     })
     const attestor = createHostExecutionAttestor({
+      now: Date.now,
       expectedOrigin: ORIGIN,
       priorNonces: NO_PRIOR_NONCES,
     })
@@ -157,6 +162,7 @@ describe('callback-time frame ancestry (TOCTOU)', () => {
   it('clean twin: an attached frame keeps attesting with its frameId-bound URL', async () => {
     const fake = new FakeCdpBrowserPage({ url: `${ORIGIN}/notes/7`, securityOrigin: ORIGIN })
     const attestor = createHostExecutionAttestor({
+      now: Date.now,
       expectedOrigin: ORIGIN,
       priorNonces: NO_PRIOR_NONCES,
     })

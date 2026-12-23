@@ -627,6 +627,12 @@ export function openRoundSandbox(
       emitCounter: (name, delta) => core.onCounter?.(name, delta),
       onOriginOpened: close => crossSiteClosers.push(close),
       onPageOpened: record => recordCrossSitePage(state, record),
+      sinkNonce: () => {
+        const nonce = [...state.mints.values()]
+          .flatMap(m => (m.kind === 'browserExecNonce' ? [m.plaintext] : []))
+          .at(-1)
+        return nonce === undefined ? { kind: 'unarmed' } : { kind: 'armed', nonce }
+      },
     }),
     targetLogs: (opts?: unknown) => callGate(() => targetLogs(opts)),
     mint,

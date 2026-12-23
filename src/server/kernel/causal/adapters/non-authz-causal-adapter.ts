@@ -53,7 +53,6 @@ import {
   type OobCallbackEffectInput,
 } from '../effects/oob-blind-exec-effect.ts'
 import type { ReadDisclosureEffect } from '../effects/read-disclosure-effect.ts'
-import type { BrowserSinkDelivery } from '../effects/browser-sink-effect.ts'
 import { inertControlFetchFailed, oobTwinShape } from './oob-boundary-tier.ts'
 import {
   evaluateCausalProof,
@@ -408,38 +407,6 @@ export function adaptBrowserExec<D extends BoundaryDimension>(
   return (
     browserSinkGate(e.sinkCustody, { frameLoad: load.fact, twinLoad: exec.twin.fact, write }) ?? r
   )
-}
-
-/** Pre-3k2 reflected / DOM (the probe navigation delivered it); Pre-3k3 a writer's authorized stored write. */
-export interface BrowserNavigationExecEvidence {
-  readonly family: 'browser_exec'
-  /** The probe navigation's sealed top-level document load (the executing frame load). */
-  readonly probe: CustodyArm
-  /** The clean twin navigation's sealed document load (the same page, no payload). */
-  readonly controlTwin: CustodyArm
-  readonly delivery: BrowserSinkDelivery<CustodyArm>
-  readonly sinkCustody: BrowserSinkCustody
-  readonly premises: readonly PremiseHandoff[]
-}
-
-export function adaptBrowserNavigationExec(
-  e: BrowserNavigationExecEvidence,
-  p: FactEvidenceProjection,
-): CausalAdapterEvaluation {
-  const twinLoad = e.controlTwin.fact.exchangeId
-  const control = { declaredId: twinLoad, arm: e.controlTwin, probes: [e.probe] }
-  const d = e.delivery
-  const write = d.kind === 'stored_write' ? d.write : null
-  const unowned = armsForeign(p, e.family, write === null ? [e.probe] : [e.probe, write], [control])
-  if (unowned !== null) return unowned
-  const delivery: BrowserSinkDelivery<string> =
-    write === null ? { kind: 'navigation' } : { kind: 'stored_write', write: write.fact.exchangeId }
-  const effect = {
-    kind: 'browser_sink',
-    input: { custody: e.sinkCustody, twinLoad, delivery },
-  } as const
-  const { probe, premises } = e
-  return evaluateCausalProof({ boundary: 'effect_controlled', probe, effect, premises } as const, p)
 }
 
 // ---- oob_custody ----
