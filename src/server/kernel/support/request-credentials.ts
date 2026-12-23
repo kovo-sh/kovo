@@ -356,7 +356,10 @@ export function nonCredHeadersCover(
   skip: (lowerName: string) => boolean,
 ): boolean {
   const anonymous = credentialHeaderEntries(control).length === 0
-  const [pf, cf] = [foldRequestHeaders(probe.requestHeaders), foldRequestHeaders(control.requestHeaders)]
+  const [pf, cf] = [
+    foldRequestHeaders(probe.requestHeaders),
+    foldRequestHeaders(control.requestHeaders),
+  ]
   if (pf.kind === 'duplicate_key' || cf.kind === 'duplicate_key')
     return rawNonCredPlane(probe, skip) === rawNonCredPlane(control, skip)
   const isAuth = exchangeAuthHeaderPredicate(probe)

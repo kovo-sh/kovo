@@ -105,7 +105,10 @@ const isRestEntryPair = (a: Ex, b: Ex): boolean =>
 
 function envelopeBinds(ctrl: Ex, term: Ex): boolean {
   const [cReq, tReq] = [decodeEntryRequest(ctrl), decodeEntryRequest(term)]
-  if (!isStructuredEnvelopeTransport(cReq.transport) && !isStructuredEnvelopeTransport(tReq.transport))
+  if (
+    !isStructuredEnvelopeTransport(cReq.transport) &&
+    !isStructuredEnvelopeTransport(tReq.transport)
+  )
     return true
   return protocolControlArgsMatch(ctrl, term, cReq, tReq).matched
 }

@@ -466,8 +466,7 @@ export function sameTargetExceptValue(
           lk => isContentNegotiationHeader(lk) || isInitiatorContextHeader(lk),
         ) &&
         (varied.principal === 'other' || credentialPlaneMatch(ph, ch, 'control_subset'))
-      : targetHeadersMatch(probe, control, !bodyFree) &&
-        credentialsBind(ph, ch, varied)
+      : targetHeadersMatch(probe, control, !bodyFree) && credentialsBind(ph, ch, varied)
   if (!headersBind) return false
   const queryDiffs = pairValueDiffs(
     sortedQuery(probe.pathAndQuery!),
