@@ -363,11 +363,12 @@ interface ServedPlanes {
   readonly fact: FactExchange
   readonly planes: readonly string[]
 }
-/** The issued-capability needles path segment `t` contributes: itself and its capability-sized non-id pieces. */
-const segmentNeedles = (t: string, victimId: string): string[] => [
-  t,
-  ...segSubtokens(t).filter(s => s !== victimId && capabilitySized(s)),
-]
+/**
+ * The issued-capability needles path segment `t` contributes: itself and its non-id pieces, each only when
+ * capability-sized (a sub-floor segment is never an issued-capability needle in the scan, so it has no issuance to order).
+ */
+const segmentNeedles = (t: string, victimId: string): string[] =>
+  [t, ...segSubtokens(t).filter(s => s !== victimId)].filter(capabilitySized)
 
 /**
  * K10: the probe's path-segment tokens BEFORE the victim id segment that are shared route prefix, not an issued
