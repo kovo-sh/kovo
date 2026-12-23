@@ -106,11 +106,38 @@ function segmentsOf(pathTemplate: string): string[] {
     .filter(s => s.length > 0)
 }
 
-/** Route shape: every object-id segment replaced by `{id}` (concrete ids and template syntaxes collapse together). */
-export function normalizeRouteShape(pathTemplate: string): string {
-  return `/${segmentsOf(pathTemplate)
-    .map(s => (isObjectIdSegment(s) ? '{id}' : s))
-    .join('/')}`
+/** Template placeholder segment in any syntax, percent-encoded or not (never a concrete id). */
+export const isPlaceholderSegment = (s: string): boolean =>
+  normalizeRouteTemplate(`/${s}`, { collapseConcreteIds: false }) === '/:id'
+
+/**
+ * Concrete leading segments of a numeric mount (`['app', '2']` for `/app/2/...`), the numeric segment last; empty when
+ * the observed routes prove none. Inferred over a whole route set by `observedNumericMountOf` (`core/url/mount-prefix`):
+ * one path alone never tells a mount from a record id.
+ */
+export type NumericMount = readonly string[]
+const NO_NUMERIC_MOUNT: NumericMount = []
+
+/** Whether `segments` start with `mount`; a placeholder at the numeric slot is the folded spelling of the same route. */
+const isUnderMount = (segments: readonly string[], mount: NumericMount): boolean =>
+  segments.length >= mount.length &&
+  mount.every((m, i) => {
+    const s = segments[i]!
+    return s === m || (i === mount.length - 1 && isPlaceholderSegment(s))
+  })
+
+/**
+ * Route shape: every object-id segment replaced by `{id}` (concrete ids and template syntaxes collapse together),
+ * except the leading segments of the observed numeric `mount`, which stay concrete.
+ */
+export function normalizeRouteShape(
+  pathTemplate: string,
+  mount: NumericMount = NO_NUMERIC_MOUNT,
+): string {
+  const segments = segmentsOf(pathTemplate)
+  const kept = isUnderMount(segments, mount) ? mount : NO_NUMERIC_MOUNT
+  const rest = segments.slice(kept.length).map(s => (isObjectIdSegment(s) ? '{id}' : s))
+  return `/${[...kept, ...rest].join('/')}`
 }
 
 /**

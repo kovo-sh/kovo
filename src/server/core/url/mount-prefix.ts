@@ -4,7 +4,12 @@
  * the root `GET /` redirect. Pure literal-segment arithmetic: no regex, no framework vocabulary, no config parser.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { normalizeRouteShape } from '../coverage/obligation-priority.ts'
+import {
+  isPlaceholderSegment,
+  normalizeRouteShape,
+  type NumericMount,
+} from '../coverage/obligation-priority.ts'
+import { isNumericSegment } from './id-segment-shape.ts'
 
 /**
  * One piece of base-prefix evidence: a live non-404 same-origin path shape, an attested persona auth pathname, the
@@ -24,9 +29,74 @@ const MIN_DOMINANT_MOUNT_MATCHES = 3
 /** Share of the distinct live shapes a leading literal run must explain before it is the dominant base prefix. */
 const MIN_DOMINANT_LIVE_SHARE = 0.6
 
-/** Literal pathname segments of a same-origin path (query / fragment dropped), every object id folded to `{id}`. */
-function shapeSegmentsOf(path: string): string[] {
-  return normalizeRouteShape(new URL(path, 'http://localhost').pathname).split('/').filter(Boolean)
+/** Whether `count` of `total` distinct live shapes is a dominant share. */
+const isDominant = (count: number, total: number): boolean =>
+  count >= MIN_DOMINANT_MOUNT_MATCHES && count >= total * MIN_DOMINANT_LIVE_SHARE
+
+const pathnameOf = (path: string): string => new URL(path, 'http://localhost').pathname
+
+/** Pathname segments of a same-origin path (query / fragment dropped), every object id past `mount` folded to `{id}`. */
+function shapeSegmentsOf(path: string, mount: NumericMount): string[] {
+  return normalizeRouteShape(pathnameOf(path), mount).split('/').filter(Boolean)
+}
+
+/** One live path: its raw pathname segments, whether it ends in `/`, and its fully folded shape. */
+interface LivePath {
+  readonly segs: readonly string[]
+  readonly directory: boolean
+  readonly shape: string
+}
+
+/**
+ * The numeric mount every member of one top-level route group runs through, else `[]`. Walks the segments all members
+ * share down to the first numeric one. A slot whose value varies, a member that stops above the slot (a collection) or
+ * on it (`/items/17`: a leaf record; `/17/` is a mount's landing directory) proves a record id, never a mount.
+ */
+function sharedNumericMountOf(members: readonly LivePath[]): NumericMount {
+  const run: string[] = []
+  for (;;) {
+    const depth = run.length
+    const slot = members.map(m => m.segs[depth])
+    const concrete = new Set(slot.filter(s => s === undefined || !isPlaceholderSegment(s)))
+    const [value] = concrete
+    if (concrete.size !== 1 || value === undefined) return []
+    run.push(value)
+    if (isNumericSegment(value)) break
+    if (slot.some(s => s !== value) || normalizeRouteShape(`/${value}`) === '/{id}') return []
+  }
+  const leaves = members.filter(m => m.segs.length === run.length)
+  // A folded template drops the trailing slash, so a bare `/:id` is the landing directory only beside a concrete `/17/`.
+  const landing = leaves.some(m => m.directory)
+  const isRecord = (m: LivePath): boolean =>
+    !m.directory && !(landing && isPlaceholderSegment(m.segs.at(-1)!))
+  return leaves.some(isRecord) ? [] : run
+}
+
+/**
+ * The invariant numeric mount of the live paths (`/1/api/items`, `/1/users/7` -> `['1']`), else `[]`: a dominant share
+ * of the distinct live shapes continues past it, and every live path under its top-level segment runs through it. Only
+ * the first numeric segment qualifies, so record ids after the mount always fold.
+ */
+function observedNumericMountOf(livePaths: Iterable<string>): NumericMount {
+  const byRoot = new Map<string, LivePath[]>()
+  const shapes = new Set<string>()
+  for (const path of livePaths) {
+    const pathname = pathnameOf(path)
+    const segs = pathname.split('/').filter(Boolean)
+    const shape = normalizeRouteShape(pathname)
+    shapes.add(shape)
+    const root = shape.split('/')[1]!
+    const group = byRoot.get(root) ?? []
+    byRoot.set(root, group)
+    group.push({ segs, directory: pathname.endsWith('/'), shape })
+  }
+  for (const members of byRoot.values()) {
+    const mount = sharedNumericMountOf(members)
+    if (mount.length === 0) continue
+    const past = new Set(members.filter(m => m.segs.length > mount.length).map(m => m.shape))
+    if (isDominant(past.size, shapes.size)) return mount
+  }
+  return []
 }
 
 /**
@@ -46,10 +116,7 @@ function dominantLiveRunOf(shapes: ReadonlySet<string>): string | null {
       if (seg === undefined || seg === '{id}' || segs.length <= depth + 1) continue
       byChild.set(seg, [...(byChild.get(seg) ?? []), segs])
     }
-    const next = [...byChild].find(
-      ([, m]) =>
-        m.length >= MIN_DOMINANT_MOUNT_MATCHES && m.length >= total * MIN_DOMINANT_LIVE_SHARE,
-    )
+    const next = [...byChild].find(([, m]) => isDominant(m.length, total))
     if (next === undefined) break
     run.push(next[0])
     members = next[1]
@@ -60,16 +127,21 @@ function dominantLiveRunOf(shapes: ReadonlySet<string>): string | null {
 /**
  * The mount prefix a same-origin root redirect landed under: its first segment when that segment is a literal (never
  * an object id) AND the path continues past it (`/app-ctx/`, `/app-ctx/login` -> `/app-ctx`). A bare leaf
- * (`/login`) names a page, not a mount: `null`.
+ * (`/login`) names a page, not a mount: `null`. A redirect into the observed numeric `mount` names that whole mount.
  */
-export function rootRedirectMountPrefix(finalPathAndQuery: string): string | null {
+export function rootRedirectMountPrefix(
+  finalPathAndQuery: string,
+  mount: NumericMount = [],
+): string | null {
   if (!finalPathAndQuery.startsWith('/') || finalPathAndQuery.startsWith('//')) return null
-  const pathname = new URL(finalPathAndQuery, 'http://localhost').pathname
-  const segs = shapeSegmentsOf(pathname)
+  const pathname = pathnameOf(finalPathAndQuery)
+  const segs = shapeSegmentsOf(pathname, mount)
   const first = segs[0]
   if (first === undefined || first === '{id}') return null
   const continues = segs.length >= 2 || pathname.endsWith('/')
-  return continues ? `/${first}` : null
+  if (!continues) return null
+  const underMount = mount.length > 0 && mount.every((m, i) => segs[i] === m)
+  return `/${underMount ? mount.join('/') : first}`
 }
 
 /**
@@ -78,38 +150,42 @@ export function rootRedirectMountPrefix(finalPathAndQuery: string): string | nul
  * before its leaf (`/ctx/api/v1/auth` -> `/ctx/api/v1`), then each root-redirect mount (`rootRedirectMountPrefix`), then
  * the leading literal run of each operator target pathname (`/app-ctx/` -> `/app-ctx`), then each host-recorded health
  * pathname's literal directory before its leaf (`/app-ctx/health` -> `/app-ctx`; a root leaf `/health` names no mount).
+ * An invariant numeric mount of the live paths (`observedNumericMountOf`) counts as literal in every one of them.
  * Query and fragment never reach a prefix; a cross-origin (`//host`) or relative path is skipped.
  */
 export function inferObservedLiveMountPrefixes(evidence: Iterable<MountPrefixEvidence>): string[] {
+  const sameOrigin = [...evidence].filter(e => e.path.startsWith('/') && !e.path.startsWith('//'))
+  const mount = observedNumericMountOf(
+    sameOrigin.filter(e => e.kind === 'live_shape').map(e => e.path),
+  )
   const shapes = new Set<string>()
   const authDirs = new Set<string>()
   const redirects = new Set<string>()
   const targets = new Set<string>()
   const healthDirs = new Set<string>()
-  for (const e of evidence) {
-    if (!e.path.startsWith('/') || e.path.startsWith('//')) continue
+  for (const e of sameOrigin) {
     switch (e.kind) {
       case 'live_shape':
-        shapes.add(`/${shapeSegmentsOf(e.path).join('/')}`)
+        shapes.add(`/${shapeSegmentsOf(e.path, mount).join('/')}`)
         break
       case 'auth_path': {
-        const dir = shapeSegmentsOf(e.path).slice(0, -1)
+        const dir = shapeSegmentsOf(e.path, mount).slice(0, -1)
         if (dir.length >= 2 && !dir.includes('{id}')) authDirs.add(`/${dir.join('/')}`)
         break
       }
       case 'root_redirect': {
-        const prefix = rootRedirectMountPrefix(e.path)
+        const prefix = rootRedirectMountPrefix(e.path, mount)
         if (prefix !== null) redirects.add(prefix)
         break
       }
       case 'target_path': {
-        const segs = shapeSegmentsOf(e.path)
+        const segs = shapeSegmentsOf(e.path, mount)
         const literal = segs.slice(0, segs.includes('{id}') ? segs.indexOf('{id}') : segs.length)
         if (literal.length > 0) targets.add(`/${literal.join('/')}`)
         break
       }
       case 'health_path': {
-        const dir = shapeSegmentsOf(e.path).slice(0, -1)
+        const dir = shapeSegmentsOf(e.path, mount).slice(0, -1)
         const literal = dir.slice(0, dir.includes('{id}') ? dir.indexOf('{id}') : dir.length)
         if (literal.length > 0) healthDirs.add(`/${literal.join('/')}`)
         break
