@@ -143,7 +143,8 @@ Only accounts that sign in count: one whose last `kovo persona test` is missing 
 `data.coverage.accounts.notWorking` with the `command` that tests it. Run each, fix what it names, then list again.
 Two accounts that sent the same credential, or whose `--verify-path` answered the same user id, are duplicates too.
 `kovo persona add` returns the same `data.coverage`, and both `add` and `test` list the accounts it repeats in
-`data.duplicateOf`: a fresh secret never fixes that, so replace the account with a different user.
+`data.duplicateOf`: a fresh secret never fixes that, so replace the account with a different user. `test` never signs in an
+account whose sign-in email another one already has: its `data.check.outcome` is `duplicate`.
 Kovo cannot tell other cookie, token or `--storage-state` accounts apart, so it lists them in
 `data.coverage.accounts.unconfirmed`: make sure each one is a different user. A thin set
 never blocks a scan: add the missing account if you can, else tell the user in one sentence what the scan cannot
@@ -186,7 +187,10 @@ the API may read only a token: see "Token accounts for an API that ignores cooki
 to that address, so the secret is fine: do not remove the account. `rate_limited` means the app is throttling sign-ins,
 so the secret is fine too: wait `data.check.retryAfterSec` seconds, then test again. To test several accounts, name them all
 in one command (`kovo persona test ada alice bob --json`): Kovo waits as long as the app asks between them and answers one
-entry per account in `data.checks`.
+entry per account in `data.checks`. An entry whose `rateLimit` is not null was rate limited first: Kovo waited
+`rateLimit.waitedSec` seconds and tested it again, and the entry shows that second result. `data.check.httpStatus` is the
+status of `data.check.path`, null when the sign-in failed before Kovo opened that page (`data.check.signIn` then has the
+sign-in page and its status).
 
 ## Scan signed in
 

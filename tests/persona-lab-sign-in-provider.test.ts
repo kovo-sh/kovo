@@ -747,7 +747,7 @@ test('persona test returns what the failed sign-in saw: the step, the page, its 
     clerkSignInBrowser({ layout: 'one_page', renderDelayMs: 0, renders: false }),
   )
   assert.equal(noForm.outcome, 'failed')
-  assert.equal(noForm.status, 200)
+  assert.deepEqual([noForm.path, noForm.status], ['/', null], 'the check page was never opened')
   assert.deepEqual(noForm.signIn, {
     step: 'open_sign_in',
     url: `${LAB_ORIGIN}/`,

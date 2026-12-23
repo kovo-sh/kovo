@@ -22,7 +22,7 @@ import { shellQuote } from './user-command.mjs'
  * @typedef {{ duplicates: string[][], unconfirmed: string[], notWorking: NotWorking[] }} PersonaAccounts `duplicates`:
  *   handles that sign in as one account (counted once); `unconfirmed`: handles Kovo cannot tell apart from the others
  *   (no sign-in identity); `notWorking`: handles not counted because their last sign-in check is missing or not `ok`,
- *   each with the command that checks it
+ *   each with the command that checks it (never one that repeats a counted account: a check cannot make it count)
  * @typedef {{ kind: 'resolved', personas: PersonaView[] } | { kind: 'unknown', refs: string[] }} PersonaResolution
  * @typedef {'cross_tenant' | 'privilege' | 'entitlement'} PersonaPair
  * @typedef {{ kind: 'covered', pairs: PersonaPair[], notApplicable: PersonaPair[], accounts: PersonaAccounts,
@@ -194,9 +194,9 @@ const PAIR_ORDER = ['cross_tenant', 'privilege', 'entitlement']
  * @returns {PersonaCoverage}
  */
 export function personaCoverage(personas, projectId = null, sent = {}) {
-  const { duplicates, unconfirmed, distinct, note } = distinctAccounts(personas, sent)
+  const { duplicates, unconfirmed, distinct, repeated, unconfirmedNote } = distinctAccounts(personas, sent)
   const lost = lostLabels(personas, distinct)
-  const notWorking = personas.flatMap(p => notWorkingOf(p, projectId))
+  const notWorking = distinct.flatMap(p => notWorkingOf(p, projectId))
   const accounts = { duplicates, unconfirmed, notWorking }
   const counted = pairsOf(distinct.filter(p => p.signIn.state === 'working'))
   // What the set covers once every account signs in: the pairs only a sign-in check, not another account, can add.
@@ -211,18 +211,23 @@ export function personaCoverage(personas, projectId = null, sent = {}) {
       + "one's command in accounts.notWorking."
     : ''
   if (!missing.length) {
+    // A covered set needs no other account: it only says which labels and handles did not count.
+    const lostNote = lost.fact && `${lost.fact}: a different user there is optional, the set is already covered.`
     return { kind: 'covered', pairs, notApplicable: counted.singleTenant ? ['cross_tenant'] : [], accounts,
-      hint: said([counted.singleTenant ? SINGLE_TENANT_NOTE : '', signInNote, lost.note, note]) }
+      hint: said([counted.singleTenant ? SINGLE_TENANT_NOTE : '', signInNote, lostNote, ...repeated.map(fact => `${fact}.`), unconfirmedNote]) }
   }
   const toAdd = missing.filter(pair => full.missing.includes(pair)).map(pair => COVERAGE_HINT[pair])
-  const hint = personas.length ? said([signInNote, lost.note, ...toAdd, note]) : COVERAGE_HINT.empty
+  const hint = personas.length ? said([
+    signInNote, lost.fact && `${lost.fact}: add a different user there.`, ...toAdd,
+    ...repeated.map(fact => `${fact}: add a different user instead.`), unconfirmedNote,
+  ]) : COVERAGE_HINT.empty
   return { kind: 'thin', pairs, missing, accounts, hint }
 }
 
 /**
  * The tenant and privilege labels only repeated accounts carry, so counting each account once leaves them without an
- * account: the pairs those labels formed, and a sentence naming the labels ('' for none).
- * @param {PersonaView[]} personas @param {PersonaView[]} distinct @returns {{ pairs: PersonaPair[], note: string }}
+ * account: the pairs those labels formed, and a clause naming the labels ('' for none).
+ * @param {PersonaView[]} personas @param {PersonaView[]} distinct @returns {{ pairs: PersonaPair[], fact: string }}
  */
 function lostLabels(personas, distinct) {
   const tenants = new Set(distinct.map(p => p.tenantRef))
@@ -235,14 +240,13 @@ function lostLabels(personas, distinct) {
     ...noRole.filter(p => !noTenant.includes(p)).map(p => `privilege ${p.privilege}`
       + (p.tenantRef === null ? '' : ` in tenant ${p.tenantRef}`)),
   ])]
-  if (labels.length === 0) return { pairs: [], note: '' }
+  if (labels.length === 0) return { pairs: [], fact: '' }
   const formed = pairsOf(personas).pairs
   const lost = /** @type {PersonaPair[]} */ ([...(noTenant.length ? ['cross_tenant'] : []), ...(noRole.length ? ['privilege'] : [])])
   const handles = [...new Set([...noTenant, ...noRole].map(p => p.handle))].join(', ')
   return {
     pairs: lost.filter(pair => formed.includes(pair)),
-    note: `No distinct account has ${labels.join(' or ')} (only ${handles}, already counted under another handle): add a `
-      + 'different user there.',
+    fact: `No distinct account has ${labels.join(' or ')} (only ${handles}, already counted under another handle)`,
   }
 }
 
@@ -315,22 +319,25 @@ export function accountGroups(personas, sent = {}) {
  * under; only one of them counts, a working one first. A persona with neither a sign-in email nor an attested user id
  * cannot be told apart, so a set holding one says so instead of claiming distinct accounts.
  * @param {PersonaView[]} personas @param {SentKeys} sent
- * @returns {{ duplicates: string[][], unconfirmed: string[], distinct: PersonaView[], note: string }}
+ * @returns {{ duplicates: string[][], unconfirmed: string[], distinct: PersonaView[], repeated: string[],
+ *   unconfirmedNote: string }} `repeated`: one clause per account with several handles
  */
 function distinctAccounts(personas, sent) {
   const groups = accountGroups(personas, sent)
-  const repeated = groups.filter(g => g.members.length > 1)
+  const repeats = groups.filter(g => g.members.length > 1)
   const handles = (/** @type {{ members: PersonaView[] }} */ g) => g.members.map(p => p.handle)
   const counted = new Set(groups.map(g => g.counted.id))
   const identified = (/** @type {PersonaView} */ p) => accountKeysOf(p, sent).some(key => !key.startsWith('credential:'))
   const unconfirmed = personas.length > 1 ? personas.filter(p => !identified(p)).map(p => p.handle) : []
-  const notes = repeated.map(g => `${handles(g).join(' and ')} sign in as the same account `
-    + `(${[...new Set([...g.shared].map(sharedIdentity))].join(', ')}), so coverage counts them once: add a different user instead.`)
-  if (unconfirmed.length) {
-    notes.push(`Coverage could not confirm that ${unconfirmed.join(', ')} ${unconfirmed.length > 1 ? 'are' : 'is a'} `
-      + `distinct account${unconfirmed.length > 1 ? 's' : ''} (no sign-in email or user id): make sure each persona is a different user.`)
+  const repeated = repeats.map(g => `${handles(g).join(' and ')} sign in as the same account `
+    + `(${[...new Set([...g.shared].map(sharedIdentity))].join(', ')}), so coverage counts them once`)
+  const unconfirmedNote = unconfirmed.length === 0
+    ? ''
+    : `Coverage could not confirm that ${unconfirmed.join(', ')} ${unconfirmed.length > 1 ? 'are' : 'is a'} `
+      + `distinct account${unconfirmed.length > 1 ? 's' : ''} (no sign-in email or user id): make sure each persona is a different user.`
+  return {
+    duplicates: repeats.map(handles), unconfirmed, distinct: personas.filter(p => counted.has(p.id)), repeated, unconfirmedNote,
   }
-  return { duplicates: repeated.map(handles), unconfirmed, distinct: personas.filter(p => counted.has(p.id)), note: notes.join(' ') }
 }
 
 /**

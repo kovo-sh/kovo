@@ -47,6 +47,15 @@ export function duplicateOf(personas, id, sent = {}) {
   return { kind: group.counted.id === id ? 'counted' : 'repeat', of, shared }
 }
 
+/**
+ * Whether a persona repeats another one by its sign-in email alone, which is known before any sign-in.
+ * @param {PersonaView[]} personas @param {PersonaView} persona
+ */
+export function repeatsSignInEmail(personas, persona) {
+  if (persona.accountKey === null) return false
+  return duplicateOf(personas.filter(p => p.accountKey === persona.accountKey), persona.id).kind === 'repeat'
+}
+
 /** The handles a persona shares its account with, for `data.duplicateOf`. @param {Duplicate} dup */
 export const duplicateHandles = dup => (dup.kind === 'distinct' ? [] : dup.of)
 
