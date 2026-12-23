@@ -497,7 +497,9 @@ export interface MintedLocationSegment {
  * accounts for ONE equal `Location` segment, leftmost first, so an object whose id equals its parent's
  * (`POST /orgs/1/items` -> `/orgs/1/items/1`) keeps its own slot.
  */
-export function mintedLocationSegmentsOf(ex: RecordedProveExchange): readonly MintedLocationSegment[] {
+export function mintedLocationSegmentsOf(
+  ex: RecordedProveExchange,
+): readonly MintedLocationSegment[] {
   const path = createdLocationDocument(ex)?.location.path ?? []
   const sent = pathSegmentsOf(ex.path.split('?')[0] ?? '')
   return path.flatMap((value, slot) => {
