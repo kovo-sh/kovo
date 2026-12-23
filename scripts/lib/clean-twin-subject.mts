@@ -8,7 +8,7 @@
  * Every rewrite patches an exchange by `exchangeId` at EVERY occurrence (role field, transcript, facts, ledger), so a
  * mutant never carries two disagreeing copies of one exchange.
  */
-import { isPrincipalCredentialHeader } from '../../src/server/core/http/credential-headers.ts'
+import { CREDENTIAL_HEADERS } from '../../src/server/core/http/credential-headers.ts'
 
 export type FuzzSubject =
   | { readonly kind: 'oracle_input'; readonly oracle: string; readonly input: unknown }
@@ -214,24 +214,17 @@ export const parseObject = (body: unknown): Rec | null => {
   }
 }
 
-/** The host-attested auth header names (`attestedAuthHeaders`) one exchange carries, trimmed and lowercased. */
-const attestedOf = (ex: Rec | undefined): ReadonlySet<string> =>
-  new Set(
-    (ex !== undefined && Array.isArray(ex.attestedAuthHeaders) ? ex.attestedAuthHeaders : [])
-      .filter((n): n is string => typeof n === 'string')
-      .map(n => n.trim().toLowerCase()),
-  )
 /**
- * The request credential plane of one exchange: every header the shared principal-identity projection
- * (`isPrincipalCredentialHeader`: the one `CREDENTIAL_HEADERS` vocabulary, e.g. `cookie`, `authorization`,
- * `proxy-authorization`, `x-api-key`, plus the exchange's own host-attested auth header names) calls a credential.
+ * The request credential plane of one exchange: every header in the one shared `CREDENTIAL_HEADERS` vocabulary
+ * (`cookie`, `authorization`, `proxy-authorization`, `x-api-key`, ...), lowercased-name match. Broker-attested custody
+ * names (a twin cell's `persona-vault`) stay outside it: the broker injects them on every persona hop, so stripping one
+ * models no reachable host state.
  */
+const isCredentialHeader = (name: string): boolean =>
+  CREDENTIAL_HEADERS.has(name.trim().toLowerCase())
 export function credentialOf(ex: Rec | undefined): Rec {
   const h = ex !== undefined && isRec(ex.requestHeaders) ? ex.requestHeaders : {}
-  const attested = attestedOf(ex)
-  return Object.fromEntries(
-    Object.entries(h).filter(([k]) => isPrincipalCredentialHeader(k, attested)),
-  )
+  return Object.fromEntries(Object.entries(h).filter(([k]) => isCredentialHeader(k)))
 }
 export const hasCredential = (ex: Rec | undefined): boolean =>
   Object.keys(credentialOf(ex)).length > 0
@@ -242,10 +235,9 @@ export const hasCredential = (ex: Rec | undefined): boolean =>
  */
 export function withCredential(ex: Rec, cred: Rec): Rec {
   const h = isRec(ex.requestHeaders) ? ex.requestHeaders : {}
-  const attested = attestedOf(ex)
   const replaced = new Set(Object.keys(cred).map(k => k.trim().toLowerCase()))
   const kept = Object.entries(h).filter(
-    ([k]) => !isPrincipalCredentialHeader(k, attested) && !replaced.has(k.trim().toLowerCase()),
+    ([k]) => !isCredentialHeader(k) && !replaced.has(k.trim().toLowerCase()),
   )
   const next: Rec = { ...ex, requestHeaders: { ...Object.fromEntries(kept), ...cred } }
   if (JSON.stringify(credentialOf(ex)) !== JSON.stringify(cred)) delete next.wireAuthCustody

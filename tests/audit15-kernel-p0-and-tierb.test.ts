@@ -409,18 +409,18 @@ describe('clean-twin subject credential plane reuses the shared credential-heade
     assert.equal(sameActor(next, owner), false)
   })
 
-  test('host-attested custody headers are credentials, shaping headers never are', () => {
-    const attested = {
+  test('only the shared vocabulary is the credential plane: broker-attested vault names and shaping headers stay out', () => {
+    const vault = {
       exchangeId: 'a',
       status: 200,
-      attestedAuthHeaders: ['PRIVATE-TOKEN', 'x-csrf-token'],
-      requestHeaders: { 'private-token': 'tok-a', 'x-csrf-token': 'c', Accept: '*/*' },
+      attestedAuthHeaders: ['persona-vault', 'x-csrf-token'],
+      requestHeaders: { 'persona-vault': 'kis-fp:a', 'x-csrf-token': 'c', 'X-Auth-Token': 't' },
     }
-    assert.deepEqual(credentialOf(attested), { 'private-token': 'tok-a' })
-    const next = reissueAs(attested, owner)
+    assert.deepEqual(credentialOf(vault), { 'X-Auth-Token': 't' })
+    const next = reissueAs(vault, owner)
     assert.deepEqual(next.requestHeaders, {
+      'persona-vault': 'kis-fp:a',
       'x-csrf-token': 'c',
-      Accept: '*/*',
       'X-Api-Key': 'owner-key',
     })
     assert.equal('attestedAuthHeaders' in next, false)
@@ -433,17 +433,17 @@ describe('clean-twin subject credential plane reuses the shared credential-heade
       exchangeId: 'b',
       status: 200,
       actorPersona: 'bob',
-      attestedAuthHeaders: ['x-custom-session'],
+      attestedAuthHeaders: ['authorization'],
       wireAuthCustody: custody('bob'),
-      requestHeaders: { 'x-custom-session': '[persona:bob:secret]' },
+      requestHeaders: { authorization: 'Bearer bob' },
     }
     const next = reissueAs(ex, as)
     assert.deepEqual(next.requestHeaders, {
       Accept: 'application/json',
-      'x-custom-session': '[persona:bob:secret]',
+      authorization: 'Bearer bob',
     })
     assert.deepEqual(next.wireAuthCustody, custody('bob'))
-    assert.deepEqual(next.attestedAuthHeaders, ['x-custom-session'])
+    assert.deepEqual(next.attestedAuthHeaders, ['authorization'])
     assert.equal('wireAuthCustody' in reissueAs(ex, outsider), false)
   })
 })
