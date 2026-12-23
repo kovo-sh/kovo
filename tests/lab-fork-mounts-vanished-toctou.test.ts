@@ -1,7 +1,9 @@
 /**
  * `otherContainerMounts` across an engine whose running set changes between `ps` and `inspect`: an unrelated container
- * that exited is skipped, one still running that cannot be inspected keeps the result `unattested`. The engine is a
- * scripted `docker` CLI at the `DbPlantExecutor` wire boundary (each `ps` answers the next listed running set).
+ * that exited (`no such container` / `no such object`) is skipped; one still running that cannot be inspected, a
+ * vanished primary or live DB container, and any other engine rejection (daemon error, timeout, a bare `not found`)
+ * keep the result `unattested`. The engine is a scripted `docker` CLI at the `DbPlantExecutor` wire boundary (each
+ * `ps` answers the next listed running set).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -18,6 +20,7 @@ const PRIMARY = { name: 'app-a-db-1', id: idOf('primary') }
 const VANISHED = idOf('fade')
 const SIBLING = idOf('b1b')
 const BROKEN = idOf('dead')
+const LIVE_DB = idOf('d0b')
 const siblingDoc = {
   Id: SIBLING,
   Name: '/app-b-web-1',
@@ -25,10 +28,11 @@ const siblingDoc = {
 }
 const siblingMounts = [{ kind: 'volume', name: 'app-b_data', target: '/data', readOnly: false }]
 
-/** A scripted engine: `ps` answers `psSets` in order (the last repeats); `inspect` answers `docs` or throws. */
+/** A scripted engine: `ps` answers `psSets` in order (the last repeats); `inspect` answers `docs` or throws `fail`. */
 function engine(
   psSets: readonly (readonly string[])[],
   docs: ReadonlyMap<string, Record<string, unknown>>,
+  fail: (id: string) => string = id => `Error: No such container: ${id}`,
 ) {
   const calls: (readonly string[])[] = []
   let psAt = 0
@@ -40,19 +44,25 @@ function engine(
       assert.deepEqual(argv.slice(0, 3), ['inspect', '--type', 'container'])
       const ids = argv.slice(3)
       const missing = ids.find(id => !docs.has(id))
-      if (missing !== undefined) throw new Error(`Error: No such container: ${missing}`)
+      if (missing !== undefined) throw new Error(fail(missing))
       return JSON.stringify(ids.map(id => docs.get(id)))
     },
   }
   return { exec, calls }
 }
 
-const run = (exec: DbPlantExecutor) =>
+/** One mount check; `liveDbs` are the live DB container ids the fork clones (protected beside the primary). */
+const run = (exec: DbPlantExecutor, liveDbs: readonly string[] = []) =>
   otherContainerMounts(exec, {
     runId: 'run-a',
     primary: PRIMARY,
+    protectedIds: new Set([PRIMARY.id, ...liveDbs]),
     signal: new AbortController().signal,
   })
+const detailOf = (got: Awaited<ReturnType<typeof run>>): string =>
+  got.kind === 'unattested' ? got.detail : ''
+const psCount = (calls: readonly (readonly string[])[]): number =>
+  calls.filter(argv => argv[0] === 'ps').length
 
 test('an unrelated container exiting between ps and inspect is skipped, the live sibling still attested', async () => {
   const { exec, calls } = engine(
@@ -127,6 +137,96 @@ test('an aborted caller still rejects from the fallback', async () => {
     },
   }
   await assert.rejects(
-    otherContainerMounts(exec, { runId: 'run-a', primary: PRIMARY, signal: ac.signal }),
+    otherContainerMounts(exec, {
+      runId: 'run-a',
+      primary: PRIMARY,
+      protectedIds: new Set([PRIMARY.id]),
+      signal: ac.signal,
+    }),
   )
+})
+
+test('a Podman `no such object` sibling is skipped like Docker `No such container`', async () => {
+  const { exec } = engine(
+    [
+      [PRIMARY.id, VANISHED, SIBLING],
+      [PRIMARY.id, SIBLING],
+    ],
+    new Map([[SIBLING, siblingDoc]]),
+    id => `Error: no such object: ${id}`,
+  )
+  assert.deepEqual(await run(exec), { kind: 'attested', mounts: siblingMounts })
+})
+
+test('a live DB container that vanishes fails closed (unattested), never skipped', async () => {
+  // Gone from the fallback ps.
+  const dropped = engine(
+    [
+      [PRIMARY.id, VANISHED, LIVE_DB, SIBLING],
+      [PRIMARY.id, SIBLING],
+    ],
+    new Map([[SIBLING, siblingDoc]]),
+  )
+  const got = await run(dropped.exec, [LIVE_DB])
+  assert.equal(got.kind, 'unattested')
+  assert.match(detailOf(got), new RegExp(`protected container ${LIVE_DB}`))
+  // Still listed by the fallback ps, its own inspect answers `no such`, then gone on re-check: still unattested.
+  const listed = engine(
+    [
+      [PRIMARY.id, VANISHED, LIVE_DB, SIBLING],
+      [PRIMARY.id, LIVE_DB, SIBLING],
+      [PRIMARY.id, SIBLING],
+    ],
+    new Map([[SIBLING, siblingDoc]]),
+  )
+  const vanishedDb = await run(listed.exec, [LIVE_DB])
+  assert.equal(vanishedDb.kind, 'unattested')
+  assert.match(detailOf(vanishedDb), new RegExp(`container ${LIVE_DB}: Error: No such container`))
+  assert.equal(psCount(listed.calls), 2, 'a protected id is never re-checked for a skip')
+})
+
+test('the primary vanishing before the fallback ps fails closed (unattested)', async () => {
+  const { exec } = engine(
+    [
+      [PRIMARY.id, VANISHED, SIBLING],
+      [SIBLING, LIVE_DB],
+    ],
+    new Map([
+      [SIBLING, siblingDoc],
+      [LIVE_DB, { Id: LIVE_DB, Name: '/app-a-pg-1', Mounts: [] }],
+    ]),
+  )
+  const got = await run(exec, [LIVE_DB])
+  assert.equal(got.kind, 'unattested')
+  assert.match(detailOf(got), new RegExp(`protected container ${PRIMARY.id}`))
+})
+
+test('a daemon error, timeout or bare `not found` on the batch inspect fails closed without a fallback', async () => {
+  for (const message of [
+    'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?',
+    'Error response from daemon: context deadline exceeded',
+    'Error: not found',
+  ]) {
+    const { exec, calls } = engine([[PRIMARY.id, VANISHED, SIBLING]], new Map(), () => message)
+    const got = await run(exec)
+    assert.equal(got.kind, 'unattested', message)
+    assert.equal(detailOf(got), message)
+    assert.equal(psCount(calls), 1, `${message}: no per-id fallback`)
+  }
+})
+
+test('a daemon error on a fallback per-id inspect fails closed even when ps drops the id', async () => {
+  let inspects = 0
+  const { exec } = engine(
+    [
+      [PRIMARY.id, VANISHED, SIBLING],
+      [PRIMARY.id, VANISHED, SIBLING],
+      [PRIMARY.id, SIBLING],
+    ],
+    new Map([[SIBLING, siblingDoc]]),
+    id => (inspects++ === 0 ? `Error: No such container: ${id}` : 'Error: request timed out'),
+  )
+  const got = await run(exec)
+  assert.equal(got.kind, 'unattested')
+  assert.match(detailOf(got), new RegExp(`container ${VANISHED}: Error: request timed out`))
 })

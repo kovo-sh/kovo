@@ -551,7 +551,12 @@ for (const engine of TARGETS) {
 
       const primary = { name: `${run.runId}-primary`, id: '' }
       const signal = AbortSignal.timeout(30_000)
-      const others = await otherContainerMounts(run.exec, { runId: run.runId, primary, signal })
+      const others = await otherContainerMounts(run.exec, {
+        runId: run.runId,
+        primary,
+        protectedIds: new Set<string>(),
+        signal,
+      })
       // `ps` lists every running container on the host: an unrelated one that exits mid-call is unattested (refused).
       if (others.kind === 'attested')
         assert.ok(
