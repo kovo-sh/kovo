@@ -1,0 +1,304 @@
+// The two reviewed advisory tiers, shared by Findings → Reviewed leads and the Report:
+//   - Tier 2 — Judged: a blind reviewer corroborated an explicit source restriction the wire behavior violates;
+//   - Tier 3 — Source-Evidenced: a blind reviewer argued a defect over source spans the host re-read at the pinned
+//     intake commit, explicitly NOT wire-proven (the card always says why no runtime proof exists).
+// Neither carries a severity, a "Confirmed" badge, Verify Fix or patch actions, and neither enters a confirmed count.
+import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import { listVerificationLeadsAction } from '../../../actions-triage.ts'
+import { exportedTierSpec } from '../../../lead.ts'
+import { Tag } from '../display.tsx'
+import { fmtN, host } from '../format.ts'
+import { Icon } from '../icons.tsx'
+import { cn, runBtn } from '../tw.ts'
+
+export type LeadsWire = Awaited<ReturnType<typeof listVerificationLeadsAction>>
+export type JudgedWire = LeadsWire['judgedAssessments'][number]
+export type SourceEvidencedWire = LeadsWire['sourceEvidencedFindings'][number]
+
+const CARD = 'min-w-0 rounded-[10px] bg-raise p-3 shadow-[0_0_0_1px_var(--line-2),var(--shadow-sm)]'
+const BANNER =
+  'mb-2.5 min-w-0 rounded-[7px] bg-warn-soft px-2.5 py-2 text-[12px] leading-[17px] text-fg-muted shadow-[inset_0_0_0_1px_var(--warn-line)]'
+
+const tierTitle = (tier: JudgedWire['tier'] | SourceEvidencedWire['tier']): string => {
+  const spec = exportedTierSpec(tier)
+  return `${spec.displayTier} — ${spec.label}`
+}
+
+/** Every whitespace-separated term of `q` appears in the joined text. */
+export function matchesTerms(q: string, parts: readonly (string | null)[]): boolean {
+  const hay = parts.filter(Boolean).join(' ').toLowerCase()
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every(t => hay.includes(t))
+}
+
+export const judgedMatches = (j: JudgedWire, q: string): boolean =>
+  matchesTerms(q, [j.operationKey, j.origin, j.label, j.steelmanDefense])
+
+export const sourceEvidencedMatches = (f: SourceEvidencedWire, q: string): boolean =>
+  matchesTerms(q, [
+    f.title,
+    f.origin,
+    f.vulnerabilityCase,
+    f.steelmanDefense,
+    f.missingRuntimeProofReason,
+    ...f.citedSpans.map(sp => sp.path),
+  ])
+
+/** What the last `listVerificationLeads` read settled to; a failed refresh keeps the rows already shown. */
+export interface LeadsRead {
+  readonly data: LeadsWire | null
+  readonly failed: boolean
+}
+
+/** The run's leads RPC, re-read whenever the run model refreshes (`refreshKey`). */
+export function useLeadsRead(
+  runId: string,
+  refreshKey: unknown,
+  includeInternal: boolean,
+): LeadsRead {
+  const [read, setRead] = useState<LeadsRead>({ data: null, failed: false })
+  useEffect(() => {
+    let off = false
+    listVerificationLeadsAction({ data: { runId, includeInternal } }).then(
+      data => {
+        if (!off) setRead({ data, failed: false })
+      },
+      () => {
+        if (!off)
+          setRead(prev => ({ data: prev.data?.runId === runId ? prev.data : null, failed: true }))
+      },
+    )
+    return () => {
+      off = true
+    }
+  }, [runId, refreshKey, includeInternal])
+  return read.data && read.data.runId !== runId ? { data: null, failed: false } : read
+}
+
+/** Inline notice of a failed read, so an unread tier is never shown as an empty one. */
+export function LeadsReadError({ what }: { what: string }) {
+  return (
+    <p role="alert" data-slot="leads-read-error" className="m-0 text-[12.5px] text-warn">
+      Kovo could not load {what}. The next run refresh retries.
+    </p>
+  )
+}
+
+function Row({ label, slot, children }: { label: string; slot?: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 items-baseline gap-2">
+      <dt className="w-[116px] flex-none text-[11.5px] text-fg-subtle">{label}</dt>
+      <dd data-slot={slot} className="m-0 min-w-0 flex-1 break-words text-fg-muted">
+        {children}
+      </dd>
+    </div>
+  )
+}
+
+function CitedSpans(props: {
+  spans: Readonly<SourceEvidencedWire['citedSpans'] | JudgedWire['citedSpans']>
+  slot: string
+}) {
+  const { spans, slot } = props
+  return (
+    <span className="flex min-w-0 flex-col font-mono text-fg">
+      {spans.map(sp => (
+        <span key={sp.spanId} data-slot={slot} className="break-all">
+          {`${sp.path}:${sp.startLine}-${sp.endLine}`}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+export function JudgedAssessmentCard({ j }: { j: JudgedWire }) {
+  return (
+    <article
+      data-slot="judged-assessment-card"
+      data-assessment-id={j.assessmentId}
+      data-lead-tier={j.tier}
+      aria-label={'Judged lead: ' + j.operationKey}
+      className={CARD}
+    >
+      <div data-slot="judged-advisory-banner" role="note" className={BANNER}>
+        <b className="font-medium text-fg">{tierTitle(j.tier)}: advisory, not confirmed</b>
+        {' — '}A blind reviewer corroborated an explicit source restriction this operation's wire
+        behavior violates. It carries no severity and is excluded from every confirmed count.
+      </div>
+      <h4 className="m-0 mb-1 break-words font-mono text-[13px] font-semibold leading-5 text-fg">
+        {j.operationKey}
+      </h4>
+      <p className="m-0 mb-2.5 break-all font-mono text-[12px] text-fg-subtle">{host(j.origin)}</p>
+      <dl className="m-0 flex flex-col gap-1 text-[12px] leading-[18px]">
+        <Row label="Label" slot="judged-label">
+          <span className="font-mono text-fg">{j.label}</span>
+        </Row>
+        <Row label="Steelman defense" slot="judged-steelman">
+          {j.steelmanDefense}
+        </Row>
+        <Row label="Cited spans">
+          <CitedSpans spans={j.citedSpans} slot="judged-cited-span" />
+        </Row>
+      </dl>
+    </article>
+  )
+}
+
+/** Dismiss controls of one open Tier 3 card (the Report renders the card read-only, without them). */
+export interface SourceEvidencedDismiss {
+  readonly busy: boolean
+  readonly onDismiss: (note: string) => void
+}
+
+export function SourceEvidencedCard({
+  f,
+  dismiss,
+}: {
+  f: SourceEvidencedWire
+  dismiss: SourceEvidencedDismiss | null
+}) {
+  // Local, keyed by the parent per row id: SSE refreshes re-render the card without clobbering input.
+  const [note, setNote] = useState('')
+  const noteId = 'source-evidenced-note-' + f.sourceFindingId
+  const dismissed = f.disposition === 'dismissed'
+  const witness = f.wireWitness
+  return (
+    <article
+      data-slot="source-evidenced-card"
+      data-source-finding-id={f.sourceFindingId}
+      data-lead-tier={f.tier}
+      data-lead-state={f.disposition}
+      aria-label={f.title}
+      className={cn(CARD, dismissed && 'opacity-70')}
+    >
+      <div data-slot="source-evidenced-banner" role="note" className={BANNER}>
+        <b className="font-medium text-fg">{tierTitle(f.tier)}: advisory, not wire-proven</b>
+        {' — '}A blind reviewer argued this defect from the pinned source spans below. Kovo has no
+        runtime proof of it, so it carries no severity and is excluded from every confirmed count.
+      </div>
+      <h4 className="m-0 mb-1 break-words text-[14px] font-semibold leading-5 text-fg">
+        {f.title}
+      </h4>
+      <div className="mb-2.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-fg-subtle">
+        <span className="min-w-0 break-all font-mono">{host(f.origin)}</span>
+        {witness && (
+          <span data-slot="wire-witness-badge" className="inline-flex min-w-0">
+            <Tag
+              icon="exchanges"
+              title={`Rejected attempt ${witness.kisSnapshotId} (${witness.admitClass})`}
+            >
+              Wire witness: {witness.rejectCode}
+            </Tag>
+          </span>
+        )}
+        {dismissed && <span data-slot="source-evidenced-dismissed">Dismissed</span>}
+      </div>
+      <dl className="m-0 flex flex-col gap-1.5 text-[12px] leading-[18px]">
+        <Row label="Vulnerability case" slot="source-evidenced-case">
+          <span className="text-fg">{f.vulnerabilityCase}</span>
+        </Row>
+        <Row label="Steelman defense" slot="source-evidenced-steelman">
+          {f.steelmanDefense}
+        </Row>
+        <Row label="No runtime proof" slot="source-evidenced-missing-proof">
+          {f.missingRuntimeProofReason}
+        </Row>
+        <Row label="Pinned spans">
+          <CitedSpans spans={f.citedSpans} slot="source-evidenced-span" />
+          <span className="font-mono text-[11.5px] text-fg-subtle" title={f.intakeCommitSha}>
+            at commit {f.intakeCommitSha.slice(0, 12)}
+          </span>
+        </Row>
+      </dl>
+      {dismiss && !dismissed && (
+        <div className="mt-2.5 flex min-w-0 flex-col gap-1.5">
+          <label htmlFor={noteId} className="text-[11.5px] text-fg-subtle">
+            Operator note (optional)
+          </label>
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <input
+              id={noteId}
+              data-slot="source-evidenced-note"
+              type="text"
+              value={note}
+              maxLength={4000}
+              placeholder="Why dismiss"
+              onChange={e => setNote(e.target.value)}
+              className="h-[28px] min-w-0 flex-1 rounded-control border border-line bg-panel px-2 text-[12.5px] text-fg outline-none focus:border-line-strong"
+            />
+            <button
+              type="button"
+              data-slot="source-evidenced-dismiss"
+              className={cn(
+                runBtn({ variant: 'ghost' }),
+                'h-auto min-h-[28px] whitespace-normal py-1 shadow-none',
+              )}
+              disabled={dismiss.busy}
+              title="Dismiss this source-evidenced lead"
+              onClick={() => dismiss.onDismiss(note.trim())}
+            >
+              <Icon name="x" />
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+    </article>
+  )
+}
+
+function TierSection(props: { slot: string; title: string; count: number; children: ReactNode }) {
+  if (!props.count) return null
+  return (
+    <section
+      data-slot={props.slot}
+      aria-label={props.title}
+      className="flex min-w-0 flex-col gap-3"
+    >
+      <h3 className="m-0 mt-1 text-[12px] font-medium text-fg-muted">
+        {props.title}{' '}
+        <span className="font-normal tabular-nums text-fg-subtle">{fmtN(props.count)}</span>
+      </h3>
+      {props.children}
+    </section>
+  )
+}
+
+/** The two reviewed tier sections; `dismissOf` is `null` where the surface is read-only. */
+export function ReviewedTierSections(props: {
+  judged: readonly JudgedWire[]
+  sourceEvidenced: readonly SourceEvidencedWire[]
+  dismissOf: ((f: SourceEvidencedWire) => SourceEvidencedDismiss) | null
+}) {
+  const { judged, sourceEvidenced, dismissOf } = props
+  return (
+    <>
+      <TierSection
+        slot="tier2-judged-section"
+        title={tierTitle('tier_1_5_judged')}
+        count={judged.length}
+      >
+        {judged.map(j => (
+          <JudgedAssessmentCard key={j.assessmentId} j={j} />
+        ))}
+      </TierSection>
+      <TierSection
+        slot="tier3-source-evidenced-section"
+        title={tierTitle('tier_3_source_evidenced')}
+        count={sourceEvidenced.length}
+      >
+        {sourceEvidenced.map(f => (
+          <SourceEvidencedCard
+            key={f.sourceFindingId}
+            f={f}
+            dismiss={dismissOf ? dismissOf(f) : null}
+          />
+        ))}
+      </TierSection>
+    </>
+  )
+}

@@ -1,13 +1,13 @@
 /**
- * RPC handlers for unverified leads (`src/actions-triage.ts`): list a run's kernel-rejected
- * verification leads, dismiss a lead, or ask the coordinator to re-verify one. A lead is an
- * observation the confirmation kernel did NOT confirm; these handlers never touch machine verdicts,
- * severities, or confirmation receipts.
+ * RPC handlers for a run's reviewed tiers and its internal investigation leads (`src/actions-triage.ts`). None of these
+ * handlers touch machine verdicts, severities, or confirmation receipts.
  *
- * - `listVerificationLeads` reads the finding-free C19 `verification_leads` store (live leads only:
- *   superseded rows stay hidden unless asked for) plus the run's Tier 1.5 Judged assessments, redacted
- *   under the fail-closed export policy. A judged lead is placed once, as Tier 1.5, never again under
- *   `leads`; the remaining leads sort Tier 2 Runtime-Evidenced before Tier 3 Unverified.
+ * - `listVerificationLeads` returns the two reviewed advisory tiers, redacted under the fail-closed export policy:
+ *   Tier 2 Judged (`policy_corroborated_assessments`) and Tier 3 Source-Evidenced (`source_evidenced_findings`,
+ *   operator-dismissed rows included with their disposition). Unpromoted `verification_leads` rows are internal
+ *   investigation leads: only their count ships by default, the rows only with `includeInternal: true`. A lead a
+ *   reviewed tier promoted never reappears among them.
+ * - `dismissSourceEvidencedFinding` records the only operator move a Tier 3 row has (no wire proof to re-verify).
  * - With a `leadId`, dismiss / re-verify move the stored lead's operator disposition
  *   (`dismissed` / `reverify_requested`); without one they act on the legacy finding-backed lead.
  *
@@ -21,8 +21,9 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { FindingStatus } from '../../../domain.ts'
-import type { LeadExportTier } from '../../../lead.ts'
+import type { ExportedTierCounts, LeadExportTier } from '../../../lead.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import type { StoredSourceEvidencedFinding } from '../../storage/repos/source-evidenced-findings.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { Store } from '../../store.ts'
 import { redactExportJson } from '../../core/redact/redact-export.ts'
@@ -46,7 +47,7 @@ const LEAD_FINDING_STATUSES = [
 /** The `inject_hint` command's goal-text length limit (`goalText` in `src/domain.ts`). */
 const HINT_TEXT_LIMIT = 2000 // kovo-cap: render:inject_hint goalText schema limit
 
-/** Tier 2 Runtime-Evidenced leads list before Tier 3 Unverified (stable within a tier). */
+/** Internal leads with a sealed runtime witness list before the unwitnessed rest (stable within a class). */
 const LEAD_TIER_RANK: Readonly<Record<LeadExportTier, number>> = {
   tier_2_runtime_evidenced: 0,
   tier_3_unverified: 1,
@@ -115,17 +116,61 @@ function reverifiableStoredLead(db: Store, runId: string, leadId: string): Store
 
 interface ListVerificationLeadsInput {
   runId: string
+  /** Opt in to the unreviewed internal investigation leads (debug drawer). */
+  includeInternal?: boolean
+  /** With `includeInternal`: every stored row, including superseded, dismissed and promoted ones. */
   includeSuperseded?: boolean
 }
+
+/** One reviewed Tier 3 row: pinned source spans and the argued case, explicitly not wire-proven. */
+export type SourceEvidencedRpcRecord = ReturnType<typeof sourceEvidencedRecord>
 
 export interface VerificationLeadsRpcResponse {
   readonly runId: string
   readonly judgedAssessments: JudgedLeadExportRecord[]
-  readonly leads: UnverifiedLeadRecord[]
-  readonly tierCounts: {
-    readonly tier15Judged: number
-    readonly tier2RuntimeEvidenced: number
-    readonly tier3Unverified: number
+  readonly sourceEvidencedFindings: SourceEvidencedRpcRecord[]
+  /** Open rows per tier; the two unreviewed lead tiers are never user-facing, so they stay `0` (additive keys). */
+  readonly tierCounts: Omit<ExportedTierCounts, 'tier1Proved'>
+  /** Present only when the caller asked with `includeInternal: true`. */
+  readonly internalLeads?: UnverifiedLeadRecord[]
+}
+
+function sourceEvidencedRecord(f: StoredSourceEvidencedFinding) {
+  return {
+    tier: f.exportedTier,
+    runtimeConfirmed: false as const,
+    wireProven: f.wireProven,
+    countsTowardConfirmed: false as const,
+    ciExitPolicy: f.ciExitPolicy,
+    sourceFindingId: f.id,
+    intakeSource: f.intakeSource,
+    wireWitness: f.wireWitness && { ...f.wireWitness },
+    title: `Source-evidenced ${f.vulnClass} defect on ${f.method} ${f.pathTemplate}`,
+    origin: f.origin,
+    vulnerabilityCase: f.vulnerabilityCase,
+    steelmanDefense: f.steelmanDefense,
+    missingRuntimeProofReason: f.missingRuntimeProofReason,
+    intakeCommitSha: f.intakeCommitSha,
+    citedSpans: f.citedSpans.map(({ spanId, path, startLine, endLine }) => ({
+      spanId,
+      path,
+      startLine,
+      endLine,
+    })),
+    disposition: f.operatorDisposition,
+  }
+}
+
+/** Open reviewed rows per advisory tier: the one count the run detail (rail, Overview, headline) and the RPC share. */
+export function countReviewedLeads(
+  db: Pick<Store, 'listPolicyCorroboratedAssessmentsForRun' | 'listSourceEvidencedFindingsForRun'>,
+  runId: string,
+): { judged: number; sourceEvidenced: number } {
+  return {
+    judged: db.listPolicyCorroboratedAssessmentsForRun(runId).length,
+    sourceEvidenced: db
+      .listSourceEvidencedFindingsForRun(runId)
+      .filter(f => f.operatorDisposition === 'open').length,
   }
 }
 
@@ -136,38 +181,44 @@ function listVerificationLeads(
   const db = store()
   const run = db.run(data.runId) // fails fast on an unknown run
   const includeSuperseded = data.includeSuperseded === true
-  const rows = db.listVerificationLeadsForRun(data.runId, { includeSuperseded })
   const judgedAssessments = db
     .listPolicyCorroboratedAssessmentsForRun(data.runId)
     .map(buildJudgedLeadExportRecord)
-  const judgedLeadIds = new Set(judgedAssessments.map(j => j.leadId))
-  // The same secret-free record `leads.json` exports (one projection for every lead surface).
-  const live = includeSuperseded
-    ? rows
-    : selectStoredLeads(rows).filter(l => !judgedLeadIds.has(l.id))
-  const leads = live
-    .map(buildStoredLeadRecord)
-    .sort((a, b) => LEAD_TIER_RANK[a.tier] - LEAD_TIER_RANK[b.tier])
+  const sourceEvidenced = db.listSourceEvidencedFindingsForRun(data.runId)
+  const promotedLeadIds = new Set([
+    ...judgedAssessments.map(j => j.leadId),
+    ...sourceEvidenced.flatMap(f => (f.wireWitness ? [f.wireWitness.leadId] : [])),
+  ])
+  const rows = db.listVerificationLeadsForRun(data.runId, { includeSuperseded })
+  const internal = selectStoredLeads(rows).filter(l => !promotedLeadIds.has(l.id))
+  const reviewed = countReviewedLeads(db, data.runId)
   const policy = loadExportRedactionPolicy(db, run, {
     zdr: undefined,
     extraSecrets: [],
     context: 'leads RPC',
   })
-  // Titles, path templates, missing facts and steelman text carry target / model text: redact before the wire.
-  return redactExportJson(
-    {
-      runId: data.runId,
-      judgedAssessments,
-      leads,
-      tierCounts: {
-        tier15Judged: judgedAssessments.length,
-        tier2RuntimeEvidenced: leads.filter(l => l.tier === 'tier_2_runtime_evidenced').length,
-        tier3Unverified: leads.filter(l => l.tier === 'tier_3_unverified').length,
-      },
+  const response: VerificationLeadsRpcResponse = {
+    runId: data.runId,
+    judgedAssessments,
+    sourceEvidencedFindings: sourceEvidenced.map(sourceEvidencedRecord),
+    tierCounts: {
+      tier15Judged: reviewed.judged,
+      tier2RuntimeEvidenced: 0,
+      tier3SourceEvidenced: reviewed.sourceEvidenced,
+      tier3Unverified: 0,
+      internalInvestigationLeads: internal.length,
     },
-    policy,
-    null,
-  )
+    ...(data.includeInternal === true
+      ? {
+          // The same secret-free record every stored-lead surface projects.
+          internalLeads: (includeSuperseded ? rows : internal)
+            .map(buildStoredLeadRecord)
+            .sort((a, b) => LEAD_TIER_RANK[a.tier] - LEAD_TIER_RANK[b.tier]),
+        }
+      : {}),
+  }
+  // Argued cases, titles, path templates and missing facts carry target / model text: redact before the wire.
+  return redactExportJson(response, policy, null)
 }
 
 /** Secret-free disposition receipt for a stored lead. */
@@ -200,6 +251,19 @@ function dismissLead({ store, findings }: ActionContext, data: DismissLeadInput)
     { status: 'false_positive', ...(data.notes !== undefined ? { notes: data.notes } : {}) },
     { runId: data.runId },
   )
+}
+
+/** Dismiss one reviewed Tier 3 row (unknown ids and rows of another run fail closed in the store). */
+function dismissSourceEvidencedFinding(
+  { store }: ActionContext,
+  data: { runId: string; sourceFindingId: string; notes?: string },
+) {
+  const row = store().dismissSourceEvidencedFinding(
+    data.runId,
+    data.sourceFindingId,
+    data.notes?.trim() || null,
+  )
+  return { sourceFindingId: row.id, disposition: row.operatorDisposition }
 }
 
 function reverifyLead({ runs, execution, store }: ActionContext, data: ReverifyLeadInput) {
@@ -235,5 +299,6 @@ function reverifyLead({ runs, execution, store }: ActionContext, data: ReverifyL
 export const leadsRpc = Object.freeze({
   listVerificationLeads,
   dismissLead,
+  dismissSourceEvidencedFinding,
   reverifyLead,
 })

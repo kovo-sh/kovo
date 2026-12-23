@@ -309,11 +309,26 @@ export function reportPlanLabel(plan?: SelectedChecks) {
   return label + ' · ' + plan.checks.map(id => assessmentCheckTitles[id]).join(', ')
 }
 
-// ---------------------------------------------------------------- unverified leads
+// ---------------------------------------------------------------- reviewed and internal leads
+
+/** Open rows of the two reviewed advisory tiers (Tier 2 Judged, Tier 3 Source-Evidenced): never confirmed. */
+export interface ReviewedLeadCounts {
+  readonly judged: number
+  readonly sourceEvidenced: number
+}
+
+/** The run detail's reviewed-tier counts; a detail without them (older snapshot) reports none. */
+export function reviewedLeadCounts(detail: object): ReviewedLeadCounts {
+  const raw = (detail as { reviewedLeads?: unknown }).reviewedLeads
+  const n = (v: unknown) =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0
+  return isRecord(raw)
+    ? { judged: n(raw.judged), sourceEvidenced: n(raw.sourceEvidenced) }
+    : { judged: 0, sourceEvidenced: 0 }
+}
 
 /*
- * Unverified-lead projection shared by the run workspace (Findings → Leads tab, Overview, Queue,
- * rail) and the project run lists. A lead is an observation the confirmation kernel did NOT
+ * Internal investigation leads: the projection behind the run workspace's collapsed debug drawer and Queue. A lead is an observation the confirmation kernel did NOT
  * confirm: it never carries a severity, never counts toward confirmed totals, and never offers
  * Verify Fix or patch actions. Wave 1 may add a persisted `leads` array to the run detail and a
  * `leadsCount` to run summaries; both are read defensively (`leads` optional, `leadsCount ?? 0`).
@@ -345,7 +360,7 @@ export interface RunLead {
   admitClass: string | null
 }
 
-/** Open / dismissed leads split by exported tier (Tier 1.5 Judged assessments are listed apart, never here). */
+/** Internal leads split by witness class (reviewed Tier 2 Judged / Tier 3 Source-Evidenced rows are never here). */
 export interface LeadsByTier {
   readonly tier2RuntimeEvidenced: RunLead[]
   readonly tier3Unverified: RunLead[]

@@ -1,10 +1,12 @@
 /**
- * dj-tier-taxonomy-v1 S3 (Rung 1, `<2s`, `$0`, zero internal mocks): the operator leads RPC and the browser lead model
- * project every tier apart from Tier 1. A real `Store` holds a runtime-confirmed finding (Tier 1), a corroborated
- * stored lead (Tier 1.5 Judged), a sealed kernel-rejected lead (Tier 2), an unproved explore lead and a needs_review
- * finding (Tier 3). `leadsRpc.listVerificationLeads` -> `projectRunLeads` / `groupLeadsByTier` -> `buildVerdict`:
- *   - the judged lead is returned once, as a redacted Tier 1.5 assessment, never again among `leads`;
- *   - Tier 2 sorts before Tier 3 and keeps its KIS snapshot + missing fact; every tier stays out of `confirmed`.
+ * Tier 3 redesign S4 (Rung 1, `<2s`, `$0`, zero internal mocks): the operator leads RPC and the browser run model keep
+ * the reviewed tiers apart from Tier 1 and from the internal investigation leads. A real `Store` holds a
+ * runtime-confirmed finding (Tier 1), a corroborated lead (Tier 2 Judged), two settled `SourceEvidencedVerdict` rows
+ * (Tier 3: one from a `board_lead`, one promoting a stored kernel-rejected lead) and unreviewed leads / drafts:
+ *   - by default the RPC returns only the redacted reviewed tiers plus an internal count, never `internalLeads`;
+ *   - `includeInternal: true` adds the unreviewed rows; a promoted lead never reappears among them;
+ *   - dismissal is run-scoped, persists its note and leaves every machine count alone;
+ *   - the run model counts open reviewed rows only, and no lead of any tier enters `confirmed`.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -16,9 +18,9 @@ import { buildVerdict } from '../src/components/run/model.ts'
 import type { Detail } from '../src/components/run/model.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { VerificationLead } from '../src/lead.ts'
-import { groupLeadsByTier, projectRunLeads } from '../src/report-summary.ts'
+import { groupLeadsByTier, projectRunLeads, reviewedLeadCounts } from '../src/report-summary.ts'
 import { createActionContext } from '../src/server/app/action-context.ts'
-import { leadsRpc } from '../src/server/app/rpc/leads.ts'
+import { countReviewedLeads, leadsRpc } from '../src/server/app/rpc/leads.ts'
 import type { VerificationLeadInput } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -29,6 +31,11 @@ import {
   settleTier2Assessment,
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
+import {
+  settleSourceEvidencedVerdict,
+  type SettledSourceEvidence,
+  type SourceEvidenceIntakeRef,
+} from '../src/server/verify/source-evidence/verdict.ts'
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -131,6 +138,44 @@ function judgedVerdict(operation: string): JudgedAssessment {
   return verdict as JudgedAssessment
 }
 
+function sourceEvidence(intake: SourceEvidenceIntakeRef): SettledSourceEvidence {
+  const citation = { path: 'src/routes/webhooks.ts', startLine: 42, endLine: 68 }
+  const commitSha = 'c'.repeat(40)
+  const settled = settleSourceEvidencedVerdict({
+    intake,
+    vulnClass: 'authz',
+    intakeCommitSha: commitSha,
+    packetSha256: 'b'.repeat(64),
+    outcome: {
+      kind: 'replied',
+      reply: {
+        vulnerabilityCase: `The handler trusts req.body.accountId; bearer ${SECRET} is never checked.`,
+        steelmanDefense: 'A gateway could verify the signature upstream.',
+        guardCheckTrace: 'app.ts mounts no middleware on this route.',
+        missingRuntimeProofReason: 'The provider secret is not configured in this environment.',
+        label: 'SOURCE_EVIDENCED_DEFECT',
+        citations: [citation],
+      },
+      checks: [
+        {
+          kind: 'verified',
+          span: {
+            ...citation,
+            spanId: 'span-t3',
+            commitSha,
+            fileSha256: 'f'.repeat(64),
+            spanSha256: 'e'.repeat(64),
+            text: 'accounts.update(req.body.accountId)',
+          },
+        },
+      ],
+      spanClaim: { kind: 'consistent' },
+    },
+  })
+  if (settled.kind !== 'source_evidenced') assert.fail(`abstained: ${settled.reason}`)
+  return settled.verdict
+}
+
 function confirmedSpec(): DeclarativeReplaySpec {
   return {
     version: 1,
@@ -177,7 +222,7 @@ async function harness(t: TestContext) {
   return { storage, run }
 }
 
-test('leads RPC + run model: Tier 1.5 once and redacted, Tier 2 before Tier 3, Tier 1 confirmed isolated', async t => {
+test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, Tier 1 isolated', async t => {
   const { storage, run } = await harness(t)
   const runId = run.id
   const asset = run.candidates[0]!
@@ -224,7 +269,7 @@ test('leads RPC + run model: Tier 1.5 once and redacted, Tier 2 before Tier 3, T
     spec.id,
     [ORIGIN],
   )
-  // Tier 3: a finding-backed needs_review lead.
+  // Internal: a finding-backed needs_review draft.
   const reviewId = randomUUID()
   const reviewSpec = storage.createReplaySpec(run, worker, reviewId, confirmedSpec(), [ORIGIN])
   storage.upsertChainFinding(
@@ -261,46 +306,80 @@ test('leads RPC + run model: Tier 1.5 once and redacted, Tier 2 before Tier 3, T
     judgedVerdict(judgedLead!.operationKey),
   )
 
+  const boardT3 = storage.recordSourceEvidencedFinding(
+    runId,
+    {
+      sourceLeadRef: 'board-1',
+      origin: ORIGIN,
+      method: 'POST',
+      pathTemplate: '/api/webhooks/billing',
+      operationKey: 'POST /api/webhooks/billing',
+    },
+    sourceEvidence({ intakeSource: 'board_lead', wireWitness: null }),
+    'test-model',
+  )
+
   const ctx = createActionContext({ store: () => storage })
   const res = leadsRpc.listVerificationLeads(ctx, { runId })
 
-  // Tier 1.5: placed once, advisory, redacted under the export policy.
+  // Tier 2 Judged: placed once, advisory, redacted under the export policy.
   assert.equal(res.judgedAssessments.length, 1)
   const [j] = res.judgedAssessments
   assert.deepEqual(
     [j!.tier, j!.ciExitPolicy, j!.runtimeConfirmed, j!.countsTowardConfirmed, j!.leadId],
     ['tier_1_5_judged', 0, false, false, stored.judged.id],
   )
-  assert.equal(
-    JSON.stringify(res).includes(SECRET),
-    false,
-    'the persona secret never ships on the RPC',
-  )
   assert.match(j!.steelmanDefense, /\[persona:member_a:secret\]/)
+  // Tier 3 Source-Evidenced: argued case + pinned spans, explicitly not wire-proven, redacted the same way.
+  assert.equal(res.sourceEvidencedFindings.length, 1)
+  const [t3] = res.sourceEvidencedFindings
+  assert.deepEqual(
+    [t3!.tier, t3!.ciExitPolicy, t3!.wireProven, t3!.runtimeConfirmed, t3!.countsTowardConfirmed],
+    ['tier_3_source_evidenced', 0, false, false, false],
+  )
+  assert.deepEqual(
+    [t3!.sourceFindingId, t3!.intakeSource, t3!.wireWitness, t3!.disposition],
+    [boardT3.id, 'board_lead', null, 'open'],
+  )
+  assert.match(t3!.vulnerabilityCase, /\[persona:member_a:secret\]/)
+  assert.deepEqual(t3!.citedSpans, [
+    { spanId: 'span-t3', path: 'src/routes/webhooks.ts', startLine: 42, endLine: 68 },
+  ])
+  // Unreviewed leads: only their count ships by default.
+  assert.equal('internalLeads' in res, false, 'internal leads are opt-in')
   assert.equal(
-    res.leads.some(l => l.leadId === stored.judged.id),
+    'internalLeads' in leadsRpc.listVerificationLeads(ctx, { runId, includeInternal: false }),
     false,
-    'no Tier 2 double-display',
   )
   assert.deepEqual(res.tierCounts, {
     tier15Judged: 1,
-    tier2RuntimeEvidenced: 1,
-    tier3Unverified: 1,
+    tier2RuntimeEvidenced: 0,
+    tier3SourceEvidenced: 1,
+    tier3Unverified: 0,
+    internalInvestigationLeads: 2,
   })
+
+  const debug = leadsRpc.listVerificationLeads(ctx, { runId, includeInternal: true })
+  assert.equal(JSON.stringify([res, debug]).includes(SECRET), false, 'no persona secret on the RPC')
+  const internalLeads = debug.internalLeads ?? []
   assert.deepEqual(
-    res.leads.map(l => [l.leadId, l.tier]),
+    internalLeads.map(l => [l.leadId, l.tier]),
     [
       [stored.tier2.id, 'tier_2_runtime_evidenced'],
       [stored.explore.id, 'tier_3_unverified'],
     ],
-    'Tier 2 sorts before Tier 3',
+    'the judged lead is not repeated; witnessed leads sort first',
   )
-  const withSuperseded = leadsRpc.listVerificationLeads(ctx, { runId, includeSuperseded: true })
-  assert.equal(withSuperseded.leads.length, 3, 'includeSuperseded lists every stored row')
+  const everyRow = leadsRpc.listVerificationLeads(ctx, {
+    runId,
+    includeInternal: true,
+    includeSuperseded: true,
+  })
+  assert.equal(everyRow.internalLeads?.length, 3, 'includeSuperseded lists every stored row')
 
   // Browser model: the RPC records and the run detail both project through `projectRunLeads`.
   const projected = projectRunLeads({
-    leads: res.leads.map(l => ({ ...l, id: `lead:${l.leadId}` })),
+    leads: internalLeads.map(l => ({ ...l, id: `lead:${l.leadId}` })),
     findings: [],
   })
   const byTier = groupLeadsByTier(projected)
@@ -321,7 +400,7 @@ test('leads RPC + run model: Tier 1.5 once and redacted, Tier 2 before Tier 3, T
   )
   // A record that declares Tier 3 never upgrades, even when its fields would classify as Tier 2.
   const forged = projectRunLeads({
-    leads: [{ ...res.leads[0], id: 'lead:forged', tier: 'tier_3_unverified' }],
+    leads: [{ ...internalLeads[0], id: 'lead:forged', tier: 'tier_3_unverified' }],
     findings: [],
   })
   assert.equal(forged[0]!.tier, 'tier_3_unverified')
@@ -338,7 +417,7 @@ test('leads RPC + run model: Tier 1.5 once and redacted, Tier 2 before Tier 3, T
   const leadIds = verdict.leads.map(l => l.findingId ?? l.id)
   assert.equal(leadIds.includes(confirmedId), false, 'Tier 1 never projects as a lead')
   assert.ok(leadIds.includes(reviewId), 'the needs_review finding is a lead')
-  // The run detail carries the sealed tier; the Leads tab drops the judged id against the RPC's assessments.
+  // The run detail carries the sealed class; the debug drawer drops the judged id against the RPC's assessments.
   assert.deepEqual(
     verdict.leadsByTier.tier2RuntimeEvidenced.map(l => [l.id, l.kisSnapshotId]).sort(),
     [
@@ -349,4 +428,59 @@ test('leads RPC + run model: Tier 1.5 once and redacted, Tier 2 before Tier 3, T
   assert.ok(verdict.leadsByTier.tier3Unverified.some(l => l.findingId === reviewId))
   assert.ok(verdict.leadsByTier.tier3Unverified.some(l => l.id === `lead:${stored.explore.id}`))
   for (const l of verdict.leads) assert.equal('severity' in l, false, `${l.id}: no severity`)
+
+  // Headline counts: open reviewed rows only (`runData` attaches `reviewedLeads`); internal leads never surface.
+  assert.deepEqual(verdict.reviewed, { judged: 0, sourceEvidenced: 0 }, 'absent counts read as 0')
+  assert.doesNotMatch(verdict.conf.text, /lead/)
+  const headline = () => {
+    const d = { ...detail, reviewedLeads: countReviewedLeads(storage, runId) } as Detail
+    return buildVerdict(d, d.findings, false)
+  }
+  assert.deepEqual(headline().reviewed, { judged: 1, sourceEvidenced: 1 })
+  assert.equal(headline().openReviewed, 2)
+  assert.equal(headline().confirmed, 1)
+  assert.match(headline().conf.text, /2 reviewed leads not counted/)
+  assert.deepEqual(reviewedLeadCounts({ reviewedLeads: { judged: 'x', sourceEvidenced: -1 } }), {
+    judged: 0,
+    sourceEvidenced: 0,
+  })
+
+  // A stored lead Tier 3 promotes moves out of the internal leads, and stays out once dismissed.
+  const promoted = storage.recordSourceEvidencedFinding(
+    runId,
+    { ...stored.tier2, sourceLeadRef: stored.tier2.id },
+    sourceEvidence({
+      intakeSource: 'kernel_reject_unreviewed',
+      wireWitness: {
+        leadId: stored.tier2.id,
+        kisSnapshotId: tier2Lead!.kisSnapshotId!,
+        admitClass: 'safety_blocked_destructive',
+        rejectCode: tier2Lead!.reasonCode!,
+      },
+    }),
+    'test-model',
+  )
+  const list = () => leadsRpc.listVerificationLeads(ctx, { runId, includeInternal: true })
+  const internalIds = () => list().internalLeads?.map(l => l.leadId)
+  assert.deepEqual(internalIds(), [stored.explore.id])
+  assert.equal(
+    list().sourceEvidencedFindings.find(f => f.sourceFindingId === promoted.id)?.wireWitness
+      ?.leadId,
+    stored.tier2.id,
+  )
+
+  const target = { runId, sourceFindingId: promoted.id }
+  assert.throws(() =>
+    leadsRpc.dismissSourceEvidencedFinding(ctx, { ...target, runId: randomUUID() }),
+  )
+  assert.equal(list().tierCounts.tier3SourceEvidenced, 2, 'a foreign run id dismisses nothing')
+  assert.deepEqual(
+    leadsRpc.dismissSourceEvidencedFinding(ctx, { ...target, notes: '  guarded upstream ' }),
+    { sourceFindingId: promoted.id, disposition: 'dismissed' },
+  )
+  const row = storage.listSourceEvidencedFindingsForRun(runId).find(f => f.id === promoted.id)
+  assert.equal(row?.operatorNote, 'guarded upstream')
+  assert.equal(list().tierCounts.tier3SourceEvidenced, 1)
+  assert.deepEqual(internalIds(), [stored.explore.id], 'a dismissed promotion does not resurface')
+  assert.deepEqual([headline().openReviewed, headline().confirmed], [2, 1])
 })

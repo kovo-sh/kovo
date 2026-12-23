@@ -189,7 +189,7 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
   )
   const view = triaged.view
   const fixById = useMemo(() => indexFindingFixStates(view.items.map(x => x.finding), detail), [view, detail])
-  // Reportable rows only (confirmed + static advisory); unverified leads render in their own section.
+  // Reportable rows only (confirmed + static advisory); reviewed leads render in their own section, internal leads never do.
   const projectedRows = useMemo(
     () => [...view.confirmed, ...view.advisories].sort(
       (x, y) => ((SEV_ORDER[x.effectiveSeverity] ?? 9) - (SEV_ORDER[y.effectiveSeverity] ?? 9))
@@ -198,7 +198,6 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     [view],
   )
   const fs = useMemo(() => projectedRows.map(x => x.finding), [projectedRows])
-  const leadRows = useMemo(() => view.unverified.filter(x => x.finding.status !== 'dismissed'), [view])
   const sevC: Record<string, number> = {}
   projectedRows.forEach(x => { sevC[x.effectiveSeverity] = (sevC[x.effectiveSeverity] ?? 0) + 1 })
   const conf = view.counts.confirmed
@@ -337,7 +336,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     <h1 className="m-0 mb-1.5 mt-2 text-[22px] font-semibold leading-[29px] tracking-[-0.02em] text-fg">{hed}</h1>
     <p className="m-0 mb-[22px] line-clamp-3 text-[13px] leading-5 text-fg-muted">{b.goal}</p>
     <div data-slot="report-tiles" className={cn('grid grid-cols-2 gap-x-4 border-y border-line tabular-nums sm:grid-cols-3', staticCount > 0 ? 'lg:grid-cols-6' : 'lg:grid-cols-5')}>
-      <Tile l="Findings" v={reportableCount} s={leadRows.length ? ` · ${plural(leadRows.length, 'lead')} not counted` : undefined} />
+      <Tile l="Findings" v={reportableCount}
+        s={latest && verdict.openReviewed ? ` · ${plural(verdict.openReviewed, 'reviewed lead')} not counted` : undefined} />
       <Tile l="Confirmed by replay" v={conf} />
       {staticCount > 0 && <Tile l="Static advisories" v={staticCount} />}
       <Tile l="Requests" v={fmtN(m?.requestsUsed)} />
@@ -495,7 +495,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
         </Fragment>
       })}
     </tbody></table>}
-    <ReportLeadsSection leads={leadRows.map(x => x.finding)} headingClassName={H2} bodyClassName={DOC_P} />
+    {/* Reviewed tiers are run-scoped (not in the report snapshot), so only the latest version shows them. */}
+    {latest && <ReportLeadsSection headingClassName={H2} bodyClassName={DOC_P} />}
     {fs.length > 40 && <button type="button" className={cn(LINK_NONE, 'mt-1')} onClick={() => setAllF(v => !v)}>{allF ? 'Show the first 40' : `Show all ${fs.length} findings`}</button>}
     {suppressedItems.length > 0 && <div className="mt-3"><Disclosure title={`Suppressed by operator triage (${suppressedItems.length})`}>
       <ul className="m-0 list-none p-0 text-[12px] text-fg-muted">{suppressedItems.map(s => <li key={s.finding.id} className="border-b border-line py-1.5">

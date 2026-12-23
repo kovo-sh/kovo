@@ -4,8 +4,8 @@
 import type { RunDetail } from '../run-state.ts'
 import { isCurrentGoalRevisionFinding, normalizeFindingSeverity, projectRunFindings, runFindingsScopeContext } from '../../findings-view.ts'
 import type { CanonicalSeverity, FindingsView } from '../../findings-view.ts'
-import { groupLeadsByTier, openLeadCount, projectRunLeads } from '../../report-summary.ts'
-import type { LeadsByTier, RunLead } from '../../report-summary.ts'
+import { groupLeadsByTier, projectRunLeads, reviewedLeadCounts } from '../../report-summary.ts'
+import type { LeadsByTier, ReviewedLeadCounts, RunLead } from '../../report-summary.ts'
 import { isTerminalRunStatus } from '../../shared/run-status.ts'
 import { capF, firstSentence, host, sharedApex, words } from './format.ts'
 import { covCat, FSTAT_ORDER, PHASE_ORDER, SEV, SEV_ORDER } from './meta.ts'
@@ -55,12 +55,14 @@ export interface Verdict {
   n: Record<string, number>
   /** Runtime-confirmed findings by effective severity: the only source for the Overview severity chart. */
   confirmedBySeverity: Record<CanonicalSeverity, number>
-  /** Every unverified lead (open first); never counted as findings, never given a severity. */
+  /** Internal investigation leads (open first): unreviewed, shown only in the Leads tab's debug drawer. */
   leads: RunLead[]
-  /** `leads` split into Tier 2 Runtime-Evidenced and Tier 3 Unverified (both advisory, never confirmed). */
+  /** `leads` split by sealed runtime witness (both internal, never confirmed). */
   leadsByTier: LeadsByTier
-  /** Open (non-dismissed) unverified leads. */
-  openLeads: number
+  /** Open reviewed advisory rows: Tier 2 Judged and Tier 3 Source-Evidenced (never counted as findings). */
+  reviewed: ReviewedLeadCounts
+  /** `reviewed.judged + reviewed.sourceEvidenced`: the only lead count user-facing surfaces show. */
+  openReviewed: number
   hosts: number
   confirmed: number
   reportable: number
@@ -75,7 +77,8 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
   const view = projectRunFindings(findings, runFindingsScopeContext(r, d))
   const c = view.counts
   const leads = buildRunLeads(d, view)
-  const openLeads = openLeadCount(leads)
+  const reviewed = reviewedLeadCounts(d)
+  const openReviewed = reviewed.judged + reviewed.sourceEvidenced
   const n: Record<string, number> = {
     total: c.total,
     ...c.bySeverity,
@@ -85,7 +88,7 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
     dismissed: c.dismissed,
     pending: c.pending,
     needs_review: c.needsReview,
-    leads: openLeads,
+    leads: openReviewed,
     reportable: c.reportable,
     suppressed: c.suppressed,
   }
@@ -105,7 +108,7 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
     const p = pendingApprovals.length
     const state = r.status === 'running' ? 'the investigation is running' : r.status === 'budget_paused' ? 'the run is paused at its budget' : 'the investigation is paused'
     hed = c.total
-      ? 'None confirmed yet' + (openLeads ? ' (' + wp(openLeads, 'unverified lead') + ')' : '') + '; ' + state + '.'
+      ? 'None confirmed yet' + (openReviewed ? ' (' + wp(openReviewed, 'reviewed lead') + ')' : '') + '; ' + state + '.'
       : 'No findings drafted yet; ' + state + '.'
     const dekParts: string[] = []
     if (interrupted) dekParts.push('The application restarted mid-round.')
@@ -121,7 +124,7 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
       hed = hosts ? 'No weakness could be confirmed across ' + hostsW + '.' : 'Nothing was tested.'
       const dekParts: string[] = hosts ? [] : ['No hosts were in scope.']
       if (n.static_verified) dekParts.push(wp(n.static_verified, 'static advisory', 'static advisories') + ' (not runtime-confirmed).')
-      if (openLeads) dekParts.push(wp(openLeads, 'unverified lead') + ' (not confirmed, not counted).')
+      if (openReviewed) dekParts.push(wp(openReviewed, 'reviewed lead') + ' (not confirmed, not counted).')
       dek = dekParts.length ? dekParts.join(' ') : null
     } else {
       const k = c.byConfirmedSeverity[top]
@@ -138,7 +141,7 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
     conf = { word: 'Not yet assessed', text: 'Confidence is earned by automated replay once work begins. Nothing has been observed.', seg: [] }
   } else {
     // Confidence is earned only by reportable findings (runtime-confirmed vs static advisory);
-    // unverified leads are disclosed beside it but never enter the ratio.
+    // reviewed leads are disclosed beside it but never enter the ratio.
     const reportable = c.reportable
     const k = confirmed.length
     const ratio = reportable ? k / reportable : 0
@@ -148,7 +151,7 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
       : 'No findings confirmed by automated replay']
     if (n.static_verified) parts.push(n.static_verified + ' static ' + (n.static_verified === 1 ? 'advisory' : 'advisories'))
     if (n.dismissed) parts.push(n.dismissed + ' dismissed on replay')
-    if (openLeads) parts.push(openLeads + ' unverified ' + (openLeads === 1 ? 'lead' : 'leads') + ' not counted')
+    if (openReviewed) parts.push(openReviewed + ' reviewed ' + (openReviewed === 1 ? 'lead' : 'leads') + ' not counted')
     let text = parts.join('; ') + '.'
     if (followups) text += ' ' + wp(followups, 'coverage area needs', 'coverage areas need') + ' follow-up.'
     conf = {
@@ -160,13 +163,14 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
     }
   }
   return {
-    hed, dek, worst, conf, n, confirmedBySeverity: c.byConfirmedSeverity, leads, leadsByTier: groupLeadsByTier(leads), openLeads, hosts,
+    hed, dek, worst, conf, n, confirmedBySeverity: c.byConfirmedSeverity, leads,
+    leadsByTier: groupLeadsByTier(leads), reviewed, openReviewed, hosts,
     confirmed: c.confirmed, reportable: c.reportable, suppressed: c.suppressed, followups, pendingApprovals,
   }
 }
 
 /**
- * Unverified leads for a run: Wave 1's optional persisted `detail.leads`, plus the projection's
+ * Internal investigation leads for a run: Wave 1's optional persisted `detail.leads`, plus the projection's
  * unverified rows (scope/dedup-filtered like every count) and operator-suppressed unverified rows
  * (shown as dismissed leads).
  */
@@ -207,7 +211,7 @@ export function isApprovalExpired(a: Pick<Approval, 'status' | 'expiresAt'>, now
 
 export const QSEC: [QueueSection, string, string][] = [
   ['decide', 'Decide', 'Needs your decision before work continues'],
-  ['review', 'Review', 'Leads: Tier 1.5 judged, Tier 2 runtime-evidenced, Tier 3 unverified; none confirmed by replay'],
+  ['review', 'Review', 'Unreviewed investigation drafts; none confirmed by replay'],
   ['follow', 'Follow up', 'Coverage the coordinator flagged'],
   ['done', 'Done', 'Server-side decisions and approval audit log'],
 ]

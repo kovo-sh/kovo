@@ -41,9 +41,13 @@ export const reviewPatchProposalAction = createServerFn({ method: 'POST' })
 
 const leadText = z.string().trim().min(1).max(400)
 
-/** A run's live kernel-rejected verification leads (C19 `verification_leads`; never findings). */
+/** A run's reviewed Tier 2 / Tier 3 rows; unreviewed internal investigation leads ship only on `includeInternal`. */
 export const listVerificationLeadsAction = createServerFn({ method: 'GET' })
-  .validator(z.object({ runId: id, includeSuperseded: z.boolean().optional() }))
+  .validator(z.object({
+    runId: id,
+    includeInternal: z.boolean().optional(),
+    includeSuperseded: z.boolean().optional(),
+  }))
   .handler(({ data }) => leadsRpc.listVerificationLeads(actionContext(), data))
 
 /** Dismiss an unverified lead (stored lead by `leadId`, or legacy finding-backed lead by `findingId`). */
@@ -55,6 +59,15 @@ export const dismissLeadAction = createServerFn({ method: 'POST' })
     notes: z.string().max(4000).optional(),
   }).refine(d => Boolean(d.findingId || d.leadId), { message: 'leadId or findingId is required' }))
   .handler(({ data }) => leadsRpc.dismissLead(actionContext(), data))
+
+/** Dismiss one reviewed Tier 3 Source-Evidenced row (`source_evidenced_findings`; never a machine verdict). */
+export const dismissSourceEvidencedFindingAction = createServerFn({ method: 'POST' })
+  .validator(z.object({
+    runId: id,
+    sourceFindingId: findingOrProposalId,
+    notes: z.string().max(4000).optional(),
+  }))
+  .handler(({ data }) => leadsRpc.dismissSourceEvidencedFinding(actionContext(), data))
 
 /** Ask the coordinator to re-verify an unverified lead (host-composed `inject_hint`). */
 export const reverifyLeadAction = createServerFn({ method: 'POST' })

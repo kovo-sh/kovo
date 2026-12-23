@@ -160,10 +160,18 @@ function RunOverview() {
   const worstRow = v.worst ? triaged.byId.get(v.worst.id) : undefined
   const cov = coverageCounts(detail.coverageEntries)
   const s = q.sections
-  const needsAny = s.decide.length + s.review.length + s.follow.length > 0
+  const [, setFindingsTab] = useViewState<string>('findings.tab', 'confirmed')
+  // Review counts reviewed Tier 2 / Tier 3 leads only; internal drafts never ask for the operator's attention.
+  const needs = { decide: s.decide.length, review: v.openReviewed, follow: s.follow.length }
+  const needsAny = needs.decide + needs.review + needs.follow > 0
 
-  const openQueue = (sec: 'decide' | 'review' | 'follow') => {
-    const first = s[sec][0] ?? s.decide[0] ?? s.review[0] ?? s.follow[0]
+  const openNeed = (sec: 'decide' | 'review' | 'follow') => {
+    if (sec === 'review' && needs.review > 0) {
+      setFindingsTab('leads')
+      nav.setView('findings')
+      return
+    }
+    const first = s[sec === 'review' ? 'decide' : sec][0] ?? s.decide[0] ?? s.follow[0]
     if (first) nav.open('queue', { kind: 'queue', id: first.key }, { push: false })
     else nav.setView('queue')
   }
@@ -252,7 +260,7 @@ function RunOverview() {
               <span key={sev + 'n'} className={cn('text-right', k ? 'text-fg-muted' : 'text-fg-subtle')}>{fmtN(k)}</span>,
             ])}
           </div>
-          <OverviewLeadsLink count={v.openLeads} />
+          <OverviewLeadsLink count={v.openReviewed} />
         </div>
         <div className="min-w-0 border-l border-line pb-3.5 pl-[18px] pt-3">
           <h3 className="m-0 mb-1.5 text-[11.5px] font-medium text-fg-subtle">How confident</h3>
@@ -303,7 +311,7 @@ function RunOverview() {
             </h4>
             {needsAny
               ? <div className="grid grid-cols-3 overflow-hidden rounded-lg border border-line">
-                {([['decide', 'Decide', 'To approve or deny'], ['review', 'Review', 'Unverified leads'], ['follow', 'Follow up', 'Flagged coverage']] as const).map(([k, l, sub], idx) => {
+                {([['decide', 'Decide', 'To approve or deny'], ['review', 'Review', 'Tier 2 and Tier 3 leads'], ['follow', 'Follow up', 'Flagged coverage']] as const).map(([k, l, sub], idx) => {
                   const hot = k === 'decide' && s.decide.length > 0
                   return <button
                     key={k}
@@ -312,11 +320,11 @@ function RunOverview() {
                       'flex h-auto cursor-pointer flex-col items-start gap-px whitespace-normal rounded-none border-0 bg-transparent px-3 py-[9px] text-left font-sans shadow-none transition-colors duration-[var(--d1)] hover:bg-hover',
                       idx > 0 && 'border-l border-line',
                     )}
-                    onClick={() => openQueue(k)}
+                    onClick={() => openNeed(k)}
                   >
                     <span className={cn('num flex items-center gap-[7px] text-[15px] font-medium leading-[22px]', hot ? 'text-warn' : 'text-fg')}>
                       {hot && <StatusGlyph status="paused" />}
-                      <AnimatedNumber id={'ov.q.' + k} value={s[k].length} />
+                      <AnimatedNumber id={'ov.q.' + k} value={needs[k]} />
                       <span className="text-[12.5px] font-medium text-fg-muted">{l}</span>
                     </span>
                     <span className="text-[11.5px] font-normal text-fg-subtle">{sub}</span>
@@ -361,8 +369,8 @@ function RunOverview() {
                 </span>
               </div>)}
               {!top.length && <p className="my-2 text-[12.5px] text-fg-subtle">
-                {v.openLeads > 0
-                  ? `No confirmed findings${live ? ' yet' : ''}; ${plural(v.openLeads, 'unverified lead')} listed separately.`
+                {v.openReviewed > 0
+                  ? `No confirmed findings${live ? ' yet' : ''}; ${plural(v.openReviewed, 'reviewed lead')} listed separately.`
                   : live ? 'No findings drafted yet.' : 'No findings.'}
               </p>}
             </div>
@@ -651,7 +659,7 @@ function topFindingRows(model: ReturnType<typeof useRunModel>) {
   return { rows, byId }
 }
 
-/** Unverified leads disclosed beside (never inside) the confirmed severity chart; opens Findings → Unverified leads. */
+/** Reviewed leads disclosed beside (never inside) the confirmed severity chart; opens Findings → Reviewed leads. */
 function OverviewLeadsLink({ count }: { count: number }) {
   const nav = useNav()
   const [, setFindingsTab] = useViewState<string>('findings.tab', 'confirmed')
@@ -662,7 +670,7 @@ function OverviewLeadsLink({ count }: { count: number }) {
     className={cn(runBtn({ variant: 'link', size: 'none' }), 'mt-2 h-auto whitespace-normal text-left text-[12px] shadow-none')}
     onClick={() => { setFindingsTab('leads'); nav.setView('findings') }}
   >
-    <StatusGlyph status="needs_review" />{plural(count, 'unverified lead')} · not confirmed, not counted<Icon name="arrowR" />
+    <StatusGlyph status="needs_review" />{plural(count, 'reviewed lead')} · not confirmed, not counted<Icon name="arrowR" />
   </button>
 }
 
