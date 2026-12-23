@@ -9,7 +9,8 @@
       "src/server/kernel/support/missing-authentication.ts",
       "src/server/kernel/support/missing-authentication-lifecycle.ts",
       "src/server/kernel/support/missing-authentication-anon-carriers.ts",
-      "src/server/proof-receipt.ts"
+      "src/server/proof-receipt.ts",
+      "src/server/core/http/crud-methods.ts"
     ],
     "classes": [
       "missing_authentication",

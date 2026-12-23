@@ -7,6 +7,9 @@
  *   accept regex is a finite (case-folded) language and no word in it ends in a tenant/user/owner/... `_id` scope suffix.
  * - `routeFamily` (`oracle-invariants-5.ts`): of the old pass-through word list only `v\d+` is ever id-shaped with a
  *   qualifying length (`v1` matches `^[a-z]\d{1,3}$`); every other word already fell through unchanged.
+ * - W2A gap G1 method / prototype-key dedup: the kernel's `MUTATING_METHODS` and `PROTO_KEYS` are the core
+ *   `CRUD_MUTATION_METHODS` / `RESERVED_PROTO_KEYS` tables, and every predicate over them keeps the deleted literals'
+ *   exact (case-sensitive, untrimmed) membership.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -14,6 +17,15 @@ import { routeFamily } from '../src/server/oracle-invariants.ts'
 // Loaded after the barrel so the oracle-invariants-* module cycle initializes in production order.
 import { resourceIdsInJson } from '../src/server/kernel/invariants/oracle-invariants-3.ts'
 import { flattenJson } from '../src/server/proof-kernel/reflection.ts'
+import { CRUD_MUTATION_METHODS } from '../src/server/core/http/crud-methods.ts'
+import { RESERVED_PROTO_KEYS } from '../src/server/core/js/proto-keys.ts'
+import { isMutatingMethod } from '../src/server/kernel/invariants/oracle-invariants-1.ts'
+import {
+  isMutating,
+  isPrototypeSegment,
+} from '../src/server/kernel/oracles/protocol-state-helpers.ts'
+import { MUTATING_METHODS } from '../src/server/kernel/support/missing-authentication-anon-carriers.ts'
+import { PROTO_KEYS } from '../src/server/kernel/support/v8-family-evidence.ts'
 
 /** Deterministic seeded PRNG (mulberry32) so every run walks the same input space. */
 function rng(seed: number): () => number {
@@ -180,4 +192,39 @@ test('@kernel routeFamily matches the pre-change implementation on seeded paths'
   }
   for (const edge of [null, undefined, '', '/', '//', '?x=1', '#f', '/V1/', '/API/2FA'])
     assert.equal(routeFamily(edge), oldRouteFamily(edge), String(edge))
+})
+
+test('@kernel G1 dedup: kernel MUTATING_METHODS / PROTO_KEYS are the core tables with the deleted literal membership', () => {
+  const deletedMutating = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+  const deletedProto = new Set(['__proto__', 'constructor', 'prototype'])
+  assert.equal(MUTATING_METHODS, CRUD_MUTATION_METHODS)
+  assert.equal(PROTO_KEYS, RESERVED_PROTO_KEYS)
+  assert.deepEqual([...CRUD_MUTATION_METHODS].sort(), [...deletedMutating].sort())
+  assert.deepEqual([...RESERVED_PROTO_KEYS].sort(), [...deletedProto].sort())
+  const methods = [
+    'GET',
+    'HEAD',
+    'OPTIONS',
+    'QUERY',
+    'TRACE',
+    'CONNECT',
+    'PURGE',
+    ...deletedMutating,
+  ]
+  for (const m of methods.flatMap(w => [...caseVariants(w), ` ${w}`, `${w} `, '']))
+    for (const raw of [m, null, undefined]) {
+      assert.equal(
+        isMutatingMethod(raw),
+        deletedMutating.has((raw ?? '').toUpperCase()),
+        String(raw),
+      )
+      if (typeof raw === 'string')
+        assert.equal(
+          isMutating({ origin: 'https://a.test', method: raw, path: '/' }),
+          deletedMutating.has(raw),
+          raw,
+        )
+    }
+  for (const k of [...deletedProto].flatMap(w => [...caseVariants(w), ` ${w}`, `${w}_`, '']))
+    assert.equal(isPrototypeSegment(k), deletedProto.has(k), k)
 })

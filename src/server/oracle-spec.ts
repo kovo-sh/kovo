@@ -181,6 +181,8 @@ export interface OracleSpec {
   readonly labelPrefixes?: readonly string[]
   readonly terminalContract: OracleTerminalContractKind
   readonly boundaryClass: OracleBoundaryClass
+  /** Per-label boundary for labels of this spec whose terminal boundary differs from `boundaryClass`. */
+  readonly boundaryLabelOverrides?: Readonly<Record<string, OracleBoundaryClass>>
   readonly descriptorImpactClass: OracleImpactClass | null
   readonly descriptorImpactLabelOverrides?: Readonly<Record<string, OracleImpactClass>>
   readonly evidenceAlignment?: OracleEvidenceAlignment
@@ -294,6 +296,10 @@ export function validateOracleSpec(
 
   if (!VALID_BOUNDARIES.has(spec.boundaryClass))
     err('boundaryClass', `declares invalid boundaryClass "${String(spec.boundaryClass)}".`)
+  for (const [k, v] of Object.entries(spec.boundaryLabelOverrides ?? {})) {
+    if (!spec.labels.includes(k) || !VALID_BOUNDARIES.has(v))
+      err('boundaryLabelOverrides', `declares invalid override "${k}" -> "${String(v)}".`)
+  }
   if (spec.descriptorImpactClass !== null && !VALID_DESC_IMPACTS.has(spec.descriptorImpactClass)) {
     err(
       'descriptorImpactClass',
@@ -419,6 +425,9 @@ function freezeSpec(spec: OracleSpec): OracleSpec {
     cwes: Object.freeze([...spec.cwes]),
     labels: Object.freeze([...spec.labels]),
     ...(spec.labelPrefixes ? { labelPrefixes: Object.freeze([...spec.labelPrefixes]) } : {}),
+    ...(spec.boundaryLabelOverrides
+      ? { boundaryLabelOverrides: Object.freeze({ ...spec.boundaryLabelOverrides }) }
+      : {}),
     ...(spec.descriptorImpactLabelOverrides
       ? {
           descriptorImpactLabelOverrides: Object.freeze({ ...spec.descriptorImpactLabelOverrides }),
@@ -745,6 +754,7 @@ interface ShOpts {
   canonical?: string
   prefixes?: readonly string[]
   boundary?: OracleBoundaryClass
+  boundaryOverrides?: Readonly<Record<string, OracleBoundaryClass>>
   descImpact?: OracleImpactClass | null
   overrides?: Readonly<Record<string, OracleImpactClass>>
   align?: OracleEvidenceAlignment
@@ -779,6 +789,7 @@ function sh(
     ...(o.prefixes ? { labelPrefixes: o.prefixes } : {}),
     terminalContract,
     boundaryClass: o.boundary ?? 'other',
+    ...(o.boundaryOverrides ? { boundaryLabelOverrides: o.boundaryOverrides } : {}),
     descriptorImpactClass: o.descImpact !== undefined ? o.descImpact : (impactClass ?? 'other'),
     ...(o.overrides ? { descriptorImpactLabelOverrides: o.overrides } : {}),
     ...(o.align ? { evidenceAlignment: o.align } : {}),
@@ -936,7 +947,17 @@ const BUILTIN_ORACLE_SPECS: readonly OracleSpec[] = [
       'legitimate_state_baseline',
       'Baseline pre-action state readback distinguishing legitimate accumulation from invariant break.',
     ),
-    { align: align('business_logic', 'business_logic', 840, 'business-logic', [840, 841, 472]) },
+    {
+      align: align('business_logic', 'business_logic', 840, 'business-logic', [840, 841, 472]),
+      // Approval / privilege / credential gates terminate on an authentication boundary, never a conserved quantity.
+      boundaryOverrides: {
+        maker_checker_bypass: 'auth',
+        unapproved_prod_release: 'auth',
+        unauthorized_prod_release: 'auth',
+        stale_privilege_use: 'auth',
+        internal_token_exfiltration: 'auth',
+      },
+    },
   ),
   sh(
     'impact:markup',
@@ -1452,17 +1473,23 @@ export const isOobLabel = (vulnClass: string): boolean =>
   resolveSh(vulnClass)?.id === 'oob' && vulnClass.trim().toLowerCase() !== 'webhook_forgery'
 
 /** CWE-306 has no single-hop spec and is never an `auth_bypass` label (no denied-control / R4-H-7 stage). */
-const TERMINAL_ONLY_CONTRACTS: Readonly<Record<string, OracleTerminalContractKind>> = {
-  missing_authentication: 'auth_or_logic',
+const TERMINAL_ONLY_LABELS: Readonly<
+  Record<
+    string,
+    { readonly contract: OracleTerminalContractKind; readonly boundary: OracleBoundaryClass }
+  >
+> = {
+  missing_authentication: { contract: 'auth_or_logic', boundary: 'auth' },
 }
 
 /** Derived `TERMINAL_CLASS_CONTRACT` map for `v8-oracle-hydrate.ts` (single path via `resolveByExactLabel`). */
 export function buildTerminalClassContractMap(): Readonly<
   Record<string, OracleTerminalContractKind>
 > {
-  const entries: Array<[string, OracleTerminalContractKind]> =
-    Object.entries(TERMINAL_ONLY_CONTRACTS)
-  const seen = new Set(Object.keys(TERMINAL_ONLY_CONTRACTS))
+  const entries: Array<[string, OracleTerminalContractKind]> = Object.entries(
+    TERMINAL_ONLY_LABELS,
+  ).map(([label, t]) => [label, t.contract])
+  const seen = new Set(Object.keys(TERMINAL_ONLY_LABELS))
   for (const spec of DEFAULT_ORACLE_SPEC_REGISTRY.list()) {
     for (const label of spec.labels) {
       if (seen.has(label)) continue
@@ -1475,10 +1502,38 @@ export function buildTerminalClassContractMap(): Readonly<
 }
 
 export const resolveTerminalContractKind = (cls: string): OracleTerminalContractKind | null =>
-  Object.hasOwn(TERMINAL_ONLY_CONTRACTS, cls)
-    ? TERMINAL_ONLY_CONTRACTS[cls]!
+  Object.hasOwn(TERMINAL_ONLY_LABELS, cls)
+    ? TERMINAL_ONLY_LABELS[cls]!.contract
     : (DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel(cls, { scope: 'all' })?.terminalContract ??
       null)
+
+/**
+ * Typed authentication-boundary predicate over the registered label taxonomy (exact labels only, no token sniffing):
+ * the label's own boundary (per-label override, else its strongest spec's `boundaryClass`, or the terminal-only
+ * boundary) is `auth` / `mfa`. Unregistered labels are never auth-boundary labels.
+ */
+export function isAuthBoundaryTerminalLabel(cls: string): boolean {
+  const norm = cls.trim().toLowerCase()
+  const spec = DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel(norm, { scope: 'all' })
+  const boundary: OracleBoundaryClass | null = Object.hasOwn(TERMINAL_ONLY_LABELS, norm)
+    ? TERMINAL_ONLY_LABELS[norm]!.boundary
+    : spec
+      ? (spec.boundaryLabelOverrides?.[norm] ?? spec.boundaryClass)
+      : null
+  switch (boundary) {
+    case 'auth':
+    case 'mfa':
+      return true
+    case 'access':
+    case 'other':
+    case null:
+      return false
+    default: {
+      const unreachable: never = boundary
+      return unreachable
+    }
+  }
+}
 
 /**
  * Inbound forged webhook deliveries (`webhook_forgery`, 0 OOB) use `auth_or_logic`; OOB uses `'oob'`. QA-C3FFAE4CA: the

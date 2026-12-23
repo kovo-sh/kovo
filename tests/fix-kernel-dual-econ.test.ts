@@ -36,6 +36,7 @@ import {
 } from '../src/server/v8-oracle-hydrate.ts'
 import { normalizeRole, type ImpactStep, type RoleName } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
+import { buildTerminalClassContractMap, isAuthBoundaryTerminalLabel } from '../src/server/oracle-spec.ts'
 
 const ORIGIN = 'https://api.example.test'
 const KEY = 'kde-kernel-dual-econ-signing-key-0123456789abcdef'
@@ -478,6 +479,20 @@ test('@kernel R3-05 Neon 3-1: economic_conservation cannot launder into access_c
   for (const cls of forbiddenClasses) {
     const res = econChain(cls)
     assert.equal(res.confirmed, false, `${cls} must not launder economic_conservation`)
+  }
+})
+
+test('@kernel W2A gap G1: every registered auth-boundary auth_or_logic label rejects under a passing economic oracle', () => {
+  // Typed `isAuthBoundaryTerminalLabel` (replaced AUTH_LOGIC_CLS_RES): an auth-boundary terminal is never an economic
+  // terminal, so the conservation oracle alone never confirms it and the 409 precondition edge stays stripped.
+  const authLabels = Object.entries(buildTerminalClassContractMap())
+    .filter(([cls, contract]) => contract === 'auth_or_logic' && isAuthBoundaryTerminalLabel(cls))
+    .map(([cls]) => cls)
+  for (const cls of ['missing_authentication', 'auth_bypass', 'broken_auth', 'token_forgery', 'jwt', 'maker_checker_bypass'])
+    assert.ok(authLabels.includes(cls), cls)
+  for (const cls of authLabels) {
+    const res = econChain(cls)
+    assert.equal(res.confirmed, false, `${cls} must not confirm via economic_conservation: ${res.reason}`)
   }
 })
 

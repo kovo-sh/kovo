@@ -25,22 +25,18 @@ import { TRANSPORT_HEADERS } from '../src/server/proof-kernel/reflection.ts'
 const sorted = (xs: Iterable<string>): string[] => [...xs].sort()
 const src = (rel: string): string => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
-test('PROTO_KEYS: one kernel copy, set-equal to the host RESERVED_PROTO_KEYS and the removed literals', () => {
+test('PROTO_KEYS: zero kernel copies, the host RESERVED_PROTO_KEYS itself, set-equal to the removed literals', () => {
   const base = ['__proto__', 'constructor', 'prototype']
   assert.deepEqual(sorted(PROTO_KEYS), sorted(base))
-  assert.deepEqual(sorted(PROTO_KEYS), sorted(RESERVED_PROTO_KEYS))
+  assert.equal(PROTO_KEYS, RESERVED_PROTO_KEYS)
   for (const rel of [
     'src/server/kernel/spi.ts',
     'src/server/kernel/oracles/signed-url-upload-policy.ts',
+    'src/server/kernel/oracles/protocol-state-helpers.ts',
+    'src/server/kernel/support/key-address-planes.ts',
     'src/server/kernel/support/v8-family-evidence.ts',
-  ]) {
-    const text = src(rel)
-    assert.equal(
-      text.split("'__proto__'").length - 1,
-      rel.endsWith('v8-family-evidence.ts') ? 1 : 0,
-      rel,
-    )
-  }
+  ])
+    assert.equal(src(rel).split("'__proto__'").length - 1, 0, rel)
 })
 
 test('spi createKernelEnv still rejects exactly the prototype keys as metadata', () => {

@@ -36,6 +36,7 @@ import {
   isNonCredentialShapingHeader,
   isSessionCaptureHeader,
 } from '../../core/http/credential-headers.ts'
+import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import { KERNEL_JSON_WALK_MAX_DEPTH, KERNEL_JSON_WALK_MAX_NODES } from './bounded-json-walk.ts'
 import { canonicalJson, repeatsJsonKey } from './json-leaves.ts'
 import { parserReadings } from './observed-operation.ts'
@@ -118,13 +119,9 @@ export function canonicalDiffHeaders(
   return sortedLines(pairs)
 }
 
-/**
- * The kernel's one JS prototype-pollution key set (`__proto__`, `constructor`, `prototype`): set-equal to the host's
- * `core/js/proto-keys.ts` `RESERVED_PROTO_KEYS` (pinned by `tests/kernel-bucket-a-dedup-2-equivalence.test.ts`).
- */
-// @syntactic-regex: wire-grammar ECMA-262 §20.1.3 / Annex B.2.2.1 prototype-chain property names
-export const PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
-const isProtoKey = (k: string): boolean => PROTO_KEYS.has(k)
+/** The kernel's JS prototype-pollution key set: the host's single-sourced `core/js/proto-keys.ts` table. */
+export { RESERVED_PROTO_KEYS as PROTO_KEYS } from '../../core/js/proto-keys.ts'
+const isProtoKey = (k: string): boolean => RESERVED_PROTO_KEYS.has(k)
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
   a.size === b.size && [...a].every(x => b.has(x))
 

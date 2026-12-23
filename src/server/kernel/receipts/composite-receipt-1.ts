@@ -326,11 +326,6 @@ export interface CompositeReceiptVerification {
   evidence?: AnyRec
 }
 
-export const AUTH_LOGIC_CLS_RES: readonly RegExp[] = Object.freeze([
-  /(?:^|_)(?:auth|authentication|jwt|oauth|sso|token|session|stale|privilege)(?:_|$)/i,
-  /(?:^|_)(?:unauthori[sz]ed|unapproved|maker_checker|mfa|login|password|credential)(?:_|$)/i,
-])
-export const matchesAny = (res: readonly RegExp[], s: string): boolean => res.some(r => r.test(s))
 export const SHA256_RE = /^[0-9a-f]{64}$/
 export const PRIV_ESC_RE = /^(?:privilege_escalation|bfla|authz_escalation)$/i,
   ANON_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i

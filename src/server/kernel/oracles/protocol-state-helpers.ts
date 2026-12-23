@@ -14,9 +14,9 @@ import type {
   WindowPlacement,
 } from '../evidence-view/types.ts'
 import { asJson, canonicalJson } from '../support/json-leaves.ts'
-import { MUTATING_METHODS } from '../support/missing-authentication-anon-carriers.ts'
+import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
 import { foldStatus, outcomeIsAuthDenial, outcomeIsOk } from '../support/typed-outcome.ts'
-import { PROTO_KEYS } from '../support/v8-family-evidence.ts'
+import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 
 // Moved below the EvidenceView seal (`v8-family-evidence.ts` imports `canonicalJson`; the seal imports it).
 export { asJson, canonicalJson }
@@ -150,7 +150,7 @@ export const cleanStr = (v: unknown): string => (typeof v === 'string' ? v.trim(
 export const isOk = (status: number | null | undefined): boolean => outcomeIsOk(foldStatus(status))
 export const isAuthDenied = (status: number | null | undefined): boolean =>
   outcomeIsAuthDenial(foldStatus(status))
-export const isPrototypeSegment = (seg: string): boolean => PROTO_KEYS.has(seg)
+export const isPrototypeSegment = (seg: string): boolean => RESERVED_PROTO_KEYS.has(seg)
 
 /** Canonical request target: lower-cased http(s) origin, upper-cased method, normalized path (query dropped). */
 export interface Target {
@@ -276,7 +276,7 @@ export function targetOf(ex: ProtocolExchange | null | undefined): Target | null
 
 export const sameTarget = (a: Target, b: Target): boolean =>
   a.origin === b.origin && a.method === b.method && a.path === b.path
-export const isMutating = (t: Target): boolean => MUTATING_METHODS.has(t.method)
+export const isMutating = (t: Target): boolean => CRUD_MUTATION_METHODS.has(t.method)
 
 /** Every exchange id and seq across the arms is unique (no arm reuses another arm's recorded exchange). */
 export function armsDistinct(arms: readonly ProtocolExchange[]): boolean {

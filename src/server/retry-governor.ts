@@ -11,7 +11,7 @@
  * must never import from `src/server/runtime/**`.
  */
 import { isHttp2xx, isHttpAuthDenied } from './kernel/fact-graph/predicates.ts'
-import { MUTATING_METHODS } from './kernel/support/missing-authentication-anon-carriers.ts'
+import { CRUD_MUTATION_METHODS } from './core/http/crud-methods.ts'
 
 /**
  * Typed non-confirmation / remediation failure codes emitted by proof oracles and consumed
@@ -154,7 +154,7 @@ export function deriveImpactRemediationCode(
     const mutProbeIdx = steps.findIndex(
       s =>
         s.arm === 'probe' &&
-        MUTATING_METHODS.has(s.method.toUpperCase()) &&
+        CRUD_MUTATION_METHODS.has(s.method.toUpperCase()) &&
         isHttp2xx(s.status) &&
         s.status !== 202 &&
         !isJobStubBody(s.json),
