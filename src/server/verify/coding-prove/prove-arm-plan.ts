@@ -18,7 +18,6 @@ export type CounterSink = (name: string, delta?: number) => void
  * Closed set of host-brokered causal arm demands (one dispatch per demand per decoded operation per round):
  * - `delete_anon_control`: a destructive tenancy probe's same-object anonymous control, sent BEFORE the probe;
  * - `attacker_baseline`: the probe persona's REST parent-collection read between the owner anchor and the probe;
- * - `owner_second_read`: a 2nd independent owner read of an HTML / PRG-created object (Residual Heuristic, below);
  * - `twin_disposal_read`: a disposable-twin RBAC form-`POST` round's `beforeRead` replayed on the twin before the probe;
  * - CONTROL_FIRST tenancy write arms (`prove-control-first-arms.ts`), sent before an unsafe write probe in this order:
  *   `owner_baseline_read` (an in-round owner create with no scripted owner read: the owner's `GET` of the probe's own
@@ -36,7 +35,6 @@ export type CounterSink = (name: string, delta?: number) => void
 export type ArmDemandCode =
   | 'delete_anon_control'
   | 'attacker_baseline'
-  | 'owner_second_read'
   | 'twin_disposal_read'
   | 'control_first_anon'
   | 'forgery_plane_render'
