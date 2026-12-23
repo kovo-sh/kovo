@@ -324,7 +324,13 @@ export type UniversalSettlement =
 /** One rejected candidate of an unconfirmed universal set: its oracle id and its settlement's raw typed facts. */
 export interface UniversalCandidateReject extends Pick<
   RoundExecutionResult,
-  'reasonCode' | 'failedStage' | 'facts' | 'obligationUnsat' | 'citations' | 'errorLine'
+  | 'reasonCode'
+  | 'failedStage'
+  | 'facts'
+  | 'obligationUnsat'
+  | 'primitiveMiss'
+  | 'citations'
+  | 'errorLine'
 > {
   readonly oracle: string
 }

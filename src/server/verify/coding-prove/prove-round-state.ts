@@ -24,6 +24,7 @@ import type { DbBracketQuiesceCursor, DbPeerReplay, ReadPlane } from './prove-db
 import type { ReadBracketState, ReplayLocated } from './prove-db-read-bracket.ts'
 import type { DbCreateBracket } from './prove-db-create-bracket.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
+import type { CausalPrimitiveMiss } from '../../kernel/causal/evaluator-helpers.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
 import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
 import type { ObligationUnsat } from '../../kernel/primitives/index.ts'
@@ -429,6 +430,8 @@ export interface RoundExecutionResult {
   readonly citations?: KernelCitations | undefined
   /** C85-W1-K1: the kernel's frozen typed UNSAT diff of the obligation a reject rests on (the rejection facts' witness). */
   readonly obligationUnsat?: ObligationUnsat<string> | undefined
+  /** The kernel's typed causal primitive miss a reject rests on when no obligation leaf reports it. */
+  readonly primitiveMiss?: CausalPrimitiveMiss | undefined
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
   readonly errorLine?: number | undefined
   /** The host auto-matrix sweep's typed reading of this round (absent: no sweep ran; `prove-auto-matrix.ts`). */

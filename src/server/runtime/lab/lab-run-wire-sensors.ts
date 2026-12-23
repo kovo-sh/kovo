@@ -9,11 +9,16 @@
  * its aliases always gets the tap that takes them over. A run with no armed sinkhole (a lab launched elsewhere, a
  * direct service launch) keeps the engine resolver and plain service aliases.
  *
+ * A run's physical sensor journal joins through {@link LabRunWireSensors.attachDbWireJournal}: from then on every SQL
+ * command a tap of that lab decodes is recorded there as a live `db_wire_ast` fact (`lab-db-wire-ast.ts`).
+ *
  * `release` / `releaseAll` remove every sensor container the run named (through the runner's reap port; the run's
  * label sweep may already have removed them, and a forced remove of a gone container is a no-op) and then close every
  * host stream, exactly once per run. A run is recorded before its sinkhole starts, so a failed start is reaped too.
  */
 import { planLabDbTap, startLabDbTap } from './lab-db-tap-sidecar.ts'
+import { recordDbWireAst } from './lab-db-wire-ast.ts'
+import type { DbWireAstJournal } from './lab-db-wire-ast.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import type { LabDbTapPlan } from './lab-db-tap-sidecar.ts'
 import { labNetSinkholeIp, startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
@@ -38,6 +43,8 @@ interface ArmedRun {
   readonly containers: string[]
   /** Every started tap: the DB container it dials and the tap container answering that DB's service aliases. */
   readonly taps: Array<{ readonly upstream: string; readonly container: string }>
+  /** Physical sensor journals every tap of the run records its `db_wire_ast` facts on. */
+  readonly journals: Set<DbWireAstJournal>
   readonly closers: Array<() => Promise<void>>
 }
 
@@ -86,6 +93,7 @@ export class LabRunWireSensors {
       emit: input.emit,
       containers: [],
       taps: [],
+      journals: new Set(),
       closers: [],
     }
     this.#runs.set(input.runId, armed)
@@ -146,6 +154,9 @@ export class LabRunWireSensors {
       image: armed.image,
       user: armed.user,
       emit: armed.emit,
+      onObservation: observation => {
+        for (const journal of armed.journals) recordDbWireAst(journal, observation)
+      },
       onContainerNamed: name => {
         armed.containers.push(name)
         input.onContainerNamed(name)
@@ -153,6 +164,16 @@ export class LabRunWireSensors {
     })
     armed.closers.push(() => tap.close())
     armed.taps.push({ upstream: input.upstreamContainer, container: tap.containerName })
+  }
+
+  /**
+   * Record every later SQL command of the run's taps on `journal`; returns the detach. A run with no sensors armed in
+   * this process (an attached stack, a lab launched elsewhere) has no tap to observe, so nothing is attached.
+   */
+  attachDbWireJournal(runId: string, journal: DbWireAstJournal): () => void {
+    const journals = this.#runs.get(runId)?.journals
+    journals?.add(journal)
+    return () => void journals?.delete(journal)
   }
 
   /**

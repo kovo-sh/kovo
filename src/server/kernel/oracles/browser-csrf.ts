@@ -27,6 +27,10 @@
  */
 import {
   disjointBrowserContexts,
+  type AttachedCookie,
+  type AttachedCookies,
+  type AttestedSameSite,
+  type SealedBrowserStackCustody,
   headerValues,
   httpUrlOf,
   isCount,
@@ -47,31 +51,7 @@ import {
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
 import { exchangeIsPostRedirectGet, foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 
-/** Host-attested `SameSite` of the session cookie (`omitted`: the login `Set-Cookie` carried none). */
-export type AttestedSameSite = 'Strict' | 'Lax' | 'None' | 'omitted'
-
-/** One cookie the browser attached to a request (CDP `associatedCookies`, not blocked), value as a host HMAC. */
-export interface AttachedCookie {
-  readonly name: string
-  readonly valueHmac: string
-}
-
-/** The browser's attached-cookie list for one request, or a truncated record (proves nothing). */
-export type AttachedCookies =
-  | { readonly kind: 'lossless'; readonly cookies: readonly AttachedCookie[] }
-  | { readonly kind: 'truncated' }
-
-/** Host custody of one browser context and its attested session cookie. */
-export interface SealedBrowserStackCustody {
-  readonly sealed: boolean
-  readonly browserContextId: string
-  readonly authenticated: boolean
-  readonly sessionCookie: {
-    readonly name: string
-    readonly valueHmac: string
-    readonly sameSite: AttestedSameSite
-  }
-}
+export type { AttachedCookie, AttachedCookies, AttestedSameSite, SealedBrowserStackCustody }
 
 /** Sealed CDP record of one browser request and its response (`Network.requestWillBeSent[ExtraInfo]`). */
 export interface SealedCdpWireExchange {

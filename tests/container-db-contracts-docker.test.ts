@@ -586,13 +586,16 @@ for (const engine of TARGETS) {
           primary,
           primaryMounts: [{ kind: 'volume', name: sockets, target: '/sockets', readOnly: false }],
           servers: [],
+          otherNetworks: [],
+          replacedMounts: [],
+          env: {},
           externalBridgePeerIds: new Set<string>(),
           signal,
         },
       )
       assert.deepEqual(admission, { kind: 'unavailable', reason: 'db_env_unrewritable' })
       const calls = run.calls.slice(before)
-      assert.deepEqual(calls[0], ['ps', '--quiet', '--no-trunc'])
+      assert.deepEqual(calls[0], ['ps', '--all', '--quiet', '--no-trunc'])
       assert.ok(
         calls.some(a => a[0] === 'inspect' && a.includes(id)),
         'the sidecar was inspected by its engine id',

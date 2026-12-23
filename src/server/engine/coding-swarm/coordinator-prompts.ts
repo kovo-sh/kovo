@@ -110,7 +110,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
     'Worker briefs: one focused hypothesis each, short and provable: read the handler, probe the live wire with its ' +
-      'exact HTTP verb, prove the differential with kovo.prove, then return.',
+      'exact HTTP verb and prove the differential with a kovo.prove script (plain `kovo-run`, no flag).',
     ...focusReportLines(f.focusReport),
     ...focusEndpointLines(f.focusEndpoints),
   ].join('\n')

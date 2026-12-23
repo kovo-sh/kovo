@@ -18,8 +18,8 @@
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness), and settles `judged` / `abstain`;
  *   5. before a `judged` settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
- *      attorney's factual assertions, the committed bytes of its cited spans and the probe JSON: anything but a
- *      `consistent` report abstains `label_insufficient_evidence` (an `unwired` check, offline replay, skips it).
+ *      attorney's factual assertions, the masked lines of its cited spans, the probe JSON and its post-run requests:
+ *      anything but a `consistent` report abstains `label_insufficient_evidence` (an `unwired` check, offline replay, skips it).
  * Only `judged` is recorded (`policy_corroborated_assessments`, `ciExitPolicy: 0`); every `abstain` is returned with
  * its full detail on the summary (`abstentions`, advisory telemetry for the caller); nothing here writes `findings`,
  * reaches the kernel, or changes a confirmed count or CI exit code.
@@ -38,8 +38,9 @@ import {
   probeObjectSiblingDenied,
 } from './case-file.ts'
 import { hostDrawOf, shuffled, type HostDraw, type HostRandomSource } from './host-draw.ts'
+import type { PostRunExchange } from './post-run-exchanges.ts'
 import type { PinnedRepo, SourceLiveness } from './span-attestor.ts'
-import { verifyCitedSpans } from './span-attestor.ts'
+import { maskedSpanText, verifyCitedSpans } from './span-attestor.ts'
 import {
   spanClaimProbeOf,
   type SpanClaimCheck,
@@ -74,9 +75,18 @@ export interface AttorneyBrief {
   readonly labels: LabelPermutation
 }
 
-/** One attorney conversation's end: the raw `submit_verdict` arguments, or the exact failure. */
+/**
+ * One attorney conversation's end: the raw `submit_verdict` arguments, or the exact failure. `submitted_after_live` is a
+ * verdict whose conversation also sent live `kovo-run` requests: they are `post_run` observations handed to the
+ * span-claim check apart from the probe, and never reach the wire gate or the observed denials (both fixed beforehand).
+ */
 export type AttorneyInvocation =
   | { readonly kind: 'submitted'; readonly args: unknown }
+  | {
+      readonly kind: 'submitted_after_live'
+      readonly args: unknown
+      readonly postRun: readonly PostRunExchange[]
+    }
   | { readonly kind: 'failed'; readonly detail: string }
 
 /**
@@ -258,12 +268,13 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedLead[] {
  * contradiction, an undecodable report or a check fault abstains `label_insufficient_evidence` (fail closed).
  */
 async function spanClaimGated(
-  check: SpanClaimCheck,
+  pass: Tier2JudgedPass,
   verdict: JudgedAssessment,
   reply: DefenseAttorneyReply,
   probe: SpanClaimProbe | null,
-  signal: AbortSignal,
+  postRun: readonly PostRunExchange[],
 ): Promise<JudgedAssessment | AbstainAssessment> {
+  const check = pass.attorney.spanClaims
   switch (check.kind) {
     case 'unwired':
       return verdict
@@ -282,15 +293,16 @@ async function spanClaimGated(
         executedBranchData: reply.executedBranchData,
         executedBranchPolicy: reply.executedBranchPolicy,
         restrictionBasis: reply.restrictionBasis,
-        citedSpans: verdict.citedSpans.map(({ path, startLine, endLine, text }) => ({
-          path,
-          startLine,
-          endLine,
-          text,
+        citedSpans: verdict.citedSpans.map(span => ({
+          path: span.path,
+          startLine: span.startLine,
+          endLine: span.endLine,
+          text: maskedSpanText(pass.liveness, pass.repo, span),
         })),
         probe,
+        postRunExchanges: postRun.map(({ method, path, status }) => ({ method, path, status })),
       },
-      signal,
+      pass.signal,
     )
   } catch (err) {
     finding = { kind: 'unverifiable', detail: err instanceof Error ? err.message : String(err) }
@@ -361,11 +373,11 @@ async function judge(
   const verdict =
     settled.tier === 'judged' && outcome.kind === 'replied'
       ? await spanClaimGated(
-          pass.attorney.spanClaims,
+          pass,
           settled,
           outcome.reply,
           witness.probe,
-          pass.signal,
+          invocation.kind === 'submitted_after_live' ? invocation.postRun : [],
         )
       : settled
   // The lead was already reported unsettled at the abort: a late verdict is never persisted behind the summary.

@@ -552,6 +552,7 @@ describe('3: spanClaimProbeOf carries the host-recorded timeline and probed-obje
       restrictionBasis: 'same_entity_read_restricted',
       citedSpans: [],
       probe,
+      postRunExchanges: [],
     })
     assert.ok(message.includes('"path": "/api/records/7"') && message.includes('"status": 404'))
     assert.ok(message.includes('totalCount'))

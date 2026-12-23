@@ -26,6 +26,7 @@ import { join } from 'node:path'
 import { sealLabSensorEvent } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import type { LabSensorWatchedSecretHit } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
+import type { HostOrderStamp } from '../../core/ports/kernel-host-ports.ts'
 import { listenDisposableStream } from '../disposable-handles.ts'
 import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
@@ -41,6 +42,8 @@ import {
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { ByteQueue, createDbWireDecoder, scrubDbWireCredentials } from './lab-db-wire-codecs.ts'
 import type { DbTapProtocol, DbWireEvent, DbWireSealedEvent } from './lab-db-wire-codecs.ts'
+import type { DbWireObservation } from './lab-db-wire-ast.ts'
+import { processHostOrderClock } from './physical-sensor-envelope.ts'
 
 /** The wire protocol a lab database speaks; `null` for an in-app store with no network wire (SQLite). */
 function tapProtocolOf(kind: LabDatabaseKind): DbTapProtocol | null {
@@ -65,15 +68,11 @@ function tapProtocolOf(kind: LabDatabaseKind): DbTapProtocol | null {
 // Host witness stream
 // ===========================================================================
 
-/** One host-sealed DB wire witness: host order + monotonic time, the attested peer, the decoded event. */
-export interface DbWireWitness {
+/** One host-sealed DB wire witness: its stamp on the ONE process host order clock, the attested peer, the event. */
+export interface DbWireWitness extends HostOrderStamp {
   readonly runId: string
   readonly service: string
   readonly tapContainer: string
-  /** Strictly monotonic per tap host stream. */
-  readonly hostSeq: number
-  /** `process.hrtime.bigint()` at decode time (decimal string). */
-  readonly hostMonoNs: string
   /** Per-tap connection ordinal (every event of one client connection shares it). */
   readonly connSeq: number
   /** Kernel-observed peer IPv4 written by the tee (`0.0.0.0` when the tee saw no IPv4 peer). */
@@ -143,6 +142,7 @@ interface DbTapHostInput {
   readonly socketPath: string
   readonly docker: DockerRunner
   readonly onWitness: (witness: DbWireWitness) => void
+  readonly onObservation: (observation: DbWireObservation) => void
 }
 
 /** Bind the host end of one tap: attest each connection's peer, demux its frames, seal every decoded event. */
@@ -153,7 +153,6 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
     networks: { kind: 'fixed', networks: [input.networkName] },
   })
   scope.defer(() => attestor.clear())
-  let hostSeq = 0
   let connSeq = 0
   const handle = (socket: Socket): void => {
     socket.on('error', () => socket.destroy())
@@ -171,8 +170,7 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
           runId: input.runId,
           service: input.service,
           tapContainer: input.tapContainer,
-          hostSeq: (hostSeq += 1),
-          hostMonoNs: process.hrtime.bigint().toString(),
+          ...processHostOrderClock().stamp(),
           connSeq: conn,
           peerIp,
           peer,
@@ -180,6 +178,8 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
           event: scrubDbWireCredentials(event, tapDigest),
           watchedSecrets,
         })
+        const connectionId = `${input.tapContainer}#${conn}`
+        input.onObservation({ event: raw, connectionId, peer })
       }
     }
     const drain = () => {
@@ -318,7 +318,7 @@ export function planLabDbTap(input: {
 /**
  * Start the tap in front of one already-running DB container: bind the host stream, run the tee under the DB
  * service's network aliases, and wait until it listens. Every decoded event is reported through `emit` as a
- * `lab.db_tap.witness` run event. A failure closes the host stream before rethrowing (the caller reaps the container).
+ * `lab.db_tap.witness` run event and, unredacted and in host memory only, through `onObservation`. A failure closes the host stream before rethrowing (the caller reaps the container).
  */
 export async function startLabDbTap(
   docker: DockerRunner,
@@ -337,6 +337,7 @@ export async function startLabDbTap(
     readonly signal: AbortSignal | undefined
     readonly onContainerNamed: (containerName: string) => void
     readonly emit: (kind: string, message: string, detail: Record<string, unknown>) => void
+    readonly onObservation: (observation: DbWireObservation) => void
   },
 ): Promise<LabDbTap> {
   const image = assertSafeLabImageReference(input.image, 'kovo-db-tap')
@@ -359,6 +360,7 @@ export async function startLabDbTap(
       input.emit('lab.db_tap.witness', `${input.protocol} wire event on ${input.service}`, {
         ...witness,
       }),
+    onObservation: input.onObservation,
   })
   try {
     const args = buildLabDbTapRunArgs({ ...input, containerName, socketFile, image })

@@ -15,6 +15,7 @@ import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { MockHttpSink } from './ext-mock-http.ts'
 import type { MockSmtpInbox } from './ext-mock-smtp.ts'
 import type { IdpIssuanceLedgerPlane } from './ext-oidc-issuance-ledger.ts'
+import type { DbWireAstJournal } from './lab-db-wire-ast.ts'
 import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
 
 /**
@@ -41,6 +42,8 @@ export type LabExtPlaneCaptures =
 export interface LabRunSensorContainers {
   readonly containers: readonly string[]
   readonly docker: DockerRunner
+  /** Record the SQL commands of the lab's DB taps on `journal` until the returned detach runs. */
+  readonly attachDbWireJournal: (journal: DbWireAstJournal) => () => void
 }
 
 /** A started ext host handed to the run: its bound endpoints, the canonical origins it advertises, its one teardown. */
@@ -49,7 +52,7 @@ export interface LabRunExtServicesBinding {
   readonly canonical: readonly LabExtCanonicalOrigin[]
   /** The host's own SMTP inbox / HTTP sink / physical-sensor journal / IdP issuance ledger, read-only. */
   readonly planeCaptures: LabExtPlaneCapturePort
-  /** Attach the host's physical (eBPF) sensors to the run's target containers; an unavailable sensor never throws. */
+  /** Attach the host's sensor journal to the lab's DB taps and eBPF collector; an unavailable sensor never throws. */
   attachSensors(targets: LabRunSensorContainers): Promise<void>
   close(): Promise<void>
 }
@@ -88,13 +91,24 @@ export class LabRunExtServices {
       }
       throw err
     }
+    const detachers: Array<() => void> = []
     this.#runs.set(runId, {
       resolver,
       planeCaptures: binding.planeCaptures,
-      close: () => binding.close(),
+      close: () => {
+        for (const detach of detachers) detach()
+        return binding.close()
+      },
     })
     try {
-      await binding.attachSensors(targets)
+      await binding.attachSensors({
+        ...targets,
+        attachDbWireJournal: journal => {
+          const detach = targets.attachDbWireJournal(journal)
+          detachers.push(detach)
+          return detach
+        },
+      })
     } catch (err) {
       await this.release(runId)
       throw err

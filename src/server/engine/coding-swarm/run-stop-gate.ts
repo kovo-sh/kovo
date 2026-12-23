@@ -5,6 +5,10 @@
  * live seam): a fire before the — meanwhile credited — deadline re-arms at the moved deadline, a fire at / after it
  * trips `stop('deadline')`, aborting every child at once instead of at its next polled boundary.
  *
+ * Admission and cancellation are separate: an operator spend trip (`usd_budget` / `turn_budget`) only closes admission
+ * (`open()` refuses every later turn), so a round already on the wire, which costs no LLM spend, still settles and
+ * persists. The deadline timer stays armed behind it, and every other trip aborts the controller at once.
+ *
  * Teardown is `dispose()`: it clears the timer and aborts the controller WITHOUT a trip, so a run that ended on its own
  * records no spurious `coding_swarm.stop_gate.*` counter (the retired `run_end` trip).
  */
@@ -50,6 +54,25 @@ export function engineHorizonKind(cfg: KovoEngineConfig): RunTimeHorizon['kind']
   return cfg.deadlineMs !== undefined && cfg.signal !== undefined ? 'bounded' : 'unbounded_test'
 }
 
+/** What a trip does to work already running: `drain` lets it settle (no new turn is admitted), `abort` cancels it. */
+function tripEffect(trip: RunStopTrip): 'drain' | 'abort' {
+  switch (trip) {
+    case 'usd_budget':
+    case 'turn_budget':
+      return 'drain'
+    case 'deadline':
+    case 'upstream_aborted':
+    case 'origin_liveness_lost':
+    case 'persona_auth_unhealthy_preflight':
+    case 'worker_failed':
+    case 'root_failed':
+    case 'engine_error':
+      return 'abort'
+    default:
+      return assertNever(trip, 'RunStopTrip')
+  }
+}
+
 export class RunStopGate {
   readonly controller = new AbortController()
   /** The run's first trip (its recorded stop reason); `null` while the gate is open or after a plain `dispose()`. */
@@ -70,29 +93,34 @@ export class RunStopGate {
   get signal(): AbortSignal {
     return this.controller.signal
   }
-  /** Trip the gate: the first trip is counted (`coding_swarm.stop_gate.<trip>`) and aborts every child. */
+  /**
+   * Trip the gate: the first trip is counted (`coding_swarm.stop_gate.<trip>`) and is the run's stop reason. A later
+   * aborting trip (the deadline behind a spent budget) still cancels what the first one left draining.
+   */
   stop(reason: RunStopTrip): false {
     if (this.first === null) {
       this.first = reason
       this.rt.telemetry.recordCounter(`${STOP_GATE_TRIPPED_COUNTER_PREFIX}${reason}`)
     }
-    this.dispose()
+    if (tripEffect(reason) === 'abort') this.abort(reason)
     return false
   }
   /** Teardown: clear the deadline timer and abort any straggler (never a trip, never counted). */
   dispose(): void {
+    this.abort(this.first ?? 'run_end')
+  }
+  private abort(why: SwarmGateStopReason): void {
     this.clearDeadline()
-    if (!this.signal.aborted) {
-      const why = this.first ?? 'run_end'
+    if (!this.signal.aborted)
       this.controller.abort(new Error(`coding-swarm-coordinator stopped: ${why}`))
-    }
   }
   /** The run's USD budget remains (a pure read; `open()` trips `usd_budget` when it does not). */
   withinBudget(): boolean {
     return this.rt.telemetry.spendUsd() < this.budget.budgetUsd
   }
+  /** Admission of new work: `false` from the first trip on, whether or not that trip aborted the running work. */
   open(): boolean {
-    if (this.signal.aborted) return false
+    if (this.first !== null || this.signal.aborted) return false
     if (!this.withinBudget()) return this.stop('usd_budget')
     const deadline = this.deadlineMs()
     return deadline !== null && this.now() >= deadline ? this.stop('deadline') : true

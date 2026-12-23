@@ -160,6 +160,7 @@ function deps(counters: Map<string, number>, scratchDir: string, runTag: string)
     onCounter: (name: string, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
     reasonCodeOf: () => undefined,
     errorClassOf: () => 'script_error' as const,
+    cancel: null,
     archive: {
       scratchDir,
       runTag,

@@ -245,12 +245,15 @@ export async function openLabSensorsHandoff(input: {
         sensors: opened.sensors,
         oidc: idpIssuanceLedgerPlane(opened.oidc),
       },
-      attachSensors: targets =>
-        opened.attachEbpfSensors({
-          ...targets,
+      attachSensors: ({ containers, docker, attachDbWireJournal }) => {
+        attachDbWireJournal(opened.sensors)
+        return opened.attachEbpfSensors({
+          containers,
+          docker,
           socketPath: KOVO_SENSOR_BPF_SOCKET_PATH,
           signal: input.signal,
-        }),
+        })
+      },
       close,
     }
     return { kind: 'opened', origin, extHost: { kind: 'bound', binding }, bridgePeers, close }

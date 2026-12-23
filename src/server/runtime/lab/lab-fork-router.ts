@@ -25,8 +25,11 @@
  *   - Container: the primary's own launch input (already-built image, non-root `--user`, `--cap-drop ALL`,
  *     `no-new-privileges`, `--read-only`; only the fork's own bridge, with the live launch's resolver mirrored) under a
  *     fresh name with NO live service alias, labelled `dev.kovo.role=fork`, named in the run's write-ahead record
- *     before `run`. Every live mount it shares rides `readonly`; its cloned data volume and a private FS-sentinel write
- *     dir (in place of the run's shared one) are its own (`lab-fork-shared-mounts.ts`).
+ *     before `run`. Only a mount the live primary itself holds read-only is shared, `readonly`; its cloned data volume,
+ *     a clone of every other writable mount (`lab-fork-app-mounts.ts`) and a private FS-sentinel write dir (in place of
+ *     the run's shared one, `lab-fork-shared-mounts.ts`) are its own.
+ *   - Re-admission: the live stack can change while a fork builds or a standby idles, so the same admission runs again
+ *     right before `docker run` and before a standby is handed over (`readmitIsolatedFork`).
  *   - Routing: the host writes `fork-<forkId>.target` (`<container>:<port>`: the fork's one-way ingress relay on the
  *     live network) into the run's proxy dir and binds a loopback forwarder that prefixes every
  *     connection with `FORK <forkId>\n`; the proxy's `fork.sock` resolves the id only from that file. N forks run
@@ -53,13 +56,21 @@ import {
   admitIsolatedFork,
   dropClonedForkServers,
   freezeClonedForkServers,
+  primaryMountsOfArgs,
+  readmitIsolatedFork,
 } from './lab-fork-pg-route.ts'
-import type { PgForkRunServers, PgServerFronts } from './lab-fork-pg-route.ts'
+import type {
+  ForkReadmission,
+  IsolatedForkInput,
+  PgForkRunServers,
+  PgServerFronts,
+} from './lab-fork-pg-route.ts'
 import { startForkPgIsolation, stopForkPgIsolation } from './lab-fork-pg-server.ts'
 import type { ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
-import { startForkIngressRelay } from './lab-fork-cloned-server.ts'
+import { relayImageOf, startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
+import type { LabForkLaunchOutcome } from './lab-fork-run-state.ts'
 import {
   pgClonedServerLaunch,
   REFUSED_UNREWRITABLE,
@@ -72,14 +83,20 @@ export type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import { installForkSqliteSnapshot, removeForkVolume } from './lab-fork-volume-clone.ts'
+import { cloneForkAppMounts, reapForkClones } from './lab-fork-app-mounts.ts'
 import {
+  admissionMounts,
   bootedForkMountArgs,
-  bootedForkSharedMounts,
+  forkFsSentinelOf,
   mintForkSentinelWriteDir,
   readonlyMountArgs,
   removeForkSentinelWriteDir,
 } from './lab-fork-shared-mounts.ts'
-import type { ForkSentinelWriteDir, LabForkMountArgs } from './lab-fork-shared-mounts.ts'
+import type {
+  ForkFsSentinel,
+  ForkSentinelWriteDir,
+  LabForkMountArgs,
+} from './lab-fork-shared-mounts.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerResolver, LabContainerRunArgsInput } from './lab-proxy-container-args.ts'
 import {
@@ -90,6 +107,7 @@ import {
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { waitForForkHealthOrExit } from './lab-attach-fork-launch.ts'
+import type { AttachForkVolumeClone } from './lab-attach-fork-launch.ts'
 import type { LabPrimaryData, LabPrimaryVolume, LabPrimaryVolumePort } from './lab-runner-base.ts'
 import { reapLabLaunchContainers } from './lab-runner-launch.ts'
 import type {
@@ -150,6 +168,8 @@ export interface LabForkUniverse {
   readonly containerName: string
   /** The fork's DB connections, index-aligned with the live DBs it redirects. */
   readonly connections: LabUniverseMembers
+  /** Where the host plants and lists this fork's FS sentinels (its own dir, never the live services'). */
+  readonly fsSentinel: ForkFsSentinel
   /** Tears the fork down (idempotent; rejects with every teardown failure). */
   dispose(): Promise<void>
 }
@@ -280,6 +300,7 @@ type PoolForkLaunch = Extract<LabForkDbEnvLaunch, { kind: 'rewritten' | 'exact_v
 type ForkDb = {
   readonly peers: readonly PgForkBridgePeer[]
   readonly resolver: ForkPgResolverPlan
+  readonly readmit: (signal: AbortSignal) => Promise<ForkReadmission>
 } & (
   | {
       readonly kind: 'pool'
@@ -403,10 +424,9 @@ export class LabForkRouter {
     started: ReadyStart,
     { template }: TemplateKey,
     signal: AbortSignal,
-  ): Promise<LabForkOutcome> {
+  ): Promise<LabForkLaunchOutcome> {
     const db = await this.#forkDb(runId, started, template, signal)
-    if (db.kind === 'unavailable') return db
-    return { kind: 'forked', fork: await this.#launch(runId, template, db, signal) }
+    return db.kind === 'unavailable' ? db : this.#launch(runId, template, db, signal)
   }
 
   /**
@@ -431,8 +451,11 @@ export class LabForkRouter {
       const admission = await this.#admit(runId, template, servers, null, signal)
       if (admission.kind === 'unavailable') return admission
       const forkId = `kovo-pgfork-${randomBytes(8).toString('hex')}`
-      const { peers } = admission
-      return { kind: 'cloned_server', forkId, live: started.live, servers, peers, resolver }
+      const { peers, readmit } = admission
+      return {
+        kind: 'cloned_server',
+        ...{ forkId, live: started.live, servers, peers, resolver, readmit },
+      }
     }
     const checkout = this.#deps.universe.checkout(runId)
     if (checkout.kind === 'unsupported') return { kind: 'unavailable', reason: checkout.reason }
@@ -462,7 +485,10 @@ export class LabForkRouter {
           },
         )
         if (admission.kind === 'admitted')
-          return { kind: 'pool', handle, rewrite, peers: admission.peers, resolver }
+          return {
+            kind: 'pool',
+            ...{ handle, rewrite, peers: admission.peers, resolver, readmit: admission.readmit },
+          }
         await handle.dispose()
         return admission
       }
@@ -479,24 +505,35 @@ export class LabForkRouter {
     }
   }
 
-  /** The ONE fork admission over the live mounts the fork shares (its cloned data volume and sentinel dir its own). */
-  #admit(
+  /** The ONE fork admission over the live primary's mounts and env, with its own re-admission. */
+  async #admit(
     runId: string,
     template: LabForkTemplate,
     servers: readonly ClonedServerS0[],
     cloned: LabPrimaryVolume | null,
     signal: AbortSignal,
-  ): ReturnType<typeof admitIsolatedFork> {
+  ): Promise<
+    | Extract<ForkReadmission, { kind: 'unavailable' }>
+    | ({ readonly kind: 'admitted' } & Pick<ForkDb, 'peers' | 'readmit'>)
+  > {
+    const { runArgs, primaryContainer: primary } = template
     const sentinel = this.#deps.fsSentinelFor(runId)
-    return admitIsolatedFork(this.#io, {
+    const input: Omit<IsolatedForkInput, 'signal'> = {
       runId,
-      networkName: template.runArgs.networkName,
-      primary: template.primaryContainer,
-      primaryMounts: bootedForkSharedMounts(template.runArgs.mountArgs, { cloned, sentinel }),
+      networkName: runArgs.networkName,
+      otherNetworks: [], // a booted lab's primary joins its run bridge only
+      primary,
+      ...admissionMounts(primaryMountsOfArgs(runArgs.mountArgs), { cloned, sentinel }),
+      env: { ...runArgs.env, ...runArgs.extraEnv },
       servers,
       externalBridgePeerIds: new Set<string>(), // a booted lab's bridge carries only its own relays
-      signal,
-    })
+    }
+    const admission = await admitIsolatedFork(this.#io, { ...input, signal })
+    if (admission.kind === 'unavailable') return admission
+    const { peers } = admission
+    const readmit = (s: AbortSignal): Promise<ForkReadmission> =>
+      readmitIsolatedFork(this.#io, { ...input, signal: s }, peers)
+    return { kind: 'admitted', peers, readmit }
   }
 
   async #launch(
@@ -504,7 +541,7 @@ export class LabForkRouter {
     template: LabForkTemplate,
     db: ForkDb,
     signal: AbortSignal,
-  ): Promise<LabForkUniverse> {
+  ): Promise<LabForkLaunchOutcome> {
     const { docker, supervisor, volumes } = this.#deps
     const forkId = db.kind === 'pool' ? db.handle.forkId : db.forkId
     const containerName = `kovo-lab-fork-${randomBytes(6).toString('hex')}`
@@ -513,6 +550,8 @@ export class LabForkRouter {
     const ledger: ForkPgLedger = { runId, created: [] }
     let forwarder: TcpServer | undefined
     let forkVolume: LabPrimaryVolume | undefined
+    /** Every per-fork clone of the primary's other writable mounts, named write-ahead. */
+    const clones: AttachForkVolumeClone[] = []
     let sentinelDir: ForkSentinelWriteDir | null = null
     let teardown: Promise<void> | null = null
     const dispose = (): Promise<void> =>
@@ -539,6 +578,7 @@ export class LabForkRouter {
           const volume = forkVolume
           await step(() => removeForkVolume(docker, volume, TEARDOWN_SIGNAL))
         }
+        if (gone) await reapForkClones(this.#io, runId, clones, step, TEARDOWN_SIGNAL)
         if (sentinelDir !== null && gone) {
           const dir = sentinelDir
           await step(() => removeForkSentinelWriteDir(dir))
@@ -549,7 +589,9 @@ export class LabForkRouter {
     try {
       const readyTimeoutMs = template.healthTimeoutMs
       let clone: { readonly live: LabPrimaryVolume; readonly cloneName: string } | null = null
-      sentinelDir = mintForkSentinelWriteDir(this.#deps.fsSentinelFor(runId))
+      const live = primaryMountsOfArgs(template.runArgs.mountArgs)
+      const fsSentinel = this.#deps.fsSentinelFor(runId)
+      sentinelDir = mintForkSentinelWriteDir(fsSentinel, live)
       if (db.kind === 'pool') {
         const { rewrite } = db
         if (rewrite.kind === 'exact_volume_clone') {
@@ -579,11 +621,24 @@ export class LabForkRouter {
         db.kind === 'pool'
           ? { rewrite: db.rewrite, connections: db.handle.connections }
           : pgClonedServerLaunch({ env, extraEnv, primaryContainer, live: db.live, isolation })
-      const mounts = bootedForkMountArgs(template.runArgs.mountArgs, {
-        clone,
-        sentinel: sentinelDir,
-      })
+      const cloned = clone?.live ?? null
+      const { primaryMounts } = admissionMounts(live, { cloned, sentinel: fsSentinel })
+      const app = {
+        runId,
+        writable: primaryMounts.filter(m => !m.readOnly),
+        forkUser: template.runArgs.user,
+        imageName: template.runArgs.imageName,
+        bindImage: relayImageOf(this.#deps.relayImage),
+      }
+      const own = await cloneForkAppMounts(this.#io, app, clones, signal)
+      if (sentinelDir !== null) own.push(sentinelDir.own)
+      const mounts = bootedForkMountArgs(template.runArgs.mountArgs, { clone, own })
       const argv = buildLabForkRunArgs(template, containerName, { ...rewrite, mounts, network })
+      const readmission = await db.readmit(signal)
+      if (readmission.kind === 'unavailable') {
+        await dispose()
+        return readmission
+      }
       writeAheadForkContainer(supervisor, runId, containerName)
       named = true
       await docker(argv, signal)
@@ -614,14 +669,16 @@ export class LabForkRouter {
         { origin, healthPath, timeoutMs, containerName },
         signal,
       )
-      return {
+      const fork: LabForkUniverse = {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',
         origin,
         containerName,
         connections,
+        fsSentinel: forkFsSentinelOf(sentinelDir),
         dispose,
       }
+      return { kind: 'forked', fork, readmit: db.readmit }
     } catch (err) {
       await dispose().catch((teardownErr: unknown) => {
         throw new AggregateError(

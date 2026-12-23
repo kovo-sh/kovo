@@ -13,7 +13,7 @@
  * - `execve` whose filename or argv carries a journal-watched secret (any result: a `-ENOENT` exec of a nonexistent
  *   canary binary is the witness) -> `host_exec_observer`, `canaryDigest` = the one watched digest in the filename
  *   (`null` when it names none or several: a unique canary match, read by the kernel's `blind_exec` exec channel).
- * - successful `openat` whose path carries a watched secret -> `vfs_access` (`open_read` / `write` by access mode)
+ * - successful `openat` whose path carries a watched secret -> `vfs_access` (`write` for `O_WRONLY` / `O_RDWR`, else `open_read`)
  *   with `path` = `sha256:<hex>` of the canonical path bytes (the raw path never enters the journal).
  * - `connect4` to the link-local metadata address -> `net_sinkhole`.
  *
@@ -26,7 +26,11 @@ import { connect, type Socket } from 'node:net'
 import { z } from 'zod'
 import { resolveLabContainerCgroup, type LabCgroupV2Id } from './lab-cgroup-resolver.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import type { LabPhysicalSensorJournal, LabSensorPeer } from './physical-sensor-envelope.ts'
+import type {
+  LabPhysicalSensorJournal,
+  LabPhysicalSensorKind,
+  LabSensorPeer,
+} from './physical-sensor-envelope.ts'
 
 /** The `kovo-sensor-bpf.service` socket (`RuntimeDirectory=kovo-sensor-bpf`). */
 export const KOVO_SENSOR_BPF_SOCKET_PATH = '/run/kovo-sensor-bpf/sensor.sock'
@@ -35,7 +39,14 @@ export const KOVO_SENSOR_BPF_SOCKET_PATH = '/run/kovo-sensor-bpf/sensor.sock'
 const METADATA_IPV4 = '169.254.169.254'
 const O_ACCMODE = 0o3
 const O_WRONLY = 0o1
+const O_RDWR = 0o2
 const HOST_OBSERVER: LabSensorPeer = { kind: 'host_observer' }
+/** The kinds this collector feeds: a lost frame may have been any of them, and never another sensor's record. */
+const EBPF_KINDS: readonly LabPhysicalSensorKind[] = [
+  'host_exec_observer',
+  'vfs_access',
+  'net_sinkhole',
+]
 
 export type LabEbpfUnavailableReason = 'bpf_daemon_absent' | 'non_linux' | 'cgroup_unmapped'
 
@@ -286,7 +297,7 @@ export class LabEbpfSensorCollector {
 
   #gap(lost: number): void {
     this.#telemetry.gapObservations += lost
-    this.#journal.recordSensorGap(lost)
+    this.#journal.recordSensorGap(lost, EBPF_KINDS)
   }
 
   #disconnect(detail: string): void {
@@ -387,7 +398,8 @@ export class LabEbpfSensorCollector {
     if (this.#journal.watchedSecretDigestsIn(path).length === 0)
       return this.#unwatched(frame.truncated)
     const digestPath = `sha256:${createHash('sha256').update(path).digest('hex')}`
-    const access = (frame.flags & O_ACCMODE) === O_WRONLY ? 'write' : 'open_read'
+    const mode = frame.flags & O_ACCMODE
+    const access = mode === O_WRONLY || mode === O_RDWR ? 'write' : 'open_read'
     this.#appended(
       this.#journal.record(
         {

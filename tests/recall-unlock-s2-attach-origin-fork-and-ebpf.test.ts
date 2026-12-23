@@ -19,7 +19,16 @@
  *   origin); `bindExternalServices` binds the eBPF sensors to the attached origin's container id.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { test } from 'node:test'
@@ -123,6 +132,9 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
       return `${b64.match(/.{1,76}/g)?.join('\n') ?? ''}\n`
     }
     if (verb === 'ps') return `${PRIMARY_ID}\n${DB_ID}\n`
+    // Every other network of the primary (`servers.network` is answered above) holds only the primary itself.
+    if (verb === 'network' && args[1] === 'inspect')
+      return JSON.stringify({ [PRIMARY_ID]: { Name: 'app-a-web-1' } })
     if (verb === 'inspect' && args[2]?.startsWith('[{{json .Id}}')) {
       const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
       const labels = { 'com.docker.compose.project': 'app-a' }
@@ -193,6 +205,7 @@ function harness(
     supervisor,
     universe,
     healthTimeoutMs: 3_000,
+    fsSentinelFor: () => undefined,
     relayImage: { kind: 'lab_proxy_default' },
     env: {},
   })
@@ -253,12 +266,20 @@ function assertHardened(run: readonly string[]): void {
   assert.ok(!run.some(a => a.startsWith('com.docker.compose')), 'no compose labels')
 }
 
+/** A real host checkout dir (admission scans every host bind of the primary for live sockets). */
+function checkoutDir(t: TestContext): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ks2-checkout-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(join(dir, 'server.js'), '')
+  return dir
+}
+
 test('attach fork (Postgres): hardened loopback-published fork against the forked DB, torn down via supervisor', async t => {
   const engine = fakeEngine(
     {
       env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb', 'NODE_ENV=production'],
       user: 'node',
-      mounts: [{ Type: 'bind', Source: '/srv/checkout/app-a', Destination: '/srv/app', RW: true }],
+      mounts: [{ Type: 'bind', Source: checkoutDir(t), Destination: '/srv/app', RW: true }],
       networks: ['app-a_frontend', 'app-a_backend'],
     },
     await healthServer(t),
@@ -524,13 +545,14 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
     container: PRIMARY_ID,
     file: '/var/lib/app/sub/app.db',
   }
+  const checkout = checkoutDir(t)
   const engine = fakeEngine(
     {
       env: ['NODE_ENV=production'],
       user: '1000:1000',
       mounts: [
         { Type: 'volume', Name: 'app-a_state', Destination: '/var/lib/app', RW: true },
-        { Type: 'bind', Source: '/srv/checkout/app-a', Destination: '/srv/app', RW: false },
+        { Type: 'bind', Source: checkout, Destination: '/srv/app', RW: false },
       ],
       networks: ['app-a_default'],
     },
@@ -575,7 +597,7 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
   assertHardened(run)
   assert.deepEqual(mountsOf(run), [
     `type=volume,source=${cloneName},target=/var/lib/app`,
-    'type=bind,source=/srv/checkout/app-a,target=/srv/app,readonly',
+    `type=bind,source=${checkout},target=/srv/app,readonly`,
   ])
   assert.ok(!run.some(a => a.includes('app-a_state')), 'the live data volume is never mounted')
   assert.deepEqual(
@@ -706,19 +728,13 @@ test('attach fork fails closed: root-owned SQLite and a primary docker.sock bind
     port,
   )
   const h3 = harness(t, sock, LIVE_PG)
-  await assert.rejects(
-    h3.router.portFor('run-s', ORIGIN).fork(AbortSignal.timeout(2_000)),
-    /docker\.sock|bind/i,
-  )
+  assert.deepEqual(await h3.router.portFor('run-s', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    kind: 'unavailable',
+    reason: 'db_env_unrewritable',
+  })
   assert.equal(forkRunOf(sock.calls), undefined, 'a docker.sock bind is refused before docker run')
-  for (const clone of sock.pg.clones) {
-    const name = clone[clone.indexOf('--name') + 1]!
-    assert.ok(
-      sock.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(name)),
-      'a started server clone is reaped with the failed launch',
-    )
-  }
-  assert.deepEqual(sock.pg.removedNetworks, sock.pg.networks, 'its bridge is removed too')
+  assert.deepEqual(sock.pg.clones, [], 'refused at admission: no server clone started')
+  assert.deepEqual(sock.pg.networks, [], 'and no bridge created')
   assertPoolUntouched(h3)
   assert.deepEqual(readLabRunRecord(h3.stateDir, 'run-s')?.containerNames, [])
   await h3.router.disposeRun('run-s')

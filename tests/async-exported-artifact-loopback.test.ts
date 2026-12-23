@@ -231,9 +231,10 @@ function assertUniversalRejects(out: ProofScriptOutcome, code: KernelMiss['code'
 type KernelMiss =
   | { readonly code: 'causal_effect_unwitnessed'; readonly reason: string }
   | { readonly code: 'causal_boundary_uncontrolled'; readonly reason: string }
+/** The hint's worker move (`''`: the kernel's stage move is one only the host could make). */
 const NEXT_MOVE: Readonly<Record<KernelMiss['code'], string>> = {
-  causal_effect_unwitnessed: 'redraw_host_entropy',
-  causal_boundary_uncontrolled: 'witness_dimension_control',
+  causal_effect_unwitnessed: '',
+  causal_boundary_uncontrolled: '; next move: witness_dimension_control',
 }
 
 /** The round reached the kernel and was refused with exactly `miss` (its reject code and its one named reason). */
@@ -246,7 +247,7 @@ function assertKernelRejects(
   assert.equal(out.reasonCode, miss.code, String(out.hint))
   assert.equal(
     out.hint?.split('\n')[0],
-    `causal ${miss.code} (primitive:${miss.reason}); next move: ${NEXT_MOVE[miss.code]}`,
+    `causal ${miss.code} (primitive:${miss.reason})${NEXT_MOVE[miss.code]}`,
   )
 }
 

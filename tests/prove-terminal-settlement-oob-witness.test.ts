@@ -73,6 +73,30 @@ describe('terminal settlement: rejected OOB attestation witness', () => {
     assert.deepEqual(facts.witness.citation.cited, [{ exchangeId: 'hx-probe', step: 1 }])
   })
 
+  it('relays a kernel causal primitive miss into the structured rejection facts', () => {
+    const unsat = {
+      ok: false,
+      kind: 'primitive',
+      primitive: 'oob_callback',
+      reason: 'oob_callback_missing',
+      nextMove: 'redraw_host_entropy',
+    }
+    const oob = {
+      kind: 'rejected',
+      reasonCode: 'oob_callback_missing',
+      hint: 'h',
+      witness: { kind: 'settled', request: {}, result: { ok: false, unsat } },
+    } as unknown as Rejected
+    assert.deepEqual(factsOf(oobCustodyRejection('/hook', oob)).witness, {
+      kind: 'primitive',
+      primitive: 'oob_callback',
+      reason: 'oob_callback_missing',
+      nextMove: null,
+      citation: null,
+      fact: null,
+    })
+  })
+
   it('a host-gate or gate-miss witness carries no obligation diff', () => {
     const gate = {
       kind: 'rejected',

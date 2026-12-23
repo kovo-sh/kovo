@@ -1,5 +1,5 @@
 /**
- * R3-05 P0 clean-twin mutator Family Q: a two-step `store -> trigger` `query_differential` round whose trigger reads
+ * R3-05 P0 clean-twin mutator Family R: a two-step `store -> trigger` `query_differential` round whose trigger reads
  * render a DATA view of the stores, never an evaluation (pure, deterministic, no I/O).
  *
  * Distilled from P0s 8284a04b73 (novelty / dedup / within-pair ordering) and 9fe8c1d82c (write-visibility lag): a
@@ -75,7 +75,7 @@ function baseRendered(v: V<'rewriteStoredTriggerToDataView'>, stores: readonly R
   })
 }
 
-/** Family Q: rewrites a stored round's trigger reads to a data view of its stores (module doc). */
+/** Family R: rewrites a stored round's trigger reads to a data view of its stores (module doc). */
 const rewriteStoredTriggerToDataView =
   (v: V<'rewriteStoredTriggerToDataView'>): Mutate =>
   s => {
@@ -112,7 +112,7 @@ const rewriteStoredTriggerToDataView =
     )
   }
 
-/** Per-variant rewrite factories of Family Q. */
+/** Per-variant rewrite factories of Family R. */
 export const R305_Q_FACTORIES: { readonly [N in R305QMutatorName]: (v: V<N>) => Mutate } = {
   rewriteStoredTriggerToDataView,
 }

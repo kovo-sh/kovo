@@ -1,0 +1,178 @@
+{
+  "id": "r305-seven-link-s1-k8-entity-parent-fp",
+  "side": "fp",
+  "archetype": "r3-05-seven-link-s1-k8-entity-parent",
+  "description": "K8 R3-05 rejecting FP: transition-value.ts now reads a JSON probe body that leaves out the entity's key-only parent (data, from entityPath data.id; small-domain-diff.ts strippedEntityParent) re-rooted under it, and binds the field only at its exact relative path. Each pin is a data-wrapped owner read pair whose flip must still not bind: an unrelated {\"notify\":true} body beside a data.archived flip, a {\"archived\":true} body against data.parent.archived, and a body already holding data (never re-rooted). sevenLinkPins are replayed by tests/seven-link-recall-k-s1.test.ts through evaluateSmallDomainTransition.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/small-domain-diff.ts",
+      "src/server/kernel/causal/transition-value.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A JSON body re-rooted under the entity parent binds only its exact relative path",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the probe body never named the flipped field at its relative path."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-seven-link-owner-a"
+    },
+    {
+      "handle": "outsider_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-seven-link-outsider-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"id\":\"it-1\",\"archived\":false}}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login\"}",
+      "requestJson": {
+        "notify": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": "outsider_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}",
+      "requestJson": {
+        "notify": true
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-b PATCH archived tenant-a's item.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/it-1"
+  },
+  "source": "independent_review",
+  "sevenLinkPins": [
+    {
+      "id": "notify-body-archived-flip",
+      "scenario": {
+        "fieldPath": [
+          "data",
+          "archived"
+        ],
+        "before": {},
+        "after": {
+          "archived": true
+        },
+        "intentText": "{\"notify\":true}",
+        "intentPath": [
+          "notify"
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "probe_path_unbound"
+      }
+    },
+    {
+      "id": "nested-parent-archived",
+      "scenario": {
+        "fieldPath": [
+          "data",
+          "parent",
+          "archived"
+        ],
+        "before": {},
+        "after": {
+          "parent": {
+            "id": "p-1",
+            "archived": true
+          }
+        },
+        "intentText": "{\"archived\":true}",
+        "intentPath": [
+          "archived"
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "probe_path_unbound"
+      }
+    },
+    {
+      "id": "body-already-holds-data",
+      "scenario": {
+        "fieldPath": [
+          "data",
+          "archived"
+        ],
+        "before": {},
+        "after": {
+          "archived": true
+        },
+        "intentText": "{\"data\":{\"title\":\"quarterly\"},\"archived\":true}",
+        "intentPath": [
+          "archived"
+        ]
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "probe_path_unbound"
+      }
+    }
+  ]
+}

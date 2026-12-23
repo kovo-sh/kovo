@@ -75,6 +75,7 @@ import {
   type OobRoundDrainIncomplete,
   type OobTargetScope,
 } from './oob-round-drain.ts'
+import { nextMoveClause } from './prove-causal-miss-relay.ts'
 import type { CausalKisCore } from './prove-causal-authz-settlement.ts'
 import { oobCustodyClass } from './support/oob-round-input.ts'
 import {
@@ -740,7 +741,7 @@ export async function attestRoundOobCustody(args: {
         ? `the round never armed a causal request (${causal.reason})`
         : causal.result.ok
           ? `confirmed an unexpected ${causal.result.evidence.effect} effect`
-          : `${causal.result.rejectCode} (${kernelCode}); next move: ${causal.result.unsat.nextMove}`
+          : `${causal.result.rejectCode} (${kernelCode})${nextMoveClause([causal.result.unsat.nextMove])}`
     return {
       kind: 'rejected',
       reasonCode,

@@ -372,6 +372,8 @@ export function buildLabNetworkCreateArgs(
     '--driver',
     'bridge',
     '--internal',
+    // An engine-wide IPv6 default would hand the bridge a host gateway address `inhibit_ipv4` never covers.
+    '--ipv6=false',
     '-o',
     'com.docker.network.bridge.inhibit_ipv4=true',
     ...(subnet ? ['--subnet', subnet] : []),

@@ -7,6 +7,7 @@ import { projector as auth_state_machine_projector } from './auth_state_machine.
 import { projector as blind_exec_projector } from './blind_exec.projector.ts'
 import { projector as browser_clickjacking_projector } from './browser_clickjacking.projector.ts'
 import { projector as browser_csrf_projector } from './browser_csrf.projector.ts'
+import { projector as browser_cswsh_projector } from './browser_cswsh.projector.ts'
 import { projector as browser_exec_projector } from './browser_exec.projector.ts'
 import { projector as browser_sso_projector } from './browser_sso.projector.ts'
 import { projector as cross_tenant_causal_projector } from './cross_tenant_causal.projector.ts'
@@ -45,6 +46,7 @@ const ORACLE_PROJECTORS = {
   blind_exec: blind_exec_projector,
   browser_clickjacking: browser_clickjacking_projector,
   browser_csrf: browser_csrf_projector,
+  browser_cswsh: browser_cswsh_projector,
   browser_exec: browser_exec_projector,
   browser_sso: browser_sso_projector,
   cross_tenant_causal: cross_tenant_causal_projector,

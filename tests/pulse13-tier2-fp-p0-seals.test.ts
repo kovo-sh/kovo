@@ -299,6 +299,7 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
     'executedBranchData',
     'executedBranchPolicy',
     'platformGlobalAuthority',
+    'postRunExchanges',
     'probe',
     'restrictionBasis',
     'steelmanDefense',

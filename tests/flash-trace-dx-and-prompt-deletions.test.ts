@@ -159,16 +159,18 @@ describe('rejected --prove: computed facts reach text and p<N>.json', () => {
   it('renders the wire trace, obligation operands and the non-first candidate facts', async () => {
     const { text, saved } = await rejectedUniversalVerdict()
     const lines = text.split('\n')
-    // Wire trace: one computed line per exchange (role tag, sent keys, seen response shape), beyond the timeline row.
-    const traceAt = lines.indexOf('trace:')
-    assert.ok(traceAt > 0, text)
+    // The reject rests on the first candidate, so the header names it.
+    assert.match(lines[0] ?? '', / obligation_unsat bola r1$/)
+    // Wire trace: each timeline row carries its computed wire facts (role tag, sent keys, seen response shape).
+    const at = lines.indexOf('timeline:')
+    assert.ok(at > 0, text)
     assert.match(
-      lines[traceAt + 1] ?? '',
-      /^ {2}#1 alice \[victimSetup\] GET \/api\/orders\/1 -> 200 /,
+      lines[at + 1] ?? '',
+      /^ {2}#1 \S+ 200 GET \/api\/orders\/1 \| alice \[victimSetup\] /,
     )
     assert.match(
-      lines[traceAt + 2] ?? '',
-      /^ {2}#2 bob \[probe\] GET \/api\/orders\/2 -> 200 .*seen:/,
+      lines[at + 2] ?? '',
+      /^ {2}#2 \S+ 200 GET \/api\/orders\/2 \| bob \[probe\] .*seen:/,
     )
     // Obligation operands: the cause's own fields beside its kind.
     const kernel = lines.find(l => l.startsWith('kernel: ')) ?? ''

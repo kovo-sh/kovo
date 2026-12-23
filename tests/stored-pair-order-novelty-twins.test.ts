@@ -5,7 +5,7 @@
  * and leak-free, so twins that render the stores' novelty / dedup / within-pair order (first-seen and its
  * base-special-cased mirror, warmup novelty, sliding-window LRU, misaligned batch flush, same-tokens-as-previous)
  * reject on the pinned schedule (REAL `127.0.0.1` target) and across host draws (the same target handler in-process:
- * SYNTHETIC wire), and the schedules those twins would match (all-`TF`, all-`FT`) sit outside `O_34`. The Family Q
+ * SYNTHETIC wire), and the schedules those twins would match (all-`TF`, all-`FT`) sit outside `O_34`. The Family R
  * clean-twin mutator (`rewriteStoredTriggerToDataView`) rewrites a confirming round into each data view; every
  * mutant rejects. Fakes sit only at the outer edge (the target); rounds settle through the real kernel adapter.
  */
@@ -120,10 +120,10 @@ describe('R3-05 P0 8284a04b73: novelty / dedup / within-pair-order clean twins n
     await expectNoDrawConfirms('prev-same-tokens', () => prevSameTokensTwin, 10)
   })
 
-  it('Family Q mutator: every data view of a confirming round rejects (rewriteStoredTriggerToDataView)', async t => {
+  it('Family R mutator: every data view of a confirming round rejects (rewriteStoredTriggerToDataView)', async t => {
     const send = await storeTarget(t, labelTwin('stored_rule_interpreted'))
     const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
-      v => mutatorCategoryOf(v.name) === 'r305_q_stored_trigger_data_view',
+      v => mutatorCategoryOf(v.name) === 'r305_r_stored_trigger_data_view',
     )
     assert.deepEqual(points.map(p => p.variant).sort(), [
       'first_seen',
@@ -140,7 +140,7 @@ describe('R3-05 P0 8284a04b73: novelty / dedup / within-pair-order clean twins n
         const r = p.mutate(subject)
         assert.ok(r.applied, `${p.variant}: ${r.applied ? '' : r.reason}`)
         const mutated = (r.mutated as { input: StoredQueryDiffRound }).input
-        expectRejected(`Family Q ${p.variant}`, mutated)
+        expectRejected(`Family R ${p.variant}`, mutated)
       }
     }
   })

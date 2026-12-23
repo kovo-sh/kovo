@@ -22,7 +22,7 @@ import { execFile } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
@@ -153,6 +153,8 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
       ...['run', '-d', '--pull=never', '--name', liveDb, '--network', liveNet],
       ...['--network-alias', 'db', ...hardened, ...labels],
       ...['--mount', `type=bind,source=${cfgFile},target=/etc/mysql/conf.d/kovo.cnf,readonly`],
+      // The live fixture's data is read through its client only: RAM-backed, its init never waits on host fsyncs.
+      ...['--tmpfs', '/var/lib/mysql:uid=999,gid=999,mode=0750'],
       ...['--env', `${p}_ROOT_PASSWORD=root_pw`, '--env', `${p}_DATABASE=app`],
       ...['--env', `${p}_USER=app`, '--env', `${p}_PASSWORD=app_pw`, '--', flavor.image],
     ],
@@ -252,13 +254,28 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   )
   const clone = iso.clones[0]?.container ?? assert.fail('no clone')
   type Login = { readonly user: string; readonly password: string | null; readonly host?: string }
+  /** One idle client container, ONLY on `network`; every statement is its own `exec`ed client process. */
+  const probeOn = async (network: string, name: string): Promise<string> => {
+    await docker(
+      [
+        ...['run', '-d', '--pull=never', '--name', name, '--network', network, ...hardened],
+        ...[...labels, '--entrypoint', 'sleep', '--', flavor.image, 'infinity'],
+      ],
+      signal,
+    )
+    return name
+  }
+  const probes = new Map([
+    [iso.network, await probeOn(iso.network, `kovo-lab-probefork-${runId}`)],
+    [liveNet, await probeOn(liveNet, `kovo-lab-probelive-${runId}`)],
+  ])
   const clientOn = async (network: string, login: Login, sql: string): Promise<string> =>
     (
       await docker(
         [
-          ...['run', '--rm', '--pull=never', '--network', network, ...hardened, ...labels],
+          'exec',
           ...(login.password === null ? [] : ['--env', `MYSQL_PWD=${login.password}`]),
-          ...['--entrypoint', flavor.client, '--', flavor.image],
+          ...[probes.get(network) ?? assert.fail(`no probe on ${network}`), flavor.client],
           ...[`--host=${login.host ?? 'db'}`, '--protocol=TCP', '--connect-timeout=5'],
           ...[
             `--user=${login.user}`,
@@ -317,7 +334,8 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   // 3. The live address is unreachable from the fork bridge.
   await assert.rejects(clientOn(iso.network, { ...app, host: liveIp }, 'SELECT 1'), liveIp)
 
-  // 4. Teardown leaves nothing the code under test created.
+  // 4. Teardown leaves nothing the code under test created (the test's own probes leave the bridge first).
+  await docker(['rm', '--force', ...probes.values()], signal)
   await stopForkIsolation(io, ledger)
   assert.deepEqual(ledger.created, [])
   await dropServerS0(io, runId, s0)
@@ -340,14 +358,17 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   assert.deepEqual(ownedBy(await ids('network')), [], 'zero leaked networks')
 }
 
-for (const flavor of FLAVORS) {
-  const gap = await gapOf(flavor.image)
-  test(
-    `live daemon (${flavor.image}): a fork reads and mutates only its clone; teardown leaves nothing`,
-    { skip: gap !== null && !REQUIRE_DOCKER ? gap : false, timeout: 300_000 },
-    async t => {
-      assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
-      await liveForkRoundTrip(t, flavor)
-    },
-  )
-}
+const gaps = await Promise.all(FLAVORS.map(flavor => gapOf(flavor.image)))
+describe('per-fork cloned MySQL / MariaDB servers', { concurrency: true }, () => {
+  for (const [at, flavor] of FLAVORS.entries()) {
+    const gap = gaps[at] ?? null
+    test(
+      `live daemon (${flavor.image}): a fork reads and mutates only its clone; teardown leaves nothing`,
+      { skip: gap !== null && !REQUIRE_DOCKER ? gap : false, timeout: 300_000 },
+      async t => {
+        assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
+        await liveForkRoundTrip(t, flavor)
+      },
+    )
+  }
+})

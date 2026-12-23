@@ -24,6 +24,7 @@ import { join } from 'node:path'
 import { sealLabSensorEvent } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import type { LabSensorWatchedSecretHit } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
+import type { HostOrderStamp } from '../../core/ports/kernel-host-ports.ts'
 import { listenDisposableStream } from '../disposable-handles.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import {
@@ -49,6 +50,7 @@ import {
   assertValidNonRootNumericUser,
 } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
+import { processHostOrderClock } from './physical-sensor-envelope.ts'
 import { parseLabBridgeIpv4 } from './sandbox-rule-dns.ts'
 import type { LabBridgeIpv4 } from './sandbox-rule-dns.ts'
 
@@ -87,14 +89,10 @@ export type NetSinkholeEvent =
   | { readonly kind: 'tcp_connect_only' }
   | { readonly kind: 'decode_failed'; readonly detail: string }
 
-/** One host-sealed sinkhole witness. */
-export interface NetSinkholeWitness {
+/** One host-sealed sinkhole witness, stamped on the ONE process host order clock. */
+export interface NetSinkholeWitness extends HostOrderStamp {
   readonly runId: string
   readonly sinkholeIp: LabBridgeIpv4
-  /** Strictly monotonic per sinkhole host stream. */
-  readonly hostSeq: number
-  /** `process.hrtime.bigint()` at decode time (decimal string). */
-  readonly hostMonoNs: string
   readonly peerIp: string
   readonly peerPort: number
   readonly localPort: number
@@ -370,7 +368,6 @@ async function startNetSinkholeHost(input: {
     networks: { kind: 'fixed', networks: [input.networkName] },
   })
   scope.defer(() => attestor.clear())
-  let hostSeq = 0
   const accept = (socket: Socket, preamble: Buffer, rest: Buffer): void => {
     const transport =
       preamble[0] === TRANSPORT_UDP ? 'udp' : preamble[0] === TRANSPORT_TCP ? 'tcp' : null
@@ -388,8 +385,7 @@ async function startNetSinkholeHost(input: {
           input.onWitness({
             runId: input.runId,
             sinkholeIp: input.sinkholeIp,
-            hostSeq: (hostSeq += 1),
-            hostMonoNs: process.hrtime.bigint().toString(),
+            ...processHostOrderClock().stamp(),
             peerIp,
             peerPort,
             localPort,

@@ -184,7 +184,7 @@ export interface SeamSurfaceBinding {
    * build error, `signal` abort or the registered stage-wait ceiling (`awaitCodeGraphStage`); never rejects for it.
    */
   seedSharedPlane(sharedDir: string, signal: AbortSignal): Promise<void>
-  /** Teardown join: resolves once every code-graph build this surface started has settled (never rejects). */
+  /** Teardown: abort every code-graph build still running (parser threads terminated), then join them (never rejects). */
   drainCodeGraph(): Promise<void>
 }
 
@@ -216,6 +216,7 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
     repoTree: topology?.digest.repoTree ?? null,
   })
   const builds = new Set<Promise<void>>() // in-flight code-graph builds (run-scoped; emptied as each settles)
+  const closing = new AbortController() // aborted by `drainCodeGraph`: a graph nobody will query is not worth a wait
   return {
     port: { read },
     async seedSharedPlane(sharedDir, signal) {
@@ -234,12 +235,13 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
       deps.bump('surface.mounted')
       if (deps.repoRoot === null) return
       // `stageCodeGraph` never rejects (a failed build is counted, fail-open); the set tracks it for the teardown join.
-      const build = stageCodeGraph(deps.repoRoot, sharedDir, deps.bump)
+      const build = stageCodeGraph(deps.repoRoot, sharedDir, deps.bump, closing.signal)
       builds.add(build)
       void build.finally(() => builds.delete(build))
       await awaitCodeGraphStage(build, signal, deps.bump)
     },
     async drainCodeGraph() {
+      closing.abort(new Error('the run surface is closing'))
       await Promise.all([...builds])
     },
   }

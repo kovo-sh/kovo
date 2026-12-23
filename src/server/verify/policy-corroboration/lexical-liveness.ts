@@ -14,7 +14,7 @@
  * `#[attr]` or `--flag` line only rejects the citation, never mints a Judged verdict.
  */
 import { extname } from 'node:path'
-import type { SourceLiveness } from './span-attestor.ts'
+import { MASKED_SOURCE_MARK, type SourceLiveness } from './span-attestor.ts'
 
 /** Prose document formats: every line is text for humans, never code the app executes. */
 // @syntactic-regex: wire-grammar IANA media-type file extensions of prose document formats — never authz / role / tenancy vocabulary
@@ -196,6 +196,18 @@ export const LEXICAL_SPAN_LIVENESS: SourceLiveness = Object.freeze({
     return lines.map((line, i) => {
       const kept = masked[i] ?? ''
       return CODE_TOKEN.test(kept) && !opensAnyGrammarComment(kept.trimStart())
+    })
+  },
+  maskedLines: (path: string, text: string): readonly string[] => {
+    const lines = text.split('\n')
+    if (PROSE_DOCUMENT_EXTENSIONS.has(extname(path).toLowerCase()))
+      return lines.map(() => MASKED_SOURCE_MARK)
+    const masked = maskLexicalComments(text).split('\n')
+    return lines.map((line, i) => {
+      const kept = (masked[i] ?? '').trimEnd()
+      const shown = opensAnyGrammarComment(kept.trimStart()) ? '' : kept
+      if (shown === line.trimEnd()) return line
+      return shown === '' ? MASKED_SOURCE_MARK : `${shown} ${MASKED_SOURCE_MARK}`
     })
   },
 })

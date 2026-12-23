@@ -3,7 +3,7 @@
  * verdict's `kernel:` / `why:` / `fix:` lines and its `--json` v2 document (`kovo-run-prove-text.ts`). A rejection
  * reaches the worker as typed host facts, never as English recipes keyed on a reject code:
  *   - `witness`: the sole discriminant (`witness.kind`) of what the reject rests on: the kernel's typed obligation
- *     UNSAT diff (`obligation`), a settlement's typed facts or kernel citation (`typed_fact`), a registry contract slot
+ *     UNSAT diff (`obligation`) or causal primitive miss (`primitive`), a settlement's typed facts or kernel citation (`typed_fact`), a registry contract slot
  *     the round left open (`contract_slot`: the first `contractGaps` entry, never repeated), else `null`: the
  *     settlement attached no structured witness (that settlement site is tracked debt of the prose-coaching
  *     ratchet's `missing-witness` rule, never a new arm here);
@@ -16,12 +16,14 @@
  * goes through the round's exact-value mint scrub, then `redact()`, then the console line ceiling.
  */
 import type { ProveRejectionFactsWire } from '../../core/ports/kovo-scan-runtime.ts'
+import type { CausalPrimitiveMiss } from '../../kernel/causal/evaluator-helpers.ts'
 import type {
   KernelCitations,
   ObligationCause,
   ObligationNextMove,
 } from '../../kernel/primitives/index.ts'
 import { redact } from '../../redact.ts'
+import { type WorkerCausalMove, workerMoveOf } from './prove-causal-miss-relay.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { type RoleSlotEvidence, roleSlotMissing } from './prove-rejection-browser-checklist.ts'
 import { rejectFactsWithLeaves } from './prove-reject-facts-types.ts'
@@ -62,8 +64,8 @@ export interface RejectionCitation {
 type RoundRejectFacts = NonNullable<RejectedRoundResult['facts']>
 
 /**
- * What the reject rests on; `kind` is the only tag (no next-move category). The kernel's obligation diff and the
- * settlement's typed facts are orthogonal: an `obligation` witness still carries the settlement's typed `fact`
+ * What the reject rests on; `kind` is the only tag (no next-move category). The kernel's typed miss and the
+ * settlement's typed facts are orthogonal: an `obligation` / `primitive` witness still carries the typed `fact`
  * (`null`: none, or the `unwitnessed` sentinel), so a kernel diff never shadows a computed host comparison.
  */
 export type RejectionWitness =
@@ -75,6 +77,16 @@ export type RejectionWitness =
       readonly rewitness: readonly string[]
       readonly unmet: readonly string[]
       readonly citation: RejectionCitation
+      readonly fact: RoundRejectFacts | null
+    }
+  | {
+      /** The causal primitive that failed closed and its closed reason (no obligation leaf reports it). */
+      readonly kind: 'primitive'
+      readonly primitive: CausalPrimitiveMiss['primitive']
+      readonly reason: string
+      /** `null`: the kernel's stage move is one only the host could make. */
+      readonly nextMove: WorkerCausalMove | null
+      readonly citation: RejectionCitation | null
       readonly fact: RoundRejectFacts | null
     }
   | {
@@ -187,7 +199,7 @@ export function contractGapsOf(
 export interface RejectionFactsInput {
   readonly result: Pick<
     RejectedRoundResult,
-    'obligationUnsat' | 'facts' | 'citations' | 'errorLine'
+    'obligationUnsat' | 'primitiveMiss' | 'facts' | 'citations' | 'errorLine'
   >
   readonly rejecting: {
     readonly exchanges: readonly { readonly exchangeId: string }[]
@@ -234,7 +246,7 @@ function witnessOf(
   gaps: readonly ContractGap[],
   leaf: (text: string) => string,
 ): RejectionWitness | null {
-  const { obligationUnsat: unsat, facts, citations } = input.result
+  const { obligationUnsat: unsat, primitiveMiss, facts, citations } = input.result
   const { exchanges } = input.rejecting
   // The `unwitnessed` sentinel is no typed fact: it falls through to a citation / contract slot, else `none`.
   const fact =
@@ -252,6 +264,16 @@ function witnessOf(
     }
   }
   const citation = citations ? citationOf(citations, exchanges) : null
+  if (primitiveMiss !== undefined) {
+    return {
+      kind: 'primitive',
+      primitive: primitiveMiss.primitive,
+      reason: leaf(primitiveMiss.reason),
+      nextMove: workerMoveOf(primitiveMiss),
+      citation,
+      fact,
+    }
+  }
   if (fact !== null) return { kind: 'typed_fact', fact, citation }
   if (citation !== null) return { kind: 'typed_fact', fact: null, citation }
   return gaps.length > 0 ? { kind: 'contract_slot' } : null

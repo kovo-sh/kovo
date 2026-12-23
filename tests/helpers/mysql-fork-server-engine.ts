@@ -107,6 +107,9 @@ export function mysqlForkEngine(input: {
   readonly plugins?: readonly (readonly [string, string])[]
   readonly lowerCaseTableNames?: string
   readonly peers?: readonly PgForkEngineHost[]
+  /** Stopped containers and the `info` host name, as {@link pgForkEngine} takes them. */
+  readonly stopped?: readonly PgForkEngineHost[]
+  readonly engineHost?: string
 }): MysqlForkEngine {
   const { flavor } = input
   const pg = pgForkEngine({
@@ -123,6 +126,8 @@ export function mysqlForkEngine(input: {
       ],
     })),
     peers: input.peers ?? [],
+    stopped: input.stopped,
+    engineHost: input.engineHost,
   })
   const engine: MysqlForkEngine = {
     ...pg,

@@ -66,8 +66,8 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
     'path-prefix lease: one overlapping a running worker area is refused unless it is another slot of the same ' +
     'attempt group; when one attempt of a group confirms, the host posts that fact to its running siblings and you. ' +
     'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none. ' +
-    'Brief one focused hypothesis: the worker reads the handler, probes the exact HTTP verb on the live wire, ' +
-    'runs `kovo-run --prove` and returns; source reading alone settles nothing.',
+    'Brief one focused hypothesis: the worker reads the handler, probes its exact HTTP verb with kovo-run and ' +
+    'settles each differential with a kovo.prove script (plain `kovo-run`, no flag).',
   parameters: {
     type: 'object',
     properties: {

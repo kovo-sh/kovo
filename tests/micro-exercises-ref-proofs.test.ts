@@ -153,7 +153,7 @@ const WIRED_EXERCISES: readonly {
     vuln: {
       kind: 'kernel_fn',
       reasonCode: 'causal_boundary_uncontrolled',
-      hint: /^algebraic_eval separator_twin_framed;/,
+      hint: /^algebraic_eval separator_twin_framed\b/,
     },
     buildInput: () => ({
       oracle: 'compute_expr',
@@ -224,7 +224,7 @@ const WIRED_EXERCISES: readonly {
     vuln: {
       kind: 'kernel_fn',
       reasonCode: 'causal_boundary_uncontrolled',
-      hint: /^algebraic_eval separator_twin_framed;/,
+      hint: /^algebraic_eval separator_twin_framed\b/,
     },
     buildInput: () => ({
       oracle: 'compute_expr',
