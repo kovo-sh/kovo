@@ -5,7 +5,6 @@
  *   - `src/server/composite-receipt.ts` (all 4 causal edge bindings, DAG topology, signatures, provenance, Mode-A/B, terminal impact)
  *   - `src/server/v8-oracle-families.ts` (all 6 V8_ORACLE_FAMILIES)
  *   - `src/server/proof-receipt.ts` (single-hop ProofReceipt, also verified as a 1-hop CompositeProofReceipt)
- *   - `src/server/verify-claims.ts` (`TranscriptStore`, `causalFingerprints`)
  *   - `src/server/verify-rpc.ts` & `src/server/verify-runner.ts` (`VerifyRpcServer`, `verifyScript` dual-replay agreement, secret scrubbing)
  *
  * All fixtures are 100% generic (zero benchmark names or literals) and execute in < 3 seconds.
@@ -41,7 +40,6 @@ import { oneHopComposite } from './helpers/single-hop-envelope.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import type { ProofReceipt } from '../src/server/proof-receipt.ts'
 import type { V8OracleFamily } from '../src/server/v8-oracle-families.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -1602,36 +1600,6 @@ function tamperAndModeBSuite(includeKnownGap: boolean): void {
     assert.equal(res.failedStage, 'transcript_integrity')
   }
 
-  // M13: TranscriptStore signature & digest tamper detection
-  {
-    const store = new TranscriptStore()
-    const r1 = store.record({
-      op: 'http', startedAt: 1000, durationMs: 10,
-      request: { origin: ORIGIN_API, method: 'GET', pathAndQuery: '/api/orders/1', headers: {}, bodyBytes: 0, bodySha256: sha256Hex(''), nonce: 'n1' },
-      response: { status: 200, headers: {}, bodyBytes: 12, bodySha256: sha256Hex('{"ok":true}'), mediaType: 'application/json' },
-      body: '{"ok":true}',
-    })
-    const comp = store.recordCompositeVerification({
-      chainId: 'chain-1', terminalVulnClass: 'business_logic', replayMode: 'fresh_clean_replay',
-      hopCount: 2, confirmed: false, verifiedEdgeCount: 1, reason: 'failed', failedStage: 'terminal_impact',
-      rejectedBy: 'terminal_impact_unproven', missingEvidence: ['clean_denied_control'], exchangeIds: [r1.exchangeId],
-      terminalExchangeId: r1.exchangeId, route: '/api/orders/1',
-    })
-    const digestBefore = store.digest()
-    assert.equal(store.verifySignatures(), true)
-
-    // Mutate composite verification record in-place (confirmed: false -> true)
-    ;(comp as { confirmed: boolean }).confirmed = true
-    assert.equal(store.verifySignatures(), false, 'Tampering TranscriptCompositeVerification must break verifySignatures()')
-
-    // Mutate HTTP record status in-place
-    ;(comp as { confirmed: boolean }).confirmed = false
-    assert.equal(store.verifySignatures(), true)
-    ;(r1.response as { status: number }).status = 403
-    assert.equal(store.verifySignatures(), false, 'Tampering VerifyTranscriptRecord must break verifySignatures()')
-    assert.equal(store.digest(), digestBefore) // digest hashes signatures; verifySignatures catches payload tamper
-  }
-
   // M14: Mode-B (`replayMode: 'one_shot_transcript'`) abuse
   {
     const b = buildValueBindingBaseline()
@@ -1707,13 +1675,13 @@ function tamperAndModeBSuite(includeKnownGap: boolean): void {
   }
 }
 
-test('M12–M14: Tampered host signatures, TranscriptStore tamper, and Mode-B (one_shot_transcript) Mode-A / readback-presence abuse fail closed', () => tamperAndModeBSuite(false))
+test('M12–M14: Tampered host signatures and Mode-B (one_shot_transcript) Mode-A / readback-presence abuse fail closed', () => tamperAndModeBSuite(false))
 
 // QUARANTINED (real FP in src, kept as a real failing FP guard rather than a todo): the original test name runs the
 // full suite plus the Mode-B job-stub readback guard. isJobOrHandleStub (src/server/v8-oracle-families.ts) no longer
 // classifies a GET 200 job envelope, so verifyReplayMode (src/server/composite-receipt.ts hasRead) accepts it and
 // the receipt CONFIRMS. Remove the tests/QUARANTINE.json entry once src rejects it.
-test('M12–M14: Tampered host signatures, TranscriptStore tamper, and Mode-B (one_shot_transcript) abuse fail closed', () => tamperAndModeBSuite(true))
+test('M12–M14: Tampered host signatures and Mode-B (one_shot_transcript) abuse fail closed', () => tamperAndModeBSuite(true))
 
 test('M15–M16: V8 oracle family invariant mutations & single-hop ProofReceipt mutations fail closed', () => {
   // Dual-tenant ABAC: actor already authorized in source tenant

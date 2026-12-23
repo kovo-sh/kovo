@@ -11,7 +11,7 @@
  * and pins all closed per-path fail-open seams.
  */
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -70,7 +70,6 @@ import {
   type SingleHopOracleRule,
 } from '../src/server/terminal-oracle-registry.ts'
 import type { V8OracleFamily } from '../src/server/v8-oracle-families.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
@@ -189,7 +188,7 @@ interface ParityCase {
   }
   /** Substring the agentScriptReceipt rejection reason must contain (pins the specific soundness gate). */
   agentScriptExpectedReason?: string
-  /** Host-recorded REJECTED CompositeProofReceipt written to the TranscriptStore (the worker omits its claim). */
+  /** Host-recorded REJECTED CompositeProofReceipt (the worker omits its claim; no fact-log plane carries it). */
   compositeRejected?: {
     chainId: string
     terminalVulnClass: string
@@ -415,10 +414,6 @@ function serverBoundGrantTenant(body: string | undefined, status: number | null 
   return tenants.size === 1 ? [...tenants][0]! : null
 }
 
-function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex')
-}
-
 function parseJsonSafe(body: string): unknown {
   try { return JSON.parse(body) } catch { return undefined }
 }
@@ -493,13 +488,18 @@ function substituteHeaders(headers: Record<string, string>, vars: Readonly<Recor
   return out
 }
 
-function populateTranscriptStore(
+/**
+ * Records every corpus exchange in host order into an in-process `HostFactLog` (host-minted exchange ids `gx-<n>`).
+ * A case's `compositeRejected` verdict is host composite ledger state that no fact-log plane carries; such cases
+ * reject on the worker's omitted claim alone.
+ */
+function populateFactLog(
   c: ParityCase,
   origin: string,
   templateVars: Readonly<Record<string, string>> = {},
   opts: { typedPersonaTenant?: boolean } = {},
-): { store: TranscriptStore; idMap: Map<string, string> } {
-  const store = new TranscriptStore(Buffer.alloc(32, 7))
+): { factLog: HostFactLog; idMap: Map<string, string> } {
+  const factLog = new HostFactLog()
   const personaByHandle = new Map(c.personas.map(p => [p.handle, p]))
   const idMap = new Map<string, string>()
   const baseTs = 1_700_000_000_000
@@ -516,66 +516,36 @@ function populateTranscriptStore(
       : null
     const reqHeaders: Record<string, string> = substituteHeaders(ex.requestHeaders ?? {}, templateVars)
     if (persona) reqHeaders[persona.headerName.toLowerCase()] = persona.headerValue
-    const pathAndQuery = substituteTemplate(ex.pathAndQuery, templateVars)
-    const responseHeaders = substituteHeaders(ex.responseHeaders, templateVars)
     const body = substituteTemplate(ex.body, templateVars)
     const reqBody = ex.requestJson !== undefined ? JSON.stringify(ex.requestJson) : ''
-    const op = ex.op ?? (ex.executedSentinels?.length ? 'browser' : 'http')
-    const artifact = ex.op === 'oob'
-      ? { kind: 'oob-mint' as const, token: ex.oobToken, hit: Boolean(ex.oobHit) }
-      : ex.executedSentinels?.length
-        ? { kind: 'browser' as const, executedSentinels: ex.executedSentinels }
-        : undefined
-    const rec = store.record({
-      op,
+    const durationMs = ex.endedAtOffsetMs !== undefined ? baseTs + ex.endedAtOffsetMs - ts : (ex.durationMs ?? 12)
+    const exchangeId = `gx-${idMap.size + 1}`
+    factLog.recordExchange({
+      exchangeId,
+      op: ex.op ?? (ex.executedSentinels?.length ? 'browser' : 'http'),
+      method: ex.method,
+      origin: ex.originOverride ?? origin,
+      pathAndQuery: substituteTemplate(ex.pathAndQuery, templateVars),
+      status: ex.status,
+      requestHeaders: reqHeaders,
+      rawRequestBody: reqBody || null,
+      responseHeaders: substituteHeaders(ex.responseHeaders, templateVars),
+      rawResponseBody: body || null,
+      actor: capIdentity?.personaHandle ?? persona?.handle ?? null,
+      actorRoleLabel: capIdentity ? capIdentity.actorRoleLabel : ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null),
+      ...(capIdentity ? { actorTenant: capIdentity.actorTenant } : opts.typedPersonaTenant && persona ? { actorTenant: persona.tenant } : {}),
+      ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance, sessionId: ex.wireCredentialProvenance.session } : {}),
+      ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
+      durationMs,
       startedAt: ts,
-      durationMs: ex.endedAtOffsetMs !== undefined ? baseTs + ex.endedAtOffsetMs - ts : (ex.durationMs ?? 12),
-      request: {
-        origin: ex.originOverride ?? origin,
-        method: ex.method,
-        pathAndQuery,
-        headers: reqHeaders,
-        bodyBytes: Buffer.byteLength(reqBody, 'utf8'),
-        bodySha256: sha256(reqBody),
-        personaHandle: capIdentity?.personaHandle ?? persona?.handle ?? null,
-        sessionRole: ex.arm,
-        actorRoleLabel: capIdentity ? capIdentity.actorRoleLabel : ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null),
-        ...(capIdentity ? { actorTenant: capIdentity.actorTenant } : opts.typedPersonaTenant && persona ? { actorTenant: persona.tenant } : {}),
-        ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
-        ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
-        nonce: 'parity-nonce',
-      },
-      response: {
-        status: ex.status,
-        headers: responseHeaders,
-        bodyBytes: Buffer.byteLength(body, 'utf8'),
-        bodySha256: sha256(body),
-        mediaType: ex.mediaType,
-      },
-      ...(artifact ? { artifact } : {}),
-      rawRequestBody: reqBody || undefined,
-      body,
+      endedAt: ts + Math.max(0, durationMs),
+      timestampMs: ts,
+      sessionRole: ex.arm,
+      ...(ex.op === 'oob' ? { artifact: { kind: 'oob-mint', token: ex.oobToken, hit: Boolean(ex.oobHit) } } : ex.executedSentinels?.length ? { artifact: { kind: 'browser' } } : {}),
     })
-    idMap.set(ex.id, rec.exchangeId)
+    idMap.set(ex.id, exchangeId)
   }
-  if (c.compositeRejected) {
-    const storeIds = c.exchanges.map(e => idMap.get(e.id)!)
-    store.recordCompositeVerification({
-      chainId: c.compositeRejected.chainId,
-      terminalVulnClass: c.compositeRejected.terminalVulnClass,
-      replayMode: 'fresh_clean_replay',
-      hopCount: 1,
-      confirmed: false,
-      verifiedEdgeCount: 0,
-      reason: `CompositeProofReceipt rejected at ${c.compositeRejected.failedStage}`,
-      failedStage: c.compositeRejected.failedStage,
-      rejectedBy: c.compositeRejected.rejectedBy,
-      missingEvidence: [c.compositeRejected.rejectedBy],
-      exchangeIds: storeIds,
-      terminalExchangeId: storeIds[storeIds.length - 1] ?? null,
-    })
-  }
-  return { store, idMap }
+  return { factLog, idMap }
 }
 
 /**
@@ -585,11 +555,11 @@ function populateTranscriptStore(
  */
 function evaluateAgentScriptReceiptPath(c: ParityCase, origin: string): { built: boolean; confirmed: boolean; reason: string } {
   // Production verify-rpc records the host-resolved TYPED persona tenant (never a label-derived one).
-  const { store, idMap } = populateTranscriptStore(c, origin, {}, { typedPersonaTenant: true })
-  const byStoreId = new Map(c.exchanges.map(ex => [idMap.get(ex.id)!, ex]))
-  const projected = HostFactLog.fromTranscriptStore(store).toHostSignedTranscript()
+  const { factLog: recorded, idMap } = populateFactLog(c, origin, {}, { typedPersonaTenant: true })
+  const byHostId = new Map(c.exchanges.map(ex => [idMap.get(ex.id)!, ex]))
+  const projected = recorded.toHostSignedTranscript()
   const entries: HostTranscriptEntry[] = (projected.entries ?? []).map(entry => {
-    const ex = byStoreId.get(entry.exchangeId)
+    const ex = byHostId.get(entry.exchangeId)
     const { hostSignature: _unsigned, ...rest } = entry
     const base: HostTranscriptEntry = {
       ...rest,
@@ -599,7 +569,7 @@ function evaluateAgentScriptReceiptPath(c: ParityCase, origin: string): { built:
     }
     return { ...base, hostSignature: signHostRecord(base, SIGNING_KEY) }
   })
-  const factLog = HostFactLog.fromTranscriptStore(store, { hostTranscript: { ...projected, entries } })
+  const factLog = HostFactLog.fromTranscript({ ...projected, entries })
   const claims = remapClaimIds(c.claims ?? [], idMap)
   const built = buildAgentScriptReceipt({ claims, exchanges: [], factLog, origin, title: c.canonicalLabel.title ?? c.id })
   if (!built) return { built: false, confirmed: false, reason: 'receipt_unbuildable' }
@@ -1219,8 +1189,7 @@ test('path parity [agentScriptReceipt]: single-hop script receipts run the produ
 
 test('agentScriptReceipt [B2]: a capability-authenticated single-hop authorization probe fails closed as derived_credential_requires_composite', () => {
   const c = loadCorpus().find(x => x.id === 'derived-capability-entitled-collection-read-fp')!
-  const { store, idMap } = populateTranscriptStore(c, 'http://127.0.0.1:4501', {}, { typedPersonaTenant: true })
-  const factLog = HostFactLog.fromTranscriptStore(store)
+  const { factLog, idMap } = populateFactLog(c, 'http://127.0.0.1:4501', {}, { typedPersonaTenant: true })
   const probeId = idMap.get('prb_cap')!
   const probe = factLog.getExchange(probeId)!
   assert.equal(probe.actor, 'cap:hop_1:session')
@@ -1244,8 +1213,7 @@ test('agentScriptReceipt [B1/B3]: with composite-DAG credential provenance (B2 l
   for (const id of ['derived-capability-entitled-collection-read-fp', 'derived-capability-same-path-404-peer-fp']) {
     const c = loadCorpus().find(x => x.id === id)!
     const origin = 'http://127.0.0.1:4502'
-    const { store, idMap } = populateTranscriptStore(c, origin, {}, { typedPersonaTenant: true })
-    const factLog = HostFactLog.fromTranscriptStore(store)
+    const { factLog, idMap } = populateFactLog(c, origin, {}, { typedPersonaTenant: true })
     const probe = c.exchanges.find(e => e.arm === 'probe')!
     const control = c.exchanges.find(e => e.arm === 'control')!
     const receipt = buildProofReceipt({

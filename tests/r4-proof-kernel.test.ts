@@ -31,11 +31,9 @@ import {
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 const ORIGIN = 'https://qa-target.example.invalid'
 
-const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 const hexSig = (seed: string): string => createHash('sha256').update(seed, 'utf8').digest('hex')
 
 function mkStep(overrides: Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' | 'method' | 'status'>): ImpactStep {
@@ -576,27 +574,4 @@ test('R4-H-7: permit-all-returns-401-for-invalid-bearer auth_bypass stub rejects
   ]
   const genuineVerdict = verifyReceipt(receipt, { entries: genuineEntries })
   assert.equal(genuineVerdict.confirmed, true, genuineVerdict.reason)
-})
-
-test('Cut C5k verify-claims hardening: TranscriptStore stamp allowlist', () => {
-  const store = new TranscriptStore()
-  const dupRec = store.record({
-    op: 'http', startedAt: 1, durationMs: 5,
-    request: {
-      origin: ORIGIN, method: 'GET', pathAndQuery: '/api/docs/77',
-      headers: {}, bodyBytes: 0, bodySha256: sha256(''), nonce: 'n1',
-    },
-    response: {
-      status: 200,
-      headers: { 'X-Tenant-Scope': 'tenant-b', 'x-tenant-scope': 'tenant-a', 'x-non-str': 42 as unknown as string },
-      bodyBytes: 32, bodySha256: sha256('{"id":"77"}'), mediaType: 'application/json',
-    },
-    body: '{"id":"77","nested":{"ok":true}}',
-  })
-  // updateHostStamps ignores inherited prototype keys and keeps transcript signatures valid.
-  const protoStamps = Object.create({ hostRedirectHost: 'evil.example.invalid' }) as Record<string, unknown>
-  const updated = store.updateHostStamps(dupRec.exchangeId, protoStamps)
-  assert.ok(updated)
-  assert.equal(updated.hostRedirectHost, undefined)
-  assert.equal(store.verifySignatures(), true)
 })

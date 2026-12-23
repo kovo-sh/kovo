@@ -7,7 +7,7 @@
  *   - n11 `proof-receipt-4.ts` anti-CSRF query veto: a non-empty token hidden behind a later case-variant duplicate
  *     (or an unreadable query) is never cross-site sendable;
  *   - `host-fact-log.ts` `resolveSameSite`: a straddling prior Set-Cookie, or the exchange's own post-request
- *     response, only tightens (never cites `None`); `fromTranscriptStore` binds the store body to the signed digest;
+ *     response, only tightens (never cites `None`);
  *   - `impact-step-binding.ts` `readsCreatedObject`: only a cited, successful probe's server-minted id never named by a
  *     pre-probe request / response plane is a created object;
  *   - `family-5.ts` dual-org cache bleed: control and bled read bind one host-attested principal;
@@ -15,7 +15,6 @@
  * Rejecting FP corpus pin: `tests/parity/corpus/r305-qa-a306f7b55-dup-query-csrf-and-cachebleed-fp.json`.
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -39,7 +38,6 @@ import { evaluateAuthStateMachineOracle } from '../src/server/kernel/oracles/aut
 import type { HostSignedRecord } from '../src/server/kernel/oracles/family-1.ts'
 import { evaluateDualTenantAbac } from '../src/server/kernel/oracles/family-5.ts'
 import { isCrossSiteSendableCsrfRequest } from '../src/server/kernel/receipts/proof-receipt-4.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -418,59 +416,6 @@ describe('host-fact-log resolveSameSite cites only a Set-Cookie that settled bef
     )
     assert.equal(log.resolveSameSite('prb'), 'Strict')
     assert.equal(sendable(log).sendable, false)
-  })
-})
-
-const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
-function storeExchange(store: TranscriptStore, stored: string, wire: string) {
-  return store.record({
-    op: 'http',
-    startedAt: store.size + 1,
-    durationMs: 5,
-    request: {
-      origin: 'http://app.local',
-      method: 'PATCH',
-      pathAndQuery: '/api/items/9',
-      headers: { 'content-type': 'application/json' },
-      bodyBytes: Buffer.byteLength(wire),
-      bodySha256: sha256(wire),
-      personaHandle: 'alice',
-      actorRoleLabel: null,
-      nonce: 'n-a306f7b55',
-    },
-    response: {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-      bodyBytes: 2,
-      bodySha256: sha256('{}'),
-      mediaType: 'application/json',
-    },
-    body: '{}',
-    rawRequestBody: stored,
-  })
-}
-
-describe('host-fact-log fromTranscriptStore binds the store request body to the signed digest', () => {
-  it('clean twin: a store body matching the signed digest is the rebuilt request body', () => {
-    const store = new TranscriptStore()
-    const ex = storeExchange(store, '{"name":"wire"}', '{"name":"wire"}')
-    const log = HostFactLog.fromTranscriptStore(store)
-    assert.equal(log.getExchange(ex.exchangeId)?.rawRequestBody, '{"name":"wire"}')
-  })
-  it('a store body the signed digest contradicts is never the rebuilt request body', () => {
-    const store = new TranscriptStore()
-    const ex = storeExchange(store, '{"name":"forged"}', '{"name":"wire"}')
-    const log = HostFactLog.fromTranscriptStore(store)
-    assert.notEqual(log.getExchange(ex.exchangeId)?.rawRequestBody, '{"name":"forged"}')
-  })
-  it('a store body cut at its record ceiling yields to the digest-checked capture of the full body', () => {
-    const full = JSON.stringify({ blob: 'x'.repeat(600 * 1024), tail: 'probe-only' })
-    const store = new TranscriptStore()
-    const ex = storeExchange(store, full, full)
-    const log = HostFactLog.fromTranscriptStore(store, {
-      rawRequestBodies: new Map([[ex.exchangeId, full]]),
-    })
-    assert.equal(log.getExchange(ex.exchangeId)?.rawRequestBody, full)
   })
 })
 

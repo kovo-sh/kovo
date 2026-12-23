@@ -36,13 +36,17 @@ import {
   readSpelledLeaf,
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
-import type { VerifyTranscriptRecord } from '../../verify-claims.ts'
+import type { VerifyTranscriptRequest, VerifyTranscriptResponse } from '../../verify-claims.ts'
 
-/** One host-recorded exchange as race custody reads it. */
-export type RaceExchangeRecord = Pick<
-  VerifyTranscriptRecord,
-  'exchangeId' | 'seq' | 'startedAt' | 'durationMs' | 'request' | 'response'
->
+/** One host-recorded exchange as race custody reads it: host id, host `seq`, host clock span and both planes. */
+export interface RaceExchangeRecord {
+  readonly exchangeId: string
+  readonly seq: number
+  readonly startedAt: number
+  readonly durationMs: number
+  readonly request?: VerifyTranscriptRequest
+  readonly response?: VerifyTranscriptResponse
+}
 
 /**
  * Read port over the host-recorded exchanges a race is judged on. `list()` is the write-quiescence veto's whole

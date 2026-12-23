@@ -17,7 +17,7 @@ import {
   raceArmRequestIdentity,
   raceReadbackTargetIdentity,
 } from '../src/server/verify/inline/race-twin-request-identity.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
+import { raceTranscriptRecorder, type RaceTranscriptRecorder } from './helpers/race-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -32,7 +32,7 @@ interface Req {
 }
 
 function record(
-  t: TranscriptStore,
+  t: RaceTranscriptRecorder,
   method: string,
   req: Req,
   status: number,
@@ -43,7 +43,6 @@ function record(
   const text = JSON.stringify(response)
   const body = req.body ?? ''
   const rec = t.record({
-    op: 'http',
     startedAt,
     durationMs,
     request: {
@@ -97,7 +96,7 @@ function race(
   freshTokens = ['A', 'B'],
   reads: Reads = WALLET_READS,
 ) {
-  const t = new TranscriptStore(undefined, { runId: 'run-bh36' })
+  const t = raceTranscriptRecorder('run-bh36')
   const read = ([path, n]: readonly [string, number], at: number) =>
     record(t, 'GET', { path }, 200, { wallet: { balance: n } }, at, 5)
   const pBefore = read(reads[0], 900)
@@ -226,7 +225,7 @@ describe('serial_twin_race twin guard binds full request identity', () => {
   })
 
   it('binds the decoded operation into readback identity, own fresh token abstracted', () => {
-    const t = new TranscriptStore(undefined, { runId: 'run-bh36-readback' })
+    const t = raceTranscriptRecorder('run-bh36-readback')
     const at = (headers: Record<string, string>, path = '/p') =>
       record(t, 'POST', { path, headers, contentType: JSON_CT, body: '[]' }, 200, {}, 1, 1)
     const a = at({ 'Next-Action': 'a1b2c3d4' }),
@@ -250,7 +249,7 @@ describe('serial_twin_race twin guard binds full request identity', () => {
     )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'serial_twin_race_missing_arm')
-    const t = new TranscriptStore(undefined, { runId: 'run-bh36' })
+    const t = raceTranscriptRecorder('run-bh36')
     assert.equal(raceArmRequestIdentity(t, 'gx-missing', null), null)
   })
 })
