@@ -1040,7 +1040,8 @@ http.createServer((req, res) => {
   # The production verification path runs a proof script in-process (`CodingProveHost` node:vm realm) over
   # the run's real in-process seam (Store, RequestBroker, CanaryBroker, local-lab grant) and settles it on the
   # kernel. A `compute_expr` benign canary against the clean fixture must record real brokered 200 exchanges
-  # and be REFUTED (0 FP). Args: <app root> <origin> <scratch base>; tests run the same probe on loopback twins.
+  # and be REFUTED (0 FP), and every prove capability the script exercises must report a non-zero activation counter
+  # (scripts/lib/prove-spine-activation.mts). Args: <app root> <origin> <scratch base>; tests run the same probe on loopback twins.
   PROVE_SPINE_PROBE='
     const [appRoot, origin, scratchBase] = process.argv.slice(1)
     const fail = msg => { throw new Error("FAIL " + msg) }
@@ -1055,6 +1056,7 @@ http.createServer((req, res) => {
     const { saveModelProfile } = await src("server/runtime/llm/model-settings.ts")
     const { createInProcessExecutionSeam } = await src("server/app/in-process-execution-seam.ts")
     const { buildCodingSwarmRuntimeFromSeam } = await src("server/engine/coding-swarm/seam-runtime-bridge.ts")
+    const { proveSpineActivations } = await import(`${appRoot}/scripts/lib/prove-spine-activation.mts`)
     process.env.KOVO_ALLOW_LOCAL_LAB = "1"
     const dataDir = fs.mkdtempSync(path.join(scratchBase, "kovo-prove-smoke-"))
     const storage = new Store(dataDir)
@@ -1087,6 +1089,7 @@ http.createServer((req, res) => {
       const statuses = [...new Set(exchanges.map(x => x.status))].sort().join(",")
       if (statuses !== "200") fail(`fixture exchanges answered ${statuses}`)
       summary = `oracle=compute_expr confirmed=false reason=${out.reasonCode} exchanges=${exchanges.length} statuses=${statuses}`
+        + ` activations=${proveSpineActivations(bridge.snapshot().counters)}`
     } finally {
       await bridge?.close().catch(() => undefined)
       await cell?.dispose().catch(() => undefined)

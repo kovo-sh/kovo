@@ -3,6 +3,7 @@
  * run's candidate live DBs (each server-engine DB expanded to its sibling databases, a listing gap failing closed), the
  * index-aligned `(live_i, fork_i)` pairs of one checked-out universe tuple, and a caller-abortable wait on shared work.
  */
+import { assertInvariant } from '../../core/fx/assert-invariant.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
 import type { KovoLabDbScope } from './lab-db-scope-kovo.ts'
@@ -47,11 +48,18 @@ export async function discoverLabForkLiveDbs(
     : { kind: 'discovered', conns: expanded.conns }
 }
 
-/** Index-aligned `(live_i, fork_i)` pairs of one universe tuple, or null when the tuple shapes differ. */
+/**
+ * Index-aligned `(live_i, fork_i)` pairs of one universe tuple, or null when the tuple shapes differ (a violated host
+ * invariant: the pool mints one fork member per live member).
+ */
 export function forkDbPairs(
   live: LabUniverseMembers,
   forks: LabUniverseMembers,
 ): readonly [LabForkDbPair, ...LabForkDbPair[]] | null {
+  assertInvariant(live.length === forks.length, 'lab_fork.universe_tuple_aligned', {
+    live: live.length,
+    forks: forks.length,
+  })
   if (live.length !== forks.length) return null
   const [liveHead, ...liveRest] = live
   const [forkHead, ...forkRest] = forks
