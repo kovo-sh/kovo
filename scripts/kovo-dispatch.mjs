@@ -178,7 +178,8 @@ import { recordDispatchRejection, streamsFromArgv } from './lib/dispatch-rejecti
 import { recordJobDoneHookFailure, recoverJobDoneHookFailure } from './lib/merge-queue-silent-failures.mts'
 import { NO_AUTO_ESCALATE_FLAG, OPENCODE_TIER, OPENCODE_WORKER_TIER_ARGS, createAutoEscalation, opencodeModeError } from './lib/kovo-dispatch-escalation.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG, ALLOW_PROACTIVE_CYBER_KEY, PROACTIVE_CYBER_OPT_IN_REQUIRED } from './lib/dispatch-proactive-cyber.mts'
-import { proactiveCyberRefusal } from './lib/dispatch-proactive-cyber.mts'
+import { opusCyber56SeatRefusal, proactiveCyberRefusal } from './lib/dispatch-proactive-cyber.mts'
+import { OPUS_CYBER_56_MODEL } from './lib/dispatch-cyber-env.mts'
 import { EXTERNAL_JOB_GATES, EXTERNAL_WORKER_EXEC_FLAG, REPO_FLAG, expandRepoDir } from './lib/kovo-dispatch-repo.mts'
 import { externalBatchPoolNodes, externalJobPlacement } from './lib/kovo-dispatch-repo.mts'
 import { externalRepoContext, externalRepoLine, externalSalvageSkip, resolveDispatchRepo, wtNewArgs } from './lib/kovo-dispatch-repo.mts'
@@ -200,6 +201,8 @@ export const MODEL_MAP = Object.freeze({
   // (KOVO_CYBER_OPUS_MODEL / KOVO_CYBER_FABLE_MODEL pin it); plain opus / fable never read that file.
   [OPUS_CYBER_MODEL]: Object.freeze({ alias: OPUS_CYBER_MODEL, expectedModel: 'claude-opus-5-5', workerModel: OPUS_CYBER_MODEL }),
   [FABLE_CYBER_MODEL]: Object.freeze({ alias: FABLE_CYBER_MODEL, expectedModel: 'claude-fable-5-2', workerModel: FABLE_CYBER_MODEL }),
+  // OPUS56-REDTEAM-SEAT: research-only claude-opus-5-6 seat (opusCyber56SeatRefusal); never an escalation/review hop.
+  [OPUS_CYBER_56_MODEL]: Object.freeze({ alias: OPUS_CYBER_56_MODEL, expectedModel: 'claude-opus-5-6', workerModel: OPUS_CYBER_56_MODEL }),
 })
 export const DEFAULT_MODEL = 'opus'
 export const DISPATCH_MODES = Object.freeze(['implement', 'research', 'review', OPS_MODE])
@@ -291,7 +294,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
   --model opus|fable     opus -> claude-opus-5-5 (default); fable -> claude-fable-5-2; ${OPENCODE_TIER}: Tier-5 implement fallback;
                          ${OPUS_CYBER_MODEL} / ${FABLE_CYBER_MODEL}: Tier-1.5 cyber-verified Opus / Fable proxy (the node's
-                         anthropic-cyber.env custody file).
+                         anthropic-cyber.env custody file). ${OPUS_CYBER_56_MODEL} -> claude-opus-5-6: research-only red-team
+                         seat (needs --mode research ${ALLOW_PROACTIVE_CYBER_FLAG}; never --allow-kernel / --kernel-review).
   --model sol|sol-fast|sol-6|sol-61|astra  Codex backend (scripts/lib/dispatch-codex.mjs; codexAttested nodes: local if attested, else SSH):
                          sol -> gpt-6.2-sol (Tier 1; sol-fast = legacy alias); sol-6 -> gpt-6-sol + daybreak (Tier 3); sol-61 ->
                          gpt-6.1-sol; astra -> gpt-6.3-astra; standard (non-fast) tier by default; never --mode review (R3-05).
@@ -752,6 +756,9 @@ export function parseDispatchArgs(
   if (opts.effort !== undefined && opts.jobs.length && opts.jobs.every((j) => isLocalCliModel(j.model))) {
     throw new KovoDispatchUsageError('--effort only applies to Claude jobs (every job here is codex/agy)')
   }
+  const seatCli = { allowProactiveCyber: opts.allowProactiveCyber === true, allowKernel: opts.allowKernel, kernelReview: opts.kernelReview }
+  const seatRefusal = opusCyber56SeatRefusal(opts.jobs, seatCli) // every entry point (--validate too), 1-job included
+  if (seatRefusal) throw new KovoDispatchUsageError(seatRefusal)
   applyGeminiOptIns(opts) // --allow-gemini-* rides each agy job (the DAG repair redispatch reads it back)
   opts.pool ??= poolOffByEnv(env) ? 'local' : 'auto'
   // AUTO-MERGE-DEFAULT: implement jobs land unless --hold; ops conflicts only fire on an explicit --auto-merge.
@@ -2026,7 +2033,7 @@ export function applyQuotaGate(plan, opts, { env, say, planFor, readQuota = read
   const quota = readQuota({ env })
   // Codex / agy jobs spend no Claude quota: never gated by the Claude usage lanes.
   // cyber tiers spend the cyber proxy key, never the Claude subscription windows these lanes meter.
-  const unmetered = [OPENCODE_TIER, OPUS_CYBER_MODEL, FABLE_CYBER_MODEL]
+  const unmetered = [OPENCODE_TIER, OPUS_CYBER_MODEL, FABLE_CYBER_MODEL, OPUS_CYBER_56_MODEL]
   const claudeQuota = (j) => !LOCAL_CLI_BACKENDS.includes(j.backend) && !unmetered.includes(j.model)
   const refused = plan.jobs.filter((j) => claudeQuota(j) && !quotaAdmission({ jobKind: j.kind, lane: j.lane, quota }).ok)
   if (refused.length === 0) return { plan, opts, rows: [] }

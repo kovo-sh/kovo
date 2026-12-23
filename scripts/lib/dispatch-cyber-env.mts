@@ -11,6 +11,12 @@ import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 export const OPUS_CYBER_MODEL = 'opus-cyber'
 export const FABLE_CYBER_MODEL = 'fable-cyber'
+/**
+ * OPUS56-REDTEAM-SEAT: the research-only `claude-opus-5-6` red-team / audit seat. It proxies NO plain alias
+ * (`base: null`), so the exit-42 hop (`cyberTierFor` / `cyberHopTier`) never reaches it, and dispatch admits it only
+ * for `--mode research --allow-proactive-cyber` without kernel lanes (dispatch-proactive-cyber.mts).
+ */
+export const OPUS_CYBER_56_MODEL = 'opus-cyber-56'
 export const CYBER_ENV_MISSING_REASON = 'cyber-env-missing'
 /** A cyber session refused because its custody file pins a model other than the caller's `--expected-model`. */
 export const PROXY_MODEL_MISMATCH_REASON = 'proxy-model-mismatch'
@@ -34,9 +40,14 @@ export function workerModelPinArgv(
   return [...(workerModel ? ['--model', workerModel] : []), '--expected-model', expectedModel]
 }
 
-type CyberTier = { readonly base: string; readonly modelKey: string; readonly defaultModel: string }
+/** `base`: the plain Claude alias the tier proxies (its exit-42 hop source), or null for an explicit-only seat. */
+type CyberTierSpec = {
+  readonly base: 'opus' | 'fable' | null
+  readonly modelKey: string
+  readonly defaultModel: string
+}
 /** Cyber tier -> its plain Claude base alias, the env-file key that pins its model, and that key's default. */
-const CYBER_TIERS: Readonly<Record<string, CyberTier>> = Object.freeze({
+const CYBER_TIERS: Readonly<Record<string, CyberTierSpec>> = Object.freeze({
   [OPUS_CYBER_MODEL]: Object.freeze({
     base: 'opus',
     modelKey: 'KOVO_CYBER_OPUS_MODEL',
@@ -47,6 +58,11 @@ const CYBER_TIERS: Readonly<Record<string, CyberTier>> = Object.freeze({
     modelKey: 'KOVO_CYBER_FABLE_MODEL',
     defaultModel: 'claude-fable-5-2',
   }),
+  [OPUS_CYBER_56_MODEL]: Object.freeze({
+    base: null,
+    modelKey: 'KOVO_CYBER_OPUS56_MODEL',
+    defaultModel: 'claude-opus-5-6',
+  }),
 })
 export const CYBER_MODELS: readonly string[] = Object.freeze(Object.keys(CYBER_TIERS))
 
@@ -56,7 +72,7 @@ export const cyberBaseModel = (model: string): string | null =>
   isCyberModel(model) ? CYBER_TIERS[model].base : null
 /** The cyber tier proxying plain alias `model` (`fable` -> `fable-cyber`), else null. */
 export const cyberTierFor = (model: string): string | null =>
-  CYBER_MODELS.find(m => CYBER_TIERS[m].base === model) ?? null
+  CYBER_MODELS.find(m => CYBER_TIERS[m].base !== null && CYBER_TIERS[m].base === model) ?? null
 /** The one exit-42 trigger (`classifySyntheticHandoff` verdict) that takes the Tier-1.5 hop. */
 export const CYBER_HOP_REASON = 'genuine-safety-stop'
 /**
