@@ -323,4 +323,6 @@ pulled from. An image reference must resolve from the Dockerfile text or a `buil
 using a build arg whose value comes from `.kovo/.env` is refused. If buildx cannot set the builder up, the boot fails
 with Docker's own error lines instead of building with open network access. When a build fails after the gate
 blocked a host, `data.fixBy` is `build_hosts`, not `compose_file`, and `message` gives the exact `buildHosts` value for
-`.kovo/lab.json`. Kovo's own server and scan browser keep their normal name lookups, and Kovo's own probes only ever target the app.
+`.kovo/lab.json`. When an allowed host answers a plain HTTP download with a redirect to another public host, the build may
+follow that redirect chain (reported in `data.warnings` as `build_redirect_followed`). Kovo cannot see a redirect inside
+HTTPS, so list the host it leads to in `buildHosts`. Kovo's own server and scan browser keep their normal name lookups, and Kovo's own probes only ever target the app.

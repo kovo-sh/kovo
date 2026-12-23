@@ -15,6 +15,11 @@
 // real host: the sidecar presents a lab-CA certificate for the vendor name, which the lab's app services trust. Nothing
 // of a faked host ever leaves the lab.
 //
+// While images build, a redirect opens one more request: when an allowed host answers a plain HTTP request with a redirect
+// to a host that is not allowed, the gate lets the build follow it once (that URL, or one TLS connection to that host and
+// port), and so on along the chain. Each one is recorded ({"kovoEgress":"redirected",...}). It never opens a faked vendor
+// host or a private address, and a redirect inside TLS is invisible to the gate, so it opens nothing.
+//
 // Every refusal is recorded as one JSON line on stdout ({"kovoEgress":"blocked","phase":...,"host":...,"via":...}),
 // which `kovo lab boot` reads back. Ports the lab publishes are relayed by the gate too: a service only on internal
 // networks gets no port mapping, so the gate publishes the port and pipes each connection to the service.
@@ -23,6 +28,7 @@
 // in the KOVO_EGRESS_GATE environment variable (JSON). The file never contains a dollar sign: compose would read one
 // as a variable reference.
 import dgram from 'node:dgram'
+import { lookup } from 'node:dns/promises'
 import http from 'node:http'
 import net from 'node:net'
 
@@ -34,9 +40,14 @@ import net from 'node:net'
  *   `upstreamPort`
  * @typedef {{ name: string, host: string, port: number }} GateFake TLS for the vendor host `name` goes to `host:port`
  *   (the Emulate sidecar's HTTPS front on the lab network)
+ * @typedef {{ kind: 'refuse' } | { kind: 'follow', except: string[] }} GateRedirects whether a redirect from an allowed host
+ *   opens its target for one request; `except`: hosts no redirect opens (the faked vendor hosts)
+ * @typedef {{ from: string, host: string, port: number, path: string | null }} RedirectGrant one request a redirect of
+ *   `from` opened; `path` is the exact path and query of a plain HTTP target, null for an HTTPS one
  * @typedef {'proxy' | 'dns' | 'tls' | 'http'} GateEntrance
  * @typedef {{ phase: 'build' | 'runtime', port: number, allow: string[], resolve: string[], dns: GateDns[],
- *   tls: GateForward | null, http: GateForward | null, relays: GateRelay[], fakes: GateFake[] }} GateConfig `allow`:
+ *   tls: GateForward | null, http: GateForward | null, relays: GateRelay[], fakes: GateFake[],
+ *   redirects: GateRedirects }} GateConfig `allow`:
  *   every host the gate forwards to as itself; `fakes`: faked vendor hosts (also in `resolve`, never in `allow`);
  *   `resolve`: the outside names its DNS answers (a lab name that reaches the gate gets NXDOMAIN, unrecorded: Docker's
  *   resolver answers lab names where the lab file lets them be reached). All hold lowercase host names without a
@@ -62,6 +73,32 @@ export const gateAllows = (config, host) => config.allow.includes(gateHost(host)
 
 /** Where TLS for a faked vendor host goes, null for any other host. @param {GateConfig} config @param {string} host */
 export const gateFake = (config, host) => config.fakes.find(f => f.name === gateHost(host)) ?? null
+
+const REDIRECT_STATUSES = [301, 302, 303, 307, 308]
+/** Addresses that are not on the public internet (IANA special-purpose ranges): a redirect never opens one. */
+const NOT_PUBLIC = new net.BlockList()
+for (const [range, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+  ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
+  ['203.0.113.0', 24], ['224.0.0.0', 3],
+])
+  NOT_PUBLIC.addSubnet(range, bits, 'ipv4')
+/** Public IPv6 is 2000::/3, without the documentation range and the ranges that embed an IPv4 address. */
+const PUBLIC_V6 = new net.BlockList()
+PUBLIC_V6.addSubnet('2000::', 3, 'ipv6')
+for (const [range, bits] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16]]) NOT_PUBLIC.addSubnet(range, bits, 'ipv6')
+
+/**
+ * The address to dial for a host only a redirect named, null when any of its addresses is not public (the engine's host,
+ * its networks, cloud metadata). The caller dials this address, never the name again.
+ * @param {string} host @returns {Promise<string | null>}
+ */
+export async function publicAddress(host) {
+  const found = await lookup(host, { all: true, order: 'ipv4first' })
+  const isPublic = ({ address, family }) =>
+    family === 6 ? PUBLIC_V6.check(address, 'ipv6') && !NOT_PUBLIC.check(address, 'ipv6') : !NOT_PUBLIC.check(address, 'ipv4')
+  return found.length > 0 && found.every(isPublic) ? found[0].address : null
+}
 
 const DNS_TYPE_A = 1
 const DNS_TYPE_PTR = 12
@@ -125,16 +162,17 @@ function dnsReply(query, end, rcode, address) {
  * Answer one DNS query on the name server at `address`: an allowed outside name resolves to the gate (A) or to nothing
  * (other types), a lab name gets NXDOMAIN unrecorded, every other name gets NXDOMAIN and is recorded as blocked.
  * Reverse lookups are not host lookups and are never recorded. Null when the message is too short to answer.
- * @param {GateConfig} config @param {string} address @param {Buffer} query @param {(host: string) => void} blocked
+ * @param {GateConfig} config @param {string} address @param {Buffer} query @param {(host: string) => boolean} opened
+ *   whether a redirect opened the name @param {(host: string) => void} blocked
  * @returns {Buffer | null}
  */
-function answerDns(config, address, query, blocked) {
+function answerDns(config, address, query, opened, blocked) {
   if (query.length < 12 || (query[2] & 0x80) !== 0) return null
   const q = dnsQuestion(query)
   if (q === null) return dnsReply(query, 0, DNS_RCODE.formErr, null)
   if ((query[2] & 0x78) !== 0) return dnsReply(query, q.end, DNS_RCODE.notImp, null)
   if (q.cls !== DNS_CLASS_IN) return dnsReply(query, q.end, DNS_RCODE.refused, null)
-  if (config.resolve.includes(q.name))
+  if (config.resolve.includes(q.name) || opened(q.name))
     return dnsReply(query, q.end, DNS_RCODE.ok, q.type === DNS_TYPE_A ? address : null)
   if (q.type !== DNS_TYPE_PTR && !config.allow.includes(q.name) && q.name !== '') blocked(q.name)
   return dnsReply(query, q.end, DNS_RCODE.nxDomain, null)
@@ -222,9 +260,10 @@ function connectTarget(target) {
  * Start the proxy on `config.port`, the name servers, the TLS and HTTP forwarders and every relay, all on the gate
  * container's interfaces (each name server only on its own address).
  * @param {GateConfig} config @param {(line: string) => void} log
+ * @param {(host: string) => Promise<string | null>} [redirectAddress] {@link publicAddress}; tests name loopback upstreams
  * @returns {Promise<Gate>}
  */
-export async function startGate(config, log) {
+export async function startGate(config, log, redirectAddress = publicAddress) {
   /** @param {string} host @param {GateEntrance} via */
   const blocked = (host, via) => log(JSON.stringify({ kovoEgress: 'blocked', phase: config.phase, host, via }))
   const why =
@@ -233,30 +272,74 @@ export async function startGate(config, log) {
       : 'is not a lab service or a host listed in .kovo/lab.json externalServices'
   const refusal = host => 'Kovo blocked ' + host + ': it ' + why + '.\n'
 
+  /** @type {RedirectGrant[]} requests a redirect opened and nothing has made yet */
+  const grants = []
+  /**
+   * Open the target of a redirect an allowed host just answered `asked` with.
+   * @param {URL} asked @param {http.IncomingMessage} answer
+   */
+  const openRedirect = (asked, answer) => {
+    const { redirects } = config
+    const { location } = answer.headers
+    if (redirects.kind === 'refuse' || location === undefined || !REDIRECT_STATUSES.includes(answer.statusCode ?? 0)) return
+    if (!URL.canParse(location, asked.href)) return
+    const to = new URL(location, asked.href)
+    const host = gateHost(to.hostname)
+    const secure = to.protocol === 'https:'
+    if ((!secure && to.protocol !== 'http:') || gateAllows(config, host) || redirects.except.includes(host)) return
+    const port = Number(to.port || (secure ? 443 : 80))
+    grants.push({ from: gateHost(asked.hostname), host, port, path: secure ? null : to.pathname + to.search })
+  }
+  /** Whether a waiting grant names a host this gate's own forwarders can serve. @param {string} host */
+  const opened = host =>
+    grants.some(g => g.host === host && g.port === (g.path === null ? config.tls : config.http)?.upstreamPort)
+  /**
+   * The address to dial for one request, or null when it is refused (recorded): the host itself when it is allowed, else
+   * the public address of a host a redirect opened for exactly this request, which uses that grant up.
+   * @param {string} host @param {number} port @param {string | null} path null for a TLS connection
+   * @param {GateEntrance} via
+   */
+  const dialAddress = async (host, port, path, via) => {
+    if (gateAllows(config, host)) return host
+    const at = grants.findIndex(g => g.host === host && g.port === port && g.path === path)
+    const grant = at === -1 ? null : grants.splice(at, 1)[0]
+    const address = grant === null ? null : await redirectAddress(host)
+    if (grant === null || address === null) blocked(host, via)
+    else log(JSON.stringify({ kovoEgress: 'redirected', phase: config.phase, from: grant.from, host, via }))
+    return address
+  }
+
   /**
    * Forward one HTTP request to `target` (port `port`) when its host is allowed.
    * @param {http.IncomingMessage} req @param {http.ServerResponse} res @param {URL} target @param {number} port
    * @param {GateEntrance} via
    */
-  const forwardHttp = (req, res, target, port, via) => {
+  const forwardHttp = async (req, res, target, port, via) => {
     const host = gateHost(target.hostname)
-    if (!gateAllows(config, host)) {
-      blocked(host, via)
+    const unreachable = error => {
+      if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' })
+      res.end('Kovo egress gate could not reach ' + host + ': ' + (error.code ?? error.message) + '\n')
+    }
+    let address
+    try {
+      address = await dialAddress(host, port, target.pathname + target.search, via)
+    } catch (error) {
+      return unreachable(error)
+    }
+    if (address === null) {
       res.writeHead(403, { 'content-type': 'text/plain' })
       res.end(refusal(host))
       return
     }
     const headers = { ...req.headers }
     for (const name of PROXY_ONLY_HEADERS) delete headers[name]
-    const upstream = http.request({ host, port, method: req.method, path: target.pathname + target.search, headers })
+    const upstream = http.request({ host: address, port, method: req.method, path: target.pathname + target.search, headers })
     upstream.on('response', answer => {
+      openRedirect(target, answer)
       res.writeHead(answer.statusCode ?? 502, answer.headers)
       answer.pipe(res)
     })
-    upstream.on('error', error => {
-      if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' })
-      res.end('Kovo egress gate could not reach ' + host + ': ' + (error.code ?? error.message) + '\n')
-    })
+    upstream.on('error', unreachable)
     req.pipe(upstream)
   }
   const badRequest = (res, text) => {
@@ -275,7 +358,7 @@ export async function startGate(config, log) {
       return badRequest(res, 'Kovo egress gate: send proxy requests (absolute-form http:// or CONNECT).\n')
     forwardHttp(req, res, target, Number(target.port || 80), 'proxy')
   })
-  proxy.on('connect', (req, socket, head) => {
+  proxy.on('connect', async (req, socket, head) => {
     const target = connectTarget(req.url)
     socket.on('error', () => socket.destroy())
     if (target === null) {
@@ -283,21 +366,28 @@ export async function startGate(config, log) {
       return
     }
     const fake = config.tls !== null && target.port === config.tls.upstreamPort ? gateFake(config, target.host) : null
-    if (fake === null && !gateAllows(config, target.host)) {
-      blocked(target.host, 'proxy')
+    const badGateway = () => {
+      if (socket.writable) socket.end('HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n')
+      socket.destroy()
+    }
+    let address
+    try {
+      address = fake === null ? await dialAddress(target.host, target.port, null, 'proxy') : fake.host
+    } catch {
+      return badGateway()
+    }
+    if (address === null) {
       socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-type: text/plain\r\n\r\n' + refusal(target.host))
       return
     }
-    const upstream = fake === null ? net.connect(target.port, target.host) : net.connect(fake.port, fake.host)
+    if (socket.destroyed) return
+    const upstream = net.connect(fake === null ? target.port : fake.port, address)
     upstream.on('connect', () => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
       if (head.length > 0) upstream.write(head)
       upstream.pipe(socket).pipe(upstream)
     })
-    upstream.on('error', () => {
-      if (socket.writable) socket.end('HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n')
-      socket.destroy()
-    })
+    upstream.on('error', badGateway)
     // Once the upstream is gone, pipe() stops reading the client: keep reading so its end closes the socket.
     upstream.on('close', () => socket.resume())
     socket.on('close', () => upstream.destroy())
@@ -327,7 +417,7 @@ export async function startGate(config, log) {
           const upstreamPort = config.tls.upstreamPort
           let seen = Buffer.alloc(0)
           client.on('error', () => client.destroy())
-          const onData = chunk => {
+          const onData = async chunk => {
             seen = Buffer.concat([seen, chunk])
             const hello = clientHelloName(seen)
             if (hello.kind === 'more') return
@@ -335,11 +425,15 @@ export async function startGate(config, log) {
             client.pause()
             if (hello.kind === 'none') return client.destroy()
             const fake = gateFake(config, hello.host)
-            if (fake === null && !gateAllows(config, hello.host)) {
-              blocked(hello.host, 'tls')
-              return client.destroy()
+            let address
+            try {
+              address = fake === null ? await dialAddress(hello.host, upstreamPort, null, 'tls') : fake.host
+            } catch {
+              address = null // no such host: nothing to connect to
             }
-            const upstream = fake === null ? net.connect(upstreamPort, hello.host) : net.connect(fake.port, fake.host)
+            if (address === null) return client.destroy()
+            if (client.destroyed) return
+            const upstream = net.connect(fake === null ? upstreamPort : fake.port, address)
             upstream.on('connect', () => {
               upstream.write(seen)
               client.pipe(upstream).pipe(client)
@@ -356,7 +450,7 @@ export async function startGate(config, log) {
   /** @type {net.Server[]} */
   const tcpDns = []
   for (const server of config.dns) {
-    const reply = query => answerDns(config, server.address, query, host => blocked(host, 'dns'))
+    const reply = query => answerDns(config, server.address, query, opened, host => blocked(host, 'dns'))
     const socket = dgram.createSocket('udp4')
     socket.on('message', (query, from) => {
       const answer = reply(query)

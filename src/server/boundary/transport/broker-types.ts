@@ -56,6 +56,7 @@ import type { BrokerRejection } from '../../core/fx/index.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { PersonaLane } from './persona-round-lease.ts'
 import type { BrokerHopCustody } from './approval-judge-state-change.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export interface PublicObservation extends PreparedObservation {
   origin: string
@@ -528,6 +529,10 @@ export function normalizeRunKey(runId?: string | null): string {
 }
 
 export class BrokerDenied extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'BrokerDenied')
+  }
+
   /** Closed-enum admission reason (`malformed_path`, `out_of_scope`, ...) when the denial came from admission. */
   readonly reasonCode: string | undefined
   /**
@@ -570,6 +575,10 @@ export type CircuitOpenWire = 'unsent' | 'sent'
 
 /** `scope: 'route'` = only that (origin, method, route[, Server Action]) is cooling down; siblings stay reachable. */
 export class BrokerCircuitOpen extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'BrokerCircuitOpen')
+  }
+
   readonly origin: string
   readonly reason: string
   readonly scope: 'origin' | 'route'
@@ -608,6 +617,10 @@ export class BrokerCircuitOpen extends Error {
  * stop/quarantine consumers; seams that must distinguish check `brokerThrottleOf` FIRST.
  */
 export class BrokerThrottled extends BrokerCircuitOpen {
+  static {
+    brandAcrossModuleCopies(this, 'BrokerThrottled')
+  }
+
   readonly code = 'BROKER_THROTTLED'
   readonly retryAfterMs: number
   constructor(origin: string, retryAfterMs: number, detail: string) {

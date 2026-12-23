@@ -6,6 +6,7 @@
  * as `sandbox_unavailable` instead of burning its wall-clock budget on a dead shell.
  */
 import type { DockerRunner } from './worker-backend-types.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 /** Every startup refusal code (also the `workerSandboxUnavailable` class of `scripts/lib/infra-error-counters.mts`). */
 export const WORKER_SANDBOX_STARTUP_CODES = [
@@ -18,6 +19,10 @@ export const WORKER_SANDBOX_STARTUP_CODES = [
 export type WorkerSandboxStartupCode = (typeof WORKER_SANDBOX_STARTUP_CODES)[number]
 
 export class WorkerSandboxStartupError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'WorkerSandboxStartupError')
+  }
+
   readonly code: WorkerSandboxStartupCode
   constructor(code: WorkerSandboxStartupCode, detail: string, options?: ErrorOptions) {
     super(`${code}: ${detail}`, options)

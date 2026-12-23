@@ -20,11 +20,16 @@ import type {
   DbSchemaGraph,
   DbTableScan,
 } from './db-plant.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 type Dialect = ReturnType<typeof dialectOf>
 
 /** The DB client answered with something other than the one JSON cell the query shapes. */
 export class DbPlantProtocolError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'DbPlantProtocolError')
+  }
+
   constructor(detail: string) {
     super(`DbPlant protocol error: ${detail}`)
     this.name = 'DbPlantProtocolError'

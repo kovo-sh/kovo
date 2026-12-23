@@ -196,7 +196,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
     const { fixBy, hint } = unreachableHint(reach, {
       origin: record.origin,
       service: spec.service,
-      port: new URL(record.origin).port,
+      port: new URL(record.origin).port || 80,
       reason: probe.reason,
       retry: 'run `kovo lab down --json`, then `kovo lab boot --json`',
     })

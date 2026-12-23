@@ -20,6 +20,7 @@ import {
   fillHeaderProfileGaps,
 } from './transport-config.ts'
 import type { TransportConfig } from './transport-config.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 // The one shared lossless capped reader lives in the egress layer (egress never imports transport).
 export { readCappedResponseBody } from '../egress/gateway-http1.ts'
@@ -92,6 +93,10 @@ export function wireFailureOf(err: unknown): WireFailureKind | null {
 }
 
 export class H2UnavailableError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'H2UnavailableError')
+  }
+
   readonly safeToRetry: boolean
   readonly wireFailure: WireFailureKind = 'h2_unavailable'
   constructor(message: string, safeToRetry: boolean) {

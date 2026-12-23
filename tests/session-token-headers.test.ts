@@ -180,7 +180,7 @@ function tokenHeaderBrowser(origin: string): () => Promise<PlaywrightFormBrowser
   }
 }
 
-function lab(t: TestContext, origins: string[]) {
+function lab(t: TestContext, origins: string[], secret = PASSWORD) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const dir = mkdtempSync(join(tmpdir(), 'kovo-token-headers-'))
@@ -193,7 +193,7 @@ function lab(t: TestContext, origins: string[]) {
   })
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },
-    ...{ originAllowlist: origins, authKind: 'login', secret: PASSWORD, canaryMarkers: [] },
+    ...{ originAllowlist: origins, authKind: 'login', secret, canaryMarkers: [] },
     loginConfig: { adapter: 'browser_session', email: EMAIL, verifyPath: '/api/profile' },
   })
   const options = (origin: string) => ({
@@ -275,10 +275,8 @@ test('captured headers are attested persona custody, redacted, and never reach a
   assert.equal(buildPersonaHeader(personas.get('ada')!, app.otherOrigin), null)
 })
 
-test('a throttled sign-in is rate_limited with its wait, also from another module copy of the manager', async t => {
-  const app = await tokenHeaderApp(t, { retryAfterSec: 201 })
-  const { storage, broker, input, options } = lab(t, [app.origin])
-  // A second copy of the whole source graph, as `scripts/serve.ts` and the SSR bundle are two copies in production.
+/** A second copy of the source graph, as `scripts/serve.ts` and the SSR bundle are two copies in production. */
+async function otherCopy() {
   const hooks = registerHooks({
     resolve(specifier, context, next) {
       const found = next(specifier, context)
@@ -293,6 +291,13 @@ test('a throttled sign-in is rate_limited with its wait, also from another modul
     KillSwitchTrippedError: typeof KillSwitchTrippedError
   }
   hooks.deregister()
+  return { other, copy }
+}
+
+test('a throttled sign-in is rate_limited with its wait, also from another module copy of the manager', async t => {
+  const app = await tokenHeaderApp(t, { retryAfterSec: 201 })
+  const { storage, broker, input, options } = lab(t, [app.origin])
+  const { other, copy } = await otherCopy()
   assert.notEqual(other.PersonaAuthManager, PersonaAuthManager)
   assert.notEqual(copy.KillSwitchTrippedError, KillSwitchTrippedError)
   const tripped = new copy.KillSwitchTrippedError(new GlobalKillSwitch().status())
@@ -302,6 +307,21 @@ test('a throttled sign-in is rate_limited with its wait, also from another modul
     const result = await testPersonaAuth(storage, broker, input, new Manager(options(app.origin)))
     assert.deepEqual([result.outcome, result.retryAfterSec], ['rate_limited', 201], result.authHint)
     assert.match(result.authHint, /POST .*\/auth\/sign_in with HTTP 429 and asked to wait 201 s/)
+  }
+})
+
+test('a wrong password is rejected with what the page showed, also from another module copy of the manager', async t => {
+  const app = await tokenHeaderApp(t, { retryAfterSec: null })
+  const { storage, broker, input, options } = lab(t, [app.origin], 'not-the-password-51c9')
+  const { other } = await otherCopy()
+  for (const Manager of [PersonaAuthManager, other.PersonaAuthManager]) {
+    const result = await testPersonaAuth(storage, broker, input, new Manager(options(app.origin)))
+    assert.deepEqual([result.outcome, result.retryAfterSec], ['rejected', null], result.authHint)
+    assert.ok(result.signIn, 'the page details are kept')
+    assert.match(
+      JSON.stringify(result.signIn.errorResponses),
+      /auth\/sign_in.*401|401.*auth\/sign_in/,
+    )
   }
 })
 

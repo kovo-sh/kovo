@@ -1,4 +1,4 @@
-// The entry the user (or their agent) chose for a lab with `kovo lab boot --service/--port`, kept per lab in
+// The entry the user (or their agent) chose for a lab with `kovo lab boot [--plan] --service/--port`, kept per lab in
 // `<kovoHome>/labs/<project>.entry.json`. It is written as soon as the choice names one entry, so a boot that fails later
 // never asks again, and it outlives `kovo lab down`. Only an explicit choice is kept: an entry Kovo picked by probing
 // is probed again on the next boot.

@@ -16,6 +16,7 @@
  */
 import { isMainThread, parentPort } from 'node:worker_threads'
 import { defineLatePort } from './late-port.ts'
+import { brandAcrossModuleCopies } from '../js/module-copy-brand.ts'
 
 export interface UntrustedTaskOptions {
   timeoutMs?: number
@@ -24,6 +25,10 @@ export interface UntrustedTaskOptions {
 }
 
 export class UntrustedComputeAbortedError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'UntrustedComputeAbortedError')
+  }
+
   constructor(message = 'Untrusted compute task was aborted.') {
     super(message)
     this.name = 'UntrustedComputeAbortedError'

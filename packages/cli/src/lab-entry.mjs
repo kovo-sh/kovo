@@ -34,8 +34,11 @@ export function entryNetwork(model, service) {
   return typeof name === 'string' ? { key, name } : null
 }
 
-/** The origin Kovo opens a lab service at. @param {string} alias the service's lab-unique name @param {number} port */
-export const entryOrigin = (alias, port) => `http://${alias}:${port}`
+/**
+ * The origin Kovo opens a lab service at, as a browser sends it in `Origin`: without a default port, which an app's exact
+ * CORS or CSRF list would not match. @param {string} alias the service's lab-unique name @param {number} port
+ */
+export const entryOrigin = (alias, port) => new URL(`http://${alias}:${port}`).origin
 
 /**
  * Every candidate as a probe target. A candidate on no lab network fails closed as unreachable instead of being dropped:

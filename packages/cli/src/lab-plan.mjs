@@ -1,6 +1,6 @@
 // `kovo lab boot --plan`: the address Kovo will open the lab at, known before the first boot. It is a pure function of
-// the repo folder and the entry service + port, derived by the same helpers the boot uses, so it needs no engine, no
-// lab file and changes nothing.
+// the repo folder and the entry service + port, derived by the same helpers the boot uses, so it needs no engine and no
+// lab file. The caller saves the choice (`saveLabEntry`), as a boot with these flags does.
 import { labAlias, labProjectName } from './lab-boot.mjs'
 import { entryOrigin } from './lab-entry.mjs'
 import { CliError } from './util.mjs'

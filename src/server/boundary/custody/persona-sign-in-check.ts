@@ -21,6 +21,26 @@ export function storedVerifyPathOf(
   return row?.loginConfig?.verifyPath || row?.verifyPath || undefined
 }
 
+/**
+ * Keep a verify path a check at `origin` just passed on, so the next check without one opens it again. Only for the origin
+ * the saved path applies to ({@link storedVerifyPathOf}): a path of another origin would not fit a plain check.
+ */
+export function saveVerifyPath(
+  storage: Store,
+  projectId: string,
+  personaId: string,
+  origin: string,
+  path: string,
+): void {
+  const row = storage.boundaryRows.findProjectPersona(projectId, personaId)
+  if (!row || (row.loginConfig?.verifyOrigin ?? row.originAllowlist[0]) !== origin) return
+  const patch =
+    row.authKind === 'login' && row.loginConfig
+      ? { loginConfig: { ...row.loginConfig, verifyPath: path } }
+      : { verifyPath: path }
+  storage.boundaryRows.updateProjectPersona(projectId, personaId, patch)
+}
+
 /** Record (replace) the persona's last sign-in check. */
 export function recordPersonaSignInCheck(
   storage: Store,

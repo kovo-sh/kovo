@@ -4,6 +4,7 @@
  * never a secret or body. Like `seed-apply.ts`, this module stays free of engine and LLM-provider imports.
  */
 import type { SeedRecipeDriftStage } from '../../../domain/seed-recipe.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export type SeedApplyDriftReason =
   | 'RECIPE_JSON_INVALID'
@@ -32,6 +33,10 @@ export type SeedApplyDriftReason =
 
 /** Typed apply / verify / publish drift. Messages name the JSON path and status, never a secret or body. */
 export class SeedApplyDriftError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'SeedApplyDriftError')
+  }
+
   readonly code = 'SEED_RECIPE_DRIFT' as const
   readonly stage: SeedRecipeDriftStage
   readonly reason: SeedApplyDriftReason

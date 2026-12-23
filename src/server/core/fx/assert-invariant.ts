@@ -9,6 +9,7 @@
  * right after it.
  */
 import { defaultRuntimeEnv } from './runtime-env.ts'
+import { brandAcrossModuleCopies } from '../js/module-copy-brand.ts'
 
 /** Diagnostic facts of one assertion. Strings are accepted but only ever surface as their length. */
 export type InvariantContext = Readonly<Record<string, string | number | boolean | null>>
@@ -28,6 +29,10 @@ function redactContext(ctx: InvariantContext): InvariantContext {
 
 /** A violated host invariant; `ctx` and `message` carry only the redacted context. */
 export class InvariantViolationError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'InvariantViolationError')
+  }
+
   readonly code: string
   readonly ctx: InvariantContext
 

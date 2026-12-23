@@ -55,8 +55,9 @@ import { isHostName } from './lab-repo-config.mjs'
  *   build's gate blocked hosts `.kovo/lab.json` `buildHosts` can open; `vendor_blocked`: it blocked a faked vendor host
  *   (`hosts`), a build-time vendor call the lab's build must avoid
  * @typedef {{ host: string, vendor: string, label: string }} FakedHost a host of a vendor the lab fakes
- * @typedef {{ code: 'egress_log_unread', message: string }} EgressWarning the gate ran but Kovo could not read which
- *   hosts it blocked, so `blockedHosts` may be incomplete
+ * @typedef {{ code: 'egress_log_unread' | 'build_redirect_followed', message: string }} EgressWarning
+ *   `egress_log_unread`: the gate ran but Kovo could not read which hosts it blocked, so `blockedHosts` may be incomplete;
+ *   `build_redirect_followed`: the build gate let a build follow a plain HTTP redirect from an allowed host to another one
  * @typedef {{ attempts: BlockedAttempt[], warnings: EgressWarning[] }} EgressReport `attempts` in the order the gate
  *   recorded them
  * @typedef {import('./lab-dns.mjs').LabNet} LabNet
@@ -161,10 +162,13 @@ const BUILD_REGISTRY_HOSTS = Object.freeze([
   'security.ubuntu.com',
   'ports.ubuntu.com',
   'dl-cdn.alpinelinux.org',
+  'cdn.alpinelinux.org',
   // Where those registries serve the files their index points at (documented download and CDN hosts).
   'plugins-artifacts.gradle.org',
   'downloads.gradle.org',
   'globalcdn.nuget.org',
+  // proxy.golang.org redirects module downloads here over HTTPS, which the gate's redirect rule cannot read.
+  'storage.googleapis.com',
   // BuildKit itself pulls the Dockerfile frontend a `# syntax=` line names (docker/dockerfile, on Docker Hub), which no
   // named build context can replace. Docker Hub serves image layers from its CDN hosts, not from the registry host.
   'registry-1.docker.io',
@@ -255,8 +259,8 @@ export function egressViolations(model, text) {
 /**
  * The gate's config (`GateConfig` in `assets/lab-egress/gate.mjs`) for a phase: it forwards to `allow` and its name
  * servers on `addresses` resolve the outside names (registries while building, listed hosts) to the gate.
- * @param {{ kind: 'build', buildHosts: string[] } | { kind: 'runtime' }} phase `buildHosts`: `.kovo/lab.json` hosts only
- *   the build may reach @param {ExternalService[]} external @param {string[]} internal lab names (runtime)
+ * @param {{ kind: 'build', buildHosts: string[], fakedHosts: string[] } | { kind: 'runtime' }} phase `buildHosts`:
+ *   `.kovo/lab.json` hosts only the build may reach; `fakedHosts`: hosts no redirect opens either @param {ExternalService[]} external @param {string[]} internal lab names (runtime)
  * @param {string[]} addresses the gate's fixed addresses @param {{ listen: number, host: string, port: number }[]} relays
  * @param {{ name: string, host: string, port: number }[]} fakes faked vendor hosts and their sidecar's HTTPS front: they
  *   resolve to the gate and are never forwarded to the real host
@@ -274,6 +278,7 @@ function gateConfig(phase, external, internal, addresses, relays, fakes) {
     ...GATE_FORWARDS,
     relays,
     fakes,
+    redirects: phase.kind === 'build' ? { kind: 'follow', except: phase.fakedHosts } : { kind: 'refuse' },
   }
 }
 
@@ -463,7 +468,7 @@ export async function startBuildGate(ctx, engine, { project, externalServices, b
   // Builds never reach the fakes: Emulate is not running while images build, so a faked host is never allowed out
   // (even if listed) and every call to it is blocked and reported.
   const outside = externalServices.filter(s => !fakedHosts.includes(s.host))
-  const phase = { kind: /** @type {const} */ ('build'), buildHosts: buildHosts.filter(h => !fakedHosts.includes(h)) }
+  const phase = { kind: /** @type {const} */ ('build'), buildHosts: buildHosts.filter(h => !fakedHosts.includes(h)), fakedHosts }
   const config = gateConfig(phase, outside, [], [net.gate], [], [])
   await engine.docker(['rm', '-f', name])
   const started = await engine.docker([
@@ -532,7 +537,18 @@ function egressReport(logs, phase) {
       'so blockedHosts may be incomplete.'
     return { attempts: [], warnings: [{ code: 'egress_log_unread', message }] }
   }
-  return { attempts: blockedAttempts(gateEvents(logs.stdout), phase), warnings: [] }
+  const events = gateEvents(logs.stdout)
+  return { attempts: blockedAttempts(events, phase), warnings: followedRedirects(events) }
+}
+
+/** The redirects the build gate let through, as one warning (none: no warning). @param {any[]} events @returns {EgressWarning[]} */
+function followedRedirects(events) {
+  const hops = sortedUnique(events.filter(e => e.kovoEgress === 'redirected').map(e => `${e.from} to ${e.host}`))
+  if (hops.length === 0) return []
+  const message =
+    `While images built, Kovo let the build follow a redirect from an allowed host to another one: ${hops.join(', ')}. ` +
+    'Only that request was allowed, and the running lab cannot reach those hosts. Nothing to do.'
+  return [{ code: 'build_redirect_followed', message }]
 }
 
 /** The gate's JSON event lines in its stdout. @param {string} stdout @returns {any[]} */
@@ -626,7 +642,7 @@ export function diagnoseBuildBlocks(report, { service, log, faked, buildHosts })
   const hosts = blocked.filter(h => !vendorHosts.includes(h) && canListForBuild(h))
   const listing =
     `set \`"buildHosts": ${JSON.stringify(sortedUnique([...buildHosts, ...hosts]))}\` in .kovo/lab.json (keep its other ` +
-    'keys; leave out a host the build works without, such as telemetry)'
+    'keys)'
   if (vendorHosts.length > 0) {
     const labels = sortedUnique(faked.filter(f => vendorHosts.includes(f.host)).map(f => f.label))
     const hint =

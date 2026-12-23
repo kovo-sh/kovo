@@ -6,6 +6,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { BROWSER_FULFILL_BODY_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 /** The broker's host-only, in-process pre-redaction capture of one exchange (`BrokerHttpRequest.onRawResponse`). */
 export interface RawUpstreamResponse {
@@ -78,6 +79,10 @@ export function pageResponseOf(
  * bootstrap), always aborted with structured telemetry.
  */
 export class BrowserResponseTruncated extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'BrowserResponseTruncated')
+  }
+
   readonly code = 'KOVO_BROWSER_RESPONSE_TRUNCATED'
   constructor(resourceType: string, origin: string, recordedBytes: number) {
     super(

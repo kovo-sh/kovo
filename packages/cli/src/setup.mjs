@@ -9,6 +9,7 @@ import { labDown, labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
 import { stopLabJob } from './lab-lock.mjs'
 import { planLab } from './lab-plan.mjs'
+import { saveLabEntry } from './lab-state.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { askLabVendors, scopeVendorQuestions } from './lab-vendors.mjs'
 import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
@@ -711,8 +712,9 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       throw new CliError('--port must be a TCP port between 1 and 65535.', { exitCode: 8 })
     if (flags.plan) {
       const plan = planLab(repo, flags.service, port)
-      const message = `Kovo will open the lab at ${plan.origin}. Nothing was started. Set the app's own public URL variables ` +
-        'to it in the lab file, then boot.'
+      saveLabEntry(home, labProjectName(repo), plan)
+      const message = `Kovo will open the lab at ${plan.origin}. Nothing was started; later boots test this service and port. ` +
+        "Set the app's own public URL variables to it in the lab file, then boot."
       const command = `${LAB_BOOT} --service ${plan.service} --port ${plan.port}`
       return emit('ok', message, plan, [remediation('Boot the lab once the lab file is written', command)])
     }

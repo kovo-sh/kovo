@@ -8,6 +8,7 @@
  *   - the ordered, serialized refresh teardown queue (`createOrderedRefreshTeardown`).
  */
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 /**
  * Typed lifecycle cancellation for unattended browser session refreshes.
@@ -17,6 +18,10 @@ import { KillSwitchTrippedError } from '../../kill-switch.ts'
  * (proxy connection failures, closed page/context errors) never surfaces as a user-facing auth warning.
  */
 export class BrowserRefreshAbortedError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'BrowserRefreshAbortedError')
+  }
+
   readonly code = 'REFRESH_ABORTED' as const
 
   constructor(message = 'Browser session refresh aborted.', options?: { cause?: unknown }) {
