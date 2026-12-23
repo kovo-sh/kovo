@@ -6,6 +6,10 @@
  */
 import { createKernel } from '../../src/server/kernel/index.ts'
 import type { IntraTenantRbacInput } from '../../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import {
+  evaluateProtocolStateOracle,
+  type ProtocolStateOracleRequest,
+} from '../../src/server/kernel/oracles/protocol-state.ts'
 import type { RefusedThenDoneInput } from '../../src/server/kernel/oracles/same-tenant-refused-then-done.ts'
 import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy-types.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
@@ -40,6 +44,12 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       return kernel.evaluateIntraTenantRbac(subject.input as IntraTenantRbacInput)
     case 'same_tenant_refused_then_done':
       return kernel.evaluateSameTenantRefusedThenDone(subject.input as RefusedThenDoneInput)
+    case 'prerequisite_omission': {
+      type Req = Extract<ProtocolStateOracleRequest, { oracle: 'prerequisite_omission' }>
+      const input = subject.input as Req['input']
+      const v = evaluateProtocolStateOracle({ oracle: 'prerequisite_omission', input })
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
+    }
     default:
       throw new Error(`unsupported oracle-input oracle ${JSON.stringify(subject.oracle)}`)
   }
