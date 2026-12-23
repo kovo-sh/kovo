@@ -36,6 +36,8 @@ const { resolveAuthOriginPolicy } =
   await import('../src/server/boundary/auth/auth-origin-policy.ts')
 const { PersonaAuthManager } = await import('../src/server/boundary/auth/persona-auth.ts')
 const { PersonaAuthError } = await import('../src/server/boundary/auth/persona-auth-types.ts')
+const { testPersonaAuth } = await import('../src/server/boundary/auth/persona-auth-probe.ts')
+const { RequestBroker } = await import('../src/server/boundary/transport/broker.ts')
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = (rel: string) => import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', rel)).href)
@@ -259,7 +261,12 @@ test('kovo persona add --create-in-clerk against the real server: provider regis
     ['registerLabSignInProvider', 'registerPersona'],
   )
   assert.deepEqual(store().boundaryRows.projectLabSignInProviders(projectId), [
-    { vendor: 'clerk', origin: FAPI_ORIGIN, devApp: 'kovo', assetOrigins: [`https://${CLERK_ASSETS}`] },
+    {
+      vendor: 'clerk',
+      origin: FAPI_ORIGIN,
+      devApp: 'kovo',
+      assetOrigins: [`https://${CLERK_ASSETS}`],
+    },
   ])
 
   const [stored] = listProjectPersonas(store(), projectId)
@@ -596,7 +603,10 @@ async function signInThrough(
   mock: ReturnType<typeof clerkSignInBrowser>,
   timeoutMs?: number,
 ) {
-  const { id } = (await serverFn('registerPersona', loginPersona(projectId, handle, { email }))) as {
+  const { id } = (await serverFn(
+    'registerPersona',
+    loginPersona(projectId, handle, { email }),
+  )) as {
     id: string
   }
   const manager = new PersonaAuthManager({
@@ -690,6 +700,46 @@ test('a sign-in form that never renders fails at the sign-in step budget with wh
   assert.deepEqual(filled, [], 'nothing is typed into a page without a form')
 })
 
+test('persona test returns what the failed sign-in saw: the step, the page, its status and the rendered inputs', async () => {
+  const projectId = await kovoClerkLab('Lab · persona test observed')
+  const check = async (handle: string, email: string, mock: ReturnType<typeof clerkSignInBrowser>) => {
+    const { id } = (await serverFn('registerPersona', loginPersona(projectId, handle, { email }))) as {
+      id: string
+    }
+    const manager = new PersonaAuthManager({
+      launchBrowser: mock.launch,
+      resolveHost: async host =>
+        host === FAPI || host === CLERK_ASSETS ? ['93.184.216.34'] : ['10.0.0.5'],
+      timeoutMs: 150,
+    })
+    const broker = new RequestBroker({
+      transport: async () => assert.fail('a failed sign-in sends no probe request'),
+    })
+    return await testPersonaAuth(store(), broker, { projectId, personaId: id }, manager)
+  }
+  const none = { identifier: false, password: false, oneTimeCode: false, ssoLink: false }
+  const noForm = await check(
+    'ada',
+    'ada@example.com',
+    clerkSignInBrowser({ layout: 'one_page', renderDelayMs: 0, renders: false }),
+  )
+  assert.equal(noForm.outcome, 'failed')
+  assert.equal(noForm.status, 200)
+  assert.deepEqual(noForm.signIn, {
+    step: 'open_sign_in',
+    url: `${LAB_ORIGIN}/`,
+    httpStatus: 200,
+    inputs: none,
+  })
+  assert.match(noForm.authHint, /Could not locate an email\/username or password input/)
+
+  // A code step Kovo may not answer (a real address) is the app blocking the sign-in, at that step.
+  const coded = await check('bob', 'bob@example.com', clerkSignInBrowser())
+  assert.equal(coded.outcome, 'blocked')
+  assert.equal(coded.signIn?.step, 'one_time_code')
+  assert.deepEqual(coded.signIn?.inputs, { ...none, oneTimeCode: true })
+})
+
 test("the sign-in browser loads the provider's declared asset hosts as subresources only, and refuses any other host", async () => {
   const projectId = await kovoClerkLab('Lab · assets')
   assert.deepEqual(store().boundaryRows.projectLabSignInProviders(projectId)[0]?.assetOrigins, [
@@ -712,12 +762,20 @@ test("the sign-in browser loads the provider's declared asset hosts as subresour
     'never a submit',
   )
   assert.equal(
-    await mock.route({ url: `http://${CLERK_ASSETS}/v1/script.js`, method: 'GET', resourceType: 'script' }),
+    await mock.route({
+      url: `http://${CLERK_ASSETS}/v1/script.js`,
+      method: 'GET',
+      resourceType: 'script',
+    }),
     'abort',
     'never plaintext',
   )
   assert.equal(
-    await mock.route({ url: 'https://cdn.idp-b.example/x.js', method: 'GET', resourceType: 'script' }),
+    await mock.route({
+      url: 'https://cdn.idp-b.example/x.js',
+      method: 'GET',
+      resourceType: 'script',
+    }),
     'abort',
     'an undeclared host is refused',
   )
@@ -740,7 +798,14 @@ test("the sign-in browser loads the provider's declared asset hosts as subresour
 
 test('the server refuses a declared asset host that is no bare DNS name', async () => {
   const projectId = labProject('Lab · asset refusals')
-  for (const host of ['10.0.0.5', 'cdn.example:8443', 'cdn.example/x', 'localhost', FAPI, 'CDN.example']) {
+  for (const host of [
+    '10.0.0.5',
+    'cdn.example:8443',
+    'cdn.example/x',
+    'localhost',
+    FAPI,
+    'CDN.example',
+  ]) {
     await assert.rejects(
       serverFn('registerLabSignInProvider', {
         requestId: randomUUID(),

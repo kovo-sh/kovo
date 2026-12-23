@@ -569,7 +569,10 @@ test('Clerk test mode: the question offers a development app Kovo creates, and t
   assert.equal(asked.kind, 'ask')
   const { question } = asked.questions[0]
   assert.doesNotMatch(question, /your Clerk test account/)
-  assert.match(question, /Clerk test mode \(Kovo creates a Clerk development app, no Clerk account needed\),/)
+  assert.match(
+    question,
+    /Clerk test mode \(Kovo creates a Clerk development app, no Clerk account needed\),/,
+  )
 
   await vendors.chooseVendor(repo, 'clerk', 'test', async () => ({ kind: 'no_tty' }))
   const settled = await vendors.settleLabVendors(repo)

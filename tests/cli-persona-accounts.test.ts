@@ -538,19 +538,21 @@ test('persona test: a policy refusal never blames the secret; a thrown sign-in e
   )
 })
 
-test('persona test: a browser sign-in that stopped on a step shows what Kovo saw and names that step\'s fix', async t => {
+test("persona test: a browser sign-in that stopped on a step shows what Kovo saw and names that step's fix", async t => {
   const { home, repo } = labRepo(t)
   const fake = await fakeKovo(t)
-  const failedAt = (signIn: Record<string, unknown>, outcome = 'failed') => () => ({
-    ok: false,
-    outcome,
-    origin: LAB_ORIGIN,
-    path: '/',
-    status: typeof signIn.httpStatus === 'number' ? signIn.httpStatus : 0,
-    durationMs: 0,
-    authHint: `Could not locate an email/username or password input on ${LAB_ORIGIN}/sign-in.`,
-    signIn,
-  })
+  const failedAt =
+    (signIn: Record<string, unknown>, outcome = 'failed') =>
+    () => ({
+      ok: false,
+      outcome,
+      origin: LAB_ORIGIN,
+      path: '/',
+      status: typeof signIn.httpStatus === 'number' ? signIn.httpStatus : 0,
+      durationMs: 0,
+      authHint: `Could not locate an email/username or password input on ${LAB_ORIGIN}/sign-in.`,
+      signIn,
+    })
   const none = { identifier: false, password: false, oneTimeCode: false, ssoLink: false }
   fake.handlers.testPersonaAuthAction = failedAt({
     step: 'open_sign_in',
@@ -574,8 +576,14 @@ test('persona test: a browser sign-in that stopped on a step shows what Kovo saw
   )
   assert.doesNotMatch(env.data.message, /observed above/)
   assert.match(env.remediation[0].message, /--login-url <absolute URL of that page>/)
-  assert.equal(env.remediation[0].command, `kovo persona remove alice --project ${PROJECT_ID} --json`)
-  assert.notEqual(env.remediation[0].command, `kovo persona test alice --project ${PROJECT_ID} --json`)
+  assert.equal(
+    env.remediation[0].command,
+    `kovo persona remove alice --project ${PROJECT_ID} --json`,
+  )
+  assert.notEqual(
+    env.remediation[0].command,
+    `kovo persona test alice --project ${PROJECT_ID} --json`,
+  )
 
   fake.handlers.testPersonaAuthAction = failedAt({
     step: 'identifier',
@@ -583,18 +591,33 @@ test('persona test: a browser sign-in that stopped on a step shows what Kovo saw
     httpStatus: 200,
     inputs: { ...none, identifier: true },
   })
-  const step = JSON.parse((await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)])).stdout)
-  assert.match(step.data.message, /after submitting the email\/username .*inputs found: email\/username\./)
+  const step = JSON.parse(
+    (await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)])).stdout,
+  )
+  assert.match(
+    step.data.message,
+    /after submitting the email\/username .*inputs found: email\/username\./,
+  )
   assert.match(step.remediation[0].message, /no password or one-time-code field followed/)
 
   // The completion check is the app refusing the credentials: the `rejected` fix applies, with what Kovo saw.
   fake.handlers.testPersonaAuthAction = failedAt(
-    { step: 'completion', url: `${LAB_ORIGIN}/sign-in`, httpStatus: 200, inputs: { ...none, password: true } },
+    {
+      step: 'completion',
+      url: `${LAB_ORIGIN}/sign-in`,
+      httpStatus: 200,
+      inputs: { ...none, password: true },
+    },
     'rejected',
   )
-  const refused = JSON.parse((await cli(repo, ['persona', 'test', 'bob', ...conn(home, fake.url)])).stdout)
+  const refused = JSON.parse(
+    (await cli(repo, ['persona', 'test', 'bob', ...conn(home, fake.url)])).stdout,
+  )
   assert.match(refused.data.message, /checking the sign-in completed .*inputs found: password\./)
-  assert.equal(refused.remediation[0].command, `kovo persona remove bob --project ${PROJECT_ID} --json`)
+  assert.equal(
+    refused.remediation[0].command,
+    `kovo persona remove bob --project ${PROJECT_ID} --json`,
+  )
 })
 
 test('persona remove resolves the handle to its id; an unknown handle is a usage envelope', async t => {

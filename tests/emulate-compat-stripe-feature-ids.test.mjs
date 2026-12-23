@@ -23,7 +23,10 @@ test('every route the Stripe layer serves maps to a feature id the fake declares
   for (const r of routes) {
     const route = `${r.method} ${r.pattern.join('/')}`
     assert.equal(typeof r.feature, 'string', route)
-    assert.ok(working.has(r.feature), `${route} -> ${r.feature} is not a working vendor.features id`)
+    assert.ok(
+      working.has(r.feature),
+      `${route} -> ${r.feature} is not a working vendor.features id`,
+    )
   }
 })
 

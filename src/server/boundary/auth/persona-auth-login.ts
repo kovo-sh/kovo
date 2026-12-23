@@ -80,7 +80,9 @@ async function firstReached(
   timeoutMs: number,
 ): Promise<boolean> {
   return await Promise.any(
-    waits.map(w => page.locator(w.selector).first().waitFor({ state: w.state, timeout: timeoutMs })),
+    waits.map(w =>
+      page.locator(w.selector).first().waitFor({ state: w.state, timeout: timeoutMs }),
+    ),
   ).then(
     () => true,
     () => false,
@@ -300,11 +302,7 @@ export async function browserLoginStrategy(
         await submit(page, emailSelector)
         step = 'identifier'
         // The next step is the password page, or an email-code page for a passwordless identifier.
-        await firstReached(
-          page,
-          [renders(passwordSelector), renders(OTP_INPUT)],
-          deps.timeoutMs,
-        )
+        await firstReached(page, [renders(passwordSelector), renders(OTP_INPUT)], deps.timeoutMs)
       }
     }
 
