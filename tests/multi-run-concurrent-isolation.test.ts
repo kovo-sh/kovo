@@ -39,8 +39,11 @@ import {
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, LabRunner } from '../src/server/lab-runner.ts'
 import {
-  freezePgServerS0,
-  inspectPgServerSpec,
+  freezeServerS0,
+  inspectClonedServerSpec,
+} from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import {
+  PG_ADAPTER,
   startForkPgIsolation,
   stopForkPgIsolation,
   type ForkPgLedger,
@@ -400,13 +403,13 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
   const fork = async (tag: Tag) => {
     const runId = ledgers[tag].runId
     const signal = AbortSignal.timeout(5_000)
-    const spec = await inspectPgServerSpec(exec, {
+    const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, {
       live: LIVE,
       networkName: LIVE_NET,
       fronts: () => [],
       signal,
     })
-    const s0 = await freezePgServerS0(io, { runId, spec, identities: [LIVE], signal })
+    const s0 = await freezeServerS0(PG_ADAPTER, io, { runId, spec, identities: [LIVE], signal })
     const iso = await startForkPgIsolation(
       io,
       { runId, servers: [s0], peers: [], resolver: ENGINE, readyTimeoutMs: 2_000, signal },
