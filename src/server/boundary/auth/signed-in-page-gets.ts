@@ -22,7 +22,8 @@ function isPageOrData(resourceType: string | undefined): boolean {
 /**
  * URLs of the `GET`s answered `2xx` after the sign-in, each once, in page order. `typed` are the values Kovo entered into
  * the sign-in form: the first accepted request that carries one is the sign-in. Empty when no captured request does. A
- * `GET` the signed-out page was already answered `2xx` on is public (or serves any visitor) and is left out.
+ * `GET` the signed-out page was already answered `2xx` on comes last: it is often public, but may also answer a visitor
+ * with an empty user, which only the comparison can tell.
  */
 export function signedInPageGets(
   exchanges: readonly CapturedExchange[],
@@ -40,7 +41,8 @@ export function signedInPageGets(
       signInSent ||= (exchange.status ?? 0) < 400
     }
   }
-  return [...signedIn].filter(url => !signedOut.has(url))
+  const urls = [...signedIn]
+  return [...urls.filter(url => !signedOut.has(url)), ...urls.filter(url => signedOut.has(url))]
 }
 
 /**

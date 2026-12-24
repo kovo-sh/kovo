@@ -10,6 +10,7 @@ import { X509Certificate } from 'node:crypto'
 import type { z } from 'zod'
 import type { LabVendorRoutes, registerLabVendorRoutesSchema } from '../../../domain.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
+import { forgetUndecidedChecks } from './persona-sign-in-check.ts'
 
 const NO_ROUTES: LabVendorRoutes = Object.freeze({ kind: 'none' })
 
@@ -24,7 +25,10 @@ function assertLabCa(caPem: string): void {
   if (!cert.ca) throw new Error('The lab CA certificate is not a CA certificate.')
 }
 
-/** `kovo lab boot`: replace the project's faked vendor routes. Returns the routed host names. */
+/**
+ * `kovo lab boot`: replace the project's faked vendor routes. Returns the routed host names. Every boot registers them, so
+ * this is also where the server learns of a new boot ({@link forgetUndecidedChecks}).
+ */
 export function registerLabVendorRoutes(
   storage: Store,
   input: z.output<typeof registerLabVendorRoutesSchema>,
@@ -39,6 +43,7 @@ export function registerLabVendorRoutes(
     const routes: LabVendorRoutes = input.routes
     if (routes.kind === 'gate' && routes.caPem !== null) assertLabCa(routes.caPem)
     storage.boundaryRows.setProjectLabVendorRoutes(project.id, routes)
+    forgetUndecidedChecks(storage, project.id)
     const hosts = routes.kind === 'gate' ? routes.hosts.map(h => h.host) : []
     storage.event(
       null,

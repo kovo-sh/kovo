@@ -4,7 +4,7 @@
 
 /**
  * @typedef {import('./persona-scan.mjs').PersonaView} PersonaView
- * @typedef {'ok' | 'inconclusive' | 'error'} TestStatus
+ * @typedef {'ok' | 'inconclusive' | 'rate_limited' | 'error'} TestStatus
  * @typedef {{ text: string, command: string | null }} Fix
  * @typedef {{ message: string, fixes: Fix[] }} Said
  * @typedef {(handles: string[]) => Said} Say the message and fixes for the accounts that share them; any fact that differs
@@ -61,6 +61,13 @@ function reportOne({ persona, status, check, say, note, duplicateOf }, projectId
 }
 
 /**
+ * The status of several accounts: a failure first, then a wait (naming another request signs in again, which a throttled
+ * app would refuse), then a check that needs another request. @param {TestedPersona[]} tested @returns {TestStatus}
+ */
+const worstOf = tested =>
+  /** @type {const} */ (['error', 'rate_limited', 'inconclusive']).find(status => tested.some(t => t.status === status)) ?? 'ok'
+
+/**
  * One account answers `data.check`; several answer `data.checks`, one entry each, with every group's words in the message.
  * @param {TestedPersona[]} tested @param {string} projectId
  * @param {'terminal' | 'envelope'} reader an envelope has each account's note in its entry; a terminal prints it as a line
@@ -89,7 +96,7 @@ export function personaTestReport(tested, projectId, reader) {
   const notes = noted.map(({ note }) => note.message.trim())
   const lines = [count + sessions + same, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : [])]
   return {
-    status: failed.length === 0 ? 'ok' : failed.some(({ status }) => status === 'error') ? 'error' : 'inconclusive',
+    status: worstOf(tested),
     message: lines.join(reader === 'terminal' ? '\n' : ' '),
     data: {
       projectId,

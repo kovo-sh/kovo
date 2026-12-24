@@ -145,7 +145,7 @@ const limited = retryAfterSec => ({
 test('one throttled account is reported with its wait and never asks for a new secret', async t => {
   const r = await personaTest(t, ['ada'], [limited(60)])
   const env = JSON.parse(r.stdout)
-  assert.equal(r.code, 1)
+  assert.deepEqual([r.code, env.status], [11, 'rate_limited'])
   assert.deepEqual(r.timeline, ['ada'])
   assert.deepEqual([env.data.check.outcome, env.data.check.retryAfterSec], ['rate_limited', 60])
   assert.match(env.data.message, /was not checked \(rate_limited\).*HTTP 429.*Keep the persona/)
@@ -182,7 +182,7 @@ test('an account still throttled after the wait it was given is reported, and th
   const answers = [limited(10), limited(20), signedIn]
   const r = await personaTest(t, ['ada', 'bob'], answers, false)
   assert.deepEqual(r.timeline, ['ada', 10_000, 'ada', 20_000, 'bob'])
-  assert.equal(r.code, 1)
+  assert.equal(r.code, 11)
   assert.match(
     r.stderr,
     /1 of 2 personas sign in; not ada\.\nPersona ada was not checked \(rate_limited\)/,

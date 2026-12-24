@@ -1,5 +1,5 @@
 /**
- * `kovo.agent/v1` exit algebra (c58 M1): one closed, bijective `status <-> exitCode` table over `0..10` shared by every
+ * `kovo.agent/v1` exit algebra (c58 M1): one closed, bijective `status <-> exitCode` table over `0..11` shared by every
  * agent-facing `kovo` command, so a calling agent (or CI) can branch on the process exit code alone and the JSON
  * envelope's `status` can never disagree with it.
  *
@@ -21,6 +21,8 @@ export const AGENT_EXIT_CODES = {
   interrupted: 9,
   /** Not a failure: the app is chosen and the agent writes its lab file next. */
   lab_file_needed: 10,
+  /** Not a failure: the app is throttling sign-ins; wait, then run the same test again. */
+  rate_limited: 11,
 } as const
 
 export type AgentExitStatus = keyof typeof AGENT_EXIT_CODES

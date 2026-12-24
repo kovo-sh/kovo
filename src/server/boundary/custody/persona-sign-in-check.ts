@@ -52,6 +52,29 @@ export function saveCheckRequest(
   storage.boundaryRows.updateProjectPersona(projectId, personaId, patch)
 }
 
+/**
+ * What makes two checks of a persona the same (`PersonaSignInCheck.undecided`): the app, the request, and whether anyone
+ * chose it (an unnamed check also tries the signed-in page's own requests).
+ */
+export const undecidedCheckKey = (
+  app: URL,
+  chosenBy: 'named' | 'default',
+  request: PersonaCheckRequest,
+): string =>
+  JSON.stringify([
+    ...[app.origin, chosenBy, request.method, request.path],
+    ...(request.method === 'POST' ? [request.body] : []),
+  ])
+
+/** A new lab boot may answer differently: the next check of each of the project's personas may sign in again. */
+export function forgetUndecidedChecks(storage: Store, projectId: string): void {
+  for (const { id, signInCheck } of storage.boundaryRows.listProjectPersonaRows(projectId)) {
+    if (signInCheck?.undecided === undefined) continue
+    const { undecided: _settled, ...check } = signInCheck
+    recordPersonaSignInCheck(storage, projectId, id, check)
+  }
+}
+
 /** Record (replace) the persona's last sign-in check. */
 export function recordPersonaSignInCheck(
   storage: Store,

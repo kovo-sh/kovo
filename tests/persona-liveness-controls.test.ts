@@ -1,8 +1,8 @@
 /**
  * `kovo persona test` never reports a dead session as signed in (loopback app, no Chromium, a fake server function table
  * for the CLI):
- *   - a page that answers every request differently proves nothing, `GET` or `POST`: the check is inconclusive, and a held
- *     session it cannot confirm is replaced by a fresh sign-in;
+ *   - a page that answers every request differently proves nothing, `GET` or `POST`: the check is inconclusive, and stays so
+ *     for the session its own sign-in left undecided;
  *   - a stable page is confirmed as before, and a held session it confirms is reused;
  *   - the envelope and the text say which of the two happened;
  *   - a throttled sign-in quotes the app and never names a secret an account does not have;
@@ -115,12 +115,12 @@ test('a page whose every answer differs never confirms a session, live or dead, 
     )
     assert.match(live.authHint, /answers every request differently, signed in or not/)
 
-    // The held session is dead and the page cannot say so: Kovo signs in again instead of trusting it.
+    // The held session is dead and the page cannot say so: never `ok`, and no sign-in for the same answer either.
     site.signOutEveryone()
     const before = site.signIns()
     const dead = await site.check(request)
-    assert.deepEqual([dead.outcome, dead.session], ['inconclusive', 'signed_in'], dead.authHint)
-    assert.ok(site.signIns() > before)
+    assert.deepEqual([dead.outcome, dead.session], ['inconclusive', 'reused'], dead.authHint)
+    assert.equal(site.signIns(), before)
   }
 })
 
@@ -149,7 +149,7 @@ test('a stable page confirms the session: held ones are reused, a dead one is re
 
 const answer = (body: string, over: Partial<CheckAnswer> = {}): CheckAnswer => ({
   ...{ status: 200, redirectPath: null, body: { kind: 'complete', text: body } },
-  ...{ throttled: false, ...over },
+  ...{ throttled: null, ...over },
 })
 
 /** The comparison of `first` with scripted later answers, in the order the app is asked for them. */
@@ -214,7 +214,10 @@ test('a difference counts only where repeated signed-out answers agree', async (
     'varies',
   )
   // A throttled or cut-short control is no answer.
-  const throttled = answer('', { status: 429, throttled: true })
+  const throttled = answer('', {
+    status: 429,
+    throttled: { status: 429, retryAfterSec: null },
+  })
   assert.equal(await compared(mine, [['out', throttled]]), 'unreadable')
   assert.equal(
     await compared(mine, [

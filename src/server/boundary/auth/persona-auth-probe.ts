@@ -2,9 +2,9 @@
  * Persona sign-in probe (`testPersonaAuth`): replays one persona's custody against an allowlisted origin through the
  * request broker, follows at most one same-origin non-login redirect, and compares the answer with repeated signed-out
  * ones (`signed-out-differential.ts`), so a public shell, or a page whose every answer differs, is `inconclusive` instead
- * of a false-green sign-in. When nobody named a check page, a `GET` the signed-in page sent itself that the app refuses
- * signed out replaces it. Every verdict is recorded on the persona (`PersonaSignInCheck`): account coverage counts only
- * accounts whose last check was `ok`.
+ * of a false-green sign-in. When nobody named a check page, a `GET` the signed-in page sent itself that passes the same
+ * comparison replaces it. A check a fresh sign-in left `inconclusive` never signs in again for the same answer. Every
+ * verdict is recorded on the persona (`PersonaSignInCheck`): account coverage counts only accounts whose last check was `ok`.
  */
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaVerifyRequest } from '../../../domain.ts'
@@ -14,6 +14,7 @@ import {
   recordPersonaSignInCheck,
   saveCheckRequest,
   storedCheckRequestOf,
+  undecidedCheckKey,
 } from '../custody/persona-sign-in-check.ts'
 import type { PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
 import { accountKeysOf, checkWire, namedCheckRequest } from './persona-check-request.ts'
@@ -30,7 +31,6 @@ import { PersonaRateLimitedError } from './persona-auth-types.ts'
 import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import { calibrationForRequest } from './session-liveness.ts'
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
-import { isAuthRefusal } from './issued-session-header-proof.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
 import { witnessPathsOn } from './signed-in-page-gets.ts'
 import { checkAnswer, compareSignedOut, describeDifferential } from './signed-out-differential.ts'
@@ -86,6 +86,8 @@ interface PersonaAuthTestInput {
   /** The page to open; `request` names a `POST` to send instead (never both). */
   path?: string | undefined
   request?: PersonaVerifyRequest | undefined
+  /** Sign in again even when Kovo holds a session. */
+  fresh?: boolean | undefined
 }
 
 interface PersonaAuthTestResult {
@@ -121,6 +123,10 @@ interface PendingCheck {
   accountKeys: string[]
   /** The request to save with the persona when the check passes; null for the default or already saved one. */
   save: PersonaCheckRequest | null
+  /** `undecidedCheckKey` of the check; null until its request is known. */
+  key: string | null
+  /** The last sign-in made for this same check left it undecided, and nothing changed since. */
+  undecidedBefore: boolean
 }
 
 /** Everything one check asks the app with: the persona, its page, and the one deadline and kill switch over it. */
@@ -163,6 +169,9 @@ const CHECK_REQUEST = {
   disableAutoReauth: true,
 } as const
 
+const STILL_UNDECIDED =
+  'nothing changed since the last sign-in for this check, so Kovo did not sign in again: name another request to check'
+
 const APP_ROOT: PersonaCheckRequest = { method: 'GET', path: '/' }
 
 /**
@@ -182,8 +191,14 @@ export async function testPersonaAuth(
     request: named ?? APP_ROOT,
     accountKeys: [],
     save: named ?? null,
+    ...{ key: null, undecidedBefore: false },
   }
-  const record = (outcome: PersonaAuthTestOutcome, checkedPath: string, status: number | null) =>
+  const record = (
+    outcome: PersonaAuthTestOutcome,
+    checkedPath: string,
+    status: number | null,
+    undecided: string | null,
+  ) =>
     recordPersonaSignInCheck(storage, input.projectId, input.personaId, {
       outcome,
       path: checkedPath,
@@ -191,18 +206,30 @@ export async function testPersonaAuth(
       ...(check.request.method === 'POST' ? { request: check.request } : {}),
       checkedAt: Date.now(),
       accountKeys: outcome === 'ok' ? check.accountKeys : [],
+      ...(undecided === null ? {} : { undecided }),
     })
   try {
     const result = await probePersonaAuth(storage, broker, input, named, check, personaAuth)
-    record(result.outcome, result.path, result.status)
+    record(result.outcome, result.path, result.status, stillUndecided(result, check))
     if (result.outcome === 'ok' && check.save !== null)
       saveCheckRequest(storage, input.projectId, input.personaId, result.origin, check.save)
     return result
   } catch (err) {
     // A tripped kill switch says nothing about the account; any other error is a sign-in that did not work.
-    if (!(err instanceof KillSwitchTrippedError)) record('failed', check.request.path, null)
+    if (!(err instanceof KillSwitchTrippedError)) record('failed', check.request.path, null, null)
     throw err
   }
+}
+
+/** The key of a check its own sign-in left undecided; a throttled look at that same session changes nothing. */
+function stillUndecided(
+  { outcome, session }: PersonaAuthTestResult,
+  { key, undecidedBefore }: PendingCheck,
+): string | null {
+  const undecided =
+    (outcome === 'inconclusive' && session !== null) ||
+    (outcome === 'rate_limited' && session === 'reused' && undecidedBefore)
+  return undecided ? key : null
 }
 
 async function probePersonaAuth(
@@ -231,7 +258,12 @@ async function probePersonaAuth(
 
   const chosen = named ?? storedCheckRequestOf(storage, project.id, persona.id, origin)
   const request = chosen ?? APP_ROOT
+  const checkPage = chosen === undefined ? 'default' : 'named'
   check.request = request
+  check.key = undecidedCheckKey(new URL(origin), checkPage, request)
+  check.undecidedBefore =
+    storage.boundaryRows.findProjectPersona(project.id, persona.id)?.signInCheck?.undecided ===
+    check.key
   if (request.method === 'POST' && !allowsLocalLab(project))
     return {
       ...{ ok: false, outcome: 'refused', origin, path: request.path, method: request.method },
@@ -247,12 +279,12 @@ async function probePersonaAuth(
   const ksBound = ks.bindSignal(controller.signal, tenantId)
   const scope: CheckScope = {
     ...{ storage, broker, project, resolved, persona, origin, request, check },
-    checkPage: chosen === undefined ? 'default' : 'named',
+    checkPage,
     signal: ksBound.signal,
   }
   try {
     if (persona.authKind !== 'login') return await checkSession(scope, { kind: 'stored' })
-    const held = await checkHeldSession(scope)
+    const held = input.fresh === true ? null : await checkHeldSession(scope)
     if (held !== null) return held
     const signIn = await signInAgain(
       scope,
@@ -272,7 +304,8 @@ async function probePersonaAuth(
 /**
  * Check the session Kovo already holds before any new sign-in (each one counts against the app's own sign-in limits).
  * Only the app's answer decides: `ok` is the verdict, and so is a throttled page, where signing in again would only add
- * to the limit; null for no held session, or one the app did not provably accept (an `inconclusive` one may be dead).
+ * to the limit; null for no held session, or one the app did not provably accept (an `inconclusive` one may be dead). An
+ * `inconclusive` answer is the verdict only when the last sign-in for this same check ended there too: another would.
  */
 async function checkHeldSession(scope: CheckScope): Promise<PersonaAuthTestResult | null> {
   const { broker, persona, project, resolved, signal } = scope
@@ -283,6 +316,8 @@ async function checkHeldSession(scope: CheckScope): Promise<PersonaAuthTestResul
       kind: 'reused',
       hint: describeHeldSession(session.adapterUsed),
     })
+    if (result.outcome === 'inconclusive' && scope.check.undecidedBefore)
+      return { ...result, authHint: `${result.authHint} · ${STILL_UNDECIDED}` }
     return result.outcome === 'ok' || result.outcome === 'rate_limited' ? result : null
   } catch (err) {
     broker.getKillSwitch().assertAllowed(project.tenantId ?? null)
@@ -424,9 +459,8 @@ function checkGrant({ project, resolved, persona, origin }: CheckScope) {
 
 /**
  * The verdict of an unnamed check whose default page cannot tell signed in from signed out (`signedOut`: why), from the
- * signed-in page's own `GET`s: the first one the app refuses without the session (`401` or a login redirect, never a
- * `400` or `403`) and answers `2xx` with it is the check page. Null when none does, the app throttles, or the check ran
- * out of time.
+ * signed-in page's own `GET`s: the first one that passes the comparison a named page must pass (`compareSignedOut`) is the
+ * check page. Null when none does, the app throttles, or the check ran out of time.
  */
 async function checkOnPageGet(
   scope: CheckScope,
@@ -435,24 +469,16 @@ async function checkOnPageGet(
 ): Promise<PersonaAuthTestResult | null> {
   const { broker, project, persona, origin, signal, check } = scope
   const initialPath = scope.request.path
-  const grant = checkGrant(scope)
+  const { secrets } = checkGrant(scope)
   const paths = witnessPathsOn(
     signIn.pageGets,
     origin,
     initialPath,
-    path => redact(path, grant.secrets) === path,
+    path => redact(path, secrets) === path,
   )
   for (const path of paths) {
     const request: PersonaCheckRequest = { method: 'GET', path }
     try {
-      const refusal = await broker.executeHttp(
-        { origin, ...checkWire(request, new URL(origin), companions(scope)), ...CHECK_REQUEST },
-        grant,
-        signal,
-      )
-      const { status, respHeaders } = refusal
-      if (rateLimitAnswer(status, Object.entries(respHeaders), Date.now()) !== null) return null
-      if (!isAuthRefusal(status, respHeaders, `${origin}${path}`)) continue
       const result = await checkSession({ ...scope, request }, signIn)
       if (result.outcome === 'rate_limited') return null
       // A redirect the check followed is another page's answer, not this one's.
@@ -472,7 +498,7 @@ async function checkOnPageGet(
           type: 'auth.page_get_check.failed',
           persona: persona.handle,
           path,
-          reason: redact(reason, grant.secrets),
+          reason: redact(reason, secrets),
         }),
       )
       if (signal.aborted) return null
@@ -616,7 +642,7 @@ async function checkSession(
           loginUrl,
         })
 
-  const limited = rateLimitAnswer(res.status, Object.entries(res.respHeaders), Date.now())
+  let limited = rateLimitAnswer(res.status, Object.entries(res.respHeaders), Date.now())
   const hints: string[] = []
   if (limited !== null)
     hints.push(
@@ -662,11 +688,13 @@ async function checkSession(
         signedOut: () => askAgain(scope, {}, authRedirectPath),
       })
       ok = compared.kind === 'differs'
-      inconclusive = !ok
+      // The page was answered with the session, but the app throttled the comparison: a wait settles it, not a new request.
+      if (compared.kind === 'unreadable' && compared.why === 'throttled') limited = compared.limit
+      inconclusive = !ok && limited === null
       signedOut = compared.kind === 'unreadable' ? null : compared.kind
       hints.push(
         describeDifferential(compared, {
-          ...{ method, initialPath, effectivePath, status: res.status },
+          ...{ method, app: new URL(origin), initialPath, effectivePath, status: res.status },
           mediaType: res.mediaType,
           signedInHere: session.kind !== 'stored',
           scrub: text => redact(text, secrets),

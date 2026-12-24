@@ -274,6 +274,7 @@ export const testPersonaAuthAction = createServerFn({ method: 'POST' })
       value => value === undefined || (value.length > 0 && !/[\t\r\n\\]/.test(value)),
     ),
     request: personaVerifyRequestSchema.optional(),
+    fresh: z.boolean().default(false),
   }).refine(v => v.path === undefined || v.request === undefined, 'Name a path or a request to check, not both.'))
   .handler(({ data }) => personasRpc.checkPersonaAuth(actionContext(), data))
 
