@@ -17,6 +17,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
+import { sha256Hex, signatureV4 } from '../assets/emulate-compat/s3/signature.mjs'
 import { locateLine } from './lab-compose-policy.mjs'
 import { EMULATE_CONTEXT, writeEmulateBuildContext } from './lab-emulate-layer.mjs'
 import { entryNetwork } from './lab-entry.mjs'
@@ -31,10 +32,14 @@ import { ensureLabGitignore } from './lab-repo-config.mjs'
  * @typedef {import('./lab-entry.mjs').EntryNetwork} EntryNetwork
  * @typedef {'http' | 'slack'} EmulateRefusal how a service says no to a credential: `http` answers 401/403; `slack`
  *   is Slack's Web API, which answers HTTP 200 `{ ok: false, error: 'invalid_auth' }`
- * @typedef {{ method: 'GET' | 'POST', path: string, prefix: string, refusal: EmulateRefusal }} EmulateProbeRoute
- * @typedef {EmulateProbeRoute & { composeService: string, network: EntryNetwork, service: string, port: number }}
- *   EmulateProbe one Emulate service to probe: `composeService` is the lab service running Emulate, `service` the
- *   Emulate service name, `port` its pinned seed port
+ * @typedef {{ kind: 'bearer', prefix: string } | { kind: 'aws_signature', keyIdEnv: string }} ProbeCredential how a
+ *   service takes its credential: a bearer key of the vendor's shape, or an AWS Signature V4 made with an access key
+ *   whose id the sidecar's `keyIdEnv` variable holds
+ * @typedef {{ method: 'GET' | 'POST', path: string, credential: ProbeCredential, refusal: EmulateRefusal }}
+ *   EmulateProbeRoute
+ * @typedef {EmulateProbeRoute & { composeService: string, network: EntryNetwork, service: string, port: number,
+ *   env: Record<string, string> }} EmulateProbe one Emulate service to probe: `composeService` is the lab service
+ *   running Emulate (`env` its environment), `service` the Emulate service name, `port` its pinned seed port
  * @typedef {{ violations: LabViolation[], probes: EmulateProbe[], services: string[] }} EmulateCheck `services`: every
  *   Emulate service name the lab's sidecars run (`--service`), sorted; `probes` is complete only when
  *   `violations` is empty
@@ -50,23 +55,25 @@ const SEED_SHOWN = '.kovo/emulate.config.json'
 const SEED_TOKENS_KEY = 'tokens'
 /**
  * The Emulate services Kovo allows, each with one route that needs a credential (read from emulate@0.15.0's sources).
- * Every one takes `Authorization: Bearer <credential>`; `prefix` gives the random credential the vendor's key shape, so
- * a service that only checks the shape cannot pass. A service missing here is refused: Kovo never assumes it safe.
+ * A bearer `prefix` gives the random credential the vendor's key shape, so a service that only checks the shape cannot
+ * pass; S3 is asked with a made-up access key, and with the lab's own key id signed with a made-up secret. A service
+ * missing here is refused: Kovo never assumes it safe.
  * @type {Readonly<Record<string, EmulateProbeRoute>>}
  */
 const EMULATE_PROBE_ROUTES = Object.freeze({
-  clerk: { method: 'GET', path: '/v1/users', prefix: 'sk_test_', refusal: 'http' },
-  github: { method: 'GET', path: '/user', prefix: 'ghp_', refusal: 'http' },
-  slack: { method: 'POST', path: '/api/auth.test', prefix: 'xoxb-', refusal: 'slack' },
-  stripe: { method: 'GET', path: '/v1/customers', prefix: 'sk_test_', refusal: 'http' },
+  aws: { method: 'GET', path: '/', credential: { kind: 'aws_signature', keyIdEnv: 'KOVO_S3_ACCESS_KEY_ID' }, refusal: 'http' },
+  clerk: { method: 'GET', path: '/v1/users', credential: { kind: 'bearer', prefix: 'sk_test_' }, refusal: 'http' },
+  github: { method: 'GET', path: '/user', credential: { kind: 'bearer', prefix: 'ghp_' }, refusal: 'http' },
+  slack: { method: 'POST', path: '/api/auth.test', credential: { kind: 'bearer', prefix: 'xoxb-' }, refusal: 'slack' },
+  stripe: { method: 'GET', path: '/v1/customers', credential: { kind: 'bearer', prefix: 'sk_test_' }, refusal: 'http' },
 })
 /**
- * `node -e` probe run inside the Kovo server container: one request carrying the bogus bearer credential, printing
+ * `node -e` probe run inside the Kovo server container: one request with the bogus credential's headers, printing
  * `{ status, ok, error }` (`ok` / `error` from a JSON body, else null). Redirects are not followed.
  */
 const PROBE_SCRIPT =
-  'const[u,m,t,ms]=process.argv.slice(1);' +
-  'fetch(u,{method:m,headers:{authorization:"Bearer "+t},redirect:"manual",signal:AbortSignal.timeout(Number(ms))})' +
+  'const[u,m,h,ms]=process.argv.slice(1);' +
+  'fetch(u,{method:m,headers:JSON.parse(h),redirect:"manual",signal:AbortSignal.timeout(Number(ms))})' +
   '.then(async r=>{let b=null;try{b=await r.json()}catch{}' +
   'console.log(JSON.stringify({status:r.status,ok:typeof b?.ok==="boolean"?b.ok:null,' +
   'error:typeof b?.error==="string"?b.error:null}))},' +
@@ -220,11 +227,23 @@ export function checkEmulateLab(model, { root, hostRoot, text }) {
     }
     for (const problem of seedProblems(read.seed, listed))
       out.push({ service: name, path: `${SEED_SHOWN} ${problem.key}`, problem: problem.problem, fix: problem.fix, line: null })
+    const env = svc.environment ?? {}
     for (const service of listed) {
       const route = EMULATE_PROBE_ROUTES[service]
+      if (route?.credential.kind === 'aws_signature' && !env[route.credential.keyIdEnv]) {
+        const { keyIdEnv } = route.credential
+        add(
+          'environment',
+          `runs Emulate's ${service} without ${keyIdEnv}, the access key its S3 fake checks requests against`,
+          `List \`"vendors": { "${service}": { "uses": [...] } }\` in .kovo/lab.json and pass ${keyIdEnv} and ` +
+            'KOVO_S3_SECRET_ACCESS_KEY to this service (`KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}`).',
+          ['environment'],
+        )
+        continue
+      }
       const port = read.seed[service]?.port
       if (route !== undefined && network !== null && validPort(port))
-        probes.push({ ...route, composeService: name, network, service, port })
+        probes.push({ ...route, composeService: name, network, service, port, env })
     }
   }
   return { violations: out, probes, services: [...emulated].sort() }
@@ -302,7 +321,7 @@ const validPort = port => Number.isInteger(port) && port > 0 && port < 65536
  * @param {string} hostRoot
  * @returns {{ kind: 'seed', seed: Record<string, any> } | { kind: 'problem', problem: string, fix: string }}
  */
-function readSeed(hostRoot) {
+export function readSeed(hostRoot) {
   const file = join(hostRoot, ...SEED_FILE)
   if (!existsSync(file) || !statSync(file).isFile())
     return { kind: 'problem', problem: `${SEED_SHOWN} does not exist`, fix: 'Write the Emulate seed as JSON there.' }
@@ -383,8 +402,8 @@ export async function probeEmulateCredentials(ctx, engine, { kovoId, project, pr
       return fail('kovo', `Kovo could not read ${where}, so it cannot check Emulate's ${service}.`)
     }
     const url = `http://${ip.includes(':') ? `[${ip}]` : ip}:${port}${path}`
-    const credential = `${probe.prefix}kovo_bogus_${randomBytes(18).toString('hex')}`
-    const verdict = await bogusVerdict(ctx, engine, kovoId, url, method, credential, probe.refusal, deadline)
+    const verdict = await firstUnrefused(bogusHeaders(probe, url, ctx.now()), headers =>
+      bogusVerdict(ctx, engine, kovoId, url, method, headers, probe.refusal, deadline))
     const asked = `${method} ${path} on port ${port}`
     switch (verdict.kind) {
       case 'refused':
@@ -410,16 +429,57 @@ export async function probeEmulateCredentials(ctx, engine, { kovoId, project, pr
   return { kind: 'refuses_bogus' }
 }
 
+/** A random value Kovo never seeded. */
+const bogusValue = () => `kovo_bogus_${randomBytes(18).toString('hex')}`
+
+/**
+ * The header sets of every bogus credential one service is asked with.
+ * @param {EmulateProbe} probe @param {string} url @param {number} now @returns {Record<string, string>[]}
+ */
+function bogusHeaders({ credential, env, method, path }, url, now) {
+  switch (credential.kind) {
+    case 'bearer':
+      return [{ authorization: `Bearer ${credential.prefix}${bogusValue()}` }]
+    case 'aws_signature':
+      return [bogusValue(), env[credential.keyIdEnv]].map(keyId => {
+        const amzDate = new Date(now).toISOString().replace(/[-:]|\.\d+/g, '')
+        const payload = sha256Hex('')
+        const signed = { host: new URL(url).host, 'x-amz-content-sha256': payload, 'x-amz-date': amzDate }
+        const signedHeaders = Object.keys(signed)
+        const request = { method, path, search: '', headers: new Headers(signed) }
+        const { scope, signature } = signatureV4({ request, signedHeaders, payload, amzDate, region: 'us-east-1', secret: bogusValue() })
+        const { host: _sentByFetch, ...headers } = signed
+        const parts = [`Credential=${keyId}/${scope}`, `SignedHeaders=${signedHeaders.join(';')}`, `Signature=${signature}`]
+        return { ...headers, authorization: `AWS4-HMAC-SHA256 ${parts.join(', ')}` }
+      })
+    default:
+      throw new Error(`unexpected probe credential ${JSON.stringify(credential)}`)
+  }
+}
+
+/**
+ * Ask with each bogus credential in turn: the first answer that is not a refusal, else `refused`.
+ * @template {{ kind: string }} V
+ * @param {Record<string, string>[]} attempts @param {(headers: Record<string, string>) => Promise<V>} ask
+ */
+async function firstUnrefused(attempts, ask) {
+  for (const headers of attempts) {
+    const verdict = await ask(headers)
+    if (verdict.kind !== 'refused') return verdict
+  }
+  return { kind: /** @type {const} */ ('refused') }
+}
+
 /**
  * One service's answer to the bogus credential.
  * @returns {Promise<{ kind: 'refused' } | { kind: 'accepted', status: number } | { kind: 'unproven', reason: string }>}
  */
-async function bogusVerdict(ctx, engine, kovoId, url, method, credential, refusal, deadline) {
+async function bogusVerdict(ctx, engine, kovoId, url, method, headers, refusal, deadline) {
   for (let attempt = 0; ; attempt++) {
     const remaining = deadline - ctx.now()
     if (remaining <= 0 && attempt > 0) break
     const res = await engine.docker(
-      ['exec', kovoId, 'node', '-e', PROBE_SCRIPT, url, method, credential, String(LAB_PROBE_ATTEMPT_TIMEOUT_MS)],
+      ['exec', kovoId, 'node', '-e', PROBE_SCRIPT, url, method, JSON.stringify(headers), String(LAB_PROBE_ATTEMPT_TIMEOUT_MS)],
       { timeoutMs: Math.max(remaining, LAB_PROBE_ATTEMPT_TIMEOUT_MS) },
     )
     const answer = res.code === 0 ? parseAnswer(res.stdout) : null

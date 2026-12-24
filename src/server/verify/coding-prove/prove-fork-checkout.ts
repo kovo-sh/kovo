@@ -9,7 +9,7 @@ import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forka
 import { assertInvariant, InvariantViolationError } from '../../core/fx/assert-invariant.ts'
 import { redact } from '../../redact.ts'
 import { maskDsnUserinfo, maskSqlLiterals } from '../../runtime/lab/log-sanitizer.ts'
-import { disposeExploreFork, forkErrorText } from './prove-explore-fork-warm.ts'
+import { forkErrorText } from './prove-explore-fork-warm.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { ProveForkUniverse } from './prove-host-ports.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -86,57 +86,17 @@ export const hasServedFork = (core: Pick<ProveHostCore, 'forkUniverse'>): boolea
   forkedUniverses.has(core.forkUniverse)
 
 /**
- * Whether the run's target can fork: it already did, or a trial checkout (disposed at once) serves one. Only the
- * target's own attestation says no; a failed or aborted checkout counts as forkable, so a live write it guards fails
- * closed.
+ * Run `work` with the round clock paused (`holdForForkWait`): a cold freeze + container start is host wait, not script
+ * time, so it never aborts the round as `sandbox_timeout`.
  */
-export async function targetIsForkable(
-  core: ForkCheckoutCore,
-  state: Pick<RoundState, 'signal' | 'clock'>,
-): Promise<boolean> {
-  if (hasServedFork(core)) return true
-  const trial = await checkoutFork(core, state)
-  switch (trial.kind) {
-    case 'unforkable':
-      return false
-    case 'failed':
-      return true
-    case 'forked':
-      await disposeExploreFork(trial.fork, core.onCounter)
-      return true
-    default:
-      return assertNever(trial, 'ForkCheckout')
-  }
-}
-
-/**
- * Check out one fresh fork of `S_0` (a failed launch is `failed` with its message, never a bare throw). The round
- * clock is paused while the fork boots (`holdForForkWait`): a cold freeze + container start is host wait, not script
- * time, so it never aborts the round as `sandbox_timeout`; the round's own deadline bounds everything after. A fork whose
- * dial is the live target itself isolates nothing: it is disposed and `failed` (`fork_dials_live_target`).
- */
-export async function checkoutFork(
-  core: ForkCheckoutCore,
-  state: Pick<RoundState, 'signal' | 'clock'>,
-): Promise<ForkCheckout> {
-  const universe = core.forkUniverse
-  const signal = effectiveRoundSignal(state.signal)
+async function heldForForkWait<T>(
+  core: Pick<ProveHostCore, 'onCounter'>,
+  state: Pick<RoundState, 'clock'>,
+  work: () => Promise<T>,
+): Promise<T> {
   const release = state.clock.holdForForkWait()
   try {
-    if (universe.kind !== 'bound') return await refusedCheckout(universe, universe.reason, signal)
-    const outcome = await universe.port.fork(signal)
-    if (outcome.kind !== 'forked')
-      return await refusedCheckout(universe, redactedForkReason(outcome.reason), signal)
-    const { fork } = outcome
-    const isolated = new URL(fork.origin).origin !== new URL(core.targetOrigin).origin
-    if (!isolated) await fork.dispose()
-    assertInvariant(isolated, 'prove_fork.dial_isolated_from_live_target', { forkId: fork.forkId })
-    if (!isolated) return { kind: 'failed', reason: 'fork_dials_live_target' }
-    forkedUniverses.add(universe)
-    return outcome
-  } catch (err) {
-    if (err instanceof InvariantViolationError) throw err
-    return { kind: 'failed', reason: checkoutFailureReasonOf(err, signal) }
+    return await work()
   } finally {
     const credit = release()
     if (credit.creditedMs > 0)
@@ -144,4 +104,58 @@ export async function checkoutFork(
     if (credit.uncreditedMs > 0)
       core.onCounter?.(`${FORK_COUNTER}.checkout_wait_credit_exhausted_ms`, credit.uncreditedMs)
   }
+}
+
+/**
+ * Whether the run's target can fork, read from its own attestation (no fork is launched to find out). Only a
+ * `PermanentlyUnforkableWitness` says no: an unsettled, unavailable or failed reading counts as forkable, so a live
+ * write it guards fails closed.
+ */
+export async function targetIsForkable(
+  core: ForkCheckoutCore,
+  state: Pick<RoundState, 'signal' | 'clock'>,
+): Promise<boolean> {
+  if (hasServedFork(core)) return true
+  const signal = effectiveRoundSignal(state.signal)
+  try {
+    const witness = await heldForForkWait(core, state, () =>
+      unforkableWitnessOf(core.forkUniverse, signal),
+    )
+    return witness === null
+  } catch {
+    core.onCounter?.(`${FORK_COUNTER}.forkability_unread`)
+    return true
+  }
+}
+
+/**
+ * Check out one fresh fork of `S_0` (a failed launch is `failed` with its message, never a bare throw), the round clock
+ * paused while it boots ({@link heldForForkWait}); the round's own deadline bounds everything after. A fork whose dial is the live target itself isolates nothing: it is disposed and `failed` (`fork_dials_live_target`).
+ */
+export async function checkoutFork(
+  core: ForkCheckoutCore,
+  state: Pick<RoundState, 'signal' | 'clock'>,
+): Promise<ForkCheckout> {
+  const universe = core.forkUniverse
+  const signal = effectiveRoundSignal(state.signal)
+  return heldForForkWait(core, state, async () => {
+    try {
+      if (universe.kind !== 'bound') return await refusedCheckout(universe, universe.reason, signal)
+      const outcome = await universe.port.fork(signal)
+      if (outcome.kind !== 'forked')
+        return await refusedCheckout(universe, redactedForkReason(outcome.reason), signal)
+      const { fork } = outcome
+      const isolated = new URL(fork.origin).origin !== new URL(core.targetOrigin).origin
+      if (!isolated) await fork.dispose()
+      assertInvariant(isolated, 'prove_fork.dial_isolated_from_live_target', {
+        forkId: fork.forkId,
+      })
+      if (!isolated) return { kind: 'failed', reason: 'fork_dials_live_target' }
+      forkedUniverses.add(universe)
+      return outcome
+    } catch (err) {
+      if (err instanceof InvariantViolationError) throw err
+      return { kind: 'failed', reason: checkoutFailureReasonOf(err, signal) }
+    }
+  })
 }

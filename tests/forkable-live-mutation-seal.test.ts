@@ -170,14 +170,14 @@ describe('a forkable target: a shared principal is never changed on the live tar
     assert.equal(lab.refusals(), 0)
   })
 
-  it('a run whose first checkout is the seal itself still refuses, and disposes the trial fork', async t => {
+  it("a run that never forked still refuses on its target's attestation, launching no fork to find out", async t => {
     const lab = await labOf(t, 'forkable')
     await lab.prove(`
       for (const p of ['admin', 'bob']) await kovo.http(p, '/api/me')
       ${setRole('admin')}`)
     assert.deepEqual(lab.live.writes, [])
-    assert.equal(lab.forks.length, 1)
-    assert.equal(lab.disposed.length, 1)
+    assert.ok(lab.refusals() >= 1)
+    assert.equal(lab.forks.length, 0)
   })
 
   it('a live page write naming the principal is refused by the same seal', async t => {

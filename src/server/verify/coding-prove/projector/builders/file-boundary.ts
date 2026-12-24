@@ -1,43 +1,44 @@
 /**
- * `file_boundary` settlement (`layer: verify`): the exhaustive (mode, host capability) gate and per-mode kernel input
- * assembly. FS-sentinel modes need a target-reachable sentinel mount; `archive_entry_traversal` needs none: it seals the
- * broker-captured raw ZIP bytes of the downloads (never script bytes) beside a host-minted `archiveEntryCanary`.
+ * `file_boundary` custody builder (`layer: verify`, synchronous, zero sends): the exhaustive (mode, host capability)
+ * gate and the per-mode kernel input the `file_boundary` projector judges, relayed by
+ * `file-boundary/relay.obligation.ts`. FS-sentinel modes need a target-reachable sentinel mount;
+ * `archive_entry_traversal` needs none: it seals the broker-captured raw ZIP bytes of the downloads (never script
+ * bytes) beside a host-minted `archiveEntryCanary`.
  */
-import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import {
   attestFileBoundaryDirSnapshot,
   attestFileBoundarySentinel,
+  type FileBoundaryInput,
   type FileBoundaryMode,
-} from '../../kernel/oracles/file-boundary.ts'
-import { assertNever } from '../../run-status.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
-import { nonAuthzMintLedgerOf, type FsSentinelRecord } from './prove-host-mints.ts'
+  type FileBoundaryVerdict,
+} from '../../../../kernel/oracles/file-boundary.ts'
+import { assertNever } from '../../../../run-status.ts'
+import type { ProveHostCore } from '../../prove-host-core.ts'
+import { nonAuthzMintLedgerOf, type FsSentinelRecord } from '../../prove-host-mints.ts'
 import {
   FS_SENTINEL_READ_ONLY,
   FS_SENTINEL_UNAVAILABLE,
   type ProveFsSentinelPort,
-} from './prove-host-ports.ts'
-import { isFsSentinelWriteMode } from './prove-fs-sentinel-site.ts'
+} from '../../prove-host-ports.ts'
+import { isFsSentinelWriteMode } from '../../prove-fs-sentinel-site.ts'
 import {
   FS_SENTINEL_MINT,
   fileBoundaryReadFacts,
   relayFileBoundary,
-} from './oracles/file-boundary/relay.obligation.ts'
-import { sealRoundExchange } from './support/seal-round-exchange.ts'
-import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
-import {
-  inferPathTemplate,
-  type RoundExecutionResult,
-  type RoundState,
-} from './prove-round-state.ts'
-import { rejectedSettlement } from './prove-terminal-evidence.ts'
+} from '../../oracles/file-boundary/relay.obligation.ts'
+import { sealRoundExchange } from '../../support/seal-round-exchange.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
+import { inferPathTemplate, type RoundState } from '../../prove-round-state.ts'
+import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import {
   firstRoleArm,
   oracleModeContractsOf,
   type OracleCapabilityStatus,
-} from './prove-oracle-routing.ts'
-import { evaluateFileBoundaryOracle } from '../../kernel/index.ts'
+} from '../../prove-oracle-routing.ts'
+import type { KernelWitnessedVerdict } from '../../../../kernel/index.ts'
+import type { ProjectorSettlementContext } from '../../oracle-module-contract.ts'
+import { settleThroughProjector, type LiveCustody } from '../live-settlement.ts'
 
 /** Machine code of an `archive_entry_traversal` round whose variant download carries no complete broker byte capture. */
 export const ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE = 'archive_entry_custody_unavailable'
@@ -109,15 +110,40 @@ function attestSentinel(core: ProveHostCore, rec: FsSentinelRecord, read: boolea
   return attestFileBoundarySentinel({ kind, value, runId, origin, path, webRoot, mintedSeq })
 }
 
-/** `file_boundary` -> `evaluateFileBoundaryOracle`, dispatched on the validated mode (exhaustive `switch`). */
-export function settleFileBoundary(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): RoundExecutionResult {
+type FileBoundaryCustody = LiveCustody<
+  FileBoundaryInput,
+  KernelWitnessedVerdict<FileBoundaryVerdict>
+>
+
+type Reject = (code: string, why: string) => FileBoundaryCustody
+
+/** The sealed kernel input beside its verdict relay (`cited`: the exchanges a confirmation names). */
+const sealed = (
+  custody: FileBoundaryInput,
+  variant: RecordedRoundExchange,
+  cited: readonly RecordedRoundExchange[],
+  readFacts: (() => string) | null,
+): FileBoundaryCustody => ({
+  kind: 'sealed',
+  custody,
+  relay: v =>
+    relayFileBoundary(
+      v,
+      variant,
+      cited.map(e => e.exchangeId),
+      readFacts,
+    ),
+})
+
+/** The `file_boundary` arm: the round's custody, dispatched on the validated mode (exhaustive `switch`). */
+export const settle = settleThroughProjector('file_boundary', custodyOf)
+
+function custodyOf({ core, state, input }: ProjectorSettlementContext): FileBoundaryCustody {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const reject = (code: string, why: string) =>
-    rejectedSettlement(pathTemplate, code, why, 'file_boundary')
+  const reject: Reject = (code, why) => ({
+    kind: 'settled',
+    result: rejectedSettlement(pathTemplate, code, why, 'file_boundary'),
+  })
   const mode = fileBoundaryModeOf(input.mode)
   if (!mode) {
     const why = `unknown mode ${JSON.stringify(input.mode)} (${Object.keys(FILE_BOUNDARY_MODES)})`
@@ -140,7 +166,7 @@ export function settleFileBoundary(
       const why = `${mode} needs 3 distinct exchanges: upload, benignControl, variant (${ORACLE_DOC} shows the runnable round).`
       return reject('missing_file_boundary_arms', why)
     }
-    return settleArchiveEntry(core, state, upload, benignControl, variant, reject)
+    return archiveEntryCustody(core, state, upload, benignControl, variant, reject)
   }
   const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
   if (!rec) {
@@ -159,25 +185,28 @@ export function settleFileBoundary(
       }
       const readback = asyncReadbackOf(state.exchanges, [baseline, benignControl], variant)
       const seal = (x: RecordedRoundExchange) => sealRoundExchange(core, state, x)
-      const v = evaluateFileBoundaryOracle({
-        mode,
-        sentinel: attestSentinel(core, rec, true, variant.origin),
-        baseline: seal(baseline),
-        benignControl: seal(benignControl),
-        variant: seal(variant),
-        ...(readback && {
-          asyncReadback: {
-            controlSeries: readback.controlSeries.map(seal),
-            variantSeries: readback.variantSeries.map(seal),
-          },
-        }),
-      })
-      const ids = [
+      const cited = [
         ...[baseline, benignControl, variant],
         ...(readback ? [...readback.controlSeries, ...readback.variantSeries] : []),
-      ].map(e => e.exchangeId)
-      const facts = () => fileBoundaryReadFacts(rec, variant, benignControl)
-      return relayFileBoundary(v, variant, ids, facts)
+      ]
+      return sealed(
+        {
+          mode,
+          sentinel: attestSentinel(core, rec, true, variant.origin),
+          baseline: seal(baseline),
+          benignControl: seal(benignControl),
+          variant: seal(variant),
+          ...(readback && {
+            asyncReadback: {
+              controlSeries: readback.controlSeries.map(seal),
+              variantSeries: readback.variantSeries.map(seal),
+            },
+          }),
+        },
+        variant,
+        cited,
+        () => fileBoundaryReadFacts(rec, variant, benignControl),
+      )
     }
     case 'out_of_root_write':
     case 'archive_slip':
@@ -185,7 +214,7 @@ export function settleFileBoundary(
         const why = `${mode} needs a benign control and a distinct variant probe: await kovo.prove({ control: a, probe: b }).`
         return reject('missing_file_boundary_arms', why)
       }
-      return settleWriteMode(core, state, mode, rec, benignControl, variant)
+      return writeModeCustody(core, state, mode, rec, benignControl, variant)
     default:
       return assertNever(mode, 'file_boundary mode')
   }
@@ -214,14 +243,14 @@ function asyncReadbackOf(
   }
 }
 
-function settleWriteMode(
+function writeModeCustody(
   core: ProveHostCore,
   state: RoundState,
   mode: 'out_of_root_write' | 'archive_slip',
   rec: FsSentinelRecord,
   benignControl: RecordedRoundExchange,
   variant: RecordedRoundExchange,
-): RoundExecutionResult {
+): FileBoundaryCustody {
   const snapBefore = rec.snapshots.filter(s => s.seq < benignControl.seq).at(-1)
   const snapAfterCtl = rec.snapshots.find(s => s.seq > benignControl.seq && s.seq < variant.seq)
   const snapAfterProbe = rec.snapshots.find(s => s.seq > variant.seq)
@@ -229,12 +258,15 @@ function settleWriteMode(
     const why =
       'Call kovo.mint("fsSnapshot") before the benignControl slot, between benignControl and variant, and after variant.'
     const path = normalizePathTemplate(variant.path)
-    return rejectedSettlement(path, 'missing_fs_snapshots', why, 'file_boundary')
+    return {
+      kind: 'settled',
+      result: rejectedSettlement(path, 'missing_fs_snapshots', why, 'file_boundary'),
+    }
   }
   const { runId } = core
   const attestSnap = ({ seq, entries }: (typeof rec.snapshots)[number]) =>
     attestFileBoundaryDirSnapshot({ runId, dir: rec.dir, seq, entries })
-  const v = evaluateFileBoundaryOracle({
+  const custody: FileBoundaryInput = {
     mode,
     sentinel: attestSentinel(core, rec, false, variant.origin),
     snapshotBefore: attestSnap(snapBefore),
@@ -245,8 +277,8 @@ function settleWriteMode(
     roundExchanges: state.exchanges
       .filter(x => x !== benignControl && x !== variant)
       .map(x => sealRoundExchange(core, state, x)),
-  })
-  return relayFileBoundary(v, variant, [benignControl.exchangeId, variant.exchangeId], null)
+  }
+  return sealed(custody, variant, [benignControl, variant], null)
 }
 
 /**
@@ -254,14 +286,14 @@ function settleWriteMode(
  * variant ZIP downloads, sealed with the broker byte capture the send port recorded. A variant without a complete capture
  * fails closed (`archive_entry_custody_unavailable`) before the kernel: its lossy text body is never a ZIP.
  */
-function settleArchiveEntry(
+function archiveEntryCustody(
   core: ProveHostCore,
   state: RoundState,
   upload: RecordedRoundExchange,
   benignControl: RecordedRoundExchange,
   variant: RecordedRoundExchange,
-  reject: (code: string, why: string) => RoundExecutionResult,
-): RoundExecutionResult {
+  reject: Reject,
+): FileBoundaryCustody {
   const canary = nonAuthzMintLedgerOf(state).archiveCanaries.at(-1)
   if (!canary) {
     const why = `Mint the canary BEFORE the arms: ${ARCHIVE_CANARY_MINT}; the upload slot stores a name carrying k.`
@@ -276,7 +308,7 @@ function settleArchiveEntry(
   }
   const arms = [upload, benignControl, variant]
   const seal = (x: RecordedRoundExchange) => sealRoundExchange(core, state, x)
-  const v = evaluateFileBoundaryOracle({
+  const input: FileBoundaryInput = {
     mode: 'archive_entry_traversal',
     canary: attestFileBoundarySentinel({
       kind: 'archive_canary',
@@ -289,11 +321,6 @@ function settleArchiveEntry(
     priorExchanges: state.exchanges.filter(x => x.seq < variant.seq && !arms.includes(x)).map(seal),
     benignControl: seal(benignControl),
     variant: seal(variant),
-  })
-  return relayFileBoundary(
-    v,
-    variant,
-    arms.map(e => e.exchangeId),
-    null,
-  )
+  }
+  return sealed(input, variant, arms, null)
 }

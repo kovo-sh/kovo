@@ -52,6 +52,17 @@ const protocolRequestOf = (ex: DecodableRequest): ProtocolRequestInput => ({
 export const decodedRequestOf = (ex: DecodableRequest) =>
   decodeProtocolRequest(protocolRequestOf(ex))
 
+/** The shared protocol decoder's read / write class of a recorded request (REST: the replay-safe method rule). */
+export const isReadOperationRequest = (ex: DecodableRequest): boolean =>
+  decodedRequestOf(ex).isReadOperation
+
+/**
+ * A protocol read carried over a non-replay-safe HTTP method (a `POST /graphql` `query`): the decoder, not the method,
+ * makes it a read round.
+ */
+export const isProtocolReadOverWriteMethod = (ex: DecodableRequest): boolean =>
+  !isReplaySafeReadMethod(ex.method) && isReadOperationRequest(ex)
+
 /** The protocol operation a recorded exchange decodes to (`gql:query:x`), `null` for a plain REST request. */
 export const protocolOpOf = (ex: DecodableRequest): string | null =>
   splitOperationSuffix(decodedRequestOf(ex).operationKey).opId || null
@@ -232,19 +243,21 @@ function writeFkLinkOf(
  * the write links another tenant's object by reference (foreign key) rather than mutating it, which the
  * `secondary_fk_write` mode (or `derived_copy` for a copy) settles on the write operation. The write is the probe
  * itself on a write round, else the latest earlier write of the probe's persona + tenant. One factual hint line; the
- * kernel's rejection stands. Empty when no such earlier prober write carried an owner-returned id.
+ * kernel's rejection stands. Empty when no such earlier prober write carried an owner-returned id. Read vs write is the
+ * shared protocol decoder's operation class (`isReadOperation`), never the HTTP method: a `POST /graphql` `query` is a
+ * read round (no write hint), a GraphQL `mutation` is a write; REST keeps the replay-safe method rule.
  */
 export function secondaryFkModeNote(
   exchanges: readonly RecordedProveExchange[],
   probe: RecordedProveExchange,
 ): string {
   if (!isTenantAttributedActor(probe)) return ''
-  const readRound = isReplaySafeReadMethod(probe.method)
+  const readRound = isReadOperationRequest(probe)
   const writes = readRound
     ? exchanges.filter(
         w =>
           w.seq < probe.seq &&
-          !isReplaySafeReadMethod(w.method) &&
+          !isReadOperationRequest(w) &&
           isTenantAttributedActor(w) &&
           norm(w.actorPersona) === norm(probe.actorPersona) &&
           norm(w.actorTenant) === norm(probe.actorTenant),

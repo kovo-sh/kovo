@@ -34,7 +34,7 @@ import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { roundMintedCanaries } from '../src/server/verify/coding-prove/prove-fact-exchange-views.ts'
-import { settleAuthStateMachine } from '../src/server/verify/coding-prove/oracles/auth-state-machine.settle.ts'
+import { settle as settleAuthStateMachine } from '../src/server/verify/coding-prove/projector/builders/auth-state-machine.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 
@@ -520,7 +520,11 @@ const HOPS: readonly Hop[] = [
 ]
 const settle = (hops: readonly Hop[], factLog?: HostFactLog) => {
   const { core, state } = round(hops, factLog)
-  const r = settleAuthStateMachine(core, state, { oracle: 'identity_binding', script: '' })
+  const r = settleAuthStateMachine({
+    core,
+    state,
+    input: { oracle: 'identity_binding', script: '' },
+  })
   assert.ok(r, 'multi-step round settles')
   return r
 }
@@ -556,7 +560,11 @@ describe('C55-K2 settlement: identity_binding under the auth_state_machine route
       [settle(HOPS, new HostFactLog()), 'principal_custody_unattested'],
       [settle(HOPS, custodyLog([])), 'principal_custody_unattested'],
       [
-        settleAuthStateMachine(core, unbound.state, { oracle: 'identity_binding', script: '' }),
+        settleAuthStateMachine({
+          core,
+          state: unbound.state,
+          input: { oracle: 'identity_binding', script: '' },
+        }),
         'fact_log_unbound',
       ],
     ] as const

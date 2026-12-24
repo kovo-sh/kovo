@@ -71,6 +71,7 @@ import {
 } from './run-artifacts.ts'
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { SessionShell } from './session-shell.ts'
+import { workerExploreAdmission } from './worker-explore-admission.ts'
 import { WorkerTurnShape } from './worker-turn-shape.ts'
 import { FRESH_ROOT_FOOTER, type RootFooterDeltaState } from './root-finish-telemetry.ts'
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
@@ -596,7 +597,7 @@ class MinimalCodingWorker {
         script,
         archive,
         ...(a.args ? { args: a.args } : {}),
-        autoMatrix: { kind: 'off', reason: 'agent_explore_round' }, // the agent proves itself
+        autoMatrix: workerExploreAdmission(this.o), // each auto-matrix proof row: abort + deadline + USD
       })
     } catch (err) {
       this.counter('kovo_run.error')

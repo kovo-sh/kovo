@@ -21,10 +21,12 @@ export const vendor = {
   // API host names the app's SDK calls: with `use: 'fake'` the lab routes them to this fake over HTTPS (transparent
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['slack.com'],
+  seedHosts: () => [],
   assetHosts: [],
   testKey: null,
   accountless: false,
   webhookSecret: null,
+  fakeKeys: [],
   features: [
     { id: 'chat', fake: 'works' },
     { id: 'conversations', fake: 'works' },

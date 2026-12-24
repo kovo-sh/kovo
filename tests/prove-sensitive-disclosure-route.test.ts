@@ -18,11 +18,9 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
-  SENSITIVE_DISCLOSURE_ORACLE,
-  settleSensitiveDisclosureCausal,
-  settleSensitiveDisclosureRound,
-} from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
+import { settleSensitiveDisclosureCausal } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
+import { SENSITIVE_DISCLOSURE_ORACLE } from '../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
+import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 
 const CAUSAL_ORIGIN = 'https://app.example.test'
@@ -377,7 +375,7 @@ describe('sensitive_disclosure prove route: role-tagged arms + bound paths -> ca
     exposure: 'exposure',
   }
   const settle = (round: ReturnType<typeof tagged>, mode?: string) =>
-    settleSensitiveDisclosureRound(round.core, round.state, {
+    settlePrepared(round.core, round.state, {
       oracle: SENSITIVE_DISCLOSURE_ORACLE,
       script: '',
       ...(mode === undefined ? {} : { mode }),

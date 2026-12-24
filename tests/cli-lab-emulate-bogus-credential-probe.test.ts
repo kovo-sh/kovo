@@ -32,7 +32,7 @@ const EMULATE_IP = '172.30.0.5'
 type Res = { code: number; stdout: string; stderr: string }
 const ok = (stdout = ''): Res => ({ code: 0, stdout, stderr: '' })
 type Answer = { status: number; ok?: boolean; error?: string } | 'unreachable'
-type Probe = { url: string; method: string; credential: string }
+type Probe = { url: string; method: string; credential: string; headers: Record<string, string> }
 
 const SEED = {
   github: { port: 4001, baseUrl: 'http://emulate:4001', strict_scopes: true },
@@ -43,6 +43,12 @@ const SEED = {
     api_keys: ['sk_test_emulated'],
   },
   slack: { port: 4003, baseUrl: 'http://emulate:4003', strict_scopes: true },
+  aws: {
+    port: 4007,
+    baseUrl: 'http://emulate:4007',
+    strict_scopes: true,
+    s3: { buckets: [{ name: 'app-a-uploads' }] },
+  },
   clerk: { port: 4011, baseUrl: 'http://emulate:4011', strict_scopes: true },
 }
 
@@ -113,8 +119,10 @@ function fakeEngine(
         args[2] === 'node' &&
         args[5]?.startsWith(`http://${EMULATE_IP}:`)
       ) {
-        const [url, method, credential] = args.slice(5, 8)
-        probes.push({ url, method, credential })
+        const [url, method] = args.slice(5, 7)
+        const headers = JSON.parse(args[7])
+        const credential = String(headers.authorization).replace(/^Bearer /, '')
+        probes.push({ url, method, credential, headers })
         const port = Number(new URL(url).port)
         const attempt = (attempts.get(port) ?? 0) + 1
         attempts.set(port, attempt)
@@ -230,6 +238,31 @@ test('Slack passes only with invalid_auth: ok:true is a 2xx acceptance, another 
   assert.match(accepted.hint, /slack .*answered POST \/api\/auth\.test on port 4003 with 200/)
   const odd = await verdict({ status: 200, ok: false, error: 'ratelimited' })
   assert.match(odd.hint, /could not prove that Emulate's slack .* refuses bogus credentials/)
+})
+
+test('S3 is asked with a made-up access key, then the lab key id signed with a made-up secret', async t => {
+  const f = fixture(t, 'aws')
+  const refused = await boot(f, fakeEngine(f, () => ({ status: 403 })).engine)
+  assert.equal(refused.kind, 'failed')
+  assert.equal(refused.stage, 'validate')
+  assert.match(refused.hint, /runs Emulate's aws without KOVO_S3_ACCESS_KEY_ID/)
+
+  Object.assign(f.model.services.emulate, { environment: { KOVO_S3_ACCESS_KEY_ID: 'KOVOFAKELAB' } })
+  const { engine, probes } = fakeEngine(f, () => ({ status: 403 }))
+  assert.equal((await boot(f, engine)).kind, 'ready')
+  const ids = probes.map(
+    p => /^AWS4-HMAC-SHA256 Credential=([^/]+)\/\d{8}\/us-east-1\/s3\//.exec(p.credential)?.[1],
+  )
+  assert.equal(ids.length, 2)
+  assert.match(String(ids[0]), /^kovo_bogus_/)
+  assert.equal(ids[1], 'KOVOFAKELAB')
+  for (const p of probes) assert.ok(p.headers['x-amz-date'] && p.headers['x-amz-content-sha256'])
+
+  // Checking only the key id is not enough: the second probe is accepted, and the boot fails.
+  const idOnly = fakeEngine(f, (_port, attempt) => ({ status: attempt === 1 ? 403 : 200 }))
+  const accepted = await boot(f, idOnly.engine)
+  assert.equal(accepted.kind, 'failed')
+  assert.match(accepted.hint, /Emulate's aws .* answered GET \/ on port 4007 with 200/)
 })
 
 test('any other answer, or none by the deadline, fails closed; a late listener is retried', async t => {

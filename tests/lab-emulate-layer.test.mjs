@@ -32,6 +32,12 @@ const windows = await import(
 )
 
 const SEED = {
+  aws: {
+    port: 4007,
+    baseUrl: 'http://emulate:4007',
+    strict_scopes: true,
+    s3: { buckets: [{ name: 'app-a-uploads' }] },
+  },
   clerk: { port: 4011, baseUrl: 'http://emulate:4011', strict_scopes: true },
   github: { port: 4001, baseUrl: 'http://emulate:4001', strict_scopes: true },
   slack: { port: 4003, baseUrl: 'http://emulate:4003', strict_scopes: true },
@@ -82,7 +88,7 @@ test('a seeded lab gets the pinned Dockerfile and a byte-identical copy of the c
     'COPY emulate-install/ /opt/emulate/',
     'RUN cd /opt/emulate && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=http && npm cache clean --force',
     'ENV PATH=/opt/emulate/node_modules/.bin:$PATH',
-    'COPY kovo-compat/ /opt/kovo-compat/',
+    'COPY --chmod=0755 kovo-compat/ /opt/kovo-compat/',
     'USER node',
     'WORKDIR /cfg',
     'ENTRYPOINT ["node", "/opt/kovo-compat/layer.mjs"]',
@@ -101,12 +107,12 @@ test('the written layer is self-contained: it loads a fix list for every service
   const { repo, context } = repoFixture(t, { seed: true })
   emulate.prepareEmulateBuild(repo)
   const layer = await import(pathToFileURL(join(context, 'kovo-compat', 'layer.mjs')).href)
-  const fixes = await layer.loadFixes(['clerk', 'github', 'slack', 'stripe'], SEED, {
-    env: {},
+  const fixes = await layer.loadFixes(['aws', 'clerk', 'github', 'slack', 'stripe'], SEED, {
+    env: { KOVO_S3_ACCESS_KEY_ID: 'id', KOVO_S3_SECRET_ACCESS_KEY: 'secret' },
     log: () => {},
     fronted: [],
   })
-  assert.deepEqual([...fixes.keys()], ['clerk', 'github', 'slack', 'stripe'])
+  assert.deepEqual([...fixes.keys()], ['aws', 'clerk', 'github', 'slack', 'stripe'])
   for (const [service, list] of fixes) assert.ok(list.length > 0, `${service} has fixes`)
 })
 

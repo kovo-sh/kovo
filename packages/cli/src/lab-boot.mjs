@@ -553,7 +553,7 @@ async function bootLab(ctx, input, secrets, egress) {
   }
   // A faked vendor's hosts route to its sidecar, never out: settle them first, then the hosts the lab may reach.
   const idpRoutes = signInRoutes(signInFile)
-  const fakedHosts = [...(await fakedVendorHosts(vendors.vendors)), ...idpRoutes]
+  const fakedHosts = [...(await fakedVendorHosts(repoDir, vendors.vendors)), ...idpRoutes]
   const faked = new Set(fakedHosts.map(f => f.host))
   const externalServices = clerked.externalServices.filter(s => !faked.has(s.host))
   const labNetworks = Object.keys(model.networks ?? {})
@@ -623,7 +623,7 @@ async function bootLab(ctx, input, secrets, egress) {
   // Transparent mode: faked vendor hosts resolve inside the lab to the sidecar faking them, over lab-CA HTTPS.
   const idp = await planLabIdp(engine, repoDir, signInFile, targets.map(t => t.origin))
   if (idp.kind === 'failed') return failed('start', 'kovo', [], idp.reason)
-  const routes = [...(await fakeVendorRoutes(vendors.vendors, emulate.probes)), ...idpRoutes]
+  const routes = [...(await fakeVendorRoutes(repoDir, vendors.vendors, emulate.probes)), ...idpRoutes]
   const transparent = planTransparentMode(input.home, project, routes, ctx.now())
   const aliases = withLabIdp(withSeedHash(aliasesOverride(targets), repoDir, sidecars), model, idp)
   const override = egressOverride(aliases, model, externalServices, plan.subnets.lab, transparent)

@@ -10,6 +10,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { describe } from 'node:test'
@@ -31,11 +33,12 @@ import { LabForkRunState } from '../src/server/runtime/lab/lab-fork-run-state.ts
 import type { LabForkStarted } from '../src/server/runtime/lab/lab-fork-run-state.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import type { S0Reading } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import type { ShimContainer, ShimTopology } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import type { DockerShim } from './helpers/sealed-egress-lab.ts'
-import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { S0Ledger, unsettled } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 
 const RUN = 'run-s0'
 const ORIGIN = 'http://127.0.0.1:3000'
@@ -119,7 +122,8 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
     exec: { run: shim.run },
     supervisor: supervisorOf(t, shim),
   }
-  const template = { present: true }
+  const template = { present: true, origin: ORIGIN }
+  const drops: string[] = []
   const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
     s0: opts.s0 ?? new S0Ledger(),
     label: 'lab fork',
@@ -130,6 +134,7 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
     },
     exec: { run },
     survey: (_runId, _started, exec, signal) => findForkIsolation({ exec }, admission(signal)),
+    originOf: () => template.origin,
     keyOf: () => (template.present ? { id: 'template' } : undefined),
     launch: async (_runId, _started, _key, signal) => {
       const admitted = await admitIsolatedFork(io, admission(signal))
@@ -137,7 +142,7 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
         ? { kind: 'unavailable', reason: 'fork_volume_clone_failed' }
         : assert.fail(`the launch was refused: ${admitted.reason}`)
     },
-    dropStarted: async () => undefined,
+    dropStarted: async (_runId, started) => void drops.push(started?.kind ?? 'unstarted'),
   })
   t.after(() => state.disposeAll())
   const port: LabForkPort = {
@@ -145,7 +150,14 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
     fork: signal => state.fork(RUN, signal),
     prewarm: signal => state.prewarm(RUN, signal),
   }
-  return { shim, state, template, port, admit: () => admitIsolatedFork(io, admission(t.signal)) }
+  return {
+    shim,
+    state,
+    template,
+    drops,
+    port,
+    admit: () => admitIsolatedFork(io, admission(t.signal)),
+  }
 }
 
 const faultOf = (reading: S0Reading): string =>
@@ -216,6 +228,67 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     const moved = { ...web, mounts: [{ ...UPLOADS, target: '/srv/uploads' }] }
     h.shim.setTopology({ ...topology, containers: [moved] })
     assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_primary_drifted')
+  })
+
+  test('a start whose primary was replaced is dropped, and the next caller starts afresh', async t => {
+    quiet(t)
+    const topology = stack(['web'], ['web'])
+    const starts = { count: 0 }
+    const h = surveyed(t, topology, { start: async () => void (starts.count += 1) })
+    const recreated = { ...serviceOf(topology, 'web'), id: 'f'.repeat(64) }
+    h.shim.setTopology({ ...topology, containers: [recreated] })
+    assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_primary_drifted')
+    assert.deepEqual([starts.count, h.drops], [1, ['ready']])
+    h.shim.setFault(INFO_FAULT) // any other fault keeps the started universe
+    h.shim.setTopology(topology)
+    assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_engine_locality_unattested')
+    h.shim.setFault({ kind: 'none' })
+    assert.equal(valueOf(await h.port.forkability(t.signal)).kind, 'forkable')
+    assert.deepEqual([starts.count, h.drops], [2, ['ready']])
+  })
+
+  test('an unsettled or failed start drops its universe, so a retry never meets it', async t => {
+    const universe = createLabUniversePort({ standby: 1 })
+    const db: DbConnection = {
+      ...{ engine: 'postgres', container: 'db', user: 'app', database: 'app' },
+      auth: { kind: 'container_local' },
+    }
+    const outcomes = ['unsettled', 'failed', 'ready'] as const
+    let starts = 0
+    const exec = { run: () => assert.fail('no engine command') }
+    const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
+      ...{ s0: new S0Ledger(), originOf: () => ORIGIN, label: 'lab fork', now: () => 0, exec },
+      start: async (runId, signal) => {
+        await universe.start(runId, [db], exec, signal) // throws when the last one is still there
+        const outcome = outcomes[starts++]
+        if (outcome === 'failed') throw new Error('engine gone')
+        return outcome === 'ready' ? { kind: 'ready' } : unsettled('pool_exhausted', 'not now')
+      },
+      survey: async () => ({ kind: 'forkable' }),
+      keyOf: () => undefined,
+      launch: () => assert.fail('no fork launches'),
+      dropStarted: runId => universe.disposeRun(runId),
+    })
+    t.after(() => state.disposeAll())
+    assert.equal(faultOf(await state.forkability(RUN, t.signal)), 'pool_exhausted')
+    await assert.rejects(state.fork(RUN, t.signal), /engine gone/)
+    assert.equal(valueOf(await state.forkability(RUN, t.signal)).kind, 'forkable')
+  })
+
+  test('a frozen value answers for the origin it was attested of, never for another one', async t => {
+    quiet(t)
+    const h = surveyed(t, stack(['web', 'worker']))
+    const first = await h.port.forkability(t.signal)
+    assert.equal(standingOf(first).reason, 'fork_peers_unreachable')
+    h.template.origin = 'http://127.0.0.1:3001'
+    assert.equal(faultOf(await h.port.forkability(t.signal)), 'template_retargeting')
+    const refused = { kind: 'unavailable', reason: 'template_retargeting' }
+    assert.deepEqual(await h.port.fork(t.signal), refused)
+    await h.state.disposeRun(RUN)
+    h.shim.setTopology(stack(['web']))
+    assert.equal(valueOf(await h.port.forkability(t.signal)).kind, 'forkable', 'attested afresh')
+    h.template.origin = `${ORIGIN}/`
+    assert.equal(await h.port.forkability(t.signal), first)
   })
 
   test('G6: a compose run container that is the only sharer or peer never freezes the target', async t => {
@@ -323,6 +396,28 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     })
   })
 
+  test("another project's sharer never hides the service of the primary's own project", async t => {
+    quiet(t)
+    const bind = { kind: 'bind', source: '/srv/data', target: '/data' } as const
+    const other = composeTopology({ project: 'app-b', hostPort: 3001, oneOff: 'absent' })
+    const outsider = { ...serviceOf(other, 'worker'), mounts: [UPLOADS] }
+    const worker = { ...serviceOf(stack(['worker']), 'worker'), mounts: [bind] }
+    const both = webBeside(outsider, worker)
+    const [web, ...rest] = both.containers as [ShimContainer, ...ShimContainer[]]
+    const topology = { ...both, containers: [{ ...web, mounts: [UPLOADS, bind] }, ...rest] }
+    const proof = { kind: 'primary_with_peers', primary: attested(web), peers: [attested(worker)] }
+    // The outsider shares by volume name, the worker by host path.
+    assert.deepEqual(standingOf(await surveyed(t, topology).port.forkability(t.signal)), {
+      ...{ reason: 'live_mount_shared', topology: proof },
+    })
+    // On a remote engine the worker's bind has no host path to compare at all.
+    const remote = surveyed(t, both)
+    remote.shim.setEngineHost('some-other-host')
+    assert.deepEqual(standingOf(await remote.port.forkability(t.signal)), {
+      ...{ reason: 'engine_unforkable', topology: proof },
+    })
+  })
+
   test('an unreadable booted mount argv is no mount, never a bind of the whole host', () => {
     for (const argv of [
       ['--mount', 'type=npipe,source=x,target=/x'],
@@ -425,6 +520,20 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
   })
 })
 
+/** A host-native server on a loopback port; `onConnect` runs for each connection it accepts. */
+async function hostNative(t: TestContext, onConnect: () => void = () => undefined) {
+  const server = createServer()
+  server.on('connection', () => onConnect())
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const close = async () => {
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  }
+  t.after(close)
+  const { port } = server.address() as AddressInfo
+  return { port, origin: `http://127.0.0.1:${port}`, close }
+}
+
 /** A universe pool no test here may reach. */
 const NO_UNIVERSE = {
   start: () => assert.fail('no universe starts'),
@@ -464,7 +573,8 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     t: TestContext,
     topology: ShimTopology,
     origin = ORIGIN,
-    conns: readonly DbConnection[] | null = null,
+    /** What each discovery finds, or a function run by each one. */
+    conns: readonly DbConnection[] | ((shim: DockerShim) => readonly DbConnection[]) | null = null,
   ) {
     const shim = dockerShim(t, topology)
     const router = new LabAttachForkRouter({
@@ -473,7 +583,7 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
       discover: async () =>
         conns === null
           ? assert.fail('no discovery without a primary')
-          : { kind: 'discovered', conns },
+          : { kind: 'discovered', conns: typeof conns === 'function' ? conns(shim) : conns },
       supervisor: supervisorOf(t, shim),
       universe: NO_UNIVERSE,
       healthTimeoutMs: 1_000,
@@ -486,7 +596,8 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
   }
 
   test('an attached origin no container publishes is host-native only once a healthy engine says so', async t => {
-    const h = attachPort(t, stack(['web', 'worker']), 'http://127.0.0.1:3999')
+    const server = await hostNative(t)
+    const h = attachPort(t, stack(['web', 'worker']), server.origin)
     h.shim.setFault({ kind: 'exit', argvHas: ['ps'], code: 1, stderr: 'Cannot connect' })
     const faulted = await h.port.forkability(t.signal)
     assert.equal(faultOf(faulted), 'not_started')
@@ -507,11 +618,51 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     })
   })
 
+  test('an empty listing freezes nothing while the port is free', async t => {
+    const server = await hostNative(t)
+    await server.close()
+    const topology = stack(['web'])
+    const h = attachPort(t, topology, server.origin)
+    assert.equal(faultOf(await h.port.forkability(t.signal)), 'template_retargeting')
+    const ports = [{ container: 3000, host: server.port }]
+    const exited = { ...serviceOf(topology, 'web'), ports, state: 'exited' as const }
+    h.shim.setTopology({ ...topology, containers: [exited] })
+    assert.equal(faultOf(await h.port.forkability(t.signal)), 'template_retargeting')
+  })
+
+  test('a held port is host-native beside an exited or off-loopback publisher, not beside a starting one', async t => {
+    const seen = { onConnect: () => undefined as void }
+    const server = await hostNative(t, () => seen.onConnect())
+    const topology = stack(['web'])
+    const ports = [{ container: 3000, host: server.port }]
+    const web = { ...serviceOf(topology, 'web'), ports }
+    const h = attachPort(t, topology, server.origin)
+    const only = (c: ShimContainer) => h.shim.setTopology({ ...topology, containers: [c] })
+    for (const state of ['created', 'restarting'] as const) {
+      only({ ...web, state })
+      assert.equal(faultOf(await h.port.forkability(t.signal)), 'template_retargeting', state)
+    }
+    // It exits before the first snapshot and is up again by the second one.
+    seen.onConnect = () => only(web)
+    only({ ...web, state: 'exited' })
+    assert.equal(faultOf(await h.port.forkability(t.signal)), 'template_retargeting')
+    seen.onConnect = () => undefined
+    const elsewhere = [{ container: 3000, host: server.port, hostIp: '192.0.2.10' }]
+    for (const c of [
+      { ...web, state: 'exited' as const },
+      { ...web, ports: elsewhere },
+    ]) {
+      const next = attachPort(t, { ...topology, containers: [c] }, server.origin)
+      const { reason } = standingOf(await next.port.forkability(t.signal))
+      assert.equal(reason, 'attach_target_unresolvable')
+    }
+  })
+
   test('a container created or restarted to publish the origin, or a one-off holding it, is the stack moving', async t => {
     const topology = stack(['web', 'migrate'])
     const [web, migrate] = [serviceOf(topology, 'web'), serviceOf(topology, 'migrate')]
     const h = attachPort(t, topology)
-    for (const state of ['created', 'exited', 'restarting'] as const) {
+    for (const state of ['created', 'restarting'] as const) {
       h.shim.setTopology({ ...topology, containers: [{ ...web, state }] })
       assert.equal(faultOf(await h.port.forkability(t.signal)), 'template_retargeting', state)
     }
@@ -559,6 +710,71 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     })
   })
 
+  test("only a container on the dialer's network answers its database host", async t => {
+    const web = serviceOf(stack(['web']), 'web')
+    const env = ['DATABASE_URL=postgres://app:pw@DB:5432/app']
+    const other = composeTopology({ project: 'app-b', hostPort: 3001, oneOff: 'absent' })
+    const db = { ...serviceOf(other, 'db'), ownNetwork: 'app-b_default' }
+    const topology = { ...stack(['web']), containers: [{ ...web, env }, db] }
+    const h = attachPort(t, topology, ORIGIN, [])
+    assert.equal(faultOf(await h.port.forkability(t.signal)), 'db_discovery_incomplete')
+    const shared = [{ name: 'shared', members: [web.id, db.id] }]
+    h.shim.setTopology({ ...topology, moreNetworks: shared })
+    assert.equal(standingOf(await h.port.forkability(t.signal)).reason, 'no_lab_db')
+  })
+
+  test('any container of the project that is not up leaves "no database" unsettled', async t => {
+    const full = stack(['web', 'worker'])
+    const web = { ...serviceOf(full, 'web'), env: [] }
+    const worker = { ...serviceOf(full, 'worker'), env: [] }
+    const h = attachPort(t, full, ORIGIN, [])
+    for (const state of ['created', 'exited', 'restarting'] as const) {
+      h.shim.setTopology({ ...full, containers: [web, { ...worker, state }] })
+      assert.equal(faultOf(await h.port.forkability(t.signal)), 'db_discovery_incomplete', state)
+    }
+    const outsider = { ...worker, project: 'app-b', state: 'exited' as const }
+    h.shim.setTopology({ ...full, containers: [web, outsider] })
+    assert.equal(standingOf(await h.port.forkability(t.signal)).reason, 'no_lab_db')
+  })
+
+  test('a database that crash-loops around the discovery is never read as none', async t => {
+    const full = stack(['web', 'db', 'cache'])
+    const [web, db, cache] = ['web', 'db', 'cache'].map(service => serviceOf(full, service)) as [
+      ShimContainer,
+      ShimContainer,
+      ShimContainer,
+    ]
+    const found: DbConnection = { engine: 'sqlite', container: db.id, file: '/data/app.db' }
+    let asked = 0
+    // Down for the first discovery, up when the hosts are surveyed.
+    const up = attachPort(t, full, ORIGIN, () => (++asked === 1 ? [] : [found]))
+    assert.equal(faultOf(await up.port.forkability(t.signal)), 'db_discovery_incomplete')
+    assert.equal(asked, 2)
+    // Up at both surveys, down for both discoveries: its second start says so.
+    let starts = 0
+    const loop = attachPort(t, full, ORIGIN, shim => {
+      const startedAt = `2026-01-01T00:00:0${++starts}Z`
+      shim.setTopology({ ...full, containers: [web, { ...db, startedAt }, cache] })
+      return []
+    })
+    assert.equal(faultOf(await loop.port.forkability(t.signal)), 'db_discovery_incomplete')
+    assert.equal(starts, 2)
+  })
+
+  test('a DB holder named by a short id or a name is the primary it inspects as', async t => {
+    const ports = [{ container: 3000, host: 3000 }]
+    const web = plain('web', { ports, env: [] })
+    const db = (container: string, file: string): DbConnection => ({
+      ...{ engine: 'sqlite', container, file },
+    })
+    const conns = [db(web.id.slice(0, 12), '/data/a.db'), db(web.name, '/data/b.db')]
+    const h = attachPort(t, { ...stack(['web']), containers: [web] }, ORIGIN, conns)
+    assert.deepEqual(standingOf(await h.port.forkability(t.signal)), {
+      reason: 'db_connections_ambiguous',
+      topology: { kind: 'primary', primary: { containerId: web.id, composeOneOff: false } },
+    })
+  })
+
   test('an empty network or a one-off joiner is no standing network ambiguity', async t => {
     const full = stack(['web', 'worker', 'migrate'])
     const [web, worker, migrate] = ['web', 'worker', 'migrate'].map(s => serviceOf(full, s)) as [
@@ -585,21 +801,22 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     })
   })
 
-  test('LabRunner: the booted and the attach router answer one S_0, kept through stopAll', async t => {
+  test("LabRunner: an attached origin's S_0 is kept through stopAll, and never answers for a booted lab", async t => {
     const runId = `${RUN}-shared`
     const shim = dockerShim(t, stack(['worker']))
     const stateDir = mkdtempSync(join(tmpdir(), 'kovo-s0-runner-'))
     t.after(() => rmSync(stateDir, { recursive: true, force: true }))
     const runner = new LabRunner({ docker: dockerOf(t, shim), stateDir })
     t.after(() => disposeRunScope(runId))
-    const attach = runner.forkPortFor(runId, { kind: 'attach_origin', origin: ORIGIN })
+    const { origin } = await hostNative(t)
+    const attach = runner.forkPortFor(runId, { kind: 'attach_origin', origin })
     const first = await attach.forkability(t.signal)
     assert.equal(standingOf(first).reason, 'attach_target_unresolvable')
     const booted = runner.forkPortFor(runId, { kind: 'lab' })
-    assert.equal(await booted.forkability(t.signal), first)
+    assert.equal(faultOf(await booted.forkability(t.signal)), 'template_retargeting')
     assert.deepEqual(await booted.fork(t.signal), {
       kind: 'unavailable',
-      reason: 'attach_target_unresolvable',
+      reason: 'template_retargeting',
     })
     await runner.stopAll()
     assert.equal(await attach.forkability(t.signal), first)

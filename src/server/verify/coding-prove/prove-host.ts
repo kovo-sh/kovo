@@ -83,7 +83,7 @@ import { buildRunCapabilityManifest } from './run-capability-manifest.ts'
 import {
   fileBoundaryModeCapability,
   fileBoundaryOracleCapability,
-} from './prove-file-boundary-settlement.ts'
+} from './projector/builders/file-boundary.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { protocolOpOf } from './prove-request-targets.ts'
 import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
@@ -401,7 +401,7 @@ export class CodingProveHost {
 
   /**
    * Whether this host can settle one `(oracle, mode)` call (`mode` absent = the route default) with its actual
-   * runtime capabilities. Only `file_boundary` is capability-gated, per mode (`prove-file-boundary-settlement.ts`):
+   * runtime capabilities. Only `file_boundary` is capability-gated, per mode (`projector/builders/file-boundary.ts`):
    * FS-sentinel modes need a target-reachable mount. Every other route is host-settleable.
    */
   oracleCapabilityStatus(oracle: string, mode: string | undefined): OracleCapabilityStatus {

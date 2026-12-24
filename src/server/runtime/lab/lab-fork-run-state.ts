@@ -17,7 +17,9 @@
  *     not in a run: `disposeRun`, `disposeAll` and a resume keep it, and only the end of the run (`run-disposers.ts`)
  *     drops it. Whichever router attests a run first settles it for the other.
  *     `permanently_unforkable` answers every later call without starting anything. An `unsettled` one freezes nothing:
- *     its caller gets the fault and the next caller asks again (a start it refused is started again too). Once a
+ *     its caller gets the fault and the next caller asks again (a start it refused is dropped and started again, and so
+ *     is one whose primary was replaced since: `fork_primary_drifted`). A reading is frozen for the origin it was
+ *     attested of: a run without a target now, or with another one, never answers it. Once a
  *     target is frozen `forkable`, no start, launch or re-admission can answer a standing reason (`checkoutFaultOf`).
  *   - Warm standby: `prewarm(signal)` keeps `resolveLabForkStandbyDepth` forks warm while `signal` is live: one, or two
  *     once the run's latest fork boot measured slow (`LAB_FORK_STANDBY_BUDGET`), so back-to-back rounds overlap the
@@ -99,6 +101,8 @@ export interface LabForkRunEngine<S extends LabForkStarted, K extends LabForkSta
   start(runId: string, signal: AbortSignal, meter: ContainerSpawnMeter): Promise<S | RefusedFinding>
   /** The frozen `S_0` readings, shared with every other router of the runner. */
   readonly s0: S0Ledger
+  /** The origin of the run's current target, or `undefined` while it has none: a frozen reading is of one origin. */
+  originOf(runId: string): string | undefined
   /** The executor the `S_0` survey reads the engine through. */
   readonly exec: Pick<DbPlantExecutor, 'run'>
   /** Whether the started universe can be forked, read through `exec` alone (no container is started). */
@@ -159,6 +163,8 @@ interface LiveRun<S extends LabForkStarted, K> {
   readonly kind: 'live'
   readonly lifetime: AbortController
   readonly started: Promise<S | RefusedFinding>
+  /** The origin its started universe was read from, once it started (`undefined`: the run had no target). */
+  origin: string | undefined
   /** The containers its start and `S_0` survey launched. */
   readonly meter: ContainerSpawnMeter
   /** The `S_0` attestation in flight, shared by every caller. */
@@ -227,7 +233,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
    */
   async forkability(runId: string, signal: AbortSignal): Promise<S0Reading> {
     signal.throwIfAborted()
-    const frozen = this.#engine.s0.get(runId)
+    const frozen = this.#frozen(runId)
     if (frozen !== undefined) return frozen
     if (this.#runs.get(runId)?.kind === 'disposing')
       return unsettled('run_disposed', `run ${runId} is being disposed`)
@@ -239,17 +245,23 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     }
   }
 
+  /** The reading frozen for the run's current target, if any. */
+  #frozen(runId: string): S0Reading | undefined {
+    const origin = this.#engine.originOf(runId)
+    return origin === undefined ? undefined : this.#engine.s0.get({ runId, origin })
+  }
+
   /** The refusal a permanently unforkable target answers every call with, or null. */
   #standing(runId: string): LabForkUnavailable | null {
-    const value = this.#engine.s0.get(runId)?.value
-    return value?.kind === 'permanently_unforkable'
-      ? { kind: 'unavailable', reason: value.standingReason }
+    const frozen = this.#frozen(runId)
+    return frozen?.kind === 'attested' && frozen.value.kind === 'permanently_unforkable'
+      ? { kind: 'unavailable', reason: frozen.value.standingReason }
       : null
   }
 
   /** The frozen reading, else the one attestation in flight; rejects with the start's or the survey's failure. */
   #attest(runId: string, run: LiveRun<S, K>): Promise<S0Reading> {
-    const frozen = this.#engine.s0.get(runId)
+    const frozen = this.#frozen(runId)
     if (frozen !== undefined) return Promise.resolve(frozen)
     if (run.attesting !== null) return run.attesting
     const attesting = this.#attestOnce(runId, run)
@@ -267,6 +279,12 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     const started = await run.started
     const { signal } = run.lifetime
     if (signal.aborted) return unsettled('run_disposed', `run ${runId} is being disposed`)
+    if (started.kind === 'unsettled') return started
+    const engine = this.#engine
+    run.origin ??= engine.originOf(runId)
+    const { origin } = run
+    const moved = unsettled('template_retargeting', `run ${runId} has another target now`)
+    if (origin === undefined || engine.originOf(runId) !== origin) return moved
     let reading: S0Reading
     try {
       reading = await attestS0Forkability({
@@ -280,7 +298,53 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
       if (!signal.aborted) throw error
       return unsettled('run_disposed', `run ${runId} is being disposed`)
     }
-    return reading.kind === 'attested' ? this.#engine.s0.freeze(runId, reading) : reading
+    if (reading.kind === 'attested')
+      return engine.originOf(runId) === origin
+        ? engine.s0.freeze({ runId, origin }, reading)
+        : moved
+    // The start read a primary that is gone: every later survey of it would answer the same.
+    if (reading.fault === 'fork_primary_drifted' && started.kind === 'ready')
+      await this.#retire(runId, run, started)
+    return reading
+  }
+
+  /** Drop a started universe no fork was ever launched from, so that the next caller starts afresh. */
+  async #retire(runId: string, run: LiveRun<S, K>, started: S): Promise<void> {
+    try {
+      await this.#engine.dropStarted(runId, started)
+    } finally {
+      this.#forget(runId, run)
+    }
+  }
+
+  /** Remove the run's live entry, unless it was replaced or is being disposed: the next caller starts it again. */
+  #forget(runId: string, run: LiveRun<S, K>): void {
+    if (!this.#live(runId, run) || run.forks.size > 0 || run.standbys.size > 0) return
+    this.#disarm(run)
+    this.#runs.delete(runId)
+  }
+
+  /**
+   * The run's start; one that is refused by a fault or rejects first drops what it left behind (its universe may
+   * have started before the fault), so the retry never meets it.
+   */
+  async #start(
+    runId: string,
+    signal: AbortSignal,
+    meter: ContainerSpawnMeter,
+  ): Promise<S | RefusedFinding> {
+    let started: S | RefusedFinding
+    try {
+      started = await this.#engine.start(runId, signal, meter)
+    } catch (error) {
+      await this.#engine.dropStarted(runId, null).catch((dropError: unknown) => {
+        const message = `${this.#engine.label}: start of run ${runId} and its drop both failed`
+        throw new AggregateError([error, dropError], message)
+      })
+      throw error
+    }
+    if (started.kind === 'unsettled') await this.#engine.dropStarted(runId, null)
+    return started
   }
 
   /** The run's started universe once its target is attested forkable, else why this call cannot fork. */
@@ -399,7 +463,8 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     const run: LiveRun<S, K> = {
       kind: 'live',
       lifetime,
-      started: this.#engine.start(runId, lifetime.signal, meter),
+      started: this.#start(runId, lifetime.signal, meter),
+      origin: undefined,
       meter,
       attesting: null,
       forks: new Map(),
@@ -411,13 +476,9 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
       refill: REFILL_ENABLED,
     }
     this.#runs.set(runId, run)
-    // A start that failed or was refused by a fault launched nothing: the next caller retries it (each caller sees the
-    // rejection or the fault itself). A standing refusal stays until it is frozen or the run is disposed.
-    const retry = (): void => {
-      if (this.#runs.get(runId) !== run || run.forks.size > 0 || run.standbys.size > 0) return
-      this.#disarm(run)
-      this.#runs.delete(runId)
-    }
+    // A start that failed or was refused by a fault left nothing (`#start`): the next caller retries it (each caller sees
+    // the rejection or the fault itself). A standing refusal stays until it is frozen or the run is disposed.
+    const retry = (): void => this.#forget(runId, run)
     run.started.then(started => {
       if (started.kind === 'unsettled') retry()
     }, retry)

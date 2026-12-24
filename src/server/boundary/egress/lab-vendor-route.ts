@@ -147,7 +147,7 @@ export class LabVendorSession {
         continue
       forwarded.set(lower, value)
     }
-    const scan = carriesSecret(req, [...forwarded.values()], secrets)
+    const scan = carriesSecret(req, forwarded, secrets)
     if (scan === 'secret') {
       return {
         kind: 'refused',
@@ -194,18 +194,32 @@ export class LabVendorSession {
 
 /**
  * Whether a persona secret appears in the request's URL or body (raw, percent-decoded, or form-decoded with `+` as a
- * space) or its forwarded headers. A URL or body that does not percent-decode is `undecodable`: its escapes could hide
- * a secret, so the hop is refused rather than checked on its raw text alone.
+ * space) or its forwarded headers. A URL or form body that does not percent-decode is `undecodable`: its escapes could
+ * hide a secret, so the hop is refused rather than checked on its raw text alone. A body not declared as
+ * a form (a file sent to a presigned upload URL) is not percent-encoded, so a stray `%` in it is data: it is checked raw
+ * and with every well-formed escape decoded.
  */
 function carriesSecret(
   req: LabVendorRequest,
-  headerValues: readonly string[],
+  forwarded: ReadonlyMap<string, string>,
   secrets: readonly string[],
 ): 'clean' | 'secret' | 'undecodable' {
   const wanted = secrets.filter(secret => secret.length > 0)
   if (wanted.length === 0) return 'clean'
-  const texts: string[] = [...headerValues]
-  for (const text of [req.url.href, req.body === null ? '' : req.body.toString('utf8')]) {
+  const texts: string[] = [...forwarded.values()]
+  const encoded = [req.url.href]
+  if (req.body !== null) {
+    if (isFormBody(forwarded.get('content-type'))) encoded.push(req.body.toString('utf8'))
+    else {
+      const bytes = req.body.toString('latin1')
+      const unescaped = bytes.replace(PERCENT_OCTET, escape =>
+        String.fromCharCode(Number.parseInt(escape.slice(1), 16)),
+      )
+      for (const text of [bytes, unescaped, unescaped.replaceAll('+', ' ')])
+        texts.push(Buffer.from(text, 'latin1').toString('utf8'))
+    }
+  }
+  for (const text of encoded) {
     const decoded = decodeURIComponentOrNull(text)
     const formDecoded = decodeURIComponentOrNull(text.replaceAll('+', ' '))
     if (decoded === null || formDecoded === null) return 'undecodable'
@@ -213,6 +227,13 @@ function carriesSecret(
   }
   return wanted.some(secret => texts.some(text => text.includes(secret))) ? 'secret' : 'clean'
 }
+
+// @syntactic-regex: wire-grammar RFC 3986 §2.1 — one percent-encoded octet
+const PERCENT_OCTET = /%[0-9a-fA-F]{2}/g
+
+/** Whether a content type declares a percent-encoded form body. */
+const isFormBody = (contentType: string | undefined): boolean =>
+  (contentType ?? '').split(';', 1)[0]!.trim().toLowerCase() === 'application/x-www-form-urlencoded'
 
 function decodeURIComponentOrNull(text: string): string | null {
   try {

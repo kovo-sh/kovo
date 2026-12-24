@@ -14,6 +14,10 @@
  *   - `oracles/generated-oracle-settlements.ts`: `GENERATED_ROUTE_SETTLEMENTS`, every flat route settlement keyed by its
  *     snake_case settlement arm (`<name>` with `-` -> `_`; `route-settlement-dispatch.ts` settles that arm there); it
  *     value-imports settlement modules only.
+ *     The same file holds `GENERATED_PROJECTOR_SETTLEMENTS`: every custody builder `projector/builders/<name>.ts`
+ *     (`export const settle: ProjectorSettle`) keyed the same way, for the arms settled through their pure projector;
+ *     and `GENERATED_ARM_PREPARATIONS`: every host preparation `preparations/<name>.ts` (`export const prepare: ArmPrepare`)
+ *     of such an arm, the step that sends what its builder reads.
  *   - `oracles/generated-oracle-projectors.ts`: `GENERATED_ORACLE_PROJECTORS`, every DJBLH universal fact projector
  *     `oracles/<family>.projector.ts` keyed by family (sorted); `sdk-minimal-surface.ts` settles `kovo.prove` through it,
  *   - and, for this checkout only (never under another `--root`), `projector/generated-kovo-minimal.d.ts`: the
@@ -27,7 +31,11 @@
  *     flat `<name>.variant.ts`, a companion helper directory or a generated output;
  *   - a flat `<name>.settle.ts` / `<name>.variant.ts` name is `[a-z][a-z0-9_-]*`; a route settlement declares exactly one
  *     top-level `export const settle`, and its snake_case key is claimed by no other route settlement and no module name;
- *   - a directory holding neither `spec.ts` nor `settle.ts` beside a flat `<name>.settle.ts` / `<name>.variant.ts` is
+ *   - every entry of `projector/builders/` is a `<name>.ts` declaring exactly one top-level `export const settle`, whose key
+ *     no other builder and no route settlement claims;
+ *   - every entry of `preparations/` is a `<name>.ts` declaring exactly one top-level `export const prepare`, whose key no
+ *     other preparation claims and one builder settles;
+ *   - a directory beside a flat `<name>.settle.ts` / `<name>.variant.ts` or its family's `<name>.projector.ts` is
  *     that name's companion helper directory: only `*.obligation.ts`, `*.variant.ts`, `owner-binding.ts` and
  *     `reject-notes.ts` files;
  *   - a route row declares exactly one top-level `export const spec` initialized by an object literal whose
@@ -39,7 +47,8 @@
  *     `export const projector = <builder>({ family: '<family>', ... })`, `<builder>` one of `PROJECTOR_BUILDERS`
  *     (`defineSlotProjector`, `defineIdSlotProjector`, `defineGraphProjector`), whose `family` literal is its file
  *     name.
- * The typed index (`RouteSettlementIndex`) makes a settlement arm without a flat route settlement a tsc error.
+ * `GENERATED_ARM_SETTLEMENTS` merges both settlement indexes into the exhaustive `ArmSettlementTable`: an arm neither
+ * one claims is a tsc error.
  *
  * Usage:
  *   node scripts/gen-oracle-module-index.mts --check   # verify both committed outputs are fresh (default)
@@ -55,6 +64,8 @@ import { unwrapExpression } from './lib/ts-unwrap-expression.mts'
 import type { GeneratedIndexCheck, GeneratedIndexDrift } from './lib/zero-contention-kinds.mts'
 
 const ORACLES_DIR_REL = 'src/server/verify/coding-prove/oracles'
+const BUILDERS_DIR_REL = 'src/server/verify/coding-prove/projector/builders'
+const PREPARATIONS_DIR_REL = 'src/server/verify/coding-prove/preparations'
 const SPECS_FILE = 'generated-oracle-specs.ts'
 const SETTLEMENTS_FILE = 'generated-oracle-settlements.ts'
 const PROJECTORS_FILE = 'generated-oracle-projectors.ts'
@@ -85,7 +96,7 @@ export interface DiscoveredRouteSpec {
   readonly menuRank: number
 }
 
-/** One flat route settlement `oracles/<file>`, keyed by its snake_case settlement arm. */
+/** One settlement or preparation module (`oracles/`, `projector/builders/`, `preparations/`), keyed by its snake_case settlement arm. */
 export interface DiscoveredRouteSettlement {
   readonly key: string
   readonly file: string
@@ -98,6 +109,10 @@ export interface DiscoveredOracleIndex {
   readonly candidates: readonly string[]
   /** Sorted by key. */
   readonly routeSettlements: readonly DiscoveredRouteSettlement[]
+  /** Projector settlements `projector/builders/<file>`, sorted by key. */
+  readonly projectorSettlements: readonly DiscoveredRouteSettlement[]
+  /** Host preparations `preparations/<file>` of projector-settled arms, sorted by key. */
+  readonly preparations: readonly DiscoveredRouteSettlement[]
   /** Universal fact projector families `oracles/<family>.projector.ts`, sorted. */
   readonly projectors: readonly string[]
 }
@@ -230,35 +245,49 @@ function scanRouteSpec(rel: string, text: string): number | { errors: string[] }
   return value
 }
 
-/** A flat file `oracles/<name><suffix>` whose `<name>` is a route settlement name (or the reason it is not). */
-function flatName(oraclesDir: string, entry: string, suffix: string): string | { error: string } {
-  const name = entry.slice(0, -suffix.length)
-  if (isRouteSettlementName(name) && statSync(join(oraclesDir, entry)).isFile()) return name
+/** A flat file `<dirRel>/<name><suffix>` whose `<name>` is a route settlement name (or the reason it is not). */
+function flatName(
+  rootDir: string,
+  dirRel: string,
+  entry: string,
+  suffix: string,
+): string | { error: string } {
+  const name = entry.endsWith(suffix) ? entry.slice(0, -suffix.length) : ''
+  if (isRouteSettlementName(name) && statSync(join(rootDir, dirRel, entry)).isFile()) return name
   return {
-    error: `${ORACLES_DIR_REL}/${entry}: not a file named <lowercase [a-z][a-z0-9_-]* name>${suffix}`,
+    error: `${dirRel}/${entry}: not a file named <lowercase [a-z][a-z0-9_-]* name>${suffix}`,
   }
 }
 
-/** One flat route settlement `oracles/<name>.settle.ts` (or its fail-closed reasons). */
-function scanRouteSettlement(
-  oraclesDir: string,
+/** One module `<dirRel>/<name><suffix>` exporting one `binding` (or its fail-closed reasons). */
+function scanSettlement(
+  rootDir: string,
+  dirRel: string,
   entry: string,
+  suffix: string,
+  binding: 'settle' | 'prepare' = 'settle',
 ): DiscoveredRouteSettlement | { errors: string[] } {
-  const name = flatName(oraclesDir, entry, ROUTE_SETTLE_SUFFIX)
+  const name = flatName(rootDir, dirRel, entry, suffix)
   if (typeof name !== 'string') return { errors: [name.error] }
-  const rel = `${ORACLES_DIR_REL}/${entry}`
-  const n = exportedConsts(parse(rel, readFileSync(join(oraclesDir, entry), 'utf8')), 'settle')
+  const rel = `${dirRel}/${entry}`
+  const n = exportedConsts(parse(rel, readFileSync(join(rootDir, rel), 'utf8')), binding)
   if (n.length !== 1)
     return {
-      errors: [`${rel}: expected exactly one top-level \`export const settle\`, found ${n.length}`],
+      errors: [
+        `${rel}: expected exactly one top-level \`export const ${binding}\`, found ${n.length}`,
+      ],
     }
   return { key: routeSettlementKey(name), file: entry }
 }
 
-/** Whether `oracles/<entry>/` is a companion helper directory (beside a flat settle / variant). */
+/** Whether `oracles/<entry>/` is a companion helper directory (beside a flat settle / variant or its projector). */
 function isHelperDir(oraclesDir: string, entry: string): boolean {
-  return [ROUTE_SETTLE_SUFFIX, VARIANT_SUFFIX].some(suffix => {
-    const companion = join(oraclesDir, `${entry}${suffix}`)
+  return [
+    `${entry}${ROUTE_SETTLE_SUFFIX}`,
+    `${entry}${VARIANT_SUFFIX}`,
+    `${routeSettlementKey(entry)}${PROJECTOR_SUFFIX}`,
+  ].some(file => {
+    const companion = join(oraclesDir, file)
     return existsSync(companion) && statSync(companion).isFile()
   })
 }
@@ -357,13 +386,13 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
       continue
     }
     if (entry.endsWith(ROUTE_SETTLE_SUFFIX)) {
-      const scanned = scanRouteSettlement(oraclesDir, entry)
+      const scanned = scanSettlement(rootDir, ORACLES_DIR_REL, entry, ROUTE_SETTLE_SUFFIX)
       if ('errors' in scanned) errors.push(...scanned.errors)
       else routeSettlements.push(scanned)
       continue
     }
     if (entry.endsWith(VARIANT_SUFFIX)) {
-      const name = flatName(oraclesDir, entry, VARIANT_SUFFIX)
+      const name = flatName(rootDir, ORACLES_DIR_REL, entry, VARIANT_SUFFIX)
       if (typeof name !== 'string') errors.push(name.error)
       continue
     }
@@ -377,11 +406,37 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
         '(oracles/<name>.variant.ts), projector (oracles/<family>.projector.ts) or companion helper directory',
     )
   }
+  const projectorSettlements: DiscoveredRouteSettlement[] = []
+  const buildersDir = join(rootDir, BUILDERS_DIR_REL)
+  for (const entry of existsSync(buildersDir) ? readdirSync(buildersDir).sort(byCodePoint) : []) {
+    const scanned = scanSettlement(rootDir, BUILDERS_DIR_REL, entry, '.ts')
+    if ('errors' in scanned) errors.push(...scanned.errors)
+    else projectorSettlements.push(scanned)
+  }
+  const preparations: DiscoveredRouteSettlement[] = []
+  const preparationsDir = join(rootDir, PREPARATIONS_DIR_REL)
+  for (const entry of existsSync(preparationsDir) ? readdirSync(preparationsDir) : []) {
+    const scanned = scanSettlement(rootDir, PREPARATIONS_DIR_REL, entry, '.ts', 'prepare')
+    if ('errors' in scanned) errors.push(...scanned.errors)
+    else preparations.push(scanned)
+  }
   routes.sort((a, b) => a.menuRank - b.menuRank)
-  routeSettlements.sort((a, b) => byCodePoint(a.key, b.key) || byCodePoint(a.file, b.file))
+  const byKey = (a: DiscoveredRouteSettlement, b: DiscoveredRouteSettlement): number =>
+    byCodePoint(a.key, b.key) || byCodePoint(a.file, b.file)
+  routeSettlements.sort(byKey)
+  projectorSettlements.sort(byKey)
+  preparations.sort(byKey)
   candidates.sort(byCodePoint)
   projectors.sort(byCodePoint)
-  errors.push(...claimErrors(routes, routeSettlements))
+  errors.push(...claimErrors(routes, [...routeSettlements, ...projectorSettlements].sort(byKey)))
+  for (const [i, { key, file }] of preparations.entries()) {
+    if (preparations[i - 1]?.key === key)
+      errors.push(
+        `preparation key '${key}' is claimed by both ${preparations[i - 1]!.file} and ${file}`,
+      )
+    if (!projectorSettlements.some(r => r.key === key))
+      errors.push(`${PREPARATIONS_DIR_REL}/${file}: no projector builder settles the arm '${key}'`)
+  }
   for (const id of candidates)
     if (routes.some(r => r.id === id))
       errors.push(
@@ -389,7 +444,15 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
       )
   return errors.length > 0
     ? { ok: false, errors }
-    : { ok: true, routes, candidates, routeSettlements, projectors }
+    : {
+        ok: true,
+        routes,
+        candidates,
+        routeSettlements,
+        projectorSettlements,
+        preparations,
+        projectors,
+      }
 }
 
 /** One single-binding import (oxfmt never wraps a one-specifier import, whatever its width). */
@@ -478,11 +541,30 @@ export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex):
 }
 
 /** The generated settlement index source for a discovered route set (pure; byte-stable for the same set). */
-export function renderSettlementsIndex({ routeSettlements }: DiscoveredOracleIndex): string {
+export function renderSettlementsIndex({
+  routeSettlements,
+  projectorSettlements,
+  preparations,
+}: DiscoveredOracleIndex): string {
   return [
     ...GENERATED_HEADER,
-    '/** Every flat route settlement `oracles/<name>.settle.ts`, keyed by its snake_case settlement arm (sorted). */',
-    `import type { RouteSettlementIndex } from '${CONTRACT_IMPORT}'`,
+    '/**',
+    ' * Every settlement module, keyed by its snake_case settlement arm (sorted): the pure projector builders',
+    ' * `projector/builders/<name>.ts` (with the host preparations `preparations/<name>.ts`) and the flat route settlements',
+    ' * `oracles/<name>.settle.ts`.',
+    ' */',
+    'import type {',
+    '  ArmPreparationIndex,',
+    '  ArmSettlementTable,',
+    '  ProjectorSettlementIndex,',
+    '  RouteSettlementIndex,',
+    `} from '${CONTRACT_IMPORT}'`,
+    ...preparations.map(r =>
+      importLine(`prepare as ${r.key}_prepare`, `../preparations/${r.file}`, false),
+    ),
+    ...projectorSettlements.map(r =>
+      importLine(`settle as ${r.key}_settle`, `../projector/builders/${r.file}`, false),
+    ),
     ...routeSettlements.map(r => importLine(`settle as ${r.key}_settle`, `./${r.file}`, false)),
     '',
     ...satisfiesLiteral(
@@ -491,8 +573,32 @@ export function renderSettlementsIndex({ routeSettlements }: DiscoveredOracleInd
       'RouteSettlementIndex',
     ),
     '',
-    '/** The arm-keyed route settlements `route-settlement-dispatch.ts` settles a resolved arm through. */',
-    'export const GENERATED_ROUTE_SETTLEMENTS: RouteSettlementIndex = Object.freeze(ROUTE_SETTLEMENTS)',
+    '/** The arms still settled through a route settlement. */',
+    'export const GENERATED_ROUTE_SETTLEMENTS = Object.freeze(ROUTE_SETTLEMENTS)',
+    '',
+    ...satisfiesLiteral(
+      'PROJECTOR_SETTLEMENTS',
+      projectorSettlements.flatMap(r => entryLines(r.key, `${r.key}_settle`)),
+      'ProjectorSettlementIndex',
+    ),
+    '',
+    '/** The arms settled synchronously through their pure oracle projector. */',
+    'export const GENERATED_PROJECTOR_SETTLEMENTS = Object.freeze(PROJECTOR_SETTLEMENTS)',
+    '',
+    ...satisfiesLiteral(
+      'ARM_PREPARATIONS',
+      preparations.flatMap(r => entryLines(r.key, `${r.key}_prepare`)),
+      'ArmPreparationIndex',
+    ),
+    '',
+    "/** What the host sends before an arm's builder settles (an absent arm settles the round as recorded). */",
+    'export const GENERATED_ARM_PREPARATIONS: ArmPreparationIndex = Object.freeze(ARM_PREPARATIONS)',
+    '',
+    "/** Every arm's one settlement, the table `prove-host-settlement.ts` dispatches (an unclaimed arm is a tsc error). */",
+    'export const GENERATED_ARM_SETTLEMENTS: ArmSettlementTable = Object.freeze({',
+    '  ...GENERATED_ROUTE_SETTLEMENTS,',
+    '  ...GENERATED_PROJECTOR_SETTLEMENTS,',
+    '})',
     '',
   ].join('\n')
 }
@@ -619,6 +725,8 @@ export async function main(argv: readonly string[], io: GeneratorIo = PROCESS_IO
   const ids =
     `routes: ${found.routes.length}; candidates: ${found.candidates.join(', ') || 'none'}; ` +
     `route settlements: ${found.routeSettlements.map(r => r.key).join(', ') || 'none'}; ` +
+    `projector settlements: ${found.projectorSettlements.map(r => r.key).join(', ') || 'none'}; ` +
+    `preparations: ${found.preparations.map(r => r.key).join(', ') || 'none'}; ` +
     `projectors: ${found.projectors.join(', ') || 'none'}`
   const regen = 'run "node scripts/gen-oracle-module-index.mts --write"'
   if (args.mode === 'write') {

@@ -3,7 +3,7 @@
  *  - `timingDoseRescaledSchedule`: an over-ceiling quantized schedule is rescaled to the largest fitting unit
  *    `u* = floor(0.8 * budget / levelSum / quantum) * quantum` (quantum = the dose-literal encoder's 1 ms, every
  *    mechanism), keeping the exact send order; a `u*` under the spread-free floor (one quantum) still refuses;
- *  - `settleTimingDose`: a `u = 2` mint over the budget runs the rescaled schedule in mint order and emits
+ *  - the collected `timing_dose` round: a `u = 2` mint over the budget runs the rescaled schedule in mint order and emits
  *    `coding_prove.timing_dose.unit_rescaled`; a non-fitting one still sends no trial;
  *  - `ProveRoundCancelledError` keeps the upstream `cancel.reason` (standard `cause` + message).
  */
@@ -29,7 +29,8 @@ import {
   timingDoseRescaledSchedule,
   timingDoseSchedulePlan,
 } from '../src/server/verify/coding-prove/prove-timing-dose-budget.ts'
-import { settleTimingDose } from '../src/server/verify/coding-prove/prove-timing-dose-settlement.ts'
+import { settle as settleTimingDose } from '../src/server/verify/coding-prove/projector/builders/timing-dose.ts'
+import { collectTimingDoseTrials } from '../src/server/verify/coding-prove/prove-timing-dose-settlement.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const RESCALED = 'coding_prove.timing_dose.unit_rescaled'
@@ -112,9 +113,9 @@ async function settle(mechanism: string, unitSeconds: number, budgetMs: number) 
   const doses: string[] = []
   const counters: string[] = []
   try {
-    const out = await settleTimingDose(
+    const input = { oracle: 'timing_dose', mode: mechanism, script: '' } as never
+    const collection = await collectTimingDoseTrials(
       state,
-      { oracle: 'timing_dose', mode: mechanism, script: '' } as never,
       async (src, swaps) => {
         let q = src.query['q']!
         for (const [from, to] of swaps) {
@@ -127,6 +128,12 @@ async function settle(mechanism: string, unitSeconds: number, budgetMs: number) 
       budgetMs,
       name => counters.push(name),
     )
+    const out = settleTimingDose({
+      core,
+      state,
+      input,
+      prepared: { kind: 'timing_dose', collection },
+    })
     return { out, minted, doses, counters }
   } finally {
     for (const cleanup of state.deferred) cleanup()

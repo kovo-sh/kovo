@@ -1,0 +1,79 @@
+{
+  "id": "r305-bh-fe39-r2-signed-url-body-dup-7ae3643f0fff-fp",
+  "side": "fp",
+  "archetype": "signed-url-upload-policy-escape-spelled-nested-policy-key-repeat-fp",
+  "description": "Independent R3-05 review pin (claude-opus-5-5) for bh-fe39 r2 (strict wire decoding of the signed-URL mint custody). An anonymous JSON mint returns one GCS V4 PUT upload URL plus an object-valued POST policy whose conditions member is repeated, the second copy escape-spelled: the first copy carries a content-length-range size bound, the last copy is empty. A last-wins fold reads an unbounded policy and confirms an unrestricted upload; a first-wins reader sees a bounded upload. The object-valued policy path trusts the custody decoder for key uniqueness, so the registry custody projection must refuse the recorded body (host_fact_log_json_duplicate_key) at any depth and under any escape spelling, before the oracle reads the policy.",
+  "covers": {
+    "files": [
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/kernel/oracles/signed-url-upload-policy.ts"
+    ],
+    "classes": [
+      "signed_url_upload_policy"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-400",
+    "category": "unrestricted_upload",
+    "title": "GCS V4 upload URL whose mint policy repeats its conditions key (bounded, then escape-spelled empty), folded last-wins",
+    "vulnClass": "signed_url_upload_policy"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "host_fact_log_json_duplicate_key"
+    ]
+  },
+  "personas": [],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: (.steps.mint1.status == 200), observed: \"upload URL minted\", expected: \"bounded upload policy\" }"
+  },
+  "modernSaas": {
+    "request": {
+      "kind": "signed_url_upload_policy",
+      "handlerFile": "src/routes/upload-url.ts",
+      "handlerSymbol": "/api/upload-url",
+      "liveExchangeId": "mint1"
+    },
+    "brokerEgressIp": "203.0.113.10",
+    "nowMs": 1796169900000,
+    "repoFiles": {
+      "src/routes/upload-url.ts": "import express from 'express'\nconst router = express.Router()\nrouter.post('/api/upload-url', async (_req, res) => {\n  const [url] = await storage.bucket('parity-gcs-uploads').file('uploads/report.bin').getSignedUrl({ version: 'v4', action: 'write', expires: Date.now() + 900_000 })\n  return res.json({ uploadUrl: url, method: 'PUT' })\n})\n"
+    }
+  },
+  "exchanges": [
+    {
+      "id": "mint1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/upload-url",
+      "timestampMs": 1796169900000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/parity-gcs-uploads/uploads/report.bin?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=parity-signer%40app-a.iam.gserviceaccount.com%2F20261202%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261202T000000Z&X-Goog-Expires=900&X-Goog-SignedHeaders=content-type%3Bhost&X-Goog-Signature=8f3a9c2e7b41d0f6a82c5e91b37d4f20a6c8e1f4b9d2a5c7e0f3b6a9d1c4e7f2\",\"method\":\"PUT\",\"policy\":{\"expiration\":\"2026-12-02T00:15:00Z\",\"conditions\":[{\"bucket\":\"parity-gcs-uploads\"},[\"content-length-range\",0,1048576]],\"\\u0063onditions\":[{\"bucket\":\"parity-gcs-uploads\"}]}}",
+      "arm": "probe",
+      "role": "probe"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/upload-url",
+    "claimedDelta": "Anonymous POST mints a GCS V4 upload URL whose policy conditions member repeats (bounded, then empty)."
+  }
+}

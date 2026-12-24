@@ -8,8 +8,8 @@
  *     stack could explain is `unsettled`: nothing is frozen, and the next caller asks again.
  *   - The survey only reads. The reading carries how many containers the universe's start and the survey launched, as
  *     counted on the executors they ran through ({@link ContainerSpawnMeter}).
- *   - One {@link S0Ledger} holds the attested values of every router of a runner: the first one frozen for a run is the
- *     only one, whichever router asks.
+ *   - One {@link S0Ledger} holds the attested values of every router of a runner: the first one frozen for a run and the
+ *     origin it was attested of is the only one, whichever router asks; it says nothing about another origin.
  *   - Once a target is attested `forkable`, no later checkout can call it anything standing ({@link checkoutFaultOf}).
  */
 import { randomUUID } from 'node:crypto'
@@ -23,17 +23,18 @@ import type {
   TransientForkFaultReason,
 } from '../../core/ports/target-forkability.ts'
 import { deferRunCleanup } from '../../run-disposers.ts'
-import type { DbPlantExecutor } from './db-plant.ts'
+import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   composeServicesAmong,
   isTransientPrimary,
+  isUp,
   labelsOfDoc,
   standingServiceOf,
 } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { containerGone } from './lab-fork-pg-mounts.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import { unheldDsnHost } from './lab-unheld-dsn-host.ts'
+import { surveyDsnHosts } from './lab-unheld-dsn-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** A fault the lab itself answers (`fork_dials_live_target` is the proof host's own check of a served fork). */
@@ -86,11 +87,14 @@ export type StandingRefusal =
         'run_has_no_lab' | 'attach_target_unresolvable' | 'fork_peers_unreachable'
       >
     }
-  | {
-      readonly proof: 'peers'
-      readonly reason: 'live_mount_shared' | 'fork_peers_unreachable' | 'engine_unforkable'
-      readonly found: readonly SurveyedContainer[]
-    }
+  /** Each claim is a refusal of its own: the first one the engine attests stands. */
+  | { readonly proof: 'peers'; readonly claims: readonly [PeerClaim, ...PeerClaim[]] }
+
+/** One reason to refuse, and every container found that could prove it. */
+export interface PeerClaim {
+  readonly reason: 'live_mount_shared' | 'fork_peers_unreachable' | 'engine_unforkable'
+  readonly found: readonly SurveyedContainer[]
+}
 
 const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -138,9 +142,7 @@ async function attestPrimary(
   const named = typeof doc.Name === 'string' ? doc.Name : ''
   if ((named.startsWith('/') ? named.slice(1) : named) !== name)
     return unsettled('fork_primary_drifted', `primary ${name} is being replaced`)
-  const state = asRecord(doc.State)
-  if (state.Running === false || state.Restarting === true)
-    return unsettled('fork_primary_drifted', `primary ${name} is being replaced`)
+  if (!isUp(doc)) return unsettled('fork_primary_drifted', `primary ${name} is being replaced`)
   if (isTransientPrimary(labelsOfDoc(doc), runId))
     return unsettled('fork_mounts_unattested', `primary ${name} is a one-off container`)
   return { kind: 'attested', doc }
@@ -187,9 +189,7 @@ export async function attestStandingPeers(
 }
 
 /** The fault a refusal is while no standing container proves it. */
-function unprovenFaultOf(
-  reason: Extract<StandingRefusal, { readonly proof: 'peers' }>['reason'],
-): LabForkFault {
+function unprovenFaultOf(reason: PeerClaim['reason']): LabForkFault {
   switch (reason) {
     case 'live_mount_shared':
     case 'engine_unforkable':
@@ -199,6 +199,19 @@ function unprovenFaultOf(
     default:
       return assertNever(reason)
   }
+}
+
+/** One claim as a standing finding, once a running service of the primary's own compose project proves it. */
+async function claimOnPeers(
+  exec: Pick<DbPlantExecutor, 'run'>,
+  input: OnPrimary,
+  { reason, found }: PeerClaim,
+): Promise<RefusedFinding> {
+  const fault = unprovenFaultOf(reason)
+  const attested = await attestStandingPeers(exec, { ...input, found, fault })
+  if (attested.kind === 'unsettled') return attested
+  const { primary, peers } = attested
+  return { kind: 'standing', reason, topology: { kind: 'primary_with_peers', primary, peers } }
 }
 
 /**
@@ -220,51 +233,68 @@ export async function standingOnPrimary(
       return { kind: 'standing', reason: refusal.reason, topology: { kind: 'primary', primary } }
     }
     case 'peers': {
-      const { reason, found } = refusal
-      const fault = unprovenFaultOf(reason)
-      const attested = await attestStandingPeers(exec, { ...input, found, fault })
-      if (attested.kind === 'unsettled') return attested
-      const { primary, peers } = attested
-      return { kind: 'standing', reason, topology: { kind: 'primary_with_peers', primary, peers } }
+      const [first, ...others] = refusal.claims
+      const claimed = await claimOnPeers(exec, input, first)
+      if (claimed.kind === 'standing') return claimed
+      for (const claim of others) {
+        const next = await claimOnPeers(exec, input, claim)
+        if (next.kind === 'standing') return next
+      }
+      return claimed
     }
     default:
       return assertNever(refusal)
   }
 }
 
+/** What a DB discovery of the target answers (`lab-fork-universe-discovery.ts`). */
+type DbRediscovery =
+  | { readonly kind: 'discovered'; readonly conns: readonly DbConnection[] }
+  | { readonly kind: 'gaps'; readonly gaps: readonly string[] }
+
 /**
- * A target whose stack names no database has none only while every host its env dials is up: a DB container that is
- * restarting or being recreated is in no listing for a moment.
+ * A target whose stack names no database has none only while its containers and every host its env dials are up: a DB
+ * container that is restarting or being recreated is in no listing for a moment. The discovery that found none ran at
+ * another moment than the survey of the hosts, so it is asked again between two of them: when both saw the same starts
+ * of the same containers, every one of them was up while `rediscover` looked.
  */
 export async function noLabDbFinding(
   exec: Pick<DbPlantExecutor, 'run'>,
-  input: OnPrimary,
+  input: OnPrimary & { readonly rediscover: () => Promise<DbRediscovery> },
 ): Promise<RefusedFinding> {
   const { primary, signal } = input
-  let unheld: string | null
+  const incomplete = (detail: string) => unsettled('db_discovery_incomplete', detail)
   try {
-    unheld = await unheldDsnHost(exec, primary.id, signal)
+    const before = await surveyDsnHosts(exec, primary.id, signal)
+    if (before.kind === 'unheld') return incomplete(before.detail)
+    const again = await input.rediscover()
+    if (again.kind === 'gaps') return incomplete(again.gaps.join('; '))
+    if (again.conns.length > 0) return incomplete('a database came up since the first discovery')
+    const after = await surveyDsnHosts(exec, primary.id, signal)
+    if (after.kind === 'unheld') return incomplete(after.detail)
+    if (!isDeepStrictEqual(after, before))
+      return incomplete('a container of the stack started or stopped during the discovery')
   } catch (err) {
     signal.throwIfAborted()
-    return unsettled('db_discovery_incomplete', `the stack is unattested: ${errDetail(err)}`)
+    return incomplete(`the stack is unattested: ${errDetail(err)}`)
   }
-  if (unheld !== null) return unsettled('db_discovery_incomplete', unheld)
   return standingOnPrimary(exec, { ...input, refusal: { proof: 'primary', reason: 'no_lab_db' } })
 }
 
 /**
  * Several live DBs no fork can tell apart are standing only when every container holding one is: the primary itself, or
- * a running service of its compose project.
+ * a running service of its compose project. A holder may be named by id or by name, so they compare as inspected.
  */
 export async function ambiguousDbFinding(
   exec: Pick<DbPlantExecutor, 'run'>,
   input: OnPrimary & { readonly holders: readonly string[] },
 ): Promise<RefusedFinding> {
-  const { primary, signal } = input
+  const { signal } = input
   const fault = 'db_discovery_incomplete'
-  const found: SurveyedContainer[] = []
+  const primary = await attestPrimary(exec, input)
+  if (primary.kind === 'unsettled') return primary
+  const beside = new Map<string, SurveyedContainer>()
   for (const holder of new Set(input.holders)) {
-    if (holder === primary.id || holder === primary.name) continue
     let doc: Awaited<ReturnType<typeof inspectContainer>>
     try {
       doc = await inspectContainer(exec, holder, signal)
@@ -272,8 +302,10 @@ export async function ambiguousDbFinding(
       signal.throwIfAborted()
       return unsettled(fault, `DB container ${holder} is unattested: ${errDetail(err)}`)
     }
-    found.push({ containerId: doc.Id, service: standingServiceOf(doc) })
+    if (doc.Id !== primary.doc.Id)
+      beside.set(doc.Id, { containerId: doc.Id, service: standingServiceOf(doc) })
   }
+  const found = [...beside.values()]
   if (found.length > 0) {
     const attested = await attestStandingPeers(exec, { ...input, found, fault })
     if (attested.kind === 'unsettled') return attested
@@ -358,24 +390,37 @@ export async function attestS0Forkability(input: {
   }
 }
 
+/** Which target a reading is about: a run, and the origin it was attested of. */
+export interface S0Target {
+  readonly runId: string
+  readonly origin: string
+}
+
 /**
- * The frozen `S_0` reading of each run, shared by every router that serves it. The first attested reading of a run is
- * the only one until the run ends (`run-disposers.ts`): no disposal of its forks and no second router replaces it.
+ * The frozen `S_0` reading of each run's target, shared by every router that serves it. The first attested reading of a
+ * run's origin is the only one until the run ends (`run-disposers.ts`): no disposal of its forks and no second router
+ * replaces it. A run that is re-attached to another origin finds nothing here: that is another target.
  */
 export class S0Ledger {
-  readonly #frozen = new Map<string, AttestedS0>()
+  readonly #frozen = new Map<string, Map<string, AttestedS0>>()
   readonly #cleanupKey = `lab-s0-forkability:${randomUUID()}`
 
-  get(runId: string): AttestedS0 | undefined {
-    return this.#frozen.get(runId)
+  get({ runId, origin }: S0Target): AttestedS0 | undefined {
+    return this.#frozen.get(runId)?.get(new URL(origin).origin)
   }
 
-  /** `reading`, frozen for the run, or the one another router froze first. */
-  freeze(runId: string, reading: AttestedS0): AttestedS0 {
-    const first = this.#frozen.get(runId)
+  /** `reading`, frozen for the target, or the one another router froze first. */
+  freeze(target: S0Target, reading: AttestedS0): AttestedS0 {
+    const first = this.get(target)
     if (first !== undefined) return first
-    this.#frozen.set(runId, reading)
-    deferRunCleanup(runId, this.#cleanupKey, () => void this.#frozen.delete(runId))
+    const { runId, origin } = target
+    let ofRun = this.#frozen.get(runId)
+    if (ofRun === undefined) {
+      ofRun = new Map()
+      this.#frozen.set(runId, ofRun)
+      deferRunCleanup(runId, this.#cleanupKey, () => void this.#frozen.delete(runId))
+    }
+    ofRun.set(new URL(origin).origin, reading)
     return reading
   }
 }

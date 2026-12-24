@@ -234,7 +234,8 @@ const setupDeps = {
 export async function cmdSetup(ctx, flags, overrides = {}) {
   // The window surface never depends on a TTY; its final lines share the window's margin.
   const windowed = setupSurface(ctx, flags, false).kind === 'resume_window'
-  return onboardingCommand(windowed ? windowOutput(ctx, process.stderr.columns ?? null) : ctx, flags, 'setup', async emit => {
+  return onboardingCommand(windowed ? windowOutput(ctx, process.stderr.columns ?? null) : ctx, flags, 'setup', async plainEmit => {
+    const emit = withInstallBehind(plainEmit, ctx)
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx)
     const tty = overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)
@@ -306,7 +307,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       let code
       do {
         stop = null
-        const report = withCreditWarning(withInstallBehind(recordEmit, ctx), home, () => ctx.now())
+        const report = withCreditWarning(recordEmit, home, () => ctx.now())
         code = await runSetup(ctx, flags, deps, home, surface.kind, show, report)
       } while (window && stop?.data?.next?.kind === 'running')
       if (window && stop) await notifyStopped(ctx, deps, stop, home)

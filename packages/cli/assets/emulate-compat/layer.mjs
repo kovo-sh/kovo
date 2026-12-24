@@ -230,7 +230,7 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
     }
     if (front !== null) {
       const proxies = new Map(ports.map(({ service }, i) => [service, servers[i]]))
-      const owners = await serviceHosts(args.services)
+      const owners = await serviceHosts(args.services, seed)
       const seedPorts = ports.map(p => p.publicPort)
       fronts.push(await startHttpsFront({ config: front, proxies, owners, seedPorts, host: args.host, log }))
     }

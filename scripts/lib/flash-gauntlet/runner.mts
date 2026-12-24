@@ -36,6 +36,7 @@ import {
   inconclusive,
 } from '../merge-infra-verdict.mts'
 import { assertNever, buildGauntletReport, type GauntletReport } from './gate.mts'
+import { inspectMiss, type InspectMisses, shouldInspectMiss } from './inspect-misses.mts'
 import { countPlantedConfirmations } from './planted-surface.mts'
 import { generateNoisyRepo, type NoisyRepo, writeNoisyRepo } from './repo-noise.mts'
 import {
@@ -83,6 +84,8 @@ export interface GauntletOptions {
   readonly casesDir: string
   readonly dataDir: string
   readonly outDir: string | null
+  /** Which missed vulnerable live cells get their store summarized (`inspect-misses.mts`). */
+  readonly inspectMisses: InspectMisses
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -201,6 +204,7 @@ async function serveCell(
     seed,
     route: gc.routeModule(variant),
     extraFiles: gc.extraFiles ?? {},
+    knobs: gc.noise ?? {},
   })
   await writeNoisyRepo(repo, repoDir)
   return { repo, server: await serveRepoApp(repoDir, mintPrincipals(gc.principals)) }
@@ -411,6 +415,11 @@ interface LiveSummary {
   readonly sarifPath: string | null
 }
 
+const cellDirOf = (runDir: string, caseId: string, variant: GauntletVariant): string =>
+  join(runDir, 'cells', `${caseId}-${variant}`)
+/** The store the scan really writes: `<--output-dir>/data`, never the cell's `home-store` (it stays empty). */
+const scanStoreDir = (cellDir: string): string => join(cellDir, 'out', 'data')
+
 async function runLiveCell(
   gc: GauntletCase,
   variant: GauntletVariant,
@@ -421,7 +430,7 @@ async function runLiveCell(
   const label = `scan ${gc.id}/${variant}`
   if (INTERRUPT.requested)
     return { repo: null, outcome: inconclusive('crash', `${label}: interrupted before spawn`) }
-  const cellDir = join(runDir, 'cells', `${gc.id}-${variant}`)
+  const cellDir = cellDirOf(runDir, gc.id, variant)
   const outDir = join(cellDir, 'out')
   mkdirSync(outDir, { recursive: true, mode: 0o700 })
   // The scan's home store stays empty: if attaching the seeded store failed, the operator mirror finds no profile
@@ -433,7 +442,7 @@ async function runLiveCell(
     try {
       // The repo dir name is neutral (`app`); the server imports the very `src/app.mjs` the scan reads.
       served = await serveCell(gc, variant, opts.seed, join(cellDir, 'source', 'app'))
-      await seedScanStore(custody, join(outDir, 'data'))
+      await seedScanStore(custody, scanStoreDir(cellDir))
     } catch (err) {
       return { repo: null, outcome: inconclusive('setup', `${label}: ${errText(err)}`) }
     }
@@ -546,6 +555,12 @@ export async function runGauntlet(
           custody === null || runDir === null
             ? await runSmokeCell(gc, variant, opts, scratch)
             : await runLiveCell(gc, variant, opts, runDir, custody)
+        const inspect =
+          opts.mode === 'live' &&
+          runDir !== null &&
+          variant === 'vulnerable' &&
+          gc.kind === 'pair' &&
+          shouldInspectMiss(opts.inspectMisses, r.outcome)
         return {
           caseId: gc.id,
           variant,
@@ -553,6 +568,9 @@ export async function runGauntlet(
           repo: r.repo,
           wallMs: Math.round(performance.now() - t0),
           outcome: r.outcome,
+          missInspection: inspect
+            ? inspectMiss(join(scanStoreDir(cellDirOf(runDir, gc.id, variant)), 'kovo.sqlite'))
+            : null,
         }
       }),
     )

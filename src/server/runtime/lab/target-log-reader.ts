@@ -282,7 +282,7 @@ export function assemble(input: AssembleInput): TargetLogReadResult {
 // ------------------------------------------------------------------------------------------------ attach resolver
 
 /** A published-port `HostIp` the host's loopback reaches: unset, the unspecified address, or a loopback address. */
-function bindReachesLoopback(hostIp: string): boolean {
+export function bindReachesLoopback(hostIp: string): boolean {
   if (hostIp === '' || isLoopbackLiteral(hostIp)) return true
   return ipaddr.isValid(hostIp) && ipaddr.process(hostIp).range() === 'unspecified'
 }

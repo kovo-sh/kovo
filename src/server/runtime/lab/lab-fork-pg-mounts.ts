@@ -147,11 +147,16 @@ export type LiveMountShare =
   | { readonly kind: 'unshared' }
   /** A mount at, inside or above a socket dir: the primary's own mounts prove it. */
   | { readonly kind: 'shared'; readonly via: 'socket_dir' }
-  /** The other containers holding the shared data; none when only a frozen server's recorded mounts name it. */
+  /**
+   * Every other container found holding the shared data (none when only a frozen server's recorded mounts name it), and
+   * every one whose mount has no host path to compare: whichever of them is a service of the primary's own project
+   * proves the target unforkable.
+   */
   | {
       readonly kind: 'shared'
       readonly via: 'mount'
       readonly sharers: readonly SurveyedContainer[]
+      readonly unattestable: readonly SurveyedContainer[]
     }
   /**
    * A source this engine (attested on another host) or volume driver never names a host path for: a mount of the
@@ -215,16 +220,17 @@ export async function hasSharedPgMount(
   const byName = liveMounts.filter(l =>
     primaryMounts.some(p => sameVolume(p, l) && writablePair(p, l)),
   )
-  // The engine named the shared volume itself: no host path has to be read to settle a compose service.
-  if (byName.some(isServiceMount)) return sharedBy(byName)
   if (primaryMounts.length === 0) return { kind: 'unshared' }
   const locality = await attestEngineLocality(exec, signal)
-  if (locality.kind === 'unsettled') {
-    const { fault, detail } = locality
-    return { kind: 'unattested', fault, detail }
-  }
-  const sharers = [...byName]
-  const unattestable: LiveMount[] = []
+  // The engine named a shared volume itself: a host path it cannot read now does not unsettle that.
+  const unread = (
+    fault: Extract<LiveMountShare, { kind: 'unattested' }>['fault'],
+    detail: string,
+  ): LiveMountShare =>
+    byName.some(isServiceMount) ? sharedBy(byName, []) : { kind: 'unattested', fault, detail }
+  if (locality.kind === 'unsettled') return unread(locality.fault, locality.detail)
+  const sharers = new Set(byName)
+  const unattestable = new Set<LiveMount>()
   try {
     const live: { readonly at: LiveMount; readonly source: MountSource }[] = []
     for (const at of liveMounts) {
@@ -247,19 +253,18 @@ export async function hasSharedPgMount(
       }
       if (pathsOverlap(source.paths, hostSocketDirs)) return SOCKET_DIR
       for (const { at, source: other } of pairs)
-        if (other.kind === 'unattestable') unattestable.push(at)
-        else if (pathsOverlap(source.paths, other.paths)) sharers.push(at)
+        if (other.kind === 'unattestable') unattestable.add(at)
+        else if (pathsOverlap(source.paths, other.paths)) sharers.add(at)
     }
   } catch (err) {
     signal.throwIfAborted()
-    return { kind: 'unattested', fault: 'fork_mounts_unattested', detail: errDetail(err) }
+    return unread('fork_mounts_unattested', errDetail(err))
   }
-  if (sharers.some(isServiceMount)) return sharedBy(sharers)
-  if (unattestable.length > 0) {
-    const detail = 'another container holds a mount with no attestable host source'
-    return { kind: 'unattestable', via: 'other_mount', holders: containersOf(unattestable), detail }
-  }
-  return sharers.length > 0 ? sharedBy(sharers) : { kind: 'unshared' }
+  if (sharers.size > 0) return sharedBy([...sharers], [...unattestable])
+  if (unattestable.size === 0) return { kind: 'unshared' }
+  const detail = 'another container holds a mount with no attestable host source'
+  const holders = containersOf([...unattestable])
+  return { kind: 'unattestable', via: 'other_mount', holders, detail }
 }
 
 const isServiceMount = (live: LiveMount): boolean =>
@@ -268,10 +273,14 @@ const isServiceMount = (live: LiveMount): boolean =>
 const containersOf = (mounts: readonly LiveMount[]): SurveyedContainer[] =>
   mounts.flatMap(l => (l.kind === 'container' ? [l.from] : []))
 
-const sharedBy = (sharers: readonly LiveMount[]): LiveMountShare => ({
+const sharedBy = (
+  sharers: readonly LiveMount[],
+  unattestable: readonly LiveMount[],
+): LiveMountShare => ({
   kind: 'shared',
   via: 'mount',
   sharers: containersOf(sharers),
+  unattestable: containersOf(unattestable),
 })
 
 /**

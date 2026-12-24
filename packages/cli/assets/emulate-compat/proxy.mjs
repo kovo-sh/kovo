@@ -138,7 +138,8 @@ export function decodedBody(headers, body) {
 async function sendResponse(res, response) {
   const body = Buffer.from(await response.arrayBuffer())
   const headers = toNodeHeaders(response.headers)
-  headers['content-length'] = String(body.length)
+  // A HEAD answer keeps the length its GET would have; 204 and 304 carry none.
+  if (res.req.method !== 'HEAD' && response.status !== 204 && response.status !== 304) headers['content-length'] = String(body.length)
   res.writeHead(response.status, headers)
   res.end(body)
 }

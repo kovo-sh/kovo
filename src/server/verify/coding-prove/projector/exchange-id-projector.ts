@@ -14,6 +14,7 @@
  * empty (`missing_slot`). Every family-specific choice is data in the family's `oracles/<family>.projector.ts`.
  */
 import type { BoundKernel } from '../../../kernel/index.ts'
+import type { KernelRelayInput } from '../../inline/kernel-witness-relay.ts'
 import type { ProveBaseKey } from '../sdk-minimal-surface.ts'
 import { sealRequiredCustody } from './pure-fact-sealer.ts'
 import {
@@ -22,6 +23,7 @@ import {
   presenceOf,
   projected,
   tagFacts,
+  type AssembledInput,
   type ExchangeRef,
   type KernelSettlement,
   type PresenceOf,
@@ -58,7 +60,11 @@ type IdRule =
   | { readonly kind: 'many' }
   | { readonly kind: 'one'; readonly required: boolean; readonly absent?: 'null' }
 
-type Settle<I> = (input: I, kernel: BoundKernel, meta: ProjectionMeta) => KernelSettlement
+type Settle<I, V extends KernelRelayInput = KernelRelayInput> = (
+  input: I,
+  kernel: BoundKernel,
+  meta: ProjectionMeta,
+) => KernelSettlement<V>
 
 export interface IdSlotProjectorSpec<
   F extends string,
@@ -82,14 +88,32 @@ export type InputTable<I, K extends keyof I> = {
     : 'optional'
 }
 
-export interface GraphProjectorSpec<F extends string, I, K extends IdKeysOf<I>> {
+export interface GraphProjectorSpec<
+  F extends string,
+  I,
+  K extends IdKeysOf<I>,
+  V extends KernelRelayInput,
+> {
   readonly family: F
   /** Every non-pointer kernel input field (fact graph, claim, fact log, policy ...): sealed host custody. */
   readonly inputs: InputTable<I, K>
   /** Witness pointers: kernel fields naming a host fact by exchange id, filled from the fact tagged with them. */
   readonly pointers: IdSlotTable<I, K>
   readonly sdkAliases: Readonly<Partial<Record<ProveBaseKey, K>>>
-  readonly settle: Settle<I>
+  readonly settle: Settle<I, V>
+}
+
+/**
+ * An id-slot projector. `assemble` is its pure half (id placement + transcript), as on a slot projector: the live
+ * settlement evaluates the kernel on that exact input itself, through the run's one KIS tap.
+ */
+export interface IdSlotProjectorModule<
+  F extends string,
+  E extends ExchangeRef,
+  C,
+  I,
+> extends UniversalProjectorModule<F, E, C> {
+  assemble(input: Pick<UniversalProjectionInput<E, C>, 'facts' | 'custody'>): AssembledInput<I>
 }
 
 type IdValue = string | readonly string[] | null
@@ -136,39 +160,49 @@ export function defineIdSlotProjector<
   E extends ExchangeRef,
   K extends IdKeysOf<I>,
   T extends ExchangeListKeysOf<I, E>,
->(spec: IdSlotProjectorSpec<F, I, E, K, T>): UniversalProjectorModule<F, E, Omit<I, K | T>> {
+>(spec: IdSlotProjectorSpec<F, I, E, K, T>): IdSlotProjectorModule<F, E, Omit<I, K | T>, I> {
   const rules = new Map<string, IdRule>(Object.entries(spec.ids) as [string, IdRule][])
   if (rules.has(spec.transcript))
     throw new Error(
       `${spec.family}.projector: transcript field ${spec.transcript} is also an id slot`,
     )
+  const assemble: IdSlotProjectorModule<F, E, Omit<I, K | T>, I>['assemble'] = input => {
+    const placed = placeIds(rules, input.facts)
+    if (placed.kind === 'refused') return placed
+    const transcript = input.facts.filter(f => !isHostCustody(f)).map(f => f.exchange)
+    // The id table is exact over `K`, the transcript is `I[T]` and custody is `Omit<I, K | T>`: together they are
+    // `I` (a required id left empty already refused above); TypeScript cannot see through the key split.
+    const kernelInput = {
+      ...input.custody,
+      ...Object.fromEntries(placed.fields),
+      [spec.transcript]: transcript,
+    } as I
+    return { kind: 'assembled', input: kernelInput }
+  }
   return Object.freeze({
     family: spec.family,
     intentKeys: Object.freeze([...rules.keys()]),
     sdkAliases: Object.freeze({ ...spec.sdkAliases }),
+    assemble,
     project(input: UniversalProjectionInput<E, Omit<I, K | T>>): ProjectionOutcome {
-      const placed = placeIds(rules, input.facts)
-      if (placed.kind === 'refused') return placed
-      const transcript = input.facts.filter(f => !isHostCustody(f)).map(f => f.exchange)
-      // The id table is exact over `K`, the transcript is `I[T]` and custody is `Omit<I, K | T>`: together they are
-      // `I` (a required id left empty already refused above); TypeScript cannot see through the key split.
-      const kernelInput = {
-        ...input.custody,
-        ...Object.fromEntries(placed.fields),
-        [spec.transcript]: transcript,
-      } as I
-      return projected(spec.family, spec.settle(kernelInput, input.kernel, input.meta))
+      const out = assemble(input)
+      if (out.kind === 'refused') return out
+      return projected(spec.family, spec.settle(out.input, input.kernel, input.meta))
     },
   })
 }
 
 /**
  * Build one oracle's projector over a host-sealed fact graph / witness kernel input: custody carries every non-pointer
- * field (a `required` one absent fails closed as `missing_slot`), the pointer table carries the witness ids.
+ * field (a `required` one absent fails closed as `missing_slot`), the pointer table carries the witness ids. `V` keeps
+ * the family's own verdict type for a live relay (`live-settlement.ts`).
  */
-export function defineGraphProjector<F extends string, I, K extends IdKeysOf<I> = never>(
-  spec: GraphProjectorSpec<F, I, K>,
-): UniversalProjectorModule<F, ExchangeRef, Omit<I, K>> {
+export function defineGraphProjector<
+  F extends string,
+  I,
+  K extends IdKeysOf<I> = never,
+  V extends KernelRelayInput = KernelRelayInput,
+>(spec: GraphProjectorSpec<F, I, K, V>): UniversalProjectorModule<F, ExchangeRef, Omit<I, K>, V> {
   const rules = new Map<string, IdRule>(Object.entries(spec.pointers) as [string, IdRule][])
   const required = Object.entries(spec.inputs as Readonly<Record<string, 'required' | 'optional'>>)
     .filter(([, rule]) => rule === 'required')
@@ -177,7 +211,7 @@ export function defineGraphProjector<F extends string, I, K extends IdKeysOf<I> 
     family: spec.family,
     intentKeys: Object.freeze([...rules.keys()]),
     sdkAliases: Object.freeze({ ...spec.sdkAliases }),
-    project(input: UniversalProjectionInput<ExchangeRef, Omit<I, K>>): ProjectionOutcome {
+    project(input: UniversalProjectionInput<ExchangeRef, Omit<I, K>>): ProjectionOutcome<V> {
       const placed = placeIds(rules, input.facts)
       if (placed.kind === 'refused') return placed
       const sealed = sealRequiredCustody(input.custody, required)

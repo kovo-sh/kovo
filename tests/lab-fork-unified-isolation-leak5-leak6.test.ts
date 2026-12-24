@@ -307,6 +307,7 @@ async function attached(t: TestContext, opts: AttachedOptions) {
     if (verb === 'inspect' && args[4] === '{{json .}}' && target === PRIMARY.id)
       return JSON.stringify({
         ...{ Id: PRIMARY.id, Name: `/${PRIMARY.name}`, Image: `sha256:${'c'.repeat(64)}` },
+        State: { Status: 'running', Running: true },
         Config: {
           Env: opts.env ?? ['DATABASE_URL=file:/app/data/app.db'],
           Cmd: ['node', 'server.js'],

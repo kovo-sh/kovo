@@ -4,7 +4,7 @@
  *   - a repeated account is told to become a different user, never to get a fresh secret;
  *   - `persona add` answers `data.coverage` and names the account a new email or token repeats;
  *   - a 401 on the checked page after a good sign-in points at token accounts;
- *   - `install.json` `behind` reaches the `kovo status --json` envelope as a typed warning.
+ *   - a malformed `install.json` `behind` record is refused (tests/install-behind-once.test.mjs covers the warning).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -20,7 +20,6 @@ const ROOT = resolve(import.meta.dirname, '..')
 const load = name => import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', name)).href)
 const { cmdPersonaAdd, cmdPersonaTest } = await load('persona.mjs')
 const { sentCredentialKey } = await load('persona-duplicates.mjs')
-const { cmdSetupStatus } = await load('setup.mjs')
 const { parseInstallMetadata } = await load('version.mjs')
 const { createContext } = await load('util.mjs')
 const wire = await load('wire.mjs')
@@ -259,35 +258,6 @@ const record = {
   server: { kind: 'exact', imageTag: `sha-${COMMIT.slice(0, 7)}` },
 }
 const metadata = json => parseInstallMetadata({ json: JSON.stringify(json), ref: null })
-
-async function status(t, source, platform) {
-  const home = mkdtempSync(join(tmpdir(), 'kovo-behind-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
-  let stdout = ''
-  const ctx = createContext({
-    env: {},
-    homedir: home,
-    cwd: home,
-    platform,
-    stdout: text => (stdout += text),
-    stderr: () => {},
-  })
-  await cmdSetupStatus({ ...ctx, installSource: () => source }, { dir: home, json: true })
-  return JSON.parse(stdout)
-}
-
-test('an install that skipped newer commits says so in the status envelope', async t => {
-  const behind = { newestCommit: NEWEST, skipped: 2 }
-  const env = await status(t, metadata({ ...record, behind }), 'linux')
-  assert.deepEqual(env.data.install, { ref: 'main', commit: COMMIT, ...behind })
-  const warning = env.warnings.find(w => w.code === 'install_behind')
-  assert.match(warning.message, /2 newer commit\(s\).*install\.sh \| KOVO_INSTALL_REF=main sh -s/)
-  assert.deepEqual(repeatedFacts(env), [])
-  const windows = await status(t, metadata({ ...record, behind }), 'win32')
-  assert.match(windows.warnings[0].message, /install\.ps1 \| iex$/)
-  const current = await status(t, metadata(record), 'linux')
-  assert.deepEqual([current.data.install, current.warnings], [undefined, []])
-})
 
 test('a malformed skipped-commits record is refused', () => {
   for (const behind of [

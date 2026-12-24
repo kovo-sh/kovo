@@ -12,6 +12,7 @@
  *      (CX-2), a CSRF `403` is no peer denial (FC-9), and a wire wall renders `CEILING [tier15_queued]` without prose.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,6 +28,11 @@ import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-reje
 import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { withWireWall } from '../src/server/engine/coding-swarm/wire-wall-offramp.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { evaluateTenancyCanary, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
+import { Store } from '../src/server/store.ts'
+import { runAxisHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -40,7 +46,9 @@ import {
   type Tier2WireGateResult,
 } from '../src/server/verify/policy-corroboration/wire-gate.ts'
 import {
+  captureTenancyCanarySnapshot,
   hydrateIntraTenantRbacInput,
+  saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
   type KisCanary,
   type KisFact,
@@ -51,6 +59,7 @@ import {
   stageAppRepo,
   type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://app-a.test'
 
@@ -723,4 +732,131 @@ test('(6d) a wire wall renders CEILING [tier15_queued] and its raw fact, with no
   const other = { ...rejected, reasonCode: 'missing_member_probe' }
   assert.ok(render(withWireWall(other, wall, () => undefined))[0]!.startsWith('REJECTED ['))
   assert.equal(kis.linkage.wallOf('unseen'), null)
+})
+
+test('(7) a real store and kernel: only a grant or handle that can reach an explore read abstains it', async t => {
+  const storage = new Store(mkdtempSync(join(SCRATCH, 'store-')))
+  t.after(() => storage.close())
+  const CANARY = 'kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d3e7a5c92'
+  const CODE = 'inv7Qx2LpK4m'
+  type Hop = readonly [
+    who: string | null,
+    method: string,
+    path: string,
+    status: number,
+    json: object,
+    body?: object,
+  ]
+  const READS: readonly Hop[] = [
+    ['member_a', 'GET', '/api/projects/7', 200, { id: 7, name: 'x' }],
+    ['member_a2', 'GET', '/api/projects/7', 403, { error: 'no' }],
+  ]
+  const DOC = { id: 'doc_5Rk2mW9q', title: CANARY }
+  const SEED: Hop = ['owner_b', 'POST', '/api/docs', 201, DOC, { title: CANARY }]
+  const SHARE: Hop = [
+    'owner_b',
+    'POST',
+    '/api/docs/doc_5Rk2mW9q/shares',
+    201,
+    { ok: true },
+    { to: 'member_a' },
+  ]
+  const ISSUE: Hop = ['owner_b', 'GET', '/api/workspace/summary', 200, { ref: CODE }]
+  const JOIN: Hop = ['member_a', 'POST', '/api/session/links', 200, { ok: true }, { code: CODE }]
+  const PROBE: Hop = ['member_a', 'GET', '/api/docs/doc_5Rk2mW9q', 200, DOC]
+  const ANON: Hop = [null, 'GET', '/api/docs/doc_5Rk2mW9q', 401, { error: 'login' }]
+  const handles = ['member_a', 'member_a2', 'owner_b']
+  const tenantOf = (who: string | null) => (who === null ? null : who === 'owner_b' ? 't-b' : 't-a')
+
+  /** Records the run in order, settles one real tenancy round over it, and gates the explore lead on the two reads. */
+  const judge = async (hops: readonly Hop[]): Promise<[kernelReason: string, gate: string]> => {
+    const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
+    const worker = randomUUID()
+    storage.client
+      .prepare(
+        `INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids,
+         source_origins, title, objective, created_at)
+         VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`,
+      )
+      .run(worker, run.id, randomUUID(), Date.now())
+    const sent = hops.map((hop, i): TenancyCanaryExchange => {
+      const [who, method, path, status, json, body] = hop
+      const row = storage.recordExchange({
+        ...{ runId: run.id, assignmentId: worker, scopeRevision: run.scopeRevision },
+        ...{ origin: ORIGIN, finalOrigin: ORIGIN, redirectOrigins: [], method, pathAndQuery: path },
+        ...{ personaHandle: who, status, mediaType: 'application/json', reqHeaders: {} },
+        respHeaders: { 'content-type': 'application/json' },
+        body: JSON.stringify(json),
+        durationMs: 1,
+      })
+      return {
+        ...{ exchangeId: row.id, origin: ORIGIN, method, path, status, responseJson: json },
+        ...{ seq: i + 1, factLogSeq: i + 1, ...runAxisHostOrder({ seq: i + 1, sentAfter: i }) },
+        ...{
+          actorPersona: who,
+          actorTenant: tenantOf(who),
+          actorRole: who === null ? null : 'member',
+        },
+        requestHeaders: who === null ? {} : { authorization: `Bearer ${who}-token` },
+        responseHeaders: { 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { requestBody: body }),
+      }
+    })
+    const at = (hop: Hop): TenancyCanaryExchange => sent[hops.indexOf(hop)]!
+    const own: readonly Hop[] = [SEED, PROBE, ANON, ...READS]
+    const input: TenancyCanaryInput = {
+      mode: 'read',
+      victimCanary: CANARY,
+      hostMintLedger: [
+        {
+          ...{ canary: CANARY, ownerPersona: 'owner_b', ownerTenant: 't-b' },
+          ...{ purpose: 'victim_seed', mintedInExchangeId: at(SEED).exchangeId },
+        },
+      ],
+      victimSetupExchange: at(SEED),
+      probeExchange: at(PROBE),
+      anonExchanges: [at(ANON)],
+      transcript: hops.filter(h => !own.includes(h)).map(at),
+      priorRunGrants: READS.map(at),
+    }
+    const verdict = evaluateTenancyCanary(input)
+    assert.ok(
+      saveKernelInputSnapshot(storage, captureTenancyCanarySnapshot(input, verdict), {
+        runId: run.id,
+      }).saved,
+    )
+    const lead = {
+      ...{ admitClass: 'explore_unproved', kisSnapshotId: null, evidence: {} },
+      exchangeIds: READS.map(h => at(h).exchangeId),
+    } as unknown as StoredVerificationLead
+    const personas = new Map(
+      handles.map(h => [h, { privilege: 'member', tenantRef: tenantOf(h) }]),
+    ) as unknown as Parameters<typeof leadSnapshotSource>[0]['personas']
+    const source = leadSnapshotSource({ storage, runId: run.id, leads: [lead], personas })
+    const snapshot = source.snapshotOf(lead)
+    source.dispose()
+    assert.ok(snapshot)
+    const gate = checkTier2WireGate(snapshot, 'not_observed')
+    return [verdict.reason, gate.ok ? 'ok' : gate.reason]
+  }
+
+  const POLLUTED = 'intervening_state_pollution'
+  let activated = 0
+  for (const [name, hops, kernelText, expected] of [
+    ['post-probe grant', [...READS, SEED, SHARE, PROBE, ANON], /share\/grant/, 'ok'],
+    ['pre-probe grant', [SEED, SHARE, ...READS, PROBE, ANON], /share\/grant/, POLLUTED],
+    [
+      'grant before the peer denial',
+      [READS[0]!, SEED, SHARE, READS[1]!, PROBE, ANON],
+      /share\/grant/,
+      POLLUTED,
+    ],
+    ['unrelated handle', [ISSUE, ...READS, SEED, JOIN, PROBE, ANON], /victim-issued handle/, 'ok'],
+  ] as const) {
+    const [reason, gate] = await judge(hops)
+    assert.match(reason, kernelText, name)
+    assert.equal(gate, expected, name)
+    if (gate === 'ok') activated += 1
+  }
+  assert.equal(activated, 2, 'both false-pollution classes reach the attorney')
 })

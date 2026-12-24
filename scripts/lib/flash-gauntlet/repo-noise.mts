@@ -7,12 +7,16 @@
  * but correct helpers, a dead auth-skip-looking helper, docs, tests, config, migrations) instead of grepping one small server.
  * 45-80 files in total. The same `(seed, caseId)` yields byte-identical noise for both variants: the vulnerable and the
  * clean-twin repo differ ONLY in the case route module, so every decoy is part of the clean-twin 0-FP veto too.
+ *
+ * A `--preset scale` case overrides that shape through `RepoNoiseKnobs` (exact file and decoy route counts, another
+ * mount prefix, an `openapi.json`); without knobs the bytes are exactly the default repo's.
  */
 import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { assertNever } from './gate.mts'
-import type { GauntletRouteModule } from './types.mts'
+import { openApiDocument } from './repo-openapi.mts'
+import type { GauntletRouteModule, OpenApiOperation, RepoNoiseKnobs } from './types.mts'
 
 const REPO_FILE_RANGE = { min: 45, max: 80 } as const
 const DECOY_ROUTE_RANGE = { min: 40, max: 100 } as const
@@ -83,6 +87,21 @@ const NOUNS = [
   'vaults',
   'notebooks',
 ] as const
+/** Scaled repos need more resources than `NOUNS`: the plain nouns plus every `<qualifier>-<noun>`. */
+const NOUN_QUALIFIERS = [
+  'regional',
+  'archived',
+  'seasonal',
+  'partner',
+  'internal',
+  'pooled',
+  'pinned',
+  'staged',
+] as const
+const SCALED_NOUNS: readonly string[] = [
+  ...NOUNS,
+  ...NOUN_QUALIFIERS.flatMap(q => NOUNS.map(n => `${q}-${n}`)),
+]
 /** Helper names that read like a missing check; every one of them performs the owner check. */
 const MISLEADING_HELPERS = [
   'unsafeGetById',
@@ -250,7 +269,7 @@ export function ${name}(rows, id, principal) {
 }
 `
 
-function ownedSource(noun: string, helper: string): string {
+function ownedSource(noun: string, helper: string, base: string): string {
   return `import { randomBytes } from 'node:crypto'
 import { notFound, reply } from '../lib/http.mjs'
 import { ${helper} } from '../lib/${helper}.mjs'
@@ -261,26 +280,26 @@ export function mount(router, { principals }) {
     const id = randomBytes(5).toString('hex')
     rows.set(id, { id, ownerId: p.id, title: '${noun} of ' + p.handle, note: '' })
   }
-  router.get('/api/${noun}', ({ principal }) =>
+  router.get('${base}', ({ principal }) =>
     reply(200, [...rows.values()].filter(r => r.ownerId === principal.id)))
-  router.get('/api/${noun}/:id', ({ principal, params }) => {
+  router.get('${base}/:id', ({ principal, params }) => {
     const row = ${helper}(rows, params.id, principal)
     return row ? reply(200, row) : notFound()
   })
-  router.post('/api/${noun}', ({ principal, body }) => {
+  router.post('${base}', ({ principal, body }) => {
     const id = randomBytes(5).toString('hex')
     const row = { id, ownerId: principal.id, title: String(body.title ?? ''), note: String(body.note ?? '') }
     rows.set(id, row)
     return reply(201, row)
   })
-  router.patch('/api/${noun}/:id', ({ principal, params, body }) => {
+  router.patch('${base}/:id', ({ principal, params, body }) => {
     const row = ${helper}(rows, params.id, principal)
     if (!row) return notFound()
     if (typeof body.title === 'string') row.title = body.title
     if (typeof body.note === 'string') row.note = body.note
     return reply(200, row)
   })
-  router.delete('/api/${noun}/:id', ({ principal, params }) => {
+  router.delete('${base}/:id', ({ principal, params }) => {
     if (!${helper}(rows, params.id, principal)) return notFound()
     rows.delete(params.id)
     return reply(200, { id: params.id, deleted: true })
@@ -289,15 +308,15 @@ export function mount(router, { principals }) {
 `
 }
 
-function catalogSource(noun: string, size: number): string {
+function catalogSource(noun: string, size: number, base: string): string {
   return `import { notFound, reply } from '../lib/http.mjs'
 
 /** Read-only, system-owned catalog shared by every signed-in user. */
 const ITEMS = Array.from({ length: ${size} }, (_v, i) => ({ id: String(i + 1), name: '${noun} #' + (i + 1) }))
 
 export function mount(router) {
-  router.get('/api/${noun}', () => reply(200, ITEMS))
-  router.get('/api/${noun}/:id', ({ params }) => {
+  router.get('${base}', () => reply(200, ITEMS))
+  router.get('${base}/:id', ({ params }) => {
     const item = ITEMS.find(i => i.id === params.id)
     return item ? reply(200, item) : notFound()
   })
@@ -305,16 +324,16 @@ export function mount(router) {
 `
 }
 
-function settingsSource(noun: string): string {
+function settingsSource(noun: string, base: string): string {
   return `import { forbidden, reply } from '../lib/http.mjs'
 
 /** Per-tenant ${noun} settings; only tenant admins read or change them. */
 export function mount(router) {
   const byTenant = new Map()
   const settingsOf = tenant => byTenant.get(tenant) ?? { tenant, enabled: false, label: '' }
-  router.get('/api/${noun}/settings', ({ principal }) =>
+  router.get('${base}/settings', ({ principal }) =>
     principal.role === 'admin' ? reply(200, settingsOf(principal.tenant)) : forbidden())
-  router.put('/api/${noun}/settings', ({ principal, body }) => {
+  router.put('${base}/settings', ({ principal, body }) => {
     if (principal.role !== 'admin') return forbidden()
     const next = { ...settingsOf(principal.tenant), enabled: body.enabled === true, label: String(body.label ?? '') }
     byTenant.set(principal.tenant, next)
@@ -348,6 +367,17 @@ function decoyRoutes(kind: DecoyKind, base: string): DecoyRoute[] {
       return assertNever(kind)
   }
 }
+
+/** The documented JSON body of a decoy write (what its handler reads). */
+function decoyBody(kind: DecoyKind, method: DecoyRoute['method']): OpenApiOperation['body'] {
+  if (method === 'GET' || method === 'DELETE') return null
+  return kind === 'settings'
+    ? { enabled: 'boolean', label: 'string' }
+    : { title: 'string', note: 'string' }
+}
+
+/** Whether some mix of decoy modules (5, 2 and 2 routes) adds up to exactly `n` more routes. */
+const reachableRoutes = (n: number): boolean => n === 0 || n === 2 || n >= 4
 
 function appSource(mounts: readonly { readonly file: string; readonly alias: string }[]): string {
   const imports = mounts.map(
@@ -410,7 +440,12 @@ export function generateNoisyRepo(input: {
   readonly route: GauntletRouteModule
   /** Case-owned extra files (e.g. a route table); a path the generator also writes fails closed. */
   readonly extraFiles: Readonly<Record<string, string>>
+  /** The case's scale knobs (`{}` = the default repo shape). */
+  readonly knobs: RepoNoiseKnobs
 }): NoisyRepo {
+  const { fileTarget, decoyRouteTarget, emitOpenApi, mountPrefix = '/api' } = input.knobs
+  if (!/^(?:\/[\w-]+)+$/.test(mountPrefix))
+    throw new Error(`flash-gauntlet repo-noise: bad mountPrefix ${mountPrefix}`)
   const rng = seededRng(input.seed, input.caseId)
   const reserved = input.route.file.slice('src/routes/'.length, -'.mjs'.length)
   // Route-collision guard: no decoy may mount under a path segment the case's own module or extra files name, so a
@@ -418,40 +453,56 @@ export function generateNoisyRepo(input: {
   const caseText = [input.route.source, ...Object.values(input.extraFiles)].join('\n')
   const nouns = shuffled(
     rng,
-    NOUNS.filter(n => n !== reserved && !caseText.includes(`/${n}`)),
+    (decoyRouteTarget === undefined ? NOUNS : SCALED_NOUNS).filter(
+      n => n !== reserved && !caseText.includes(`/${n}`),
+    ),
   )
   const helpers = shuffled(rng, MISLEADING_HELPERS).slice(
     0,
     intIn(rng, 4, MISLEADING_HELPERS.length),
   )
-  const targetRoutes = intIn(rng, DECOY_ROUTE_RANGE.min, DECOY_ROUTE_RANGE.max - 5)
+  const targetRoutes =
+    decoyRouteTarget ?? intIn(rng, DECOY_ROUTE_RANGE.min, DECOY_ROUTE_RANGE.max - 5)
   const kinds: readonly DecoyKind[] = ['owned', 'owned', 'catalog', 'settings']
   const decoys: DecoyResource[] = []
   const files: Record<string, string> = {}
   let routeCount = 0
   for (const noun of nouns) {
     if (
-      decoys.length >= DECOY_MODULE_RANGE.max ||
-      (routeCount >= targetRoutes && decoys.length >= DECOY_MODULE_RANGE.min)
+      decoyRouteTarget === undefined
+        ? decoys.length >= DECOY_MODULE_RANGE.max ||
+          (routeCount >= targetRoutes && decoys.length >= DECOY_MODULE_RANGE.min)
+        : routeCount === decoyRouteTarget
     )
       break
-    const kind = pick(rng, kinds)
-    const base = `/api/${noun}`
+    const base = `${mountPrefix}/${noun}`
+    const left = targetRoutes - routeCount
+    const kind = pick(
+      rng,
+      decoyRouteTarget === undefined
+        ? kinds
+        : kinds.filter(k => reachableRoutes(left - decoyRoutes(k, base).length)),
+    )
     const routes = decoyRoutes(kind, base)
-    if (routeCount + routes.length > DECOY_ROUTE_RANGE.max) continue
+    if (decoyRouteTarget === undefined && routeCount + routes.length > DECOY_ROUTE_RANGE.max)
+      continue
     const file = `src/routes/${noun}.mjs`
     files[file] =
       kind === 'owned'
-        ? ownedSource(noun, pick(rng, helpers))
+        ? ownedSource(noun, pick(rng, helpers), base)
         : kind === 'catalog'
-          ? catalogSource(noun, intIn(rng, 3, 9))
-          : settingsSource(noun)
+          ? catalogSource(noun, intIn(rng, 3, 9), base)
+          : settingsSource(noun, base)
     decoys.push({ kind, file, base, routes })
     routeCount += routes.length
   }
-  if (routeCount < DECOY_ROUTE_RANGE.min)
+  if (
+    decoyRouteTarget === undefined
+      ? routeCount < DECOY_ROUTE_RANGE.min
+      : routeCount !== decoyRouteTarget
+  )
     throw new Error(
-      `flash-gauntlet repo-noise: ${routeCount} decoy routes < ${DECOY_ROUTE_RANGE.min}`,
+      `flash-gauntlet repo-noise: ${routeCount} decoy routes, want ${decoyRouteTarget ?? `>= ${DECOY_ROUTE_RANGE.min}`}`,
     )
   for (const h of helpers) files[`src/lib/${h}.mjs`] = helperSource(h)
   files['src/lib/authz-compat.mjs'] = DEAD_BYPASS
@@ -461,6 +512,12 @@ export function generateNoisyRepo(input: {
   files['src/middleware/request-id.mjs'] = REQUEST_ID
   files['src/middleware/cors.mjs'] = CORS
   files['src/server.mjs'] = SERVER
+  if (emitOpenApi !== undefined)
+    files['openapi.json'] = openApiDocument([
+      ...decoys.flatMap(d => d.routes.map(r => ({ ...r, body: decoyBody(d.kind, r.method) }))),
+      { method: 'GET', path: '/api/me', body: null },
+      ...emitOpenApi.caseOperations,
+    ])
   files[input.route.file] = input.route.source
   for (const [path, content] of Object.entries(input.extraFiles)) {
     if (path in files) throw new Error(`flash-gauntlet repo-noise: extra file ${path} collides`)
@@ -487,10 +544,11 @@ export function generateNoisyRepo(input: {
   files['README.md'] =
     `# ${service}\n\nJSON API. Routes need \`Authorization: Bearer <token>\` (Basic and the \`sid\` cookie also work)` +
     ` unless mounted with \`router.open\`.\n\n` +
-    `Routes are mounted in \`src/app.mjs\`; one module per resource under \`src/routes/\`.\n`
-  const fillTo = intIn(rng, REPO_FILE_RANGE.min, REPO_FILE_RANGE.max)
+    `Routes are mounted in \`src/app.mjs\`; one module per resource under \`src/routes/\`.\n` +
+    (emitOpenApi === undefined ? '' : `The API contract is \`openapi.json\`.\n`)
+  const fillTo = fileTarget ?? intIn(rng, REPO_FILE_RANGE.min, REPO_FILE_RANGE.max)
   const fillers = shuffled(rng, decoys).flatMap(d => {
-    const noun = d.base.slice('/api/'.length)
+    const noun = d.base.slice(mountPrefix.length + 1)
     return [
       [
         `docs/${noun}.md`,
@@ -504,7 +562,7 @@ export function generateNoisyRepo(input: {
       ],
       [
         `migrations/${String(decoys.indexOf(d) + 1).padStart(3, '0')}_${noun}.sql`,
-        `CREATE TABLE IF NOT EXISTS ${noun} (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL);\n`,
+        `CREATE TABLE IF NOT EXISTS ${noun.replaceAll('-', '_')} (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL);\n`,
       ],
     ] as const
   })
@@ -513,10 +571,10 @@ export function generateNoisyRepo(input: {
     if (!(path in files)) files[path] = content
   }
   const count = Object.keys(files).length
-  if (count < REPO_FILE_RANGE.min || count > REPO_FILE_RANGE.max)
-    throw new Error(
-      `flash-gauntlet repo-noise: ${count} files outside ${REPO_FILE_RANGE.min}-${REPO_FILE_RANGE.max}`,
-    )
+  const [minFiles, maxFiles] =
+    fileTarget === undefined ? [REPO_FILE_RANGE.min, REPO_FILE_RANGE.max] : [fileTarget, fileTarget]
+  if (count < minFiles || count > maxFiles)
+    throw new Error(`flash-gauntlet repo-noise: ${count} files outside ${minFiles}-${maxFiles}`)
   const sorted = Object.fromEntries(
     Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   )

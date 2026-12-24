@@ -624,6 +624,7 @@ async function smokeOf(spec: FreezeSpec): Promise<SmokeVerdict> {
         casesDir: staging,
         dataDir: staging,
         outDir: null,
+        inspectMisses: 'zero_confirmed',
       },
       () => staging,
     )

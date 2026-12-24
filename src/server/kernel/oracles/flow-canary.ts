@@ -318,6 +318,48 @@ function timeline(idx: ReadonlyMap<string, Rec>, mintSeq: number): Timeline | Fl
   }
 }
 
+/**
+ * The prober identifiers a victim share grant is matched against (trimmed, case-folded). `attested: null`: the host
+ * attested no prober identifiers (`probeIdentifiers` absent), so any owner grant may name the prober (email, handle).
+ * `attested: []`: the host attested zero identifiers beyond the probe principal and tenant.
+ */
+interface ProberIds {
+  readonly principal: string
+  readonly tenant: string
+  readonly attested: readonly string[] | null
+}
+function proberIdsOf(ids: unknown, principal: string, tenant: string): ProberIds {
+  const attested = Array.isArray(ids) ? ids.map(norm).filter(x => x.length > 0) : null
+  return { principal, tenant, attested }
+}
+
+/** Some `>= 3`-char prober id occurs in the grant's request or response byte view (lower-cased, decoded forms). */
+const bytesNameAny = (r: Rec, ids: readonly string[]): boolean => {
+  const views = [canaryByteView(r.req), canaryByteView(r.res)]
+  return ids.some(x => x.length >= 3 && views.some(v => v.includes(x)))
+}
+
+/**
+ * Whether a victim share grant may reach the prober or the public. c60-8832cfae23 (R3-05): with no host-attested prober
+ * identifiers every owner grant fails closed (its grantee may be the prober's unattested email). Else a grant reaches
+ * the prober when its target is the prober's principal / tenant / attested id or public, or its request / response
+ * bytes name one of them; a non-seed grant with an unresolved target vetoes too. C20-M1: an unresolved seed grant (e.g.
+ * an invite route) is exempt only when its bytes name no prober id and carry no email the attestation cannot cover.
+ */
+function grantReachesProber(r: Rec, isSeed: boolean, p: ProberIds): boolean {
+  if (p.attested === null) return true
+  const t = norm(r.f.shareGrant?.target),
+    ids = [p.principal, p.tenant, ...p.attested]
+  const reaches =
+    t === p.tenant ||
+    t === p.principal ||
+    PUBLIC_TARGETS.has(t) ||
+    (t.length > 0 && p.attested.includes(t)) ||
+    bytesNameAny(r, ids)
+  if (reaches || !isSeed) return reaches || !t
+  return !t && canaryByteView(r.req).includes('@') && !ids.some(x => x.includes('@'))
+}
+
 /** Every predicate is required; any gap rejects with a typed `reasonCode`. */
 export function evaluateFlowCanary(input: FlowCanaryInput): FlowCanaryVerdict {
   if (
@@ -471,6 +513,7 @@ export function evaluateFlowCanary(input: FlowCanaryInput): FlowCanaryVerdict {
   // the seed but before the window may straddle its first read, one completing after the window its last. A share grant
   // keeps the completion window here; the grant scan below vetoes any one that reaches the prober or public.
   const [firstRead, lastRead] = tl.before(probeR, anonR) ? [probeR, anonR] : [anonR, probeR]
+  const prober = proberIdsOf(input.probeIdentifiers, probePrincipal, probeTenant)
   for (const r of ordered) {
     const f = r.f
     if (tl.before(r, seedR) && carriesAnyCanaryForm(r.res, full))
@@ -489,33 +532,12 @@ export function evaluateFlowCanary(input: FlowCanaryInput): FlowCanaryVerdict {
       )
     }
     // C60: completion order cannot show a later-completing grant was sent after the probe: it may straddle, so it vetoes.
-    const g = f.shareGrant
-    if (victimSide && g !== undefined) {
-      // c60-d7a0fb0f0c (R3-05): a grant naming any host-attested prober id (email, handle) reaches the prober too.
-      const attested = Array.isArray(input.probeIdentifiers)
-          ? input.probeIdentifiers.map(norm).filter(x => x.length > 0)
-          : null,
-        t = norm(g?.target),
-        reaches =
-          t === probeTenant ||
-          t === probePrincipal ||
-          PUBLIC_TARGETS.has(t) ||
-          (t.length > 0 && attested !== null && attested.includes(t))
-      // C20-M1 (R3-05): an unresolved seed grant (e.g. invite route) is exempt only under host-attested prober ids, none named
-      // (an email grantee needs an attested email); else it may be the share that legitimately reaches the prober.
-      const ids = attested ? [probePrincipal, probeTenant, ...attested] : null
-      const sv = r === seedR ? canaryByteView(r.req) : '',
-        seedNamesProber =
-          !ids ||
-          ids.some(x => x.length >= 3 && sv.includes(x)) ||
-          (sv.includes('@') && !ids.some(x => x.includes('@')))
-      if (r === seedR ? reaches || (!t && seedNamesProber) : !t || reaches) {
-        return verdict(
-          'intervening_share_grant',
-          'victim share reaches prober or public',
-          f.exchangeId,
-        )
-      }
+    if (victimSide && f.shareGrant !== undefined && grantReachesProber(r, r === seedR, prober)) {
+      return verdict(
+        'intervening_share_grant',
+        'victim share reaches prober or public',
+        f.exchangeId,
+      )
     }
   }
   return verdict(

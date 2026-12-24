@@ -8,8 +8,8 @@
  *   (b) `spawn_worker` offers no lens and no mode: a bare `{ area, brief }` spawn launches a full Script API worker;
  *   (c) every kernel-settled unconfirmed prove appends one `outcome: 'rejected'` raw fact line beside the
  *       `outcome: 'confirmed'` rows of `/kovo-shared/confirmed-findings.jsonl`;
- *   (d) an agent's own explore round asks the seam for no auto-matrix sweep (`{ kind: 'off' }`) and the seam drops the
- *       rows of such a round.
+ *   (d) an agent's own explore round admits each auto-matrix proof through its live stop facts (`{ kind: 'gated' }`:
+ *       abort, operator deadline, USD budget), and the seam still drops the rows of an `off` round.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -321,10 +321,13 @@ function scriptedLlm(): SwarmLlmPort {
   }
 }
 
-describe('(d) worker-explore auto_matrix is off', () => {
-  it('the worker loop asks the seam for { kind: off } on its own explore round', async () => {
+describe('(d) worker-explore auto_matrix is gated on the session stop facts', () => {
+  it('admits a row only while the session is live, before its deadline and under its USD budget', async () => {
     const explores: KernelExploreInput[] = []
     const llm = scriptedLlm()
+    const ac = new AbortController()
+    let spendUsd = 0
+    let deadlineMs: number | null = null
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
       allowedOrigins: [TARGET],
@@ -349,7 +352,7 @@ describe('(d) worker-explore auto_matrix is off', () => {
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: () => {},
-        spendUsd: () => 0,
+        spendUsd: () => spendUsd,
         elapsedSec: () => 1,
       },
       surface: { read: () => null },
@@ -366,14 +369,28 @@ describe('(d) worker-explore auto_matrix is off', () => {
       target: TARGET,
       sessionId: 's-w1',
       scratchDir: join(tempDir('worker'), 'w1'),
-      signal: new AbortController().signal,
+      signal: ac.signal,
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,
+      deadlineMs: () => deadlineMs,
     })
     assert.equal(explores.length, 1)
-    assert.deepEqual(explores[0]!.autoMatrix, { kind: 'off', reason: 'agent_explore_round' })
+    const admission = explores[0]!.autoMatrix
+    assert.ok(admission.kind === 'gated')
+    assert.equal(admission.admit(), true, 'live session, no deadline, budget left')
+    deadlineMs = Date.now() + 60_000
+    assert.equal(admission.admit(), true, 'before the deadline')
+    deadlineMs = Date.now() - 1
+    assert.equal(admission.admit(), false, 'past the deadline')
+    deadlineMs = null
+    spendUsd = 50
+    assert.equal(admission.admit(), false, 'USD budget spent')
+    spendUsd = 0
+    assert.equal(admission.admit(), true, 'the facts are re-read per row')
+    ac.abort()
+    assert.equal(admission.admit(), false, 'aborted')
     assert.equal(board.confirmedCount, 0)
     board.dispose()
   })

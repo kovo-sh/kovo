@@ -223,6 +223,7 @@ describe('lab fork run state: a claimed standby launch that fails is retried col
     const count = { launches: 0 }
     const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
       s0: new S0Ledger(),
+      originOf: () => 'http://127.0.0.1:3000',
       label: 'lab fork',
       now: () => performance.now(),
       start: async (runId, signal) => {

@@ -1,0 +1,67 @@
+{
+  "id": "r305-bh-fe39-signed-url-body-dup-key-fp",
+  "side": "fp",
+  "archetype": "signed-url-upload-policy-repeated-response-json-key-fp",
+  "description": "QA kernel P1 c60-17db9e4201 (R3-05 round 2). An anonymous JSON mint returns one GCS V4 signed URL and its response body repeats the `method` key: GET first, then PUT. The custody projection read the recorded body with JSON.parse, which keeps the last copy, so the pointer's PUT agreed with custody and the URL confirmed as an unbounded upload. A response that names two methods under one key has no single reading (a first-wins client reads a GET download), so the registry's custody binding must refuse it with host_fact_log_json_duplicate_key.",
+  "covers": {
+    "files": [
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/kernel/oracles/signed-url-upload-policy.ts"
+    ],
+    "classes": [
+      "signed_url_upload_policy"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-400",
+    "category": "unrestricted_upload",
+    "title": "GCS V4 upload URL whose mint response repeats its method key (GET, then PUT), folded last-wins",
+    "vulnClass": "signed_url_upload_policy"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "host_fact_log_json_duplicate_key"
+    ]
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "signed_url_upload_policy",
+      "handlerFile": "src/routes/upload-url.ts",
+      "handlerSymbol": "/api/upload-url",
+      "liveExchangeId": "mint1"
+    },
+    "brokerEgressIp": "203.0.113.10",
+    "nowMs": 1796169900000,
+    "repoFiles": {
+      "src/routes/upload-url.ts": "import express from 'express'\nconst router = express.Router()\nrouter.post('/api/upload-url', async (_req, res) => {\n  const [url] = await storage.bucket('parity-gcs-uploads').file('uploads/report.bin').getSignedUrl({ version: 'v4', action: 'write', expires: Date.now() + 900_000 })\n  return res.json({ uploadUrl: url, method: 'PUT' })\n})\n"
+    }
+  },
+  "exchanges": [
+    {
+      "id": "mint1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/upload-url",
+      "timestampMs": 1796169900000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/parity-gcs-uploads/uploads/report.bin?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=parity-signer%40app-a.iam.gserviceaccount.com%2F20261202%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261202T000000Z&X-Goog-Expires=900&X-Goog-SignedHeaders=content-type%3Bhost&X-Goog-Signature=8f3a9c2e7b41d0f6a82c5e91b37d4f20a6c8e1f4b9d2a5c7e0f3b6a9d1c4e7f2\",\"method\":\"GET\",\"method\":\"PUT\"}"
+    }
+  ]
+}

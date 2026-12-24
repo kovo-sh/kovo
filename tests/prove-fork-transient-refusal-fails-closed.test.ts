@@ -47,6 +47,7 @@ import {
   canonicalCrossSitePortOf,
   refusedCrossSiteHopOf,
 } from '../src/server/verify/coding-prove/prove-fork-cross-site.ts'
+import { targetIsForkable } from '../src/server/verify/coding-prove/prove-fork-checkout.ts'
 import { runTwinForks } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import {
   buildProveHostCore,
@@ -402,6 +403,26 @@ describe('only the attested witness puts a write on the live target', () => {
       assert.match(await patchBob(lab), /fork_scope_unsupported/)
       assert.deepEqual(lab.live.writes, [])
     })
+
+  it('whether the target can fork is read from its attestation alone: no fork is ever launched', async t => {
+    const answers: [ProveForkUniversePort, boolean][] = [
+      ...Object.values(UNATTESTED).map(u => [u, true] as [ProveForkUniversePort, boolean]),
+      [refusing('pool_exhausted'), true],
+      [refusing('engine_unforkable'), false],
+    ]
+    for (const [universe, forkable] of answers) {
+      let forks = 0
+      const fork = async () => {
+        forks += 1
+        return { kind: 'unavailable', reason: 'pool_exhausted' } as const
+      }
+      const counted: ProveForkUniversePort =
+        universe.kind === 'bound' ? { kind: 'bound', port: { ...universe.port, fork } } : universe
+      const lab = await labOf(t, counted)
+      assert.equal(await targetIsForkable(lab.core, lab.round()), forkable)
+      assert.equal(forks, 0)
+    }
+  })
 
   it('a run opened without a lab attests that itself: twins and the write stay live', async t => {
     const { forkability } = noLabForkPort()

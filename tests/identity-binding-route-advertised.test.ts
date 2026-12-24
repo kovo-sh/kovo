@@ -26,7 +26,7 @@ import {
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { settleAuthStateMachine } from '../src/server/verify/coding-prove/oracles/auth-state-machine.settle.ts'
+import { settle as settleAuthStateMachine } from '../src/server/verify/coding-prove/projector/builders/auth-state-machine.ts'
 import {
   explicitModesOf,
   oracleModeContractsOf,
@@ -130,10 +130,14 @@ function settle(
 ) {
   const { core, state } = roundOf(c)
   const counters: string[] = []
-  const r = settleAuthStateMachine({ ...core, onCounter: (n: string) => counters.push(n) }, state, {
-    ...input,
-    oracle: settlementOracleName(input.oracle),
-    script: '',
+  const r = settleAuthStateMachine({
+    core: { ...core, onCounter: (n: string) => counters.push(n) },
+    state,
+    input: {
+      ...input,
+      oracle: settlementOracleName(input.oracle),
+      script: '',
+    },
   })
   assert.ok(r, `${input.oracle} settles a multi-step round`)
   return { r, counters }

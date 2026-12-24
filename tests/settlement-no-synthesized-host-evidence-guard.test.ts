@@ -4,7 +4,8 @@
  * fabricated host attestation for host evidence it does not hold, because the untouched kernel then refutes the lead
  * (a registered `refuted` code poisons the lead escrow) instead of settling a registered `inconclusive` custody gap.
  *   - static (TypeScript AST over every `src/server/verify/coding-prove/prove-*-settlement.ts` and every per-oracle
- *     module source under `oracles/`: `<name>.settle.ts`, `<id>/settle.ts`, `*.obligation.ts`, `*.variant.ts`): no
+ *     module source under `oracles/`: `<name>.settle.ts`, `<id>/settle.ts`, `*.obligation.ts`, `*.variant.ts`, and every
+ *     custody builder `projector/builders/<name>.ts` and host preparation `preparations/<name>.ts`): no
  *     privileged tier / role string literal in a value position (fallback, ternary branch, property, return), and no
  *     `??` / `||` fallback onto `true` or onto an object literal carrying host-evidence keys (attestation, exchange,
  *     readback, twin freshness, grant citations), and no computed `hostMintedFresh` (PGI W0-5: the kernel's twin
@@ -36,10 +37,11 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 const SETTLEMENT_DIR = join(import.meta.dirname, '..', 'src', 'server', 'verify', 'coding-prove')
 /**
  * A settlement source (path relative to `SETTLEMENT_DIR`): a `prove-*-settlement.ts` hub sibling, or a per-oracle module
- * settlement / obligation / variant anywhere under `oracles/` (flat `<name>.settle.ts`, `<id>/settle.ts`, helpers).
+ * settlement / obligation / variant anywhere under `oracles/` (flat `<name>.settle.ts`, `<id>/settle.ts`, helpers), or a
+ * projector settlement's custody builder `projector/builders/<name>.ts` or host preparation `preparations/<name>.ts`.
  */
 const SETTLEMENT_FILE_RE =
-  /^(?:prove-[^/]+-settlement\.ts|oracles\/(?:[^/]+\/)*(?:settle|[^/]+\.(?:settle|obligation|variant))\.ts)$/
+  /^(?:prove-[^/]+-settlement\.ts|oracles\/(?:[^/]+\/)*(?:settle|[^/]+\.(?:settle|obligation|variant))\.ts|(?:projector\/builders|preparations)\/[^/]+\.ts)$/
 
 /** Kernel writer tiers above low plus every role the core ladder ranks above the member tier. */
 const isPrivilegedTier = (s: string): boolean =>

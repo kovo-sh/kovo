@@ -90,19 +90,20 @@ export type ProjectionRefusal =
  * What an oracle's `settle` hands back from the untouched kernel: its verdict verbatim (a confirmation is typed as the
  * kernel-minted witness, so a raw `true` is a tsc error), plus the Kernel-Input Snapshot where the family has a codec.
  */
-export type KernelSettlement =
+export type KernelSettlement<V extends KernelRelayInput = KernelRelayInput> =
   | {
       readonly kind: 'kis'
       readonly snapshot: KernelInputSnapshotV1
-      readonly verdict: KernelRelayInput
+      readonly verdict: V
     }
-  | { readonly kind: 'direct'; readonly verdict: KernelRelayInput }
+  | { readonly kind: 'direct'; readonly verdict: V }
 
 /** A settled projection, carrying the family the builder (never the settle hook) stamped on it. */
-export type ProjectedSettlement = KernelSettlement & { readonly family: string }
+export type ProjectedSettlement<V extends KernelRelayInput = KernelRelayInput> =
+  KernelSettlement<V> & { readonly family: string }
 
-export type ProjectionOutcome =
-  | { readonly kind: 'projected'; readonly result: ProjectedSettlement }
+export type ProjectionOutcome<V extends KernelRelayInput = KernelRelayInput> =
+  | { readonly kind: 'projected'; readonly result: ProjectedSettlement<V> }
   | { readonly kind: 'refused'; readonly refusal: ProjectionRefusal }
 
 /** An auto-discovered `oracles/<family>.projector.ts` module (`export const projector = define*Projector(...)`). */
@@ -110,13 +111,14 @@ export interface UniversalProjectorModule<
   F extends string = string,
   E extends ExchangeRef = ProjectableExchange,
   C = unknown,
+  V extends KernelRelayInput = KernelRelayInput,
 > {
   readonly family: F
   /** The kernel-generated intent keys a fact may carry (every slot but the derived transcript), in table order. */
   readonly intentKeys: readonly string[]
   /** `kovo.prove` base keys (`probe`, `control`, ...) and the intent key each one fills for this oracle. */
   readonly sdkAliases: Readonly<Partial<Record<ProveBaseKey, string>>>
-  project(input: UniversalProjectionInput<E, C>): ProjectionOutcome
+  project(input: UniversalProjectionInput<E, C>): ProjectionOutcome<V>
 }
 
 /** A slot projector's kernel input, assembled and sealed, or why it refused (no kernel call either way). */
@@ -141,7 +143,10 @@ export interface SlotProjectorModule<
 }
 
 /** Stamp the module's family on a kernel settlement (the one place it gets its family). */
-export function projected(family: string, settled: KernelSettlement): ProjectionOutcome {
+export function projected<V extends KernelRelayInput>(
+  family: string,
+  settled: KernelSettlement<V>,
+): ProjectionOutcome<V> {
   return { kind: 'projected', result: { ...settled, family } }
 }
 
