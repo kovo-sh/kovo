@@ -117,8 +117,9 @@ function evaluate(priv: IntraTenantRbacExchange, probe: IntraTenantRbacExchange)
 test('@kernel binary readback FP: one shared jar session plus an ambient cookie never binds', () => {
   const priv = ex('priv', 1, OWNER, FP_OWNER, ['shared-sid'])
   const probe = ex('probe', 2, MEMBER, FP_PROBE, ['shared-sid', 'ambient'])
-  // The fingerprints differ only by the ambient atom: the relation says distinct, custody parity says unknown.
-  assert.deepEqual(arm(priv, probe), { parity: 'unknown', distinct: true, arm: 'mismatch' })
+  // The fingerprints differ only by label and the ambient atom; custody parity is `unknown` over the shared atom, so
+  // the persona-salted fingerprints never prove two principals (c60-1b9cb7045d).
+  assert.deepEqual(arm(priv, probe), { parity: 'unknown', distinct: false, arm: 'mismatch' })
   const r = evaluate(priv, probe)
   assert.equal(r.confirmed, false, r.reason)
   assert.equal(r.rejectedBy, 'read_only_response_mismatch', r.reason)

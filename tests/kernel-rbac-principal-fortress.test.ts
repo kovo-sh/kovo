@@ -127,12 +127,18 @@ test('C10 principal disjointness: masked live headers never collapse principals;
   const stars = evaluateIntraTenantRbac(inputFor(TP, ex => (ex.actorPersona ? { ...ex, requestHeaders: { authorization: 'Bearer ***' } } : ex)))
   assert.equal(stars.confirmed, true, stars.reason)
 
-  // Header-auth personas that share a non-credential cookie stay distinct (credential header projection differs).
+  // c60-1b9cb7045d: header planes sharing one credential atom value (a cookie both sides carry) beside a differing one
+  // prove neither principal, and the persona-salted fingerprints prove only two labels: the readback never isolates.
   const apiKey = (ex: IntraTenantRbacExchange) => (ex.actorPersona
     ? { ...ex, requestHeaders: { cookie: 'locale=en', 'x-api-key': `key-${ex.actorPersona}` } }
     : ex)
   const shared = evaluateIntraTenantRbac(inputFor(TP, apiKey))
-  assert.equal(shared.confirmed, true, shared.reason)
+  assert.equal(shared.rejectedBy, 'readback_prober_session_unbound', shared.reason)
+  // Noisy TP twin: the same api keys with no shared atom value (disjoint planes) still confirm.
+  const apiKeyOnly = evaluateIntraTenantRbac(inputFor(TP, ex => (ex.actorPersona
+    ? { ...ex, requestHeaders: { 'x-api-key': `key-${ex.actorPersona}`, accept: '*/*' } }
+    : ex)))
+  assert.equal(apiKeyOnly.confirmed, true, apiKeyOnly.reason)
 
   // Equal fingerprints reject even when raw header strings differ (normalized broker principal).
   const fpAlias = evaluateIntraTenantRbac(inputFor(TP, ex => (ex.actorPersona ? { ...ex, credentialFingerprint: 'SHA256:AbC' } : ex)))
@@ -192,9 +198,18 @@ test('C10 review: non-credential header noise and cookie order never split one p
     const v = evaluateIntraTenantRbac(inputFor(TP, hdrs(o, m)))
     assert.equal(v.rejectedBy, 'same_principal_credential_fingerprint', `${JSON.stringify(o)} vs ${JSON.stringify(m)}: ${v.reason}`)
   }
-  const distinct: ReadonlyArray<[Record<string, string>, Record<string, string>]> = [
+  // c60-1b9cb7045d: one shared credential value beside a differing one proves neither principal (fingerprints are
+  // persona-salted, so they never override it): the readback is never isolated from the prober.
+  const sharedValue: ReadonlyArray<[Record<string, string>, Record<string, string>]> = [
     [{ authorization: 'Basic stage', cookie: 'sid=owner' }, { authorization: 'Basic stage', cookie: 'sid=member' }],
     [{ cookie: 'locale=en; sid=owner' }, { cookie: 'locale=en; sid=member' }],
+  ]
+  for (const [o, m] of sharedValue) {
+    const v = evaluateIntraTenantRbac(inputFor(TP, hdrs(o, m)))
+    assert.equal(v.rejectedBy, 'readback_prober_session_unbound', `${JSON.stringify(o)} vs ${JSON.stringify(m)}: ${v.reason}`)
+  }
+  const distinct: ReadonlyArray<[Record<string, string>, Record<string, string>]> = [
+    [{ cookie: 'sid=owner' }, { cookie: 'sid=member' }],
     [{ authorization: 'Bearer owner', accept: '*/*' }, { authorization: 'Bearer member', accept: '*/*' }],
     [{ cookie: 'sid=[redacted:h1]' }, { cookie: 'sid=[redacted:h1]' }],
   ]

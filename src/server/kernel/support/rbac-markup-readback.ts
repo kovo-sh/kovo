@@ -17,7 +17,7 @@ import type { FactExchange } from '../fact-graph/types.ts'
 import { sealedResponseJsonReadings } from './principal-planes.ts'
 import { storeJsonOf } from './html-store-readback.ts'
 import { hasFieldWithMarker } from './rbac-probe-marker.ts'
-import { principalCredParity } from './request-credentials.ts'
+import { principalCredIdentity, principalCredParity } from './request-credentials.ts'
 import { isAnonExchange, normStr, type TenantActor } from './tenant-identity.ts'
 
 /** A sealed exchange's actor: persona, tenant, role and the host-recorded credential fingerprint. */
@@ -28,6 +28,9 @@ type ReaderActor = TenantActor & { readonly credentialFingerprint?: string | nul
  * credential fingerprint, or a `same` principal credential, sealed broker custody first) vetoes; otherwise both host
  * fingerprints are recorded and differ, or the principal credentials are provably `distinct`. A scrubbed header plane
  * (`none`), masked or one-sided credential and a missing fingerprint prove nothing, so they never isolate.
+ * c60-1b9cb7045d: the host fingerprint salts the persona label, so one credential sent under two labels fingerprints
+ * apart. Two keyed credential planes of one kind (both sealed custody or both header) that parity leaves `unknown`
+ * share an observed credential value (or contrast unreadably): differing fingerprints then prove only two labels.
  */
 export function principalsProvablyDistinct(
   x: ReaderActor,
@@ -39,8 +42,14 @@ export function principalsProvablyDistinct(
     yfp = normStr(y.credentialFingerprint),
     parity = principalCredParity(f, g)
   if ((xfp && xfp === yfp) || parity === 'same') return false
-  return (xfp !== '' && yfp !== '') || parity === 'distinct'
+  if (parity === 'distinct') return true
+  return xfp !== '' && yfp !== '' && !(parity === 'unknown' && keyedOnOnePlane(f, g))
 }
+/** Both sides keyed on one credential plane (sealed custody atoms, or the request header plane). */
+const keyedOnOnePlane = (f: FactExchange, g: FactExchange): boolean =>
+  (f.wireAuthCustody === null) === (g.wireAuthCustody === null) &&
+  principalCredIdentity(f).kind === 'key' &&
+  principalCredIdentity(g).kind === 'key'
 /** Proven principal sameness / distinctness between two sealed facts (never defaulted from an absent plane). */
 export interface PrincipalRelation {
   readonly same: (f: FactExchange, g: FactExchange) => boolean
