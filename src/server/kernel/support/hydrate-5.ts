@@ -4,7 +4,7 @@ import { rbPair, refundOn } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
 import { baselineSettlement } from './observed-baseline.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
-import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { KERNEL_JSON_WALK_MAX_DEPTH, KERNEL_JSON_WALK_MAX_NODES } from './bounded-json-walk.ts'
 import { observedFiniteNonNeg } from './typed-baseline.ts'
 import { isReadMethod, stepReadsState } from '../../oracle-invariants.ts'
 import {
@@ -66,6 +66,7 @@ import {
   parseRecJson,
   paidCeiling,
   discountScopedThreshold,
+  findBfsField,
   findNumericField,
   eitherNum,
   pickStr,
@@ -333,26 +334,64 @@ export function hydrateV8OracleInput(
   return out
 }
 
+const isRec = (v: unknown): v is StrRec => v !== null && typeof v === 'object' && !Array.isArray(v)
+const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+/** The object `findNumericField` reads the final discount from (same breadth-first search, same predicate). */
+const appliedDiscountNode = (fin: unknown, keys: readonly string[]): StrRec | undefined =>
+  findBfsField(fin, keys, (v, node) => (isFiniteNum(v) ? node : undefined), true)
+
 /**
- * c60-3f2f61a5d5: the baseline read's own discount, the observed `before` of `ineligible_discount`: the largest
- * discount-keyed number on a complete walk (an over-read only shrinks the delta), `0` when the walk proves none.
- * A non-object read, a non-numeric / negative discount value or a walk past its ceiling is unobserved (fail closed).
+ * c60-3f2f61a5d5: the largest discount-keyed number in the baseline read (an over-read only shrinks the delta), `0`
+ * when the walk proves none. recall-d3ee941d69: a baseline discount number is no `before` only when the final read
+ * still holds that very number under that very key at the same position (index-aligned through arrays), outside the
+ * object the applied discount is read from: an offer advertised beside the applied one (`available_promotions[]`)
+ * never cancels the applied delta. A number the final read moved, changed, dropped or holds in the applied object
+ * still counts. A non-object read, a non-numeric / negative discount value or a walk past its ceiling is unobserved.
  */
-function baselineDiscountOf(root: unknown, keys: readonly string[]): number | undefined {
-  if (root === null || typeof root !== 'object') return undefined
-  let max = 0,
-    ok = true
-  const onEntry = (k: string, v: unknown): 'descend' => {
-    if (!keys.includes(k.toLowerCase()) || v === null) return 'descend'
-    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) max = Math.max(max, v)
-    else ok = false
-    return 'descend'
+function baselineDiscountOf(
+  base: unknown,
+  fin: unknown,
+  keys: readonly string[],
+): number | undefined {
+  if (base === null || typeof base !== 'object') return undefined
+  const applied = appliedDiscountNode(fin, keys)
+  const st = { max: 0, ok: true, nodes: 1 }
+  const visit = (b: unknown, f: unknown, depth: number): void => {
+    if (!st.ok || b === null || typeof b !== 'object') return
+    if (depth >= KERNEL_JSON_WALK_MAX_DEPTH) {
+      st.ok = false
+      return
+    }
+    const entries: ReadonlyArray<readonly [string | number, unknown]> = Array.isArray(b)
+      ? [...b.entries()]
+      : Object.entries(b as StrRec)
+    for (const [k, v] of entries) {
+      if (st.nodes >= KERNEL_JSON_WALK_MAX_NODES) {
+        st.ok = false
+        return
+      }
+      st.nodes += 1
+      const fv =
+        typeof k === 'number'
+          ? Array.isArray(f)
+            ? (f[k] as unknown)
+            : undefined
+          : isRec(f) && Object.hasOwn(f, k)
+            ? f[k]
+            : undefined
+      if (typeof k === 'string' && keys.includes(k.toLowerCase()) && v !== null) {
+        if (!isFiniteNum(v) || v < 0) {
+          st.ok = false
+          return
+        }
+        if (fv !== v || f === applied) st.max = Math.max(st.max, v)
+      }
+      visit(v, fv, depth + 1)
+    }
   }
-  const walk = walkJsonBounded(
-    root,
-    leafVisitor(() => undefined, { onEntry }),
-  )
-  return ok && walk.kind === 'complete' ? max : undefined
+  visit(base, fin, 0)
+  return st.ok ? st.max : undefined
 }
 
 function hydrateEconomicOperands(
@@ -441,7 +480,7 @@ function hydrateEconomicOperands(
       ['requiredThreshold', discountScopedThreshold(finJson, K.discount, K.threshold)],
       ['discountApplied', findNumericField(finJson, K.discount)],
       ['finalTotalPaid', findNumericField(finJson, K.total)],
-      ['baselineDiscount', baselineDiscountOf(baseJson, K.discount)],
+      ['baselineDiscount', baselineDiscountOf(baseJson, finJson, K.discount)],
     ] as const)
       if (v !== undefined) out[field] = v
   } else if (eq === 'quantity_conservation') {
