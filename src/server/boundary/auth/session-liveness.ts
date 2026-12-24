@@ -441,7 +441,8 @@ export class SessionLivenessError extends Error {
   /** Secret-free settle evidence (status + landing origin/path); `null` when the refusal had no bound probe. */
   readonly evidence: SessionLivenessEvidence | null
   constructor(verdict: FailedLiveness, evidence: SessionLivenessEvidence | null = null) {
-    super(`Browser session refresh refused: liveness probe ${verdict.status} (${verdict.reason}).`)
+    const dropped = evidence?.droppedSecureCookie ? ` ${evidence.droppedSecureCookie}` : ''
+    super(`Browser session refresh refused: liveness probe ${verdict.status} (${verdict.reason}).${dropped}`)
     this.name = 'SessionLivenessError'
     this.verdict = verdict
     this.evidence = evidence

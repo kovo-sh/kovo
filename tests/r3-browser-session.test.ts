@@ -414,6 +414,11 @@ test('R3-H-3: headless_refresh filterStorageState strips third-party cookies and
   assert.equal(cookieMatchesAllowedOrigins('.com', allowedOrigins), false)
   assert.equal(cookieMatchesAllowedOrigins('.co.uk', new Set(['https://app.example.co.uk'])), false)
   assert.equal(cookieMatchesAllowedOrigins('.github.io', new Set(['https://tenant.github.io'])), false)
+  // A lab service name is a single label: its own host-only cookie matches, a `Domain`-style one never does.
+  const lab = new Set(['http://app:3000'])
+  assert.equal(cookieMatchesAllowedOrigins('app', lab), true)
+  assert.equal(cookieMatchesAllowedOrigins('.app', lab), false)
+  assert.equal(cookieMatchesAllowedOrigins('app', new Set(['http://web.app:3000'])), false)
 
   // Explicit opt-in preserves third-party cookies (still scoping localStorage origins)
   const optedIn = policy.filterStorageState(storageState, { allowThirdPartyCookies: true })

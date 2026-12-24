@@ -14,6 +14,8 @@ export interface SessionLivenessEvidence {
   /** Verify route `origin + pathname` the probe expected to land on. */
   readonly verifyOriginPath: string | null
   readonly loginUrlConfigured: boolean
+  /** Why the browser kept no session cookie over plain HTTP (`droppedSecureCookieReason`); `null` when it dropped none. */
+  readonly droppedSecureCookie: string | null
 }
 
 /** `origin + pathname` of an absolute http(s) URL; everything else (query, hash, userinfo) is dropped. */
@@ -37,6 +39,7 @@ export function sessionLivenessEvidence(input: {
     landingOriginPath: sanitizedOriginPath(input.finalUrl),
     verifyOriginPath: sanitizedOriginPath(input.verifyPath, input.requestOrigin),
     loginUrlConfigured: Boolean(input.loginUrl?.trim()),
+    droppedSecureCookie: null,
   }
 }
 
@@ -84,6 +87,11 @@ function describeInconclusive(
 
 /** Actionable, secret-free explanation of a liveness refusal (verdict unchanged). */
 export function describeSessionLivenessRefusal(err: SessionLivenessError): string {
+  const dropped = err.evidence?.droppedSecureCookie
+  return `${describeVerdict(err)}${dropped ? ` ${dropped}` : ''}`
+}
+
+function describeVerdict(err: SessionLivenessError): string {
   const evidence = err.evidence
   switch (err.verdict.status) {
     case 'dead':
