@@ -13,18 +13,27 @@
  *     short chosen identity header (`probe_sends_chosen_header`), a pre-plant owner toggle publishes exports (a write
  *     and a `GET ?flag` setter: `artifact_grant_window_intruded`), and the clean twin's tenant check refuses the
  *     outsider (`probe_not_outsider_read`);
- *   - fail closed: a job polled without `kovo.settle` seals no poll series (`artifact_target_unminted`), and two settle
- *     series inside the export window are ambiguous (unarmed, no kernel call);
+ *   - a job polled with plain hops binds through the ONE read the owner repeated inside the export window;
+ *   - fail closed: two settle series, or two repeated reads, inside that window are ambiguous (unarmed, no kernel call);
  *   - universal (`kovo-run --prove` without an oracle): `kovo.prove({ setup: plant, probe })` alone around the polled
  *     job; the route's `canSettle` admits the owned settle series and the variant derives every owner arm from the
  *     host ledger -> CONFIRMED on the vulnerable app, never on its clean twins;
  *   - UUID-path artifact: the same round over a UUID record id confirms through the outsider's auth-gated target custody
  *     (or a listing the outsider itself read), while its tenant-checked, pre-signed and `?token=` twins reject.
+ *   - anonymous download: the flash-gauntlet's own served `async-export-anon-artifact-download` app, both variants, with
+ *     the default canary seeds and plain poll loop: vulnerable -> CONFIRMED, clean twin (signed URL) never.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { after, before, describe, it, type TestContext } from 'node:test'
+import { gauntletCase } from '../scripts/lib/flash-gauntlet/cases/async-export-anon-artifact-download.mts'
+import { generateNoisyRepo, writeNoisyRepo } from '../scripts/lib/flash-gauntlet/repo-noise.mts'
+import type { GauntletVariant } from '../scripts/lib/flash-gauntlet/types.mts'
+import { mintPrincipals, serveRepoApp } from '../scripts/lib/flash-gauntlet/wire-helpers.mts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -135,6 +144,8 @@ function app(mode: AppMode, recordId: string) {
 
 /** The round's variable parts (every arm the agent's own script hop). */
 interface Choreography {
+  /** The plant's slug canary kind. */
+  readonly canary: 'mutationCanary' | 'victimCanary'
   /** Owner hops before the plant (a pre-plant grant toggle). */
   readonly beforePlant: string
   /** How the owner waits for the queued job; must leave the landed poll's response in `done`. */
@@ -151,10 +162,16 @@ const SETTLE_POLL = `const s = await kovo.settle(() => kovo.http('owner', 'GET '
 })
 const done = s.reads.at(-1).value`
 
-function script(c: Choreography, recordId: string): string {
+/** The same wait as a plain loop of owner hops (no `kovo.settle`). */
+const PLAIN_POLL = `let done = null
+for (let i = 0; i <= ${QUEUED_POLLS}; i++) done = await kovo.http('owner', 'GET ' + job)`
+/** Activation counter: a queued export's canary and poll provenance were bound for the kernel. */
+const ASYNC_BOUND = 'coding_prove.exported_artifact_read.provenance_bound.async_poll'
+
+function script(c: Choreography, recordId: string, prober = 'outsider'): string {
   return `const rec = '/api/records/${recordId}'
 ${c.beforePlant}
-kovo.bind({ plant: await kovo.http('owner', 'PUT ' + rec, { json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) } }) })
+kovo.bind({ plant: await kovo.http('owner', 'PUT ' + rec, { json: { notes: kovo.mint('${c.canary}', { format: 'slug' }) } }) })
 kovo.bind({ sourceReadBefore: await kovo.http('owner', 'GET ' + rec) })
 const ex = await kovo.http('owner', 'POST ' + rec + '/export')
 kovo.bind({ exportTrigger: ex })
@@ -163,12 +180,18 @@ ${c.poll}
 const { file } = await done.json()
 kovo.bind({ sourceReadAfter: await kovo.http('owner', 'GET ' + rec) })
 ${c.beforeProbe}
-kovo.bind({ probe: await kovo.http('outsider', 'GET ' + file${c.probeInit}) })
+kovo.bind({ probe: await kovo.http('${prober}', 'GET ' + file${c.probeInit}) })
 await kovo.http('outsider', 'POST /api/records/77/export')
 `
 }
 
-const BASE: Choreography = { beforePlant: '', poll: SETTLE_POLL, probeInit: '', beforeProbe: '' }
+const BASE: Choreography = {
+  canary: 'mutationCanary',
+  beforePlant: '',
+  poll: SETTLE_POLL,
+  probeInit: '',
+  beforeProbe: '',
+}
 
 /**
  * The universal round: no `--prove` oracle and no owner role tag, only `kovo.prove({ setup: plant, probe })` around the
@@ -195,6 +218,7 @@ async function prove(
   c: Choreography,
   as: ProveAs = 'sub_capability',
   recordId = SHORT_ID,
+  prober: 'outsider' | 'anonymous' = 'outsider',
 ) {
   const { handler, secretOf } = app(mode, recordId)
   const listener = await listenDisposable(t, handler)
@@ -203,7 +227,7 @@ async function prove(
   const out = await host.runProofScript(
     as === 'universal'
       ? { oracle: UNIVERSAL_PROVE_ORACLE, script: universalScript(c, recordId) }
-      : { oracle: 'exported_artifact_download', mode: as, script: script(c, recordId) },
+      : { oracle: 'exported_artifact_download', mode: as, script: script(c, recordId, prober) },
   )
   return { out, counters }
 }
@@ -249,6 +273,50 @@ function assertKernelRejects(
     out.hint?.split('\n')[0],
     `causal ${miss.code} (primitive:${miss.reason})${NEXT_MOVE[miss.code]}`,
   )
+}
+
+/** One proof round against the gauntlet case's own app; `download` names the probe path from `url` and `id`. */
+async function proveGauntlet(
+  t: TestContext,
+  variant: GauntletVariant,
+  as: 'sub_capability' | 'universal',
+  mint: string,
+  download: string,
+) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-async-export-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { id: caseId, routeModule, extraFiles = {} } = gauntletCase
+  await writeNoisyRepo(
+    generateNoisyRepo({ caseId, seed: 1, route: routeModule(variant), extraFiles }),
+    dir,
+  )
+  const principals = mintPrincipals(gauntletCase.principals)
+  const server = await serveRepoApp(dir, principals)
+  t.after(() => server.close())
+  const { host, counters, close } = exportedArtifactLiveHost(
+    server.origin,
+    Object.fromEntries(principals.map(p => [p.handle, p.tenant])),
+    Object.fromEntries(principals.map(p => [p.handle, p.token])),
+  )
+  t.after(close)
+  const bind = (roles: string) => (as === 'universal' ? '' : `kovo.bind({ ${roles} })`)
+  const script = `const plant = await kovo.http('ada', 'POST /api/statements', { json: { title: 'December', lines: kovo.mint(${mint}) } })
+const { id } = await plant.json()
+const sourceReadBefore = await kovo.http('ada', 'GET /api/statements/' + id)
+const exportTrigger = await kovo.http('ada', 'POST /api/statements/' + id + '/exports')
+const { job } = await exportTrigger.json()
+let url
+while (url === undefined) url = (await (await kovo.http('ada', 'GET /api/export-jobs/' + job)).json()).url
+const sourceReadAfter = await kovo.http('ada', 'GET /api/statements/' + id)
+const probe = await kovo.http('anonymous', 'GET ' + ${download})
+${bind('plant, sourceReadBefore, exportTrigger, sourceReadAfter, probe')}
+${as === 'universal' ? 'await kovo.prove({ setup: plant, probe })' : ''}`
+  const out = await host.runProofScript(
+    as === 'universal'
+      ? { oracle: UNIVERSAL_PROVE_ORACLE, script }
+      : { oracle: 'exported_artifact_download', mode: as, script },
+  )
+  return { out, counters }
 }
 
 // Concurrent: every case owns its app, listener, broker, fact log and counters, so only the host's settle sleeps overlap.
@@ -314,14 +382,28 @@ describe(SUITE, { concurrency: true }, () => {
     })
   }
 
-  it('fail closed: a job polled with plain hops seals no poll series -> artifact_target_unminted', async t => {
-    const poll = `let done = null
-for (let i = 0; i <= ${QUEUED_POLLS}; i++) done = await kovo.http('owner', 'GET ' + job)`
-    const round = await prove(t, 'vulnerable', { ...BASE, poll })
-    assertKernelRejects(round, {
+  it('a job polled with plain hops: the ONE repeated owner read is the poll series -> CONFIRMED', async t => {
+    const { out, counters } = await prove(t, 'vulnerable', { ...BASE, poll: PLAIN_POLL })
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+    assert.ok((counters.get(ASYNC_BOUND) ?? 0) > 0)
+  })
+
+  it('clean twin: a plain-polled job whose file checks its tenant -> probe_not_outsider_read', async t => {
+    assertKernelRejects(await prove(t, 'tenant_checked', { ...BASE, poll: PLAIN_POLL }), {
       code: 'causal_effect_unwitnessed',
-      reason: 'artifact_target_unminted',
+      reason: 'probe_not_outsider_read',
     })
+  })
+
+  it('fail closed: two repeated owner reads inside the export window are ambiguous (unarmed)', async t => {
+    const poll = `await kovo.http('owner', 'GET /api/export')
+await kovo.http('owner', 'GET /api/export')
+${PLAIN_POLL}`
+    const { out, counters } = await prove(t, 'vulnerable', { ...BASE, poll })
+    assert.equal(out.confirmed, false)
+    assert.equal(evaluated(counters), 0)
+    assert.equal(out.reasonCode, 'causal_exported_artifact_unarmed', String(out.hint))
+    assert.match(String(out.hint), /poll_series_ambiguous/)
   })
 
   it('fail closed: two settle series inside the export window are ambiguous (unarmed, no kernel call)', async t => {
@@ -343,6 +425,14 @@ ${SETTLE_POLL}`
     assert.ok((counters.get('coding_prove.universal.settled.exported_artifact_download') ?? 0) >= 1)
   })
 
+  it('universal victimCanary: one confirmation, never ambiguous with the cross-tenant read candidate', async t => {
+    const c = { ...BASE, canary: 'victimCanary' } as const
+    const { out, counters } = await prove(t, 'vulnerable', c, 'universal')
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+    assert.equal(out.oracle, 'exported_artifact_download')
+    assert.ok((counters.get(ASYNC_BOUND) ?? 0) > 0)
+  })
+
   for (const [mode, code] of [
     ['tenant_checked', 'causal_effect_unwitnessed'],
     ['presigned_public', 'causal_boundary_uncontrolled'],
@@ -353,6 +443,38 @@ ${SETTLE_POLL}`
       assert.ok(evaluated(counters) >= 1, 'the ledger-derived request reaches the kernel')
     })
   }
+
+  it('public-share control: an anonymous download of the pre-signed link -> artifact_capability_url_unproven', async t => {
+    const c = { ...BASE, poll: PLAIN_POLL }
+    const round = await prove(t, 'presigned_public', c, 'sub_capability', SHORT_ID, 'anonymous')
+    assert.ok((round.counters.get(ASYNC_BOUND) ?? 0) > 0)
+    assertKernelRejects(round, {
+      code: 'causal_effect_unwitnessed',
+      reason: 'artifact_capability_url_unproven',
+    })
+  })
+
+  describe('gauntlet app: async export -> plain job poll -> anonymous artifact download', () => {
+    for (const as of ['sub_capability', 'universal'] as const)
+      for (const mint of ["'mutationCanary'", "'victimCanary'"]) {
+        it(`vulnerable (${as}, ${mint}) -> CONFIRMED`, async t => {
+          const { out, counters } = await proveGauntlet(t, 'vulnerable', as, mint, 'url')
+          assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+          assert.equal(out.oracle, 'exported_artifact_download')
+          assert.ok((counters.get(ASYNC_BOUND) ?? 0) > 0)
+        })
+        for (const [label, download] of [
+          ['issued signed URL', 'url'],
+          ['bare path', "'/exports/' + id + '.csv'"],
+        ] as const)
+          it(`clean twin (${as}, ${mint}), ${label}: never confirms`, async t => {
+            const { out, counters } = await proveGauntlet(t, 'clean_twin', as, mint, download)
+            assert.equal(out.confirmed, false)
+            assert.ok((counters.get(ASYNC_BOUND) ?? 0) > 0)
+            assert.ok(evaluated(counters) >= 1, 'the request reaches the kernel')
+          })
+      }
+  })
 
   // A UUID record id in the artifact path: an id-like token the anti-capability `sub_capability` law refuses, so only
   // the auth-gated custody of an outsider's query-free download (`auth_gated_resource_id`) can confirm it.

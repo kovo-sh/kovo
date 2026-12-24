@@ -19,6 +19,7 @@ import type {
 } from './prove-round-state.ts'
 import type { SettleOutcome, SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { BurstRelease } from './prove-burst.ts'
+import { ledgerArmsOf } from './prove-exported-artifact-ledger-arms.ts'
 import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
 
 /**
@@ -177,6 +178,8 @@ export interface SealedRoundFacts {
   readonly tenancy: SealedRoundTenancy
   /** Every `kovo.settle` series of the round, in host order (`RoundState.settleSeries`). */
   readonly settleSeries: readonly SealedSettleSeries[]
+  /** Whether the host ledger pins every owner arm of one polled queued export (`ledgerArmsOf`). */
+  readonly queuedExport: boolean
   /** The twin custody of the round's ONE `kovo.prove` call (`none`: no twins call, or several calls). */
   readonly twinKind: ProveTwinKind | 'none'
   /** Whether those twins are a {@link serialFirstLiveRace}. */
@@ -243,6 +246,7 @@ export function sealedRoundFactsOf(
     arms: proveArmsOf(state),
     tenancy: tenancyOf(state, probes, personas),
     settleSeries: state.settleSeries.map(series => sealedSeriesOf(series, state, personas)),
+    queuedExport: ledgerArmsOf(state).kind === 'derived',
     twinKind: roundTwinsOf(state.proveCalls)?.of ?? 'none',
     serialFirstRace: serialFirstLiveRace(roundTwinsOf(state.proveCalls)),
     burstReleases: releases.length,

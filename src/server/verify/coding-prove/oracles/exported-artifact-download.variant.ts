@@ -3,7 +3,7 @@
  * 862): a credential-free download of the file an owner's export produced from a private record (the kernel's
  * `exported_artifact_read` causal family; the route is named apart from the family so no family switch arm reads as a
  * route branch). The variant binds the script's role-tagged arms (exactly one exchange per role) or, for a round that
- * tagged no owner arm but marked `kovo.prove({ setup: plant, probe })` around a `kovo.settle`-polled queued export,
+ * tagged no owner arm but marked `kovo.prove({ setup: plant, probe })` around a polled queued export,
  * derives them from the host ledger (`prove-exported-artifact-ledger-arms.ts`, fail closed), and settles through
  * the live causal producer (`prove-causal-exported-artifact-producer.ts`: host-sent anonymous / other-tenant controls
  * -> `kernel.evaluateCausalProof`, relayed verbatim). The mode only says whether the script bound a listing arm: the
@@ -95,7 +95,7 @@ async function settleExportedArtifactDownload(
       pathTemplate,
       'exported_artifact_ledger_arm_unbound',
       `The host ledger pins no single ${ledger.role} (${ledger.count} candidates): kovo.prove({ setup: plant, probe }) ` +
-        'around ONE owner read, ONE export, ONE kovo.settle job poll and ONE re-read, or kovo.bind every role.',
+        'around ONE owner read, ONE export, ONE polled job and ONE re-read, or kovo.bind every role.',
     )
   const tagged = ledger === null ? ARM_ROLES : (['probe'] as const)
   const roles = mode === 'anon_index' ? [...tagged, 'index'] : tagged

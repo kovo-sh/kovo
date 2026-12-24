@@ -6,8 +6,9 @@
  *  - the script's role-tagged arms, each exactly one recorded exchange: `plant` (the owner's write carrying the canary),
  *    `sourceReadBefore`, `exportTrigger`, `sourceReadAfter`, the credential-free `probe` download and, in `anon_index`
  *    mode, the credential-free `index` listing that returned the probe's target;
- *  - the canary: the ONE host-drawn string delta mint (`kovo.mint('mutationCanary', { format: 'slug' })`, a 135-bit
- *    uniform hex draw) the plant's request carries; a bare `kovo_tc_` mint is no uniform draw and never arms;
+ *  - the canary: the uniform hex draw ({@link canaryHexDrawOf}) of the ONE host canary mint the plant's request carries,
+ *    whatever its layout (the default `kovo_tc_` seed, slug, email or URL; a `uuid` layout never arms). Only the draw is
+ *    credited and cited, never the fixed prefix, and the kernel keeps its own entropy bar;
  *  - every control is host-sent after the script, from the owner's recorded requests: the credential-free replays of the
  *    plant, the export and (twice: one per kernel slot) the source read, each the owner's recorded request verbatim
  *    (`replayRequestOf`) minus its credentials (`probeAnonReplayHeaders`) and, on a write, minus the owner's foreign
@@ -23,7 +24,8 @@
  *    HMAC>`, never the secret): the effect reads a principal off the header plane, and a vault-credentialed owner hop
  *    is never anonymous;
  *  - the export's mint custody, from the round's sealed `kovo.settle` ledger (`RoundState.settleSeries`): no series
- *    inside `(exportTrigger, sourceReadAfter)` is a `sync` export; exactly one, wholly inside and owner-sent, is a
+ *    inside `(exportTrigger, sourceReadAfter)` is a `sync` export, unless the owner repeated ONE other read there (a job
+ *    polled with plain hops, `repeatedReadsOf`: that read's exchanges are the `pollSeries`); exactly one, wholly inside and owner-sent, is a
  *    queued (`async_poll`) export whose `pollSeries` is that series' digested reads in host order (`jobPoll` its last);
  *    a straddling or second series fails closed. The `until` stop-hint that ended it is never read;
  *  - the probe's custody, from host persona custody: a credential-free probe is `anonymous`; an authenticated probe is
@@ -40,7 +42,6 @@
 import { attestedCsrfDigestOf } from '../../boundary/transport/broker-csrf-attestation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { ExportedArtifactReadInput } from '../../kernel/causal/effects/exported-artifact-read-effect.ts'
-import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { CausalProofFacadeResult, CausalProofRequest } from '../../kernel/index.ts'
 import { assertNever } from '../../run-status.ts'
@@ -53,8 +54,10 @@ import { replayRequestOf } from './prove-control-replay.ts'
 import { replayProveWireBody } from './prove-wire-body.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { canaryHexDrawOf } from './prove-mint-formats.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
@@ -143,13 +146,19 @@ export function exportedArtifactUnarmedLabel(r: ExportedArtifactUnarmedReason): 
   }
 }
 
-/** The ONE host string delta mint the plant's request carries (target or body). */
+/**
+ * The host draw of the ONE canary mint the plant's request carries (target or body as sent). A `mutationCanary` is
+ * the route's declared mint, so it wins over a `victimCanary` planted beside it.
+ */
 function plantedCanary(state: RoundState, plant: RecordedProveExchange) {
-  const planes = [plant.pathAndQuery, plant.rawRequestBody ?? plant.requestBody ?? '']
-  const carried = [...state.deltaMints.values()].filter(
-    (m): m is Extract<HostDeltaMint, { readonly kind: 'string' }> =>
-      m.kind === 'string' && planes.some(t => t.includes(m.value)),
-  )
+  const planes = [plant.pathAndQuery, plant.requestBody ?? '', plant.rawRequestBody ?? '']
+  const carriedOf = (kind: 'mutationCanary' | 'victimCanary') =>
+    state.canaries.flatMap(c => {
+      const draw = c.kind === kind ? canaryHexDrawOf(c) : null
+      return draw !== null && planes.some(t => t.includes(draw.value)) ? [draw] : []
+    })
+  const mutations = carriedOf('mutationCanary')
+  const carried = mutations.length > 0 ? mutations : carriedOf('victimCanary')
   const [mint] = carried
   if (mint === undefined) return unarmed({ kind: 'canary_unbound' })
   if (carried.length > 1) return unarmed({ kind: 'canary_ambiguous' })
@@ -293,7 +302,14 @@ function exportMintOf(
   }
   const touching = state.settleSeries.filter(s => s.exchangeIds.some(inWindow))
   const [series] = touching
-  if (series === undefined) return { kind: 'sync' }
+  if (series === undefined) {
+    const [job, ...others] = repeatedReadsOf(state.exchanges, claim.sourceReadBefore, lo, hi)
+    if (job === undefined) return { kind: 'sync' }
+    if (others.length > 0)
+      return unarmed({ kind: 'poll_series_ambiguous', count: others.length + 1 })
+    const pollSeries = job.map(e => e.exchangeId)
+    return { kind: 'async_poll', jobPoll: pollSeries.at(-1)!, pollSeries }
+  }
   if (touching.length > 1) return unarmed({ kind: 'poll_series_ambiguous', count: touching.length })
   const owned = series.exchangeIds.every(
     id => inWindow(id) && seqOf.get(id)!.actorPersona === claim.plant.actorPersona,
@@ -541,6 +557,9 @@ export async function settleExportedArtifactCausal(
     )
     return { kind: 'unarmed', reason: err.reason }
   }
+  core.onCounter?.(
+    `coding_prove.exported_artifact_read.provenance_bound.${request.exportMint.kind}`,
+  )
   const result = evaluateCausalProofWithKis(core, request)
   core.onCounter?.(
     result.ok

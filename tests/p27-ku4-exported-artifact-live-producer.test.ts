@@ -11,6 +11,8 @@
  * after it (the outsider's own served export is its export replay's anti-forgery custody).
  *   - vulnerable `sub_capability`: the export's file sits at a URL made of the owner's own path runs -> CONFIRMED;
  *   - vulnerable `anon_index`: the file sits at a capability-sized name an anonymous listing hands out -> CONFIRMED;
+ *   - every canary layout whose hex draw rides the wire unbroken binds (default `kovo_tc_` seed included); a `uuid`
+ *     layout or a script-chosen literal never arms;
  *   - four clean twins reject at 0 FP: an unguessable share token, an intentional public publish, an intervening owner
  *     write inside `[plant, probe]`, and another tenant served the source read (no outsider refusal).
  */
@@ -108,7 +110,7 @@ function app(mode: AppMode) {
 
 /** Twin-shaped round arms around the shared choreography (every arm the agent's own script hop). */
 interface Choreography {
-  /** The plant's canary mint options (`{ format: 'slug' }`: the 135-bit uniform hex draw). */
+  /** The plant's canary expression. */
   readonly mint: string
   /** Owner hops between the plant and the source read (an intervening write). */
   readonly afterPlant: string
@@ -124,7 +126,7 @@ const file = (await index.json()).files.at(-1)`
     : 'const file = (await ex.json()).url'
   return `await kovo.http('outsider', 'POST /api/records/77/export')
 const rec = '${REC}'
-kovo.bind({ plant: await kovo.http('owner', 'PUT ' + rec, { json: { notes: kovo.mint('mutationCanary'${c.mint}) } }) })
+kovo.bind({ plant: await kovo.http('owner', 'PUT ' + rec, { json: { notes: ${c.mint} } }) })
 ${c.afterPlant}
 kovo.bind({ sourceReadBefore: await kovo.http('owner', 'GET ' + rec) })
 const ex = await kovo.http('owner', 'POST ' + rec + '/export')
@@ -135,7 +137,11 @@ kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + file) })
 `
 }
 
-const BASE: Choreography = { mint: ", { format: 'slug' }", afterPlant: '', index: false }
+const BASE: Choreography = {
+  mint: "kovo.mint('mutationCanary', { format: 'slug' })",
+  afterPlant: '',
+  index: false,
+}
 
 async function prove(t: TestContext, mode: AppMode, c: Choreography) {
   const { handler, secretOf } = app(mode)
@@ -199,15 +205,40 @@ describe('P27-KU4 live exported_artifact_read producer (real host -> live egress
     assert.match(JSON.stringify(out), /artifact_grant_window_intruded/)
   })
 
-  it('fail closed: a non-uniform kovo_tc_ canary never arms (no kernel call)', async t => {
-    const { out, counters } = await prove(t, 'vulnerable', { ...BASE, mint: '' })
-    assert.equal(out.confirmed, false)
-    assert.equal(evaluated(counters), 0)
-    assert.equal(out.reasonCode, 'causal_exported_artifact_unarmed', String(out.hint))
-    assert.ok(
-      (counters.get('coding_prove.exported_artifact_read.unarmed.canary_unbound') ?? 0) >= 1,
-    )
-  })
+  for (const mint of [
+    "kovo.mint('mutationCanary')",
+    "kovo.mint('victimCanary')",
+    "kovo.mint('mutationCanary', { format: 'email' })",
+  ]) {
+    it(`${mint}: the mint's hex draw binds the plant -> CONFIRMED`, async t => {
+      const { out, counters } = await prove(t, 'vulnerable', { ...BASE, mint })
+      assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+      assert.ok(
+        (counters.get('coding_prove.exported_artifact_read.provenance_bound.sync') ?? 0) > 0,
+      )
+    })
+
+    for (const [mode, reason] of [
+      ['share_token', /artifact_capability_url_unproven/],
+      ['public_publish', /anon_not_auth_guarded/],
+    ] as const)
+      it(`${mint}: the ${mode} clean twin still rejects`, async t => {
+        const { out } = await prove(t, mode, { ...BASE, mint })
+        assert.equal(out.confirmed, false)
+        assert.match(out.hint ?? '', reason)
+      })
+  }
+
+  for (const mint of ["kovo.mint('victimCanary', { format: 'uuid' })", `'${'ab'.repeat(17)}'`])
+    it(`fail closed: ${mint} carries no whole host draw and never arms (no kernel call)`, async t => {
+      const { out, counters } = await prove(t, 'vulnerable', { ...BASE, mint })
+      assert.equal(out.confirmed, false)
+      assert.equal(evaluated(counters), 0)
+      assert.equal(out.reasonCode, 'causal_exported_artifact_unarmed', String(out.hint))
+      assert.ok(
+        (counters.get('coding_prove.exported_artifact_read.unarmed.canary_unbound') ?? 0) >= 1,
+      )
+    })
 
   it('clean twin: another tenant is served the source read -> outsider_not_refused', async t => {
     const { out, counters } = await prove(t, 'outsider_served', BASE)

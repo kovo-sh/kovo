@@ -120,6 +120,7 @@ export function admittedCandidates(v: Variant): readonly string[] {
       // Unknown tenancy: the tenant-gated candidates stay admitted, settled per fixture on its own personas.
       tenancy: 'unknown',
       settleSeries: [],
+      queuedExport: false,
       // No `kovo.prove({ twins })` call and no burst: the twin-routed candidates stay out of a replayed fixture.
       twinKind: 'none',
       serialFirstRace: false,
