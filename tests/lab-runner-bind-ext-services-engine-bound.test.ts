@@ -34,7 +34,13 @@ const unread = (): never => assert.fail('the bind never reads capture planes')
 const planeCaptures: LabExtHostPlaneCaptures = {
   smtp: { list: () => [], get: unread, extractLinks: () => [], telemetry: unread },
   http: { exchanges: () => [], exchange: unread, telemetry: unread },
-  sensors: { envelopeFor: unread, envelopeSince: unread, status: unread, telemetry: unread, watchSecret: unread },
+  sensors: {
+    envelopeFor: unread,
+    envelopeSince: unread,
+    status: unread,
+    telemetry: unread,
+    watchSecret: unread,
+  },
   oidc: { signedSnapshot: unread, read: unread },
 }
 

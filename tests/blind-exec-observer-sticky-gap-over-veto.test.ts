@@ -94,7 +94,14 @@ async function prove(t: TestContext, s: Scenario): Promise<ProofScriptOutcome> {
   const truncatedExec = async () => {
     const argv = ['sh', '-c', ...Array.from({ length: 7 }, (_, i) => `arg${i}`)].map(b64)
     client.socket.write(
-      sensorFrame({ type: 'execve', cgroupId, filename: b64('/bin/sh'), argv, ret: 0, truncated: true }),
+      sensorFrame({
+        type: 'execve',
+        cgroupId,
+        filename: b64('/bin/sh'),
+        argv,
+        ret: 0,
+        truncated: true,
+      }),
     )
     await until(gapped)
   }

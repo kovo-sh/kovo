@@ -297,7 +297,10 @@ export class LabPhysicalSensorJournal {
    * a record of the watch. Fails closed to the sticky run-wide status on a foreign epoch, a non-canonical `from`, or a
    * ring loss the journal did not stamp.
    */
-  envelopeSince<K extends LabPhysicalSensorKind>(kind: K, from: HostOrderStamp): SensorKindEnvelope<K> {
+  envelopeSince<K extends LabPhysicalSensorKind>(
+    kind: K,
+    from: HostOrderStamp,
+  ): SensorKindEnvelope<K> {
     const env = this.envelopeFor(kind)
     if (env.status === 'complete' || from.orderEpochId !== this.orderEpochId) return env
     const fromNs = canonicalNs(from.monotonicNs)
