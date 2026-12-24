@@ -71,6 +71,8 @@ export interface TenancyRejectionClaim extends FreshReanchorClaim {
   readonly rejectedBy: string | null
   /** The owner's post-probe readback the kernel judged (`undefined`: none). */
   readonly afterRead: RecordedProveExchange | undefined
+  /** The host's replay of a peer read's probe under its `attackerBaseline` jar, sent right after the probe. */
+  readonly probeJarReplay: JarReplayOutcome
   /** Host-custodied tenant of the bound resource owner (`null`: unattested, never armed). */
   readonly victimTenant: string | null
   /** Every round mint plaintext (the child-ID note never echoes one). */
@@ -180,21 +182,30 @@ export async function autoArmTenancyRejection(
       )
       return result.confirmed ? { kind: 'settled', result } : KEPT
     }
-    case 'readback_operation_mismatch': {
-      const replay = await ports.replayOnBeforeJar(claim)
-      if (replay.kind === 'ineligible') {
-        ports.onCounter(`${JAR_REPLAY_COUNTER_PREFIX}.ineligible.${replay.reason}`)
-        return KEPT
-      }
-      const result = await ports.resettle({ kind: 'jar_replayed', exchange: replay.afterRead })
-      ports.onCounter(
-        `${JAR_REPLAY_COUNTER_PREFIX}.${result.confirmed ? 'recovered' : 'still_rejected'}`,
-      )
-      return result.confirmed ? { kind: 'settled', result } : KEPT
-    }
+    case 'readback_operation_mismatch':
+      return jarReplayed(await ports.replayOnBeforeJar(claim), 'jar_replayed', ports)
+    case 'missing_attacker_baseline_control':
+      return jarReplayed(claim.probeJarReplay, 'probe_jar_replayed', ports)
     default:
       return KEPT
   }
+}
+
+/** Re-settles the round on the host's jar-ablation replay (`slot`: the hop it stands in for); the kernel judges it. */
+async function jarReplayed(
+  replay: JarReplayOutcome,
+  slot: Exclude<SettledAfterRead['kind'], 'recorded'>,
+  ports: TenancyAutoArmPorts,
+): Promise<TenancyAutoArm> {
+  if (replay.kind === 'ineligible') {
+    ports.onCounter(`${JAR_REPLAY_COUNTER_PREFIX}.ineligible.${replay.reason}`)
+    return KEPT
+  }
+  const result = await ports.resettle({ kind: slot, exchange: replay.exchange })
+  ports.onCounter(
+    `${JAR_REPLAY_COUNTER_PREFIX}.${result.confirmed ? 'recovered' : 'still_rejected'}`,
+  )
+  return result.confirmed ? { kind: 'settled', result } : KEPT
 }
 
 async function audienceControlOutcome(

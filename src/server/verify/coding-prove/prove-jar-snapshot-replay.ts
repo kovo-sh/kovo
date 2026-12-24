@@ -10,6 +10,11 @@
  * readback. A delete's effect is an absence, which a stale session can fake by masking its refusal as a `404`: a delete
  * is replayed only when every cookie the `beforeRead` presented still rode the `afterRead` unchanged (cookies were
  * introduced, none replaced), and its replay counts only when it answers with the live-jar readback's own status.
+ *
+ * recall-d35ee7d47c: a same-tenant peer read pairs the peer's `attackerBaseline` with its `probe` the same way, so a jar
+ * cookie set or rotated between them leaves the baseline control unbound (`missing_attacker_baseline_control`). The
+ * host re-sends the probe once under the exact jar the baseline presented: a read's claim is an object it served, so a
+ * stale snapshot only ever loses it, and a cookie that mattered changes the replay's answer.
  */
 import type { AttestedWireAtom, HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { RuntimeJarSnapshotHandle } from '../../core/ports/kovo-scan-runtime-http.ts'
@@ -68,10 +73,19 @@ export interface JarReplayClaim {
   readonly afterRead: RecordedProveExchange | undefined
 }
 
+/** The bound peer baseline and probe of a refused same-tenant read claim. */
+export interface PeerReadJarReplayClaim {
+  readonly mode: string
+  readonly attackerBaseline: RecordedProveExchange | undefined
+  readonly probe: RecordedProveExchange
+}
+
 /** Why the host sent no replay, or does not cite the one it sent (the `ineligible` counter suffix). */
 type JarReplayIneligible =
   | 'unsupported_mode'
   | 'no_owner_readbacks'
+  | 'no_peer_baseline'
+  | 'resettlement'
   | 'not_a_bodiless_read'
   | 'not_jar_only_drift'
   | 'delete_jar_replaced'
@@ -80,8 +94,10 @@ type JarReplayIneligible =
   | 'delete_answers_differ'
 
 export type JarReplayOutcome =
-  | { readonly kind: 'replayed'; readonly afterRead: RecordedProveExchange }
+  | { readonly kind: 'replayed'; readonly exchange: RecordedProveExchange }
   | { readonly kind: 'ineligible'; readonly reason: JarReplayIneligible }
+
+const ineligible = (reason: JarReplayIneligible) => ({ kind: 'ineligible', reason }) as const
 
 /** Replays the claim's `afterRead` once under its `beforeRead`'s jar snapshot, when only the jar drifted between them. */
 export async function replayAfterReadOnBeforeJar(
@@ -89,38 +105,75 @@ export async function replayAfterReadOnBeforeJar(
   state: RoundState,
   claim: JarReplayClaim,
 ): Promise<JarReplayOutcome> {
-  const ineligible = (reason: JarReplayIneligible) => ({ kind: 'ineligible', reason }) as const
   const { mode, beforeRead, afterRead } = claim
   if (mode !== 'write' && mode !== 'delete') return ineligible('unsupported_mode')
   if (!beforeRead || !afterRead || beforeRead.actorPersona !== afterRead.actorPersona)
     return ineligible('no_owner_readbacks')
-  if (![beforeRead, afterRead].every(e => isBodilessReadMethod(e.method) && !e.requestBody))
+  const replay = await replayLaterOnEarlierJar(
+    core,
+    state,
+    beforeRead,
+    afterRead,
+    mode === 'delete',
+  )
+  if (
+    replay.kind === 'replayed' &&
+    mode === 'delete' &&
+    replay.exchange.status !== afterRead.status
+  )
+    return ineligible('delete_answers_differ')
+  return replay
+}
+
+/**
+ * Replays a peer read claim's `probe` once under its `attackerBaseline`'s jar snapshot, on a jar-only drift. Sent right
+ * after the probe, before any host post-probe arm: an owner view landing between the anchor and a later replay would
+ * read as the handle's issuer. Sends nothing unless the two arms drift on jar cookies alone.
+ */
+export async function replayProbeOnBaselineJar(
+  core: ProveHostCore,
+  state: RoundState,
+  claim: PeerReadJarReplayClaim,
+): Promise<JarReplayOutcome> {
+  const { mode, attackerBaseline, probe } = claim
+  if (mode !== 'read') return ineligible('unsupported_mode')
+  if (!attackerBaseline || attackerBaseline.actorPersona !== probe.actorPersona)
+    return ineligible('no_peer_baseline')
+  return replayLaterOnEarlierJar(core, state, attackerBaseline, probe, false)
+}
+
+/**
+ * Re-sends `later` once under the jar snapshot `earlier` presented, when the two bodiless reads of one persona differ
+ * on jar entries alone (`refuseReplaced`: a replaced cookie is no replay, only an introduced one).
+ */
+async function replayLaterOnEarlierJar(
+  core: ProveHostCore,
+  state: RoundState,
+  earlier: RecordedProveExchange,
+  later: RecordedProveExchange,
+  refuseReplaced: boolean,
+): Promise<JarReplayOutcome> {
+  if (![earlier, later].every(e => isBodilessReadMethod(e.method) && !e.requestBody))
     return ineligible('not_a_bodiless_read')
   const identity = (e: RecordedProveExchange) => factLogArmIdentity(core, e.exchangeId)
-  const drift = jarDriftOf(identity(beforeRead), identity(afterRead))
+  const drift = jarDriftOf(identity(earlier), identity(later))
   switch (drift) {
     case 'other':
       return ineligible('not_jar_only_drift')
     case 'replaced':
-      if (mode === 'delete') return ineligible('delete_jar_replaced')
+      if (refuseReplaced) return ineligible('delete_jar_replaced')
       break
     case 'introduced':
       break
     default:
       return assertNever(drift, 'JarDrift')
   }
-  const snapshot: RuntimeJarSnapshotHandle | undefined = state.jarSnapshots.get(
-    beforeRead.exchangeId,
-  )
+  const snapshot: RuntimeJarSnapshotHandle | undefined = state.jarSnapshots.get(earlier.exchangeId)
   if (snapshot === undefined) return ineligible('no_jar_snapshot')
-  let replay: RecordedProveExchange
   try {
-    replay = await replayOnJarSnapshot(core, state, afterRead, snapshot)
+    return { kind: 'replayed', exchange: await replayOnJarSnapshot(core, state, later, snapshot) }
   } catch {
     // The refused claim stands; the caller counts the failed replay.
     return ineligible('replay_failed')
   }
-  if (mode === 'delete' && replay.status !== afterRead.status)
-    return ineligible('delete_answers_differ')
-  return { kind: 'replayed', afterRead: replay }
 }
