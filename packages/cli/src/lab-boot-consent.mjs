@@ -2,16 +2,20 @@
 // committed lab, the lab that ran before `kovo lab down`). A file in `.kovo/` that changed since setup last had a reason
 // to trust it is somebody's work in progress: only an explicit `kovo lab boot` says it is ready.
 import { existsSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import { LAB_COMPOSE_FILE } from './lab-boot.mjs'
+import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 
 /**
  * @typedef {{ kind: 'boot' } | { kind: 'ask', reason: string }} LabBootConsent `ask`: setup reports `reason` and waits
  *   for `kovo lab boot`
  */
 
-/** Kovo itself writes this one. */
-const KOVO_WRITTEN = '.gitignore'
+/**
+ * Kovo itself writes these: the `.gitignore` that keeps the secrets out of git, and the secrets file the lab boot fills
+ * (sign-in clients, Supabase keys) before it can fail.
+ */
+const KOVO_WRITTEN = new Set(['.gitignore', posix.basename(LAB_ENV_FILE)])
 
 /**
  * When the lab files setup may boot were last known good: the lab's last successful boot, else the clone setup made
@@ -34,7 +38,7 @@ export function labBootConsent(state, repo) {
   const since = Date.parse(trustedSince(state))
   // Subfolders hold what Kovo writes (`runs/`, `emulate/`).
   const changed = readdirSync(dir, { withFileTypes: true })
-    .filter(entry => entry.isFile() && entry.name !== KOVO_WRITTEN && statSync(join(dir, entry.name)).mtimeMs > since)
+    .filter(entry => entry.isFile() && !KOVO_WRITTEN.has(entry.name) && statSync(join(dir, entry.name)).mtimeMs > since)
     .map(entry => `.kovo/${entry.name}`)
     .sort()
   if (changed.length === 0) return { kind: 'boot' }
