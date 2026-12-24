@@ -25,7 +25,6 @@ import type {
   HostWireAuthCustody,
   WireBindingHmac,
 } from '../src/server/core/ports/kernel-host-ports.ts'
-import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import '../src/server/storage/oob-relay.ts'
 import {
   GENERATED_ARM_PREPARATIONS,
@@ -211,27 +210,24 @@ const dispatch: CodingProveHostOptions['send'] = async (persona, req, signal) =>
 function recordedRun(): HostPorts {
   const factLog = createProveHostFactLog()
   let seq = 0
-  return bindRecordedEvidence(
-    factLog,
-    async (persona: string, req: RuntimeHttpRequest, signal: AbortSignal, custody) => {
-      const startedAt = hostNow()
-      const res = await dispatch(persona, req, signal, custody)
-      const url = new URL(req.url, origin)
-      const exchangeId = `${runId}:x${++seq}`
-      factLog.recordExchange({
-        ...{ exchangeId, method: req.method.toUpperCase(), url: url.href, origin: url.origin },
-        ...{ pathAndQuery: `${url.pathname}${url.search}`, status: res.status },
-        requestHeaders: { ...req.headers, authorization: `Bearer token-${persona}` },
-        rawRequestBody: typeof req.body === 'string' ? req.body : null,
-        responseHeaders: res.headers,
-        rawResponseBody: String(res.body),
-        actor: persona,
-        wireAuthCustody: vaultCustodyOf(persona),
-        ...{ startedAt, endedAt: hostNow() },
-      })
-      return { ...res, headers: { ...res.headers, 'x-kovo-exchange-id': exchangeId } }
-    },
-  )
+  return bindRecordedEvidence(factLog, async (persona, req, signal, custody) => {
+    const startedAt = hostNow()
+    const res = await dispatch(persona, req, signal, custody)
+    const url = new URL(req.url, origin)
+    const exchangeId = `${runId}:x${++seq}`
+    factLog.recordExchange({
+      ...{ exchangeId, method: req.method.toUpperCase(), url: url.href, origin: url.origin },
+      ...{ pathAndQuery: `${url.pathname}${url.search}`, status: res.status },
+      requestHeaders: { ...req.headers, authorization: `Bearer token-${persona}` },
+      rawRequestBody: typeof req.body === 'string' ? req.body : null,
+      responseHeaders: res.headers,
+      rawResponseBody: String(res.body),
+      actor: persona,
+      wireAuthCustody: vaultCustodyOf(persona),
+      ...{ startedAt, endedAt: hostNow() },
+    })
+    return { ...res, headers: { ...res.headers, 'x-kovo-exchange-id': exchangeId } }
+  })
 }
 
 /** The loopback browser: a real GET whose sealed document load joins the run's fact log. */
