@@ -40,7 +40,13 @@ function entry(
       status,
       json,
       body: JSON.stringify(json),
-      actor: { handle: 'member_a', role: 'member', tenant: 'tenant-a', auth: 'bearer', sameSite: null },
+      actor: {
+        handle: 'member_a',
+        role: 'member',
+        tenant: 'tenant-a',
+        auth: 'bearer',
+        sameSite: null,
+      },
       requestJson: req,
       requestBody: JSON.stringify(req),
       requestHeaders: { authorization: 'Bearer member-a', 'content-type': 'application/json' },
@@ -48,9 +54,17 @@ function entry(
   }
 }
 const fixture = (req: unknown) => {
-  const ctl = entry('ctl', 'control', 'PATCH', `/api/v1/projects/${ID}`, 404, { error: 'not_found' }, {
-    visibility: 'public',
-  })
+  const ctl = entry(
+    'ctl',
+    'control',
+    'PATCH',
+    `/api/v1/projects/${ID}`,
+    404,
+    { error: 'not_found' },
+    {
+      visibility: 'public',
+    },
+  )
   const cr = entry('cr', 'probe', 'POST', '/api/v1/projects', 201, { id: ID, name: 'roadmap' }, req)
   return { ctl, cr }
 }
