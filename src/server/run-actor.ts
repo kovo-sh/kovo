@@ -28,7 +28,7 @@ import type { Grant, RequestBroker } from './boundary/transport/broker.ts'
 import { cleanupStagedEntities } from './discovery/detectors/deterministic-engine.ts'
 import { isTerminalStepStatus, type ChainStepTerminalStatus } from '../step-status.ts'
 import { classifyWorkerErrorToStepStatus } from './orchestration/assignments/exec-dispatch.ts'
-import { RunAbortError, RunContext, type RunDrainReport, type RunResourceRegistration } from './run-context.ts'
+import { RunContext, type RunDrainReport, type RunResourceRegistration } from './run-context.ts'
 import { approvalRequests, findings } from './storage/schema.ts'
 import type { Assignment, Run, Store } from './store.ts'
 import { RunTier3ApprovalCoordinatorBase } from './orchestration/run-actor-handlers.ts'
@@ -279,7 +279,7 @@ export class RunActor {
       }
     }
 
-    const abortError = new RunAbortError(`RunActor "${this.runId}" stopping (${reason}).`)
+    const abortError = this.context.abortError(`RunActor "${this.runId}" stopping (${reason}).`)
     this.supervisor.abortAll(abortError)
     this.context.abort(abortError)
 

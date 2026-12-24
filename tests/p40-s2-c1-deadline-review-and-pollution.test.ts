@@ -33,6 +33,7 @@ import {
 import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
 import { openRunSession, type RunSession } from '../src/server/orchestration/run-session.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
+import { RunContext } from '../src/server/run-context.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -221,6 +222,33 @@ describe('(a) Phase 2 runs when Phase 1 stopped on its deadline', () => {
     assert.deepEqual(tier2Kinds(s), [])
     assert.equal(bound.length, 0)
     assert.ok(s.storage.eventsAfter(s.runId, 0).some(e => e.kind === 'seam.session.closed'))
+  })
+
+  test('a run already disposed when the close starts: no review, teardown still lands', async t => {
+    const s = await scan(t, 'passed')
+    s.storage.command({ requestId: randomUUID(), runId: s.runId, action: 'stop' })
+    const context = new RunContext({ runId: s.runId })
+    await context.drainAndDispose()
+    s.stopRunTask.abort(context.signal.reason)
+    const { binder, bound } = attorney()
+    await closeUnsettled(s, binder)
+    assert.equal(bound.length, 0, 'no attorney is bound on disposed resources')
+    const kinds = s.storage.eventsAfter(s.runId, 0).map(e => e.kind)
+    assert.ok(kinds.includes('seam.close.review_cut_short'))
+    assert.ok(kinds.includes('seam.session.closed'))
+  })
+
+  test('an abort that is no run disposal (kill switch, supersede) ends a running deadline review', async t => {
+    const s = await scan(t, 'passed')
+    const { binder, bound } = attorney()
+    const pending = closeUnsettled(s, binder)
+    assert.ok(pending !== null)
+    s.stopRunTask.abort(new Error('superseded'))
+    await pending
+    assert.equal(bound.length, 0)
+    const kinds = s.storage.eventsAfter(s.runId, 0).map(e => e.kind)
+    assert.ok(kinds.includes('seam.close.review_cut_short'))
+    assert.ok(kinds.includes('seam.session.closed'))
   })
 
   test('a superseded session past its deadline never reviews the successor run', async t => {

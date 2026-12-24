@@ -34,7 +34,8 @@ import {
   type Tier2JudgedPlan,
   type Tier2JudgedSession,
 } from './run-session-judged.ts'
-import { openReviewWall, type ReviewWall } from './pinned-repo-reviewer.ts'
+import { openReviewWall, reviewEvent, type ReviewWall } from './pinned-repo-reviewer.ts'
+import { RunAbortError } from '../run-context.ts'
 import type { Run } from '../store.ts'
 
 /** Every fallible close step, named so a failure is attributable in `seam.close.step_failed`. */
@@ -237,12 +238,13 @@ export const startLivePostLoopReview = (
  *     and no successor session took the run over: the session still owns it, or the row left `running` straight to
  *     `stopped` from this session's epoch (the epoch trigger bumps it exactly once). The Phase-1 run signal is already
  *     aborted then, so Phase 2 owns a fresh signal: the pass answers to its own registered wall
- *     (`resolveTier2JudgedWallMs`, at most `TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs`) only.
+ *     (`resolveTier2JudgedWallMs`, at most `TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs`) and, once the run is being
+ *     disposed, to the end of that drain window (`openDeadlineReviewSignal`).
  * An operator cancel before the deadline, a pause, a revise or a scope edit has no mandate: the review stays skipped.
  */
 export type PostLoopReviewMandate =
   | { readonly kind: 'settlement'; readonly signal: AbortSignal }
-  | { readonly kind: 'deadline_stop'; readonly signal: AbortSignal }
+  | { readonly kind: 'deadline_stop'; readonly signal: AbortSignal; readonly release: () => void }
 
 type OwnershipRow = Pick<Run, 'status' | 'sessionEpoch'>
 
@@ -260,8 +262,39 @@ export function postLoopReviewMandateOf(
   const stoppedFromSession =
     fresh.status === 'stopped' && fresh.sessionEpoch === session.run.sessionEpoch + 1
   return owns || stoppedFromSession
-    ? { kind: 'deadline_stop', signal: new AbortController().signal }
+    ? { kind: 'deadline_stop', ...openDeadlineReviewSignal(session.graph.signal) }
     : null
+}
+
+/**
+ * The `deadline_stop` review's own signal. A run being disposed (`RunAbortError`, before or during the review) lets it
+ * go on until the drain window runs out, then aborts it so the close teardown lands while the drain still waits. Any
+ * other abort during the review (kill switch, superseded session) ends it at once; one that came before it is the
+ * Phase-1 stop the mandate already accounts for.
+ */
+function openDeadlineReviewSignal(runSignal: AbortSignal): {
+  readonly signal: AbortSignal
+  readonly release: () => void
+} {
+  const review = new AbortController()
+  let releaseHold = (): void => undefined
+  const holdDrainWindow = (reason: RunAbortError): void => {
+    releaseHold = reason.drainWindow.hold(expired => review.abort(expired))
+  }
+  const onRunAbort = (): void => {
+    const reason: unknown = runSignal.reason
+    if (reason instanceof RunAbortError) holdDrainWindow(reason)
+    else review.abort(reason)
+  }
+  if (!runSignal.aborted) runSignal.addEventListener('abort', onRunAbort, { once: true })
+  else if (runSignal.reason instanceof RunAbortError) holdDrainWindow(runSignal.reason)
+  return {
+    signal: review.signal,
+    release: () => {
+      runSignal.removeEventListener('abort', onRunAbort)
+      releaseHold()
+    },
+  }
 }
 
 /**
@@ -354,7 +387,17 @@ export function closeRunSession(
           startReview(session, input.adjudicator, mandate.signal),
         ) ?? null)
   // The read-only live broker outlives `engine.run` only for Phase 2: released once it settled, before teardown.
-  const releaseAdjudicator = (): void => {
+  const releaseReview = (): void => {
+    if (mandate?.kind === 'deadline_stop') {
+      mandate.release()
+      if (review !== null && mandate.signal.aborted)
+        reviewEvent(
+          session,
+          'seam.close.review_cut_short',
+          'The run was torn down before its deadline review finished.',
+          { assignmentId: assignment.id },
+        )
+    }
     guard('dispose_post_worker_adjudicator', () => disposePostWorkerAdjudicator(input.adjudicator))
   }
   const teardown = (): void => {
@@ -394,7 +437,7 @@ export function closeRunSession(
     )
   }
   if (review === null) {
-    releaseAdjudicator()
+    releaseReview()
     teardown()
     return null
   }
@@ -403,7 +446,7 @@ export function closeRunSession(
       throw err
     })
   })
-  return settled.finally(releaseAdjudicator).then(teardown)
+  return settled.finally(releaseReview).then(teardown)
 }
 
 /** Settle the session's worker row (a terminal row only gains its turn count). */

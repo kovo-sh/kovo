@@ -5,6 +5,7 @@
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { redact } from '../redact.ts'
 import { deriveRunActorState, type TerminalRunActorState } from '../run-actor.ts'
+import type { RunAbortError } from '../run-context.ts'
 import { settleOrReport } from '../run-disposers.ts'
 import type { Run } from '../store.ts'
 import { RunNotFoundError } from '../core/ports/oob-drain.ts'
@@ -77,7 +78,7 @@ export function wakeExecution(ctx: ExecutionContext): void {
     if (!currentCoordinator(ctx, runId, task)) task.controller.abort()
   }
   for (const [runId, task] of ctx.threatModeling) {
-    if (!currentCoordinator(ctx, runId, task)) task.controller.abort()
+    if (!currentCoordinator(ctx, runId, task)) task.controller.abort(runTaskAbortReason(ctx, runId))
   }
   for (const [runId, task] of ctx.plannerTasks) {
     if (!currentCoordinator(ctx, runId, task)) task.controller.abort()
@@ -169,6 +170,19 @@ export function wakeExecution(ctx: ExecutionContext): void {
   for (const run of runnableRuns ?? []) {
     wakeStep(ctx, run.id, 'runnable_drive', () => driveRunnableRun(ctx, run, loadProfiles))
   }
+}
+
+/**
+ * A stopped run's task aborts with its actor's typed reason, so a deadline review it still starts ends with the run's
+ * drain window (this wake disposes the run next). A superseded or unreadable run has no such window: a plain abort.
+ */
+function runTaskAbortReason(ctx: ExecutionContext, runId: string): RunAbortError | undefined {
+  try {
+    if (ctx.storage.run(runId).status !== 'stopped') return undefined
+  } catch {
+    return undefined // the tracked-run pass of this same wake reports the read fault
+  }
+  return ctx.actors.get(runId)?.context.abortError(`Run "${runId}" stopped.`)
 }
 
 /** Cancel one active job that lost authorization; called only through `wakeStep` so a fault stays per job. */
