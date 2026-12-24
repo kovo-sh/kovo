@@ -625,7 +625,8 @@ function supabaseServices(supabase, { origin, mount, networks }) {
 
 /**
  * Add the lab's Supabase to the `compose up` override's services, and make every service of the lab file wait for it.
- * The returned model holds those services too, so the egress gate and the mail catcher treat them like the lab's own.
+ * The returned model holds those services and those waits too, so the egress gate and the mail catcher treat them like
+ * the lab's own and the boot classes the Supabase one-shots.
  * @param {string} aliases `aliasesOverride` JSON @param {any} model normalized compose model
  * @param {LabSupabase} supabase @param {{ origin: string, mount: string }} lab see {@link supabaseServices}
  * @returns {{ aliases: string, model: any }}
@@ -635,15 +636,19 @@ export function withLabSupabase(aliases, model, supabase, { origin, mount }) {
   const parsed = JSON.parse(aliases)
   const services = (parsed.services ??= {})
   const ready = { [KONG]: { condition: 'service_healthy' }, [BUCKETS]: { condition: 'service_completed_successfully' } }
-  for (const name of Object.keys(model.services)) {
+  /** @type {Record<string, any>} */
+  const waiting = {}
+  for (const [name, service] of Object.entries(model.services)) {
     const own = (services[name] ??= {})
     own.depends_on = { ...own.depends_on, ...ready }
+    // The model carries the edges too: `oneShotServices` reads them to class the buckets as a one-shot.
+    waiting[name] = { ...service, depends_on: { ...service?.depends_on, ...ready } }
   }
   const added = supabaseServices(supabase, { origin, mount, networks: Object.keys(model.networks ?? {}).sort() })
   added[KONG].labels = settingsLabel(added)
   Object.assign(services, added)
   parsed.volumes = { ...parsed.volumes, [DB_VOLUME]: {}, [DB_CONFIG_VOLUME]: {}, [STORAGE_VOLUME]: {} }
-  return { aliases: JSON.stringify(parsed), model: { ...model, services: { ...model.services, ...added } } }
+  return { aliases: JSON.stringify(parsed), model: { ...model, services: { ...waiting, ...added } } }
 }
 
 /**
