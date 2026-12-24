@@ -546,7 +546,8 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         .map(s => s.actor)
         .filter(a => peer(a) && keyed.has(a.handle!.trim().toLowerCase()))
       const foreignTenant =
-        cross && allSteps.some(s => [...actorTenants(s.actor)].some(t => keyed.has(t) && !mine.has(t)))
+        cross &&
+        allSteps.some(s => [...actorTenants(s.actor)].some(t => keyed.has(t) && !mine.has(t)))
       const canary =
         cross &&
         [...flattenJson(probeReadView(b)).values()].some(v => {
@@ -556,7 +557,9 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       const created = allSteps.some(
         c => peer(c.actor) && readsCreatedObject(allSteps, c, b, resourceIdsInJson),
       )
-      const probeNamed = [...mine].some(v => keyed.has(v) && !named.some(a => actorTenants(a).has(v)))
+      const probeNamed = [...mine].some(
+        v => keyed.has(v) && !named.some(a => actorTenants(a).has(v)),
+      )
       return !probeNamed && (named.length > 0 || foreignTenant || canary || created)
     }
     const victimReadMatchesObserved = (b: ImpactStep, a: ImpactStep): boolean => {

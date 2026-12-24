@@ -140,12 +140,20 @@ describe('c60-36ccd3e148: cross-tenant write credit binds principal_b-owned reco
 
 /** QA probe c60-9cadf70954: owner-deletes-own-shared-record variants whose record carries no principal_b provenance. */
 describe('c60-9cadf70954: a removal readback credits principal_b only on host provenance', () => {
-  const shared = (extra: Record<string, unknown>) => ({ id: 'n_a1', title: 'Shared plan', ...extra })
+  const shared = (extra: Record<string, unknown>) => ({
+    id: 'n_a1',
+    title: 'Shared plan',
+    ...extra,
+  })
   const variants: [string, Record<string, unknown>, boolean][] = [
     ['V1 owner by email', shared({ owner: 'alice@app-a.test' }), false],
     ['V2 owner by numeric id', shared({ owner_id: 17 }), false],
     ['V3 tenant id only', shared({ tenant: 'tenant-one' }), false],
-    ['V4 owner handle + shared_with C', shared({ owner: 'member_a', shared_with: ['member_c'] }), false],
+    [
+      'V4 owner handle + shared_with C',
+      shared({ owner: 'member_a', shared_with: ['member_c'] }),
+      false,
+    ],
     ['V5 created in-run by A (email owner)', shared({ owner: 'alice@app-a.test' }), true],
   ]
   for (const [name, record, mint] of variants)
@@ -211,7 +219,9 @@ describe('c60-9cadf70954: a removal readback credits principal_b only on host pr
     const r = assess(steps)
     assert.equal(r.satisfied, true, r.reason)
     assert.match(r.reason, /protected fields:/)
-    const own = steps.map(s => (s.id === 'ctl_b_before' ? { ...s, json: { ...record, owner: 'member_a' } } : s))
+    const own = steps.map(s =>
+      s.id === 'ctl_b_before' ? { ...s, json: { ...record, owner: 'member_a' } } : s,
+    )
     assert.equal(assess(own).satisfied, false)
   })
 })
