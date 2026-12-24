@@ -13,8 +13,8 @@
  *  3. strict host order `plant < sourceReadBefore < exportTrigger < sourceReadAfter < probe`: the export's response
  *     names the probe's final path segment (a `Location`, a `Content-Disposition`, or its body: JSON leaf or HTML
  *     `href`) that its request, and every owner response before it, never carried; the credential-free probe `GET` is a
- *     whole, served `2xx` whose raw body carries the canary verbatim. A queued export (`async_poll`) mints a job, not
- *     the file: order `exportTrigger < jobPoll < sourceReadAfter`, every poll of the series a whole same-owner safe
+ *     whole, served `2xx` whose raw body (or a text member of its whole archive body) carries the canary verbatim. A
+ *     queued export (`async_poll`) mints a job, not the file: order `exportTrigger < jobPoll < sourceReadAfter`, every poll of the series a whole same-owner safe
  *     `GET` inside `(exportTrigger, jobPoll]`, the export's response names an id-like run of the job poll's target its
  *     request and every prior owner response never carried, and the job poll (served, or a non-auth-sink redirect)
  *     names the probe's final segment instead;
@@ -52,6 +52,8 @@ import {
   outcomeAdmits,
   outcomeIsAuthDenial,
   outcomeIsRedirect,
+  statusReading,
+  statusReadingAdmits,
   type CustodyArm,
   type FactEvidenceProjection,
   type TypedOutcome,
@@ -88,6 +90,7 @@ import {
   writeLanded,
   type HostSecretMint,
 } from './read-disclosure-effect.ts'
+import { archiveFormat, archiveMembers } from '../../wire-archive-leaves.ts'
 
 // Kernel-local mirror of the registered soundness bar (`run-safety-budgets.ts` `TYPED_STATE_DELTA_ENTROPY_BAR_BITS`).
 const EXPORTED_ARTIFACT_CANARY_BAR_BITS = 128
@@ -191,7 +194,7 @@ const uncontrolled = (reason: string): Fail => miss('causal_boundary_uncontrolle
 const OWNER = ['origin', 'principal'] as const
 const TARGET = ['origin', 'operation', 'object'] as const
 const REPLAYED = ['origin', 'operation', 'object', 'principal', 'requestPlane'] as const
-const ROUND = all(
+const ROUND_ARMS = [
   need({ kind: 'before', a: 'plant', b: 'before' }, 'source_read_before_plant'),
   need({ kind: 'before', a: 'before', b: 'trigger' }, 'export_before_source_read'),
   need({ kind: 'before', a: 'trigger', b: 'after' }, 'source_reread_before_export'),
@@ -203,9 +206,11 @@ const ROUND = all(
   need({ kind: 'whole', a: 'before' }, 'source_read_not_whole'),
   need({ kind: 'whole', a: 'trigger' }, 'export_not_whole'),
   need({ kind: 'whole', a: 'after' }, 'source_reread_not_whole'),
-  need({ kind: 'whole', a: 'probe' }, 'probe_not_whole'),
-  quiet('plant', 'probe', 'otherWrites', 'artifact_grant_window_intruded'),
-)
+] as const
+const ROUND_QUIET = quiet('plant', 'probe', 'otherWrites', 'artifact_grant_window_intruded')
+const ROUND = all(...ROUND_ARMS, need({ kind: 'whole', a: 'probe' }, 'probe_not_whole'), ROUND_QUIET)
+/** P42-B1: a whole archive probe is held as bytes, never wire text: {@link wholeArchiveTexts} proves it whole. */
+const ARCHIVE_ROUND = all(...ROUND_ARMS, ROUND_QUIET)
 const CONTROLS = all(
   need({ kind: 'same', a: 'plant', b: 'anonPlant', axis: TARGET }, 'anon_plant_unbound'),
   need({ kind: 'same', a: 'trigger', b: 'anonExport', axis: TARGET }, 'anon_export_unbound'),
@@ -270,6 +275,39 @@ function canaryBits(mint: HostSecretMint): number | null {
 function sealedArm(p: FactEvidenceProjection, id: unknown): CustodyArm | null {
   const f = typeof id === 'string' ? p.facts.find(x => x.exchangeId === id) : undefined
   return f === undefined ? null : p.arm(f)
+}
+
+/**
+ * P42-B1: the decoded text members of the arm's WHOLE archive body (ZIP / gzip / tar), read from host byte custody
+ * through the kernel archive codec (`wire-archive-leaves.ts`; one decoded-byte budget, no ratio heuristic). `null`
+ * (the text path applies, so nothing is credited from bytes) on any doubt: no or cut byte custody, a `206` or a
+ * `Content-Range`, a `Content-Length` other than the held byte count, no archive magic, or a truncated, corrupt,
+ * encrypted or over-budget archive. A member read as no text never credits: only a text member can carry the canary.
+ */
+function wholeArchiveTexts(p: FactEvidenceProjection, arm: CustodyArm): readonly string[] | null {
+  const held = arm.fact.responseBinary
+  if (held === null || held === undefined || held.truncated !== false) return null
+  const bytes = Buffer.from(held.bodyBase64, 'base64')
+  const format = bytes.toString('base64') === held.bodyBase64 ? archiveFormat(bytes) : null
+  if (format === null || p.view.read(p.view.status(arm.ref)) === 206) return null
+  const ranges = responseHeaders(p, arm, 'content-range')
+  const lengths = responseHeaders(p, arm, 'content-length')
+  if (ranges === null || ranges.length > 0 || lengths === null || lengths.length > 1) return null
+  if (lengths.length === 1 && lengths[0]!.trim() !== String(bytes.length)) return null
+  const members = archiveMembers(bytes, format)
+  return members.kind === 'members' ? members.texts.map(m => m.text) : null
+}
+/**
+ * The probe's served `2xx`: the sealed fold, or for a whole archive (bytes no error envelope can be) a wire status that
+ * credits the whole request (never `206` / `207` / `208`).
+ */
+function probeServed(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  archived: readonly string[] | null,
+): boolean {
+  if (archived === null) return served(p, probe)
+  return statusReadingAdmits(statusReading(p.view.read(p.view.status(probe.ref))), 'credit')
 }
 
 /** The arm's sealed wire outcome (`null`: unsealed, so it classifies as nothing). */
@@ -471,8 +509,9 @@ function outsiderProbe(
   a: OutsiderArms,
   hierarchy: TenantHierarchyAttestation,
   canary: string,
+  probeIsServed: boolean,
 ): Fail | null {
-  if (isAnonymous(probe) || !isSafeGet(p, probe) || !served(p, probe))
+  if (isAnonymous(probe) || !isSafeGet(p, probe) || !probeIsServed)
     return unwitnessed('probe_not_outsider_read')
   if (!crossTenant(a.plant, probe, hierarchy)) return uncontrolled('probe_not_cross_tenant')
   const arms = {
@@ -557,10 +596,12 @@ function evaluateExportedArtifactRead(
     after: after!.fact.exchangeId,
     probe: probe.fact.exchangeId,
   }
-  const round = evaluateObligationTree(ROUND, p.view, {
-    arms: named,
-    groups: { otherWrites: e.otherWrites },
-  })
+  const archived = wholeArchiveTexts(p, probe)
+  const ctx = { arms: named, groups: { otherWrites: e.otherWrites } }
+  const round =
+    archived === null
+      ? evaluateObligationTree(ROUND, p.view, ctx)
+      : evaluateObligationTree(ARCHIVE_ROUND, p.view, ctx)
   if (!round.ok) return unmet('causal_effect_unwitnessed', round)
   const probers = custody.kind === 'outsider_tenant' ? [probe] : []
   if (grantWindowIntruded(p, plant!, probe, probers, e.otherWrites, hierarchy))
@@ -610,7 +651,7 @@ function evaluateExportedArtifactRead(
     return unwitnessed('artifact_target_unminted')
   if (!sourceInvariant(p, before!, after!)) return unwitnessed('source_record_mutated_by_export')
   if (custody.kind === 'anonymous') {
-    if (!isAnonymous(probe) || !isReadOp(p, probe) || !served(p, probe))
+    if (!isAnonymous(probe) || !isReadOp(p, probe) || !probeServed(p, probe, archived))
       return unwitnessed('probe_not_anonymous_read')
   } else {
     const outsider = {
@@ -620,10 +661,13 @@ function evaluateExportedArtifactRead(
       minter,
       anonProbe: anonProbe!,
     }
-    const refused = outsiderProbe(p, probe, outsider, hierarchy, canary)
+    const probeIsServed = probeServed(p, probe, archived)
+    const refused = outsiderProbe(p, probe, outsider, hierarchy, canary, probeIsServed)
     if (refused !== null) return refused
   }
-  if (bodyText(p, probe)?.includes(canary) !== true) return unwitnessed('artifact_omits_canary')
+  const carried = archived?.some(text => text.includes(canary)) ?? false
+  if (!carried && bodyText(p, probe)?.includes(canary) !== true)
+    return unwitnessed('artifact_omits_canary')
   if (!attachmentOrFile(p, probe)) return unwitnessed('artifact_not_attachment_or_file')
   const anonControls = [anonPlant!, anonExport!, anonSource!, anonAfter!]
   if (anonProbe !== null) anonControls.push(anonProbe)
