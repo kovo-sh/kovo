@@ -371,7 +371,10 @@ test('headers that proved no session are no companions, and stay needles beside 
     string,
     Pick<IssuedHeaderApp, 'issue'> & { data: (h: IncomingHttpHeaders) => boolean }
   > = {
-    repeated_value: { issue: () => ({ 'x-api-key': apiKey }), data: h => h['x-api-key'] === apiKey },
+    repeated_value: {
+      issue: () => ({ 'x-api-key': apiKey }),
+      data: h => h['x-api-key'] === apiKey,
+    },
     not_verified: { issue: n => ({ 'x-nonce': `n_0${n}` }), data: h => Boolean(h['x-nonce']) },
     independent_parts: {
       issue: n => ({ 'x-a': `a_0${n}`, 'x-b': `b_0${n}` }),
