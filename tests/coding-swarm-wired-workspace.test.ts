@@ -234,6 +234,7 @@ describe('wired workspace over the production seam bridge', () => {
       workspace: ws,
       signal: controller.signal,
       admitTurn: () => true,
+      admitsWork: () => true,
       contextWindow: 200_000,
       toolOutputMaxBytes: 16_000,
     })

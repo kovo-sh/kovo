@@ -177,6 +177,8 @@ export interface MinimalWorkerOptions {
   readonly signal: AbortSignal
   /** Shared turn admission: `false` once the run's USD / turn budget refuses another LLM turn. */
   readonly admitTurn: () => boolean
+  /** The run stop gate's pure admission read (`RunStopGate.admits()`): `false` from its first trip on; never trips. */
+  readonly admitsWork: () => boolean
   /** Resolved model-profile context window in tokens (`resolveProfileContextWindow`); drives the overflow guard. */
   readonly contextWindow: number
   /** Registered window-scaled in-context bound for one tool result (`resolveToolOutputMaxBytes`). */
@@ -597,7 +599,7 @@ class MinimalCodingWorker {
         script,
         archive,
         ...(a.args ? { args: a.args } : {}),
-        autoMatrix: workerExploreAdmission(this.o), // each auto-matrix proof row: abort + deadline + USD
+        autoMatrix: workerExploreAdmission(this.o), // each auto-matrix proof row: session abort + run stop gate
       })
     } catch (err) {
       this.counter('kovo_run.error')

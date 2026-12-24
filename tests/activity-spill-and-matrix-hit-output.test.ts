@@ -186,6 +186,7 @@ describe('worker explore round: route-observation spill, structural facts, no sc
       scratchDir,
       signal: new AbortController().signal,
       admitTurn: () => true,
+      admitsWork: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,
