@@ -62,7 +62,7 @@ import { RETIRED_GUARD_ANCHOR, settlementPersonaOrder } from './prove-rbac-premi
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
-  evaluateCausalProofWithKis,
+  judgeRbacSmallDomainK6,
   type CausalDeltaClaim,
   type RbacSmallDomainK6,
 } from './prove-causal-authz-settlement.ts'
@@ -452,8 +452,7 @@ async function smallDomainK6Verdict(
   const pathTemplate = normalizePathTemplate(probe.path)
   const { request, exchangeIds } = k6
   return port => {
-    const result = evaluateCausalProofWithKis(port, request)
-    port.onCounter?.('coding_prove.rbac.small_domain_k6_settled')
+    const result = judgeRbacSmallDomainK6(port, request)
     if (!result.ok) return causalMissRejection(pathTemplate, result)
     return {
       confirmed: result.verdict.confirmed,
@@ -543,7 +542,7 @@ function misorderedControlRejection(
  * Send every control the tenant-wide RBAC round still needs, then seal its verdict (`retargetPeerTenancy` closes it into
  * the settlement outcome ADT). A verdict that decides whether the host sends more is read on the plan's muted port first.
  */
-export async function sealProveIntraTenantRbac(
+export async function settleProveIntraTenantRbac(
   plan: SettlementPlan,
   host: ProveRbacSettlementDeps,
   exchanges: RecordedProveExchange[],
@@ -567,7 +566,7 @@ export async function sealProveIntraTenantRbac(
     return () => ambiguous
   }
   if (selected.kind === 'missing_probe_tag') {
-    const missing: ProveRbacSettlementResult = {
+    return () => ({
       confirmed: false,
       pathTemplate,
       failedStage: 'missing_member_probe',
@@ -577,8 +576,7 @@ export async function sealProveIntraTenantRbac(
         selected.candidates,
         'outranked same-tenant (declared role order or a recorded denial witness)',
       ),
-    }
-    return () => missing
+    })
   }
   const probe = selected.probe
 

@@ -14,7 +14,7 @@ import {
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   NO_SMALL_DOMAIN_K6,

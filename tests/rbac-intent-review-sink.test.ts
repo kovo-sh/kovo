@@ -12,7 +12,7 @@ import { checkCoverage } from '../src/server/core/ports/storage-upward.ts'
 import { restrictAccessVerification } from '../src/server/storage/repos/runs-access-verification.ts'
 import { observedAccessReviews } from '../src/server/storage/store-session-check-rules.ts'
 import { recordIntentReviewCell } from '../src/server/verify/coding-prove/prove-rbac-intent-sink.ts'
-import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   NO_SMALL_DOMAIN_K6,

@@ -7,13 +7,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { BoundKernel } from '../src/server/kernel/index.ts'
-import {
-  settleProveIntraTenantRbac,
-  writeDenialFactsOf,
-} from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { writeDenialFactsOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RolePremiseGapFacts } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY } from './helpers/prove-host-test-ports.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 
 const CODE = 'missing_role_restriction_premise'
 

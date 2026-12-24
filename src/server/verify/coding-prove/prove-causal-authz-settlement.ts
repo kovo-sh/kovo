@@ -477,6 +477,15 @@ export async function armRbacSmallDomainK6(
   }
 }
 
+/** Settle an armed RBAC K6 request on `evaluateCausalProofWithKis` (counted once per judgment). */
+export function judgeRbacSmallDomainK6(
+  port: CausalKisCore,
+  request: SmallDomainTransitionRequest,
+): CausalProofFacadeResult {
+  port.onCounter?.('coding_prove.rbac.small_domain_k6_settled')
+  return evaluateCausalProofWithKis(port, request)
+}
+
 /**
  * PGT5-K6: the cross-tenant custody of a planned small-domain round: the owner's tenant line, the REQUIRED run-wide
  * grant provenance (outside a run window the round ledger is the whole sealed record: `priorRunExchanges: []`, fresh

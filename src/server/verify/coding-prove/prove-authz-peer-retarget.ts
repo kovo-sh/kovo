@@ -2,7 +2,7 @@
  * C93 M4 tenant-wide `intra_tenant_rbac` round settlement, its closed outcome ADT and the fresh-proof peer retarget
  * (`layer: verify`, selection only; the untouched kernels judge).
  *
- * {@link settleTenantWideRbac} runs `sealProveIntraTenantRbac` over the round and this host's run-scoped inputs (the
+ * {@link settleTenantWideRbac} runs `settleProveIntraTenantRbac` over the round and this host's run-scoped inputs (the
  * live denial ledger minus open grant epochs, {@link epochFilteredRoleWitnesses}). Equal ranks never order an RBAC pair,
  * so a premise-gap verdict whose probe persona is paired against an equal-rank same-tenant peer carries the typed
  * `facts.peerPivot` (the tenancy route that settles the horizontal read / write instead). {@link retargetPeerTenancy} upgrades such a rejection to
@@ -28,7 +28,7 @@ import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
 import { memberAliveProbeOf } from './prove-rbac-alive-send.ts'
 import { queryRbacPremise, type RbacPremiseQueryDeps } from './prove-rbac-premise-query.ts'
 import {
-  sealProveIntraTenantRbac,
+  settleProveIntraTenantRbac,
   type ProveRbacSettlementResult,
 } from './prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -79,7 +79,7 @@ export async function settleTenantWideRbac(
   }
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const marker = settlementMarkerMintOf(state.canaries, state.exchanges)
-  const judge = await sealProveIntraTenantRbac(
+  const judge = await settleProveIntraTenantRbac(
     plan,
     deps,
     state.exchanges,

@@ -1,7 +1,7 @@
 /**
  * PGI W1.11-C1 @kernel: production `runGrantCustody` plumbing + the `derived_copy` owner-issued handle veto.
  *
- * (a) `evaluateTenancyCanaryWithKis` computes the probe persona's run-grant custody pair BEFORE the verdict and hands
+ * (a) `sealTenancyCanary` computes the probe persona's run-grant custody pair BEFORE the verdict and hands
  *     the exact same object to the kernel input and the KIS tap (fail closed: no fact log = both unattested); a capsule
  *     recording the pair hydrates it back through `hydrateTenancyCanaryInput`, and a legacy capsule hydrates the explicit
  *     unattested pair.
@@ -26,7 +26,10 @@ import type {
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RunGrantIsolationCustody } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
-import { evaluateTenancyCanaryWithKis } from '../src/server/verify/coding-prove/prove-tenancy-kernel-input.ts'
+import {
+  judgeTenancyCanary,
+  sealTenancyCanary,
+} from '../src/server/verify/coding-prove/prove-tenancy-kernel-input.ts'
 import { KIS_CUSTODY_UNRECORDED } from '../src/server/verify/replay/kernel-input-custody-codec.ts'
 import {
   captureTenancyCanarySnapshot,
@@ -134,7 +137,10 @@ describe('PGI W1.11-C1 (a): production runGrantCustody plumbing + KIS hydrate', 
         ) => tapped.push(c),
       },
     } as unknown as ProveHostCore
-    evaluateTenancyCanaryWithKis(core, { ...readInput(), bindingLedger: NO_BINDING_LEDGER })
+    judgeTenancyCanary(
+      core,
+      sealTenancyCanary(core, { ...readInput(), bindingLedger: NO_BINDING_LEDGER }),
+    )
     assert.equal(kernelInputs.length, 1)
     const { runGrantCustody } = kernelInputs[0]!
     assert.equal(

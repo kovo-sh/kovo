@@ -151,7 +151,7 @@ describe('settlement static guard: no synthesized privileged role or fabricated 
   it('scans every coding-prove settlement (the glob is not vacuous)', () => {
     assert.ok(settlementFiles.length >= 10, `settlements: ${settlementFiles.join(', ')}`)
     // Every settlement the prove-host settlement imports, and every generated per-oracle / route settlement module,
-    // is scanned (structural: an arm moving from a hub sibling to `oracles/<name>.settle.ts` stays covered).
+    // is scanned (structural: an arm moving to `preparations/<name>.ts` + `projector/builders/<name>.ts` stays covered).
     const wired = [
       ...valueImportsOf('prove-host-settlement.ts').filter(f => SETTLEMENT_FILE_RE.test(f)),
       ...valueImportsOf('oracles/generated-oracle-settlements.ts'),
@@ -167,7 +167,9 @@ describe('settlement static guard: no synthesized privileged role or fabricated 
   it('the settlement glob reaches per-oracle module settlements, obligations and variants', () => {
     for (const f of [
       'prove-tenancy-settlement.ts',
-      'oracles/tenancy.settle.ts',
+      'preparations/tenancy.ts',
+      'projector/builders/tenancy.ts',
+      'oracles/fixture-flat.settle.ts',
       'oracles/header_contract.variant.ts',
       'oracles/header-contract/claims.obligation.ts',
       'oracles/header-contract/strict.variant.ts',

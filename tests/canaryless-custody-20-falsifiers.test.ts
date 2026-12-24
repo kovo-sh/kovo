@@ -37,8 +37,10 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { settleCanarylessCausalRead } from '../src/server/verify/coding-prove/prove-canaryless-read-settlement.ts'
-import { settleSensitiveDisclosureCausal } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
+import {
+  settleCanarylessCausalRead,
+  settleSensitiveDisclosureCausal,
+} from './helpers/judged-settlement.ts'
 import {
   base,
   CONFIRMED,

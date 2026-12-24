@@ -321,11 +321,8 @@ describe('projector settlement structure', () => {
       )
   })
 
-  it('only the tenancy and intra-tenant RBAC adapters are still async', () => {
-    assert.deepEqual(Object.keys(GENERATED_ROUTE_SETTLEMENTS).sort(), [
-      'intra_tenant_rbac',
-      'tenancy',
-    ])
+  it('no arm settles through an async adapter', () => {
+    assert.deepEqual(Object.keys(GENERATED_ROUTE_SETTLEMENTS), [])
     const root = fileURLToPath(new URL('..', import.meta.url))
     assert.deepEqual(invariant.check(createRepoContext(root)), [])
   })

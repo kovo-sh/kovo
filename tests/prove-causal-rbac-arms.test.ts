@@ -27,10 +27,7 @@ import {
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { sessionSecretValuesOf } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
-import {
-  settleProveIntraTenantRbac,
-  type ProveRbacSettlementResult,
-} from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { type ProveRbacSettlementResult } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RolePremisePeerPivot } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -40,6 +37,7 @@ import {
   preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 
 const ORIGIN = 'http://127.0.0.1:4313'
 const ENTITY = '/api/projects/prj-owner-77'
