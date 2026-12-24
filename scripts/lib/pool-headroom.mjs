@@ -74,14 +74,15 @@ import {
   priorityHold,
   workloadClassOf,
 } from './pool-admission-order.mts'
-import { MEM_PSI_WEIGHT, REMOTE_FAST_PSI_FIELDS } from './pool-psi-probe.mts'
-import {
-  buildRemoteFastPsiProbeSnippet,
-  computeFastPressureCeiling,
-  parseRemoteFastPsiLine,
-} from './pool-psi-probe.mts'
+import { MEM_PSI_WEIGHT, computeFastPressureCeiling } from './pool-psi-probe.mts'
+import { dropForeignOverloaded, foreignLoadCheck } from './pool-shard-floor-foreign.mts'
 
 export { MEM_PSI_WEIGHT }
+export {
+  REMOTE_FAST_PSI_PROBE_FIELDS,
+  REMOTE_FAST_PSI_PROBE_SH,
+  parseRemotePressureFields,
+} from './pool-psi-probe.mts'
 
 export const MIN_HEADROOM = 0.15
 /** Admission floor for standard jobs. */
@@ -181,28 +182,6 @@ const finite = v => (Number.isFinite(v) ? v : null)
 // ---------------------------------------------------------------------------------------------
 // Pressure stall information (PSI)
 // ---------------------------------------------------------------------------------------------
-
-const UNKNOWN_FAST_PSI_LINE = REMOTE_FAST_PSI_FIELDS.slice(
-  0,
-  REMOTE_FAST_PSI_FIELDS.indexOf('cpuBusy'),
-)
-  .map(() => '-1')
-  .join(' ')
-/**
- * POSIX sh fragment setting `fp` to the pool-psi-probe fast line (`cpu10 cpu60 mem10 mem60 io10 io60 procsR procsD
- * cpuBusy`); a failed awk leaves all-unknown `-1` fields for the fixed-width prefix so the probe line's later
- * positions never shift. The trailing optional `cpuBusy` is simply absent (parses null, the legacy 8-token shape).
- */
-export const REMOTE_FAST_PSI_PROBE_SH = `fp=$(${buildRemoteFastPsiProbeSnippet()}); [ -n "$fp" ] || fp='${UNKNOWN_FAST_PSI_LINE}'`
-/** Fields REMOTE_FAST_PSI_PROBE_SH contributes to the probe line (REMOTE_FAST_PSI_FIELDS.length tokens). */
-export const REMOTE_FAST_PSI_PROBE_FIELDS = '$fp'
-
-/** Remote fast-pressure tokens -> `{ pressure }` (pool-psi-probe FastNodePressure; `-1` / missing -> null). */
-export function parseRemotePressureFields(tokens = []) {
-  return {
-    pressure: parseRemoteFastPsiLine(tokens.slice(0, REMOTE_FAST_PSI_FIELDS.length).join(' ')),
-  }
-}
 
 /**
  * Fast pressure ceilings of one probed node; a node without `pressure` (no /proc/pressure) never caps. CPU reads the
@@ -455,7 +434,9 @@ function sharesGateDemandNode(nodes, prof) {
  * Sharded gate floor pick (remote-sharded-gate, every lane, after the SHARD_GATE_MIN_HEADROOM pass): the most-free of
  * `nodes` that can take one more merge-gate shard now — admitted (`admissionRefusal`), past priority admission (the
  * `io` PSI invariant), with the billed merge-gate RAM free — but without the CPU headroom floor: shards run in kovo-gates.slice, which
- * outweighs worker load 4:1, so a busy node still beats fewer shards (gate shards outrank worker dispatch load).
+ * outweighs worker load 4:1, so a busy node still beats fewer shards (gate shards outrank worker dispatch load). Load
+ * outside the pool's slices does not yield: a node whose non-yielding load leaves no core for the shard is skipped while
+ * another node can take it (`fitHeldShards` > 0 or a fitting candidate; pool-shard-floor-foreign.mts, `foreignSkips`).
  * Fewest live gate leases first (a gate's billed CPU decays after launch while its shards keep running, so a concurrent
  * sharded gate spreads onto idle siblings), then most free; ties go to the least recently placed node.
  * Returns selectNodeForProfile's place / wait shapes.
@@ -463,7 +444,7 @@ function sharesGateDemandNode(nodes, prof) {
 export function selectShardFloorNode(
   nodes,
   inflightByNode = {},
-  { lastPlacedAt = {}, cleanHeldShards = 0 } = {},
+  { lastPlacedAt = {}, cleanHeldShards = 0, fitHeldShards = 0 } = {},
 ) {
   const prof = MERGE_GATE_PROFILE
   const needRamGb = Math.max(prof.ramGb, prof.headlessFloor.ramGb)
@@ -499,25 +480,31 @@ export function selectShardFloorNode(
     }
     // Live gate leases (leaseInflight `gates`); pool-headroom cannot import pool-placement-spread (it loads us).
     const gates = Math.max(0, Number(inflightByNode?.[node.name]?.gates) || 0)
-    rows.push({ node, h, gates, placedAt: Number(lastPlacedAt?.[node.name]) || 0 })
+    const foreign = shardForeignLoadCheck(node)
+    rows.push({ node, h, gates, foreign, placedAt: Number(lastPlacedAt?.[node.name]) || 0 })
   }
-  if (rows.length === 0) {
-    const reason = rejected.some(r => r.reason === 'gates_saturated')
-      ? 'gates_saturated'
-      : rejected.some(r => r.reason === 'insufficient_ram')
-        ? 'insufficient_ram'
-        : rejected.some(r => r.reason === 'straggler_floor')
-          ? 'straggler_floor'
-          : 'no_eligible_node'
-    return { action: 'wait', reason, bestHeadroom: null, bestNode: null, rejected, floorChecks }
+  const { rows: fit, skipped: foreignSkips } = dropForeignOverloaded(rows, fitHeldShards)
+  for (const c of foreignSkips) rejected.push({ node: c.node, reason: 'foreign_load' })
+  if (fit.length === 0) {
+    const reason = foreignSkips.length
+      ? 'foreign_load'
+      : rejected.some(r => r.reason === 'gates_saturated')
+        ? 'gates_saturated'
+        : rejected.some(r => r.reason === 'insufficient_ram')
+          ? 'insufficient_ram'
+          : rejected.some(r => r.reason === 'straggler_floor')
+            ? 'straggler_floor'
+            : 'no_eligible_node'
+    const wait = { action: 'wait', reason, bestHeadroom: null, bestNode: null, rejected }
+    return { ...wait, floorChecks, foreignSkips }
   }
-  rows.sort(
+  fit.sort(
     (a, b) =>
       a.gates - b.gates ||
       b.h.effectiveFreeRatio - a.h.effectiveFreeRatio ||
       a.placedAt - b.placedAt,
   )
-  const best = rows[0]
+  const best = fit[0]
   return {
     action: 'place',
     node: best.node.name,
@@ -527,7 +514,14 @@ export function selectShardFloorNode(
     headroom: best.h,
     rejected,
     floorChecks,
+    foreignSkips,
+    foreignLoad: best.foreign,
   }
+}
+
+/** One node's non-yielding load verdict for one billed merge-gate shard (the floor pick's guard). */
+export function shardForeignLoadCheck(node) {
+  return foreignLoadCheck(node, dualHorizonCpuLoad(node), MERGE_GATE_PROFILE.cores)
 }
 
 /**
