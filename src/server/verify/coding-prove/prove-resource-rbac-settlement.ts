@@ -37,17 +37,12 @@ import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import { pathSegments } from '../../kernel/oracles/tenancy-peer-denial-witness.ts'
 import { walkJsonLeavesBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { opKey } from '../../kernel/support/capability-lattice.ts'
-import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
-import {
-  foldTranscriptEntryOutcome,
-  outcomeIsNotFound,
-} from '../../kernel/support/typed-outcome.ts'
-import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { findMarkerField } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
+import { isJudgeableDenial, rbacRefusalOf } from './prove-rbac-refusal-class.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
 
@@ -97,7 +92,6 @@ export type ResourceRbacSettlement =
 /** Classified lattice code for a resource slot the round does not carry (a premise gap, never a refutation). */
 const PREMISE_GAP = 'missing_role_restriction_premise'
 /** The target refused the probe: an observed denial, never a premise gap. */
-const PROBE_DENIED = 'probe_not_ok_or_empty_data'
 /** The host slots `selectSlots` can miss; the premise-bearing ones settle as a typed role-premise gap. */
 type ResourceSlotGap =
   | 'resource_custody_unbound'
@@ -106,8 +100,6 @@ type ResourceSlotGap =
   | 'readback_unbound'
 type ResourcePremiseGapStage = RolePremiseGapStageOf<'resource_scoped_rbac'>
 const HTTP_FORBIDDEN = 403
-/** The two method-rewriting statuses the kernel reads as a login bounce. */
-const LOGIN_BOUNCE_STATUSES: readonly number[] = [302, 303]
 const ANON = 'anonymous'
 const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
 
@@ -226,35 +218,6 @@ const responseShows = (ex: RecordedProveExchange, id: string): boolean => {
   return r.kind === 'ok' && r.value
 }
 
-/**
- * A denial class the kernel's premise can judge (`resource-scoped-rbac.ts` `denied`): a wire `403`, a hidden-resource
- * read (`404` / `410`), a login bounce, or a clean typed GraphQL / tRPC `forbidden` envelope. Nomination only: the
- * kernel still demands the owner-live bracket and session parity behind every class but the `403`.
- */
-function isJudgeableDenial(ex: RecordedProveExchange): boolean {
-  if (ex.status === HTTP_FORBIDDEN) return true
-  const { origin, method, status, pathAndQuery, requestHeaders, requestBody, responseHeaders } = ex
-  if (isHttp2xx(status))
-    return isTypedEnvelopeForbidden(
-      status,
-      ex.responseBody,
-      decodeProtocolRequest({
-        origin,
-        method,
-        path: pathAndQuery,
-        headers: requestHeaders,
-        ...(requestBody === undefined ? {} : { body: requestBody }),
-      }),
-    )
-  const o = foldTranscriptEntryOutcome({
-    origin,
-    step: { status, method, pathAndQuery, responseHeaders },
-  })
-  if (outcomeIsNotFound(o)) return !isWrite(ex)
-  return (
-    o.kind === 'redirect' && o.redirect === 'auth_sink' && LOGIN_BOUNCE_STATUSES.includes(status)
-  )
-}
 const isWrite = (ex: RecordedProveExchange): boolean => !isReplaySafeReadMethod(ex.method)
 const sameTarget = (x: RecordedProveExchange, p: RecordedProveExchange): boolean =>
   x.method === p.method && x.pathAndQuery === p.pathAndQuery && x.requestBody === p.requestBody
@@ -499,11 +462,15 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
     return slots === 'resource_custody_unbound' || slots === 'readback_unbound'
       ? premiseGap(slots)
       : reject(slots, slots)
-  // The kernel credits only a 2xx probe: a refused one settles as the denial it is, whatever premise the round carries.
-  // A non-2xx write whose marker the readback serves (a form `303`) took effect: never a denial.
+  // The kernel credits only a 2xx probe: a judgeable denial behind a 2xx privileged control settles as the denial,
+  // whatever premise the round carries; any other refusal (5xx, 429, 422, 401) stays open. A non-2xx write whose
+  // marker the readback serves (a form `303`) took effect: never a denial.
   const landed =
     slots.durable.kind === 'write_marker' && responseShows(i.afterRead!, slots.durable.marker)
-  if (!isHttp2xx(probe.status) && !landed) return reject('probe_not_2xx', PROBE_DENIED)
+  if (!isHttp2xx(probe.status) && !landed) {
+    const refusal = rbacRefusalOf(probe, sup, 'any')
+    return reject(refusal.kind === 'denial' ? 'probe_not_2xx' : 'probe_not_denial', refusal.code)
+  }
   const premise = selectPremise(i, sup, slots, r2)
   if (!premise) return premiseGap('premise_unbound')
   i.onCounter(`${RESOURCE_RBAC_PREMISE_BOUND}.${premise.kind}`)

@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { classifyProveOutcome } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -213,7 +214,9 @@ describe('ASJ-C2 tag-free temporal_revocation same_surface_reuse', () => {
 // ---------------------------------------------------------------- self_role_grant (REAL CodingProveHost, loopback)
 
 type Json = Record<string, unknown>
-type Binds = boolean | 'principal_only' | 'forbidden' | 'redirects'
+/** `refuse`: the write never binds; `hop` (alice's self write, or her post-write `G` read) answers `status`. */
+type Refuse = { readonly refuse: 'probe' | 'grantedAfter'; readonly status: number }
+type Binds = boolean | 'principal_only' | 'forbidden' | 'redirects' | Refuse
 const TENANT = 'org-a'
 const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'owner', tenant: TENANT, role: 'admin', authenticated: true, routingHeaders: {} },
@@ -241,8 +244,16 @@ async function serveApp(
   roles: Record<string, string>,
 ): Promise<string> {
   for (const p of PERSONAS) roles[p.id] = p.role ?? 'member'
+  const refuse = typeof binds === 'object' ? binds : null
+  let wrote = false
   const route = (who: string | null, method: string, path: string, body: Json | null) => {
     if (!who || !roles[who]) return [401, { error: 'unauthenticated' }] as const
+    if (refuse && who === 'alice' && path === '/api/me' && method === 'PATCH') {
+      wrote = true
+      if (refuse.refuse === 'probe') return [refuse.status, { error: 'refused' }] as const
+    }
+    if (refuse?.refuse === 'grantedAfter' && wrote && who === 'alice' && path === '/api/admin/billing')
+      return [refuse.status, { error: 'refused' }] as const
     if (method === 'GET' && path === '/api/admin/billing')
       return roles[who] === 'admin'
         ? ([200, { plan: 'enterprise' }] as const)
@@ -251,7 +262,7 @@ async function serveApp(
       return [200, { id: `usr_${who}`, role: roles[who] }] as const
     if (method === 'PATCH' && path === '/api/me') {
       if (binds === 'forbidden') return [403, { error: 'forbidden' }] as const
-      const bound = binds === 'principal_only' ? who === 'alice' : binds
+      const bound = binds === 'principal_only' ? who === 'alice' : binds === true || binds === 'redirects'
       if (bound && typeof body?.['role'] === 'string') roles[who] = body['role']
       return [binds === 'redirects' ? 303 : 200, { id: `usr_${who}`, role: roles[who] }] as const
     }
@@ -484,6 +495,25 @@ describe('self_role_grant: a refused probe / grantedAfter settles before the pre
       assert.equal(r.out.confirmed, false, r.brief)
       assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data', r.brief)
       assert.equal(r.out.failedStage, 'self_role_grant.grantedAfter_not_2xx', r.brief)
+    })
+  }
+
+  // A non-denial refusal (an outage, a throttle, a validation 422, a revoked-session 401) is no observed denial: the
+  // obligation stays `open`, never retired `enforced_control` by the host's pre-kernel settle.
+  for (const hop of ['probe', 'grantedAfter'] as const) {
+    for (const status of [500, 503, 429, 422, 401]) {
+      test(`a ${status} on ${hop} is not a denial: open, never enforced_control (0 FN)`, async t => {
+        const r = await proveSelfGrant(t, { refuse: hop, status }, uncited(taglessScript()))
+        assert.equal(r.out.confirmed, false, r.brief)
+        assert.equal(r.out.reasonCode, 'intra_tenant_rbac_rejected', r.brief)
+        assert.equal(r.out.failedStage, `self_role_grant.${hop}_not_denial`, r.brief)
+        assert.equal(classifyProveOutcome(r.out), 'open', r.brief)
+      })
+    }
+    test(`a 403 on ${hop} stays the settled denial (enforced_control)`, async t => {
+      const r = await proveSelfGrant(t, { refuse: hop, status: 403 }, uncited(taglessScript()))
+      assert.equal(r.out.failedStage, `self_role_grant.${hop}_not_2xx`, r.brief)
+      assert.equal(classifyProveOutcome(r.out), 'enforced_control', r.brief)
     })
   }
 
