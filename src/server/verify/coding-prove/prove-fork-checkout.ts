@@ -11,11 +11,11 @@ import { redact } from '../../redact.ts'
 import { maskDsnUserinfo, maskSqlLiterals } from '../../runtime/lab/log-sanitizer.ts'
 import { forkErrorText } from './prove-explore-fork-warm.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { ProveForkUniverse } from './prove-host-ports.ts'
+import type { ProveForkRefusal, ProveForkUniverse } from './prove-host-ports.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 
-/** Live counter prefix (`.checked_out` / `.unavailable` / `.sibling_checked_out` / `.replay_diverged`). */
+/** Live counter prefix (`.checked_out` / `.unavailable` / `.sibling_checked_out` / `.replay_diverged` / `.checkout_retried`). */
 export const FORK_COUNTER = 'coding_prove.fork'
 
 /** One checkout's outcome; a `reason` is already redacted ({@link redactedForkReason}). */
@@ -129,33 +129,90 @@ export async function targetIsForkable(
 }
 
 /**
+ * Whether a refusal may pass on its own, so a second checkout can answer differently. A standing topology fact or a
+ * disposed run answers the same every time.
+ */
+const REFUSAL_MAY_PASS = {
+  fork_engine_locality_unattested: true,
+  fork_mounts_unattested: true,
+  fork_primary_drifted: true,
+  template_retargeting: true,
+  fork_peers_unattested: true,
+  fork_volume_clone_failed: true,
+  pool_exhausted: true,
+  db_discovery_incomplete: true,
+  db_sibling_discovery_gap: true,
+  not_started: true,
+  run_disposed: false,
+  disposed: false,
+  run_has_no_lab: false,
+  attach_target_unresolvable: false,
+  engine_unforkable: false,
+  no_lab_db: false,
+  db_connections_ambiguous: false,
+  db_env_unrewritable: false,
+  live_mount_shared: false,
+  sqlite_tmpfs_unshareable: false,
+  sqlite_root_owned: false,
+  attach_network_ambiguous: false,
+  fork_peers_unreachable: false,
+} as const satisfies Record<ProveForkRefusal, boolean>
+
+/** One checkout attempt: its outcome, and for a `failed` one whether the fault may pass on its own. */
+type CheckoutAttempt =
+  | { readonly kind: 'settled'; readonly checkout: ForkCheckout }
+  | { readonly kind: 'transient'; readonly checkout: Extract<ForkCheckout, { kind: 'failed' }> }
+
+const settledAs = (checkout: ForkCheckout): CheckoutAttempt => ({ kind: 'settled', checkout })
+
+/** Ask the universe for one fork. A thrown launch is `transient` unless the checkout's own `signal` ended it. */
+async function attemptCheckout(
+  core: ForkCheckoutCore,
+  signal: AbortSignal,
+): Promise<CheckoutAttempt> {
+  const universe = core.forkUniverse
+  try {
+    if (universe.kind !== 'bound')
+      return settledAs(await refusedCheckout(universe, universe.reason, signal))
+    const outcome = await universe.port.fork(signal)
+    if (outcome.kind !== 'forked') {
+      const refused = await refusedCheckout(universe, redactedForkReason(outcome.reason), signal)
+      return refused.kind === 'failed' && REFUSAL_MAY_PASS[outcome.reason] && !signal.aborted
+        ? { kind: 'transient', checkout: refused }
+        : settledAs(refused)
+    }
+    const { fork } = outcome
+    const isolated = new URL(fork.origin).origin !== new URL(core.targetOrigin).origin
+    if (!isolated) await fork.dispose()
+    assertInvariant(isolated, 'prove_fork.dial_isolated_from_live_target', {
+      forkId: fork.forkId,
+    })
+    if (!isolated) return settledAs({ kind: 'failed', reason: 'fork_dials_live_target' })
+    forkedUniverses.add(universe)
+    return settledAs(outcome)
+  } catch (err) {
+    if (err instanceof InvariantViolationError) throw err
+    const checkout = { kind: 'failed', reason: checkoutFailureReasonOf(err, signal) } as const
+    const aborted = signal.aborted || (err instanceof Error && err.name === 'AbortError')
+    return aborted ? settledAs(checkout) : { kind: 'transient', checkout }
+  }
+}
+
+/**
  * Check out one fresh fork of `S_0` (a failed launch is `failed` with its message, never a bare throw), the round clock
  * paused while it boots ({@link heldForForkWait}); the round's own deadline bounds everything after. A fork whose dial is the live target itself isolates nothing: it is disposed and `failed` (`fork_dials_live_target`).
+ * A transient failure is re-issued once under the same signal; the second answer stands.
  */
 export async function checkoutFork(
   core: ForkCheckoutCore,
   state: Pick<RoundState, 'signal' | 'clock'>,
 ): Promise<ForkCheckout> {
-  const universe = core.forkUniverse
   const signal = effectiveRoundSignal(state.signal)
   return heldForForkWait(core, state, async () => {
-    try {
-      if (universe.kind !== 'bound') return await refusedCheckout(universe, universe.reason, signal)
-      const outcome = await universe.port.fork(signal)
-      if (outcome.kind !== 'forked')
-        return await refusedCheckout(universe, redactedForkReason(outcome.reason), signal)
-      const { fork } = outcome
-      const isolated = new URL(fork.origin).origin !== new URL(core.targetOrigin).origin
-      if (!isolated) await fork.dispose()
-      assertInvariant(isolated, 'prove_fork.dial_isolated_from_live_target', {
-        forkId: fork.forkId,
-      })
-      if (!isolated) return { kind: 'failed', reason: 'fork_dials_live_target' }
-      forkedUniverses.add(universe)
-      return outcome
-    } catch (err) {
-      if (err instanceof InvariantViolationError) throw err
-      return { kind: 'failed', reason: checkoutFailureReasonOf(err, signal) }
-    }
+    const first = await attemptCheckout(core, signal)
+    if (first.kind === 'settled') return first.checkout
+    core.onCounter?.(`${FORK_COUNTER}.checkout_retried`)
+    console.warn(`[coding-prove] fork checkout re-issued after: ${first.checkout.reason}`)
+    return (await attemptCheckout(core, signal)).checkout
   })
 }

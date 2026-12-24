@@ -35,7 +35,7 @@ import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import { evaluateCausalProofWithKis } from './prove-causal-authz-settlement.ts'
 import {
-  boundSnapshotPort,
+  snapshotPortOfRound,
   openDbBracketCursor,
   signRoundDbRead,
   sealedRoundLedgerOf,
@@ -130,18 +130,18 @@ function outsiderOf(core: ProveHostCore, owner: string): string | null {
 
 /**
  * Settle the round's credential-free create on the host's DB row-insert bracket (module doc). `not_applicable`: no
- * bound lab DB port or a probe that is no credential-free accepted write; `unarmed`: the round or a bracket member is
- * missing; `settled`: the kernel's verdict over the sealed request.
+ * lab DB port on the round's universe (`snapshotPortOfRound`) or a probe that is no credential-free accepted write;
+ * `unarmed`: the round or a bracket member is missing; `settled`: the kernel's verdict over the sealed request.
  */
 export async function settleDbInsertBracket(
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedProveExchange,
 ): Promise<DbInsertBracketArming> {
-  const port = boundSnapshotPort(core)
-  if (port === null) return { kind: 'not_applicable', reason: 'db_snapshot_port_unbound' }
   if (!isAnon(probe) || verb(probe) === 'GET' || !accepted(probe))
     return { kind: 'not_applicable', reason: 'db_insert_probe_not_anonymous_write' }
+  const port = snapshotPortOfRound(core, state)
+  if (port === null) return { kind: 'not_applicable', reason: 'db_snapshot_port_unbound' }
   const roles = roundRolesOf(state, probe)
   if (roles.kind === 'none') return { kind: 'unarmed', reason: roles.reason }
   const owner = roles.readback.actorPersona

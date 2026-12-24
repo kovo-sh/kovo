@@ -63,6 +63,7 @@ import {
   openDbBracketCursor,
   signRoundDbRead,
   sealedRoundLedgerOf,
+  snapshotPortOn,
   swapTargetSlot,
 } from './prove-db-bracket-scope.ts'
 import {
@@ -79,6 +80,7 @@ import {
   type AddressingHop,
 } from './prove-db-preseeded-target.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
+import type { HopDial } from './prove-fork-universe.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import {
@@ -348,7 +350,7 @@ function supersededScopeOf(
  * each adopted when an arm already sent that demand), then `s1PreProbe`. P27-KU1: an untagged authenticated write the
  * script may bind as its probe later opens the same bracket (`bracketOpenerOf`), and a later claimed probe hop, or a
  * later untagged write after a clean `4xx`, supersedes it (`supersededScopeOf`) under a new control generation
- * (`controlDemandKeyOf`). Any other hop, round or intent, an unbound port, or a hop addressing no single foreign
+ * (`controlDemandKeyOf`). Any other hop, round or intent, an unbound port, a fork-dialed hop (`snapshotPortOn`), or a hop addressing no single foreign
  * planted, located or pre-seeded (`preSeededTargetOf`) row only runs `arms`.
  */
 export async function bracketDbRowPreWindow(
@@ -359,10 +361,11 @@ export async function bracketDbRowPreWindow(
   arms: () => Promise<void>,
   dispatch: ArmDispatch<CausalArm>,
   plant: HopPlantProvenance,
+  dial: HopDial,
 ): Promise<DbWriteBracketOpening> {
   const intent = hopSettlementIntentOf(core, state, hop)
   if (intent.kind === 'tenancy' && intent.mode === 'read') {
-    await bracketDbRowReadPreWindow(core, state, hop, { signal, arms, dispatch, plant })
+    await bracketDbRowReadPreWindow(core, state, hop, { signal, arms, dispatch, plant, dial })
     return 'not_opened'
   }
   const opener = bracketOpenerOf(core, hop)
@@ -370,9 +373,9 @@ export async function bracketDbRowPreWindow(
   const open =
     opener === null ||
     state.explore ||
-    boundSnapshotPort(core) === null ||
     intent.kind !== 'tenancy' ||
-    isReplaySafeReadMethod(hop.method)
+    isReplaySafeReadMethod(hop.method) ||
+    snapshotPortOn(core, dial) === null
       ? 'blocked'
       : supersededScopeOf(state, opener)
   const eligible = opener !== null && open !== 'blocked'

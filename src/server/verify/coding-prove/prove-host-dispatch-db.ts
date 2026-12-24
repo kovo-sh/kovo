@@ -7,6 +7,7 @@
  * E8), so no later host send sits between the probe and its post-read. DB-BINDING S2: the owner-create span
  * (`prove-db-create-bracket.ts`) rides the same two legs: its pre read / a candidate probe's `sPreProbe` last before the
  * wire (the hop carries it as its `DbCreateProbeLeg`), its post-create reads / `sPostProbe` the moment the hop lands.
+ * A fork-dialed hop runs its arms and opens no bracket (`snapshotPortOn`: the lab DB port reads the live DB only).
  * Never branches on a route, table or column.
  */
 import { brokerControlFirstWriteArms } from './prove-control-first-arms.ts'
@@ -69,9 +70,9 @@ export async function brokerHopPreWindow(
     )
   }
   const bracketArms = hostPreProbeArmDispatch(core, state, 'round', inherit)
-  const write = await bracketDbRowPreWindow(core, state, pre, signal, arms, bracketArms, plant)
+  const write = await bracketDbRowPreWindow(core, state, pre, signal, arms, bracketArms, plant, dial)
   // DB-BINDING S2: last before the wire (after every arm): the owner-create span's pre read or a candidate's `sPreProbe`.
-  const createProbe = await bracketDbCreatePreWindow(core, state, pre, signal, plant)
+  const createProbe = await bracketDbCreatePreWindow(core, state, pre, signal, plant, dial)
   return { write, createProbe }
 }
 

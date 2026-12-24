@@ -57,10 +57,12 @@ import {
 import { ownerFkParentsOf, proofRowsOf } from '../../runtime/lab/lab-db-row-ownership.ts'
 import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
 import { proberIdentityPortOf } from '../fact-log-prober-identity.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { CausalArm } from './prove-arm-plan.ts'
 import type { ArmDispatch } from './prove-arm-sandwich.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import type { LabPlantPersona } from '../../runtime/lab/lab-db-plant-startup.ts'
+import type { HopDial } from './prove-fork-universe.ts'
 import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
@@ -205,6 +207,37 @@ export const actorUnresolved = (
 /** The bound snapshot port of the run (`null`: no lab DB, nothing is bracketed). */
 export const boundSnapshotPort = (core: ProveHostCore) =>
   core.dbSnapshots.kind === 'bound' ? core.dbSnapshots : null
+
+const FORK_UNBRACKETED = 'coding_prove.db_bracket.fork_unbracketed'
+
+/**
+ * The snapshot port that reads the universe a hop on `dial` reaches (`null`: none, open no bracket). The run's port
+ * reads the LIVE lab DB only, so a fork-dialed hop is never bracketed: its rows move in a DB no port reads, and a live
+ * read beside its wire would pair two universes. Every bracket opening reads its port here.
+ */
+export function snapshotPortOn(core: ProveHostCore, dial: HopDial) {
+  const port = boundSnapshotPort(core)
+  switch (dial.kind) {
+    case 'canonical':
+      return port
+    case 'fork':
+      if (port !== null) core.onCounter?.(FORK_UNBRACKETED)
+      return null
+    default:
+      return assertNever(dial, 'HopDial')
+  }
+}
+
+/**
+ * {@link snapshotPortOn} for a bracket a round opens at settlement, whose hops ride the round's own ledger: a round that
+ * used a fork never dials the live target again (`RoundForkLedger.used`), so it reads no live DB either.
+ */
+export function snapshotPortOfRound(core: ProveHostCore, state: Pick<RoundState, 'fork'>) {
+  const port = boundSnapshotPort(core)
+  if (port === null || state.fork.used !== 'fork') return port
+  core.onCounter?.(FORK_UNBRACKETED)
+  return null
+}
 
 function sealedRowsOf(rows: readonly PersonaPlantedRow[] | undefined) {
   return (rows ?? []).flatMap(r => sealedPlantedRowOf(r) ?? [])
