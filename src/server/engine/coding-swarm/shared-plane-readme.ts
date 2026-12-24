@@ -149,7 +149,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'the host at boot, after every explore round and at finish_scan (rewritten whole; raw facts, never a gate)',
     schema:
       '{unprobedRoutes, notFoundOnlyRoutes, observedLivePrefixes, unprefixedNotFoundOnly, unprovedLive2xxOps, ' +
-      'redirected_writes: [{op, sightings: [{persona, status, locationTemplate}]}], routeStrataGaps, untouchedDirs, thrashRoutes: [{op, nonConfirming}]}',
+      'redirected_writes: [{op, sightings: [{persona, status, locationTemplate}]}], ' +
+      'routeStrataGaps: [{kind, op, missing? | liveExemplar?, unsentWriteSiblings?, sentAs?}], untouchedDirs, ' +
+      'thrashRoutes: [{op, nonConfirming}]}',
     oneLiner: `jq -r '.unprobedRoutes[]' ${S('route-coverage.json')}`,
   },
   {

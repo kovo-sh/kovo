@@ -6,7 +6,11 @@ import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.
 import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
-import type { ObservedReadOnlyIdRouteGap, RedirectedWrite } from './route-write-siblings.ts'
+import type {
+  ObservedReadOnlyIdRouteGap,
+  RedirectedWrite,
+  WriteFootholdJoin,
+} from './route-write-siblings.ts'
 
 /** One first-seen `(persona, status, redirect target)` sighting of a route: who sent it and which worker round showed it. */
 export interface RouteSighting {
@@ -42,17 +46,13 @@ export interface UnprovedLive2xxOp {
 
 /**
  * One untested boundary on an observed operation: configured authenticated strata no sighting came from, a live-`2xx`
- * `GET` whose discovered state-changing siblings on its shape were never sent, one per method (`unsentWriteSiblingsOf`),
+ * `GET` whose discovered state-changing siblings on its shape were never sent, one per method (`writeFootholdJoinOf`),
  * or, with no write route discovered on its shape, a live-`2xx` id `GET` no write was sent on
  * (`observedReadOnlyIdRoutesOf`).
  */
 export type RouteStrataGap =
   | { readonly kind: 'missing_strata'; readonly op: string; readonly missing: readonly string[] }
-  | {
-      readonly kind: 'no_write_sibling'
-      readonly op: string
-      readonly unsentWriteSiblings: readonly string[]
-    }
+  | ({ readonly kind: 'no_write_sibling'; readonly op: string } & WriteFootholdJoin)
   | ObservedReadOnlyIdRouteGap
 
 /** Raw operation counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s`). */

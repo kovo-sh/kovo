@@ -172,7 +172,9 @@ describe('SwarmRouteLedger route-coverage queries', () => {
         {
           kind: 'no_write_sibling',
           op: 'GET /api/notes',
+          liveExemplar: null,
           unsentWriteSiblings: ['POST /api/notes'],
+          sentAs: [],
         },
       ],
       'the sent DELETE covers /api/tags; /api/about and /api/notes/:id have no discovered write sibling',
@@ -347,11 +349,19 @@ const FACTS: RouteCoverageFacts = {
   ],
   routeStrataGaps: [
     { kind: 'missing_strata', op: 'GET /api/notes', missing: ['tenant=t1,role=r-low'] },
-    { kind: 'no_write_sibling', op: 'GET /api/notes', unsentWriteSiblings: ['POST /api/notes'] },
+    {
+      kind: 'no_write_sibling',
+      op: 'GET /api/notes',
+      liveExemplar: null,
+      unsentWriteSiblings: ['POST /api/notes'],
+      sentAs: [],
+    },
     {
       kind: 'no_write_sibling',
       op: 'GET /api/tags',
+      liveExemplar: null,
       unsentWriteSiblings: ['DELETE /api/tags/:id'],
+      sentAs: [],
     },
   ],
   untouchedDirs: ['lib', 'src/admin'],
