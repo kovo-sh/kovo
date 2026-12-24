@@ -24,6 +24,7 @@ import {
 } from '../support/protocol-state-fresh-state.ts'
 import { foldSealedOutcome, foldStatus, type TypedOutcomeKind } from '../support/typed-outcome.ts'
 import { multiplexedEnvelopeHasPartialData } from '../support/typed-outcome-control.ts'
+import { extractWireLeafSet, sealedBodyText, type WireLeafExtraction } from '../wire-leaves.ts'
 import * as H from './protocol-state-helpers.ts'
 import { armOperation, OPERATION_REJECTS, readbackPayloadOf } from './protocol-state-readback.ts'
 
@@ -329,10 +330,33 @@ function sealedAccepted(ex: H.ProtocolExchange): boolean {
   return r !== null && !H.isStructuredFailure(r.json)
 }
 
-/** D6 veto side: `v` is a response leaf on the sealed raw wire or the pre-parsed record (either reading vetoes). */
+/**
+ * recall-105d5ee20e: the sealed raw response body decoded by the kernel's own wire-body dispatch (JSON, Next.js Flight,
+ * SSE, XML, form, multipart) under its sealed media type; `null` = an unobservable body or a repeated / folded type.
+ */
+function sealedResponseLeaves(ex: H.ProtocolExchange): WireLeafExtraction | null {
+  const s = soloArmView(ex)
+  if (s === null) return null
+  const body = sealedBodyText(s.view, s.ref, 'response')
+  if (body === null) return null
+  const types = s.view.wireHeaders(s.ref, 'response', 'content-type')
+  if (!('kind' in types) && types.length > 1) return null
+  const contentType = 'kind' in types || types.length === 0 ? '' : s.view.read(types[0]!)
+  return contentType.includes(',') ? null : extractWireLeafSet({ body, contentType })
+}
+const leafNamed = (set: WireLeafExtraction | null, v: string): boolean =>
+  set !== null && set.leaves.some(l => l.kind === 'string' && l.value === v)
+/** Credit: `v` is a string leaf of a whole decoded raw-wire response (a cut / lossy / repeated-key set never credits). */
+const responseMints = (ex: H.ProtocolExchange, v: string): boolean => {
+  const set = sealedResponseLeaves(ex)
+  return set !== null && !set.truncated && leafNamed(set, v)
+}
+
+/** D6 veto side: `v` is a response leaf on any reading (pre-parsed record, sealed JSON, decoded wire leaves). */
 const responseLists = (ex: H.ProtocolExchange, v: string): boolean =>
   H.leafPathsEqual(ex.responseJson, v).length > 0 ||
-  H.leafPathsEqual(sealedResponseJson(ex)?.json, v).length > 0
+  H.leafPathsEqual(sealedResponseJson(ex)?.json, v).length > 0 ||
+  leafNamed(sealedResponseLeaves(ex), v)
 
 function assertNeverSealed(o: never): never {
   throw new Error(`protocol-state-mixed-race: unhandled sealed outcome ${JSON.stringify(o)}`)
@@ -358,8 +382,8 @@ const FRESH_READINGS = Object.freeze<FreshStateReadings<H.ProtocolExchange, H.Ta
   targetOf: H.targetOf,
   isMutating: H.isMutating,
   isAccepted: H.isAccepted,
-  // C60-8E96 (D6): credit reads only the sealed raw-wire JSON; the veto reads either the wire or the pre-parsed record.
-  responseMints: (x, v) => H.leafPathsEqual(sealedResponseJson(x)?.json, v).length > 0,
+  // C60-8E96 (D6): credit reads only the decoded sealed raw wire; the veto also reads the pre-parsed record.
+  responseMints,
   responseLists,
   requestCarries: H.requestCarries,
   headerCarries,
