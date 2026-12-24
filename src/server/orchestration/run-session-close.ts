@@ -35,7 +35,7 @@ import {
   type Tier2JudgedSession,
 } from './run-session-judged.ts'
 import { openReviewWall, reviewEvent, type ReviewWall } from './pinned-repo-reviewer.ts'
-import { KillSwitchTrippedError, RunAbortError } from '../run-context.ts'
+import { RunAbortError } from '../run-context.ts'
 import { TIER2_JUDGED_DRAIN_HOLD_MS } from '../run-safety-budgets.ts'
 import type { Run } from '../store.ts'
 
@@ -271,8 +271,8 @@ export function postLoopReviewMandateOf(
  * The `deadline_stop` review's own signal. A run being disposed (`RunAbortError`, before or during the review) lets it
  * go on under its own wall while the drain waits for it (`TIER2_JUDGED_DRAIN_HOLD_MS`); a drain bounded by its caller
  * aborts it at that bound, so the close teardown lands while the drain still waits. Any other abort during the review
- * (kill switch, superseded session) ends it at once. Of the aborts that came before it, a kill switch refuses it at
- * once; any other is the Phase-1 stop the mandate already accounts for.
+ * (kill switch, superseded session) ends it at once; one that came before it is the Phase-1 stop the mandate already accounts
+ * for.
  */
 function openDeadlineReviewSignal(runSignal: AbortSignal): {
   readonly signal: AbortSignal
@@ -291,10 +291,8 @@ function openDeadlineReviewSignal(runSignal: AbortSignal): {
     if (reason instanceof RunAbortError) holdDrainWindow(reason)
     else review.abort(reason)
   }
-  const reason: unknown = runSignal.reason
   if (!runSignal.aborted) runSignal.addEventListener('abort', onRunAbort, { once: true })
-  else if (reason instanceof RunAbortError) holdDrainWindow(reason)
-  else if (reason instanceof KillSwitchTrippedError) review.abort(reason)
+  else if (runSignal.reason instanceof RunAbortError) holdDrainWindow(runSignal.reason)
   return {
     signal: review.signal,
     release: () => {
