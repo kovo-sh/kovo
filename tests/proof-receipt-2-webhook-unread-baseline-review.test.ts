@@ -12,7 +12,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import { stepJsonUnread, webhookReadbackBound } from '../src/server/kernel/receipts/proof-receipt-2.ts'
+import {
+  stepJsonUnread,
+  webhookReadbackBound,
+} from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 
 const CASE_ID = 'r305-p0-338977a7a1-review-latest-bom-array-unread-baseline-fp'
