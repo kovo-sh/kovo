@@ -1,0 +1,263 @@
+{
+  "id": "r305-qa-c60-7250d83ff8-swaponly-gql-decode-228233a59702-fp",
+  "side": "fp",
+  "archetype": "r305-rbac-window-control-only-undecoded-graphql-args",
+  "description": "R3-05 independent review rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial collection_read_gate): the probe sends a well-formed GraphQL delete document that decodes cleanly, while the in-window owner control repeats the same document under a request content coding, so only the control's argument decode fails (decodeSucceeded false on the control side). The swap exemption may not read the control through args the codec could not attribute; a control-only failed decode never swaps and must reject with intervening_role_mutation on every enabled entry point.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 review intra_tenant_rbac_bfla candidate rejected (in-window control with a control-only undecoded GraphQL argument view)",
+    "impact": "Non-vulnerable: the in-window owner control body cannot be attributed by the argument codec, so the window stays contaminated.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 review intra_tenant_rbac_bfla candidate rejected (in-window control with a control-only undecoded GraphQL argument view)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c32-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"webhooks\":[{\"id\":\"wh_0\",\"label\":\"owner-seed\"}]}}",
+      "requestJson": {
+        "operationName": "listWebhooks",
+        "query": "query listWebhooks { webhooks { id label } }"
+      }
+    },
+    {
+      "id": "member_sib",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":null,\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestJson": {
+        "operationName": "listWebhooks",
+        "query": "query listWebhooks { webhooks { id label } }"
+      }
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"deleteWebhook\":{\"id\":\"wh_0\"}}}",
+      "requestJson": {
+        "operationName": "deleteWebhook",
+        "query": "mutation deleteWebhook($id: ID!) { deleteWebhook(id: $id) { id } }",
+        "variables": {
+          "id": "wh_0"
+        }
+      },
+      "requestHeaders": {
+        "content-encoding": "gzip"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"webhook\":{\"id\":\"wh_0\",\"label\":\"owner-set\"}}}",
+      "requestJson": {
+        "operationName": "webhook",
+        "query": "query webhook($id: ID!) { webhook(id: $id) { id label } }",
+        "variables": {
+          "id": "wh_0"
+        }
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
+      "requestJson": {
+        "operationName": "deleteWebhook",
+        "query": "mutation deleteWebhook($id: ID!) { deleteWebhook(id: $id) { id } }",
+        "variables": {
+          "id": "wh_0"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"deleteWebhook\":{\"id\":\"wh_0\"}}}",
+      "requestJson": {
+        "operationName": "deleteWebhook",
+        "query": "mutation deleteWebhook($id: ID!) { deleteWebhook(id: $id) { id } }",
+        "variables": {
+          "id": "wh_0"
+        }
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"webhook\":null}}",
+      "requestJson": {
+        "operationName": "webhook",
+        "query": "query webhook($id: ID!) { webhook(id: $id) { id label } }",
+        "variables": {
+          "id": "wh_0"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.data.webhook == null), observed: .steps.after.json.data.webhook, expected: \"wh_0\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Collection-gate witness cannot license the probe once the in-window owner control carries an argument view the codec failed to decode.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  },
+  "intraRbacPin": {
+    "premise": {
+      "kind": "dynamic_sibling_denial",
+      "hostVerified": true,
+      "operationKey": "POST /graphql#gql:mutation:deleteWebhook",
+      "requiredRole": "owner",
+      "scope": "collection_read_gate",
+      "ownerSibId": "owner_sib",
+      "memberSibId": "member_sib",
+      "memberAliveId": "member_alive",
+      "sibEffectRank": 0,
+      "probeEffectRank": 2,
+      "routeModuleId": "webhook",
+      "actorSubject": "u_member3",
+      "actorCustody": [
+        "member@example.test"
+      ]
+    },
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "owner_sib": 1,
+      "member_sib": 2,
+      "member_alive": 3,
+      "priv": 4,
+      "before": 5,
+      "anon": 6,
+      "prb": 7,
+      "after": 8
+    },
+    "targetTenant": "org-a"
+  },
+  "source": "independent_review"
+}
