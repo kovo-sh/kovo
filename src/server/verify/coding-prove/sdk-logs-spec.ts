@@ -8,7 +8,7 @@ import type {
   TargetLogSource,
   TargetLogUnavailableReason,
 } from '../../core/ports/kovo-scan-runtime-logs.ts'
-import type { SdkMemberSpec } from './sdk-surface-spec.ts'
+import type { SdkMemberSpec } from './sdk-surface-types.ts'
 
 // Exhaustive key tables: a new port source / reason is a compile error here until the d.ts renders it.
 const SOURCES: Record<TargetLogSource, 1> = { server: 1, sql: 1, all: 1 }

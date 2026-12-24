@@ -4,7 +4,7 @@
  * universe answers it with the typed catchable `fork_unavailable` rejection. Race / prerequisite twins on fresh forks
  * are `kovo.prove({ twins })` (`prove-twin-race.ts`).
  */
-import type { SdkMemberSpec } from './sdk-surface-spec.ts'
+import type { SdkMemberSpec } from './sdk-surface-types.ts'
 
 export const FORK_MEMBER: SdkMemberSpec = {
   type: '<T>(fn: () => Promise<T> | T) => Promise<T>',

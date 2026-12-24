@@ -64,7 +64,7 @@ import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { assertCanonicalUniverse, hopCustodyOf } from './prove-fork-universe.ts'
 import type { UserLoginTarget } from './prove-actor-surface.ts'
-import type { AuthHandshakeFailureReason } from './sdk-surface-spec.ts'
+import type { AuthHandshakeFailureReason } from './sdk-surface-types.ts'
 
 /** Live counter: one handshake registered its session persona(s) (`scripts/recall-clinic.mts` adoption column). */
 const AUTH_HANDSHAKE_SIGNED_IN_COUNTER = 'coding_prove.auth_handshake.signed_in'

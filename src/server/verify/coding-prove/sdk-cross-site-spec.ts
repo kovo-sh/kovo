@@ -3,7 +3,7 @@
  * `KovoCrossSite*` declarations rendered into `kovo.d.ts` for the host virtual cross-site origin primitive
  * (`prove-cross-site.ts`).
  */
-import type { SdkMemberSpec } from './sdk-surface-spec.ts'
+import type { SdkMemberSpec } from './sdk-surface-types.ts'
 
 export const CROSS_SITE_MEMBER: SdkMemberSpec = {
   type: '(routes?: KovoCrossSiteRoutes | ((origin: string) => KovoCrossSiteRoutes)) => Promise<KovoCrossSiteOrigin>',
