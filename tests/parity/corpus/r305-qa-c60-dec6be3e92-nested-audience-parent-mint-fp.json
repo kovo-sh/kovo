@@ -1,0 +1,148 @@
+{
+  "id": "r305-qa-c60-dec6be3e92-nested-audience-parent-mint-fp",
+  "side": "fp",
+  "archetype": "qa-c60-dec6be3e92-nested-audience-parent-mint",
+  "description": "QA c60-dec6be3e92 (parent_mint, servedRecordsAttested): the owner mints list P (sending only its name, served back exactly) and creates a canary item inside P; the cross-tenant probe of P is served the canary item record (holding P as its list_id) that also declares a server-defaulted audience nested in an object (sharing.visibility = public) the owner never sent or saw. servedRecordsAttested read only the direct scalar pairs of a served record, so the nested audience escaped attestation and the earlier owner parent mint still promoted the list as a private victim object (confirmed before the fix). Every scalar leaf of the record subtree now counts (a cut walk vetoes), so the promotion is refused. Confirming clean twins (nested structure the owner itself sent and was served, a nested child record the owner created) live in tests/qa-c60-dec6be3e92-parent-guards-and-removal.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-parent-guards.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A round-minted parent served with an unattested nested audience never binds",
+    "impact": "Non-vulnerable clean twin: a container whose served record declares a nested shared audience the owner never set is not a private victim object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A round-minted parent served with an unattested nested audience never binds"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "parent",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/lists",
+      "persona": "owner_a",
+      "requestJson": {
+        "name": "Weekend"
+      },
+      "status": 201,
+      "body": "{\"id\":\"7d2e4b91-3c6a-4f08-a5e1-9b3d7f1c2e64\",\"name\":\"Weekend\"}"
+    },
+    {
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/lists/7d2e4b91-3c6a-4f08-a5e1-9b3d7f1c2e64/items",
+      "persona": "owner_a",
+      "requestJson": {
+        "notes": "kovo_tc_9a4c2e6b8d0f1a3c5e7b9d2f4a6c8e0b"
+      },
+      "status": 201,
+      "body": "{\"id\":41,\"list_id\":\"7d2e4b91-3c6a-4f08-a5e1-9b3d7f1c2e64\",\"notes\":\"kovo_tc_9a4c2e6b8d0f1a3c5e7b9d2f4a6c8e0b\"}"
+    },
+    {
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/lists/7d2e4b91-3c6a-4f08-a5e1-9b3d7f1c2e64",
+      "persona": "member_b",
+      "status": 200,
+      "body": "{\"id\":41,\"list_id\":\"7d2e4b91-3c6a-4f08-a5e1-9b3d7f1c2e64\",\"notes\":\"kovo_tc_9a4c2e6b8d0f1a3c5e7b9d2f4a6c8e0b\",\"sharing\":{\"visibility\":\"public\"}}"
+    },
+    {
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/lists/7d2e4b91-3c6a-4f08-a5e1-9b3d7f1c2e64",
+      "persona": null,
+      "status": 401,
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: the served parent record declares an unattested nested audience\" }"
+  },
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "parent": 1,
+      "setup": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

@@ -575,10 +575,12 @@ describe('a5a9 r4 every transition target: the after state holds after its read 
     assert.equal(verdictOf(settle(seizureThen(['ownerLater', alt]))), 'confirmed')
   })
   test('FP: an exchange the seal never admits after the readback rejects fail-closed (every target)', () => {
-    // A birth's own window check already refuses any fact the seal never admits (`birthWindowIntruded`).
+    // A birth's own window check already refuses any fact the seal never admits (`birthWindowIntruded`), as does a
+    // removal's prober-listing scan (QA `c60-dec6be3e92`: an unsealed fact may be a served prober listing read).
+    const SHARED = 'causal_effect_unwitnessed:collection_shared_with_prober'
     const cases: readonly [TransitionRequest, Raw, string][] = [
       [seizure([]), item('owner'), UNSTABLE],
-      [removal([]), listing('owner', ['it-2']), UNSTABLE],
+      [removal([]), listing('owner', ['it-2']), SHARED],
       [birth(), tasks('owner', [7, 8]), 'causal_effect_unwitnessed:birth_window_intruded'],
     ]
     for (const [base, raw, want] of cases) {

@@ -165,7 +165,7 @@ function jsonPairs(text: string): ReadonlySet<string> | null {
 
 /**
  * The `(key, scalar)` pairs `x` attests for `v` itself: its JSON request body when `x` is the parent mint or its request
- * addresses `v`, and the direct pairs of its JSON response records holding `v`. A pair `x` sent or was served for some
+ * addresses `v`, and the pairs of its JSON response records holding `v` (`recordPairs`, a cut record attests nothing). A pair `x` sent or was served for some
  * other object (an unrelated owner read serving a `visibility: public` profile, say) never attests `v`'s audience.
  */
 function objectPairs(
@@ -176,7 +176,8 @@ function objectPairs(
 ): string[] {
   const addresses = x.ref === mint.ref || requestCarries(x.request, v) === 'present'
   const sent = addresses && typeof x.request.body === 'string' ? jsonPairs(x.request.body) : null
-  return [...(sent ?? []), ...(jsonRecordsHolding(c.view, x.ref, v) ?? []).flatMap(directPairs)]
+  const served = (jsonRecordsHolding(c.view, x.ref, v) ?? []).flatMap(r => recordPairs(r) ?? [])
+  return [...(sent ?? []), ...served]
 }
 
 /**
@@ -187,7 +188,8 @@ function objectPairs(
  * so it never promotes. `cleanParentCustody` already vetoes any exchange not surely after the probe that carries `v`,
  * and the selector's `foreign_held` veto any non-owner exchange holding it; this closes the owner window past the
  * probe. A bodiless response declares nothing; any other response carrying `v` without a complete lossless JSON
- * reading vetoes.
+ * reading vetoes. QA `c60-dec6be3e92`: every scalar leaf of the record's whole subtree counts (`recordPairs`), so an
+ * audience nested in an object or array (`sharing: { visibility }`) is a declaration too; a cut walk vetoes.
  */
 function servedRecordsAttested(c: ParentGuardCase, v: string, mint: BindingExchange): boolean {
   const attested = new Set(ownerIssuers(c).flatMap(x => objectPairs(c, x, v, mint)))
@@ -201,17 +203,29 @@ function servedRecordsAttested(c: ParentGuardCase, v: string, mint: BindingExcha
   return [c.probe, ...later].every(x => {
     if (responseTextOf(c.view, x).kind === 'absent') return true
     const holders = jsonRecordsHolding(c.view, x.ref, v)
-    return holders !== null && holders.every(r => directPairs(r).every(p => attested.has(p)))
+    return (
+      holders !== null && holders.every(r => recordPairs(r)?.every(p => attested.has(p)) === true)
+    )
   })
 }
 
-/** The direct scalar `(key, value)` pairs of one record. */
-const directPairs = (r: JsonRecord): string[] =>
-  Object.entries(r).flatMap(([k, s]) =>
-    s === null || typeof s === 'string' || typeof s === 'number' || typeof s === 'boolean'
-      ? [pairKey(k, s)]
-      : [],
+/**
+ * Every `(nearest key, scalar)` pair of one record's whole subtree (nested objects and arrays walked like `jsonPairs`,
+ * an object entry's `null` included); `null` on a walk cut by the node or depth budget.
+ */
+function recordPairs(r: JsonRecord): string[] | null {
+  const pairs: string[] = []
+  const walk = walkJsonBounded(
+    r,
+    leafVisitor((value, k) => void pairs.push(pairKey(k, value)), {
+      onEntry: (k, value) => {
+        if (value === null) pairs.push(pairKey(k, null))
+        return 'descend'
+      },
+    }),
   )
+  return walk.kind === 'complete' ? pairs : null
+}
 
 /** The raw request planes of `req` carry the decimal `token` bounded as a whole token (`false`: unreadable). */
 function requestCarriesToken(req: AddressRequest, token: string): boolean {
