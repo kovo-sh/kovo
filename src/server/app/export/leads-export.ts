@@ -182,7 +182,7 @@ export function buildJudgedLeadExportRecord(
   }
 }
 
-/** Project one reviewed Tier 3 row (`method: '*'`: a source defect whose post named no route, located by its area). */
+/** Project one reviewed Tier 3 row (`method: '*'`: only a row stored before leads required a route). */
 export function buildSourceEvidencedExportRecord(
   f: StoredSourceEvidencedFinding,
 ): SourceEvidencedExportRecord {

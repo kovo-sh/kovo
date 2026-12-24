@@ -104,7 +104,7 @@ describe('coding-swarm source leads persist at emission time', () => {
         await new Promise(r => setImmediate(r))
         if (id === 'w1') {
           if (turn === 0) {
-            return reply('', [bash(`kovo-board lead src/orders "${LEAD_TEXT}"`)])
+            return reply('', [bash(`kovo-board lead src/orders --route 'GET /orders/:id' "${LEAD_TEXT}"`)])
           }
           return reply(FINAL_TEXT)
         }
@@ -174,7 +174,7 @@ describe('coding-swarm source leads persist at emission time', () => {
           area: 'src/api',
           targetArea: 'src/orders',
           text: LEAD_TEXT,
-          route: null,
+          route: 'GET /orders/:id',
           oracle: null,
           source: 'board_lead',
         },
@@ -263,7 +263,8 @@ describe('coding-swarm source leads persist at emission time', () => {
     const leadText =
       'settings view renders <form action="/settings"> with no CSRF field & <a href="/x">'
     const finalText = 'audit summary: template echoes <script>render(user)</script> unescaped'
-    assert.equal(emitter.runBoardCommand(['lead', 'src/<form>', leadText], undefined).exitCode, 0)
+    const argv = ['lead', 'src/<form>', '--route', 'POST /settings', leadText]
+    assert.equal(emitter.runBoardCommand(argv, undefined).exitCode, 0)
     emitter.finalReply(finalText)
     const persistFailed = bumps.filter(b => b === 'coding_swarm.source_lead.persist_failed')
     assert.equal(persistFailed.length, 0)
@@ -274,7 +275,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       .map(r => r.body)
     assert.equal(bodies.length, 2)
     const [lead, final] = bodies as [string, string]
-    assert.ok(lead.includes('-> src/&lt;form&gt;]'))
+    assert.ok(lead.includes('-> src/&lt;form&gt;'))
     assert.ok(
       lead.includes(
         '&lt;form action=&quot;/settings&quot;&gt; with no CSRF field &amp; &lt;a href=',

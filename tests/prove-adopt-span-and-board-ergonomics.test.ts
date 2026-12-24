@@ -42,8 +42,13 @@ describe('kovo-board: standalone - reads piped stdin', () => {
       0,
     )
     assert.equal(
-      runKovoBoardCommand(b, 'w1', ['lead', 'orders', '-'], 'piped lead', new SourceRouteSink())
-        .exitCode,
+      runKovoBoardCommand(
+        b,
+        'w1',
+        ['lead', 'orders', '--route', 'GET /orders', '-'],
+        'piped lead',
+        new SourceRouteSink(),
+      ).exitCode,
       0,
     )
     assert.equal(
@@ -56,7 +61,7 @@ describe('kovo-board: standalone - reads piped stdin', () => {
     )
     assert.deepEqual(b.readDeltaSince(0).events.map(renderSwarmBoardEvent), [
       '#1 note (w1) piped note',
-      '#2 lead (w1) -> orders: piped lead',
+      '#2 lead (w1) -> orders [GET /orders]: piped lead',
       '#3 note (w1) a -',
     ])
   })

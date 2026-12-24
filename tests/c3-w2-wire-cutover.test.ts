@@ -113,7 +113,12 @@ type Call = readonly [name: string, args: Readonly<Record<string, unknown>>]
 const rootScript = (leadSeq: number): readonly Call[] => [
   ['bash', { command: `kovo-board fact alice signs in with ${BOOT_SECRET}` }],
   ['bash', { command: `kovo-board fact alice now holds ${ROTATED_SECRET}` }],
-  ['bash', { command: `kovo-board lead --at ${VIEW}:44 --oracle template_eval renders input` }],
+  [
+    'bash',
+    {
+      command: `kovo-board lead --at ${VIEW}:44 --route 'GET /preview' --oracle template_eval renders input`,
+    },
+  ],
   ['spawn_worker', { area: 'app/views', brief: 'prove the anchored lead', lead: leadSeq }],
   ['spawn_worker', { area: 'app', brief: 'map the other handlers' }],
   ['wait_for_workers', {}],

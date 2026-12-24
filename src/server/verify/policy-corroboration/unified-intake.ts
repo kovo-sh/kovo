@@ -10,7 +10,8 @@
  *     lead. Posts naming the same operation and oracle are one case carrying every claim text.
  *
  * Never source-reviewed (counted): an operation Tier 1 proved, or one an earlier close already corroborated or
- * source-reviewed; a class the source review does not cover; a lead with an unreadable witness; a board lead whose exact
+ * source-reviewed; a class the source review does not cover; a lead with an unreadable witness; a board lead that names
+ * no exact `METHOD /path` operation; a board lead whose exact
  * operation and class a sealed lead carries, or on an operation whose live effect is argued here under the same contract. A
  * publicly served object and a sensor-confirmed no-op are refused for every review; so is a polluted `explore_unproved`
  * read, which has no sealed capsule a Tier 3 row could name.
@@ -26,6 +27,7 @@ import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import { isExactOperation } from '../../core/url/exact-operation.ts'
 import {
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
@@ -100,8 +102,6 @@ export type SourceOnlyOrigin =
       readonly kind: 'board_lead'
       /** The repository area the first post came from. */
       readonly area: string
-      /** Whether the lead named an exact `METHOD /path` operation. */
-      readonly routed: boolean
       readonly claims: readonly string[]
     }
   | {
@@ -132,6 +132,7 @@ export type SourceReviewExclusion =
   | 'class_not_in_scope'
   | 'snapshot_unresolved'
   | 'no_approved_origin'
+  | 'unrouted_board_lead'
 
 /** One intake decision. */
 export type ReviewIntake =
@@ -427,30 +428,21 @@ const UNSPECIFIED_CLASS = 'unspecified'
 
 type PostGroup = readonly [BoardLeadPost, ...BoardLeadPost[]]
 
-/** The reviewed operation of a board lead: its named route, else the post itself (an unrouted source defect). */
+/** The reviewed operation of a board lead, or why it has none (a stored lead may name no route, or a wildcard one). */
 function boardSubjectOf(
   { approvedOrigins, routes }: SourceReviewFactsOfRun,
   post: BoardLeadPost,
-): SourceReviewSubject | null {
+): SourceReviewSubject | Extract<SourceReviewExclusion, 'unrouted_board_lead' | 'no_approved_origin'> {
   const [primary] = approvedOrigins
   const { method, path } = splitLeadOperationKey(post.route ?? '')
-  if (post.route === null || method === '')
-    return primary === undefined
-      ? null
-      : {
-          sourceLeadRef: post.id,
-          origin: primary,
-          method: '*',
-          pathTemplate: post.area,
-          operationKey: `board_lead:${post.id}`,
-        }
+  if (!isExactOperation(method, path)) return 'unrouted_board_lead'
   const operationKey = canonicalLeadOperationKey(method, path)
   const known = routes.find(r =>
     leadOperationKeyCovers(canonicalLeadOperationKey(r.method, r.pathTemplate), operationKey),
   )
   const origin = known?.origin ?? primary
   return origin === undefined
-    ? null
+    ? 'no_approved_origin'
     : { sourceLeadRef: post.id, origin, method, pathTemplate: path, operationKey }
 }
 
@@ -461,7 +453,7 @@ function sourceCaseOfPosts(
 ): SourceDecision {
   const [first] = posts
   const subject = boardSubjectOf(source, first)
-  if (subject === null) return excluded(first.id, 'no_approved_origin')
+  if (typeof subject === 'string') return excluded(first.id, subject)
   const vulnClass = first.oracle ?? UNSPECIFIED_CLASS
   const settled = settledExclusionOf(source, subject, vulnClass)
   if (settled !== null) return excluded(first.id, settled)
@@ -469,7 +461,6 @@ function sourceCaseOfPosts(
   const contract = reviewedContractOf(vulnClass)
   if (liveEffects.some(o => o.contract === contract && coversOperation(o, subject)))
     return excluded(first.id, 'covered_by_live_effect')
-  const routed = first.route !== null
   return {
     kind: 'source_review',
     case: {
@@ -479,10 +470,10 @@ function sourceCaseOfPosts(
       premise: {
         scope: factScopeOf(vulnClass),
         // A named route is a read only by a safe method; any other claim states nothing.
-        operation: routed && isSafeMethod(subject.method) ? 'read' : 'unstated',
+        operation: isSafeMethod(subject.method) ? 'read' : 'unstated',
       },
       unproved: 'No HTTP exchange was recorded for this claim.',
-      origin: { kind: 'board_lead', area: first.area, routed, claims: posts.map(p => p.text) },
+      origin: { kind: 'board_lead', area: first.area, claims: posts.map(p => p.text) },
     },
   }
 }

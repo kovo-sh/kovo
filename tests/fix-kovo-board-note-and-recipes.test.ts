@@ -46,7 +46,7 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
     for (const argv of [
       ['fact', 'x'],
       ['note', 'y'],
-      ['lead', 'orders', 'z'],
+      ['lead', 'orders', '--route', 'GET /orders', 'z'],
     ])
       assert.equal(
         runKovoBoardCommand(b, 'w1', argv, undefined, new SourceRouteSink()).exitCode,

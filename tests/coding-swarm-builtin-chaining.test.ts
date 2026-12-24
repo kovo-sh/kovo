@@ -244,7 +244,7 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
     for (const argv of [
       ['note', 'a'],
       ['fact', 'b'],
-      ['lead', 'orders', 'c'],
+      ['lead', 'orders', '--route', 'GET /orders', 'c'],
     ])
       assert.equal(
         runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink()).exitCode,

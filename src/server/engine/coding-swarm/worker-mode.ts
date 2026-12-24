@@ -33,7 +33,9 @@ export function renderWorkerModeLine(mode: WorkerMode): string {
         '[finder] Sweep the source of your area: read its handlers, controllers and authorization voters, and ' +
         'register every route you read with `kovo-board route`. Post each concrete suspected flaw the moment you see ' +
         "it, one lead per flaw: `kovo-board lead <area> --at <file:line> --route 'METHOD /path' --oracle <id> <text>` " +
-        '(black-box run: sweep the live surface and anchor with --route alone). Leads are your deliverable: each one ' +
+        '(black-box run: sweep the live surface and anchor with --route alone). --route is the exact endpoint that ' +
+        'triggers the bug: the read route for a disclosure, the write route for an unauthorized write. Leads are ' +
+        'your deliverable: each one ' +
         'reaches the Root, which can put a prover on it, and the post-scan source review. A quick kovo-run explore ' +
         'may sharpen a lead; when a proof needs a long loop, post the lead and keep sweeping.'
       )

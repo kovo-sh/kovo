@@ -12,9 +12,8 @@
  *
  * Like the board's planes it starts unbound and refuses until the coordinator binds the run (`dispose` unbinds it).
  */
-import { METHODS } from 'node:http'
 import { join } from 'node:path'
-import { placeholderName } from '../../core/url/route-template.ts'
+import { canonicalParamsOf, isHttpMethod } from '../../core/url/exact-operation.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { redact } from '../../redact.ts'
 import { loadJailedSourceLines, type JailedSourceLines } from '../source-tools.ts'
@@ -114,16 +113,6 @@ function anchorPacketOf(load: SourceLoader, raw: string): AnchorRead {
   return { kind: 'verified', packet: { path: read.path, line: read.line } }
 }
 
-/** `path` with every whole-segment parameter (`placeholderName`) spelled `:name`; other segments stay verbatim. */
-const canonicalParamsOf = (path: string): string =>
-  path
-    .split('/')
-    .map(segment => {
-      const name = placeholderName(segment)
-      return name === undefined ? segment : `:${name}`
-    })
-    .join('/')
-
 /** One `METHOD /path file:line [guard note]` row, tab- or blank-separated (`string`: why it is refused). */
 function routeRowOf(load: SourceLoader, raw: string): SourceRouteRow | string {
   const cells = raw.includes('\t') ? raw.split('\t') : raw.split(' ')
@@ -132,7 +121,7 @@ function routeRowOf(load: SourceLoader, raw: string): SourceRouteRow | string {
   if (route === null || at === '') return 'not METHOD /path file:line [guard]'
   const space = route.indexOf(' ')
   const verb = route.slice(0, space)
-  if (!METHODS.includes(verb))
+  if (!isHttpMethod(verb))
     return `'${method}' is not one HTTP method (write one row per method)`
   const read = anchorPacketOf(load, at)
   if (read.kind === 'refused') return read.reason

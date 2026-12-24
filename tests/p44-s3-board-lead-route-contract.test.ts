@@ -1,0 +1,136 @@
+/**
+ * `kovo-board lead` names one exact `--route 'METHOD /path'`: a missing or wildcard route exits 2 with its recovery and
+ * posts nothing, a template route is stored in the one spelling `source-routes.jsonl` uses, and the Tier 3 intake
+ * excludes a stored lead without one instead of reviewing a `method: '*'` subject.
+ */
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it, type TestContext } from 'node:test'
+import { KOVO_BOARD_USAGE, runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
+import { SOURCE_ROUTES_FILE } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
+import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
+import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
+
+const ORIGIN = 'https://app-a.example'
+
+function harness(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'p44-s3-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repoRoot = join(dir, 'repo')
+  mkdirSync(join(repoRoot, 'src'), { recursive: true })
+  writeFileSync(join(repoRoot, 'src/a.ts'), 'handler()\n'.repeat(12))
+  const hostDir = join(dir, 'shared')
+  const routeLedger = new SwarmRouteLedger({
+    target: `${ORIGIN}/`,
+    counter: () => {},
+    personas: [],
+    onAnomaly: () => {},
+  })
+  const sources = new SourceRouteSink()
+  sources.bind({ repoRoot, plane: { hostDir, mountedAt: '/kovo-shared' }, routeLedger })
+  const board = new SwarmBoard(() => undefined)
+  return {
+    board,
+    run: (...argv: string[]) => runKovoBoardCommand(board, 'w1', argv, undefined, sources),
+    leadRoutes: () =>
+      board
+        .readDeltaSince(0)
+        .events.flatMap(e => (e.kind === 'note' && e.audience === 'lead' ? [e.route] : [])),
+    sourceRows: () =>
+      readFileSync(join(hostDir, SOURCE_ROUTES_FILE), 'utf8')
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line) as { method: string; pathTemplate: string }),
+  }
+}
+
+describe('kovo-board lead requires one exact --route', () => {
+  it('a missing or wildcard route exits 2, names the recovery and posts nothing', t => {
+    const h = harness(t)
+    const refused: readonly (readonly string[])[] = [
+      ['lead', 'src', 'no owner check'],
+      ['lead', '--at', 'src/a.ts:10', 'no owner check'],
+      // A flag after the text is text: the hint says where --route goes.
+      ['lead', 'src', 'no owner check', '--route', 'GET /api/items'],
+      ...['* /api/items', 'ANY /api/items', 'GET /*', 'GET /api/*', 'GET /api/*rest'].map(route => [
+        'lead',
+        'src',
+        '--route',
+        route,
+        'no owner check',
+      ]),
+    ]
+    for (const argv of refused) {
+      const out = h.run(...argv)
+      assert.equal(out.exitCode, 2, argv.join(' '))
+      assert.match(out.text, /name the exact HTTP verb and path of the vulnerable endpoint before the text/)
+      assert.match(out.text, /--route 'DELETE \/api\/items\/:id'; nothing was posted$/)
+    }
+    for (const route of ['*', 'GET', 'GET *', '/api/items'])
+      assert.equal(h.run('lead', 'src', '--route', route, 'x').exitCode, 2, route)
+    assert.equal(h.board.head, 0)
+  })
+
+  it('every template spelling posts the route source-routes.jsonl registers', t => {
+    const h = harness(t)
+    const spellings = ['<int:id>', '{id}', '[id]', ':id', '<int:id>?full=1']
+    for (const [i, id] of spellings.entries()) {
+      const out = h.run('lead', '--route', `GET /api/items/${id}`, '--at', 'src/a.ts:10', `flaw ${i}`)
+      assert.equal(out.exitCode, 0, out.text)
+      assert.doesNotMatch(out.text, /not registered/)
+    }
+    assert.deepEqual(new Set(h.leadRoutes()), new Set(['GET /api/items/:id']))
+    assert.deepEqual(
+      h.sourceRows().map(r => `${r.method} ${r.pathTemplate}`),
+      ['GET /api/items/:id'],
+    )
+  })
+
+  it('the usage and the finder brief both ask for it', () => {
+    assert.ok(KOVO_BOARD_USAGE.includes("kovo-board lead <area> --route 'METHOD /path' [--at"))
+    assert.match(
+      renderWorkerModeLine('finder'),
+      /the read route for a disclosure, the write route for an unauthorized write/,
+    )
+  })
+})
+
+describe('Tier 3 intake', () => {
+  const intakeOf = (route: string | null) =>
+    selectUnifiedReviewCandidates(
+      {
+        leads: [],
+        witnessesOf: () => ({ readable: [], complete: true }),
+        observedDenialsOf: () => [],
+        effects: WIRE_ONLY,
+        secrets: [],
+        personaLabelOf: () => null,
+        source: {
+          ...NO_SOURCE_FACTS,
+          approvedOrigins: [ORIGIN],
+          boardLeads: [{ id: 'post-1', area: 'src', route, oracle: 'bola', text: 'No check.' }],
+        },
+      },
+      hostDrawOf({ kind: 'seeded', seed: 1 }),
+    )
+
+  it('excludes a stored lead with no exact route and reviews a routed one', () => {
+    for (const route of [null, '', '*', '* /api/items', 'ANY /api/items', 'GET /*'])
+      assert.deepEqual(
+        intakeOf(route),
+        [{ kind: 'excluded', sourceLeadRef: 'post-1', reason: 'unrouted_board_lead' }],
+        String(route),
+      )
+    const [routed] = intakeOf('GET /api/items/:id')
+    assert.ok(routed?.kind === 'source_review')
+    const { method, pathTemplate } = routed.case.subject
+    assert.deepEqual([method, pathTemplate], ['GET', '/api/items/:id'])
+  })
+})

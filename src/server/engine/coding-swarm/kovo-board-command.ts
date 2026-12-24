@@ -3,6 +3,8 @@
  * run's `SourceRouteSink` (never a board post). `source-leads.ts` serves it to every session; `tool-surface.ts` renders
  * {@link KOVO_BOARD_USAGE} into the `bash` tool schema.
  */
+import { canonicalParamsOf, isExactOperation } from '../../core/url/exact-operation.ts'
+import { splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import {
   APP_PRELUDE_FILE,
   KOVO_SHARED_DIR,
@@ -20,23 +22,29 @@ import type { CodingSwarmToolOutput } from './tool-surface.ts'
  */
 export const KOVO_BOARD_USAGE =
   "kovo-board note <text> | kovo-board fact [--prelude | --route 'METHOD /path' --oracle <id>] <text> | " +
-  "kovo-board lead <area> [--at <file:line>] [--route 'METHOD /path'] [--oracle <id>] <text> | " +
+  "kovo-board lead <area> --route 'METHOD /path' [--at <file:line>] [--oracle <id>] <text> | " +
   'kovo-board route - (stdin rows: METHOD /path file:line [guard])'
 
 /** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: `tool-surface.ts` imports this module). */
 const boardUsageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 2, text })
+
+/** How to recover from a lead whose `--route` is missing or a wildcard. */
+const LEAD_ROUTE_HINT =
+  'name the exact HTTP verb and path of the vulnerable endpoint before the text (the read route for a disclosure, ' +
+  "the write route for an unauthorized write), e.g. --route 'DELETE /api/items/:id'; nothing was posted"
 
 /**
  * `kovo-board note <text>` (one untargeted Root-only note, rendered `#N note`) / `kovo-board fact [--route "METHOD /path"]
  * [--oracle X] <text>` (a shared fact delivered to every sibling worker and mirrored to the durable plane, rendered `#N
  * fact`; a `--route` / `--oracle` anchor scopes a rule-out to that exact pair, rendered `#N fact (w) [route oracle]`) /
  * `kovo-board lead
- * <targetArea> [--route "METHOD /path"] [--oracle X] <text>` (a hand-off to the overlapping workers and the
+ * <targetArea> --route "METHOD /path" [--oracle X] <text>` (a hand-off to the overlapping workers and the
  * Root, rendered `#N lead`; only a confirmation of the exact route settles it) on the run's one `SwarmBoard`. For
  * `note` and `fact` every word (an area included) is the text.
  *
  * `fact --prelude` also offers the fact to the write-once app prelude every sub-worker opens with. `lead --at file:line`
- * is refused unless the line exists in `/repos`; its area defaults to that file. `route` registers a stdin batch of
+ * is refused unless the line exists in `/repos`; its area defaults to that file. A lead without one exact `--route` is
+ * refused: neither a prover nor the source review can act on it. `route` registers a stdin batch of
  * source-declared routes with `sources`.
  */
 export function runKovoBoardCommand(
@@ -85,6 +93,12 @@ function postBoardLead(
   const parsed = leadFlagsOf(named === null ? rest : rest.slice(1))
   if (typeof parsed === 'string') return boardUsageError(`kovo-board lead: ${parsed}`)
   const { route, oracle, at } = parsed
+  if (route === null) return boardUsageError(`kovo-board lead: missing --route: ${LEAD_ROUTE_HINT}`)
+  const { method, path } = splitLeadOperationKey(route)
+  if (!isExactOperation(method, path))
+    return boardUsageError(
+      `kovo-board lead: --route '${route}' is not one endpoint: ${LEAD_ROUTE_HINT}`,
+    )
   let packet: SourceAnchorPacket | null = null
   if (at !== null) {
     const read = sources.readAnchor(at)
@@ -101,7 +115,7 @@ function postBoardLead(
   const { kind, event: e } = board.postLead(workerId, targetArea, text, { route, oracle })
   if (packet !== null) sources.followLead(e.seq, packet)
   const registered =
-    packet === null || route === null
+    packet === null
       ? null
       : sources.registerRoutes(workerId, `${route.replace(' ', '\t')}\t${anchor}`)
   const area = e.kind === 'note' && e.audience === 'lead' ? e.targetArea : targetArea
@@ -133,9 +147,10 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
     const value = tail[i + 1]?.trim() ?? ''
     if (flag === '--route') {
       if (route !== null) return 'duplicate --route'
-      route = leadRouteOf(value)
-      if (route === null)
+      const named = leadRouteOf(value)
+      if (named === null)
         return `--route '${value}' is not "METHOD /path" (usage: ${KOVO_BOARD_USAGE})`
+      route = canonicalParamsOf(named)
     } else if (flag === '--oracle') {
       if (oracle !== null) return 'duplicate --oracle'
       if (value === '' || value.includes(' ')) return `--oracle '${value}' is not one oracle id`

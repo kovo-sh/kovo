@@ -1135,11 +1135,11 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         observedDenialsOf: () => [],
         source: {
           ...NO_SOURCE_FACTS,
-          // One unrouted post per decoy keeps posts on one operation apart.
-          boardLeads: mine.map(x => ({
+          // One route per decoy keeps posts on one operation apart.
+          boardLeads: mine.map((x, i) => ({
             id: x.id,
             area: 'src',
-            route: null,
+            route: `POST /decoys/${'x'.repeat(i + 1)}`,
             oracle: 'authz',
             text: 'The documented check is missing.',
           })),

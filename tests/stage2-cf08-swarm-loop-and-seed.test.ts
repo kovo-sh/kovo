@@ -220,7 +220,9 @@ describe('(g) a board post that used up the Root wait never strands finish_scan'
     let waited = ''
     const r = await run((id, turn, req) => {
       if (id === 'w1') {
-        const lead = { command: "kovo-board lead items 'GET /items answers every persona'" }
+        const lead = {
+          command: "kovo-board lead items --route 'GET /items' 'answers every persona'",
+        }
         return turn === 0 ? reply('', 'bash', lead) : reply('items covered')
       }
       if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })

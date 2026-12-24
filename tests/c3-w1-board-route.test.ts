@@ -138,7 +138,7 @@ describe('file:line anchors fail closed', () => {
       assert.equal(route.exitCode, 2)
       assert.match(route.text, reason)
       assert.match(route.text, /row 3: /, 'the refused row is named')
-      const lead = h.run(['lead', 'app', '--at', at, '--oracle', 'template_eval', 'flaw'])
+      const lead = h.run(['lead', 'app', '--at', at, '--route', 'GET /ok', 'flaw'])
       assert.equal(lead.exitCode, 2)
       assert.match(lead.text, reason)
       assert.equal(existsSync(h.routesFile), false, 'the valid rows of the batch are not written')
@@ -268,7 +268,7 @@ describe('kovo-board lead --at', () => {
   it('admits both ends of the file and never promises a line cache no reader serves', t => {
     const h = harness(t)
     for (const line of [1, 60]) {
-      const out = h.run(['lead', '--at', `${VIEW}:${line}`, `x${line}`])
+      const out = h.run(['lead', '--at', `${VIEW}:${line}`, '--route', 'GET /ok', `x${line}`])
       assert.equal(out.exitCode, 0, out.text)
       assert.match(out.text, new RegExp(`\\(${VIEW}:${line} verified\\)$`))
       assert.doesNotMatch(out.text, /cached/)
@@ -277,8 +277,8 @@ describe('kovo-board lead --at', () => {
 
   it('an unanchored lead needs its area', t => {
     const h = harness(t)
-    assert.equal(h.run(['lead', '--oracle', 'template_eval', 'x']).exitCode, 2)
-    const out = h.run(['lead', 'app', 'x'])
+    assert.equal(h.run(['lead', '--route', 'GET /ok', 'x']).exitCode, 2)
+    const out = h.run(['lead', 'app', '--route', 'GET /ok', 'x'])
     assert.equal(out.exitCode, 0)
     assert.equal(out.text, 'posted lead #1 for area app')
   })

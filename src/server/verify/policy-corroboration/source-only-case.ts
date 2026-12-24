@@ -82,11 +82,10 @@ export function projectSourceCase(
 ): ProjectedSourceCase {
   switch (origin.kind) {
     case 'board_lead': {
-      const operation = `${subject.method} ${subject.pathTemplate}`
       const caseFile = [
         'CLAIM UNDER REVIEW (raised while reading the source; unverified)',
         `class: ${vulnClass}`,
-        `operation: ${origin.routed ? operation : 'not named; find it from the claim'}`,
+        `operation: ${subject.method} ${subject.pathTemplate}`,
         `area: ${JSON.stringify(origin.area)}`,
         ...origin.claims.map(text => `claim: ${JSON.stringify(text)}`),
         '',
