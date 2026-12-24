@@ -172,31 +172,46 @@ describe('(2) the parent collection keeps the scoping query', () => {
   })
 })
 
-/** alice's silent create, then bob's bound read of it (`query`: the probe URL's own). */
-const scriptOf = (query = ''): string => `
-  const { lastId } = await (await kovo.http('principal_b', { method: 'GET', url: '/stats?of=notes' })).json();
+/**
+ * alice's silent create, then bob's bound read of it (`query`: the probe URL's own; `ownerRead`: one more alice GET;
+ * `of`: the collection, `notes` per-owner or `board` a catalog every signed-in user lists).
+ */
+const scriptOf = (query = '', ownerRead = '/notes', of = 'notes'): string => `
+  const { lastId } = await (await kovo.http('principal_b', { method: 'GET', url: '/stats?of=${of}' })).json();
   const id = lastId + 1;
   const c = kovo.mint('victimCanary', { format: 'slug' });
-  kovo.bind({ victimSetup: await kovo.http('principal_a', { method: 'POST', url: '/notes', form: { title: c } }) });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
-  kovo.bind({ probe: await kovo.http('principal_b', { method: 'GET', url: '/notes/' + id + '${query}' }) });
-  kovo.bind({ afterRead: await kovo.http('principal_a', { method: 'GET', url: '/notes' }) });`
+  kovo.bind({ victimSetup: await kovo.http('principal_a', { method: 'POST', url: '/${of}', form: { title: c } }) });
+  await kovo.http('principal_a', { method: 'GET', url: '/${of}' });
+  await kovo.http('principal_a', { method: 'GET', url: '${ownerRead}' });
+  kovo.bind({ probe: await kovo.http('principal_b', { method: 'GET', url: '/${of}/' + id + '${query}' }) });
+  kovo.bind({ afterRead: await kovo.http('principal_a', { method: 'GET', url: '/${of}' }) });`
 const SPAN = 'coding_prove.db_create_span'
 const count = (r: Proved, name: string): number => r.counters.get(`${SPAN}.${name}`) ?? 0
 
 describe('(2) the prober listing refuter under a kept query', () => {
-  for (const [query, decided] of [
-    ['?view=compact', 'replayed'],
-    // The owner's user id: that listing is the victim's, never the prober's own.
-    ['?user=101', 'skipped.victim_scope'],
+  for (const [query, decided, owner] of [
+    ['?view=compact', 'replayed', undefined],
+    // An id-shaped value no owner-side custody holds (cache-buster, page number) scopes nothing: the veto is sent.
+    ['?_=1703000000', 'replayed', undefined],
+    ['?page=7', 'replayed', undefined],
+    ['?user=101', 'replayed', undefined],
+    // A value alice's own listing served (her note 42): that listing is the victim's, never the prober's own.
+    ['?under=42', 'skipped.victim_scope', '/api/notes'],
   ] as const)
     it(`${query}: ${decided}`, async t => {
-      const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: scriptOf(query) })
+      const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: scriptOf(query, owner) })
       const arms = [...r.counters.keys()].filter(k => k.startsWith('coding_prove.prober_listing.'))
       assert.deepEqual(arms, [`coding_prove.prober_listing.${decided}`], dump(r))
       assert.equal(r.out.confirmed, true, dump(r))
     })
+
+  it('clean twin: a catalog post under a cache-buster query sends the veto and never confirms', async t => {
+    const script = scriptOf('?_=1703000000', '/board', 'board')
+    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script })
+    const arms = [...r.counters.keys()].filter(k => k.startsWith('coding_prove.prober_listing.'))
+    assert.deepEqual(arms, ['coding_prove.prober_listing.replayed'], dump(r))
+    assert.equal(r.out.confirmed, false, dump(r))
+  })
 })
 
 describe('(3) the owner-create span reads under the round clock', () => {
