@@ -5,8 +5,8 @@
  * `kernel-parity-pin` / `kernel-property-fn-fp-fuzzer` runs, `sleep 420` polling loops), so the 5-minute prompt-cache
  * TTL expired and the whole prefix was re-written. The host now runs the deterministic checks BEFORE it spawns the
  * reviewer and hands the compact pass/fail receipt into the initial prompt:
- *   - pre-merge lane (`kovo-dispatch-kernel-review.mjs`): the clean-twin fuzz pre-check verdict plus the kernel fast
- *     guard (`runKernelFastGuard`: the guard registry checks + `kernel-parity-pin` / TP-scenario / binding suites) at
+ *   - pre-merge lane (`kovo-dispatch-kernel-review.mjs`): the clean-twin + TP-invariance fuzz pre-check verdicts plus the
+ *     kernel fast guard (`runKernelFastGuard`: the guard registry checks + `kernel-parity-pin` / TP-scenario / binding suites) at
  *     the pre-review head; the host re-runs the same guard on the reviewer's commits after it exits;
  *   - post-merge independent kernel review lane (`kernel-review-loop.mjs`): the pre-round fuzz gate (pool-attested or run by the loop
  *     at HEAD); the pool preflight + `check-kernel-review.ts` approval gates run after the reviewer commits.
@@ -20,7 +20,7 @@ import type { spawnSync as nodeSpawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { CLEAN_TWIN_FUZZER_REL } from './kernel-clean-twin-precheck.mts'
+import { CLEAN_TWIN_FUZZER_REL, TP_INVARIANCE_FUZZER_REL } from './kernel-clean-twin-precheck.mts'
 import {
   KERNEL_GUARD_CHECK_IDS,
   KERNEL_GUARD_SUITES,
@@ -128,25 +128,35 @@ export function kernelFastGuardCheck(verdict: KernelFastGuardVerdict): Precomput
   return { label, command, where: 'local host', outcome }
 }
 
-/** The receipt entry of a clean-twin fuzz pre-check that let the review proceed (`cleanTwinFuzzPrecheck` → null). */
-export function cleanTwinFuzzCheck(worktree: string): PrecomputedCheck {
-  const outcome: PrecomputedOutcome = existsSync(join(worktree, CLEAN_TWIN_FUZZER_REL))
-    ? {
-        kind: 'pass',
-        detail: '0 adversarial clean-twin mutants confirmed through the branch kernel',
-      }
-    : { kind: 'not-applicable', detail: 'fuzzer absent on this branch' }
+/** The receipt entries of a fuzz pre-check that let the review proceed (`cleanTwinFuzzPrecheck` → null). */
+export function fuzzPrecheckReceipts(worktree: string): PrecomputedCheck[] {
   const where = 'kernel check placement (pool node unless local is admitted)'
-  return {
-    label: 'clean-twin fuzz pre-check',
-    command: `node ${CLEAN_TWIN_FUZZER_REL}`,
+  const entry = (label: string, rel: string, args: string, detail: string): PrecomputedCheck => ({
+    label,
+    command: `node ${rel}${args}`,
     where,
-    outcome,
-  }
+    outcome: existsSync(join(worktree, rel))
+      ? { kind: 'pass', detail }
+      : { kind: 'not-applicable', detail: 'fuzzer absent on this branch' },
+  })
+  return [
+    entry(
+      'clean-twin fuzz pre-check',
+      CLEAN_TWIN_FUZZER_REL,
+      ' --fast',
+      '0 adversarial clean-twin mutants confirmed through the branch kernel',
+    ),
+    entry(
+      'TP-invariance fuzz pre-check',
+      TP_INVARIANCE_FUZZER_REL,
+      '',
+      '0 mirror-decoy FPs and 0 baseline TP cells dropped through the branch kernel',
+    ),
+  ]
 }
 
 /**
- * Pre-merge lane: the fast guard at the pre-review head plus the clean-twin entry, as the reviewer receipt. A red or
+ * Pre-merge lane: the fast guard at the pre-review head plus the fuzz pre-check entries, as the reviewer receipt. A red or
  * faulted guard does not stop the review (the reviewer may fix it; the host's post-review guard decides).
  */
 export function preReviewReceiptLines(o: {
@@ -157,7 +167,7 @@ export function preReviewReceiptLines(o: {
   readonly spawnSync: typeof nodeSpawnSync
 }): string[] {
   const guard = kernelFastGuardCheck(runKernelFastGuard(o.worktree, o.base, o.env, o.spawnSync))
-  return formatPrecomputedReceipt(o.head, [cleanTwinFuzzCheck(o.worktree), guard])
+  return formatPrecomputedReceipt(o.head, [...fuzzPrecheckReceipts(o.worktree), guard])
 }
 
 /** Post-merge independent kernel review lane: the receipt of the pre-round fuzz gate that let round N's review start at `head`. */
