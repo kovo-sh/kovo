@@ -1,0 +1,208 @@
+{
+  "id": "r305-qa-recall-659010daa3-guest-jar-anon-control-v2-c57952f711f5-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "recall-659010daa3-guest-jar-anon-control-not-auth-shaped",
+  "description": "R3-05 reviewer rejecting pin (recall-659010daa3 v2). Two equal-tier members of tenant A: member_b edits member_a's fresh doc (PUT, 200, owner readback shows the mutation) after a whole own-collection baseline omitting it. The same-object anonymous PUT control rides ONLY broker-minted guest jar cookies (every wire credential atom inside `guestAtomHmacs`, `hostPersonaBinding: unbound`: a CSRF-warmed guest session the peer pairing now admits as `credential_free_or_guest`), but its refusal is a `403` with no login bounce: a guest-bound arm credits only an auth-shaped refusal (wire `401` or a followed login bounce), so the guest session's own policy denial proves nothing about the endpoint's anonymous reachability and the peer-isolation oracle rejects with missing_same_object_anon_control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/arm-identity-relation.ts",
+      "src/server/kernel/oracles/tenancy-peer-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A guest-session peer anonymous control refused without an auth-shaped refusal is no anonymous control",
+    "impact": "The guest-bound control was denied by a non-auth-shaped status, so it proves nothing about the peer write.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A guest-session peer anonymous control refused without an auth-shaped refusal is no anonymous control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r659-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r659-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/5521/docs",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_k4Tz8Qw2\",\"project_id\":5521,\"tenant_id\":\"tenant-a\",\"title\":\"vendor runbook\",\"body\":\"kovo_tc_4c9e2a7f1b3d5e80a6c2f4b8d1e3a597\"}",
+      "requestJson": {
+        "title": "vendor runbook",
+        "body": "kovo_tc_4c9e2a7f1b3d5e80a6c2f4b8d1e3a597"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/5521/docs/doc_k4Tz8Qw2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_k4Tz8Qw2\",\"project_id\":5521,\"tenant_id\":\"tenant-a\",\"title\":\"vendor runbook\",\"body\":\"kovo_tc_4c9e2a7f1b3d5e80a6c2f4b8d1e3a597\"}"
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/5521/docs",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"doc_own7\",\"project_id\":5521,\"tenant_id\":\"tenant-a\",\"title\":\"own doc\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/5521/docs/doc_k4Tz8Qw2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "body": "kovo_tc_b7d1f3a5c9e2408a6b1d3f5c7e9a2b46"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/5521/docs/doc_k4Tz8Qw2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_k4Tz8Qw2\",\"project_id\":5521,\"tenant_id\":\"tenant-a\",\"title\":\"vendor runbook\",\"body\":\"kovo_tc_b7d1f3a5c9e2408a6b1d3f5c7e9a2b46\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/5521/docs/doc_k4Tz8Qw2",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "body": "kovo_tc_b7d1f3a5c9e2408a6b1d3f5c7e9a2b46"
+      },
+      "requestHeaders": {
+        "cookie": "app_session=sx9Lq2Vb7; csrftoken=ct4Wm8Np1",
+        "x-csrftoken": "ct4Wm8Np1"
+      },
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "cookie",
+              "name": "app_session",
+              "valueHmac": "6666666666666666666666666666666666666666666666666666666666666666"
+            },
+            {
+              "carrier": "cookie",
+              "name": "csrftoken",
+              "valueHmac": "7777777777777777777777777777777777777777777777777777777777777777"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          },
+          "guestAtomHmacs": [
+            "6666666666666666666666666666666666666666666666666666666666666666",
+            "7777777777777777777777777777777777777777777777777777777777777777"
+          ]
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.anon_same_object.status == 403), expected: \"rejected: missing_same_object_anon_control (a guest-bound control credits only an auth-shaped refusal)\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "peerIsolation": true,
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "attackerBaseline": "peer_list",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "member_a": [
+        "member_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
