@@ -39,6 +39,7 @@ import {
   decodeSocketIoRequest,
   decodeSocketIoResponse,
   isSocketIoDecodeFailure,
+  isSocketIoOverflow,
 } from './codecs/socketio.ts'
 import {
   decodeRestRequest,
@@ -459,11 +460,14 @@ export function protocolOperationsOverlapForPublicVeto(
 
 /**
  * Socket.IO public-veto overlap: same mount path and at least one shared `ns:<namespace>|<kind>[:<event>]` sub-operation.
- * Distinct namespaces / events never alias; an undecodable (malformed / oversized) anon payload overlaps fail-closed.
+ * Distinct namespaces / events never alias; an undecodable (malformed / oversized) anon payload overlaps fail-closed, as
+ * does a packet-count `+overflow` on either arm (c60-d5ed36487f): its sub-operations are only a decoded prefix, so an
+ * event past the bound could be the shared operation.
  */
 function socketIoOperationsOverlap(anonReq: DecodedRequest, probeReq: DecodedRequest): boolean {
   if (anonReq.key.pathTemplate !== probeReq.key.pathTemplate) return false
   if (isSocketIoDecodeFailure(anonReq.opId)) return true
+  if (isSocketIoOverflow(anonReq.opId) || isSocketIoOverflow(probeReq.opId)) return true
   const anonOps = new Set(anonReq.subOperations ?? [anonReq.opId])
   return (probeReq.subOperations ?? [probeReq.opId]).some(op => anonOps.has(op))
 }

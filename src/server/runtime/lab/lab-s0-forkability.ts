@@ -33,8 +33,8 @@ import {
 } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { containerGone } from './lab-fork-pg-mounts.ts'
+import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import { surveyDsnHosts } from './lab-unheld-dsn-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** A fault the lab itself answers (`fork_dials_live_target` is the proof host's own check of a served fork). */
@@ -84,7 +84,7 @@ export type StandingRefusal =
       readonly proof: 'primary'
       readonly reason: Exclude<
         StandingUnforkableReason,
-        'run_has_no_lab' | 'attach_target_unresolvable' | 'fork_peers_unreachable'
+        'run_has_no_lab' | 'fork_peers_unreachable'
       >
     }
   /** Each claim is a refusal of its own: the first one the engine attests stands. */
@@ -252,31 +252,57 @@ type DbRediscovery =
   | { readonly kind: 'discovered'; readonly conns: readonly DbConnection[] }
   | { readonly kind: 'gaps'; readonly gaps: readonly string[] }
 
+/** One reading of a booted run's own containers: how each one started, or why the run is moving. */
+type RunLiveness =
+  | { readonly kind: 'up'; readonly starts: readonly string[] }
+  | { readonly kind: 'moving'; readonly detail: string }
+
+/** Every container labelled as booted by the run, in any state; each must be up, and the primary one of them. */
+async function readRunLiveness(
+  exec: Pick<DbPlantExecutor, 'run'>,
+  { runId, primary, signal }: OnPrimary,
+): Promise<RunLiveness> {
+  const filter = `label=${LAB_LABELS.run}=${runId}`
+  const list = ['ps', '--all', '--quiet', '--no-trunc', '--filter', filter]
+  assertSandboxRuleArgv(list, 'lab')
+  const ids = (await exec.run(list, signal)).split('\n').flatMap(line => line.trim() || [])
+  if (!ids.includes(primary.id))
+    return { kind: 'moving', detail: `primary ${primary.name} is no container of the run now` }
+  const starts: string[] = []
+  for (const doc of await Promise.all(ids.map(id => inspectContainer(exec, id, signal)))) {
+    const { StartedAt } = asRecord(doc.State)
+    if (!isUp(doc) || typeof StartedAt !== 'string' || StartedAt === '')
+      return { kind: 'moving', detail: `container ${String(doc.Name)} of the run is not up` }
+    starts.push(JSON.stringify([doc.Id, StartedAt, doc.RestartCount ?? null]))
+  }
+  return { kind: 'up', starts: starts.sort() }
+}
+
 /**
- * A target whose stack names no database has none only while its containers and every host its env dials are up: a DB
- * container that is restarting or being recreated is in no listing for a moment. The discovery that found none ran at
- * another moment than the survey of the hosts, so it is asked again between two of them: when both saw the same starts
- * of the same containers, every one of them was up while `rediscover` looked.
+ * "No database" of a lab Kovo booted itself (never of an attached stack, whose containers no label lists whole): every
+ * container of the run carries its label, so a database that is only restarting is listed as not up. Discovery is asked
+ * again between two readings of the run: when both saw the same starts of the same containers, every one of them was up
+ * while `rediscover` looked.
  */
 export async function noLabDbFinding(
   exec: Pick<DbPlantExecutor, 'run'>,
   input: OnPrimary & { readonly rediscover: () => Promise<DbRediscovery> },
 ): Promise<RefusedFinding> {
-  const { primary, signal } = input
+  const { signal } = input
   const incomplete = (detail: string) => unsettled('db_discovery_incomplete', detail)
   try {
-    const before = await surveyDsnHosts(exec, primary.id, signal)
-    if (before.kind === 'unheld') return incomplete(before.detail)
+    const before = await readRunLiveness(exec, input)
+    if (before.kind === 'moving') return incomplete(before.detail)
     const again = await input.rediscover()
     if (again.kind === 'gaps') return incomplete(again.gaps.join('; '))
     if (again.conns.length > 0) return incomplete('a database came up since the first discovery')
-    const after = await surveyDsnHosts(exec, primary.id, signal)
-    if (after.kind === 'unheld') return incomplete(after.detail)
+    const after = await readRunLiveness(exec, input)
+    if (after.kind === 'moving') return incomplete(after.detail)
     if (!isDeepStrictEqual(after, before))
-      return incomplete('a container of the stack started or stopped during the discovery')
+      return incomplete('a container of the run started or stopped during the discovery')
   } catch (err) {
     signal.throwIfAborted()
-    return incomplete(`the stack is unattested: ${errDetail(err)}`)
+    return incomplete(`the run's containers are unattested: ${errDetail(err)}`)
   }
   return standingOnPrimary(exec, { ...input, refusal: { proof: 'primary', reason: 'no_lab_db' } })
 }
@@ -390,8 +416,15 @@ export async function attestS0Forkability(input: {
   }
 }
 
-/** `origin` as every reading is keyed by: a trailing slash, a default port or letter case names no other target. */
-export const canonicalOrigin = (origin: string): string => new URL(origin).origin
+/**
+ * `origin` as every reading is keyed by: a trailing slash, a default port or letter case names no other target. An
+ * opaque origin serializes as `"null"` whatever its URL, so it names no target and throws.
+ */
+export function canonicalOrigin(origin: string): string {
+  const canonical = new URL(origin).origin
+  if (canonical === 'null') throw new TypeError('lab target origin is opaque: it names no target')
+  return canonical
+}
 
 /** Which target a reading is about: a run, and the origin it was attested of. */
 export interface S0Target {
@@ -436,7 +469,6 @@ export function checkoutFaultOf(reason: StandingUnforkableReason | LabForkFault)
     case 'fork_peers_unreachable':
       return 'fork_peers_unattested'
     case 'run_has_no_lab':
-    case 'attach_target_unresolvable':
       return 'template_retargeting'
     case 'engine_unforkable':
     case 'no_lab_db':

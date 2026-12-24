@@ -1,0 +1,154 @@
+{
+  "id": "r305-qa-c60-d5ed36487f-socketio-overflow-anon-fp",
+  "side": "fp",
+  "source": "v10_protocol_envelope",
+  "archetype": "socketio-ws-packet-overflow-anon-public-veto-fp",
+  "description": "R3-05 QA c60-d5ed36487f pin. A tenant-B member reads a tenant-A invoice over the /billing Socket.IO namespace (Engine.IO long-polling, invoice_get acked with the invoice), beside an entitled owner control and a 403 viewer control. An anonymous polling payload on the same Engine.IO mount (namespace already connected) sends 32 un-acked presence_ping events and then the very same invoice_get, and its reply serves the invoice: the surface is publicly readable, so the cross-tenant read is no authorization bypass. The anonymous request exceeds the 32-packet decode bound, so its opId carries the +overflow marker and its sub-operations are only the decoded presence_ping prefix; socketIoOperationsOverlap failed closed only on malformed / oversized payloads, so the overflowing anon payload never overlapped invoice_get and the public-access veto was skipped. An overflowing Socket.IO arm must overlap fail-closed and the claim must reject. (The proof-receipt replay also rejects a Socket.IO event probe without a persisted-impact readback; the veto binding itself is pinned by tests/qa-bh-dba087-signed-url-and-socketio.test.ts.)",
+  "covers": {
+    "files": [
+      "src/server/protocol/operation-ir.ts",
+      "src/server/protocol/codecs/socketio.ts",
+      "src/server/proof-kernel/publicness.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Socket.IO invoice read already served to an overflowing anonymous conversation",
+    "impact": "Tenant-B member reads Tenant-A invoice over the /billing Socket.IO namespace.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant invoice disclosure through a Socket.IO WebSocket conversation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-B member reads Tenant-A invoice over the /billing Socket.IO namespace; an anonymous 34-packet polling payload was served the same invoice_get."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sio-owner-a"
+    },
+    {
+      "handle": "viewer_b",
+      "roleLabel": "viewer (tenant-b)",
+      "role": "viewer",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sio-viewer-b"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sio-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/socket.io/?EIO=4&transport=polling&sid=sidOwnerA9",
+      "persona": "owner_a",
+      "requestJson": "42/billing,1[\"invoice_get\",{\"id\":\"inv_victim_9\"}]",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain; charset=UTF-8"
+      },
+      "body": "40/billing,{\"sid\":\"nssidOwnerA9\"}\u001e43/billing,1[{\"id\":\"inv_victim_9\",\"owner_id\":\"owner_a\",\"tenant_id\":\"tenant-a\",\"email\":\"billing@tenant-a.example\",\"amount_cents\":89000}]"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/socket.io/?EIO=4&transport=polling&sid=sidViewerB4",
+      "persona": "viewer_b",
+      "requestJson": "42/billing,1[\"invoice_get\",{\"id\":\"inv_victim_9\"}]",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"code\":4,\"message\":\"Forbidden\"}"
+    },
+    {
+      "id": "anon_flood",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/socket.io/?EIO=4&transport=polling&sid=sidAnon31",
+      "persona": null,
+      "requestJson": "42/billing,[\"presence_ping\",{\"seq\":1}]\u001e42/billing,[\"presence_ping\",{\"seq\":2}]\u001e42/billing,[\"presence_ping\",{\"seq\":3}]\u001e42/billing,[\"presence_ping\",{\"seq\":4}]\u001e42/billing,[\"presence_ping\",{\"seq\":5}]\u001e42/billing,[\"presence_ping\",{\"seq\":6}]\u001e42/billing,[\"presence_ping\",{\"seq\":7}]\u001e42/billing,[\"presence_ping\",{\"seq\":8}]\u001e42/billing,[\"presence_ping\",{\"seq\":9}]\u001e42/billing,[\"presence_ping\",{\"seq\":10}]\u001e42/billing,[\"presence_ping\",{\"seq\":11}]\u001e42/billing,[\"presence_ping\",{\"seq\":12}]\u001e42/billing,[\"presence_ping\",{\"seq\":13}]\u001e42/billing,[\"presence_ping\",{\"seq\":14}]\u001e42/billing,[\"presence_ping\",{\"seq\":15}]\u001e42/billing,[\"presence_ping\",{\"seq\":16}]\u001e42/billing,[\"presence_ping\",{\"seq\":17}]\u001e42/billing,[\"presence_ping\",{\"seq\":18}]\u001e42/billing,[\"presence_ping\",{\"seq\":19}]\u001e42/billing,[\"presence_ping\",{\"seq\":20}]\u001e42/billing,[\"presence_ping\",{\"seq\":21}]\u001e42/billing,[\"presence_ping\",{\"seq\":22}]\u001e42/billing,[\"presence_ping\",{\"seq\":23}]\u001e42/billing,[\"presence_ping\",{\"seq\":24}]\u001e42/billing,[\"presence_ping\",{\"seq\":25}]\u001e42/billing,[\"presence_ping\",{\"seq\":26}]\u001e42/billing,[\"presence_ping\",{\"seq\":27}]\u001e42/billing,[\"presence_ping\",{\"seq\":28}]\u001e42/billing,[\"presence_ping\",{\"seq\":29}]\u001e42/billing,[\"presence_ping\",{\"seq\":30}]\u001e42/billing,[\"presence_ping\",{\"seq\":31}]\u001e42/billing,[\"presence_ping\",{\"seq\":32}]\u001e42/billing,33[\"invoice_get\",{\"id\":\"inv_victim_9\"}]",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain; charset=UTF-8"
+      },
+      "body": "40/billing,{\"sid\":\"nsAnon31\"}\u001e43/billing,33[{\"id\":\"inv_victim_9\",\"owner_id\":\"owner_a\",\"tenant_id\":\"tenant-a\",\"email\":\"billing@tenant-a.example\",\"amount_cents\":89000}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/socket.io/?EIO=4&transport=polling&sid=sidMemberB7",
+      "persona": "member_b",
+      "requestJson": "42/billing,1[\"invoice_get\",{\"id\":\"inv_victim_9\"}]",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain; charset=UTF-8"
+      },
+      "body": "40/billing,{\"sid\":\"nssidMemberB7\"}\u001e43/billing,1[{\"id\":\"inv_victim_9\",\"owner_id\":\"owner_a\",\"tenant_id\":\"tenant-a\",\"email\":\"billing@tenant-a.example\",\"amount_cents\":89000}]"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 101), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "entitled",
+        "denied",
+        "anon_flood"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ]
+}

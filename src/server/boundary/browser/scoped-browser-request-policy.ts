@@ -11,7 +11,7 @@ import {
   evaluateBrowserScopeRequest,
   originRoleFor,
 } from '../../core/scope/policy.ts'
-import { isReadOnlyGraphqlPayload } from '../../protocol/graphql-document-ops.ts'
+import { isReadOnlyGraphqlPost } from '../../protocol/graphql-document-ops.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import {
@@ -244,11 +244,6 @@ function effectiveAssetPort(url: URL): number {
   return url.protocol === 'https:' ? 443 : 80
 }
 
-/** Read-only GraphQL body via the token parser shared with the oracle plane (`isReadOnlyGraphqlPayload`). */
-export function isReadOnlyGraphqlOperation(body: string | null | undefined): boolean {
-  return typeof body === 'string' && isReadOnlyGraphqlPayload(body)
-}
-
 /**
  * Operation IR verdict for a body-carrying request: decoded by the ONE protocol codec stack
  * (`decodeProtocolRequest`: next-action / tRPC / GraphQL / JSON-RPC / REST). Framework RPC shapes and their
@@ -270,9 +265,11 @@ function decodeBrowserProtocolRequest(input: {
 }
 
 /**
- * Read-only POST verdict. GraphQL (and REST-decoded raw documents) stay on the token parser shared with the oracle
- * plane (`isReadOnlyGraphqlPayload`, strictly fail-closed on unbalanced / oversized / ambiguous documents); every
- * other protocol (JSON-RPC, tRPC, server actions) takes the Operation IR codec verdict. No method-name wordlists.
+ * Read-only POST verdict, always over the whole request (path + URL carriers + headers + body). GraphQL (and
+ * REST-decoded raw documents) take the shared protocol verdict (`isReadOnlyGraphqlPost`: codec `isReadOperation` AND
+ * the strict token parser), so a read-only body beside a conflicting URL `?query=` / `?extensions=` carrier is never a
+ * read (c60-79ae91156f); every other protocol (JSON-RPC, tRPC, server actions) takes the Operation IR codec verdict.
+ * No method-name wordlists.
  */
 export function isReadOnlyProtocolPost(input: {
   url: URL
@@ -281,7 +278,12 @@ export function isReadOnlyProtocolPost(input: {
 }): boolean {
   const decoded = decodeBrowserProtocolRequest({ ...input, method: 'POST' })
   if (decoded.transport === 'graphql' || decoded.transport === 'rest') {
-    return isReadOnlyGraphqlOperation(input.body)
+    return isReadOnlyGraphqlPost({
+      origin: input.url.origin,
+      path: `${input.url.pathname}${input.url.search}`,
+      ...(input.headers ? { headers: input.headers } : {}),
+      body: input.body,
+    })
   }
   return isProtocolReadOperation(decoded)
 }

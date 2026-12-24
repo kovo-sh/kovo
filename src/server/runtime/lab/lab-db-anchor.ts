@@ -145,20 +145,16 @@ function engineDnsName(host: string): string {
 }
 
 /**
- * What an env value dials, by wire syntax only. `read`: the whole value was understood, and these hosts and absolute
- * paths (one of them may be a socket dir) are all it names. `unread`: what it dials is not known.
+ * What an env value dials, by wire syntax only. `read`: the whole value was understood, and these hosts are all it
+ * names. `unread`: what it dials is not known.
  */
 export type DsnReading =
-  | {
-      readonly kind: 'read'
-      readonly hosts: ReadonlySet<string>
-      readonly paths: readonly string[]
-    }
+  | { readonly kind: 'read'; readonly hosts: ReadonlySet<string> }
   | { readonly kind: 'unread' }
 
 /**
  * Query parameters that say where a client connects instead of the authority: libpq's host, address and service name,
- * and the socket path of the MySQL clients.
+ * and the socket path of the MySQL clients. Compared in lower case: some clients take a key in any case.
  */
 // @syntactic-regex: wire-grammar libpq connection-URI and MySQL client DSN parameter keywords — not a semantic wordlist
 const DIAL_PARAMS = ['host', 'hostaddr', 'service', 'socket', 'unix_socket'] as const
@@ -168,22 +164,20 @@ const isSpace = (ch: string): boolean => ch.trim() === ''
 /**
  * Read an env value by DSN wire syntax: a URL form (`scheme://[userinfo@]host[:port][,host2…][/path][?query]`, incl.
  * `jdbc:postgresql://`) names only its authority's hosts, never its scheme, user, password, database path or query; a
- * value that is wholly `host[:port]` (`DB_HOST=db`, `db:5432`) names that host; a `:`-joined list of absolute paths
- * names no host. Any other value (a libpq `host=pg port=5432`, a URL without a host or with a host, service or socket in
+ * value that is wholly `host[:port]` (`DB_HOST=db`, `db:5432`) names that host. Any
+ * other value (a path, a libpq `host=pg port=5432`, a URL without a host or with a host, service or socket in
  * its query, several URLs) is `unread`.
  */
 export function readDsn(value: string): DsnReading {
   const v = value.trim()
   const hosts = new Set<string>()
-  if (v === '') return { kind: 'read', hosts, paths: [] }
+  if (v === '') return { kind: 'read', hosts }
   const sep = v.indexOf('://')
   if (sep < 0) {
     const host = hostOfHostPort(v)
-    if (host !== null) return { kind: 'read', hosts: hosts.add(engineDnsName(host)), paths: [] }
-    const paths = v.split(':')
-    const isPath = (p: string): boolean =>
-      p.startsWith('/') && [...p].every(ch => ch === '/' || isHostnameChar(ch))
-    return paths.every(isPath) ? { kind: 'read', hosts, paths } : { kind: 'unread' }
+    return host === null
+      ? { kind: 'unread' }
+      : { kind: 'read', hosts: hosts.add(engineDnsName(host)) }
   }
   const scheme = v.slice(0, sep)
   const rest = v.slice(sep + 3)
@@ -195,17 +189,18 @@ export function readDsn(value: string): DsnReading {
   const authority = rest.slice(0, end)
   const tail = rest.slice(end)
   const query = new URLSearchParams(tail.slice(tail.indexOf('?') + 1))
+  const keys = new Set([...query.keys()].map(k => k.toLowerCase()))
   let whole =
     [...scheme].every(ch => ch === '+' || ch === ':' || isHostnameChar(ch)) &&
     !tail.includes('://') &&
     ![...tail].some(isSpace) &&
-    !DIAL_PARAMS.some(name => query.has(name))
+    !DIAL_PARAMS.some(name => keys.has(name))
   for (const part of authority.slice(authority.lastIndexOf('@') + 1).split(',')) {
     const host = hostOfHostPort(part)
     if (host === null) whole = false
     else hosts.add(engineDnsName(host))
   }
-  return whole ? { kind: 'read', hosts, paths: [] } : { kind: 'unread' }
+  return whole ? { kind: 'read', hosts } : { kind: 'unread' }
 }
 
 /**
