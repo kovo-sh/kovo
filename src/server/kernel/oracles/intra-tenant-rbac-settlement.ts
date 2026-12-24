@@ -362,8 +362,7 @@ function settleWriteReadback(
         const requested = rpcBatchEnum
           ? rpcCallsRequestRole(probeFact, roleField, aHit.role)
           : probeRequestedRole(probeFact, roleField, aHit.role)
-        if (!requested)
-          return fail('enum_role_not_submitted', 'probe did not request role', evRb)
+        if (!requested) return fail('enum_role_not_submitted', 'probe did not request role', evRb)
         if (serializedState(bFact) === serializedState(aFact))
           return fail('readback_no_state_delta', 'no durable delta', evRb)
       } else if (!delEffect) {

@@ -51,7 +51,7 @@ import { sameDecodedOperation } from '../support/rbac-wire-readback.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import { isAnonExchange, normStr, type TenantActor } from '../support/tenant-identity.ts'
 import { sealedRequestOf } from '../support/tenancy-visibility-helpers.ts'
-import { jsonRpcCallParams } from '../../protocol/codecs/jsonrpc-call-identity.ts'
+import { jsonRpcCallParams } from '../../protocol/codecs/jsonrpc-reply-ids.ts'
 import { isTypedEnvelopeForbidden } from '../support/typed-envelope-denial.ts'
 
 /** `disposal`: the control's own commit is attested by its method (REST `DELETE` / RPC) or a twin not-found readback. */
@@ -163,7 +163,9 @@ function typedForbiddenEnvelope(sp: FactEvidenceProjection, f: FactExchange): bo
   const a = sp.arm(f)
   if (a === null || !isHttp2xx(f.status)) return false
   const [op, raw] = [sp.view.decodedOperation(a.ref), sp.view.rawBodyText(a.ref, 'response')]
-  return op.ok && !('kind' in raw) && isTypedEnvelopeForbidden(f.status, sp.view.read(raw), op.value)
+  return (
+    op.ok && !('kind' in raw) && isTypedEnvelopeForbidden(f.status, sp.view.read(raw), op.value)
+  )
 }
 
 /** The fixtures' own ids are never prober identity (the prober may have read either record). */
@@ -645,7 +647,11 @@ export function extractTargetHint(probe: Ex, pf: FactExchange): string | null {
  * `roleField` (case-folded key, an attested request key, never a wordlist) inside the calls' `params` (never the
  * correlation `id`), at least one of them `targetRole`. An unseen (lossy / unobservable) body never credits.
  */
-export function rpcCallsRequestRole(pf: FactExchange, roleField: string, targetRole: string): boolean {
+export function rpcCallsRequestRole(
+  pf: FactExchange,
+  roleField: string,
+  targetRole: string,
+): boolean {
   const sealed = sealedRequestJson(pf)
   if (!sealed || pf.transport !== 'jsonrpc') return false
   const key = roleField.toLowerCase()

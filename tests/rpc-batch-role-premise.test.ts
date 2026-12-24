@@ -44,8 +44,7 @@ function rpcApp(variant: Variant) {
     tokens.set(secretOf[who], who)
   }
   const roles = new Map<string, string>(Object.entries(ROLES))
-  const may = (who: Who, method: string) =>
-    method === 'profile.get' || roles.get(who) === 'admin'
+  const may = (who: Who, method: string) => method === 'profile.get' || roles.get(who) === 'admin'
   const fail = (id: unknown, code: number, message: string, data?: unknown) => ({
     jsonrpc: '2.0',
     id: id ?? null,
@@ -278,20 +277,32 @@ describe('batched JSON-RPC role-dominance premise (real host -> live egress -> s
   it('a bare implementation-defined -32003 (no structured denial code) is no refusal -> never confirms', async t => {
     const { out, bound } = await prove(t, 'bare_code')
     assert.equal(out.confirmed, false, why(out))
-    assert.equal(bound, 0, 'an untyped error never reads as the refusal: the batch-item premise never binds')
+    assert.equal(
+      bound,
+      0,
+      'an untyped error never reads as the refusal: the batch-item premise never binds',
+    )
   })
 
   it('a partial batch reply (one call unanswered) never serves the refused call -> never confirms', async t => {
     const { out, bound } = await prove(t, 'partial_reply')
     assert.equal(out.confirmed, false, why(out))
-    assert.equal(bound, 0, 'an unanswered call: no batch is ever served, so the premise never binds')
+    assert.equal(
+      bound,
+      0,
+      'an unanswered call: no batch is ever served, so the premise never binds',
+    )
   })
 
   it('the refused call differs in params from the batch call -> never confirms', async t => {
     const refused = "call(1, 'member.setRole', { id: target, role: 'admin', note: 'x' })"
     const { out, counters } = await prove(t, 'vulnerable', { ...BASE, refused })
     assert.equal(out.confirmed, false, why(out))
-    assert.equal(counters.get(BOUND) ?? 0, 0, 'no refused call the batch carries: the premise never binds')
+    assert.equal(
+      counters.get(BOUND) ?? 0,
+      0,
+      'no refused call the batch carries: the premise never binds',
+    )
   })
 
   it('a role grant to the lower role after its refusal -> never confirms', async t => {

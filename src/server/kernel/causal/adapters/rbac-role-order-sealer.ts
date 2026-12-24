@@ -41,7 +41,7 @@ import {
   jsonRpcBatchAllServed,
   readJsonRpcCalls,
   type JsonRpcCallReading,
-} from '../../../protocol/codecs/jsonrpc-call-identity.ts'
+} from '../../../protocol/codecs/jsonrpc-reply-ids.ts'
 import {
   assessSealedViewSoftDenial,
   sealedViewTemplate,
@@ -733,7 +733,12 @@ export function sealWireDominanceTranscript(
   const rpcBodyRefused = (id: string): boolean => {
     const a = arm(id)
     const reply = a === null ? null : rawText(t.view, a, 'response')
-    return a !== null && reply !== null && isHttp2xx(a.fact.status) && jsonRpcAllAuthRefused(rpcCalls(id), reply)
+    return (
+      a !== null &&
+      reply !== null &&
+      isHttp2xx(a.fact.status) &&
+      jsonRpcAllAuthRefused(rpcCalls(id), reply)
+    )
   }
   return {
     actor: t.actor,

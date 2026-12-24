@@ -336,10 +336,7 @@ function anonControlHolds(
   s: SealedWireDominance,
 ): boolean {
   const ok = (e: TxEntry, target: FactExchange) =>
-    e.fact.isAnonymous &&
-    !e.fact.hasAuthHeaders &&
-    authRefused(e, s) &&
-    sameTarget(e.fact, target)
+    e.fact.isAnonymous && !e.fact.hasAuthHeaders && authRefused(e, s) && sameTarget(e.fact, target)
   const sep = p.scope.kind === 'rpc_batch_item' ? a.sepDenied.fact : a.sepServed.fact
   return ok(a.anonSep, sep) && ok(a.anonProbe, ctx.pf)
 }
