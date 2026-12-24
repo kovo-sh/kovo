@@ -78,6 +78,7 @@ function makeSignedEntry(
         auth: actor ? 'bearer' : 'unknown',
         sameSite: null,
       },
+      requestHeaders: {},
       ...(opts.json !== undefined ? { json: opts.json } : {}),
       ...(opts.body !== undefined ? { body: opts.body } : {}),
     },

@@ -9,6 +9,7 @@
       "src/server/kernel/support/arm-identity-relation.ts",
       "src/server/kernel/support/negotiation-binding.ts",
       "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/support/request-plane-diffs.ts",
       "src/server/kernel/oracles/tenancy-peer-isolation.ts"
     ],
     "classes": [

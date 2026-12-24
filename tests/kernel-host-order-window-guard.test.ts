@@ -693,6 +693,7 @@ describe('state-witness host order', () => {
           method: 'GET',
           pathAndQuery: OBJ,
           body,
+          requestHeaders: {},
           actor: { handle: 'mallory', role: 'member', tenant: 'org_a' },
           ...s,
         },

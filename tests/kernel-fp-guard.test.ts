@@ -67,6 +67,7 @@ function makeEntry(
     route: opts.pathAndQuery.split('?')[0]!,
     pathAndQuery: opts.pathAndQuery,
     actor: { handle: actor, role, tenant, auth: actor ? 'bearer' : 'unknown', sameSite: null },
+    requestHeaders: {},
     ...(opts.json !== undefined ? { json: opts.json } : {}),
     ...(opts.body !== undefined ? { body: opts.body } : {}),
   }

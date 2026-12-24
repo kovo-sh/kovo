@@ -57,7 +57,7 @@ function makeStep(partial: Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' |
     ...(partial.json !== undefined ? { json: partial.json } : {}),
     ...(partial.body !== undefined ? { body: partial.body } : {}),
     ...(partial.requestJson !== undefined ? { requestJson: partial.requestJson } : {}),
-    ...(partial.requestHeaders !== undefined ? { requestHeaders: partial.requestHeaders } : {}),
+    requestHeaders: partial.requestHeaders ?? {},
     ...(partial.responseHeaders !== undefined ? { responseHeaders: partial.responseHeaders } : {}),
     ...(partial.evidenceRole !== undefined ? { evidenceRole: partial.evidenceRole } : {}),
   }

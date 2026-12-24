@@ -157,6 +157,7 @@ const refundEx = (
       actor: refundActor,
       json: JSON.parse(body) as unknown,
       body,
+      requestHeaders: {},
       ...extra,
     },
   })
@@ -216,6 +217,7 @@ const readback = (id: string, qty: number): Unsigned => ({
     actor: invActor,
     json: { sku: 'sku_4c1e', qty },
     body: JSON.stringify({ sku: 'sku_4c1e', qty }),
+    requestHeaders: {},
   },
 })
 const restock = (id: string, arm: 'control' | 'probe'): Unsigned => ({
@@ -232,6 +234,7 @@ const restock = (id: string, arm: 'control' | 'probe'): Unsigned => ({
     json: { status: 'accepted' },
     body: '{"status":"accepted"}',
     requestJson: { sku: 'sku_4c1e', units: 1 },
+    requestHeaders: {},
   },
 })
 const INVENTORY: Readonly<Record<string, Unsigned>> = {
