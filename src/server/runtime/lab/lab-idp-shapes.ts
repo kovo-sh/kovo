@@ -26,10 +26,17 @@ export type LabIdpEndpoint =
   | { readonly kind: 'jwks' }
   | { readonly kind: 'pem_keys' }
   | { readonly kind: 'tokeninfo'; readonly version: GoogleTokenInfoVersion }
-  | { readonly kind: 'userinfo'; readonly profile: 'openid' | 'google_v2' | 'graph_me' }
+  | { readonly kind: 'userinfo'; readonly profile: UserinfoProfile }
+  /** The profile picture Google's `picture` claim links to; anyone may read it. */
+  | { readonly kind: 'avatar' }
+
+/** Whose userinfo answer: Google's OpenID Connect one, its older v1/v2 one, Graph's OpenID Connect one or Graph `/me`. */
+type UserinfoProfile = 'google_openid' | 'google_v2' | 'graph_openid' | 'graph_me'
 
 const GOOGLE_ISSUER = LAB_IDP_ORIGINS.google
 const MICROSOFT_LOGIN = LAB_IDP_ORIGINS.microsoft
+/** Where Google serves profile pictures; `kovo lab boot` routes the host to the fake (`SIGN_IN_PROVIDERS`). */
+const GOOGLE_AVATARS = 'https://lh3.googleusercontent.com/a/'
 
 /** The `iss` of every token the provider signs. */
 export function labIdpIssuer(provider: LabIdpVendorConfig): string {
@@ -43,13 +50,14 @@ export function labIdpIssuer(provider: LabIdpVendorConfig): string {
   }
 }
 
-const userinfo = (profile: 'openid' | 'google_v2' | 'graph_me'): LabIdpEndpoint => ({
+const userinfo = (profile: UserinfoProfile): LabIdpEndpoint => ({
   kind: 'userinfo',
   profile,
 })
 
 /** `at`: host and path. */
 function googleEndpoint(at: string): LabIdpEndpoint | null {
+  if (`https://${at}`.startsWith(GOOGLE_AVATARS)) return { kind: 'avatar' }
   switch (at) {
     case 'accounts.google.com/.well-known/openid-configuration':
       return { kind: 'discovery', issuer: GOOGLE_ISSUER, tenant: '' }
@@ -65,7 +73,7 @@ function googleEndpoint(at: string): LabIdpEndpoint | null {
       return { kind: 'pem_keys' }
     case 'openidconnect.googleapis.com/v1/userinfo':
     case 'www.googleapis.com/oauth2/v3/userinfo':
-      return userinfo('openid')
+      return userinfo('google_openid')
     case 'www.googleapis.com/oauth2/v2/userinfo':
     case 'www.googleapis.com/oauth2/v1/userinfo':
     case 'www.googleapis.com/userinfo/v2/me':
@@ -85,7 +93,7 @@ function googleEndpoint(at: string): LabIdpEndpoint | null {
 function microsoftEndpoint(tenantId: string, host: string, path: string): LabIdpEndpoint | null {
   if (host === 'graph.microsoft.com') {
     if (path === '/v1.0/me') return userinfo('graph_me')
-    return path === '/oidc/userinfo' ? userinfo('openid') : null
+    return path === '/oidc/userinfo' ? userinfo('graph_openid') : null
   }
   if (host !== 'login.microsoftonline.com') return null
   const [, tenant = '', ...rest] = path.split('/')
@@ -158,7 +166,8 @@ function vendorCapabilities(provider: LabIdpVendorConfig) {
         subject_types_supported: ['public'],
         // Google grants refresh tokens by `access_type=offline`, not by a scope.
         scopes_supported: ['openid', 'email', 'profile'],
-        claims_supported: [...claims, 'email_verified'],
+        // The tokens also carry `locale` and `hd`, which Google documents but leaves out of this list.
+        claims_supported: [...claims, 'email_verified', 'given_name', 'family_name', 'picture'],
         grant_types_supported: ['authorization_code', 'refresh_token'],
         code_challenge_methods_supported: ['plain', 'S256'],
       }
@@ -200,6 +209,15 @@ function stableGuid(...parts: string[]): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`
 }
 
+/**
+ * The first and last name of a full one. Real accounts nearly always have both and apps rely on it, so a one-word name
+ * gets a lab last name.
+ */
+function nameParts(name: string): { given: string; family: string } {
+  const [given = '', ...rest] = name.trim().split(/\s+/)
+  return { given, family: rest.join(' ') || 'Lab' }
+}
+
 /** The account's stable subject and claims at one provider, as that provider's ID token carries them. */
 export function labIdpSubject(
   provider: LabIdpProviderConfig,
@@ -208,8 +226,11 @@ export function labIdpSubject(
 ): { sub: string; claims: OidcClaims } {
   const { email, name } = account
   switch (provider.kind) {
-    case 'google':
-      // Google sends no role or group claims.
+    case 'google': {
+      // Every claim Google documents for `openid email profile`
+      // (https://developers.google.com/identity/openid-connect/openid-connect#an-id-tokens-payload), except the optional
+      // `profile` page URL, which its discovery document does not list. Google sends no role or group claims.
+      const { given, family } = nameParts(name)
       return {
         sub: `1${BigInt(`0x${digest('google', email)}`)
           .toString()
@@ -219,10 +240,17 @@ export function labIdpSubject(
           email,
           email_verified: true,
           name,
+          given_name: given,
+          family_name: family,
+          picture: `${GOOGLE_AVATARS}${digest('google-picture', email).slice(0, 40)}=s96-c`,
+          locale: 'en',
           ...(account.hd === null ? {} : { hd: account.hd }),
         },
       }
+    }
     case 'microsoft': {
+      // A v2.0 ID token has no given or family name and no picture unless the app registration adds optional claims:
+      // https://learn.microsoft.com/entra/identity-platform/id-token-claims-reference
       const { tenantId } = provider
       return {
         sub: Buffer.from(
@@ -258,24 +286,37 @@ export function labIdpSubject(
 
 /** The provider's userinfo answer in the shape of the endpoint the app called. */
 export function labIdpProfile(
-  profile: 'openid' | 'google_v2' | 'graph_me',
+  profile: UserinfoProfile,
   claims: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
   switch (profile) {
-    case 'openid':
+    case 'google_openid':
       return { ...claims }
+    case 'graph_openid': {
+      // All that Microsoft's userinfo can return: https://learn.microsoft.com/entra/identity-platform/userinfo
+      // Its `picture` needs a Graph token and answers 404 for an account without a photo, as every lab account is.
+      const { given, family } = nameParts(String(claims['name']))
+      return {
+        sub: claims['sub'],
+        name: claims['name'],
+        family_name: family,
+        given_name: given,
+        picture: 'https://graph.microsoft.com/v1.0/me/photo/$value',
+        email: claims['email'],
+      }
+    }
     case 'google_v2': {
       const { sub, email_verified: verified, ...rest } = claims
       return { id: sub, verified_email: verified, ...rest }
     }
     case 'graph_me': {
-      const [givenName = '', ...surname] = String(claims['name']).split(' ')
+      const { given, family } = nameParts(String(claims['name']))
       return {
         '@odata.context': 'https://graph.microsoft.com/v1.0/$metadata#users/$entity',
         id: claims['oid'],
         displayName: claims['name'],
-        givenName,
-        surname: surname.join(' '),
+        givenName: given,
+        surname: family,
         mail: claims['email'],
         userPrincipalName: claims['preferred_username'],
         businessPhones: [],
@@ -289,6 +330,11 @@ export function labIdpProfile(
       return assertNever(profile, 'labIdpProfile')
   }
 }
+
+/** The one picture every lab account has: a grey head-and-shoulders outline. */
+export const LAB_AVATAR_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><path fill="#dfe3e8" d="M0 0h96v96H0z"/>' +
+  '<circle cx="48" cy="37" r="17" fill="#8a94a3"/><path fill="#8a94a3" d="M14 96a34 34 0 0 1 68 0z"/></svg>'
 
 const EMAIL_SCOPE = 'https://www.googleapis.com/auth/userinfo.email'
 

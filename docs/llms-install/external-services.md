@@ -78,11 +78,13 @@ reads: `GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}` in the lab file's `environme
 "Faked vendor hosts" below, also for the certificate a Java app needs), never to Google or Microsoft. A callback path is
 taken on the lab app's origin (`data.origin`), so the app must build its callback URL from that origin too.
 
-The fake covers the code flow: authorize, token, keys, userinfo or Graph `/v1.0/me`, and Google's `tokeninfo`. Google's
-userinfo takes the access token as a bearer header or as `?access_token=`, not both at once. It does not cover
-Google One Tap, `response_mode=form_post`, or other Google and Graph APIs (those paths answer 404). The boot fails if the fake
-accepts a forged token, code or client. Do not name a service `kovo-ext`, `mock-idp` or `mock-smtp`: those are
-Kovo's. To add the accounts to Kovo, see
+The fake covers the code flow: authorize, token, keys, userinfo or Graph `/v1.0/me`, and Google's `tokeninfo`.
+Google's userinfo takes the access token as a bearer header or as `?access_token=`, not both at once. Google accounts
+carry `email_verified`, `name`, `given_name`, `family_name`, `picture` (served inside the lab), `locale` and, with
+`hd` set, `hd`. It does not cover Google One Tap, `response_mode=form_post`, or other Google and Graph APIs (those
+paths answer 404). The boot fails if the fake accepts a forged token, code or client. If a sign-in comes back to the
+app and then fails, read the app's own error with `kovo lab logs --json`. Do not name a service `kovo-ext`, `mock-idp`
+or `mock-smtp`: those are Kovo's. To add the accounts to Kovo, see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md.
 
 ## Emulate

@@ -49,7 +49,7 @@ function labRepoData(lab) {
   return { labRepo: { source: lab.kind, path: lab.repo } }
 }
 
-const LAB_COMMAND = /^kovo lab (boot|down|mail|vendor)(?=\s|$)/
+const LAB_COMMAND = /^kovo lab (boot|down|logs|mail|vendor)(?=\s|$)/
 
 /**
  * The same `kovo lab …` command with `--repo` when the call resolved to a repo other than the setup-selected one, so
@@ -63,7 +63,7 @@ export function labCommand(lab, command) {
 }
 
 /** A `kovo lab …` command quoted in prose (`` `kovo lab boot --json` ``). */
-const QUOTED_LAB_COMMAND = /`(kovo lab (?:boot|down|mail|vendor)(?:\s[^`]*)?)`/g
+const QUOTED_LAB_COMMAND = /`(kovo lab (?:boot|down|logs|mail|vendor)(?:\s[^`]*)?)`/g
 
 /**
  * Prose with every quoted `kovo lab …` command run through `labCommand`, so "retry `kovo lab boot …`" names the same
