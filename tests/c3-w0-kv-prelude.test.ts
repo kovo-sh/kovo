@@ -100,7 +100,13 @@ function poolHarness(scratchRoot: string) {
     for (const id of ids) {
       const area = `area-${id}`
       board.recordWorkerLifecycle(id, { phase: 'spawned', area })
-      pool.launch({ workerId: id, area, brief: `verify ${id}`, lead: UNANCHORED_LEAD })
+      pool.launch({
+        workerId: id,
+        area,
+        mode: 'prover',
+        brief: `verify ${id}`,
+        lead: UNANCHORED_LEAD,
+      })
     }
     await pool.drain()
   }

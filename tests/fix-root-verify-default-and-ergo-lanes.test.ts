@@ -52,6 +52,7 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     isRunning: id => launched.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
+    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
@@ -115,18 +116,24 @@ const text = (o: { kind: string; text?: string }): string =>
   o.kind === 'output' ? (o.text ?? '') : ''
 
 describe('spawn_worker launches one worker kind', () => {
-  it('requires only area and brief; a stale mode argument selects nothing', async () => {
+  it('requires only area and brief; an unknown mode is refused, never silently defaulted', async () => {
     assert.deepEqual((SPAWN_WORKER_PI_TOOL.parameters as { required: string[] }).required, [
       'area',
       'brief',
     ])
     const { root, launched } = harness(6, 1200)
-    for (const [i, extra] of [{}, { mode: 'audit' }].entries())
-      assert.match(
-        text(await root.dispatch(call('spawn_worker', { ...extra, area: 'src/a', brief: 'b' }))),
-        new RegExp(`^spawned w${i + 1} area='src/a'; `),
-      )
-    assert.deepEqual(Object.keys(launched[1]!).sort(), ['area', 'brief', 'lead', 'workerId'])
+    const spawn = async (extra: Readonly<Record<string, unknown>>) =>
+      text(await root.dispatch(call('spawn_worker', { ...extra, area: 'src/a', brief: 'b' })))
+    assert.match(await spawn({}), /^spawned w1 area='src\/a'; /)
+    assert.match(await spawn({ mode: 'audit' }), /mode \('finder' \| 'prover'\)/)
+    assert.equal(launched.length, 1)
+    assert.deepEqual(Object.keys(launched[0]!).sort(), [
+      'area',
+      'brief',
+      'lead',
+      'mode',
+      'workerId',
+    ])
   })
 })
 

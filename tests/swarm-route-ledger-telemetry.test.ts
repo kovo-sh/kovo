@@ -383,7 +383,7 @@ describe('(f) a child re-reads the board before it exits', () => {
     })
     const [workerId, area] = ['w1', 'src/api']
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
-    pool.launch({ workerId, area, brief: 'prove it', lead: UNANCHORED_LEAD })
+    pool.launch({ workerId, area, mode: 'prover', brief: 'prove it', lead: UNANCHORED_LEAD })
     await pool.drain()
     const { reports } = await pool.wait(run.signal)
     pool.dispose()

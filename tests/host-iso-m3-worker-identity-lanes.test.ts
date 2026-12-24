@@ -181,6 +181,7 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
       pool.launch({
         workerId: id,
         area: `area-${id}`,
+        mode: 'prover',
         brief: `verify ${id}`,
         lead: UNANCHORED_LEAD,
       })

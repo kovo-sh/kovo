@@ -192,6 +192,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
     pool.launch({
       workerId: 'w1',
       area: 'items',
+      mode: 'prover',
       brief: 'brief',
       lead: UNANCHORED_LEAD,
     })
@@ -207,6 +208,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       'area',
       'confirmed',
       'elapsedSec',
+      'mode',
       'proves',
       'status',
       'turns',

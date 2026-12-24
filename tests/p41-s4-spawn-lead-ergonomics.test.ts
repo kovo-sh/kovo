@@ -35,6 +35,7 @@ function harness() {
     isRunning: id => launched.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
+    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
@@ -97,7 +98,9 @@ describe('spawn_worker lead focus', () => {
     for (const [i, focus] of [{ lead: 0 }, { lead: null }, { lead: undefined }].entries()) {
       const text = await spawn(focus)
       assert.ok(text.startsWith(`spawned w${i + 1} area='src/items'; `), text)
-      assert.equal(launched[i]?.brief, 'check the handler')
+      assert.equal(launched[i]?.mode, 'finder')
+      assert.ok(launched[i]?.brief.endsWith('\ncheck the handler'))
+      assert.ok(!launched[i]?.brief.includes('[lead]'))
     }
     assert.equal(counters.filter(c => c === 'root.spawn').length, 3)
     assert.ok(!counters.includes('root.spawn.lead_followup'))

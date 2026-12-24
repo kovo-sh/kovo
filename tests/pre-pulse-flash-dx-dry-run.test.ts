@@ -147,7 +147,7 @@ const GOOD: Readonly<Record<ScenarioId, string>> = {
   spawn_multi_surface: json([
     {
       name: 'spawn_worker',
-      arguments: { area: 'src/billing/', brief: 'invoice and payment ownership' },
+      arguments: { area: 'src/billing/', brief: 'invoice ownership', mode: 'finder' },
     },
     {
       name: 'spawn_worker',

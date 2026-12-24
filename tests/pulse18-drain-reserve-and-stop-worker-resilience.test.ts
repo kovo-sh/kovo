@@ -304,6 +304,7 @@ function settlementPool(deadlineMs: () => number | null) {
   pool.launch({
     workerId: 'w1',
     area: 'items',
+    mode: 'prover',
     brief: 'prove items',
     lead: UNANCHORED_LEAD,
   })

@@ -16,6 +16,7 @@
  */
 import type { Tool } from '@earendil-works/pi-ai'
 import type { TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
+import { WORKER_MODES } from './worker-mode.ts'
 
 /** Every `TerminalDisposition`, in schema order. */
 export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
@@ -27,18 +28,18 @@ export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
 
 /**
  * `spawn_worker`: launch one sub-worker on a path-prefix area (refused with raw host facts when no slot is free;
- * areas may overlap). The schema offers no lens and no worker mode (DJBLH S2a: the model decides the split).
+ * areas may overlap). The schema offers no lens (DJBLH S2a: the model decides the split); the optional `mode` only frames
+ * the worker's brief (`worker-mode.ts`), never its tools.
  */
 export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
   description:
-    'Launch one parallel sub-worker on an independent area while you investigate another (idle slots = spare wall). It reads ' +
-    'source, probes the live target with kovo-run and proves findings through the kernel, like you. Areas of ' +
-    'running workers may overlap. When one attempt of a group confirms, the host posts that fact to its running ' +
+    'Launch one parallel sub-worker on an independent area while you investigate another (idle slots = spare wall). It has ' +
+    'your bash tool. A finder sweeps an area and posts kovo-board leads; a prover settles one focused hypothesis on ' +
+    'its exact HTTP verb with a kovo.prove script (plain `kovo-run`, no flag). Areas of running ' +
+    'workers may overlap. When one attempt of a group confirms, the host posts that fact to its running ' +
     'siblings and you. ' +
-    'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none. ' +
-    'Brief one focused hypothesis: the worker reads the handler, probes its exact HTTP verb with kovo-run and ' +
-    'settles each differential with a kovo.prove script (plain `kovo-run`, no flag).',
+    'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none.',
   parameters: {
     type: 'object',
     properties: {
@@ -49,8 +50,13 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
       brief: {
         type: 'string',
         description:
-          'The hypothesis to prove or rule out on the live wire (handler, HTTP verb, personas), with concrete ' +
-          'starting points.',
+          'What to sweep, or the hypothesis to prove or rule out on the live wire (handler, HTTP verb, personas), ' +
+          'with concrete starting points.',
+      },
+      mode: {
+        type: 'string',
+        enum: [...WORKER_MODES],
+        description: 'Default: prover with a lead, else finder.',
       },
       lead: {
         type: 'integer',
@@ -79,11 +85,11 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
   name: 'wait_for_workers',
   description:
     'Block until the next swarm event (at once when one is pending or no worker is running), then return JSON ' +
-    '{wokeOn, reports, workers, openLeadCount, openLeads, idleSurface}. wokeOn lists what woke it since your ' +
-    'previous call: worker_exit, board_post (a worker board note), confirmed (a kernel confirmation) or heartbeat ' +
+    '{wokeOn, reports, workers, active_finders, active_provers, openLeadCount, openLeads, idleSurface}. wokeOn ' +
+    'lists what woke it since your previous call: worker_exit, board_post (a worker board note), confirmed (a kernel confirmation) or heartbeat ' +
     '(bounded host timer). reports are workers settled since your previous call (each frees its slot), each ' +
-    '{workerId, area, status, turns, wireHops, proves, confirmed, elapsedSec, summary}; workers are the raw live ' +
-    'counters of every running worker, each {workerId, area, status, turns, wireHops, proves, confirmed, elapsedSec} ' +
+    '{workerId, area, mode, status, turns, wireHops, proves, confirmed, elapsedSec, summary}; workers are the raw live ' +
+    'counters of every running worker, the same fields without summary ' +
     '(wireHops: host-recorded wire exchanges; proves: host-run prove rounds; confirmed: kernel ' +
     'confirmations so far). openLeadCount counts every kovo-board lead note posted so far (the host ' +
     'never marks a lead covered: judge that from reports and confirmations); openLeads lists only the leads posted ' +

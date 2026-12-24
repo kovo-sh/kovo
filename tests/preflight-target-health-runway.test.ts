@@ -60,6 +60,7 @@ function harness(ledger: Ledger, o: { proves?: number } = {}) {
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
+    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: state.proves, nonAuthz: 0 }),

@@ -12,7 +12,7 @@
  *   1. `spawn_multi_surface`: the Root's real opening turn (`renderOpeningTurn` + `renderRootBrief` +
  *      `buildRootOrientationCard` naming 4 disjoint source areas (code-graph `top dirs`), `SESSION_OPENING_TAIL.root`)
  *      with idle worker slots. Pass = >= 2 `spawn_worker` calls with pairwise disjoint `area` prefixes, every argument
- *      inside the live `spawn_worker` schema and no `lens` / `mode` (the model chooses; no host scheduling).
+ *      inside the live `spawn_worker` schema (`mode` a real worker mode) and no `lens` (no host scheduling).
  *      `spawn_single_file_control`: the same opening over a single-file repo. Pass = 0 `spawn_worker` calls.
  *   2. `slim_sdk_prove_synthesis`: the live `kovo.d.ts` (`renderKovoSdkDts`; no slim render exists on this tree) + a
  *      synthetic cross-tenant HTTP differential. Pass = the host's own `--prove` preflight
@@ -56,6 +56,7 @@ import { WHOLE_TARGET_LEASE_AREA } from '../../src/server/engine/coding-swarm/sw
 import type { SwarmFloorPersona } from '../../src/server/engine/coding-swarm/swarm-floor.ts'
 import { buildWorkerSystemPrompt } from '../../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { CODING_SWARM_BASH_PI_TOOL } from '../../src/server/engine/coding-swarm/tool-surface.ts'
+import { workerModeOf } from '../../src/server/engine/coding-swarm/worker-mode.ts'
 import {
   boardSectionTitle,
   observedSurfaceNote,
@@ -566,17 +567,23 @@ function gradeSpawn(text: string, expect: 'fan_out' | 'solo'): GraderVerdict {
   const parsed = toolCallsOf(text)
   if (parsed.kind === 'invalid') return fail('tool_calls_unparseable', parsed.detail)
   const spawns = parsed.calls.filter(c => c.name === 'spawn_worker')
-  // A lens / mode the model adds is a host-scheduling field, reported before the generic schema check.
-  const scheduled = spawns.find(c => 'lens' in c.arguments || 'mode' in c.arguments)
+  // A lens the model adds is a host-scheduling field, reported before the generic schema check.
+  const scheduled = spawns.find(c => 'lens' in c.arguments)
   if (scheduled !== undefined)
     return fail(
       'host_scheduling_field',
-      `spawn_worker carries lens / mode: ${JSON.stringify(scheduled.arguments)}`,
+      `spawn_worker carries a lens: ${JSON.stringify(scheduled.arguments)}`,
     )
   for (const call of parsed.calls) {
     const violation = schemaViolation(call)
     if (violation !== null) return fail('tool_schema_violation', violation)
   }
+  const badMode = spawns.find(c => workerModeOf(c.arguments.mode, false) === 'invalid')
+  if (badMode !== undefined)
+    return fail(
+      'tool_schema_violation',
+      `spawn_worker mode is not a worker mode: ${JSON.stringify(badMode.arguments.mode)}`,
+    )
   if (expect === 'solo')
     return spawns.length === 0
       ? { pass: true }

@@ -144,7 +144,7 @@ function poolOf(o: {
     if (group !== undefined)
       assert.equal(board.claimAttempt(workerId, area, { group, k: 4 }).kind, 'claimed')
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
-    pool.launch({ workerId, area, brief: 'prove it', lead })
+    pool.launch({ workerId, area, mode: 'prover', brief: 'prove it', lead })
   }
   const close = async (): Promise<void> => {
     run.abort()

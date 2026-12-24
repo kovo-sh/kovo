@@ -132,8 +132,9 @@ const fullFacts: RootFooterFacts = {
   budgetUsd: 10,
   spendUsd: 2.5,
   secondsLeft: 300,
-  activeChildren: 1,
-  maxChildren: 3,
+  activeChildren: 2,
+  activeModes: { finder: 1, prover: 1 },
+  maxChildren: 4,
   uncollectedReports: 1,
   provesRun: { authz: 2, nonAuthz: 1 },
   confirmed: { authz: 1, nonAuthz: 0 },
@@ -191,12 +192,12 @@ describe('typed Root footer legend + delta footer', () => {
       `${spent.slice(0, spent.indexOf(' active_children='))} idle_worker_slots=2 ${PROVES} dirs_touched=1/2 ${STANDING}`,
     )
     const changed = renderRootFooterDelta(
-      renderRootFooter({ ...fullFacts, activeChildren: 2, unproved2xxOps: 0 }),
+      renderRootFooter({ ...fullFacts, activeChildren: 3, unproved2xxOps: 0 }),
       first.state,
     )
     assert.equal(
       changed.text,
-      `${left} active_children=2 idle_worker_slots=1 ${PROVES} dirs_touched=1/2 ${STANDING} unproved_2xx_ops=none`,
+      `${left} active_children=3 idle_worker_slots=1 ${PROVES} dirs_touched=1/2 ${STANDING} unproved_2xx_ops=none`,
     )
     // A fresh baseline (checkpoint reset) renders every segment again.
     assert.equal(renderRootFooterDelta(footer, FRESH_ROOT_FOOTER).text, first.text)
@@ -208,6 +209,8 @@ test('wait_for_workers documents every SwarmWaitResult field', () => {
     wokeOn: true,
     reports: true,
     workers: true,
+    active_finders: true,
+    active_provers: true,
     openLeadCount: true,
     openLeads: true,
     idleSurface: true,

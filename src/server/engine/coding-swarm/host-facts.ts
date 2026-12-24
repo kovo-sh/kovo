@@ -8,6 +8,8 @@
 export type RootFooterKey =
   | 'left'
   | 'active_children'
+  | 'active_finders'
+  | 'active_provers'
   | 'idle_worker_slots'
   | 'max_children'
   | 'uncollected_reports'
@@ -40,6 +42,8 @@ export type RootFooterKey =
 const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   left: '$<usd> (<pct>%) / <sec>s budget and seconds left (host notices only)',
   active_children: 'running sub-workers',
+  active_finders: 'finders among them',
+  active_provers: 'provers among them',
   idle_worker_slots: 'max_children minus active_children',
   max_children: 'live sub-worker ceiling',
   uncollected_reports: 'settled reports wait_for_workers has not delivered',

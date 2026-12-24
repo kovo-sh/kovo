@@ -42,6 +42,7 @@ function harness(init: Partial<State> = {}) {
     isRunning: () => state.active > 0,
     stopWorker: () => 'not_running',
     activeChildren: () => state.active,
+    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => state.uncollected,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 1, nonAuthz: 0 }),

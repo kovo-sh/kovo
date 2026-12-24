@@ -35,6 +35,7 @@ import {
 import type { RouteLedgerCoverage, RouteLedgerTally, RouteStrataGap } from './swarm-route-ledger.ts'
 import type { SwarmBoardEvent } from './swarm-board.ts'
 import type { ThrashRoute } from './root-route-probe-coverage.ts'
+import type { WorkerModeCounts } from './worker-mode.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
 export const isDisposition = (v: unknown): v is TerminalDisposition =>
@@ -156,6 +157,8 @@ export interface RootFooterFacts {
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
   readonly activeChildren: number
+  /** The running sub-workers by mode (`active_finders`, `active_provers`). */
+  readonly activeModes: WorkerModeCounts
   readonly maxChildren: number
   /** Settled sub-worker reports `wait_for_workers` has not delivered yet (`uncollected_reports`). */
   readonly uncollectedReports: number
@@ -283,7 +286,7 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
 /**
- * The footer's segments in render order. Elided segments (`uncollected_reports`, `transport_error_unresolved`, `reject_split`, `status_403`,
+ * The footer's segments in render order. Elided segments (`active_finders`, `active_provers`, `uncollected_reports`, `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `unprobed_route_families`, `unproved_2xx_ops`, `untested_strata_ops`,
  * `unprobed_routes`, `unprobed_write_routes`, `notfound_only_routes`, `no_write_sibling`, `prove_thrash_max`) are lossless `0`s / `none` (`route_coverage` is elided with all of
  * them and every source directory touched, or before the first spill). `proves_run`, `dirs_touched` (`0/0` on a black-box
@@ -297,6 +300,8 @@ function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   return [
     { key: 'left', text: renderRunway(f) },
     { key: 'active_children', text: `active_children=${f.activeChildren}` },
+    ...counted('active_finders', f.activeModes.finder),
+    ...counted('active_provers', f.activeModes.prover),
     {
       key: 'idle_worker_slots',
       text: `idle_worker_slots=${Math.max(0, f.maxChildren - f.activeChildren)}`,

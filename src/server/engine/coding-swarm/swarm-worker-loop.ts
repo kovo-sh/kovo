@@ -15,7 +15,7 @@
  *     board view before its next turn, in the same session (its KV-cached prefix stays byte-identical). One no turn of
  *     the child read before it settled is listed in its report (`undelivered_messages=#N`), never silently dropped.
  *   - `wait()` wakes on ANY swarm event — a child exits, posts to the board, or a finding is confirmed — or a physical
- *     heartbeat, never on a board event the Root's latest turn already read (`SwarmBoard.reads`), and returns raw per-child facts `{ workerId, area, status, turns, wireHops, proves, confirmed,
+ *     heartbeat, never on a board event the Root's latest turn already read (`SwarmBoard.reads`), and returns raw per-child facts `{ workerId, area, mode, status, turns, wireHops, proves, confirmed,
  *     elapsedSec }` (host-counted at the child's own runtime / board seams, never model claims), plus the board's
  *     `openLeadCount` (every `kovo-board lead` note) plus the delta `openLeads` posted since the previous wake
  *     (`boardLeadRows`; a surfaced non-empty delta counts `root.host_facts_injected`).
@@ -69,6 +69,7 @@ import {
 } from './types.ts'
 import { AttemptGroupForks } from './worker-prefix-fork.ts'
 import { runMinimalCodingWorker } from './worker-loop.ts'
+import { countWorkerModes, type WorkerMode, type WorkerModeCounts } from './worker-mode.ts'
 import { withWorkerIdentity } from './seam-worker-identity.ts'
 import type {
   MinimalSwarmRuntime,
@@ -239,6 +240,7 @@ export type SwarmWorkerStatus =
 export interface SwarmWorkerFacts {
   readonly workerId: string
   readonly area: string
+  readonly mode: WorkerMode
   readonly status: SwarmWorkerStatus
   readonly turns: number
   /** Host-recorded wire exchanges: direct broker sends + explore-round exchanges + non-dry-run prove timelines. */
@@ -259,6 +261,9 @@ export interface SwarmWaitResult {
   readonly wokeOn: readonly SwarmWakeReason[]
   readonly reports: readonly SwarmWorkerReport[]
   readonly workers: readonly SwarmWorkerFacts[]
+  /** The `workers` by mode, under the Root footer's own keys. */
+  readonly active_finders: number
+  readonly active_provers: number
   /** Every `kovo-board lead` note on the board (the host never marks one covered or settled). */
   readonly openLeadCount: number
   /** Only the lead notes posted since the previous `wait()` that no Root turn has read (`boardLeadRows`, board order). */
@@ -355,6 +360,11 @@ export class SwarmWorkerPool {
   /** Running sub-workers (the Root's `active_children`). */
   get busy(): number {
     return this.running.size
+  }
+
+  /** Running sub-workers by mode (the Root's `active_finders` / `active_provers`). */
+  activeModes(): WorkerModeCounts {
+    return countWorkerModes([...this.running].map(w => w.spec.mode))
   }
 
   /** Settled sub-worker reports the next `wait()` delivers (the Root's `uncollected_reports`). */
@@ -489,7 +499,9 @@ export class SwarmWorkerPool {
     const openLeads = leads.filter(l => l.seq > seen)
     this.lastOpenLeadsBoardSeq = board.cursor
     if (openLeads.length > 0) this.o.counter('root.host_facts_injected')
-    return { wokeOn, reports, workers: this.activeFacts(), openLeadCount, openLeads }
+    const { finder: active_finders, prover: active_provers } = this.activeModes()
+    const workers = this.activeFacts()
+    return { wokeOn, reports, workers, active_finders, active_provers, openLeadCount, openLeads }
   }
 
   /** Facts of every running sub-worker. */
@@ -700,8 +712,8 @@ export class SwarmWorkerPool {
   private facts(w: PoolWorker): SwarmWorkerFacts {
     const elapsedSec = Math.round(((w.endedMs ?? this.runtime.wallNow()) - w.startedMs) / 1000)
     const { status, turns, wireHops, proves, confirmed } = w
-    const { workerId, area } = w.spec
-    return { workerId, area, status, turns, wireHops, proves, confirmed, elapsedSec }
+    const { workerId, area, mode } = w.spec
+    return { workerId, area, mode, status, turns, wireHops, proves, confirmed, elapsedSec }
   }
 
   private report(w: PoolWorker): SwarmWorkerReport {

@@ -177,6 +177,7 @@ function rootOver(ledger: SwarmRouteLedger, o: { active: number; thrash: readonl
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => o.active,
+    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async (_waitSec, idleSurface) => {
       const surface = idleSurface()

@@ -231,7 +231,8 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
   root:
     'If your orientation card lists multiple disjoint areas and idle_worker_slots > 0, make THIS turn several ' +
-    'spawn_worker calls (one disjoint area each) with no bash read first.',
+    'spawn_worker calls (one disjoint area each, mode finder) with no bash read first; then spawn a prover per ' +
+    'kovo-board lead worth proving.',
   child_verify:
     'Act on your brief now: probe your area live with kovo-run, or prove a differential a round shows with kovo.prove.',
 }
