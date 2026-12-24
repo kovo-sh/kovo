@@ -143,5 +143,8 @@ test('an unwritable backlog row still settles the escalation once, with the row 
   const says = f.says.length
   assert.deepEqual(f.sweep(), []) // the next tick records nothing new
   assert.equal(f.ledger().length, 1)
-  assert.deepEqual(f.says.slice(says).filter(l => /ORPHAN_REPAIR_(?:FAILED|ESCALATED)/.test(l)), [])
+  assert.deepEqual(
+    f.says.slice(says).filter(l => /ORPHAN_REPAIR_(?:FAILED|ESCALATED)/.test(l)),
+    [],
+  )
 })

@@ -620,9 +620,18 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
     const at = new Date(nowMs).toISOString()
     const sha = entry.sha.slice(0, 12)
     const leaseGlobs = entry.lease?.globs ?? []
-    const row = fileEscalationRow({ repo, env, branch: entry.branch, sha: entry.sha, leaseGlobs, decision: d, at })
+    const row = fileEscalationRow({
+      repo,
+      env,
+      branch: entry.branch,
+      sha: entry.sha,
+      leaseGlobs,
+      decision: d,
+      at,
+    })
     const item = row.kind === 'filed' ? row.id : 'none'
-    const message = row.kind === 'unwritable' ? `${d.detail} (backlog row not written: ${row.error})` : d.detail
+    const message =
+      row.kind === 'unwritable' ? `${d.detail} (backlog row not written: ${row.error})` : d.detail
     withQueue(file, q => {
       const e = q.entries.find(x => x.branch === entry.branch)
       if (!e || e.orphanRepairPendingSha !== entry.sha) return
