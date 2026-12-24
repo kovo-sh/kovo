@@ -145,7 +145,7 @@ describe('Root untouched-surface raw facts', () => {
     )
   })
 
-  it('route families use the shared extractRouteFamily key; any settled prove names its family', () => {
+  it('route families use the shared extractRouteFamily key; only a settled prove names its family', () => {
     const d = mkdtempSync(join(tmpdir(), 'cov-facts-'))
     dirs.push(d)
     const ledger = new SwarmRouteLedger({
@@ -173,13 +173,16 @@ describe('Root untouched-surface raw facts', () => {
       plane: d,
     })
     assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders/lines', '/api/users'])
-    // A non-settling (transient) prove still probed its family.
+    // A transient GET prove judged nothing: its family stays open until a verdict settles it.
     const input = { oracle: 'cross_tenant_read', opId: 'GET /api/users/12' }
     ledger.settleProve(proveDispositionOf(input, { confirmed: false, errorClass: 'http_error' }))
+    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders/lines', '/api/users'])
+    const settled = { confirmed: false, reasonCode: 'not_applicable' } as const
+    ledger.settleProve(proveDispositionOf(input, settled))
     assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders/lines'])
     // pmr-d3601acfd455: a prove opId written with a non-`:id` placeholder syntax probes the wire-observed family.
     const braced = { oracle: 'cross_tenant_read', opId: 'GET /api/orders/{orderId}/lines' }
-    ledger.settleProve(proveDispositionOf(braced, { confirmed: false, errorClass: 'http_error' }))
+    ledger.settleProve(proveDispositionOf(braced, settled))
     assert.deepEqual(ledger.unprobedRouteFamilies(), [])
   })
 

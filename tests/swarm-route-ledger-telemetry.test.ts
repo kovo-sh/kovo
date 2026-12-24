@@ -131,7 +131,7 @@ const settle = (ledger: SwarmRouteLedger, opId: string, reasonCode: string) => {
 }
 
 describe('(a) refused or gap-ended writes stay unprobed', () => {
-  test('401 / 403 / 404 / 422 never retire a write; a 2xx does; any answer retires a read', () => {
+  test('401 / 403 / 404 / 422 never retire a write; a 2xx does; a live 403 retires a read', () => {
     const { ledger, round } = harness()
     ledger.seedDeclaredRoutes([
       declared('POST', '/api/notes'),

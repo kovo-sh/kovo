@@ -6,7 +6,7 @@
  * unsent `DELETE /x/{id}` or `PATCH /x/{id}`, and a read-only view with no discovered write method has none.
  */
 import { extractRouteFamily, normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
-import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 
 /** The method of one `METHOD /template[ oracle]` op. */
 const methodOf = (op: string): string => op.slice(0, Math.max(0, op.indexOf(' ')))
@@ -27,12 +27,9 @@ export const opShapeOf = (op: string): string => normalizeRouteShape(templateOf(
 export const isLiveWriteFoothold = (op: string, strata2xx: readonly string[]): boolean =>
   strata2xx.length === 1 && isStateChangingOp(op) && opShapeOf(op).split('/').includes('{id}')
 
-/**
- * Method-class route family key (`read /x` / `write /x`): a read prove or read thrash on a family never retires or
- * outweighs the unsent state-changing methods on the same resource.
- */
-export const methodClassFamilyOf = (method: string, template: string): string =>
-  `${isStateChangingMethod(method) ? 'write' : 'read'} ${extractRouteFamily(template, undefined)}`
+/** Exact-method route family key (`PATCH /x`): a settled `GET` or `POST` never retires the family's `DELETE`. */
+export const methodFamilyOf = (method: string, template: string): string =>
+  `${canonicalMethod(method)} ${extractRouteFamily(template, undefined)}`
 
 /** The shapes a read on `template` shares write siblings with: its own and, for a collection, its `/{id}` item. */
 export function writeSiblingShapesOf(template: string): readonly string[] {
@@ -50,14 +47,21 @@ export function unsentWriteSiblingsOf(
   return unprobedRoutes.filter(op => isStateChangingOp(op) && shapes.has(opShapeOf(op)))
 }
 
+/** Live wire statuses that attest a route exists (`2xx`, RFC 9110 `401` / `403`); a `404` never does. */
+export const isLiveRouteStatus = (status: number): boolean =>
+  (status >= 200 && status < 300) || status === 401 || status === 403
+
 /**
- * Whether the wire answers of an explored route retire it from `unprobedRoutes`: any answer retires a read, but a
- * state-changing route every sighting of which was a `4xx` (a malformed body, a refused persona, a missing id) never
- * reached its effect, so it stays owed.
+ * Whether the wire answers of an explored route retire it from `unprobedRoutes`. A read needs one live answer or a
+ * redirect: a missing id, a malformed query or a crash read nothing. A state-changing route every sighting of which was a
+ * `4xx` (a malformed body, a refused persona, a missing id) never reached its effect, so it stays owed.
  */
-export const wireRetiresRoute = (e: ObservedRouteEntry): boolean =>
-  !isStateChangingMethod(e.method) ||
-  [...e.sightings.values()].some(s => s.status < 400 || s.status >= 500)
+export const wireRetiresRoute = (e: ObservedRouteEntry): boolean => {
+  const write = isStateChangingMethod(e.method)
+  return [...e.sightings.values()].some(({ status }) =>
+    write ? status < 400 || status >= 500 : status < 400 || isLiveRouteStatus(status),
+  )
+}
 
 /** One wire-observed `GET` id route with no state-changing method sent on its shape (a `RouteStrataGap` row). */
 export interface ObservedReadOnlyIdRouteGap {
