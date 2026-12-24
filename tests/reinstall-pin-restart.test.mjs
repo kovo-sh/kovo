@@ -9,9 +9,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { labBootFixes } from '../packages/cli/src/setup-jobs.mjs'
-import { enableLocalLab, readState, resolveStackConfig, startStack, writeState } from '../packages/cli/src/stack.mjs'
+import {
+  enableLocalLab,
+  readState,
+  resolveStackConfig,
+  startStack,
+  writeState,
+} from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
-import { DEFAULT_IMAGE_TAG, DEFAULT_KOVO_IMAGE, KOVO_IMAGE_REPOSITORY } from '../packages/cli/src/version.mjs'
+import {
+  DEFAULT_IMAGE_TAG,
+  DEFAULT_KOVO_IMAGE,
+  KOVO_IMAGE_REPOSITORY,
+} from '../packages/cli/src/version.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 
 const OLD_TAG = 'sha-a7af711'
@@ -34,10 +44,13 @@ async function reinstalled(t) {
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
   const labels = image => {
     const isPin = image === DEFAULT_KOVO_IMAGE && !docker.mislabeled
-    return JSON.stringify(isPin ? { [VERSION_LABEL]: DEFAULT_IMAGE_TAG } : { [REVISION_LABEL]: OLD_REVISION })
+    return JSON.stringify(
+      isPin ? { [VERSION_LABEL]: DEFAULT_IMAGE_TAG } : { [REVISION_LABEL]: OLD_REVISION },
+    )
   }
   const runner = async (_command, args, options) => {
-    if (args[0] === 'version') return ok(JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }))
+    if (args[0] === 'version')
+      return ok(JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }))
     if (args[0] === 'compose') {
       if (args.includes('version')) return ok('v2.29.1\n')
       if (args.includes('ps')) return ok('kovoid\n')
@@ -47,7 +60,8 @@ async function reinstalled(t) {
       }
       return ok()
     }
-    if (args[0] === 'inspect') return ok(labels(args.at(-1) === 'kovoid' ? docker.image : args.at(-1)))
+    if (args[0] === 'inspect')
+      return ok(labels(args.at(-1) === 'kovoid' ? docker.image : args.at(-1)))
     return ok()
   }
   const host = {
@@ -66,7 +80,10 @@ async function reinstalled(t) {
     loadImages: async () => {},
   }
   const cli = (args, more = {}) => h.cli(args, { ...host, setup: { ...setup, ...more } })
-  const ctx = withEngine({ ...createContext({ ...host, env: {}, homedir: h.home, platform: 'linux' }), request: host.request })
+  const ctx = withEngine({
+    ...createContext({ ...host, env: {}, homedir: h.home, platform: 'linux' }),
+    request: host.request,
+  })
   return { ...h, docker, cli, ctx }
 }
 
@@ -115,10 +132,10 @@ test('a refused server image names no override, and its fix is the first remedia
   const restart = await enableLocalLab(r.ctx, r.home)
   assert.equal(restart.kind, 'failed')
   assert.doesNotMatch(restart.reason, /overrides the pin|--tag/)
-  assert.deepEqual(labBootFixes({ ...restart, kind: 'error' }).map(f => f.command), [
-    `kovo up --dir ${r.home} --pull --json`,
-    'kovo lab boot --json',
-  ])
+  assert.deepEqual(
+    labBootFixes({ ...restart, kind: 'error' }).map(f => f.command),
+    [`kovo up --dir ${r.home} --pull --json`, 'kovo lab boot --json'],
+  )
   assert.equal(r.docker.ups, 0, 'the refused image never starts')
 })
 
