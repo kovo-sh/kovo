@@ -289,7 +289,10 @@ const scriptedSpanModel = (verdict: Scenario['spanClaim']): SwarmLlmPort => ({
         function: {
           name: 'report_span_check',
           arguments: JSON.stringify({
-            contradictions: verdict === 'consistent' ? '' : 'The cited lines show another branch.',
+            contradictions:
+              verdict === 'consistent'
+                ? []
+                : [{ claim: 'violationCase', evidence: 'The cited lines show another branch.' }],
             verdict,
           }),
         },

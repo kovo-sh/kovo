@@ -196,10 +196,11 @@ const sourceVerdict = (
       { ...GUARD, role: 'restriction' },
     ],
   })
-const spanReport = (contradictions = ''): MockReply =>
+const spanReport = (evidence = ''): MockReply =>
   call('report_span_check', {
-    contradictions,
-    verdict: contradictions === '' ? 'consistent' : 'contradicted',
+    contradictions:
+      evidence === '' ? [] : [{ claim: 'The cited lines carry the claim.', evidence }],
+    verdict: evidence === '' ? 'consistent' : 'contradicted',
   })
 const openVerdict = (): MockReply =>
   call('submit_verdict', {
@@ -1074,7 +1075,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       })
     const brief = {
       leadId: 'lead',
-      system: sourceReviewerSystemPromptOf({ kind: 'offline' }),
+      system: sourceReviewerSystemPromptOf({ kind: 'offline' }, WRITE_PREMISE.scope),
       caseFile: '',
       verdictTool: submitVerdictTool({ labels: LABELS, ...WRITE_PREMISE }),
       labels: LABELS,

@@ -3,6 +3,7 @@
  * Re-exported by `worker-loop.ts`, its historical home.
  */
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
+import type { TurnToolChoice } from '../../runtime/llm/forced-tool-choice.ts'
 import type { AssistantReasoning } from '../engine-contracts.ts'
 
 /** `true` for a typed provider context-length rejection (`context_overflow`, HTTP 400); never message matching. */
@@ -40,7 +41,7 @@ export interface SwarmLlmToolDef {
 export interface SwarmLlmRequest {
   readonly messages: readonly SwarmLlmMessage[]
   readonly tools?: readonly SwarmLlmToolDef[]
-  readonly toolChoice?: 'auto' | 'none' | 'required'
+  readonly toolChoice?: TurnToolChoice
   /**
    * The append-only conversation this request extends (`id` changes on every checkpoint reset) and its 0-based turn:
    * the seam port keys provider sessions, KV-prefix guarding and failover stickiness on it.

@@ -28,8 +28,8 @@ import {
   type DefenseCaseDoc,
 } from './case-file.ts'
 import type { PostRunExchange } from './post-run-exchanges.ts'
-import { MASKED_SOURCE_MARK } from './span-attestor.ts'
-import type { CitationRole, SourceReviewFacts } from './verdict-facts-shared.ts'
+import { ATTRIBUTE_OR_COMMENT_MARK, MASKED_SOURCE_MARK } from './span-attestor.ts'
+import type { CitationRole, FactScope, SourceReviewFacts } from './verdict-facts-shared.ts'
 
 /** One cited span as the check sees it: its location, what it is cited for, and its committed lines, non-executable text masked. */
 export interface SpanClaimSpan {
@@ -78,6 +78,8 @@ export type SpanClaimReview =
 /** The reply's prose and its five structured facts, each checked against the cited bytes, the probe and the steelman. */
 export interface SpanClaimCheckInput extends SourceReviewFacts {
   readonly review: SpanClaimReview
+  /** Whether the reviewed class is an access-control class (the host's own `VerdictOffer.scope`). */
+  readonly scope: FactScope
   readonly violationCase: string
   readonly steelmanDefense: string
   readonly citedSpans: readonly SpanClaimSpan[]
@@ -146,13 +148,21 @@ const REPORT_KEYS: readonly string[] = ['contradictions', 'verdict']
 export const SPAN_CLAIM_TOOL = Object.freeze({
   name: SPAN_CLAIM_TOOL_NAME,
   description:
-    'Report whether the CLAIMS contradict the CITED SPANS or the PROBE. Write contradictions first (each one quotes ' +
-    'the claim and the exact bytes or probe field it contradicts; the empty string when none), then the verdict. A ' +
-    'consistent verdict with a non-empty contradictions text is discarded.',
+    'Report whether the CLAIMS contradict the CITED SPANS or the PROBE. List contradictions first (each ' +
+    'one quotes the claim and, as evidence, the exact bytes or probe field it contradicts; [] when none), then the ' +
+    'verdict. A consistent verdict with a non-empty contradictions list is discarded.',
   parameters: {
     type: 'object',
     properties: {
-      contradictions: { type: 'string' },
+      contradictions: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { claim: { type: 'string' }, evidence: { type: 'string' } },
+          required: ['claim', 'evidence'],
+          additionalProperties: false,
+        },
+      },
       verdict: { type: 'string', enum: [...VERDICTS] },
     },
     required: [...REPORT_KEYS],
@@ -160,8 +170,24 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
   },
 })
 
-/** The check's system prompt (fresh context: no case file, no label, no attorney conversation). */
-export const SPAN_CLAIM_SYSTEM_PROMPT = `\
+/** What an `executable_production_code` requirement needs from the cited spans, per scope (the prompt's one scoped clause). */
+const requirementClauseOf = (scope: FactScope): string => {
+  switch (scope) {
+    case 'access_control':
+      return `when requirementBasis is
+executable_production_code yet no cited span holds executable code that establishes the check;`
+    case 'not_access_control':
+      return `when requirementBasis is
+executable_production_code yet no cited span holds executable code that carries the untrusted input into the sink or
+breaks the invariant violationCase names, or a cited line sanitizes, validates or parameterizes that input before it
+(no caller check is needed for this class: its absence is not a contradiction);`
+    default:
+      return assertNever(scope, 'FactScope')
+  }
+}
+
+/** The check's system prompt for one scope (fresh context: no case file, no label, no attorney conversation). */
+const spanClaimPromptOf = (scope: FactScope): string => `\
 You check a code reviewer's factual claims against the evidence they rest on. You receive:
   CLAIMS: the reviewer's violationCase and steelmanDefense (prose) and five closed facts: platformGlobalAuthority
   (whether the executed branch checks a platform-global authority flag, and whether this actor holds it),
@@ -170,7 +196,9 @@ You check a code reviewer's factual claims against the evidence they rest on. Yo
   that the check is needed). not_applicable means the class is not an access-control class;
   CITED SPANS: the committed source lines the reviewer cited (path, numbered lines), each with its role: unguarded_path
   (the code that runs without the check) or restriction (the code that establishes it). The host replaced comments and
-  docstrings with ${MASKED_SOURCE_MARK}: masked text is not executable and neither supports nor contradicts a claim;
+  docstrings with ${MASKED_SOURCE_MARK}: masked text is not executable and neither supports nor contradicts a claim.
+  A line tagged ${ATTRIBUTE_OR_COMMENT_MARK} is shown verbatim: an attribute in some languages, a comment in others. It can
+  contradict a claim that the code below it has no guard, but alone it never establishes a restriction;
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
   each step's slot, party, method, path, status and body, the probe included), refusals naming the probed object
   (probedObjectDenials: each refused request names the probed object), refusals of OTHER objects
@@ -197,13 +225,19 @@ static defaults or metadata; when restrictionBasis is same_entity_read_restricte
 different entity or only writes; when restrictionBasis is same_entity_same_operation_restricted yet the PROBE is a read, or
 every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
 unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
-delete or decision guard cited against a create, including a create inside a container); when requirementBasis is
-executable_production_code yet no cited span holds executable code that establishes the check; when it calls a lower or unknown refusedRank an equal-or-higher-ranked refusal; or
+delete or decision guard cited against a create, including a create inside a container); ${requirementClauseOf(scope)} \
+when it calls a lower or unknown refusedRank an equal-or-higher-ranked refusal; or
 when it rests a restriction or denial at probe time on a POST-RUN request, or presents one as recorded by the scan (a
 claim that only mentions a POST-RUN request as a later observation is not contradicted).
+steelmanDefense is a required counterargument: a hypothetical defense it raises and the CITED SPANS refute is NOT a
+contradiction. Only its factual concession that a real guard, filter, configuration or deliberate open override applies
+to the executed branch contradicts the violation.
 Report consistent otherwise. Judge literal facts only, never whether the reviewer's conclusion is right, and never treat
 a claim about code outside the cited lines as contradicted merely because those lines do not show it. Call
 ${SPAN_CLAIM_TOOL_NAME} exactly once.`
+
+/** The access-control prompt (every sealed effect of an access-control class). */
+export const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimPromptOf('access_control')
 
 /** Added for a source-only review: nothing on the wire backs the claims, so the cited lines must carry them alone. */
 const SOURCE_ONLY_CLAIM_RULES = `\
@@ -215,16 +249,18 @@ code does or returns is then checked against the CITED SPANS only. Also report c
     caller class on the SAME entity or underlying record type;
   - executedBranchPolicy is restricted_or_bypassed yet the cited lines grant this caller the access (a role, scope,
     membership, share, token or visibility rule);
-  - steelmanDefense concedes that a guard, filter or configuration stops the defect, or that the access is intended;
+  - steelmanDefense concedes as fact that a real guard, filter or configuration on the executed branch stops the defect, or
+    that the access is intended (a hypothetical defense it raises and the cited lines refute is NOT a contradiction);
   - a POST-RUN request for the claimed operation was refused where violationCase says it is served.`
 
-/** The check's system prompt for one kind of review. */
-export function spanClaimSystemPromptOf(review: SpanClaimReview): string {
+/** The check's system prompt for one kind of review and one fact scope. */
+export function spanClaimSystemPromptOf(review: SpanClaimReview, scope: FactScope): string {
+  const prompt = scope === 'access_control' ? SPAN_CLAIM_SYSTEM_PROMPT : spanClaimPromptOf(scope)
   switch (review.kind) {
     case 'sealed_effect':
-      return SPAN_CLAIM_SYSTEM_PROMPT
+      return prompt
     case 'source_only':
-      return `${SPAN_CLAIM_SYSTEM_PROMPT}\n${SOURCE_ONLY_CLAIM_RULES}`
+      return `${prompt}\n${SOURCE_ONLY_CLAIM_RULES}`
     default:
       return assertNever(review, 'SpanClaimReview')
   }
@@ -266,6 +302,20 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
+/** The listed contradictions as `claim -> evidence` lines, or `null` when any entry is malformed. */
+function contradictionLinesOf(raw: unknown): readonly string[] | null {
+  if (!Array.isArray(raw)) return null
+  const lines: string[] = []
+  for (const entry of raw as readonly unknown[]) {
+    if (!isRecord(entry)) return null
+    const { claim, evidence, ...unexpected } = entry
+    if (typeof claim !== 'string' || typeof evidence !== 'string') return null
+    if (Object.keys(unexpected).length > 0) return null
+    lines.push(`${claim.trim()} -> ${evidence.trim()}`)
+  }
+  return lines
+}
+
 /** Fail-closed decode of one `report_span_check` call's raw arguments. */
 export function decodeSpanClaimReport(rawArguments: string): SpanClaimFinding {
   let raw: unknown
@@ -278,21 +328,20 @@ export function decodeSpanClaimReport(rawArguments: string): SpanClaimFinding {
   const extra = Object.keys(raw).find(k => !REPORT_KEYS.includes(k))
   if (extra !== undefined) return { kind: 'unverifiable', detail: `unexpected key ${extra}` }
   const { contradictions, verdict } = raw
-  if (typeof contradictions !== 'string')
-    return { kind: 'unverifiable', detail: 'contradictions not a string' }
+  const listed = contradictionLinesOf(contradictions)
+  if (listed === null)
+    return { kind: 'unverifiable', detail: 'contradictions not a list of { claim, evidence }' }
+  const detail = listed.join('; ')
   const chosen = VERDICTS.find(v => v === verdict)
   if (chosen === undefined) return { kind: 'unverifiable', detail: `verdict ${String(verdict)}` }
   switch (chosen) {
     case 'consistent':
       // A report that names a contradiction and still says `consistent` contradicts itself: it verifies nothing.
-      return contradictions.trim() === ''
+      return listed.length === 0
         ? { kind: 'consistent' }
-        : {
-            kind: 'unverifiable',
-            detail: `consistent verdict with contradictions: ${contradictions.trim()}`,
-          }
+        : { kind: 'unverifiable', detail: `consistent verdict with contradictions: ${detail}` }
     case 'contradicted':
-      return { kind: 'contradicted', detail: contradictions.trim() || '(no detail)' }
+      return { kind: 'contradicted', detail: detail || '(no detail)' }
     default:
       return assertNever(chosen, 'SpanClaimVerdict')
   }

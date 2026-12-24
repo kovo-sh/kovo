@@ -34,11 +34,17 @@ export {
 /** What replaces non-executable source text (comments, docstrings) in `SourceLiveness.maskedLines`. */
 export const MASKED_SOURCE_MARK = '[masked]'
 
+/** What tags a shown line-leading `#[`: an attribute in some grammars, a comment in others (never a live line). */
+export const ATTRIBUTE_OR_COMMENT_MARK = '[attribute or comment]'
+
 /** One liveness grammar over one whole file (index `i` = line `i + 1` in both views). */
 export interface SourceLiveness {
   /** Whether each line holds executable source. */
   readonly liveLines: (path: string, text: string) => readonly boolean[]
-  /** Each line's executable text; a line that lost comment or docstring text ends with `MASKED_SOURCE_MARK`. */
+  /**
+   * Each line's executable text; a line that lost comment or docstring text ends with `MASKED_SOURCE_MARK`, and a shown
+   * line-leading `#[` carries `ATTRIBUTE_OR_COMMENT_MARK`.
+   */
   readonly maskedLines: (path: string, text: string) => readonly string[]
 }
 
@@ -110,12 +116,28 @@ const sha256Hex = (data: string | Buffer): string => createHash('sha256').update
 const git = (repo: PinnedRepo, args: readonly string[]): Buffer =>
   gitRun(['--git-dir', repo.gitDir, ...args])
 
+/**
+ * `path` without the ONE leading prefix `rg` prints for a file under the reviewer's `/repos` (the mount itself, or `./`
+ * from inside it); whatever remains still passes every check of `jailedPath`.
+ */
+function repoRelativeOf(path: string): string {
+  if (path.startsWith('/repos/')) return path.slice('/repos/'.length)
+  return path.startsWith('./') ? path.slice('./'.length) : path
+}
+
 /** The lexical jail: a normalized repo-relative POSIX path, else `null` (escape / secret / malformed). */
 function jailedPath(path: string): string | null {
-  if (path === '' || path.includes('\0') || path.includes('\\') || posix.isAbsolute(path))
+  const relative = repoRelativeOf(path)
+  if (
+    relative === '' ||
+    relative.includes('\0') ||
+    relative.includes('\\') ||
+    posix.isAbsolute(relative)
+  )
     return null
-  const normalized = posix.normalize(path)
-  if (normalized !== path || normalized === '.' || normalized.split('/').includes('..')) return null
+  const normalized = posix.normalize(relative)
+  if (normalized !== relative || normalized === '.' || normalized.split('/').includes('..'))
+    return null
   return isSecretWorkspacePath(normalized) ? null : normalized
 }
 

@@ -257,7 +257,10 @@ const evalSpec = {
     {
       id: 'source-reviewer-offline-inline',
       label: 'production offline source-reviewer prompt + inline-source single-turn note',
-      systemPrompt: [sourceReviewerSystemPromptOf({ kind: 'offline' }), HARNESS_NOTE].join('\n\n'),
+      systemPrompt: [
+        sourceReviewerSystemPromptOf({ kind: 'offline' }, 'access_control'),
+        HARNESS_NOTE,
+      ].join('\n\n'),
       promptCard: '',
     },
   ],

@@ -34,7 +34,8 @@ const UNSUPPORTED_PARAM_NAMING_REASONING_RE = /\b(?:unsupported|unrecognized|unk
 /** `'reasoning.effort' is not supported with this model`, `reasoning_effort is not supported`, ... */
 const REASONING_NOT_SUPPORTED_RE = /\breasoning(?:[._](?:effort|summary))?['"`]?\s+(?:is\s+)?(?:not\s+supported|unsupported|not\s+allowed)\b/i
 
-function capabilityKey(settings: CapabilitySettings): string {
+/** The `(endpoint, model)` pair a wire capability is remembered under. */
+export function capabilityKey(settings: Pick<CapabilitySettings, 'endpoint' | 'model'>): string {
   return `${settings.endpoint.trim().replace(/\/+$/, '').toLowerCase()}\u0000${settings.model.trim()}`
 }
 

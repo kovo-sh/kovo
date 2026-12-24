@@ -12,6 +12,7 @@ import type {
 } from '../core/ports/kovo-scan-runtime.ts'
 import type { JarLineage } from '../core/ports/kernel-host-ports.ts'
 import type { NamedSecret } from '../redact.ts'
+import type { TurnToolChoice } from '../runtime/llm/forced-tool-choice.ts'
 import type { CrownJewelAsset, SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from './provider-circuit-breaker.ts'
 import type { PrincipalScopePolicy } from './proxy-grid.ts'
@@ -163,6 +164,8 @@ export interface Option7TurnRequest {
   readonly turn: number
   readonly messages: readonly ContextMessage[]
   readonly toolNames: readonly string[]
+  /** Whether this turn must call a tool (absent = `auto`, the wire default). */
+  readonly toolChoice?: TurnToolChoice
   readonly role?: 'tactical' | 'reasoning'
   readonly signal?: AbortSignal
   readonly settlesResults?: boolean

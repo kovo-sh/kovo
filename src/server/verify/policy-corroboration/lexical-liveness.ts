@@ -11,10 +11,15 @@
  *   - inside a prose document (Markdown / plain text / reStructuredText / AsciiDoc): no line of prose is executable.
  * Lexical only: zero call-graph or reachability analysis, so a Spring annotation, a Django decorator, a YAML policy
  * key, or a SQL grant line stays live exactly like a JS guard call. Masking more is the fail-closed direction: a live
- * `#[attr]` or `--flag` line only rejects the citation, never mints a Judged verdict.
+ * `#[attr]` or `--flag` line only rejects the citation, never mints a Judged verdict. `maskedLines` still SHOWS a
+ * line-leading `#[` line, tagged `ATTRIBUTE_OR_COMMENT_MARK`, so the span-claim check can see a guard attribute.
  */
 import { extname } from 'node:path'
-import { MASKED_SOURCE_MARK, type SourceLiveness } from './span-attestor.ts'
+import {
+  ATTRIBUTE_OR_COMMENT_MARK,
+  MASKED_SOURCE_MARK,
+  type SourceLiveness,
+} from './span-attestor.ts'
 
 /** Prose document formats: every line is text for humans, never code the app executes. */
 // @syntactic-regex: wire-grammar IANA media-type file extensions of prose document formats — never authz / role / tenancy vocabulary
@@ -205,6 +210,11 @@ export const LEXICAL_SPAN_LIVENESS: SourceLiveness = Object.freeze({
     const masked = maskLexicalComments(text).split('\n')
     return lines.map((line, i) => {
       const kept = (masked[i] ?? '').trimEnd()
+      // `#[Attr]` opens an attribute in some grammars and a comment in others: shown, tagged, never counted live.
+      if (kept.trimStart().startsWith('#[')) {
+        const tagged = `${kept} ${ATTRIBUTE_OR_COMMENT_MARK}`
+        return kept === line.trimEnd() ? tagged : `${tagged} ${MASKED_SOURCE_MARK}`
+      }
       const shown = opensAnyGrammarComment(kept.trimStart()) ? '' : kept
       if (shown === line.trimEnd()) return line
       return shown === '' ? MASKED_SOURCE_MARK : `${shown} ${MASKED_SOURCE_MARK}`

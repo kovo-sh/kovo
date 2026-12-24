@@ -239,7 +239,7 @@ const reviewer: Brain = v => {
 
 /** The host's fresh-context check of a conviction's claims against the lines it cites: the claims above quote them. */
 const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
-  contradictions: '',
+  contradictions: [],
   verdict: 'consistent',
 })
 
