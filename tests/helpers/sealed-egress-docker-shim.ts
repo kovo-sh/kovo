@@ -56,6 +56,8 @@ export interface ShimContainer {
   readonly ownNetwork?: string
   /** When its current start began; another value is another start. */
   readonly startedAt?: string
+  /** What it exited with (0 when omitted). */
+  readonly exitCode?: number
   /** How often its restart policy started it again (0 when omitted). */
   readonly restartCount?: number
 }
@@ -137,7 +139,7 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
     RestartCount: c.restartCount ?? 0,
     State: {
       ...{ Status: c.state, Running: running || restarting, Restarting: restarting },
-      ...{ ExitCode: 0, Pid: 0, StartedAt: c.startedAt ?? '2026-01-01T00:00:00Z' },
+      ...{ ExitCode: c.exitCode ?? 0, Pid: 0, StartedAt: c.startedAt ?? '2026-01-01T00:00:00Z' },
     },
     Config: {
       ...{ Image: c.image, Env: c.env, Labels: labelsOf(c), User: '1000:1000' },

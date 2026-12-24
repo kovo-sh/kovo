@@ -206,12 +206,12 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
    */
   async forkability(runId: string, signal: AbortSignal): Promise<S0Reading> {
     signal.throwIfAborted()
-    const frozen = this.#frozen(runId)
-    if (frozen !== undefined) return frozen
-    const entry = this.#runs.get(runId)
-    if (entry?.kind === 'disposing')
-      return unsettled(entry.refusal.reason, `run ${runId} is being disposed`)
     try {
+      const frozen = this.#frozen(runId) // throws on an origin that names no target
+      if (frozen !== undefined) return frozen
+      const entry = this.#runs.get(runId)
+      if (entry?.kind === 'disposing')
+        return unsettled(entry.refusal.reason, `run ${runId} is being disposed`)
       return await untilAborted(this.#attest(runId, this.#ensureRun(runId)), signal)
     } catch (error) {
       signal.throwIfAborted()

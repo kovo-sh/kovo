@@ -200,6 +200,7 @@ async function booted(
     primaryContainer: PRIMARY,
     primaryData: VOLUME,
     proxyDir,
+    plannedDbs: [],
     liveOrigin: 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',

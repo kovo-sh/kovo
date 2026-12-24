@@ -8,7 +8,8 @@
  *     container only through the host of its DSN wire syntax (`readDsn`): a URL authority's host(s), or a value that is
  *     wholly `host[:port]`, so `HOST=db`, `postgres://u:p@db:5432/x` and `jdbc:postgresql://db/x` anchor `db`, while the
  *     scheme, user, password, database path and query of a DSN anchor nothing, nor does a value whose query names
- *     another host or socket. An alias some project container also answers
+ *     another host or socket. Such a value is never dropped silently when it may dial an outside container
+ *     (`mayDialOutside`): it is the typed `dsn_unread` gap. An alias some project container also answers
  *     anchors nothing new (the project already owns it); one answered by two or more outside containers is the typed
  *     `alias_ambiguous` gap (fail closed: the engine DNS may answer either, so no candidate is guessed). Only a sidecar the host
  *     attests by its exact engine id (`excludeContainerIds`) is no DB of the lab: it never anchors nor counts as an
@@ -29,12 +30,13 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /**
  * Why a lab DB candidate never reached planting: a `_FILE` secret the host refused to read, a DSN alias answered by
- * several outside containers, a candidate DB whose catalog / files could not be reached, a reached catalog with no
+ * several outside containers, a DSN that may dial an outside container in a way the host does not read, a candidate DB whose catalog / files could not be reached, a reached catalog with no
  * table, or a container that names no DB engine at all (env contract, SQLite file).
  */
 export type LabDbGapReason =
   | 'secret_file_refused'
   | 'alias_ambiguous'
+  | 'dsn_unread'
   | 'db_unreachable'
   | 'no_tables'
   | 'no_engine_env'
@@ -159,6 +161,21 @@ export type DsnReading =
 // @syntactic-regex: wire-grammar libpq connection-URI and MySQL client DSN parameter keywords — not a semantic wordlist
 const DIAL_PARAMS = ['host', 'hostaddr', 'service', 'socket', 'unix_socket'] as const
 
+/** Whether the query of URL-form `value` says where the client connects. */
+function dialsByQuery(value: string): boolean {
+  if (!value.includes('://') || !value.includes('?')) return false
+  const query = new URLSearchParams(value.slice(value.indexOf('?') + 1))
+  const keys = new Set([...query.keys()].map(k => k.toLowerCase()))
+  return DIAL_PARAMS.some(name => keys.has(name))
+}
+
+/** Every hostname-grammar run of an `unread` value in URL or `key=value` form, as the engine's DNS compares it. */
+function hostRunsOf(value: string): ReadonlySet<string> {
+  if (!value.includes('://') && !value.includes('=')) return new Set()
+  const runs = [...value].map(ch => (isHostnameChar(ch) ? ch : ' ')).join('')
+  return new Set(runs.split(' ').flatMap(host => (host === '' ? [] : [engineDnsName(host)])))
+}
+
 const isSpace = (ch: string): boolean => ch.trim() === ''
 
 /**
@@ -188,13 +205,11 @@ export function readDsn(value: string): DsnReading {
   }
   const authority = rest.slice(0, end)
   const tail = rest.slice(end)
-  const query = new URLSearchParams(tail.slice(tail.indexOf('?') + 1))
-  const keys = new Set([...query.keys()].map(k => k.toLowerCase()))
   let whole =
     [...scheme].every(ch => ch === '+' || ch === ':' || isHostnameChar(ch)) &&
     !tail.includes('://') &&
     ![...tail].some(isSpace) &&
-    !DIAL_PARAMS.some(name => keys.has(name))
+    !dialsByQuery(v)
   for (const part of authority.slice(authority.lastIndexOf('@') + 1).split(',')) {
     const host = hostOfHostPort(part)
     if (host === null) whole = false
@@ -205,7 +220,7 @@ export function readDsn(value: string): DsnReading {
 
 /**
  * The DB containers outside the compose project that a project container's env names by a DNS alias on a shared
- * network (module doc), each inspected in full, plus the typed `alias_ambiguous` gaps. Lists each project network's
+ * network (module doc), each inspected in full, plus the typed `alias_ambiguous` and `dsn_unread` gaps. Lists each project network's
  * containers by ONE `ps --filter network=<id>` and reads the outside ones' endpoints by ONE batched `inspect`; an
  * unreadable listing refuses every outside anchor (fail closed). `excludeContainerIds` are the host-attested bridge
  * sidecars (`KOVO_LAB_SENSORS_FILE` `bridgePeers`; the engine's full ids, or their 12-char short form).
@@ -264,12 +279,24 @@ export async function dsnAliasAnchors(
           holders.add(c.id)
     return [...holders].sort()
   }
+  /** Whether an `unread` value may dial an outside container: its query says where it connects, or it names one. */
+  const mayDialOutside = (meta: ContainerMeta, value: string): boolean =>
+    dialsByQuery(value) ||
+    [...hostRunsOf(value)].some(token => {
+      const holders = holdersOf(meta, token)
+      return holders.length > 0 && !holders.some(h => projectIds.has(h))
+    })
   const anchors = new Set<string>()
   const gaps: LabDbGap[] = []
   for (const meta of project)
     for (const [key, value] of [...meta.env].sort(([a], [b]) => a.localeCompare(b))) {
       const reading = readDsn(value)
-      if (reading.kind === 'unread') continue // the authority it shows may not be what it dials
+      if (reading.kind === 'unread') {
+        // The authority it shows may not be what it dials: nothing is anchored, and the caller is told.
+        const detail = `${key} of ${shortId(meta.id)} may dial an outside container: its DSN is not understood`
+        if (mayDialOutside(meta, value)) gaps.push({ reason: 'dsn_unread', detail })
+        continue
+      }
       for (const token of reading.hosts) {
         const holders = holdersOf(meta, token)
         // A project container answering the alias already anchors it through the compose labels.
@@ -523,6 +550,7 @@ export function labDbSkipReason(
   if (has('alias_ambiguous')) return 'alias_ambiguous'
   if (has('secret_file_refused')) return 'secret_file_refused'
   if (has('db_unreachable')) return 'db_unreachable'
+  if (has('dsn_unread')) return 'dsn_unread'
   if (has('no_tables')) return 'no_tables'
   return 'no_engine_env'
 }

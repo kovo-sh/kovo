@@ -168,13 +168,37 @@ describe('dsnAliasAnchors', () => {
     assert.deepEqual((await anchorsOf([mailApp, stamped])).anchored, [RELAY])
   })
 
-  test('a value whose query names another host or socket anchors nothing', async () => {
+  test('a value whose query names another host or socket anchors nothing, and is a typed gap', async () => {
     for (const query of ['host=pg', 'Host=pg', 'socket=/run/mysqld/mysqld.sock', 'service=main']) {
       const dsn = app(`DATABASE_URL=postgres://mail-relay/app?${query}`)
-      assert.deepEqual(await anchorsOf([dsn, relay()]), { anchored: [], gaps: [] }, query)
+      assert.deepEqual(await anchorsOf([dsn, relay()]), { anchored: [], gaps: ['dsn_unread'] }, query)
     }
     const plain = app('DATABASE_URL=postgres://mail-relay/app?sslmode=disable')
-    assert.deepEqual((await anchorsOf([plain, relay()])).anchored, [RELAY])
+    assert.deepEqual(await anchorsOf([plain, relay()]), { anchored: [RELAY], gaps: [] })
+  })
+
+  test('an unread value is a gap only when it may dial an outside container', async () => {
+    for (const value of [
+      'host=mail-relay port=5432 dbname=app',
+      'Server=mail-relay;Port=3306',
+      '-Dspring.datasource.url=jdbc:postgresql://mail-relay/app',
+      'http://localhost:1,http://mail-relay:2',
+    ])
+      assert.deepEqual(
+        await anchorsOf([app(`X=${value}`), relay()]),
+        { anchored: [], gaps: ['dsn_unread'] },
+        value,
+      )
+    for (const value of [
+      '/usr/local/bin:/usr/bin',
+      '/srv/mail-relay',
+      '--max-old-space-size=4096',
+      'https://a.example https://b.example',
+    ])
+      assert.deepEqual(await anchorsOf([app(`X=${value}`), relay()]), { anchored: [], gaps: [] }, value)
+    const dsn = app('X=postgres://app/x?host=db')
+    assert.deepEqual(await anchorsOf([dsn]), { anchored: [], gaps: [] }, 'no outside container')
+    assert.deepEqual(await anchorsOf([dsn, relay()], attested), { anchored: [], gaps: [] })
   })
 
   test('attested sidecars never count towards alias_ambiguous; labelled or genuine holders do', async () => {
