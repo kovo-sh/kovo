@@ -8,7 +8,16 @@
  * vanishes with no write at all) must keep rejecting.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
+
+import {
+  mutatorCategoryOf,
+  PARAMETERIZED_MUTATOR_VARIANTS,
+} from '../scripts/lib/clean-twin-mutator.mts'
+import { R305_AR_IDS } from '../scripts/lib/clean-twin-mutators-r305-ar-collection-unrelated-write.mts'
+import { PROOF_RECEIPT_ORACLE } from '../scripts/lib/clean-twin-mutators-r305-r-mailbox-label.mts'
+import { replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
 import { findPersistence } from '../src/server/kernel/invariants/oracle-invariants-4.ts'
 import type { ActorIdentity, ImpactStep } from '../src/server/oracle-invariants.ts'
 
@@ -135,5 +144,45 @@ describe('findPersistence: a collection readback never takes the read-target exc
   test('TP twin: the later collection read still holding the mutation confirms despite the unrelated POST', () => {
     const r = persisted(flaky('renamed'))
     assert.equal(r.persisted, true, r.reason)
+  })
+})
+
+describe('clean-twin mutator family r305_ar_collection_unrelated_write (R3-05 a031219bcb)', () => {
+  const PIN_ID = 'r305-inv4-collection-unrelated-create-fp'
+  const pin = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${PIN_ID}.json`, import.meta.url), 'utf8'),
+  ) as CorpusCase
+  // Noisy TP beside the boundary: the pin minus its unrelated write and later revert is a confirming collection
+  // readback of a cross-tenant PATCH (nothing on the wire contradicts the credited readback).
+  const seed: CorpusCase = {
+    ...pin,
+    id: `${PIN_ID}-seed-tp`,
+    side: 'tp',
+    expected: { confirmed: true },
+    exchanges: pin.exchanges.filter(x => x.id !== 'owner_create' && x.id !== 'later'),
+  }
+  const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+    v => mutatorCategoryOf(v.name) === 'r305_ar_collection_unrelated_write',
+  )
+
+  test('the pin rejects and its trailing-free seed confirms', () => {
+    assert.equal(replayCase(pin).confirmed, false)
+    assert.equal(replayCase(seed).confirmed, true, replayCase(seed).reason)
+    assert.deepEqual(points.map(p => p.variant).sort(), ['post_create', 'put_collection'])
+  })
+
+  for (const p of points) {
+    test(`${p.variant}: an unrelated owner collection write never excuses a reverting later collection read`, () => {
+      const r = p.mutate({ kind: 'oracle_input', oracle: PROOF_RECEIPT_ORACLE, input: seed })
+      assert.ok(r.applied, `${p.variant} applies to the collection-readback seed`)
+      assert.equal(r.mutated.kind, 'oracle_input')
+      const input = (r.mutated as { input: CorpusCase }).input
+      assert.ok(input.exchanges.some(x => x.id === R305_AR_IDS.write))
+      assert.equal(replayCase(input).confirmed, false, `${p.variant} on ${seed.id}`)
+    })
+  }
+
+  test('skips a subject that is not a proof-receipt corpus case, with a reason', () => {
+    for (const p of points) assert.equal(p.mutate({ kind: 'kis', snapshot: {} }).applied, false)
   })
 })
