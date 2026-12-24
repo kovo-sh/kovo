@@ -63,5 +63,5 @@ export async function readMissingBaseline(
 }
 
 /** The round's DB write bracket sits between its `s0PreControl` and `s1PreProbe` reads (this hop's own pre-window). */
-const dbBracketWindowOpen = ({ dbRowSnapshots: { scope, snapshots } }: RoundState): boolean =>
+export const dbBracketWindowOpen = ({ dbRowSnapshots: { scope, snapshots } }: RoundState): boolean =>
   scope !== null && !snapshots.some(s => s.phase === 's1PreProbe')

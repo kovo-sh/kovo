@@ -83,6 +83,7 @@ import {
   timelineSightedValue,
 } from './tenancy-context-swap.ts'
 import type { TenancyCanaryInput } from '../support/tenancy-types.ts'
+import { graphqlCreatedIdCandidates } from './tenancy-created-id-graphql.ts'
 import {
   canaryMayBeListed,
   subtreeContainsCanary,
@@ -168,6 +169,8 @@ function createdIdCandidates(
   priorExchanges: readonly FactExchange[],
   generic: boolean,
 ): string[] {
+  if (anchorFact.transport === 'graphql') // FL-ANCHOR-ID: the create names its record under `data.<rootField>`
+    return graphqlCreatedIdCandidates(anchorFact, victimCanary, priorExchanges)
   if (isNonJsonCreate(anchorFact)) {
     if (responseMayCarry(anchorFact, victimCanary)) return []
     const id = extractServerMintedLocationId(anchorFact, priorExchanges)
