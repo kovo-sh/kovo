@@ -275,6 +275,25 @@ const namedBeyond = (c: PrgSealedCase, id: string, at: BindingExchange): boolean
         responseNamesHandle(c.view, e, id, c.responseHeaderValues(e))),
   )
 
+/**
+ * A named non-owner principal (anonymous included) named `id` at a point neither surely before `after` nor surely after
+ * `at`: the window {@link freshPrgMint} of the create `after` leaves open (it vets every exchange not surely after it).
+ */
+const namedBetween = (
+  c: PrgSealedCase,
+  id: string,
+  after: BindingExchange,
+  at: BindingExchange,
+): boolean =>
+  c.ledger.some(
+    e =>
+      e.principal !== c.owner &&
+      !surelyBefore(c.view, e, after) &&
+      !surelyBefore(c.view, at, e) &&
+      (requestNamesHandle(e.request, id) ||
+        responseNamesHandle(c.view, e, id, c.responseHeaderValues(e))),
+  )
+
 /** `cf` is the owner's own create of a FRESH PRG id at `site` (legacy `extractPrgRedirectId` custody). */
 const freshOwnerSite = (c: PrgSealedCase, cf: BindingExchange): PrgPage | null => {
   const site = cf.principal === c.owner ? redirectSite(c.view, cf) : null
@@ -442,12 +461,13 @@ const queryOf = (x: BindingExchange): string => {
  * lineage holds ONE later create `mint2` of the same operation, origin and path sending a host-minted witness canary
  * `c2` (`PrgWitnessCustody`; never the victim canary) that only it sent before every other sighting of `c2`
  * (no non-owner ever sent it), redirecting fresh ({@link freshPrgMint}) to a page of the identical shape at ANOTHER id
- * `id2` that no non-owner named not surely after its readback. After `mint2`, a non-flash owner read `r1` of `at`'s
- * exact target renders the canary and never `c2`, a non-flash owner read `r2` of the same target at `id2` renders `c2`
- * and never the canary, and `at`, `r1` and `r2` reference the SAME slot values, none of them either id. So the page's
- * record content is a function of the id while every slot reference is id-independent chrome: a shared board (one id),
- * a sharded board (its listed siblings differ per board) and a page listing the other create fail the witness. No route
- * word or character class is exempt.
+ * `id2` (vetted under `mint2`'s own id scope, as `id1` is under its create's) that no non-owner named at a point
+ * neither surely before `mint2` nor surely after its readback ({@link namedBetween}). After `mint2`, a non-flash owner
+ * read `r1` of `at`'s exact target renders the canary and never `c2`, a non-flash owner read `r2` of the same target
+ * at `id2` renders `c2` and never the canary, and `at`, `r1` and `r2` reference the SAME slot values, none of them
+ * either id. So the page's record content is a function of the id while every slot reference is id-independent chrome:
+ * a shared board (one id), a sharded board (its listed siblings differ per board) and a page listing the other create
+ * fail the witness. No route word or character class is exempt.
  */
 export function prgDisjointCreateWitness(
   c: PrgSealedCase,
@@ -528,7 +548,7 @@ export function prgDisjointCreateWitness(
       !flashSlot(c, line, i, c2) &&
       requestCarries(x.request, c.canary) === 'absent' &&
       responseCarries(c.view, x, c.canary) === 'absent' &&
-      !namedBeyond(c, id2, x)
+      !namedBetween(c, id2, mint2, x)
         ? [x]
         : [],
     )
