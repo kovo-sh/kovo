@@ -61,6 +61,7 @@ import type { LabPrimaryData, LabPrimaryVolumePort } from './runtime/lab/lab-run
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
 import { createLabNetworkOnSubnetSlot, labServiceNetworkAliases } from './runtime/lab/lab-proxy-container-args.ts'
 import { LabRunWireSensors } from './runtime/lab/lab-run-wire-sensors.ts'
+import type { LabTapStatementLog } from './runtime/lab/lab-tap-statement-log.ts'
 import { labForkRelayImage } from './runtime/lab/lab-fork-pg-route.ts'
 import { bindLabProxyEgressSink, type LabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
@@ -262,6 +263,11 @@ export class LabRunner extends LabRunnerBase {
   /** The run's read-only ext-host capture planes (SMTP / HTTP sink / physical sensors), else `unbound`. */
   extPlaneCapturesFor(runId: string): LabExtPlaneCaptures {
     return this.extServices.planeCapturesFor(runId)
+  }
+
+  /** The run's DB tap statement logs (one per SQL dialect a started tap fronts): the M2 statement-probe journals. */
+  statementLogsFor(runId: string): readonly LabTapStatementLog[] {
+    return this.wireSensors.statementLogsFor(runId)
   }
 
   /** Per-run fork universes (isolated primary + DB fork behind the run's proxy `fork.sock`); torn down on stop/stopAll. */

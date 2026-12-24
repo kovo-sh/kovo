@@ -10,6 +10,7 @@
  * engine) or `createNullTurnSource` (`$0`-LLM matrix sweep + host confirmation kernel). `RunSession.close` settles
  * the worker, coverage, seeded steps and run status for both, and `runRunSession` always drains `graph.scope`.
  */
+import type { ProveStatementJournalPort } from '../verify/coding-prove/prove-statement-probe.ts'
 import { join } from 'node:path'
 import type { PersonaSessionClone } from '../boundary/auth/persona-auth.ts'
 import {
@@ -211,6 +212,21 @@ export function runLabExtResolverMap(
   runId: string,
 ): LabExtResolverMap {
   return labRunner?.extResolverFor(runId) ?? new LabExtResolverMap([])
+}
+
+/**
+ * Council 2 M2: a live run's DB statement journals, read at probe time: the `kovo-db-tap` statement log of each SQL
+ * dialect a started tap of the run's lab fronts (`LabRunner.statementLogsFor`); no lab runner -> `unavailable`.
+ */
+export function runStatementJournalPort(
+  labRunner: Pick<LabRunner, 'statementLogsFor'> | undefined,
+  runId: string,
+): ProveStatementJournalPort {
+  if (labRunner === undefined) return { kind: 'unavailable', reason: 'no_lab_runner' }
+  return {
+    kind: 'bound',
+    journals: () => labRunner.statementLogsFor(runId).map(log => ({ kind: 'wire_tap', log })),
+  }
 }
 
 interface SessionPersonas {
@@ -493,6 +509,7 @@ export function openRunSession(
     fsSentinel,
     dbSnapshot,
     planeCaptures: labSensors.planeCaptures,
+    statementJournal: runStatementJournalPort(labRunner, run.id),
     labSensors,
     forkUniverse,
     oobTarget,

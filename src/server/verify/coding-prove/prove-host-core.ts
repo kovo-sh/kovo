@@ -2,6 +2,7 @@
  * Prove-host core (`layer: verify`): the run-scoped, immutable host configuration every round sibling module
  * (dispatch, mints, settlement, sandbox) reads, plus the persona / oracle-routing lookups over it.
  */
+import type { ProveStatementJournalPort } from './prove-statement-probe.ts'
 import type { PersonaPlantedRow } from '../../../domain.ts'
 import type { PersonaCustodyPolicy, PersonaPrivilege } from '../../../domain/persona.ts'
 import type {
@@ -209,6 +210,8 @@ export interface CodingProveHostOptions {
   readonly planeCaptures: ProvePlaneCapturePort
   /** P5C: the lab fork universe `kovo.fork` / `kovo.prove({ twins })` check out (`unavailable`: both fail closed). */
   readonly forkUniverse: ProveForkUniversePort
+  /** Council 2 M2: the run's DB statement journals a 1-request SQL containment probe reads (`unavailable`: none sent). */
+  readonly statementJournal: ProveStatementJournalPort
 }
 
 /** One round session's lease on one origin: the pending acquisition, then its token (released at round end). */
@@ -274,6 +277,7 @@ export interface ProveHostCore {
   readonly dbSnapshots: ProveDbSnapshotPort
   readonly planeCaptures: ProvePlaneCapturePort
   readonly forkUniverse: ProveForkUniversePort
+  readonly statementJournal: ProveStatementJournalPort
   /** Each swarm worker's idle explore fork (bounded by live workers, emptied at run close). */
   readonly warmExploreForks: WarmExploreForks
   /**
@@ -359,6 +363,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     dbSnapshots: opts.dbSnapshots,
     planeCaptures: opts.planeCaptures,
     forkUniverse: opts.forkUniverse,
+    statementJournal: opts.statementJournal,
     warmExploreForks: new WarmExploreForks(opts.onCounter),
     dbMutationWitnesses: openDbMutationWitnessLedger(),
     fsSentinelHolds: new Map(),

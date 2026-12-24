@@ -2,6 +2,7 @@
  * C17 Live Bootstrap Helpers — Phase-0 route/catalog/SDL merging, principal scope projection,
  * and shared `LiveRunGraph` / `LiveRunSession` contracts (split from `live-adapters.ts` to keep every module <= 500L).
  */
+import type { ProveStatementJournalPort } from '../verify/coding-prove/prove-statement-probe.ts'
 import { runDeadlineReserveMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
 import {
@@ -189,6 +190,8 @@ export interface LiveRunSession {
   readonly labSensors: LiveRunLabSensors
   /** P5C: the run's lab fork universe (`LabRunner.forkPortFor`; `unavailable`: no lab runner). */
   readonly forkUniverse: ProveForkUniversePort
+  /** Council 2 M2: the run's DB statement journals (`LabRunner.statementLogsFor`; `unavailable`: no lab runner). */
+  readonly statementJournal: ProveStatementJournalPort
   close(input: LiveRunSessionClose): void
 }
 

@@ -451,6 +451,7 @@ export async function retestProveScript(
     planeCaptures: { kind: 'unavailable', reason: 'retest_no_lab_ext' },
     // Nor any lab fork universe: a retest's `kovo.fork` / `kovo.prove({ twins })` fail closed (`fork_unavailable`).
     forkUniverse: { kind: 'unavailable', reason: 'retest_no_lab_fork' },
+    statementJournal: { kind: 'unavailable', reason: 'retest_no_lab_db' },
     onCounter,
   })
   if (!host.routesOracle(artifact.oracle)) {

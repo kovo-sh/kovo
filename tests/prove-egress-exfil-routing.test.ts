@@ -255,6 +255,7 @@ async function proveEgress(
       targetLogs: ports.targetLogs,
       dbSnapshots: ports.dbSnapshots,
       planeCaptures: ports.planeCaptures,
+      statementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
       forkUniverse: ports.forkUniverse,
     },
     onCounter: (name: string) => counters.push(name),

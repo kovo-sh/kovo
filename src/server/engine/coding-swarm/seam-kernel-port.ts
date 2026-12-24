@@ -39,6 +39,7 @@
  *                         round end releases the lease (retiring in-flight writes as uncertain) and the round's broker
  *                         session jar (`releaseRoundSessionJar`).
  */
+import type { ProveStatementJournalPort } from '../../verify/coding-prove/prove-statement-probe.ts'
 import type {
   ExploreScriptOutcome,
   KernelExploreInput,
@@ -162,6 +163,8 @@ declare module '../index.ts' {
     readonly v9PlaneCaptures: ProvePlaneCapturePort
     /** P5C: the run's lab fork universe (`LabRunner.forkPortFor`; else `unavailable`). */
     readonly v9ForkUniverse: ProveForkUniversePort
+    /** Council 2 M2: the run's DB statement journals (`LabRunner.statementLogsFor`; else `unavailable`). */
+    readonly v9StatementJournal: ProveStatementJournalPort
   }
 }
 
@@ -189,6 +192,20 @@ function seamPlaneCapturePort(
   if (port === undefined) bump('kernel.plane_captures_undeclared')
   else bump(`kernel.plane_captures_${port.kind}`)
   return port ?? { kind: 'unavailable', reason: 'seam_plane_captures_undeclared' }
+}
+
+/** The prove host's statement journals for the seam's declared ones (undeclared: counted + `unavailable`, fail closed). */
+function seamStatementJournalPort(
+  seam: Pick<V9Option7ExecutionSeam, 'v9StatementJournal'>,
+  bump: (name: string) => void,
+): ProveStatementJournalPort {
+  const port: ProveStatementJournalPort | undefined = seam.v9StatementJournal
+  bump(
+    port === undefined
+      ? 'kernel.statement_journal_undeclared'
+      : `kernel.statement_journal_${port.kind}`,
+  )
+  return port ?? { kind: 'unavailable', reason: 'seam_statement_journal_undeclared' }
 }
 
 /** The prove host's fork universe for the seam's declared one (undeclared: counted + `unavailable`, fail closed). */
@@ -352,6 +369,7 @@ export function createSeamKernelPort(
     targetLogs: seamLogsPort(st.seam, name => st.bump(name)),
     dbSnapshots: seamDbSnapshotPort(st.seam, name => st.bump(name)),
     planeCaptures: seamPlaneCapturePort(st.seam, name => st.bump(name)),
+    statementJournal: seamStatementJournalPort(st.seam, name => st.bump(name)),
     // Every checkout outcome is recorded against the universe: a refused explore write's lead reads it (`forkFactOf`).
     forkUniverse: recordingForkUniverse(
       seamForkUniversePort(st.seam, name => st.bump(name)),

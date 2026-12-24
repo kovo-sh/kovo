@@ -674,6 +674,7 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
     v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
     v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
     v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
+    v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
     v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
   }
   const kernelState: SeamKernelState = {
