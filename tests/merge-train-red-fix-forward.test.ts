@@ -7,6 +7,9 @@
  *   - oldest emergency ticket first, one per attempt;
  *   - a gate failure (GATE_FAILED, or MAIN_RED: the fix does not fix the red) fails the ticket and keeps the lock;
  *   - an operator hold lock is never waived; a moved branch head is never landed;
+ *   - the gate child is pinned to the claimed sha (`--pin`): a branch force-moved between the head check and the real
+ *     merge-batch child's resolve lands nothing (HEAD_MISMATCH, head_moved), one pushed forward lands only the claim;
+ *     a reported row of another head never settles landed (the lane and applyBatchResults); the red-revert pins too;
  *   - the standing consumer (`runQueuedDaemon`) lands the fix-forward under the lock, then resumes the train;
  *   - the real `merge-queue-daemon.mjs --status` process reports the RED_FIX_FORWARD line;
  *   - a settle that throws (QUEUE_LOCK_BUSY) releases the claim: the ticket is claimable again, never stranded;
@@ -33,7 +36,9 @@ import { RETRY_BUDGET } from '../scripts/lib/merge-infra-verdict.mts'
 import { runQueuedDaemon } from '../scripts/lib/merge-queue-consumer.mts'
 import {
   QUEUE_LOCK_BUSY,
+  applyBatchResults,
   criticalClaimable,
+  dequeueReadyBatch,
   enqueueBranch,
   queuePath,
   readQueue,
@@ -44,7 +49,11 @@ import {
   redFixForwardStatusLine,
   type RedFixForwardDeps,
 } from '../scripts/lib/merge-train-red-fix-forward.mts'
-import type { WaivedGate } from '../scripts/lib/merge-train-red-revert-landing.mts'
+import {
+  type WaivedGate,
+  landRevertBranch,
+  runWaivingMergeBatch,
+} from '../scripts/lib/merge-train-red-revert-landing.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const DAEMON = join(import.meta.dirname, '..', 'scripts', 'merge-queue-daemon.mjs')
@@ -159,7 +168,8 @@ function deps(f: F, verdict: (branch: string) => string = () => 'MERGED') {
     stateDir: f.state,
     queueFile: f.file,
     acquireLock: () => ({ release() {} }),
-    runMergeBatch: async (branch, token): Promise<WaivedGate> => {
+    runMergeBatch: async (branch, pinned, token): Promise<WaivedGate> => {
+      assert.equal(pinned, f.git('rev-parse', `refs/heads/${branch}`), 'pinned to the checked head')
       calls.push({ branch, token })
       const status = verdict(branch)
       if (status === 'MERGED') clearRedLockById(f.lockFile, token) // merge-batch's post-landing clear
@@ -430,6 +440,140 @@ test('a rowless gate over an unreadable base returns the claim uncharged and kee
   const e = f.ticket('agents/fix-a')
   assert.deepEqual([e.state, e.attempts, e.infraFaults ?? 0, e.claimedBy], ['queued', 0, 0, null])
   assert.equal(readRedLock(f.lockFile)?.token, token, 'no landing observed: the lock stays')
+})
+
+/** A commit on top of `from`, as `ref`'s new head (a push to the branch after the claim's head check). */
+function pushTo(f: F, ref: string, from: string, file: string) {
+  f.git('checkout', '-q', '-B', 'pushed-tmp', from)
+  writeFileSync(join(f.repo, file), `${file}\n`)
+  f.git('add', '.')
+  f.git('commit', '-q', '-m', `pushed ${file}`)
+  const sha = f.git('rev-parse', 'HEAD')
+  f.git('checkout', '-q', 'main')
+  f.git('branch', '-f', ref, sha)
+  f.git('branch', '-D', 'pushed-tmp')
+  return sha
+}
+
+/** The real pinned merge-batch child (hermetic `true` gate), run after `move` pushed to the branch: the raced window. */
+function racedChild(f: F, move: (branch: string, sha: string) => void) {
+  return async (branch: string, sha: string, lockToken: string): Promise<WaivedGate> => {
+    move(branch, sha)
+    const env = { ...f.env, KOVO_MERGE_BATCH_GATE_CMD: 'true', KOVO_MERGE_NO_PUSH: '1', KOVO_NO_OPUS_REVIEW: '1' }
+    const o = { repo: f.repo, base: 'main', remoteGate: 'local', push: false, env }
+    return runWaivingMergeBatch({ ...o, abortSignal: new AbortController().signal }, branch, sha, lockToken)
+  }
+}
+
+test('a branch force-moved after the head check: the pinned real merge-batch child lands nothing', async t => {
+  const f = fixture(t)
+  const token = f.lock()
+  const sha = f.enqueue('agents/fix-a', 'critical')
+  const mainBefore = f.git('rev-parse', 'main')
+  const { d, lines } = deps(f)
+  let pushed = ''
+  const r = await attemptRedFixForward({
+    ...d,
+    runMergeBatch: racedChild(f, branch => (pushed = pushTo(f, branch, 'main', 'unclaimed.txt'))),
+  })
+  const ctx = lines.join('\n')
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'head_moved', ctx)
+  assert.equal(r.kind === 'attempted' && r.record.status, 'MISSING', ctx)
+  const mismatch = `HEAD_MISMATCH: merge-batch resolved ${pushed.slice(0, 12)}, not the claimed ${sha.slice(0, 12)}`
+  assert.equal(r.kind === 'attempted' && r.record.detail, mismatch)
+  assert.equal(f.git('rev-parse', 'main'), mainBefore, 'nothing landed under the waived lock')
+  const e = f.ticket('agents/fix-a')
+  assert.deepEqual([e.state, e.reason], ['failed', `RED_FIX_FORWARD: ${mismatch}`])
+  assert.equal(readRedLock(f.lockFile)?.token, token, 'no landing: the lock stays')
+  assert.ok(lines.some(l => l.startsWith('RED_FIX_FORWARD_HEAD_MISMATCH branch=agents/fix-a ')), ctx)
+  assert.match(
+    redFixForwardStatusLine(readRedFixForwardRecord(f.state)) ?? '',
+    /RED_FIX_FORWARD branch=agents\/fix-a .*outcome=head_moved status=MISSING .*detail=HEAD_MISMATCH: /,
+  )
+})
+
+test('a branch pushed forward after the head check: the pinned child lands exactly the claimed sha', async t => {
+  const f = fixture(t)
+  f.lock()
+  const sha = f.enqueue('agents/fix-a', 'critical')
+  const { d, lines } = deps(f)
+  let pushed = ''
+  const r = await attemptRedFixForward({
+    ...d,
+    runMergeBatch: racedChild(f, (branch, claimed) => (pushed = pushTo(f, branch, claimed, 'later.txt'))),
+  })
+  const ctx = lines.join('\n')
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'landed', ctx)
+  assert.equal(f.git('rev-parse', 'main'), sha, 'the claimed head landed')
+  const later = spawnSync('git', ['merge-base', '--is-ancestor', pushed, 'main'], { cwd: f.repo, env: f.env })
+  assert.equal(later.status, 1, 'the unclaimed push never landed')
+  assert.equal(f.ticket('agents/fix-a').state, 'landed')
+  assert.equal(existsSync(f.lockFile), false, 'the pinned landing cleared the waived lock id')
+})
+
+test('a reported MERGED tip without the claimed head never marks the ticket landed', async t => {
+  const f = fixture(t)
+  f.lock()
+  f.enqueue('agents/fix-a', 'critical')
+  const { d } = deps(f)
+  const tip = f.git('rev-parse', 'main') // a child that ignored the pin landed some other head
+  const r = await attemptRedFixForward({
+    ...d,
+    runMergeBatch: async branch => ({
+      kind: 'reported',
+      row: { branch, status: 'MERGED', sha: tip, note: 'gated' },
+    }),
+  })
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'head_moved')
+  assert.match(r.kind === 'attempted' ? r.record.detail : '', /^HEAD_MISMATCH: landed tip /)
+  assert.equal(f.ticket('agents/fix-a').state, 'failed')
+})
+
+test('applyBatchResults settles a row naming another head than the claim as a failed mismatch', async t => {
+  const f = fixture(t)
+  const a = f.enqueue('agents/a', 'normal')
+  const b = f.enqueue('agents/b', 'normal')
+  const claims = dequeueReadyBatch({ file: f.file, max: 2 })
+  assert.deepEqual(claims.map(c => c.sha), [a, b])
+  const rows = [
+    { branch: 'agents/a', status: 'NOOP', sha: b, note: 'already in main' },
+    { branch: 'agents/b', status: 'NOOP', sha: b, note: 'already in main' },
+  ]
+  const s = applyBatchResults(claims, rows, { file: f.file, mainSha: f.git('rev-parse', 'main') })
+  assert.deepEqual([s.landed, s.failed], [['agents/b'], ['agents/a']])
+  const e = f.ticket('agents/a')
+  assert.deepEqual([e.state, e.status], ['failed', 'MISSING'])
+  assert.match(e.reason ?? '', /^HEAD_MISMATCH: merge-batch resolved /)
+})
+
+test('the red-revert landing pins its waived merge-batch child to the built revert head', async t => {
+  const f = fixture(t)
+  const token = f.lock()
+  const sha = f.branch('agents/revert-a')
+  const seen: string[][] = []
+  const landed = await landRevertBranch({
+    repo: f.repo,
+    base: 'main',
+    push: false,
+    lockFile: f.lockFile,
+    lockToken: token,
+    branch: 'agents/revert-a',
+    sha,
+    runMergeBatch: async (branch, pinned, lockToken) => {
+      seen.push([branch, pinned, lockToken])
+      return { verdict: 'reported', status: 'MERGED', sha: pinned, note: '' }
+    },
+    landingWait: {
+      budgetMs: 0,
+      pollMs: 0,
+      nowMs: Date.now,
+      sleep: async () => {},
+      signal: new AbortController().signal,
+    },
+    log: () => {},
+  })
+  assert.deepEqual(seen, [['agents/revert-a', sha, token]])
+  assert.deepEqual(landed, { kind: 'landed', landedSha: sha })
 })
 
 /** The real daemon `--drain` over the fixture: its real merge-batch child runs `gateCmd` as the hermetic gate. */

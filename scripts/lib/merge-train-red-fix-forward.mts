@@ -12,8 +12,11 @@
  *   2. under the consumer flock, claims the OLDEST emergency ticket alone (`dequeueReadyBatch` `max: 1`,
  *      `criticalOnly: 'emergency'`). Every non-emergency ticket stays queued behind the lock;
  *   3. lands it through the normal gate with the red-revert's lock-waiving child (merge-train-red-revert-landing.mts
- *      `runWaivingMergeBatch`: `merge-batch.mjs <branch> --clear-red-lock-if <token>`), so merge-batch waives and
- *      clears only the lock it observed — a lock another writer stamped meanwhile has a new id and blocks it;
+ *      `runWaivingMergeBatch`: `merge-batch.mjs <branch> --pin <branch>=<sha> --clear-red-lock-if <token>`), so
+ *      merge-batch waives and clears only the lock it observed — a lock another writer stamped meanwhile has a new id
+ *      and blocks it — and gates exactly the claimed sha: a push to the branch after the head check never lands under
+ *      the waived lock (a claimed sha no longer on the branch: MISSING naming the new head, nothing gated). A reported
+ *      row of another head than the claim (or a MERGED tip without it) never lands the ticket: `head_moved`;
  *   4. settles the claim through the shared verdict classifier (merge-train-queue.mjs `applyBatchResults`). A gate
  *      failure fails the ticket and leaves the lock: a `MAIN_RED` verdict (the gate's failing tests also fail on the
  *      red base) is the fix not fixing the red, so it settles `GATE_FAILED`, never a neutral re-queue that would
@@ -39,6 +42,7 @@ import {
 } from './main-red-lock-ownership.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { assertNever, runFaultRow } from './merge-infra-verdict.mts'
+import { rowHeadMismatch } from './merge-batch-pin.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import {
   applyBatchResults,
@@ -49,6 +53,7 @@ import {
 } from './merge-train-queue.mjs'
 import {
   type BaseObservation,
+  type MergeBatchRow,
   type WaivedGate,
   observeBase,
   runWaivingMergeBatch,
@@ -68,8 +73,8 @@ export interface RedFixForwardDeps {
   readonly queueFile: string
   /** The shared consumer flock (null: busy, retried on the next wake). */
   readonly acquireLock: () => { release(): void } | null
-  /** Land `branch` through the normal gate waiving only the lock whose id is `lockToken`. */
-  readonly runMergeBatch: (branch: string, lockToken: string) => Promise<WaivedGate>
+  /** Land `branch` pinned to the claimed `sha` through the normal gate, waiving only the lock whose id is `lockToken`. */
+  readonly runMergeBatch: (branch: string, sha: string, lockToken: string) => Promise<WaivedGate>
   /** The daemon's stop abort: a gate it killed before any verdict leaves the claim unsettled. */
   readonly abortSignal: AbortSignal
   readonly log: (line: string) => void
@@ -238,8 +243,68 @@ function settleUnreported(
   }
 }
 
+type RowHead =
+  | { readonly kind: 'claimed' }
+  | { readonly kind: 'mismatch'; readonly detail: string }
+  | { readonly kind: 'fault'; readonly detail: string }
+
+/**
+ * Whether a reported row is the claimed head's: a MERGED row's `sha` is the landed tip and must contain the claim; any
+ * other row names the head merge-batch resolved (merge-batch-pin.mts `rowHeadMismatch`, the queue's own check).
+ */
+function rowHead(d: RedFixForwardDeps, claim: Claim, row: MergeBatchRow): RowHead {
+  if (row.status !== MERGE_STATUS.MERGED) {
+    const detail = rowHeadMismatch(claim.sha, row)
+    return detail === null ? { kind: 'claimed' } : { kind: 'mismatch', detail }
+  }
+  const tip = short(row.sha) || '(none)'
+  const args = ['merge-base', '--is-ancestor', claim.sha, row.sha]
+  const v = row.sha
+    ? gitVerdict(trainGit(d.repo, args, process.env), `is-ancestor ${tip}`, [0, 1])
+    : null
+  if (v?.kind === 'infra_fault') return { kind: 'fault', detail: v.detail }
+  if (v?.code === 0) return { kind: 'claimed' }
+  return {
+    kind: 'mismatch',
+    detail: `HEAD_MISMATCH: landed tip ${tip} does not contain the claimed ${short(claim.sha)}`,
+  }
+}
+
+/**
+ * A reported row of another head than the claim never lands the ticket: a mismatch fails it (`head_moved`, as a head
+ * that moved before the gate does), an unreadable landed tip returns the claim uncharged; null: the claim's own row.
+ */
+function settleOtherHead(
+  d: RedFixForwardDeps,
+  claim: Claim,
+  row: MergeBatchRow,
+): Settled | null {
+  const head = rowHead(d, claim, row)
+  switch (head.kind) {
+    case 'claimed':
+      return null
+    case 'mismatch':
+      d.log(`RED_FIX_FORWARD_HEAD_MISMATCH branch=${claim.branch} status=${row.status} ${head.detail}`)
+      markFailed(claim.branch, claim.sha, {
+        file: d.queueFile,
+        status: 'FAILED',
+        reason: `RED_FIX_FORWARD: ${head.detail}`,
+      })
+      return { outcome: 'head_moved', status: row.status, detail: head.detail }
+    case 'fault':
+      releaseClaims([claim], { file: d.queueFile })
+      return { outcome: 'released', status: row.status, detail: head.detail }
+    default:
+      return assertNever(head)
+  }
+}
+
 /** Settle the one claim from the gate's verdict (shared classifier); MAIN_RED fails it (see the module doc). */
 function settleGate(d: RedFixForwardDeps, claim: Claim, gate: Gate, lockToken: string): Settled {
+  if (gate.kind === 'reported') {
+    const other = settleOtherHead(d, claim, gate.row)
+    if (other) return other
+  }
   if (gate.kind === 'unreported') {
     // Even a gate the stop signal killed may have pushed first: read the base before releasing the claim.
     const observed = settleUnreported(d, claim, gate, lockToken)
@@ -279,7 +344,7 @@ async function gateAndSettle(
   }
   let gate: Gate
   try {
-    gate = await d.runMergeBatch(branch, lockToken)
+    gate = await d.runMergeBatch(branch, sha, lockToken)
   } catch (err) {
     gate = { kind: 'threw', detail: errText(err) }
   }
@@ -412,7 +477,7 @@ export function defaultRedFixForwardDeps(
     stateDir: io.stateDir,
     queueFile: io.queueFile,
     acquireLock: io.acquireLock,
-    runMergeBatch: (branch, lockToken) => runWaivingMergeBatch(gateOpts, branch, lockToken),
+    runMergeBatch: (branch, sha, lockToken) => runWaivingMergeBatch(gateOpts, branch, sha, lockToken),
     abortSignal: io.abortSignal,
     log: io.log,
     now: () => new Date().toISOString(),

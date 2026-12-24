@@ -127,11 +127,11 @@ export interface RedRevertDeps {
   readonly greenBound: () => string | null
   readonly rerunOnBase: RerunOnBase
   /**
-   * Land `branch` through the normal gate, waiving / clearing (on PASS) only the red lock whose id (`redLockToken`)
-   * is `lockToken`; the branch's verdict row (`note`: merge-batch's reason, e.g. a foreign lock). Async: the gate
+   * Land `branch` pinned to its built head `sha` through the normal gate, waiving / clearing (on PASS) only the red lock
+   * whose id (`redLockToken`) is `lockToken`; the branch's verdict row (`note`: merge-batch's reason, e.g. a foreign lock). Async: the gate
    * runs off the daemon's event loop (signals, watch wakes and timers stay live for the whole gate).
    */
-  readonly runMergeBatch: (branch: string, lockToken: string) => Promise<LandingRow>
+  readonly runMergeBatch: (branch: string, sha: string, lockToken: string) => Promise<LandingRow>
   /** Budget for re-running a transient gate verdict (merge-train-terminal-state.mts): the merge-lock wait budget. */
   readonly landingWait: TransientWait
   /** The shared consumer flock (null: busy, retried on the next wake). */
@@ -676,9 +676,13 @@ export async function defaultRedRevertDeps(
     const last = loadState(resolvePaths(io.env)).lastGreen as { sha?: unknown } | null
     return typeof last?.sha === 'string' && SHA_RE.test(last.sha) ? last.sha : null
   }
-  const runMergeBatch = async (branch: string, lockToken: string): Promise<LandingRow> => {
+  const runMergeBatch = async (
+    branch: string,
+    sha: string,
+    lockToken: string,
+  ): Promise<LandingRow> => {
     const io2 = { ...opts, env: io.env, abortSignal: io.abortSignal }
-    const g = await runWaivingMergeBatch(io2, branch, lockToken)
+    const g = await runWaivingMergeBatch(io2, branch, sha, lockToken)
     if (g.kind === 'reported')
       return { verdict: 'reported', status: g.row.status, sha: g.row.sha, note: g.row.note ?? '' }
     return { verdict: 'unreported', status: g.status, sha: '', note: '' }
