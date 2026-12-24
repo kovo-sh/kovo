@@ -70,7 +70,7 @@ import {
   type HostSpanStamp,
 } from '../support/host-order.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { vetoJsonReadings } from '../oracles/family-3.ts'
+import { readBodyJson } from '../support/json-leaves.ts'
 import { readFlightRows } from '../../core/http/flight-framing.ts'
 import { isFlightMediaType } from '../../core/http/next-flight.ts'
 import { hasDuplicateJsonKeyInRaw, stepRequestBody } from '../support/v8-family-evidence.ts'
@@ -699,13 +699,21 @@ export function isZeroDeltaPostMutationReadback(
     )
   )
 }
-/** Every state fingerprint a client may read off `e`'s recorded body: one per JSON reading (`vetoJsonReadings`). */
+/**
+ * R3-05 P0 dd156a7955 (veto polarity): every state fingerprint a client may read off `e`'s recorded body. A repeated key
+ * fingerprints `null` (no one state), so its recorded `json` and the wire codec's last-wins / first-wins readings each
+ * fingerprint instead; any other body is its one `readbackStateFingerprint` (none when it has none).
+ */
 function readingStateFps(e: HydratableEntry): string[] {
-  const fp = readbackStateFingerprint(e.step.json, e.step.body)
+  const { json, body } = e.step
+  const fp = readbackStateFingerprint(json, body)
   if (fp !== null) return [fp]
-  return vetoJsonReadings({ json: e.step.json, body: e.step.body })
-    .map(v => readbackStateFingerprint(v))
-    .filter((f): f is string => f !== null)
+  if (typeof body !== 'string' || readBodyJson({ json, body }).kind !== 'unread') return []
+  const wj = parseWireJsonText(body.trim())
+  return [
+    ...(json !== undefined ? [json] : []),
+    ...(wj.kind === 'duplicate_key' ? [wj.lastWins, wj.firstWins] : []),
+  ].flatMap(v => readbackStateFingerprint(v) ?? [])
 }
 const resourcePathOf = (e: HydratableEntry): string =>
   normalizeGuardPath(e.step.pathAndQuery ?? e.step.route)

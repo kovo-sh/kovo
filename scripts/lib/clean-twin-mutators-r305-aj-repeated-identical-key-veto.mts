@@ -74,7 +74,9 @@ export function withRepeatedIdenticalKeys(c: Rec, shape: V): Rec | string {
   const exchanges = Array.isArray(c.exchanges) ? c.exchanges.filter(isRec) : []
   if (comp === null || exchanges.length === 0) return 'no composite receipt exchanges'
   const termId = str(comp.terminalExchangeId) ?? str(exchanges[exchanges.length - 1]!.id)
-  const readbacks = new Set(Array.isArray(comp.postChainReadbackIds) ? comp.postChainReadbackIds : [])
+  const readbacks = new Set(
+    Array.isArray(comp.postChainReadbackIds) ? comp.postChainReadbackIds : [],
+  )
   let applied = 0
   const moved = exchanges.map((x): Rec => {
     if (x.id === termId || readbacks.has(x.id) || !is2xx(x) || typeof x.body !== 'string') return x

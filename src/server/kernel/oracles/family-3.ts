@@ -473,7 +473,7 @@ export const guardJson = (e: HEntry | undefined): unknown => {
  * its one value, a non-JSON body none; an `unread` body keeps its recorded `json` plus, for a repeated key, the wire
  * codec's last-wins and first-wins readings, so a veto that holds in ANY reading never lapses to `undefined`.
  */
-export function vetoJsonReadings(step: {
+function vetoJsonReadings(step: {
   readonly json?: unknown
   readonly body?: unknown
   readonly responseHeaders?: Readonly<Record<string, unknown>> | null
@@ -620,9 +620,9 @@ function mintedSessions(e: HEntry): SessionMint[] {
     }
     const es = ownEntries(raw)
     if (!hasSessionTokenEntry(es)) return []
-    const r = es.find(([k, v]) => k.trim().toLowerCase() === 'role' && typeof v === 'string')?.[1] as
-      | string
-      | undefined
+    const r = es.find(
+      ([k, v]) => k.trim().toLowerCase() === 'role' && typeof v === 'string',
+    )?.[1] as string | undefined
     return [
       {
         resp: strsOf(Object.fromEntries(es)),

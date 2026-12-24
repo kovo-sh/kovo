@@ -1,6 +1,6 @@
 /**
  * R3-05 P0 89e8a512d8 / dd156a7955: a body that repeats a JSON key is `unread` (no one value), but a veto never lapses
- * on it. `vetoJsonReadings` keeps every reading a client may take (recorded `json`, last-wins, first-wins), so the
+ * on it. The veto reads every reading a client may take (recorded `json`, last-wins, first-wins), so the
  * own-session-mint veto (`selfMintedCapabilityError`) and the zero-delta readback veto
  * (`isZeroDeltaPostMutationReadback`) still fire when ANY reading carries the vetoed shape. Clean twins: a repeated key
  * whose every reading is foreign (or differs from every baseline) keeps the veto off.
@@ -9,19 +9,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   selfMintedCapabilityError,
-  vetoJsonReadings,
   type OwnScopeGuardParams,
 } from '../src/server/kernel/oracles/family-3.ts'
 import { isZeroDeltaPostMutationReadback } from '../src/server/kernel/invariants/state-witness.ts'
 import type { HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
-
-test('@kernel vetoJsonReadings: a repeated key keeps its last-wins and first-wins readings', () => {
-  assert.deepEqual(vetoJsonReadings({ body: '{"a":1,"a":2}' }), [{ a: 2 }, { a: 1 }])
-  assert.deepEqual(vetoJsonReadings({ json: { a: 2 }, body: '{"a":1,"a":2}' }), [{ a: 2 }, { a: 2 }, { a: 1 }])
-  assert.deepEqual(vetoJsonReadings({ body: '{"a":1}' }), [{ a: 1 }])
-  assert.deepEqual(vetoJsonReadings({ body: 'plain text' }), [])
-  assert.deepEqual(vetoJsonReadings({ body: '{"a":' }), [])
-})
 
 // --- Own-session-mint veto (`selfMintedCapabilityError`) ------------------------------------------------------------
 
@@ -102,7 +93,11 @@ const term = entry('term', 100, '{"ok":true}', { arm: 'probe', method: 'PATCH' }
 const zero = (pre: string, after: string): boolean => {
   const base = entry('pre', 50, pre),
     rb = entry('rb', 200, after, { evidenceRole: 'post_chain_readback' })
-  return isZeroDeltaPostMutationReadback(rb, term, new Map([term, base, rb].map(e => [e.exchangeId, e] as const)))
+  return isZeroDeltaPostMutationReadback(
+    rb,
+    term,
+    new Map([term, base, rb].map(e => [e.exchangeId, e] as const)),
+  )
 }
 const AFTER = '{"id":"prj_58213","v":"b"}'
 
