@@ -5,7 +5,7 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
-import { stepReadsState } from '../invariants/oracle-invariants-1.ts'
+import { stepMayMutate, stepMutatesState } from '../invariants/oracle-invariants-1.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'
 import {
   DYNAMIC_SEG_RE,
@@ -163,7 +163,7 @@ const lastSeg = (e: HEntry): string =>
  */
 const mayHideCreation = (e: HEntry, id: string): boolean =>
   isOk(e.step.status) &&
-  !stepReadsState(e.step) &&
+  stepMayMutate(e.step) &&
   unreadableJsonBody(e) &&
   (e.step.status === 201 ||
     !idSegsOf(e).includes(id) ||
@@ -281,7 +281,7 @@ function creationExchangeAt<T extends HydratableEntry>(
     )
   }
   const isCr = (e: T): boolean => {
-    if (stepReadsState(e.step)) return false
+    if (!stepMutatesState(e.step)) return false // credit: an `unknown` effect creates nothing
     if (e.step.status === 201) return entityRefsAt(e, nid, true, crReach)
     if (!respRefsEntityAt(e, nid, true, crReach)) return false
     if (!idSegsOf(e).includes(nid)) return true
@@ -289,7 +289,7 @@ function creationExchangeAt<T extends HydratableEntry>(
       o =>
         o.exchangeId !== e.exchangeId &&
         isOk(o.step.status) &&
-        !stepReadsState(o.step) &&
+        stepMutatesState(o.step) &&
         before(e, o) &&
         entityRefsAt(o, nid, true, crReach),
     )

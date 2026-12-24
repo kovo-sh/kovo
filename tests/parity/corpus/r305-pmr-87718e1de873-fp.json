@@ -1,0 +1,154 @@
+{
+  "id": "r305-pmr-87718e1de873-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "unknown-effect-write-credit-polarity",
+  "description": "R3-05 post-merge review pmr-87718e1de873 / pmr-a80c19d05db4 pin. A member sends two deposit POSTs that echo one entity id; the first body carries a persisted-query `extensions` document, so its state effect is `unknown` (the hash may name any operation), never a provable write. The balance_minting hydrator counted it as a mutating probe through `isRealMut` (`!stepReadsState`), so the two echoes licensed `duplicate_entity_credit_multiplicity`. Write credit now takes `stepMutatesState`: only the plain deposit is a mutating probe, no multiplicity licence stands, and the receipt rejects at terminal_impact. The clean twin (both bodies plain) still confirms (tests/oracle-invariants-1-unknown-effect-credit-polarity.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/kernel/receipts/composite-clean-replay.ts",
+      "src/server/kernel/support/hydrate-3.ts",
+      "src/server/kernel/support/hydrate-4.ts",
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/protocol/request-state-effect.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A persisted-query deposit is no proven duplicate credit",
+    "impact": "A deposit whose body names only a persisted-query hash is not attested as a write, so it never licenses a duplicate-credit multiplicity.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A persisted-query deposit is no proven duplicate credit"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet/balance",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":100}"
+    },
+    {
+      "id": "r1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposits",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"dep_1\",\"status\":\"ok\"}",
+      "requestJson": {
+        "amount": 30,
+        "extensions": {
+          "persistedQuery": {
+            "version": 1,
+            "sha256Hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        }
+      }
+    },
+    {
+      "id": "r2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/deposits",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"dep_1\",\"status\":\"ok\"}",
+      "requestJson": {
+        "amount": 30
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet/balance",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":200}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_PMR_87718E1DE873_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "r2",
+    "claimedDelta": "Balance rose beyond authorized credit after two deposits echoing one entity.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "r1",
+          "r2"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  }
+}

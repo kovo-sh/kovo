@@ -10,7 +10,7 @@ import * as CW from '../support/conserved-balance-window.ts'
 import * as SC from '../invariants/impact-step-custody.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import { parseBodyFromCarrierText } from '../../host-fact-log.ts'
-import { stepMutatesState, stepReadsState } from '../../oracle-invariants.ts'
+import { stepMayMutate, stepMutatesState, stepReadsState } from '../../oracle-invariants.ts'
 import { verifyStampedBooleanPairRound as verifyStampedBooleanPairRoundKernel } from '../../proof-kernel/boolean-differential.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
 import { HostMintedOracle, type HostMintedBooleanPairChallenge } from './proof-receipt-1.ts'
@@ -86,7 +86,7 @@ function sortCitedByHostOrder(
 }
 
 const isConservedWriter = (entry: ReceiptTranscriptEntry): boolean =>
-  entry.op !== 'oob' && !stepReadsState(entry.step)
+  entry.op !== 'oob' && stepMayMutate(entry.step)
 
 // R3-05: hostPrecedes vetoes any non-allowed writer not provably outside [open, close] in sealed rank + clock spans.
 function conservedHostWindowWriter(

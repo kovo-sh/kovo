@@ -393,7 +393,8 @@ export function resolveEntityLessReadStateTransition<T extends GuardChronoEntry>
 ): { entityId: string; ablationExchangeId: string } | null {
   const { fromEx, toEx } = params
   if (!params.isTerminalTo || !stepReadsState(toEx.step) || toEx.entityId?.trim()) return null
-  if (stepReadsState(fromEx.step) || !/^(?:PATCH|POST|PUT)$/i.test(fromEx.step.method)) return null
+  if (!stepMutatesState(fromEx.step) || !/^(?:PATCH|POST|PUT)$/i.test(fromEx.step.method))
+    return null
   if (!hasPrivMutKey(reqJsonOf(fromEx)) && !hasPrivMutKey(fromEx.step.json)) return null
   const toRaw = guardActorOf(toEx),
     toAct = params.probeActorOf(toEx)
