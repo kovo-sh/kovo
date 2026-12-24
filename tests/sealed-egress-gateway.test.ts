@@ -8,7 +8,10 @@ import { connect } from 'node:net'
 import { describe, test, type TestContext } from 'node:test'
 import { createSignInHostFetch } from '../src/server/boundary/auth/sign-in-host-fetch.ts'
 import type { LoopbackConnectTicket } from '../src/server/boundary/egress/gateway-types.ts'
-import { asRawCallerHeaders, type LosslessHeaderList } from '../src/server/core/http/header-planes.ts'
+import {
+  asRawCallerHeaders,
+  type LosslessHeaderList,
+} from '../src/server/core/http/header-planes.ts'
 import { authProxy, formPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { serveWriteLedger } from './helpers/chatty-login-app.ts'
 
