@@ -222,10 +222,14 @@ describe('seam verify_result rows carry target-route attribution', () => {
     assert.equal(fact?.method, 'GET')
     assert.equal(fact?.pathAndQuery, '/files/7?[redacted]')
     assert.equal(fact?.actor, 'bob')
-    // The round-2 probe: the last bob read of file 7 (the host's refuter then reads bob's own `/files` listing).
+    // The round-2 probe: the last bob read of file 7 with the probe's query (the host then reads it as bob without the
+    // owner-sent query, the query scope witness, and bob's own `/files` listing).
     const bobReads = h.factLog
       .orderedExchanges()
-      .filter(f => f.actor === 'bob' && f.method === 'GET' && f.pathAndQuery.startsWith('/files/7'))
+      .filter(
+        f => f.actor === 'bob' && f.method === 'GET' && f.pathAndQuery === '/files/7?[redacted]',
+      )
+    assert.equal(bobReads.length, 2, 'one probe per round')
     assert.equal(v?.['targetExchangeId'], bobReads.at(-1)?.exchangeId)
   })
 
