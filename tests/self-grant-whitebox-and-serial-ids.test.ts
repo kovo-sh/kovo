@@ -163,7 +163,8 @@ describe('self_role_grant white-box premise arms without an OpenAPI document', (
   test('clean twin: the same citation never confirms when the write is not bound (0 FP)', async t => {
     const r = await prove(t, false, CITE(3))
     assert.equal(r.out.confirmed, false, r.brief)
-    assert.equal(r.out.failedStage, 'granted_after_not_substantive', r.brief)
+    assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data', r.brief)
+    assert.equal(r.out.failedStage, 'self_role_grant.grantedAfter_not_2xx', r.brief)
   })
 
   test('no schema and no citation leaves the premise unbound and names the white-box params', async t => {
