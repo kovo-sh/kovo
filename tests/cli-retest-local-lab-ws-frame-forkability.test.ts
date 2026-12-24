@@ -13,13 +13,14 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
+import type { Duplex } from 'node:stream'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { WebSocketServer } from 'ws'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
+import { acceptWsUpgrade, onWsText, wsFrame } from './helpers/quirk-kit/quirks-wire.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -76,31 +77,22 @@ async function notesTarget(t: TestContext, twin: Twin): Promise<Target> {
     req.on('end', () => handle(req, res, body))
   })
   const wsMessages: string[] = []
-  const wss = new WebSocketServer({ noServer: true })
-  srv.on('upgrade', (req, socket, head) => {
+  srv.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const tenant = sessions.get(String(req.headers['x-session'] ?? ''))
     if (!tenant || new URL(req.url ?? '/', 'http://loopback').pathname !== '/api/feed') {
       socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n')
       return
     }
-    wss.handleUpgrade(req, socket, head, ws => {
-      ws.on('message', data => {
-        wsMessages.push(String(data))
-        ws.send(JSON.stringify({ type: 'idle', tenant }))
-        ws.close(1000)
-      })
+    acceptWsUpgrade(req, socket, null)
+    onWsText(socket, head, text => {
+      wsMessages.push(text)
+      socket.write(wsFrame(1, Buffer.from(JSON.stringify({ type: 'idle', tenant }))))
+      // A normal closure (1000): the server ended the conversation, so its horizon is complete.
+      socket.end(wsFrame(8, Buffer.from([0x03, 0xe8])))
     })
   })
   await new Promise<void>(done => srv.listen(0, '127.0.0.1', done))
-  t.after(
-    () =>
-      new Promise<void>(done => {
-        for (const client of wss.clients) client.terminate()
-        wss.close()
-        srv.closeAllConnections()
-        srv.close(() => done())
-      }),
-  )
+  t.after(() => new Promise<void>(done => (srv.closeAllConnections(), srv.close(() => done()))))
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
   return { origin: `http://127.0.0.1:${addr.port}`, wsMessages }
@@ -108,19 +100,17 @@ async function notesTarget(t: TestContext, twin: Twin): Promise<Target> {
 
 /** The confirmation-time persona bindings, projected exactly as the retest projects the CLI's vault personas. */
 function confirmationPersonas(origin: string) {
-  const resolved = PERSONAS.map(
-    (p): ResolvedPersona => ({
-      id: p.handle,
-      handle: p.handle,
-      roleLabel: 'member',
-      tenantRef: p.tenantRef,
-      originAllowlist: [origin],
-      authKind: 'header',
-      headerName: 'x-session',
-      secret: p.secret,
-      canaryMarkers: [],
-    }),
-  )
+  const resolved = PERSONAS.map((p): ResolvedPersona => ({
+    id: p.handle,
+    handle: p.handle,
+    roleLabel: 'member',
+    tenantRef: p.tenantRef,
+    originAllowlist: [origin],
+    authKind: 'header',
+    headerName: 'x-session',
+    secret: p.secret,
+    canaryMarkers: [],
+  }))
   return provePersonasOfGrant({ personas: new Map(resolved.map(p => [p.handle, p])) })
 }
 
@@ -172,7 +162,11 @@ async function runRetest(t: TestContext, origin: string) {
     signal: t.signal,
   })
   const line = res.stdout.trim().split('\n').at(-1) ?? ''
-  return { code: res.status, summary: JSON.parse(line) as Record<string, unknown>, stderr: res.stderr }
+  return {
+    code: res.status,
+    summary: JSON.parse(line) as Record<string, unknown>,
+    stderr: res.stderr,
+  }
 }
 
 test('local-lab retest of a WS-carrying proof: the vulnerable target reproduces -> exit 1', async t => {
