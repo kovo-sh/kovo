@@ -496,7 +496,8 @@ export class SignInCustodyGate {
       if (signsIn && this.#handoff.kind === 'open') this.#handoff = { kind: 'open', signedIn: true }
     } else this.#learn(sent, step, answer)
     this.#wake()
-    if (!repeats) return CONTINUE
+    // The operator's own page may write at will (`#write`), so the hop a redirect repeats is admitted all the same.
+    if (!repeats || this.#phase.kind === 'operator_step') return CONTINUE
     const { origin, pathname } = redirect.url
     return {
       kind: 'veto',

@@ -15,6 +15,8 @@
  * refusal, and a `database_unverified` location names its cause (`detail`). D3's key-scoped locate and grant scan span
  * every verified database holding a table (`everyPlant`), so a multi-database lab answers them; a skipped candidate
  * refuses both, since the second addressed row, or the grant, may sit there.
+ * P40: the warm explore fork's read-back (`digestScope`) digests every tabled verified database host-side only (never
+ * sealed, so neither the row ceiling nor the ONE-database rule applies; `db-row-digest-stream.ts`).
  *
  * `prewarmSignal` (the run's lifetime) starts that discovery eagerly, so it overlaps the prove script instead of
  * running inside the settlement clock; the shared resolution runs under its own signal (`sharedWork`) and each read waits
@@ -34,6 +36,7 @@ import {
   captureCreatePreSnapshot,
   type CreatePlant,
 } from './db-row-create-scan.ts'
+import { digestDbScope, unattestedDigest, type DbScopeDigest } from './db-row-digest-stream.ts'
 import { locateAddressedRow, locateOwnedRowKeys, scanGrantRowsOf } from './db-row-locate.ts'
 import {
   captureDbRowSnapshot,
@@ -218,6 +221,18 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       const only = onlyPlant(r.resolved)
       if (typeof only === 'string') return refusedRead([], only)
       return captureDbScopeSnapshot(only.one.plant, only.one.graph, signal, 'sealed')
+    },
+    // P40: host-only, never sealed, so EVERY tabled verified database is digested (no row ceiling, no ONE-DB rule); a
+    // skipped candidate (it may be the one the app writes) still attests nothing.
+    digestScope: async (signal): Promise<DbScopeDigest> => {
+      const r = await resolvedUnder(signal)
+      if (r.kind === 'aborted') return unattestedDigest('read_aborted', 'lab_db_discovery')
+      if (r.kind === 'refused') return unattestedDigest('lab_db_discovery_failed', r.reason)
+      const { skipped } = r.resolved
+      if (skipped.length > 0) return unattestedDigest('database_unverified', skipped.join('; '))
+      const plants = tabledPlants(r.resolved)
+      if (plants.length === 0) return unattestedDigest('lab_db_tables_unmatched', '')
+      return digestDbScope(plants, signal)
     },
     locateAddressedRows: async (pks, signal): Promise<AddressedRowLocation> => {
       const r = await everyPlant(signal)

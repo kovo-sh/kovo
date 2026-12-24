@@ -126,6 +126,9 @@ function mysqlHandshakeResponse(): Buffer {
   return Buffer.concat([...fixed, cstr('app'), Buffer.from([auth.length]), auth, cstr('appdb')])
 }
 
+/** The handler feeds the tap before `res.end`, so every statement is observed by the time the fence runs. */
+const drainedAtOnce = async () => ({ kind: 'drained' }) as const
+
 /** One tapped client connection: the real `kovo-db-tap` decoder feeding a real statement log. */
 function tappedConnection(log: LabTapStatementLog, connectionId: string): (sql: string) => void {
   const decoder = createDbWireDecoder(log.engine)
@@ -179,7 +182,7 @@ async function prove(
 ) {
   let csv = ''
   let hits = 0
-  const tapLog = attach.tap === null ? null : new LabTapStatementLog(attach.tap)
+  const tapLog = attach.tap === null ? null : new LabTapStatementLog(attach.tap, drainedAtOnce)
   const wire = tapLog === null ? null : tappedConnection(tapLog, 'conn-1')
   const server = createServer((req, res) => {
     hits += 1

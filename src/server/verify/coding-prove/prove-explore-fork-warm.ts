@@ -9,8 +9,9 @@
  *     it settled clean, every fork hop was answered, it drew no host mint (an FS sentinel, an OOB canary or an exec
  *     challenge can leave a side effect behind) and the fork's OWN database reads back byte-identical: the host reads
  *     the fork's whole DB scope through the fork's snapshot port when the round leases it and again when it drains
- *     ({@link dbStateDigestOf}), so a `GET` that writes is caught, never trusted by its verb. A DB the host cannot read
- *     whole (no fork port, a ceiling, an omitted table) attests nothing and the fork goes cold. No sensor attests the
+ *     ({@link dbStateDigestOf}: a host-only digest of EVERY verified DB of the fork, never sealed, so no row ceiling),
+ *     so a `GET` that writes is caught, never trusted by its verb. A DB the host cannot read whole (no fork port, an
+ *     unverified candidate, a failed read) attests nothing, under its typed reason, and the fork goes cold. No sensor attests the
  *     app's persistent mounts yet, so a round that sent any other method than `GET` / `HEAD` still leaves them
  *     `mutated` (cold). Anything else disposes the fork when the round drains, so no write reaches a later round.
  *   - Bounded: an idle fork is disposed when its worker stops or its session ends, and every one at run close.
@@ -21,7 +22,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime-http.ts'
-import { computeDbSnapshotDigest } from '../../host-db-snapshot-log.ts'
+import type { DbScopeDigest, DbScopeDigestRefusal } from '../../runtime/lab/db-row-digest-stream.ts'
 import {
   checkoutWarmPod,
   resetOrReuseWarmPod,
@@ -34,13 +35,16 @@ import type { RoundState } from './prove-round-state.ts'
 
 type Counter = ((name: string, delta?: number) => void) | undefined
 
+/** Why a fork's DB attests no read: the digest's own typed refusal, or a fork / caller that has no read to make. */
+type DbUnattestedReason = DbScopeDigestRefusal | 'fork_db_port_unbound' | 'caller_keeps_no_fork'
+
 /**
- * The fork's own database as the host read it whole (`attested`: the sealed digest of every row of its one DB), or why
- * the read attests nothing (no bound fork port, a refused / truncated read, a table the read could not key).
+ * The fork's own databases as the host read them whole (`attested`: the host-only digest of every row of every
+ * verified DB), or why the read attests nothing (its typed reason, plus the failure's own text).
  */
 type DbStateDigest =
-  | { readonly kind: 'attested'; readonly digest: string }
-  | { readonly kind: 'unattested'; readonly reason: string }
+  | Extract<DbScopeDigest, { readonly kind: 'attested' }>
+  | { readonly kind: 'unattested'; readonly reason: DbUnattestedReason; readonly detail: string }
 
 /** Read `fork`'s whole DB scope through its own snapshot port (never throws; never the live lab DB). */
 async function dbStateDigestOf(
@@ -48,14 +52,9 @@ async function dbStateDigestOf(
   signal: AbortSignal,
 ): Promise<DbStateDigest> {
   const port = fork.dbSnapshots
-  if (port.kind !== 'bound') return { kind: 'unattested', reason: 'fork_db_port_unbound' }
-  const read = await port.captureScope(signal)
-  const { capture } = read
-  if (capture.kind !== 'complete') return { kind: 'unattested', reason: `fork_db_${capture.kind}` }
-  if (capture.omittedTables.length > 0)
-    return { kind: 'unattested', reason: 'fork_db_tables_omitted' }
-  const rows = computeDbSnapshotDigest(capture.rows, capture.links)
-  return { kind: 'attested', digest: `${read.catalogDigest}:${rows}` }
+  if (port.kind !== 'bound')
+    return { kind: 'unattested', reason: 'fork_db_port_unbound', detail: port.kind }
+  return port.digestScope(signal)
 }
 
 /** What one explore round did on the fork it leases, recorded as its hops are prepared and answered. */
@@ -80,7 +79,7 @@ type SpentReason =
   | 'round_failed'
   | 'host_mint'
   | 'unanswered_hop'
-  | 'db_unattested'
+  | { readonly kind: 'db_unattested'; readonly reason: DbUnattestedReason; readonly detail: string }
   | 'db_rows_changed'
 
 /** Why a drained round's fork may no longer hold the state it was leased with, before the DB read-back. */
@@ -96,9 +95,16 @@ function preReadSpentOf(
 
 /** The fork's DB read back unchanged across the round (`null`), or why it attests no read-only round. */
 function dbSpentOf(before: DbStateDigest, after: DbStateDigest): SpentReason | null {
-  if (before.kind !== 'attested' || after.kind !== 'attested') return 'db_unattested'
+  if (before.kind !== 'attested')
+    return { kind: 'db_unattested', reason: before.reason, detail: before.detail }
+  if (after.kind !== 'attested')
+    return { kind: 'db_unattested', reason: after.reason, detail: after.detail }
   return before.digest === after.digest ? null : 'db_rows_changed'
 }
+
+/** The drained round's counter: a DB that attests nothing names its typed reason (`db_unattested.<reason>`). */
+const spentCounterOf = (spent: SpentReason): string =>
+  typeof spent === 'string' ? spent : `${spent.kind}.${spent.reason}`
 
 /** The worker session a caller's idle fork belongs to, and the signals that end it (`null`: keeps no fork). */
 interface WarmForkOwner {
@@ -142,6 +148,8 @@ export class WarmExploreForks {
   /** Teardowns a worker's end started, awaited by {@link close}. */
   readonly #ending = new Set<Promise<void>>()
   readonly #onCounter: Counter
+  /** The `db_unattested` reasons already logged this run (one bounded entry per {@link DbUnattestedReason}). */
+  readonly #warned = new Set<DbUnattestedReason>()
   #closed = false
 
   constructor(onCounter: Counter) {
@@ -183,7 +191,7 @@ export class WarmExploreForks {
       taken?.db ??
       (keepable
         ? await dbStateDigestOf(fork, signal)
-        : { kind: 'unattested', reason: 'caller_keeps_no_fork' })
+        : { kind: 'unattested', reason: 'caller_keeps_no_fork', detail: state.caller.kind })
     const heapEpoch = taken?.heapEpoch ?? 0
     const use: ExploreForkUse = {
       prepared: 0,
@@ -237,9 +245,9 @@ export class WarmExploreForks {
     const pre = preReadSpentOf(use, state)
     // The fork's DB is read back only for a round that could still be read-only (a spent one goes cold anyway).
     const dbAfter = pre === null ? await dbStateDigestOf(fork, ended) : null
-    const spent = pre ?? (dbAfter === null ? 'db_unattested' : dbSpentOf(use.dbBefore, dbAfter))
-    if (spent !== null) this.#onCounter?.(`coding_prove.fork.explore_spent.${spent}`)
-    else this.#onCounter?.('coding_prove.fork.explore_db_attested_unchanged')
+    const spent = dbAfter === null ? pre : dbSpentOf(use.dbBefore, dbAfter)
+    if (spent === null) this.#onCounter?.('coding_prove.fork.explore_db_attested_unchanged')
+    else this.#noteSpent(spent)
     // Until a sensor attests the app's mounts, only a round proven read-only on its DB with no other method than
     // `GET` / `HEAD` counts as leaving them untouched.
     const mountsKept = spent === null && !use.mountUnattested
@@ -253,7 +261,7 @@ export class WarmExploreForks {
     const effect =
       spent === null
         ? ({ kind: 'read_only' } as const)
-        : ({ kind: 'dirty', reason: spent } as const)
+        : ({ kind: 'dirty', reason: spentCounterOf(spent) } as const)
     const settled = resetOrReuseWarmPod(pod, EXPLORE, effect)
     switch (settled.kind) {
       case 'reuse':
@@ -269,6 +277,23 @@ export class WarmExploreForks {
       default:
         return assertNever(settled, 'WarmPodSettle')
     }
+  }
+
+  /**
+   * Count a spent round (`explore_spent.<reason>`). A DB that attests nothing counts both `db_unattested` and its typed
+   * `db_unattested.<reason>`, and its failure text is logged once per reason per run (a stuck lab DB fails every round).
+   */
+  #noteSpent(spent: SpentReason): void {
+    this.#onCounter?.(
+      `coding_prove.fork.explore_spent.${typeof spent === 'string' ? spent : spent.kind}`,
+    )
+    if (typeof spent === 'string') return
+    this.#onCounter?.(`coding_prove.fork.explore_spent.${spentCounterOf(spent)}`)
+    if (this.#warned.has(spent.reason)) return
+    this.#warned.add(spent.reason)
+    console.warn(
+      `[coding-prove] warm explore fork DB unattested (${spent.reason}): ${spent.detail}`,
+    )
   }
 
   #keep(

@@ -39,7 +39,7 @@ export interface LabExtPlaneCapturePort {
   readonly http: Pick<MockHttpSink, 'exchanges' | 'exchange' | 'telemetry'>
   readonly sensors: Pick<
     LabPhysicalSensorJournal,
-    'envelopeFor' | 'status' | 'telemetry' | 'watchSecret'
+    'envelopeFor' | 'envelopeSince' | 'status' | 'telemetry' | 'watchSecret'
   >
   /** The mock IdP's issuance ledger: host-signed snapshots in host `seq` order, read back fail closed. */
   readonly oidc: IdpIssuanceLedgerPlane

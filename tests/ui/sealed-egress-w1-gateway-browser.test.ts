@@ -838,7 +838,7 @@ describe('scoped browser on a real Chromium', () => {
     assert.deepEqual(refused, Array(3).fill('/api/users/2'))
   })
 
-  test('a render sweep is told of the first message it cannot prove read-only, and sends none of it', async t => {
+  test('a render sweep withholds a message it cannot prove read-only without vetoing its visit', async t => {
     const scoped = await realBrowser(t, null)
     if (scoped === null) return
     const app = await startLiveApp(t, HTTP)
@@ -856,7 +856,11 @@ describe('scoped browser on a real Chromium', () => {
     ])
     assert.deepEqual(app.upgrades.find(u => u.path === LIVEVIEW_PATH)?.c2s, [LIVEVIEW_JOIN])
     const unsafe = events.filter(e => !isReplaySafeReadMethod(e.method))
-    assert.deepEqual(unsafe, [{ method: 'WS', url: `${app.origin}${LIVEVIEW_V2}` }])
+    assert.deepEqual(
+      unsafe,
+      [],
+      'the withheld frame is never put to the sweep, so it vetoes nothing',
+    )
   })
 
   test('a form login loads its page and reads; it writes nothing on a socket and dials no wss: one', async t => {

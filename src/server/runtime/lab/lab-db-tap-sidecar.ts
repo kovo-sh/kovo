@@ -28,6 +28,7 @@ import type { LabSensorWatchedSecretHit } from '../../boundary/transport/canary-
 import { RunScope } from '../../core/fx/run-scope.ts'
 import type { HostOrderStamp } from '../../core/ports/kernel-host-ports.ts'
 import { listenDisposableStream } from '../disposable-handles.ts'
+import type { TapDrain } from './lab-tap-statement-log.ts'
 import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
 import { createLabNetworkPeerAttestor } from './lab-proxy-egress-sink.ts'
@@ -101,9 +102,12 @@ const TAP_DIR_END = 2
 
 /**
  * Trusted tee script run by the tap container (argv only from the builder): listen on the DB port, dial the DB
- * container per connection, and mirror both directions as framed bytes onto a host AF_UNIX stream. Backpressure from
- * either the DB or the host stream pauses the source; a dead host stream only stops the mirroring. The host's
- * `docker exec` readiness probe is a loopback peer like any other: its witnesses carry a rejected attestation.
+ * container per connection, and mirror both directions as framed bytes onto a host AF_UNIX stream. Each chunk is
+ * forwarded only once its frame was handed to the host stream (the write callback), so a statement sits on the host
+ * socket before the DB can execute it: the host's drain fence ({@link LabDbTap.drained}) then sees every statement a
+ * finished app response caused. The source pauses until its chunk is framed and forwarded; a dead host stream only
+ * stops the mirroring (pending chunks forward at once). The host's `docker exec` readiness probe is a loopback peer
+ * like any other: its witnesses carry a rejected attestation.
  */
 export const LAB_DB_TAP_SCRIPT = [
   "const net=require('net')",
@@ -117,13 +121,14 @@ export const LAB_DB_TAP_SCRIPT = [
   '  if(quad.length===4&&quad.every(n=>Number.isInteger(n)&&n>=0&&n<256))quad.forEach((n,i)=>pre[i]=n)',
   '  pre.writeUInt16BE(client.remotePort||0,4)',
   '  tap.write(pre)',
-  "  const dead=()=>{if(tapOk){tapOk=false;tap.emit('drain')}}",
+  '  const pending=new Set()',
+  '  const dead=()=>{if(tapOk){tapOk=false;for(const go of [...pending])go()}}',
   "  tap.on('error',dead);tap.on('close',dead)",
-  '  const frame=(dir,b)=>{const h=Buffer.alloc(5);h[0]=dir;h.writeUInt32BE(b.length,1);tap.write(h);return tap.write(b)}',
-  "  const tee=(src,dst,dir)=>src.on('data',b=>{let waits=0;const done=()=>{if(--waits===0)src.resume()}",
-  "    if(!dst.write(b)){waits++;dst.once('drain',done)}",
-  "    if(tapOk&&!frame(dir,b)){waits++;tap.once('drain',done)}",
-  '    if(waits>0)src.pause()})',
+  '  const frame=(dir,b,cb)=>{const h=Buffer.alloc(5);h[0]=dir;h.writeUInt32BE(b.length,1);tap.write(h);tap.write(b,cb)}',
+  "  const tee=(src,dst,dir)=>src.on('data',b=>{src.pause();let sent=false",
+  "    const go=()=>{if(sent)return;sent=true;pending.delete(go);if(dst.write(b))src.resume();else dst.once('drain',()=>src.resume())}",
+  '    if(!tapOk)return go()',
+  '    pending.add(go);frame(dir,b,go)})',
   `  tee(client,upstream,${TAP_DIR_CLIENT});tee(upstream,client,${TAP_DIR_SERVER})`,
   '  let clean=false,closed=0',
   '  const kill=()=>{client.destroy();upstream.destroy()}',
@@ -146,8 +151,25 @@ interface DbTapHostInput {
 }
 
 /** Bind the host end of one tap: attest each connection's peer, demux its frames, seal every decoded event. */
-async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise<void> }> {
+/** The host end of one tap: its drain fence and its one teardown. */
+interface DbTapHost {
+  drained(signal: AbortSignal): Promise<TapDrain>
+  close(): Promise<void>
+}
+
+async function startDbTapHost(input: DbTapHostInput): Promise<DbTapHost> {
   const scope = new RunScope()
+  /** Connections holding bytes the host has not decoded yet (an unattested peer, a partial frame). */
+  const busy = new Set<number>()
+  /** Bumped on every host stream event: a fence turn that saw none read every byte already on the sockets. */
+  let activity = 0
+  const wakers = new Set<() => void>()
+  const touch = (conn: number, holding: boolean): void => {
+    activity += 1
+    if (holding) busy.add(conn)
+    else busy.delete(conn)
+    for (const wake of [...wakers]) wake()
+  }
   const attestor = createLabNetworkPeerAttestor(input.docker, {
     runId: input.runId,
     networks: { kind: 'fixed', networks: [input.networkName] },
@@ -216,9 +238,12 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
         seal(decoder.end(false))
       }
     }
+    const settled = () => touch(conn, !ended && !socket.destroyed && queue.length > 0)
+    socket.on('close', settled)
     socket.on('data', (chunk: Buffer) => {
       queue.push(chunk)
-      if (peer !== null) return drain()
+      if (peer !== null) return void (drain(), settled())
+      touch(conn, true)
       if (queue.length < TAP_PREAMBLE_BYTES || socket.isPaused()) return
       const pre = queue.take(TAP_PREAMBLE_BYTES)
       peerIp = `${pre[0]}.${pre[1]}.${pre[2]}.${pre[3]}`
@@ -229,6 +254,7 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
           peer = attestation
           drain()
           settleEnd()
+          settled()
           socket.resume()
         })
         .catch((err: unknown) =>
@@ -238,12 +264,36 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
     socket.on('end', () => {
       hostEnded = true
       settleEnd()
+      settled()
     })
   }
   await listenDisposableStream(scope, handle, { socketPath: input.socketPath })
   // The 0700 proxy handshake dir already confines the inode: 0666 lets the tap's foreign uid dial it.
   chmodSync(input.socketPath, 0o666)
-  return { close: () => scope.dispose() }
+  /**
+   * Fence: a `setImmediate` turn polls every readable socket without blocking, so a turn with no stream event and no
+   * busy connection decoded every frame the tee had handed the host before the call. A held connection (attestation
+   * in flight, a partial frame) is waited on; an aborted wait reads `undrained`.
+   */
+  const drained = async (signal: AbortSignal): Promise<TapDrain> => {
+    for (;;) {
+      if (signal.aborted) return { kind: 'undrained', cause: 'db_tap_drain_aborted' }
+      const seen = activity
+      await new Promise<void>(resolve => setImmediate(resolve))
+      if (activity !== seen) continue
+      if (busy.size === 0) return { kind: 'drained' }
+      await new Promise<void>(resolve => {
+        const done = () => {
+          wakers.delete(done)
+          signal.removeEventListener('abort', done)
+          resolve()
+        }
+        wakers.add(done)
+        signal.addEventListener('abort', done, { once: true })
+      })
+    }
+  }
+  return { drained, close: () => scope.dispose() }
 }
 
 // ===========================================================================
@@ -284,9 +334,11 @@ function buildLabDbTapRunArgs(input: {
   ]
 }
 
-/** A started tap: its container (reaped with the run's labels) and the host stream's one teardown. */
+/** A started tap: its container (reaped with the run's labels), its drain fence, and the host stream's one teardown. */
 export interface LabDbTap {
   readonly containerName: string
+  /** Resolves once every frame the tee handed the host stream before the call is decoded (`TapDrainFence`). */
+  drained(signal: AbortSignal): Promise<TapDrain>
   close(): Promise<void>
 }
 
@@ -381,7 +433,7 @@ export async function startLabDbTap(
     tapContainer: containerName,
     upstreamContainer: input.upstreamContainer,
   })
-  return { containerName, close: () => host.close() }
+  return { containerName, drained: signal => host.drained(signal), close: () => host.close() }
 }
 
 function assertNever(value: never): never {

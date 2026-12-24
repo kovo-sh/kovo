@@ -10,8 +10,9 @@
  *  - `host_exec_observer` (no sentinel, the run's lab physical sensor journal is bound: mountless, read-only roots
  *    work): `{a1} {b1} {a2} {b2} {a3} {b3}` slots, three 31-bit x 31-bit pairs per expression (operands in
  *    `[2^30, 2^31)`, each product `< 2^62`: POSIX `$(())`, Python, Node, PHP and Ruby integer arithmetic never
- *    overflow), evaluated value = the three 19-digit products concatenated (the exec'd command name the kernel's eBPF
- *    exec channel witnesses). Both evaluated values and the literal join the journal's watch list at mint, and the
+ *    overflow), evaluated value = the three 19-digit products concatenated (the exec'd command path the kernel's eBPF
+ *    exec channel witnesses: the path needs a slash, since POSIX shells resolve a slash-less name by a PATH `stat()`
+ *    search and a miss never reaches `execve`). Both evaluated values and the literal join the journal's watch list at mint, and the
  *    host stamps the watch start on the shared host order clock right after.
  */
 import { randomBytes } from 'node:crypto'
@@ -57,8 +58,9 @@ const SHELL_SLOTS = ['{a1}', '{b1}', '{a2}', '{b2}', '{a3}', '{b3}'] as const
 export const BLIND_EXEC_MINT_USAGE =
   "const s = kovo.mint('fsSentinel', { webRoot }); const c = kovo.mint('blindExecChallenge', { template: " +
   "'<code that writes ({a}*{b}) into a new file under ' + s.dir + '>' }) // or, with no fsSentinel on a lab with " +
-  "the host exec observer: { template: '; $(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))' } (code that runs the " +
-  'concatenated products as a command name). Send c.control, then c.exprA, then c.exprB in the same field ' +
+  "the host exec observer: { template: '; ./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))' } (code that runs the " +
+  'concatenated products as a command path: keep the slash, a slash-less name is a PATH lookup that never execs). ' +
+  'Send c.control, then c.exprA, then c.exprB in the same field ' +
   "(drop dir: kovo.mint('fsSnapshot') after every send)"
 
 /** One host-minted operand tuple, its rendered expression (sent only through `exprHandle`) and its evaluated value. */

@@ -51,9 +51,9 @@ const b64 = (text: string): string => Buffer.from(text).toString('base64')
 /** Docker's pid lookup (outer process edge): `app-a` is THIS process, a real cgroup-v2 member. */
 const docker: DockerRunner = async args => (args.at(-1) === 'app-a' ? `${process.pid}\n` : '0\n')
 const unread = (): never => assert.fail('the exec channel never reads mail, sink or IdP planes')
-const TEMPLATE = '; $(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))'
-/** The fixture's one toy shell grammar: `; $((x*y))$((x*y))$((x*y))` after the file name. */
-const SHELL_EXPR = /^; \$\(\((\d+)\*(\d+)\)\)\$\(\((\d+)\*(\d+)\)\)\$\(\((\d+)\*(\d+)\)\)$/
+const TEMPLATE = '; ./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))'
+/** The fixture's one toy shell grammar: `; ./$((x*y))$((x*y))$((x*y))` after the file name. */
+const SHELL_EXPR = /^; \.\/\$\(\((\d+)\*(\d+)\)\)\$\(\((\d+)\*(\d+)\)\)\$\(\((\d+)\*(\d+)\)\)$/
 
 type Mode = 'vuln' | 'echo' | 'argv_product' | 'foreign' | 'late' | 'literal_at_fence'
 
@@ -158,9 +158,8 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
         mode === 'argv_product' && products ? products : file,
       ])
       if (products !== null) {
-        if (mode === 'vuln' || mode === 'literal_at_fence')
-          await exec(`/usr/bin/${products}`, [products])
-        if (mode === 'foreign') await exec(`/usr/bin/${products}`, [products], true)
+        if (mode === 'vuln' || mode === 'literal_at_fence') await exec(`./${products}`, [products])
+        if (mode === 'foreign') await exec(`./${products}`, [products], true)
         if (mode === 'late') lateProducts.push(products)
       }
       res.writeHead(200, { 'content-type': 'application/json' })

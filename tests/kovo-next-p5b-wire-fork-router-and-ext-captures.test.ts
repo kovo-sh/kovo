@@ -775,6 +775,7 @@ function fakePlaneCaptures(): LabExtHostPlaneCaptures {
     },
     sensors: {
       envelopeFor: () => assert.fail(),
+      envelopeSince: () => assert.fail(),
       status: () => assert.fail(),
       telemetry: () => assert.fail(),
       watchSecret: () => assert.fail(),

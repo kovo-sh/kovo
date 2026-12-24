@@ -54,7 +54,8 @@ const unattested = (
 
 /**
  * Closes the mountless exec watch: await the ringbuf-drain fence (bounded by the registered drain window and the
- * round's signal), stamp the watch end on the shared host order clock, then read the journal's exec envelope. A fence
+ * round's signal), stamp the watch end on the shared host order clock, then read the journal's exec envelope with its
+ * status scoped to the watch (a pre-mint gap lost only pre-mint execs; any loss inside the watch still truncates). A fence
  * that does not drain leaves the sensor unattested (the kernel rejects the channel).
  */
 async function closeExecWatch(
@@ -73,7 +74,7 @@ async function closeExecWatch(
   const until = processHostOrderClock().stamp()
   const close: BlindExecObserverWatchClose = {
     kind: 'fenced',
-    envelope: captures.port.sensors.envelopeFor('host_exec_observer'),
+    envelope: captures.port.sensors.envelopeSince('host_exec_observer', watch.from),
     watchedDigests: watch.watchedDigests,
     from: watch.from,
     until,
