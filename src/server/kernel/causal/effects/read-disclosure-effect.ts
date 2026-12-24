@@ -52,6 +52,7 @@ import {
   type PrivateReadWire,
   type ProjectionDisclosureTarget,
 } from './private-read-custody.ts'
+import { decodeHtmlCharRefs } from '../../../core/http/html-char-refs.ts'
 import { decodeComponentOrNull, sealedBodyText } from '../../wire-leaves.ts'
 import { writeAck } from '../../support/write-ack.ts'
 
@@ -258,9 +259,49 @@ function jsonCarries(root: unknown, needle: string): boolean {
   return false
 }
 
+const hexValue = (c: number): number =>
+  c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1
+
+/** Every `\uXXXX` / `\u{X...}` escape decoded (`null`: a `\u` that is no well-formed escape of a code point). */
+function unicodeUnescaped(text: string): string | null {
+  let out = '',
+    pos = 0
+  for (let at = text.indexOf('\\u'); at >= 0; at = text.indexOf('\\u', pos)) {
+    const braced = text[at + 2] === '{'
+    const end = braced ? text.indexOf('}', at + 3) : at + 6
+    if (end > text.length || end < at + (braced ? 4 : 6)) return null
+    let code = 0
+    for (let i = at + (braced ? 3 : 2); i < end; i += 1) {
+      const d = hexValue(text.charCodeAt(i))
+      if (d < 0) return null
+      code = Math.min(code * 16 + d, 0x110000)
+    }
+    if (code > 0x10ffff) return null
+    out += text.slice(pos, at) + String.fromCodePoint(code)
+    pos = braced ? end + 1 : end
+  }
+  return out + text.slice(pos)
+}
+/** One decode of both escape planes a client reads: HTML character references, then `\u` escapes. */
+const unescapedOnce = (text: string): string | null =>
+  unicodeUnescaped(decodeHtmlCharRefs(text, 'text'))
+
+/**
+ * P42-B1: whether a non-JSON body may spell `needle` under its escapes (pure, linear, fail closed). The raw text, its
+ * HTML character-reference decode (the canonical WHATWG decoder, `core/http/html-char-refs.ts`) and that decode's `\u`
+ * decode are read, each also percent-decoded. Any doubt shows: a malformed `\u`, a `&#` the decode leaves (no digits,
+ * no valid scalar value), or a decode that one more pass still changes (an escape nested deeper than read).
+ */
+function escapedTextShows(text: string, needle: string): boolean {
+  const html = decodeHtmlCharRefs(text, 'text')
+  const once = unicodeUnescaped(html)
+  if (once === null || once.includes('&#') || unescapedOnce(once) !== once) return true
+  return [text, html, once].some(r => textCarries(r, needle) !== false)
+}
+
 /**
  * Whether the arm's response may show `needle`: unobserved text, the raw text, any decoded JSON key or scalar, or a
- * non-JSON body carrying an escape form (`%`, `&#`, `\u`) the kernel does not decode. Only a `false` rules it out.
+ * non-JSON body spelling it under its escapes ({@link escapedTextShows}). Only a `false` rules it out.
  */
 export function responseShows(p: FactEvidenceProjection, arm: CustodyArm, needle: string): boolean {
   const body = p.view.rawBodyText(arm.ref, 'response')
@@ -269,7 +310,7 @@ export function responseShows(p: FactEvidenceProjection, arm: CustodyArm, needle
   if (textCarries(text, needle) !== false) return true
   const doc = documentOf(p, arm)
   if (doc.kind === 'json') return jsonCarries(doc.root, needle)
-  return text.includes('&#') || text.includes('\\u')
+  return escapedTextShows(text, needle)
 }
 
 /** Whether the request sent `needle` (path, query, a header value, or the body); `null`: never ruled out. */

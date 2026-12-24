@@ -195,12 +195,31 @@ describe('read_disclosure secret_mint', () => {
     rejects(secretCase({ anon: keyed }).run(), 'anon_exposed')
   })
 
-  test('FP: an HTML anonymous page carrying an undecoded escape form is never absent', () => {
+  test('FP: an HTML anonymous page spelling the secret through an escape, or a malformed one, is never absent', () => {
+    // P42-B1: references / `\u` escapes decode (bounded); a malformed or deeper-nested escape fails closed.
+    for (const html of [
+      `<p>&#57;${SECRET.slice(1)}</p>`,
+      `<p>&#x39;${SECRET.slice(1)}</p>`,
+      `<p>\\u0039${SECRET.slice(1)}</p>`,
+      '<p>&#xZZ;f3c</p>',
+      '<p>\\u00ZZ</p>',
+      '<p>\\u0026#57;f3c</p>',
+    ]) {
+      const page: Raw = {
+        ...read(null, PREVIEW, 200, html),
+        responseHeaders: { 'content-type': 'text/html' },
+      }
+      rejects(secretCase({ anon: page }).run(), 'anon_exposed')
+    }
+  })
+
+  test('TP: a harmless anonymous HTML page whose decoded escapes never spell the secret confirms', () => {
     const page: Raw = {
-      ...read(null, PREVIEW, 200, '<p>&#57;f3c</p>'),
+      ...read(null, PREVIEW, 200, '<p>It&#x27;s &#57;f3c &amp; \\u00e9</p>'),
       responseHeaders: { 'content-type': 'text/html' },
     }
-    rejects(secretCase({ anon: page }).run(), 'anon_exposed')
+    const r = secretCase({ anon: page }).run()
+    assert.deepEqual(r, { ok: true, mode: 'secret_mint', entropyBits: 128, disclosures: 1 })
   })
 
   test('FP: the viewer sent the secret percent-encoded or JSON-escaped', () => {
