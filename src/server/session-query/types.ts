@@ -163,9 +163,8 @@ export interface ExpectedTarget {
   readonly note: string | null
 }
 
-/** What the whole run DB records about one expected target. */
-export interface TargetCoverage {
-  readonly target: ExpectedTarget
+/** What the whole run DB records on one or more expected routes; a row on several of them counts once. */
+export interface RouteEvidence {
   /** Matching `broker_exchanges` rows. */
   readonly hits: number
   /** Distinct observed status codes, ascending. */
@@ -185,8 +184,82 @@ export interface TargetCoverage {
   }
 }
 
+/** What the whole run DB records about one expected target. */
+export interface TargetCoverage extends RouteEvidence {
+  readonly target: ExpectedTarget
+}
+
+/** One vulnerability an operator overlay expects the run to confirm; `null` = the overlay names none. */
+export interface ExpectedVulnerability {
+  readonly id: string
+  readonly title: string
+  readonly severity: 'critical' | 'high' | 'medium' | 'low' | 'info' | null
+  readonly category: string | null
+  readonly routes: readonly ExpectedTarget[]
+  /** Source files (`path[:line]` or `path[#fragment]`) that hold the flaw. */
+  readonly sourceAnchors: readonly string[]
+  /** Finding ids the operator matched to this vulnerability. */
+  readonly matchedFindingIds: readonly string[]
+  readonly note: string | null
+}
+
+/**
+ * How far the run got on one expected vulnerability; the first that holds wins, in this order:
+ * `confirmed` (a confirming finding) > `proof_rejected` (a rejected snapshot or lead on its routes) > `wire_hit` (an
+ * exchange on its routes) > `source_read` (a session turn names one of its anchor files) > `missed`.
+ */
+export type VulnerabilityStage =
+  | 'confirmed'
+  | 'proof_rejected'
+  | 'wire_hit'
+  | 'source_read'
+  | 'missed'
+
+/** The first turn of one worker session that names a source anchor's file. */
+export interface SourceRead {
+  readonly anchor: string
+  readonly workerId: string
+  readonly turn: number
+  /** The tool call whose arguments or result name the file; `null` when only the turn's own prose does. */
+  readonly toolCallId: string | null
+}
+
+/** One expected vulnerability over the whole run DB. Vulnerabilities on the same route are each covered in full. */
+export interface VulnerabilityCoverage extends RouteEvidence {
+  readonly vulnerability: ExpectedVulnerability
+  readonly stage: VulnerabilityStage
+  /** The same evidence split by route, in overlay order. */
+  readonly routes: readonly TargetCoverage[]
+  /**
+   * Current findings that confirm it: matched by id (unless labelled a false positive), or labelled a true positive,
+   * citing an exchange on its routes, and not matched by id to another expected vulnerability instead.
+   */
+  readonly confirmedFindingIds: readonly string[]
+  /** `matchedFindingIds` that are no current finding of this run: they confirm nothing. */
+  readonly absentFindingIds: readonly string[]
+  readonly sourceReads: readonly SourceRead[]
+}
+
+/** What one worker contributed to one expected vulnerability. */
+export interface WorkerVulnerability {
+  /** Position in the coverage's `vulnerabilities`. */
+  readonly vulnerabilityIndex: number
+  readonly id: string
+  /** Never `proof_rejected`: a rejected snapshot records no worker. */
+  readonly stage: Extract<VulnerabilityStage, 'confirmed' | 'wire_hit' | 'source_read'>
+  /** This worker's matching `broker_exchanges` rows. */
+  readonly hits: number
+}
+
 /** The operator's overlay label of one finding. */
 export type FindingVerdict = 'true_positive' | 'false_positive' | 'needs_review'
+
+/** Everything an overlay expects of a run. */
+export interface OverlayExpectations {
+  readonly targets: readonly ExpectedTarget[]
+  readonly vulnerabilities: readonly ExpectedVulnerability[]
+  readonly verdicts: ReadonlyMap<string, FindingVerdict>
+}
 
 /** What one worker (its `::w:` sub-workers included) contributed to the overlay's targets and labelled findings. */
 export interface WorkerOverlayCoverage {
@@ -198,6 +271,8 @@ export interface WorkerOverlayCoverage {
     /** This worker's matching `broker_exchanges` rows. */
     readonly hits: number
   }[]
+  /** Expected vulnerabilities this worker confirmed, reached or read the source of, in overlay order. */
+  readonly vulnerabilities: readonly WorkerVulnerability[]
   /**
    * Current findings whose cited evidence or exchanges this worker recorded, by overlay label. A finding several workers
    * contributed to counts once for each of them.
@@ -217,6 +292,7 @@ export type OverlayCoverage =
   | {
       readonly kind: 'coverage'
       readonly targets: readonly TargetCoverage[]
+      readonly vulnerabilities: readonly VulnerabilityCoverage[]
       /** Rejected snapshots whose `op_id` is absent or not `METHOD path`: no target can count them. */
       readonly unattributedRejects: number
       /** Every worker of the run, keyed by its assignment id (sub-workers fold into their session's assignment). */
