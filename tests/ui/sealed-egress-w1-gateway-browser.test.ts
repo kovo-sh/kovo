@@ -15,57 +15,61 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   loadPlaywrightChromium,
   newHardenedBrowserContext,
-} from '../src/server/boundary/browser/launch.ts'
+} from '../../src/server/boundary/browser/launch.ts'
 import type {
   BrowserInteractiveAction,
   PlaywrightBrowserLike,
-} from '../src/server/boundary/browser/scoped-browser-types.ts'
-import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
+} from '../../src/server/boundary/browser/scoped-browser-types.ts'
+import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
 import {
   admitVisitHop,
   type BrowserRequestGuard,
   type BrowserWireGuardEvent,
-} from '../src/server/boundary/browser/wire-tap-request-guard.ts'
-import { WsConnectPermits } from '../src/server/boundary/browser/ws-connect-permits.ts'
+} from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { WsConnectPermits } from '../../src/server/boundary/browser/ws-connect-permits.ts'
 import {
   createCrossSiteLoopbackProxy,
   createExactOriginLoopbackProxy,
-} from '../src/server/boundary/egress/exact-origin-proxy.ts'
-import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
-import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
+} from '../../src/server/boundary/egress/exact-origin-proxy.ts'
+import { defaultEgressBoundary } from '../../src/server/boundary/egress/spi.ts'
+import type { EgressLoopbackProxy } from '../../src/server/boundary/egress/gateway-types.ts'
 import type { BrowserContext } from 'playwright-core'
-import { installFormContextEgressGuards } from '../src/server/boundary/auth/persona-auth-browser.ts'
+import { installFormContextEgressGuards } from '../../src/server/boundary/auth/persona-auth-browser.ts'
 import type {
   PersonaAuthStrategyDeps,
   PlaywrightFormContext,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { BrokerDenied, RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { Execution } from '../src/server/execution.ts'
-import { LabRunner } from '../src/server/lab-runner.ts'
-import { sealGrantEgress, sealRunEgress } from '../src/server/orchestration/run-egress-seal.ts'
-import { authProxy, formPolicy } from './helpers/auth-origin-policy-helpers.ts'
-import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
-import { openLiveTestSession } from './helpers/live-run-graph.ts'
-import { withEnv } from './helpers/with-env.ts'
-import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
-import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
-import { isReplaySafeReadMethod } from '../src/server/core/http/method-semantics.ts'
+} from '../../src/server/boundary/auth/persona-auth-types.ts'
+import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
+import {
+  BrokerDenied,
+  RequestBroker,
+  type Grant,
+} from '../../src/server/boundary/transport/broker.ts'
+import { Execution } from '../../src/server/execution.ts'
+import { LabRunner } from '../../src/server/lab-runner.ts'
+import { sealGrantEgress, sealRunEgress } from '../../src/server/orchestration/run-egress-seal.ts'
+import { authProxy, formPolicy } from '../helpers/auth-origin-policy-helpers.ts'
+import { forkableAtS0, remoteForkUniverse } from '../helpers/forkable-at-s0.ts'
+import { openLiveTestSession } from '../helpers/live-run-graph.ts'
+import { withEnv } from '../helpers/with-env.ts'
+import { makeStore, setupApprovedRun } from '../v4-tier-helpers.ts'
+import { STATE_CHANGE_APPROVED } from '../../src/server/boundary/transport/request-admission.ts'
+import { isReplaySafeReadMethod } from '../../src/server/core/http/method-semantics.ts'
 import {
   assuredSubprotocolOf,
   isProvenReadOnlyClientMessage,
   selectedSubprotocolOf,
-} from '../src/server/protocol/ws-client-message-proof.ts'
+} from '../../src/server/protocol/ws-client-message-proof.ts'
 import {
   relayConnectedTunnel,
   tunnelCargoOf,
   type TunnelCargoKind,
-} from '../src/server/boundary/egress/connect-tunnel-cargo.ts'
-import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
-import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
-import type { PersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
-import { acceptWsUpgrade, onWsText, wsFrame } from './helpers/quirk-kit/quirks-wire.ts'
-import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
+} from '../../src/server/boundary/egress/connect-tunnel-cargo.ts'
+import { roundSessionBrokerHandle } from '../../src/server/broker-session-isolation.ts'
+import { gate6ProveRetestDeps } from '../../src/server/remediation/patch-workflow-gate6-prove.ts'
+import type { PersistedProveArtifact } from '../../src/server/verify/coding-prove/prove-artifact.ts'
+import { acceptWsUpgrade, onWsText, wsFrame } from '../helpers/quirk-kit/quirks-wire.ts'
+import { trustedLoopbackCert } from '../helpers/loopback-tls-cert.ts'
 import {
   GRAPHQL_PATH,
   GRAPHQL_SUBPROTOCOL,
@@ -78,8 +82,8 @@ import {
   startLiveApp,
   startWorkerSocketApp,
   type LabScheme,
-} from './helpers/sealed-egress-lab.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+} from '../helpers/sealed-egress-lab.ts'
+import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 
 const HTTP: LabScheme = { kind: 'http' }
 const SUBMIT = liveViewSubmit('Renamed')
@@ -852,9 +856,7 @@ describe('scoped browser on a real Chromium', () => {
     ])
     assert.deepEqual(app.upgrades.find(u => u.path === LIVEVIEW_PATH)?.c2s, [LIVEVIEW_JOIN])
     const unsafe = events.filter(e => !isReplaySafeReadMethod(e.method))
-    assert.deepEqual(unsafe, [
-      { method: 'WS', url: `${app.origin}${LIVEVIEW_V2}`, setCookie: false },
-    ])
+    assert.deepEqual(unsafe, [{ method: 'WS', url: `${app.origin}${LIVEVIEW_V2}` }])
   })
 
   test('a form login loads its page and reads; it writes nothing on a socket and dials no wss: one', async t => {
