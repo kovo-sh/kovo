@@ -224,15 +224,15 @@ function classifyGraphqlBodyForLease(
 ): 'none' | 'mutation' | 'ambiguous' {
   const trimmed = (body ?? '').trim()
   const contentType = leaseHeaderLookup(headers, 'content-type').toLowerCase()
+  // GraphQL-over-HTTP servers also read `query` / `extensions` URL params on POST: judged before any body verdict.
+  const queryAt = pathAndQuery.indexOf('?')
+  const search = queryAt >= 0 ? (pathAndQuery.slice(queryAt + 1).split('#', 1)[0] ?? '') : ''
+  if (search && graphqlParamsMayMutate(new URLSearchParams(search))) return 'mutation'
   if (isGraphqlPathForLease(pathAndQuery) || contentType.includes('application/graphql')) {
     return isVerifiedReadOnlyGraphqlQuery(pathAndQuery, body ?? null, headers, options)
       ? 'none'
       : 'mutation'
   }
-  // GraphQL-over-HTTP servers also read `query` / `extensions` URL params on POST.
-  const queryAt = pathAndQuery.indexOf('?')
-  const search = queryAt >= 0 ? (pathAndQuery.slice(queryAt + 1).split('#', 1)[0] ?? '') : ''
-  if (search && graphqlParamsMayMutate(new URLSearchParams(search))) return 'mutation'
   if (!trimmed) return 'none'
   // Over-cap bodies are refused structurally before this runs; never classify a partial view as safe.
   if (trimmed.length > LEASE_BODY_SCAN_MAX_CHARS) return 'ambiguous'

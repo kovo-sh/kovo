@@ -50,8 +50,8 @@ export function hasCompressedContentEncoding(headers: HeaderBag): boolean {
 }
 
 /**
- * Compatibility wrapper: read-only GraphQL classification lives in `scope-policy.ts` so the
- * environment contract, broker and browser all agree on what a verified read-only query is.
+ * Compatibility wrapper: the full-request verdict (path + URL carriers + headers + body, through the protocol codec)
+ * lives in `core/scope/policy.ts`, so the environment contract, broker and browser all agree on a verified read.
  */
 export function isGraphqlReadOnlyQuery(
   pathAndQuery: string,

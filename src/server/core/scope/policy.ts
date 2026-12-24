@@ -9,10 +9,10 @@ import {
   apqPersistedQuery,
   isGraphqlEnvelopeKey,
   isDocumentBoundApqExtension,
-  isStrictReadOnlyGraphqlDocument,
   matchesConfirmedGraphqlEndpoint,
 } from './policy-graphql.ts'
 import type { ApqTier1Negotiation, VerifiedGraphqlOptions } from './policy-graphql.ts'
+import { isReadOnlyGraphqlPost } from '../../protocol/graphql-document-ops.ts'
 import { isAuthTokenExchangeRequest, isRouteDenylisted, requestCarriesTenantTag } from './policy-request-guards.ts'
 import { manifestSigningBytes, verifyScopeManifest } from './policy-manifest.ts'
 import type {
@@ -105,6 +105,8 @@ export type {
  *    multipart, or loose non-GraphQL/non-JSON media types.
  *  - MUST carry either a strict, ambiguity-free JSON `query` envelope or a raw GraphQL `query`
  *    document whose selected operation is a `query` with no mutation/subscription sibling.
+ *  - MUST be a read under the ONE protocol codec over the whole request (`isReadOnlyGraphqlPost`): a read-only body
+ *    beside a conflicting URL `?query=` / `?operationName=` / `?extensions=` carrier is a write.
  */
 export function isVerifiedReadOnlyGraphqlQuery(
   pathAndQuery: string,
@@ -146,38 +148,38 @@ function isReadOnlyGraphqlRequestShape(
   const mediaType = rawContentType.split(';', 1)[0]!.trim()
   if (/^multipart\//i.test(mediaType)) return false
 
-  const isRawGraphqlHeader = mediaType === 'application/graphql'
-  if (isRawGraphqlHeader) {
-    return isStrictReadOnlyGraphqlDocument(trimmed, null)
+  // A URL persisted-query extension can resolve server-side to any operation, whatever document the body carries.
+  const queryAt = pathAndQuery.indexOf('?')
+  const search = queryAt >= 0 ? pathAndQuery.slice(queryAt + 1).split('#', 1)[0]! : ''
+  if (new URLSearchParams(search).has('extensions')) return false
+
+  if (mediaType !== 'application/graphql') {
+    const isJson = mediaType === 'application/json' || /^application\/[a-z0-9.+-]+\+json$/i.test(mediaType)
+    if (mediaType && !isJson) return false
+    // An untyped body that is not a JSON object may only be a raw document (the codec verdict below decides).
+    if (trimmed.startsWith('{') ? !isStrictGraphqlEnvelope(trimmed) : Boolean(mediaType) || trimmed.startsWith('[')) return false
   }
+  return isReadOnlyGraphqlPost({ path: pathAndQuery, headers: wireHeaders(headers), body })
+}
 
-  const isJsonOrUnspecified = !mediaType || mediaType === 'application/json' || mediaType === 'application/graphql+json' || /^application\/[a-z0-9.+-]+\+json$/i.test(mediaType)
-  if (!isJsonOrUnspecified) return false
+/** Ambiguity-free JSON envelope: unique keys, GraphQL members only, well-typed, no unbound persisted query. */
+function isStrictGraphqlEnvelope(text: string): boolean {
+  const envelope = parseStrictJsonObject(text)
+  if (!envelope || !Object.keys(envelope).every(isGraphqlEnvelopeKey)) return false
+  const { query, extensions } = envelope
+  if (typeof query !== 'string') return false
+  if (extensions === undefined || extensions === null) return true
+  if (typeof extensions !== 'object' || Array.isArray(extensions)) return false
+  // Reject non-empty extensions (e.g. persistedQuery / APQ hashes that can resolve to mutations) unless the only
+  // extension is an APQ registration whose sha256 is bound to THIS document (the server then executes this text).
+  return Object.keys(extensions).length === 0 || isDocumentBoundApqExtension(extensions, query)
+}
 
-  if (trimmed.startsWith('{')) {
-    const envelope = parseStrictJsonObject(trimmed)
-    if (!envelope) return false
-    if (!Object.prototype.hasOwnProperty.call(envelope, 'query')) return false
-    const keys = Object.keys(envelope)
-    if (!keys.every(isGraphqlEnvelopeKey)) return false
-    const document = envelope.query
-    if (typeof document !== 'string' || !document.trim()) return false
-    if (envelope.operationName !== undefined && envelope.operationName !== null && typeof envelope.operationName !== 'string') return false
-    if (envelope.variables !== undefined && envelope.variables !== null && (typeof envelope.variables !== 'object' || Array.isArray(envelope.variables))) return false
-    if (envelope.extensions !== undefined && envelope.extensions !== null) {
-      if (typeof envelope.extensions !== 'object' || Array.isArray(envelope.extensions)) return false
-      // Reject non-empty extensions (e.g. persistedQuery / APQ hashes that can resolve to mutations) unless the only
-      // extension is an APQ registration whose sha256 is bound to THIS document (the server then executes this text).
-      const ext = envelope.extensions as Record<string, unknown>
-      if (Object.keys(ext).length > 0 && !isDocumentBoundApqExtension(ext, document)) return false
-    }
-    // Same `operationName` view as the protocol codec (trimmed, empty = absent) so both select the same operation.
-    const expectedOp = typeof envelope.operationName === 'string' && envelope.operationName.trim() ? envelope.operationName.trim() : null
-    return isStrictReadOnlyGraphqlDocument(document, expectedOp)
-  }
-
-  if (mediaType) return false
-  return isStrictReadOnlyGraphqlDocument(trimmed, null)
+/** Single-valued header record for the protocol codec (repeated values joined per RFC 9110 §5.3). */
+function wireHeaders(headers: ScopeRequest['headers']): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers ?? {}).flatMap(([k, v]) => (v === undefined ? [] : [[k, Array.isArray(v) ? v.join(', ') : v]])),
+  )
 }
 
 /**
