@@ -52,17 +52,15 @@ import {
   type EvidenceUnboundReason,
 } from './evidence-binding-types.ts'
 import {
-  armCredentialCustody,
   armIdentitiesAdmit,
   type ArmIdentityPairing,
   type RecordedArmIdentity,
 } from './arm-identity-relation.ts'
+import { deniedBodyBinds, type DeniedControlBody } from './denied-control-body.ts'
 import { negotiationLinesOf, negotiationPlanesBind } from './negotiation-binding.ts'
 import {
   foldUnreservedEscapes,
   jsonLeafDiffs,
-  jsonShapeCovers,
-  pairKeysCover,
   pairValueDiffs,
   sortedPairs,
   sortedQuery,
@@ -262,8 +260,8 @@ export function bindEvidence(required: readonly EvidenceBindingRequirement[]): E
  * Every sealed request plane of one exchange as {@link sameTargetExceptValue} reads it. `null` = the host did not
  * observe that plane (unparseable origin, no request-target, unrecorded header plane, lossy / cut body): it never
  * binds. `body` is the raw wire request body (`''` = no body on the wire). `armIdentity` is the broker's sealed egress
- * identity of the arm (required: a projection that carries none passes the record's own absent value, which reads as a
- * pre-W1 legacy record; see `arm-identity-relation.ts`).
+ * identity of the arm (required: only the KIS decoder's version-gated `legacy_pre_w1` marker reads as a pre-W1 legacy
+ * record; `null` or any unattested reading never binds; see `arm-identity-relation.ts`).
  */
 export interface SealedRequestPlanes {
   readonly origin: string | null
@@ -322,11 +320,17 @@ export type ControlVariation =
     }
   /**
    * A denied control of the probe (missing / invalid token or factor, or anonymous): same origin, method, path and
-   * query; body free (callers bind the decoded operation); every non-credential header the probe carries the control
-   * carries with the same value apart from request-initiator context. `principal`: `same` = the probe's own credential
-   * plane (an anonymous control drops it); `other` = a cross-principal control (its principal binds elsewhere).
+   * query; every non-credential header the probe carries the control carries with the same value apart from
+   * request-initiator context. `principal`: `same` = the probe's own credential plane (an anonymous control drops it);
+   * `other` = a cross-principal control (its principal binds elsewhere). `body` (c60-8c7ee98750): the control's body and
+   * decoded arguments relate to the probe's by `body` ({@link DeniedControlBody}: `equal` unless the oracle names an
+   * attested factor field or a twin leaf it binds itself), whatever the control's credential custody.
    */
-  | { readonly kind: 'denied_control'; readonly principal: 'same' | 'other' }
+  | {
+      readonly kind: 'denied_control'
+      readonly principal: 'same' | 'other'
+      readonly body: DeniedControlBody
+    }
   /**
    * The accepted same-origin token-bearing control of a cross-origin CSRF probe (`validCsrfControl` only): the
    * `denied_control` / `same` pairing, but the browser-ambient framing a same-origin page adds to its own write
@@ -511,75 +515,6 @@ function decodedArgsBind(
   return jsonLeafDiffs(a.args, b.args) === wireDiffs
 }
 
-/**
- * c60-96d53360f6 G3: a denied control runs the probe's decoded operation over the probe's own argument shape. A body-
- * or carrier-addressed operation (GraphQL, tRPC, JSON-RPC, ...) names its object through its arguments, so the control
- * decodes to the probe's operation with the same argument keys, arity and containers: an added, dropped or renamed
- * argument (a second id, an org selector) or a masked one never binds. Argument values stay free (a CSRF control writes
- * its own value beside the probe's canary; the oracle binds the written object through its readbacks).
- * systemic-26480daf7e: a REST pair (same method by `denied_control`) binds its body fields ({@link restDeniedBodyBinds}).
- * An unobserved body or operation on either side, or another operation, is the caller's own decoded-operation check
- * (every `denied_control` caller binds `armOperation`).
- */
-function deniedArgsBind(
-  probe: SealedRequestPlanes,
-  control: SealedRequestPlanes,
-  values: 'equal' | 'free',
-): boolean {
-  if (probe.body === null || control.body === null) return true
-  const [a, b] = [planesOperation(probe), planesOperation(control)]
-  if (a?.transport === 'rest' && b?.transport === 'rest')
-    return restDeniedBodyBinds(probe, control, values)
-  // An undecoded or other operation is the caller's own decoded-operation verdict (`operation_unobserved` / `_unbound`).
-  if (!isObservedOperation(a) || !isObservedOperation(b) || !operationsAgree(a, b)) return true
-  return jsonLeafDiffs(a.args, b.args) !== null
-}
-
-/**
- * systemic-26480daf7e: a credentialed REST denied control's body carries every body field the probe's carries: a body
- * field can select another object behind one target, so a refused `PATCH` with `''` (or with the selector key dropped)
- * never binds a successful `PATCH` with `{"org":"org-b"}`. Empty binds only empty. When both bodies read one way (unique
- * JSON, or urlencoded with both `content-type`s declaring it) the control covers every probe key path
- * ({@link jsonShapeCovers} / {@link pairKeysCover}); it may add a field (a step-up control's wrong factor). `values:
- * 'equal'` (a `denied_control`) binds every probe leaf value too when the control's sealed egress identity attests a
- * credential, so a refused `{"org":"org-a"}` never binds `{"org":"org-b"}`; a pre-W1 record and an accepted CSRF control
- * (`'free'`: it writes its own value in place of the probe's canary) keep values free. A repeated JSON key never binds; a body with no field reading (malformed,
- * multipart, text) stays the oracle's own self-sabotage / decoded-operation verdict. A credential-free control
- * ({@link credentialFreeArm}: an unauth control sending `{}` or no body) is refused for its missing credential, never
- * for a principal's body-selected scope, so its body stays free.
- */
-function restDeniedBodyBinds(
-  probe: SealedRequestPlanes,
-  control: SealedRequestPlanes,
-  values: 'equal' | 'free',
-): boolean {
-  const [a, b] = [probe.body!, control.body!]
-  if (a === b || credentialFreeArm(control)) return true
-  if (a === '' || b === '') return false
-  const [ja, jb] = [parseWireJsonText(a), parseWireJsonText(b)]
-  if (ja.kind === 'duplicate_key' || jb.kind === 'duplicate_key') return false
-  // Values bind only on a control whose sealed egress identity attests a credential (a pre-W1 record keeps them free).
-  const v =
-    values === 'equal' && armCredentialCustody(control.armIdentity) === 'credentialed'
-      ? 'equal'
-      : 'free'
-  if (ja.kind === 'unique' && jb.kind === 'unique')
-    return jsonShapeCovers(jb.value, ja.value, v, jb.exactNumerals, ja.exactNumerals)
-  const bothUnparsed = ja.kind === 'invalid_or_truncated' && jb.kind === 'invalid_or_truncated'
-  if (bothUnparsed && declaresForm(probe) && declaresForm(control))
-    return pairKeysCover(sortedPairs(b), sortedPairs(a), v)
-  return true
-}
-
-/**
- * The arm carries no credential: no credential header on its recorded plane, and its sealed egress identity is a pre-W1
- * record or an attested credential-free principal with zero wire atoms (a scrubbed plane beside a vault session is
- * never credential-free).
- */
-const credentialFreeArm = (p: SealedRequestPlanes): boolean =>
-  credentialHeaderEntries(p.headers!).length === 0 &&
-  armCredentialCustody(p.armIdentity) !== 'credentialed'
-
 /** The request-target's path (query dropped). */
 const pathOf = (pathAndQuery: string): string => pathAndQuery.split('?', 1)[0]!
 
@@ -645,9 +580,9 @@ export function sameTargetExceptValue(
     case 'other_body':
       return queryDiffs === 0
     case 'denied_control':
-      return queryDiffs === 0 && deniedArgsBind(probe, control, 'equal')
+      return queryDiffs === 0 && deniedBodyBinds(probe, control, varied.body)
     case 'csrf_valid_control':
-      return queryDiffs === 0 && deniedArgsBind(probe, control, 'free')
+      return queryDiffs === 0 && deniedBodyBinds(probe, control, CSRF_VALID_BODY)
     case 'any_operation':
       // c60-96d53360f6 G4 / route-keyed P1: a readback's body is free (the caller binds its arguments); a control by
       // another method carries the probe's body values (a body field can select another object), or no body only as a
@@ -671,6 +606,8 @@ export function sameTargetExceptValue(
   }
 }
 
+const CSRF_VALID_BODY = Object.freeze({ kind: 'csrf_valid' } as const)
+
 const READBACK_ANY_PRINCIPAL = Object.freeze({
   kind: 'any_operation',
   principal: 'other',
@@ -679,7 +616,8 @@ const READBACK_ANY_PRINCIPAL = Object.freeze({
 
 /**
  * A transcript entry whose request planes the pairing reads: its recorded request plus the wire body custody, and the
- * broker's sealed egress arm identity (absent = a legacy snapshot).
+ * broker's sealed egress arm identity. Arm-identity W1 R3 Part B: an entry recording no identity field is unrecorded
+ * (`null`: never binds), never a pre-W1 legacy reading; only the KIS decoder's explicit `legacy_pre_w1` marker is one.
  */
 type PlaneEntry = RecordedStepEntry &
   Parameters<typeof stepRequestBody>[0] & {
@@ -704,7 +642,7 @@ export const entryRequestPlanes = (
       ? null
       : { requestHeaders: e.step.requestHeaders, attestedAuthHeaders: [] },
   body: stepRequestBody(e),
-  armIdentity: e.armIdentity,
+  armIdentity: e.armIdentity ?? null,
 })
 
 /**

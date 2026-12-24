@@ -65,7 +65,10 @@ export interface RawFactExchangeInput {
    * `projected` record seals as unattested, never as a partial attestation).
    */
   readonly wireAuthCustody?: WireAuthCustodyPlane | null
-  /** COUNCIL-ARM-IDENTITY W0: the broker's sealed per-arm identity (absent / `null` = `legacy_snapshot`, unattested). */
+  /**
+   * COUNCIL-ARM-IDENTITY W0: the broker's sealed per-arm identity (absent / `null` = unrecorded: seals `null`, never
+   * binds; only the KIS decoder's version-gated `legacy_pre_w1` marker reads as a pre-W1 legacy record).
+   */
   readonly armIdentity?: Readonly<HostArmIdentity> | null
   readonly requestBody?: string | null
   readonly requestJson?: unknown
@@ -140,6 +143,8 @@ export interface FactExchange {
   readonly cleanSession: boolean
   /** C104a W0-A1: sealed, frozen broker wire-auth custody (`null` when no well-formed projection reached the kernel). */
   readonly wireAuthCustody: SealedWireAuthCustody
+  /** Arm-identity W1 R3 Part B: the raw input's broker egress identity (`null` = unrecorded; never binds). */
+  readonly armIdentity: Readonly<HostArmIdentity> | null
   readonly semanticOutcome: SemanticOutcome
   /** C70-W1A: what a non-wire `denied` / `not_found` rests on; `text` (English message phrasing) never credits a denial. */
   readonly semanticOutcomeBasis: SemanticOutcomeBasis

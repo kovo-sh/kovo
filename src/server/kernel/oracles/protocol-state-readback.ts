@@ -7,12 +7,14 @@
  * folded record hides a second operation reading never decodes: it is unobserved, never credited.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
 import { htmlAttributeOf, htmlTokens } from '../../core/http/html-wire-codec.ts'
 import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { decodeProtocolResponse, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
+import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/denied-control-body.ts'
 import {
   foldUnreservedEscapes,
   sameTargetExceptValue,
@@ -26,6 +28,7 @@ import { decodeOp } from './protocol-state-mass-premise.ts'
 
 /** Readback arm + wire headers, lossless raw bodies and host order stamps for the sealed view (tRPC, GraphQL, Flight). */
 export interface ProtocolReadArm extends H.ProtocolExchange {
+  /** The recorded request header plane; absent = unrecorded (an unobserved plane, never an empty one). */
   readonly requestHeaders?: Readonly<Record<string, string>>
   readonly responseHeaders?: Readonly<Record<string, string>>
   /** The wire request body as sent (repeated JSON keys intact); it wins over the folded `requestJson` record. */
@@ -40,8 +43,21 @@ export interface ProtocolReadArm extends H.ProtocolExchange {
    * attested custody, the only header a `denied_control` may add (`credentialPlaneMatch` `control_subset`).
    */
   readonly attestedFactorHeaders?: readonly string[]
+  /**
+   * Host-attested factor body field(s) (RFC 6901 pointers) a step-up wrong-factor control presents beyond its probe
+   * (`stepUpFactorTwinOf` `field`); absent = none. The only body fields a `factor_added` denied control may add.
+   */
+  readonly attestedFactorFields?: readonly string[]
+  /**
+   * The broker's sealed egress identity of the arm (arm-identity W1 R3 Part B: required). `null` = the host recorded
+   * none (never binds); only the KIS decoder's version-gated `legacy_pre_w1` marker reads as a pre-W1 legacy record.
+   */
+  readonly armIdentity: Readonly<HostArmIdentity> | null
 }
 export type ReadArm = ProtocolReadArm | null | undefined
+
+/** An arm's own wire planes without its egress identity: the decode / seal readers that never pair two arms. */
+type WireReadArm = Omit<ProtocolReadArm, 'armIdentity'>
 
 /** Same-operation identity + decoded data body. */
 export interface ReadView {
@@ -75,18 +91,21 @@ const OTHER_BODY = Object.freeze({ kind: 'other_body' } as const)
 /**
  * c60-fce987ea7f G3: `ctrl` is a control arm of `probe` (`denied_control`: same origin, method, path and query; every
  * non-credential header the probe carries; for a `same`-principal control every credential and selector cookie too,
- * an anonymous control dropping them), neither a batch. The decoded operation binds separately (`armOperation`); a
- * route match alone never binds.
+ * an anonymous control dropping them), neither a batch. c60-8c7ee98750: its body and decoded arguments are the probe's
+ * by `body` (default `equal`: every key and value, nothing added, whatever its credential custody). The decoded
+ * operation binds separately (`armOperation`); a route match alone never binds.
  */
 export function controlArmBound(
   probe: ProtocolReadArm,
   ctrl: ProtocolReadArm,
   principal: 'same' | 'other',
+  body: DeniedControlBody = DENIED_BODY_EQUAL,
 ): boolean {
   if (decodeOp(probe).isBatch || decodeOp(ctrl).isBatch) return false
   return sameTargetExceptValue(armPlanes(probe), armPlanes(ctrl), {
     kind: 'denied_control',
     principal,
+    body,
   })
 }
 
@@ -108,8 +127,8 @@ export const benignWriteBound = (probe: ProtocolReadArm, benign: ProtocolReadArm
 
 /** BH51 `operation` requirement: the control decodes, from its sealed raw request body, to the probe's own operation. */
 export const armOperation = (
-  probe: ProtocolReadArm,
-  ctrl: ProtocolReadArm,
+  probe: WireReadArm,
+  ctrl: WireReadArm,
 ): EvidenceBindingRequirement => ({
   dimension: 'operation',
   claim: sealedOperation(probe, sealArm(probe)),
@@ -125,7 +144,7 @@ interface SealedArm {
 }
 
 /** One arm sealed alone (`null` = unsealable: unsequenced, status-less, or an id the sealer rejects). */
-function sealArm(ex: ProtocolReadArm): SealedArm | null {
+function sealArm(ex: WireReadArm): SealedArm | null {
   let view: EvidenceView
   try {
     view = sealLiveEvidenceView({
@@ -143,7 +162,7 @@ function sealArm(ex: ProtocolReadArm): SealedArm | null {
 }
 
 /** The arm's operation decoded from its sealed raw request body (`null` = unobserved: unsealable or a lossy body). */
-function sealedOperation(ex: ProtocolReadArm, s: SealedArm | null): DecodedRequest | null {
+function sealedOperation(ex: WireReadArm, s: SealedArm | null): DecodedRequest | null {
   const body = s ? s.view.rawBodyText(s.ref, 'request') : null
   if (!s || !body || ('kind' in body && body.suffix !== 'envelope_absent')) return null
   return requestOperation({
@@ -169,7 +188,7 @@ function sealedResponse(s: SealedArm): { readonly text: string; readonly json: u
  * Read view: REST GET (keyed by path plus canonical query, so every readback reads the same object; JSON or Flight row)
  * or non-batch tRPC / GraphQL `query` `dataPayload` (keyed by operation plus canonical args).
  */
-function readView(ex: ProtocolReadArm, t: H.Target): ReadView | null {
+function readView(ex: WireReadArm, t: H.Target): ReadView | null {
   const s = sealArm(ex)
   const d = sealedOperation(ex, s)
   if (!s || !isObservedOperation(d) || !d.isReadOperation || d.isBatch) return null
@@ -198,9 +217,8 @@ function readView(ex: ProtocolReadArm, t: H.Target): ReadView | null {
 
 /**
  * Every sealed request plane of one arm: its sealed raw request body (`''` = none on the wire, `null` = cut / lossy /
- * unsealable) and its header plane (c60-fce987ea7f G5: a `null` header record is unobserved, `null`). pmr-6e0df3405a6e:
- * an arm recording no header record carries an empty header plane on its own side; it never borrows another arm's, so
- * it binds only an arm that carries no target-selecting header.
+ * unsealable), its header plane (c60-fce987ea7f G5 / c60-cd586bcd7f: a `null` or absent header record is unobserved,
+ * `null`, never an empty plane), and its recorded broker egress identity.
  */
 function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
   const s = sealArm(ex)
@@ -217,18 +235,18 @@ function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
     origin: ex.origin,
     method: ex.method,
     pathAndQuery: ex.pathAndQuery,
-    // r305-pmr-6e0df3405a6e review: a `null` header record is an unobserved plane (fails closed), never an empty one.
-    // c60-96d53360f6: only host-attested factor carriers are custody; any other added header stays a selector mismatch.
+    // r305-pmr-6e0df3405a6e review / c60-cd586bcd7f: a `null` or absent header record is an unobserved plane (fails
+    // closed), never an empty one. c60-96d53360f6: only host-attested factor carriers are custody; any other added
+    // header stays a selector mismatch.
     headers:
-      ex.requestHeaders === null
+      ex.requestHeaders === undefined || (ex.requestHeaders as unknown) === null
         ? null
         : {
-            requestHeaders: ex.requestHeaders ?? {},
+            requestHeaders: ex.requestHeaders,
             attestedAuthHeaders: ex.attestedFactorHeaders ?? [],
           },
     body,
-    // A protocol-state arm projection records no broker egress identity field (a pre-W1 record, `arm-identity-relation`).
-    armIdentity: undefined,
+    armIdentity: ex.armIdentity,
   }
 }
 
@@ -278,7 +296,7 @@ export function readGroup(
  * The decoded data payload one readback arm exposes to the oracles (the coordinate space every read path param is
  * resolved in: REST JSON body, GraphQL `data`, tRPC `result.data`); `undefined` when it is not a decodable read.
  */
-export function readbackPayloadOf(ex: ReadArm): unknown {
+export function readbackPayloadOf(ex: WireReadArm | null | undefined): unknown {
   const t = H.targetOf(ex)
   return ex && t ? readView(ex, t)?.payload : undefined
 }

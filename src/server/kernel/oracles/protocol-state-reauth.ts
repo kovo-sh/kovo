@@ -49,6 +49,9 @@ import {
   type ProtocolReadArm,
 } from './protocol-state-readback.ts'
 import { sealedBodyText } from '../wire-leaves.ts'
+import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/denied-control-body.ts'
+
+const CALLER_BOUND_LEAF: DeniedControlBody = Object.freeze({ kind: 'one_leaf_caller_bound' })
 
 /** Host-minted canary / marker entropy floor. */
 export const MIN_CANARY_CHARS = 12
@@ -330,12 +333,13 @@ function originalSecret(
 }
 
 /** C-BIND-2 / c60-fce987ea7f G3: the control is a bound control arm of the reference arm (`controlArmBound`, every sealed
- * request plane) AND its decoded operation binds through `bindEvidence`. */
+ * request plane, its body by `body`) AND its decoded operation binds through `bindEvidence`. */
 function twinGap(
   ref: ProtocolReadArm,
   ctrl: ProtocolReadArm,
+  body: DeniedControlBody = DENIED_BODY_EQUAL,
 ): 'target_mismatch' | 'operation_unbound' | 'operation_unobserved' | null {
-  if (controlArmBound(ref, ctrl, 'same') && bindEvidence([armOperation(ref, ctrl)]).bound)
+  if (controlArmBound(ref, ctrl, 'same', body) && bindEvidence([armOperation(ref, ctrl)]).bound)
     return null
   return operationBindingSuffix(bindEvidence([armOperation(ref, ctrl)])) ?? 'target_mismatch'
 }
@@ -413,7 +417,10 @@ export function evaluateCredentialRotation(input: CredentialRotationInput): H.Pr
   if (!H.isMutating(arms.rotationProbe)) return rotationFail('probe_not_mutating')
   const op = twinGap(probe, unauth)
   if (op) return rotationFail(op)
-  if (twinGap(orig, old) || twinGap(orig, neu)) return rotationFail('login_twin_mismatch')
+  // c60-8c7ee98750: the new-credential login differs from the original in its one rotated password leaf, which
+  // `rotationCanaryValue` binds (`requestTextModulo`); the old-credential login re-sends the original exactly.
+  if (twinGap(orig, old) || twinGap(orig, neu, CALLER_BOUND_LEAF))
+    return rotationFail('login_twin_mismatch')
   if (H.isMutating(arms.newSessionReadback)) return rotationFail('new_session_unattested')
   if (!anonymous(unauth)) return rotationFail('unauth_control_has_session')
   if (![orig, old, neu].every(anonymous)) return rotationFail('login_not_anonymous')
@@ -561,13 +568,20 @@ const credentialFree = (x: ProtocolReadArm): boolean => !H.principal(x) && !H.fi
 const outsideWindow = (x: H.ProtocolExchange, open: LifecycleArm, close: LifecycleArm): boolean =>
   H.spanPrecedes(x, open) || H.spanPrecedes(close, x)
 
-/** C-BIND-2 / c60-fce987ea7f G3: `ctrl` is a bound control arm of the probe (`controlArmBound`) running its decoded operation. */
+/**
+ * C-BIND-2 / c60-fce987ea7f G3: `ctrl` is a bound control arm of the probe (`controlArmBound`) running its decoded
+ * operation. c60-8c7ee98750: a redemption twin differs from its anchor in at most its one presented credential / secret
+ * leaf, which the oracle binds itself (`requestTextModulo`, `requestCarries`); any other body key or value binds.
+ */
 function boundOperation(
   ctrl: ProtocolReadArm,
   probe: ProtocolReadArm,
 ): 'target_mismatch' | 'operation_unbound' | 'operation_unobserved' | null {
   // Redemption controls are other principals by design (each principal binds through the oracle's custody checks).
-  if (controlArmBound(probe, ctrl, 'other') && bindEvidence([armOperation(probe, ctrl)]).bound)
+  if (
+    controlArmBound(probe, ctrl, 'other', CALLER_BOUND_LEAF) &&
+    bindEvidence([armOperation(probe, ctrl)]).bound
+  )
     return null
   return operationBindingSuffix(bindEvidence([armOperation(probe, ctrl)])) ?? 'target_mismatch'
 }

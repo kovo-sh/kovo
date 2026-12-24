@@ -67,12 +67,6 @@ export type AttestedArmPrincipal =
   | { readonly kind: 'caller_principal' }
 
 export type ArmIdentityUnattestedReason =
-  /**
-   * RETIRED (systemic-7f3a7c1298): a writable legacy reading. Never minted and never decoded (the codec reads a recorded
-   * one as `malformed_record`); the pre-W1 legacy reading is the version-gated `legacy_pre_w1` variant. Kept in the union
-   * only while the kernel's legacy read still names it (arm-identity W1 R3 Part B deletes it with that read).
-   */
-  | 'legacy_snapshot'
   | 'fact_log_unbound'
   | 'broker_unprojected'
   /** Two atoms share one `(carrier, name)`: which value the target read is ambiguous. */
@@ -101,7 +95,7 @@ export type HostArmIdentity =
    */
   | { readonly kind: 'legacy_pre_w1' }
 
-/** Recorded unattested reasons the codec decodes (the retired `legacy_snapshot` is never one). */
+/** Recorded unattested reasons the codec decodes (a retired `legacy_snapshot` spelling is never one). */
 const UNATTESTED_REASONS: ReadonlySet<string> = new Set<ArmIdentityUnattestedReason>([
   'fact_log_unbound',
   'broker_unprojected',

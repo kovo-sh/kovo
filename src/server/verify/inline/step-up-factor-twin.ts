@@ -125,6 +125,15 @@ function addedFieldName(path: string): string {
   return segment.replaceAll('~1', '/').replaceAll('~0', '~')
 }
 
+/**
+ * The RFC 6901 pointer of an added body leaf ({@link isAddedFieldLeaf}: object keys only, already pointer-escaped);
+ * `null` for a query parameter (the kernel binds the query plane exactly, so a query factor never binds there).
+ */
+function addedFieldPointer(path: string): string | null {
+  const [carrier, ...segments] = path.split('/')
+  return carrier === 'b' ? `/${segments.map(s => s.slice('o:'.length)).join('/')}` : null
+}
+
 const headerNames = (f: Fact): ReadonlySet<string> =>
   new Set(
     Object.keys(f.requestHeaders)
@@ -278,7 +287,8 @@ function probePresentsResidualFactor(
  */
 type StepUpFactorTwin =
   | { readonly kind: 'unattested' }
-  | { readonly kind: 'field' }
+  /** `bodyPointer`: the added body field's RFC 6901 pointer (`ProtocolReadArm.attestedFactorFields`); `null` = query. */
+  | { readonly kind: 'field'; readonly bodyPointer: string | null }
   | { readonly kind: 'header'; readonly name: string }
 
 const UNATTESTED: StepUpFactorTwin = Object.freeze({ kind: 'unattested' })
@@ -327,7 +337,7 @@ export function stepUpFactorTwinOf(wrong: FactInput, probe: FactInput): StepUpFa
         isAddedFieldLeaf(k, p) &&
         refusalChallengesCarrier(wrong, probe, { name: addedFieldName(k), presented: String(v) }),
     )
-    ? { kind: 'field' }
+    ? { kind: 'field', bodyPointer: addedFieldPointer(factor[0]![0]) }
     : UNATTESTED
 }
 
@@ -349,6 +359,7 @@ export const UNTAGGED_STEP_UP_ARM: StepUpFactorTag = Object.freeze({ kind: 'unta
 export function stepUpFactorFields(tag: StepUpFactorTag): {
   readonly stepUpFactor?: 'invalid' | 'omitted'
   readonly attestedFactorHeaders?: readonly string[]
+  readonly attestedFactorFields?: readonly string[]
 } {
   switch (tag.kind) {
     case 'untagged':
@@ -356,9 +367,11 @@ export function stepUpFactorFields(tag: StepUpFactorTag): {
     case 'omitted':
       return { stepUpFactor: 'omitted' }
     case 'invalid':
-      return tag.twin.kind === 'header'
-        ? { stepUpFactor: 'invalid', attestedFactorHeaders: [tag.twin.name] }
-        : { stepUpFactor: 'invalid' }
+      if (tag.twin.kind === 'header')
+        return { stepUpFactor: 'invalid', attestedFactorHeaders: [tag.twin.name] }
+      return tag.twin.bodyPointer === null
+        ? { stepUpFactor: 'invalid' }
+        : { stepUpFactor: 'invalid', attestedFactorFields: [tag.twin.bodyPointer] }
     default:
       return assertNever(tag, 'step-up factor tag')
   }

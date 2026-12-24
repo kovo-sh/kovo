@@ -264,6 +264,8 @@ function stepUpArmOf(
     startedAtMs: f.startedAt ?? null,
     endedAtMs: f.endedAt ?? null,
     ...stepUpFactorFields(tag),
+    // Arm-identity W1 R3 Part B: the broker's sealed egress identity (`null` when the fact recorded none).
+    armIdentity: f.armIdentity ?? null,
   }
 }
 

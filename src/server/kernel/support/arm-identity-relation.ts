@@ -6,7 +6,7 @@
  * reader never reads as "the same principal".
  *
  * `relateArms(probe, arm)`, in order:
- *  1. Either arm unattested (legacy snapshot, unbound fact log, duplicate carrier, ambiguous source, malformed record)
+ *  1. Either arm unattested (pre-W1 marker, unbound fact log, duplicate carrier, ambiguous source, malformed record)
  *     -> `scope_unproven` / `unattested`.
  *  2. Two HMAC domains -> `domain_differs`: atoms of two broker keys never compare (equal or distinct).
  *  3. Identical principal and identical atom multiset on `(carrier, name, valueHmac, source)` -> `same_wire`.
@@ -134,47 +134,41 @@ export function relateArms(
 /**
  * How a pairing reads the host identities: `same_principal` (a repeated or same-principal read: `same_wire` only),
  * `same_or_credential_free` (a same-principal or credential-free readback / denied control: `same_wire` or
- * `credential_free`), `any_principal` (a cross-principal control or reader whose principal the caller binds elsewhere:
+ * `credential_free`), `credential_free` (an anonymous control: `credential_free` only, never the probe's own session),
+ * `any_principal` (a cross-principal control or reader whose principal the caller binds elsewhere:
  * {@link anyPrincipalAdmits}).
  */
-export type ArmIdentityPairing = 'same_principal' | 'same_or_credential_free' | 'any_principal'
+export type ArmIdentityPairing =
+  | 'same_principal'
+  | 'same_or_credential_free'
+  | 'credential_free'
+  | 'any_principal'
 
 /**
- * A recorded arm identity as the kernel reads it. Absent (`undefined`) = the record never carried the egress identity
- * field (a pre-W1 snapshot: every post-W1 producer writes one, attested or `unattested` with its reason, and a stamped
- * KIS capsule reads a stripped one as `fact_log_unbound`); `null` is never a legacy record (systemic-727fe0d472: it
- * reads `unattested`, like the KIS codec's `malformed_record`).
+ * A recorded arm identity as the kernel reads it (required on every seam: arm-identity W1 R3 Part B). Only the
+ * version-gated `legacy_pre_w1` marker (minted by the KIS decoder for an unstamped, genuinely pre-W1 capsule) reads as
+ * a legacy record; `null`, the retired `legacy_snapshot`, and every other unattested reason read `unattested` and never
+ * bind (systemic-727fe0d472 / c60-cd586bcd7f).
  */
-export type RecordedArmIdentity = Readonly<HostArmIdentity> | null | undefined
+export type RecordedArmIdentity = Readonly<HostArmIdentity> | null
 
 /** One arm's recorded identity as an ADT: a pre-W1 legacy record, or a recorded (attested or unattested) identity. */
 type ReadArmIdentity =
   | { readonly kind: 'legacy' }
   | { readonly kind: 'recorded'; readonly identity: Readonly<HostArmIdentity> }
 
-function readArmIdentity(x: RecordedArmIdentity): ReadArmIdentity {
-  if (x === undefined) return { kind: 'legacy' }
-  if (x === null)
-    return { kind: 'recorded', identity: { kind: 'unattested', reason: 'malformed_record' } }
-  return x.kind === 'unattested' && x.reason === 'legacy_snapshot'
-    ? { kind: 'legacy' }
-    : { kind: 'recorded', identity: x }
-}
+const MALFORMED: Readonly<HostArmIdentity> = Object.freeze({
+  kind: 'unattested',
+  reason: 'malformed_record',
+})
 
 /**
- * One arm's recorded credential custody: `legacy` (a pre-W1 record: no identity fact, the caller's header plane alone
- * decides), `credential_free` (an attested credential-free principal with zero wire atoms), or `credentialed` (any other
- * recorded identity: a persona, a caller credential, jar atoms, or an unattested / `null` record, failing closed).
+ * Fail closed on every reading but the explicit pre-W1 marker: a missing field (a caller bypassing the type at
+ * runtime), `null`, or a non-record reads `malformed_record`, never legacy.
  */
-export type ArmCredentialCustody = 'legacy' | 'credential_free' | 'credentialed'
-
-export function armCredentialCustody(x: RecordedArmIdentity): ArmCredentialCustody {
-  const r = readArmIdentity(x)
-  if (r.kind === 'legacy') return 'legacy'
-  const id = r.identity
-  return id.kind === 'attested' && !carriesCredential(id.principal) && id.atoms.length === 0
-    ? 'credential_free'
-    : 'credentialed'
+function readArmIdentity(x: RecordedArmIdentity): ReadArmIdentity {
+  if (typeof x !== 'object' || x === null) return { kind: 'recorded', identity: MALFORMED }
+  return x.kind === 'legacy_pre_w1' ? { kind: 'legacy' } : { kind: 'recorded', identity: x }
 }
 
 /**
@@ -199,11 +193,11 @@ function anyPrincipalAdmits(
 }
 
 /**
- * Whether two arms' recorded host identities admit `pairing`. Two pre-W1 legacy records carry no egress identity fact,
- * so the caller's header-plane binding alone decides; one legacy arm beside a recorded one, a `null` record, or any
- * other unattested reason (duplicate carrier, ambiguous source, malformed record, unbound fact log) never binds; two
- * attested arms bind only on the pairing's relation ({@link relateArms}). Every caller ANDs this with its own wire-plane
- * binding.
+ * Whether two arms' recorded host identities admit `pairing`. Two explicit `legacy_pre_w1` records (a genuinely pre-W1
+ * KIS capsule's arms) carry no egress identity fact, so the caller's header-plane binding alone decides; one legacy arm
+ * beside a recorded one, a `null` / missing / malformed record, or any unattested reason (duplicate carrier, ambiguous
+ * source, unbound fact log, ...) never binds, and two unattested arms never do either; two attested arms bind only on
+ * the pairing's relation ({@link relateArms}). Every caller ANDs this with its own wire-plane binding.
  */
 export function armIdentitiesAdmit(
   probe: RecordedArmIdentity,
@@ -221,6 +215,8 @@ export function armIdentitiesAdmit(
       return relation.kind === 'same_wire'
     case 'same_or_credential_free':
       return relation.kind === 'same_wire' || relation.kind === 'credential_free'
+    case 'credential_free':
+      return relation.kind === 'credential_free'
     case 'any_principal':
       return anyPrincipalAdmits(p, a, relation)
     default:

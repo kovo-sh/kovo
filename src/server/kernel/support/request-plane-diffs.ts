@@ -99,9 +99,11 @@ export function jsonLeafDiffs(
 
 /**
  * systemic-26480daf7e: `outer` carries every key path of `inner` (one reading each) with the same container kind at
- * every step; `outer` may add keys. `values: 'equal'` also binds every `inner` scalar leaf to `outer`'s exactly (exact
- * wire numerals from `exactOuter` / `exactInner`; a masked leaf equals nothing); `'free'` leaves them free. A container
- * where `inner` holds a scalar (or the reverse) or a missing key never covers.
+ * every step; `outer` may add object keys (the accepted CSRF control's own anti-forgery body field), never array
+ * elements (c60-8c7ee98750: every array keeps `inner`'s arity, so no second object id rides a list). A denied control
+ * binds the probe's body exactly instead (`denied-control-body.ts`). `values: 'equal'` also binds every `inner` scalar
+ * leaf to `outer`'s exactly (exact wire numerals from `exactOuter` / `exactInner`; a masked leaf equals nothing);
+ * `'free'` leaves them free. A container where `inner` holds a scalar (or the reverse) or a missing key never covers.
  */
 export function jsonShapeCovers(
   outer: unknown,
@@ -121,6 +123,7 @@ export function jsonShapeCovers(
       continue
     }
     if (!isJsonContainer(o) || Array.isArray(o) !== Array.isArray(i)) return false
+    if (Array.isArray(o) && o.length !== (i as readonly unknown[]).length) return false
     for (const k of Object.keys(i)) {
       if (!Object.hasOwn(o, k)) return false
       const [ov, iv] = [(o as Record<string, unknown>)[k], (i as Record<string, unknown>)[k]]

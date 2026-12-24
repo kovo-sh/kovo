@@ -572,6 +572,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     isAnonymous: canonicalActor === null && !hasAuthHeaders,
     cleanSession: raw.cleanSession !== false,
     wireAuthCustody,
+    armIdentity: raw.armIdentity ?? null,
     semanticOutcome,
     semanticOutcomeBasis,
     status,

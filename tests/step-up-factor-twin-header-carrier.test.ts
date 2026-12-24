@@ -54,14 +54,14 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
       assert.equal(stepUpFactorTwinAttested(refused, probe), true, JSON.stringify(wrong))
       assert.equal(stepUpFactorTwinAttested(wrong, probe), false, 'no factor challenge')
     }
-    // The host hands the kernel the one attested lowercase carrier name (a body / query factor names none).
+    // The host hands the kernel the one attested lowercase carrier name, or a body factor's RFC 6901 pointer.
     const header = stepUpFactorTwinOf(challenged(req({ 'X-OTP': '000000' }), 'X-OTP'), req({}))
     assert.deepEqual(header, { kind: 'header', name: 'x-otp' })
     const field = stepUpFactorTwinOf(
       challenged(req({}, '{"r":"x","otp":"000000"}'), 'otp'),
       req({}),
     )
-    assert.deepEqual(field, { kind: 'field' })
+    assert.deepEqual(field, { kind: 'field', bodyPointer: '/otp' })
     assert.deepEqual(stepUpFactorTwinOf(req({ 'x-tenant-id': 't2' }), req({})), {
       kind: 'unattested',
     })

@@ -51,6 +51,7 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from './protocol-state-reauth.ts'
+import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/denied-control-body.ts'
 import {
   armOperation,
   benignWriteBound,
@@ -121,8 +122,8 @@ const sealArms = (arms: readonly H.Arm[]): ArmsView | null => sealArmsView(arms,
 export interface CsrfBypassInput {
   /** Host-minted canary the cross-origin probe writes, expected in the after-readback. */
   readonly canary: string
-  readonly validCsrfControl: H.Arm
-  readonly unauthControl: H.Arm
+  readonly validCsrfControl: ReadArm
+  readonly unauthControl: ReadArm
   readonly crossOriginProbe: ReadArm
   readonly beforeReadback: H.Arm
   readonly afterReadback: H.Arm
@@ -160,7 +161,9 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   ]
   const t = arms.crossOriginProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
-  const bound = csrfValidControlBound(probe, valid) && controlArmBound(probe, unauth, 'same')
+  // c60-8c7ee98750: the unauth control is the anonymous replay of the valid control (its own value in place of the
+  // probe's canary), so it re-sends the valid control's body exactly; the valid control binds the probe's keys.
+  const bound = csrfValidControlBound(probe, valid) && controlArmBound(valid, unauth, 'same')
   const op = controlOp([valid, unauth], probe, bound)
   if (op) return fail(op)
   const rb = arms.beforeReadback
@@ -247,10 +250,10 @@ export interface AuthorityTwinMassAssignInput extends MassPremiseFields {
    */
   readonly benignReadPath?: H.JsonPath
   readonly beforeReadback: ReadArm
-  readonly benignControlWrite: H.Arm
+  readonly benignControlWrite: ReadArm
   /** Readback between benign and restricted writes (server-default guard). */
   readonly cleanTwinReadback: ReadArm
-  readonly probeWrite: H.Arm
+  readonly probeWrite: ReadArm
   readonly afterReadback: ReadArm
   /** Host-complete round transcript: an uncited mutation inside the custody window vetoes. */
   readonly transcript: readonly H.Arm[]
@@ -569,6 +572,12 @@ function loginElevated(
   return enrolled(after, views[3]!) ? null : 'state_not_persisted'
 }
 
+/** The wrong-factor control's attested body factor field(s) as a denied-control body relation (`equal`: none). */
+const factorAddedBody = (wrong: StepUpArm): DeniedControlBody =>
+  wrong.attestedFactorFields && wrong.attestedFactorFields.length > 0
+    ? { kind: 'factor_added', fields: wrong.attestedFactorFields }
+    : DENIED_BODY_EQUAL
+
 export function evaluateStepUpFactorBypass(
   input: StepUpFactorBypassInput | CredentialRotationInput,
 ): H.ProtocolStateVerdict {
@@ -593,7 +602,10 @@ export function evaluateStepUpFactorBypass(
   const [probe, after] = [input.factorlessProbe!, input.afterStateReadback!]
   const t = arms.factorlessProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
-  const deniedBound = [wrong, unauth].every(c => controlArmBound(probe, c, 'same'))
+  // c60-8c7ee98750: both denied controls re-send the probe's body, adding only the wrong-factor control's host-attested
+  // factor field(s) (`stepUpFactorTwinOf` `field`; the unauth control is its anonymous replay).
+  const factorBody = factorAddedBody(wrong)
+  const deniedBound = [wrong, unauth].every(c => controlArmBound(probe, c, 'same', factorBody))
   const op = controlOp([wrong, unauth], probe, deniedBound)
   if (op) return fail(op)
   const rbTargets = [arms.beforeStateReadback, arms.afterStateReadback]

@@ -226,6 +226,8 @@ export function protocolArmOf(
     responseHeaders: ex.responseHeaders,
     responseBody: ex.responseBody,
     ...protocolArmWireOf(state, ex),
+    // Arm-identity W1 R3 Part B: the broker's sealed egress identity (no fact-log record = `null`, never legacy).
+    armIdentity: fact?.armIdentity ?? null,
   }
 }
 
