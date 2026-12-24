@@ -379,8 +379,8 @@ function graphOf(s: Scenario): Promise<string> {
 }
 
 /** The target def's line span, read from the real graph (fail closed when the fixture no longer defines it). */
-function targetSpan(db: string, s: Scenario): { start: number; end: number } {
-  const out = runCodeGraphQuery(db, ['file', s.expect.file], { ...QUERY_DEFAULTS, json: true })
+async function targetSpan(db: string, s: Scenario): Promise<{ start: number; end: number }> {
+  const out = await runCodeGraphQuery(db, ['file', s.expect.file], { ...QUERY_DEFAULTS, json: true })
   for (const row of out.stdout) {
     const def = JSON.parse(row) as { qualname: string; start_line: number; end_line: number }
     if (def.qualname === s.expect.qualname) return { start: def.start_line, end: def.end_line }
@@ -499,7 +499,7 @@ async function gradeGraphUse(s: Scenario, text: string): Promise<GraderVerdict> 
   const calls = kovoGraphCalls(text)
   if (calls.length === 0) return fail('no_graph_command', 'the sh block runs no kovo-graph command')
   const db = await graphOf(s)
-  const span = targetSpan(db, s)
+  const span = await targetSpan(db, s)
   let resolved = false
   for (const argv of calls) {
     const shown = `kovo-graph ${argv.join(' ')}`
@@ -512,7 +512,7 @@ async function gradeGraphUse(s: Scenario, text: string): Promise<GraderVerdict> 
         'graph_usage_error',
         `${shown}: the host serves the prebuilt graph (no build / --db)`,
       )
-    const out = runCodeGraphQuery(db, parsed.argv, { ...parsed.options, stdin: '' })
+    const out = await runCodeGraphQuery(db, parsed.argv, { ...parsed.options, stdin: '' })
     if (out.code === 2) return fail('graph_unknown_command', `${shown}: ${out.stderr.join(' ')}`)
     resolved ||= out.stdout.map(stripHopPrefix).some(row => {
       if (!row.startsWith(`${s.expect.file}:`)) return false

@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { rowOf, rowsOf } from './schema.ts'
-import type { QueryOptions, WalkDepth } from './types.ts'
+import type { QueryOptions, QueryOutput, WalkDepth } from './types.ts'
 
 export interface DefRow {
   readonly id: number
@@ -167,7 +167,11 @@ export class QuerySession {
   }
 }
 
-export type Cmd = (s: QuerySession, args: readonly string[]) => 0 | 1 | 2
+/** One subcommand: its exit code, awaited only by `sql` (a child process). */
+export type Cmd = (
+  s: QuerySession,
+  args: readonly string[],
+) => QueryOutput['code'] | Promise<QueryOutput['code']>
 
 export const usage = (s: QuerySession, msg: string): 2 => {
   s.err.push(`kovo-graph: ${msg}`)

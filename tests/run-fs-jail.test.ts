@@ -325,6 +325,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
     assert.equal(list('').rootExists, false)
     const counters: string[] = []
     const sandbox = createSeamSandbox({
+      leaseMode: 'sticky_workspace',
       pool: { acquire: () => Promise.reject(new Error('no container in this loopback')) },
       bump: name => void counters.push(name),
       seedSharedPlane: () => undefined,

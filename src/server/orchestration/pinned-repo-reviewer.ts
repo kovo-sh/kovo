@@ -385,6 +385,7 @@ export function bindPinnedRepoReviewer(
   // `runScratchDir: null`: a fresh plane per pass, never the scan's (`wire-index`, worker scratch stay unseen).
   const sandbox = createSeamSandbox({
     pool: shells,
+    leaseMode: 'sticky_workspace',
     runSignal: signal,
     bump: () => undefined,
     seedSharedPlane: () => undefined,

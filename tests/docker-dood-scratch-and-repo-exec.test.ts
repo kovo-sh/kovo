@@ -143,6 +143,7 @@ test('sticky workspace release widens its scratch for the host before dropping t
   }
   const counters: string[] = []
   const sandbox = createSeamSandbox({
+    leaseMode: 'sticky_workspace',
     pool: {
       acquire: async () =>
         ({ session, release: async (broken: boolean) => void released.push(broken) }) as never,

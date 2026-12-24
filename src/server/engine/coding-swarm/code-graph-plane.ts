@@ -82,7 +82,7 @@ export async function stageCodeGraph(
     writeBuildMark(sharedDir, { kind: 'pending' })
     const stats = await buildCodeGraph(repoRoot, dbPath, signal)
     chmodSync(dbPath, CODE_GRAPH_DB_MODE)
-    const overview = runCodeGraphQuery(dbPath, ['overview'], OVERVIEW_OPTIONS)
+    const overview = await runCodeGraphQuery(dbPath, ['overview'], OVERVIEW_OPTIONS)
     if (overview.code !== 0)
       throw new Error(`code-graph overview exit ${overview.code}: ${overview.stderr.join(' ')}`)
     const heads = renderHeaderHeads(dbPath)
@@ -202,12 +202,16 @@ function unavailableLine(
   }
 }
 
-/** Serve one `kovo-graph` invocation against the plane's graph (read-only, in process on the host). */
-export function runKovoGraphBuiltin(
+/**
+ * Serve one `kovo-graph` invocation against the plane's graph (read-only, on the host). Only `sql` leaves the process:
+ * its child is awaited, so a slow query never stalls the run's other workers (`code_graph.sql_async`).
+ */
+export async function runKovoGraphBuiltin(
   plane: RunSharedPlane,
   argv: readonly string[],
   stdin: string | undefined,
-): CodingSwarmToolOutput {
+  bump: (name: string) => void,
+): Promise<CodingSwarmToolOutput> {
   const parsed = parseCodeGraphArgv(argv)
   switch (parsed.kind) {
     case 'help':
@@ -223,7 +227,8 @@ export function runKovoGraphBuiltin(
       const status = codeGraphStatus(plane.hostDir)
       if (status.kind !== 'ready') return render(1, [], [unavailableLine(plane, status)])
       const input = codeGraphReadsStdin(parsed.argv) ? (stdin ?? '') : ''
-      const r = runCodeGraphQuery(dbPath, parsed.argv, { ...parsed.options, stdin: input })
+      const r = await runCodeGraphQuery(dbPath, parsed.argv, { ...parsed.options, stdin: input })
+      if (parsed.argv[0] === 'sql') bump('code_graph.sql_async')
       return render(r.code, r.stdout, r.stderr)
     }
     default:

@@ -3,7 +3,11 @@
  *
  *   - `sandbox`       -> `execBash` on a SHARED warm lease per call, forwarded to the worker session's `shell_exec`
  *                        (`docker-proxy EXEC=0` safe);
- *   - `openWorkspace` -> ONE dedicated (sticky) worker container per swarm worker: a private host scratch dir
+ *   - `openWorkspace` -> one workspace per swarm worker. With `leaseMode: 'lazy_shared_pool'` (white-box runs) its
+ *                        commands multiplex over the SHARED pool (`/repos` + `/kovo-shared`, both read-only) until one
+ *                        needs private state (`createLazyWorkspace`); a pure source sweep never opens a container of
+ *                        its own. From then on, or from the first command with `'sticky_workspace'`, it owns ONE
+ *                        dedicated (sticky) worker container: a private host scratch dir
  *                        (`prepareStickyScratchDir`: `0o700` / `0o770` + shared worker gid, live staged-scratch
  *                        registry) DooD-mounted read/write at `/kovo-scratch`, plus the ONE run-shared host-written
  *                        plane (`prepareRunSharedDir`: wire index, page bundles, `seedSharedPlane` topology docs,
@@ -11,7 +15,7 @@
  *                        read-only at `/kovo-shared` (its `kovo-sdk/` also read-only at `/kovo-sdk`), identical
  *                        for the Coordinator and every worker. The container
  *                        opens lazily on the
- *                        worker's first command; `release()` disposes it in `finally`. With a `runScratchDir` the
+ *                        first command that needs it; `release()` disposes it in `finally`. With a `runScratchDir` the
  *                        scratch lives under the run's persistent root (`<dataDir>/scratch/<runId>/ws-*`) and survives
  *                        release for the run-file viewer (the orphan sweep owns retention); without one (or when DooD
  *                        cannot mount it: `workspace.run_scratch_unmountable`) it is ephemeral and removed on release.
@@ -51,6 +55,7 @@ import {
   type RelayDispatch,
   refuseInContainerBuiltin,
 } from './builtin-sandbox-relay.ts'
+import { CODING_SWARM_HOST_BUILTINS } from './builtin-command-parser.ts'
 import {
   renderProveSdkDocs,
   PROVE_SDK_DOCS_DIRNAME,
@@ -66,15 +71,26 @@ import type { RunSharedPlane, SwarmSandboxPort, SwarmWorkspace } from './run-art
 export type SeamSandboxLease = WorkerShellLease
 
 /**
- * Structural session source: the run's `WorkerShellPool`, or a hosted runner's dedicated worker sessions. With `mounts`
- * it MUST open a dedicated container (sticky workspace) that `release()` disposes.
+ * Structural session source: the run's `WorkerShellPool`, or a hosted runner's dedicated worker sessions. With `sticky`
+ * mounts it MUST open a dedicated container that `release()` disposes.
  */
 export interface SeamSandboxPool {
   acquire(signal: AbortSignal, mounts?: WorkerShellMounts): Promise<SeamSandboxLease>
 }
 
+/**
+ * Where a workspace runs its commands: over the shared pool until one needs private state, or in its own container. A
+ * lazy workspace moves to `sticky_workspace` once and never back.
+ */
+export type WorkspaceLeaseMode = 'lazy_shared_pool' | 'sticky_workspace'
+
 export interface SeamSandboxDeps {
   readonly pool: SeamSandboxPool
+  /**
+   * The mode every workspace opens in. `lazy_shared_pool` needs a `/repos` mount: without one a command's default
+   * working directory is writable, so any relative path is private state.
+   */
+  readonly leaseMode: WorkspaceLeaseMode
   /** The run's abort signal: aborting it closes every port below. */
   readonly runSignal?: AbortSignal
   readonly bump: (name: string, delta?: number) => void
@@ -165,6 +181,74 @@ const SCRATCH_HOST_FLUSH_COMMAND =
   '-o -type d -user "$u" ! -perm -u=rwx -exec chmod u+rwX,g+rwX {} \\; ' +
   '-o ! -type l -user "$u" -exec chmod u+rwX,g+rwX {} +'
 
+/**
+ * What only a private container serves: the relay shims of the host builtins, and every writable path of a worker
+ * container (`/kovo-scratch`, `/tmp` = `HOME`, `/dev/shm`) with the names a shell reaches them by. The rest of the
+ * container is read-only, so a command naming none of these leaves nothing a later command could look for.
+ */
+const PRIVATE_STATE_TOKENS: readonly string[] = [
+  ...CODING_SWARM_HOST_BUILTINS,
+  WORKER_SCRATCH_MOUNT_TARGET,
+  'KOVO_SCRATCH',
+  '/tmp',
+  'TMPDIR',
+  'mktemp',
+  'HOME',
+  '~',
+  '/dev/shm',
+]
+
+/** Over-matching (`awk '$1 ~ /x/'`) only costs a container; the command itself runs the same in either mode. */
+function needsPrivateState(req: RuntimeSandboxExecRequest): boolean {
+  if (req.hostWaitMs !== undefined) return true // the relay's wait marker lives in the private scratch
+  const text = `${req.cwd ?? ''}\n${req.command}`
+  return PRIVATE_STATE_TOKENS.some(token => text.includes(token))
+}
+
+interface LazyWorkspacePorts {
+  readonly leaseMode: WorkspaceLeaseMode
+  readonly execShared: SwarmSandboxPort['execBash']
+  readonly execSticky: SwarmSandboxPort['execBash']
+  readonly bump: SeamSandboxDeps['bump']
+}
+
+/**
+ * One worker's shell over both lease modes. A command that needs private state promotes the workspace before it runs. An
+ * output too large to answer inline promotes it after: its spill is a scratch write whose path the worker must be able
+ * to read later, so the command runs again in the private container (a shared one has nothing but read-only mounts and
+ * no network, so the first run left no effect).
+ */
+function createLazyWorkspace(o: LazyWorkspacePorts): SwarmSandboxPort {
+  let mode = o.leaseMode
+  const promote = (reason: 'private_state' | 'output_spill' | 'shared_fault'): void => {
+    if (mode === 'sticky_workspace') return // a parallel command of this worker promoted it first
+    mode = 'sticky_workspace'
+    o.bump(`workspace.promoted.${reason}`)
+  }
+  return {
+    async execBash(req) {
+      if (mode === 'sticky_workspace') return o.execSticky(req)
+      if (needsPrivateState(req)) {
+        promote('private_state')
+        return o.execSticky(req)
+      }
+      let res: RuntimeSandboxExecOutcome
+      try {
+        res = await o.execShared(req)
+      } catch (err) {
+        // Surfaced as is; the worker's retry gets its own container (a spill past the pooled `/tmp` size fails here).
+        promote('shared_fault')
+        throw err
+      }
+      if (!res.truncated) return res
+      promote('output_spill')
+      return o.execSticky(req)
+    },
+  }
+}
+
+const shellQuote = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`
+
 export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   const { pool, runSignal, bump } = deps
   // `AbortSignal.any` is born aborted when the run signal already is, so a pre-aborted run never opens a lease or
@@ -252,7 +336,11 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       scratch.cleanup()
       throw err
     }
-    const mounts: WorkerShellMounts = { scratchDir: scratch.scratchDir, sharedDir: plane.hostDir }
+    const mounts: WorkerShellMounts = {
+      kind: 'sticky',
+      scratchDir: scratch.scratchDir,
+      sharedDir: plane.hostDir,
+    }
     let lease: Promise<SeamSandboxLease> | null = null
     let released: Promise<void> | null = null
     let relay: Promise<BuiltinSandboxRelay | null> | null = null
@@ -320,41 +408,70 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       if (out.kind === 'broken' || out.res.exitCode !== 0) bump('workspace.scratch_chmod_failed')
       return out.kind === 'broken'
     }
+    const assertUsable = (): void => {
+      if (released) throw new Error(`coding-swarm workspace ${workerId} is released.`)
+      assertOpen(laneSignal)
+    }
+    const execShared: SwarmSandboxPort['execBash'] = async req => {
+      const held = await pool
+        .acquire(laneSignal, { kind: 'shared_plane', sharedDir: plane.hostDir })
+        .catch((err: unknown) => {
+          bump('workspace.lease_open_failed')
+          throw err
+        })
+      const out = await execOnLease(held, req, laneSignal, bump, null)
+      let reusable = out.kind === 'exec'
+      if (out.kind === 'exec' && out.res.truncated) {
+        // The spill sits in the pooled container's memory-backed `/tmp`: drop it, or drop the container.
+        const rm = { command: `rm -f -- ${shellQuote(out.res.outputPath)}` }
+        const dropped = await execOnLease(held, rm, laneSignal, bump, null)
+        reusable = dropped.kind === 'exec' && dropped.res.exitCode === 0
+        if (!reusable) bump('workspace.shared_spill_drop_failed')
+      }
+      await held.release(!reusable)
+      if (out.kind === 'broken') throw out.err
+      bump('workspace.shared_pool_exec')
+      return out.res
+    }
+    const execSticky: SwarmSandboxPort['execBash'] = async req => {
+      assertUsable() // released or aborted while a shared run was in flight: never open a container past it
+      if (!lease) {
+        bump('workspace.container_opened')
+        lease = openLease()
+      }
+      let held: SeamSandboxLease
+      try {
+        held = await lease
+      } catch (err) {
+        // A failed container start is surfaced to the caller and retried on the next command (never cached).
+        lease = null
+        bump('workspace.lease_open_failed')
+        throw err
+      }
+      const served = await relayOf()
+      const shellPath = served?.shellPath
+      const env =
+        shellPath && req.env?.PATH === undefined ? { ...req.env, PATH: shellPath } : req.env
+      const out = await execOnLease(held, { ...req, env }, laneSignal, bump, served)
+      if (relayInFlight > 0) bump('workspace.relay.dispatch_outlived_shell')
+      // A broken sticky container is replaced on the next command; the scratch (and its files) survive.
+      if (out.kind === 'broken') {
+        await dropLease(true)
+        throw out.err
+      }
+      return out.res
+    }
+    const shell = createLazyWorkspace({ leaseMode: deps.leaseMode, execShared, execSticky, bump })
     const workspace: SwarmWorkspace = {
       scratchDir: scratch.scratchDir,
       mountedAt: WORKER_SCRATCH_MOUNT_TARGET,
       shared: plane,
       sandbox: {
         async execBash(req) {
-          if (released) throw new Error(`coding-swarm workspace ${workerId} is released.`)
-          assertOpen(laneSignal)
+          assertUsable()
           bump('sandbox.shell_exec.calls')
           bump('workspace.shell_exec.calls')
-          if (!lease) {
-            bump('workspace.container_opened')
-            lease = openLease()
-          }
-          let held: SeamSandboxLease
-          try {
-            held = await lease
-          } catch (err) {
-            // A failed container start is surfaced to the caller and retried on the next command (never cached).
-            lease = null
-            bump('workspace.lease_open_failed')
-            throw err
-          }
-          const served = await relayOf()
-          const shellPath = served?.shellPath
-          const env =
-            shellPath && req.env?.PATH === undefined ? { ...req.env, PATH: shellPath } : req.env
-          const out = await execOnLease(held, { ...req, env }, laneSignal, bump, served)
-          if (relayInFlight > 0) bump('workspace.relay.dispatch_outlived_shell')
-          // A broken sticky container is replaced on the next command; the scratch (and its files) survive.
-          if (out.kind === 'broken') {
-            await dropLease(true)
-            throw out.err
-          }
-          return out.res
+          return shell.execBash(req)
         },
       },
       bindBuiltinRelayDispatcher(handlers) {

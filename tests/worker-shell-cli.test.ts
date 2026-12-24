@@ -183,6 +183,7 @@ describe('worker shell_exec session op', () => {
   /** The production shell path (session shell -> seam sandbox -> lease) over this real bridge session. */
   const sessionShell = (toolOutputMaxBytes: number) => {
     const sandbox = createSeamSandbox({
+      leaseMode: 'sticky_workspace',
       pool: {
         acquire: async () => ({
           session: { shellExec: req => run(req), close: async () => {} },

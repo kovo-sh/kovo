@@ -52,7 +52,7 @@ async function graph(files: Readonly<Record<string, string>>) {
   const stats = await buildCodeGraph(repo(files), db, null)
   const ask = (argv: string[], without: string | null = null) =>
     runCodeGraphQuery(db, argv, { ...OPTS, without })
-  return { stats, ask, stderr: (argv: string[]) => ask(argv).stderr.join('\n') }
+  return { stats, ask, stderr: async (argv: string[]) => (await ask(argv)).stderr.join('\n') }
 }
 
 /** A class header nested deeply enough to overflow the recursive heritage reader. */
@@ -73,10 +73,10 @@ describe('one bad file never removes the graph', () => {
     const g = await graph({ ...good, 'src/a-poison.ts': POISON })
     assert.equal(g.stats.files, 200, 'the rest of the poisoned shard was resumed')
     assert.deepEqual(g.stats.skipped, { parse_failed: 1 })
-    assert.deepEqual(g.ask(['sql', 'SELECT path, reason, detail FROM coverage_gaps']).stdout, [
+    assert.deepEqual((await g.ask(['sql', 'SELECT path, reason, detail FROM coverage_gaps'])).stdout, [
       'src/a-poison.ts\tparse_failed\tRangeError: Maximum call stack size exceeded',
     ])
-    assert.match(g.stderr(['file', 'src/a-poison.ts']), /not indexed: .* \(parse_failed: RangeErr/)
+    assert.match(await g.stderr(['file', 'src/a-poison.ts']), /not indexed: .* \(parse_failed: RangeErr/)
   })
 
   it('walks very deep syntax without the JS stack, so the defs after it are indexed', async () => {
@@ -86,8 +86,8 @@ describe('one bad file never removes the graph', () => {
     })
     assert.deepEqual(g.stats.skipped, {})
     assert.equal(g.stats.files, 2)
-    assert.equal(g.ask(['symbols', 'tail']).code, 0)
-    assert.equal(g.ask(['symbols', 'A.m']).code, 0)
+    assert.equal((await g.ask(['symbols', 'tail'])).code, 0)
+    assert.equal((await g.ask(['symbols', 'A.m'])).code, 0)
   })
 
   it('fails with the first cause when nothing could be parsed, instead of an empty graph', async () => {
@@ -159,39 +159,39 @@ describe('a partial graph never gives a confident negative', () => {
     const g = await graph({ 'a.ts': GUARDED, 'huge.ts': OVERSIZE })
     const partial =
       /PARTIAL graph, so this is not proof of absence: 1 path\(s\) missing or partly extracted \(oversize 1\)/
-    assert.match(g.stderr(['symbols', 'hugeOnly']), partial)
-    assert.match(g.stderr(['callers', 'hugeOnly']), partial)
-    assert.match(g.stderr(['sql', "SELECT id FROM defs WHERE name = 'hugeOnly'"]), partial)
-    const without = g.ask(['decorated', 'Route'], 'Guard')
+    assert.match(await g.stderr(['symbols', 'hugeOnly']), partial)
+    assert.match(await g.stderr(['callers', 'hugeOnly']), partial)
+    assert.match(await g.stderr(['sql', "SELECT id FROM defs WHERE name = 'hugeOnly'"]), partial)
+    const without = (await g.ask(['decorated', 'Route'], 'Guard'))
     assert.match(without.stderr.join('\n'), partial)
     assert.match(
-      g.stderr(['file', 'huge.ts']),
+      await g.stderr(['file', 'huge.ts']),
       /not indexed: huge\.ts \(oversize: \d+ bytes > \d+\)/,
     )
-    assert.match(g.ask(['overview']).stdout.join('\n'), /^coverage {4}PARTIAL: 1 path\(s\)/m)
+    assert.match((await g.ask(['overview'])).stdout.join('\n'), /^coverage {4}PARTIAL: 1 path\(s\)/m)
     // A positive answer, a usage error and a failed query are not claims of absence.
     for (const argv of [['symbols', 'A'], ['symbols'], ['sql', 'SELECT nope']])
-      assert.doesNotMatch(g.stderr(argv), /PARTIAL/, argv.join(' '))
+      assert.doesNotMatch(await g.stderr(argv), /PARTIAL/, argv.join(' '))
   })
 
   it('counts syntax-error regions as gaps', async () => {
     const g = await graph({ 'a.ts': 'export function ok() {}\nclass { ) ( broken\n' })
     assert.equal(g.stats.parseErrorFiles, 1)
-    assert.match(g.stderr(['symbols', 'broken']), /PARTIAL graph.*\(syntax_errors 1\)/)
-    assert.match(g.stderr(['file', 'a.ts']), /syntax-error region\(s\) in a\.ts were not extracted/)
+    assert.match(await g.stderr(['symbols', 'broken']), /PARTIAL graph.*\(syntax_errors 1\)/)
+    assert.match(await g.stderr(['file', 'a.ts']), /syntax-error region\(s\) in a\.ts were not extracted/)
   })
 
   it('stays silent on a complete graph', async () => {
     const g = await graph({ 'a.ts': GUARDED })
-    assert.deepEqual(g.ask(['symbols', 'nope']).stderr, ['kovo-graph: no symbols matching nope'])
-    assert.equal(g.ask(['decorated', 'Route'], 'Guard').stderr.length, 1)
-    assert.doesNotMatch(g.ask(['overview']).stdout.join('\n'), /coverage/)
+    assert.deepEqual((await g.ask(['symbols', 'nope'])).stderr, ['kovo-graph: no symbols matching nope'])
+    assert.equal((await g.ask(['decorated', 'Route'], 'Guard')).stderr.length, 1)
+    assert.doesNotMatch((await g.ask(['overview'])).stdout.join('\n'), /coverage/)
   })
 })
 
 describe('the plane states whether the graph is pending, failed or absent', () => {
   const planeOf = (hostDir: string) => ({ hostDir, mountedAt: '/kovo-shared' })
-  const ask = (hostDir: string) => runKovoGraphBuiltin(planeOf(hostDir), ['overview'], undefined)
+  const ask = (hostDir: string) => runKovoGraphBuiltin(planeOf(hostDir), ['overview'], undefined, () => {})
 
   it('pending while the build runs, then ready with its gaps counted', async () => {
     const shared = tmp()
@@ -204,10 +204,10 @@ describe('the plane states whether the graph is pending, failed or absent', () =
       },
       new AbortController().signal,
     )
-    assert.match(ask(shared).text, /still building; use rg now and retry on a later turn/)
+    assert.match((await ask(shared)).text, /still building; use rg now and retry on a later turn/)
     assert.match(codeGraphOpeningLine(planeOf(shared), 'root'), /^Code graph: still building/)
     await build
-    assert.equal(ask(shared).exitCode, 0)
+    assert.equal((await ask(shared)).exitCode, 0)
     assert.match(codeGraphOpeningLine(planeOf(shared), 'child_verify'), /coverage {4}PARTIAL/)
     assert.equal(counters['surface.code_graph.skipped.oversize'], 1)
   })
@@ -218,15 +218,15 @@ describe('the plane states whether the graph is pending, failed or absent', () =
     const bump = (n: string, d = 1) => void (counters[n] = (counters[n] ?? 0) + d)
     await stageCodeGraph(repo({ 'only.ts': POISON }), shared, bump, new AbortController().signal)
     assert.equal(counters['surface.code_graph.build_failed'], 1)
-    const r = ask(shared)
+    const r = await ask(shared)
     assert.equal(r.exitCode, 1)
     assert.match(r.text, /build failed: .*only\.ts: RangeError.*do not retry, use rg/)
     assert.match(codeGraphOpeningLine(planeOf(shared), 'root'), /unavailable for this whole run/)
   })
 
-  it('a run without a repository has no graph to wait for', () => {
+  it('a run without a repository has no graph to wait for', async () => {
     const shared = tmp()
-    assert.match(ask(shared).text, /this run has no code graph .*do not retry/)
+    assert.match((await ask(shared)).text, /this run has no code graph .*do not retry/)
     assert.equal(codeGraphOpeningLine(planeOf(shared), 'root'), '')
   })
 })

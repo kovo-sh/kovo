@@ -302,6 +302,7 @@ describe('P34: host-served time is not billed to the shell timeout', () => {
       },
     }
     const sandbox = createSeamSandbox({
+      leaseMode: 'sticky_workspace',
       pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
       runSignal: run.signal,
       bump: () => {},

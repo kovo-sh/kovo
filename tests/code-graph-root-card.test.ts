@@ -132,6 +132,7 @@ const liveSeam = (repoRoot: string, seedThrows = false) => {
     shellExec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false as const }),
   }
   const sandbox = createSeamSandbox({
+    leaseMode: 'sticky_workspace',
     pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
     bump,
     seedSharedPlane: async (sharedDir, signal) => {

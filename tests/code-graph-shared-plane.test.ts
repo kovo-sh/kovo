@@ -73,6 +73,8 @@ async function seed(
 const viewsGetLine = (): number =>
   CODE_GRAPH_CORPUS['app/views.py']!.split('\n').findIndex(l => l.includes('def get(')) + 1
 
+const noBump = (): void => undefined
+
 describe('code graph on the run-shared plane', () => {
   let repo = ''
   let shared = ''
@@ -124,7 +126,7 @@ describe('code graph on the run-shared plane', () => {
       codeGraphOpeningLine(failedPlane, 'child_verify'),
       /^Code graph: unavailable for this whole run \(build failed: E\w+ \(rename\)\); use rg/,
     )
-    const r = runKovoGraphBuiltin(failedPlane, ['overview'], undefined)
+    const r = await runKovoGraphBuiltin(failedPlane, ['overview'], undefined, noBump)
     assert.equal(r.exitCode, 1)
     assert.match(
       r.text,
@@ -180,29 +182,31 @@ describe('code graph on the run-shared plane', () => {
     )
   })
 
-  it('the standalone builtin answers read-only queries and refuses --db / build', () => {
-    const sym = runKovoGraphBuiltin(plane, ['symbols', 'AdminView'], undefined)
+  it('the standalone builtin answers read-only queries and refuses --db / build', async () => {
+    const sym = await runKovoGraphBuiltin(plane, ['symbols', 'AdminView'], undefined, noBump)
     assert.equal(sym.exitCode, 0, sym.text)
     assert.match(sym.text, /^app\/views\.py:\d+: .*AdminView/m)
-    const piped = runKovoGraphBuiltin(
+    const piped = await runKovoGraphBuiltin(
       plane,
       ['symbols', '-'],
       `app/views.py:${viewsGetLine() + 1}:        return self.render(request)\n`,
+      noBump,
     )
     assert.equal(piped.exitCode, 0, piped.text)
     assert.match(piped.text, /AdminView\.get \(from app\/views\.py:\d+\)/)
-    assert.equal(runKovoGraphBuiltin(plane, ['--help'], undefined).exitCode, 0)
-    const db = runKovoGraphBuiltin(plane, ['--db', '/etc/passwd', 'overview'], undefined)
+    assert.equal((await runKovoGraphBuiltin(plane, ['--help'], undefined, noBump)).exitCode, 0)
+    const db = await runKovoGraphBuiltin(plane, ['--db', '/etc/passwd', 'overview'], undefined, noBump)
     assert.equal(db.exitCode, 2)
     assert.match(db.text, /--db is not served/)
-    assert.equal(runKovoGraphBuiltin(plane, ['build', '/repos'], undefined).exitCode, 2)
-    assert.equal(runKovoGraphBuiltin(plane, ['bogus'], undefined).exitCode, 2)
-    const write = runKovoGraphBuiltin(plane, ['sql', 'DELETE FROM defs'], undefined)
+    assert.equal((await runKovoGraphBuiltin(plane, ['build', '/repos'], undefined, noBump)).exitCode, 2)
+    assert.equal((await runKovoGraphBuiltin(plane, ['bogus'], undefined, noBump)).exitCode, 2)
+    const write = await runKovoGraphBuiltin(plane, ['sql', 'DELETE FROM defs'], undefined, noBump)
     assert.equal(write.exitCode, 1)
-    const attach = runKovoGraphBuiltin(
+    const attach = await runKovoGraphBuiltin(
       plane,
       ['sql', `ATTACH DATABASE '${join(shared, CODE_GRAPH_DB_FILE)}' AS other`],
       undefined,
+      noBump,
     )
     assert.equal(attach.exitCode, 1)
     assert.match(attach.text, /not authorized/)
@@ -225,7 +229,7 @@ describe('code graph on the run-shared plane', () => {
       kovoBoard: () => assert.fail('no kovo-board'),
       kovoGraph: (argv, stdin) => {
         graphCalls.push({ argv, stdin })
-        return runKovoGraphBuiltin(plane, argv, stdin)
+        return runKovoGraphBuiltin(plane, argv, stdin, noBump)
       },
       shell: async (command, _argv, _stdin, hostBuiltins) => {
         shells.push({ command, hostBuiltins })

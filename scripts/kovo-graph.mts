@@ -37,7 +37,7 @@ async function main(argv: readonly string[]): Promise<number> {
     }
     case 'query': {
       const stdin = codeGraphReadsStdin(parsed.argv) ? readFileSync(0, 'utf8') : ''
-      const res = runCodeGraphQuery(parsed.db ?? defaultDb, parsed.argv, {
+      const res = await runCodeGraphQuery(parsed.db ?? defaultDb, parsed.argv, {
         ...parsed.options,
         stdin,
       })

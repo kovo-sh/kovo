@@ -20,6 +20,7 @@ const OPTS = {
   stdin: '',
 } as const
 
+/** The ceilings are read when the query starts, so restoring the env once `fn` returned its promise is enough. */
 const withEnv = <T>(env: Record<string, string>, fn: () => T): T => {
   const prev = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]))
   Object.assign(process.env, env)
@@ -47,14 +48,14 @@ describe('kovo-graph sql runs out of process under registered ceilings', () => {
   })
   after(() => rmSync(dir, { recursive: true, force: true }))
 
-  it('answers a bounded query (text and JSONL)', () => {
+  it('answers a bounded query (text and JSONL)', async () => {
     const q = "SELECT 1 AS a, 'x' AS b UNION ALL SELECT 2, ''"
-    assert.deepEqual(runCodeGraphQuery(dbPath, ['sql', q], OPTS), {
+    assert.deepEqual(await runCodeGraphQuery(dbPath, ['sql', q], OPTS), {
       code: 0,
       stdout: ['1\tx', '2\t'],
       stderr: [],
     })
-    const json = runCodeGraphQuery(dbPath, ['sql', q], { ...OPTS, json: true })
+    const json = await runCodeGraphQuery(dbPath, ['sql', q], { ...OPTS, json: true })
     assert.deepEqual(
       json.stdout.map(l => JSON.parse(l)),
       [
@@ -64,10 +65,10 @@ describe('kovo-graph sql runs out of process under registered ceilings', () => {
     )
   })
 
-  it('kills an unbounded recursive CTE at the time ceiling and returns control to the host', () => {
+  it('kills an unbounded recursive CTE at the time ceiling and returns control to the host', async () => {
     const q =
       'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c'
-    const r = withEnv({ KOVO_CODE_GRAPH_SQL_TIMEOUT_MS: '500' }, () =>
+    const r = await withEnv({ KOVO_CODE_GRAPH_SQL_TIMEOUT_MS: '500' }, () =>
       runCodeGraphQuery(dbPath, ['sql', q], OPTS),
     )
     assert.equal(r.code, 1)
@@ -75,10 +76,10 @@ describe('kovo-graph sql runs out of process under registered ceilings', () => {
     assert.match(r.stderr.join('\n'), /sql aborted: query exceeded the time ceiling 500 ms/)
   })
 
-  it('kills an unbounded result at the output ceiling instead of buffering every row', () => {
+  it('kills an unbounded result at the output ceiling instead of buffering every row', async () => {
     const q =
       "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT printf('%.1000c', 'a') FROM c"
-    const r = withEnv({ KOVO_CODE_GRAPH_SQL_MAX_OUTPUT_BYTES: '65536' }, () =>
+    const r = await withEnv({ KOVO_CODE_GRAPH_SQL_MAX_OUTPUT_BYTES: '65536' }, () =>
       runCodeGraphQuery(dbPath, ['sql', q], OPTS),
     )
     assert.equal(r.code, 1)
@@ -86,8 +87,8 @@ describe('kovo-graph sql runs out of process under registered ceilings', () => {
     assert.match(r.stderr.join('\n'), /sql aborted: query exceeded the output ceiling 65536 bytes/)
   })
 
-  it('keeps ATTACH denied and reports SQL errors with the schema hint', () => {
-    const r = runCodeGraphQuery(dbPath, ['sql', `ATTACH '${dbPath}' AS other`], OPTS)
+  it('keeps ATTACH denied and reports SQL errors with the schema hint', async () => {
+    const r = await runCodeGraphQuery(dbPath, ['sql', `ATTACH '${dbPath}' AS other`], OPTS)
     assert.equal(r.code, 1)
     assert.match(r.stderr[0] ?? '', /^kovo-graph sql error: .*not authorized/)
     assert.match(r.stderr.join('\n'), /^schema: /m)

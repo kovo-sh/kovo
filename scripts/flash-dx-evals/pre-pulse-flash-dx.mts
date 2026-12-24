@@ -636,7 +636,7 @@ async function gradeGraph(text: string): Promise<GraderVerdict> {
         'graph_usage_error',
         `${shown}: the host serves the prebuilt graph (no build / --db)`,
       )
-    const out = runCodeGraphQuery(db, parsed.argv, {
+    const out = await runCodeGraphQuery(db, parsed.argv, {
       ...QUERY_DEFAULTS,
       ...parsed.options,
       stdin: '',

@@ -194,6 +194,7 @@ async function releaseWithRealFlush(
     },
   }
   const sandbox = createSeamSandbox({
+    leaseMode: 'sticky_workspace',
     pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
     bump: name => void counters.push(name),
     seedSharedPlane: () => undefined,

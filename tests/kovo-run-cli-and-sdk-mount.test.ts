@@ -349,6 +349,7 @@ describe('read-only /kovo-sdk mount', () => {
   it('the workspace seeds kovo.d.ts + oracles/*.md; the unmounted read-only fallback serves the same table', async () => {
     const root = fresh('kovo-c48-ws-')
     const sandbox = createSeamSandbox({
+      leaseMode: 'sticky_workspace',
       pool: {
         acquire: async (_signal, mounts) => ({
           session: {
