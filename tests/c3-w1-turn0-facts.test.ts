@@ -227,6 +227,7 @@ const ZERO: RootFooterFacts = {
   secondsLeft: 300,
   activeChildren: 0,
   activeModes: { finder: 0, prover: 0 },
+  unassignedLeads: 0,
   maxChildren: 3,
   uncollectedReports: 0,
   provesRun: { authz: 0, nonAuthz: 0 },

@@ -10,6 +10,7 @@ export type RootFooterKey =
   | 'active_children'
   | 'active_finders'
   | 'active_provers'
+  | 'unassigned_leads'
   | 'idle_worker_slots'
   | 'max_children'
   | 'uncollected_reports'
@@ -40,26 +41,27 @@ export type RootFooterKey =
 
 /** One-line meaning of every Root footer segment (the static legend; 1:1 with {@link RootFooterKey}, render order). */
 const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
-  left: '$<usd> (<pct>%) / <sec>s budget and seconds left (host notices only)',
+  left: '$<usd> (<pct>%) / <sec>s budget and seconds left',
   active_children: 'running sub-workers',
-  active_finders: 'finders among them',
-  active_provers: 'provers among them',
-  idle_worker_slots: 'max_children minus active_children',
+  active_finders: 'running finders',
+  active_provers: 'running provers',
+  unassigned_leads: 'leads with no worker spawned',
+  idle_worker_slots: 'free sub-worker slots',
   max_children: 'live sub-worker ceiling',
-  uncollected_reports: 'settled reports wait_for_workers has not delivered',
+  uncollected_reports: 'reports wait_for_workers has not delivered',
   proves_run: 'kernel proves as N (authz=A non_authz=B)',
   confirmed: 'kernel confirmations, same split',
-  transport_error_unresolved: 'prove keys whose latest verdict is a transport failure',
+  transport_error_unresolved: 'prove keys last settled by a transport failure',
   reject_split: 'all rejected proves by kind; only kernel_open gaps reached the kernel',
-  status_403: 'brokered sends answered 403 / all sends (share)',
-  persona_exchanges: 'brokered sends per configured persona as <id>:<n>,...',
+  status_403: 'sends answered 403 / all sends',
+  persona_exchanges: 'sends per persona as <id>:<n>,...',
   persona_401: 'per authenticated persona <id>:<401 answers>/<sends>',
   target_surface_collapsed: 'paths silent after one mutation (its METHOD path, persona, board seq)',
   board_leads: 'kovo-board lead notes posted',
   tier0_open: 'tier-0 coverage obligations owed an attempt',
-  source_modules: '<inspected>/<total> source modules read',
+  source_modules: '<inspected>/<total>',
   dirs_touched: '<touched>/<total> source directories with a module read (0/0: no source)',
-  route_ledger: 'operations discovered / wire-sent, always shown (0d/0s: none known yet)',
+  route_ledger: 'operations discovered / wire-sent (0d/0s: none known yet)',
   unprobed_route_families: 'wire-observed route prefixes no prove named',
   unproved_2xx_ops:
     'operations an anonymous persona or 2+ distinct (tenant, role) strata got a 2xx on, no prove settled',
@@ -68,7 +70,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'declared-spec/wire/served-spec METHOD /template no explore round sent, no prove named',
   unprobed_write_routes: 'unprobed_routes not GET / HEAD / OPTIONS (only-4xx writes stay)',
   redirected_writes: 'writes answered 3xx, never 2xx, no prove settled',
-  verbs_sent: 'brokered sends per HTTP method (floor, explore and prove rounds)',
+  verbs_sent: 'sends per HTTP method, all rounds',
   notfound_only_routes: 'explored routes that only answered 404',
   no_write_sibling:
     'live GETs whose POST/PUT/PATCH/DELETE (own path or /:id) are unsent or only 4xx',
@@ -84,10 +86,12 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
 ) as RootFooterKey[]
 
 /**
- * Segments every footer delta repeats while present, changed or not: the open capacity, the prove split, the untouched
- * source and the write-verb gaps the Root weighs each turn. The one list the delta renderer and the legend both read.
+ * Segments every footer delta repeats while present, changed or not: the unassigned leads, the open capacity, the prove
+ * split, the untouched source and the write-verb gaps the Root weighs each turn. The one list the delta renderer and the
+ * legend both read.
  */
 export const STANDING_FOOTER_KEYS = [
+  'unassigned_leads',
   'idle_worker_slots',
   'proves_run',
   'dirs_touched',

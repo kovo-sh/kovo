@@ -200,7 +200,8 @@ export function noteRoleFreshConversation(role: SwarmSessionRole): void {
 
 /**
  * Role facts appended to the `[host progress]` line (`''` for a child): the
- * Root's footer delta against its session baseline `footer` (`renderRootFooterDelta`), returned with the next baseline.
+ * Root's footer delta against its session baseline `footer` (`renderRootFooterDelta`), returned with the next baseline,
+ * then the lead and frontier rows no earlier footer named (`RootFooterRows`), whichever tool the turn called.
  */
 export function roleProgressFacts(
   role: SwarmSessionRole,
@@ -210,8 +211,12 @@ export function roleProgressFacts(
   switch (role.kind) {
     case 'root': {
       counter('root.host_facts_injected')
-      const delta = renderRootFooterDelta(role.orchestrator.hostFacts(), footer)
-      return { text: delta.text === '' ? '' : ` · ${delta.text}`, footer: delta.state }
+      const turn = role.orchestrator.turnFacts()
+      const delta = renderRootFooterDelta(turn.footer, footer)
+      return {
+        text: `${delta.text === '' ? '' : ` · ${delta.text}`}${turn.rows}`,
+        footer: delta.state,
+      }
     }
     case 'child':
       return { text: '', footer }

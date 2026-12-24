@@ -16,13 +16,17 @@
  * Every variant carries `repeatedRejectClasses`: the reject codes more than one prove of the run ended on. The idle /
  * solo variant also names every source directory no module read touched (`untouchedDirs`) and the live kernel prove
  * split (`provesRun { authz, nonAuthz }`), so an untouched directory or an authz-only prove skew stays visible.
+ *
+ * {@link RootFooterRows} is the same kind of fact for a Root that never waits: the rows its `[host progress]` line names.
  */
+import type { LeadPacketReader } from './anchor-packet-attach.ts'
 import type { RouteStrataGap, UnprovedLive2xxOp } from './swarm-route-ledger.ts'
 import {
   noWriteSiblingRowsOf,
   observedReadOnlyIdRoutesOf,
   unprobedWriteRoutesOf,
   type NoWriteSiblingRow,
+  type OpenBoardLead,
   type OracleClassSplit,
   type RejectClassCount,
   type RouteCoverageFacts,
@@ -84,6 +88,79 @@ export class UnprobedWriteRouteDeltas {
   reset(): void {
     this.delivered = new Set()
     this.frontier.clear()
+  }
+}
+
+/** The live inputs of one {@link RootFooterRows} read. */
+export interface RootFooterRowsInput {
+  /** Every board lead no worker was spawned on, board order. */
+  readonly unassignedLeads: readonly OpenBoardLead[]
+  readonly leadPacket: LeadPacketReader
+  readonly routes: RouteCoverageFacts
+  readonly counter: (name: string) => void
+}
+
+/** `#<seq> <METHOD /path> [<oracle>] (<file:line>)`; an unanchored lead shows its area, an unnamed part is omitted. */
+function renderLeadRow(l: OpenBoardLead, leadPacket: LeadPacketReader): string {
+  const packet = leadPacket(l.seq, 'footer')
+  const at = packet === null ? l.targetArea : `${packet.path}:${packet.line}`
+  return [`#${l.seq}`, l.route ?? '', l.oracle === null ? '' : `[${l.oracle}]`, `(${at})`]
+    .filter(Boolean)
+    .join(' ')
+}
+
+const renderWriteSiblingRow = (r: NoWriteSiblingRow): string =>
+  `${r.op} liveExemplar=${r.liveExemplar ?? 'none'} unsent=${r.unsentWriteSiblings.join(',')}`
+
+/** Query names are page-controlled text: percent-encoded, so none can open a line or a field of its own. */
+const renderAffordanceRow = (r: UnsentHtmlAffordanceGap): string =>
+  `${r.op} via=${r.via} url=${r.url}` +
+  (r.queryNames.length === 0 ? '' : ` query=${r.queryNames.map(encodeURIComponent).join(',')}`)
+
+/**
+ * The rows every Root `[host progress]` line appends below its footer, whichever tool the turn called and however many
+ * slots are busy: `new_leads`, `noWriteSiblingOps` and `unsent_html_affordance`, one line per kind that has a row this
+ * conversation's footers have not named yet. Complete, never a gate; one tracker per run.
+ */
+export class RootFooterRows {
+  private readonly named = new Set<string>()
+
+  /** The new rows as `\n`-led lines (`''`: none); they count as named from here on. */
+  next({ unassignedLeads, leadPacket, routes, counter }: RootFooterRowsInput): string {
+    const leads = unassignedLeads.filter(l => this.name(`lead ${l.seq}`))
+    // Every sibling is named (no short-circuit), so a row returns only when a sibling unknown so far joins it.
+    const siblings = noWriteSiblingRowsOf(routes).filter(
+      r => r.unsentWriteSiblings.filter(s => this.name(`sibling ${r.op} ${s}`)).length > 0,
+    )
+    const affordances = routes.routeStrataGaps
+      .filter(g => g.kind === 'unsent_html_affordance')
+      .filter(g => this.name(`affordance ${g.op}`))
+    const line = (label: string, rows: readonly string[]): string => {
+      if (rows.length === 0) return ''
+      counter(`root.footer_rows.${label}`)
+      // One line per kind: whitespace inside a worker-written oracle or area never breaks it.
+      return `\n${label}: ${rows.join('; ').split(/\s+/).join(' ')}`
+    }
+    return [
+      line(
+        'new_leads',
+        leads.map(l => renderLeadRow(l, leadPacket)),
+      ),
+      line('noWriteSiblingOps', siblings.map(renderWriteSiblingRow)),
+      line('unsent_html_affordance', affordances.map(renderAffordanceRow)),
+    ].join('')
+  }
+
+  /** The Root opened a fresh conversation: its next footer names every open row again. */
+  reset(): void {
+    this.named.clear()
+  }
+
+  /** Mark `key` named; `true` the first time. */
+  private name(key: string): boolean {
+    if (this.named.has(key)) return false
+    this.named.add(key)
+    return true
   }
 }
 

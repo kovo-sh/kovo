@@ -194,6 +194,7 @@ describe('(c) uncollected_reports footer fact', () => {
     secondsLeft: null,
     activeChildren: 0,
     activeModes: { finder: 0, prover: 0 },
+    unassignedLeads: 0,
     maxChildren: 2,
     uncollectedReports,
     provesRun: { authz: 0, nonAuthz: 0 },

@@ -6,8 +6,11 @@
  */
 import type { LeadSourcePacket, SourceRouteSink } from './source-route-sink.ts'
 
-/** The packet a spawn on board lead `#leadSeq` attaches (`null`: the lead named no `--at`, or its packet is withheld). */
-export type LeadPacketReader = (leadSeq: number) => LeadSourcePacket | null
+/** Who reads the packet, as its counter scope: the spawn that attaches it, or the footer row naming its `file:line`. */
+export type LeadPacketUse = 'spawn' | 'footer'
+
+/** The packet of board lead `#leadSeq` (`null`: the lead named no `--at`, or its packet is withheld). */
+export type LeadPacketReader = (leadSeq: number, use: LeadPacketUse) => LeadSourcePacket | null
 
 /** `[source <path>:<line>]` head, then every line as `cat -n` prints it (`<n>\t<text>`). */
 export function renderAnchorPacket(p: LeadSourcePacket): string {
@@ -25,16 +28,16 @@ export function leadPacketReader(
   maxBytes: number,
   counter: (name: string) => void,
 ): LeadPacketReader {
-  return leadSeq => {
+  return (leadSeq, use) => {
     const read = sources.leadPacket(leadSeq)
     if (read.kind === 'unanchored') return null
     if (read.kind === 'refused') {
-      counter('root.spawn.anchor_packet_unreadable')
+      counter(`root.${use}.anchor_packet_unreadable`)
       return null
     }
     const { packet } = read
     if (Buffer.byteLength(renderAnchorPacket(packet), 'utf8') <= maxBytes) return packet
-    counter('root.spawn.anchor_packet_withheld_oversize')
+    counter(`root.${use}.anchor_packet_withheld_oversize`)
     return null
   }
 }
