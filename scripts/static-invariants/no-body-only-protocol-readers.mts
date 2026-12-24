@@ -18,6 +18,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const SRC = 'src/server'
 const PROTOCOL = `${SRC}/protocol/`
@@ -86,19 +87,6 @@ interface Hit {
   readonly text: string
 }
 
-/** Strip parentheses, casts, `satisfies` and non-null assertions. */
-function bare(e: ts.Expression): ts.Expression {
-  let x = e
-  while (
-    ts.isParenthesizedExpression(x) ||
-    ts.isAsExpression(x) ||
-    ts.isSatisfiesExpression(x) ||
-    ts.isNonNullExpression(x)
-  )
-    x = x.expression
-  return x
-}
-
 const nameText = (n: ts.PropertyName | ts.BindingName | undefined): string | null =>
   n && (ts.isIdentifier(n) || ts.isStringLiteral(n)) ? n.text : null
 
@@ -109,7 +97,9 @@ type Binding =
 
 function bindingIn(name: ts.BindingName, init: ts.Expression | undefined, id: string) {
   if (ts.isIdentifier(name))
-    return name.text === id ? { hit: (init ? { kind: 'value', value: init } : null) as Binding | null } : null
+    return name.text === id
+      ? { hit: (init ? { kind: 'value', value: init } : null) as Binding | null }
+      : null
   for (const el of name.elements) {
     if (!ts.isBindingElement(el)) continue
     if (ts.isIdentifier(el.name) && el.name.text === id) {
@@ -142,7 +132,7 @@ function bindingOf(id: string, from: ts.Node): Binding | null {
 
 /** Follow variables to the expression they hold (`seen` breaks `const a = a` cycles). */
 function resolve(e: ts.Expression, seen: ReadonlySet<ts.Node> = new Set()): ts.Expression {
-  const x = bare(e)
+  const x = unwrapExpression(e)
   if (!ts.isIdentifier(x) || seen.has(x)) return x
   const b = bindingOf(x.text, x)
   return b?.kind === 'value' ? resolve(b.value, new Set([...seen, x])) : x
@@ -155,7 +145,7 @@ const isConstant = (e: ts.Expression): boolean => {
 
 /** A bare variable or member read may be absent; a computed string is merely empty, and an empty target is `/`. */
 const mayBeAbsent = (e: ts.Expression): boolean => {
-  const x = bare(e)
+  const x = unwrapExpression(e)
   return ts.isIdentifier(x) || ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x)
 }
 
@@ -258,10 +248,13 @@ function isQueryMember(e: ts.Expression, sf: ts.SourceFile, seen: Set<ts.Node>):
     const at = f.parameters.findIndex(p => nameText(p.name) === x.text)
     if (at < 0) continue
     const fn = functionName(f)
-    return fn !== null && callsOf(sf, fn).some(c => {
-      const arg = c.arguments[at]
-      return arg !== undefined && isQueryMember(arg, sf, seen)
-    })
+    return (
+      fn !== null &&
+      callsOf(sf, fn).some(c => {
+        const arg = c.arguments[at]
+        return arg !== undefined && isQueryMember(arg, sf, seen)
+      })
+    )
   }
   return false
 }
@@ -298,7 +291,8 @@ function importAliases(sf: ts.SourceFile): ReadonlyMap<string, string> {
   for (const st of sf.statements) {
     const named = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : undefined
     if (!named || !ts.isNamedImports(named)) continue
-    for (const el of named.elements) if (el.propertyName) out.set(el.name.text, el.propertyName.text)
+    for (const el of named.elements)
+      if (el.propertyName) out.set(el.name.text, el.propertyName.text)
   }
   return out
 }

@@ -63,7 +63,7 @@ const GATES: Readonly<Record<string, (r: Sent) => boolean>> = {
   },
   'approval lease carriers': r => {
     const e = evaluateLeaseCarrierEligibility({
-      scope: 'host',
+      scope: 'any',
       origin: ORIGIN,
       method: 'POST',
       pathAndQuery: r.path,
@@ -101,7 +101,11 @@ const PERSISTED = encodeURIComponent(
 )
 
 const WRITES: Readonly<Record<string, Sent>> = {
-  'URL ?query= mutation': { path: `/graphql?query=${MUTATION}`, headers: JSON_TYPE, body: READ_BODY },
+  'URL ?query= mutation': {
+    path: `/graphql?query=${MUTATION}`,
+    headers: JSON_TYPE,
+    body: READ_BODY,
+  },
   'URL ?query= mutation on another confirmed mount': {
     path: `/api/gql?query=${MUTATION}`,
     headers: JSON_TYPE,
@@ -179,11 +183,23 @@ describe('no-body-only-protocol-readers rejects each body-only shape', () => {
     ['|| fallback', 'url-plane-fallback', "decodeProtocolRequest({ path: s.p || '/', body })"],
     ['?: fallback', 'url-plane-fallback', "decodeProtocolRequest({ path: s.p ? s.p : '/', body })"],
     ['bare pathname', 'query-dropped', 'decodeProtocolRequest({ path: s.url.pathname, body })'],
-    ['pathname template', 'query-dropped', 'decodeProtocolRequest({ path: `${s.url.pathname}`, body })'],
+    [
+      'pathname template',
+      'query-dropped',
+      'decodeProtocolRequest({ path: `${s.url.pathname}`, body })',
+    ],
     ['whitespace before (', 'constant-url-plane', "decodeProtocolRequest ({ path: '/', body })"],
     ['aliased import', 'constant-url-plane', "d({ path: '/', body })"],
-    ['no path beside a visible spread', 'constant-url-plane', 'd({ ...(s ? { headers: s } : {}), body })'],
-    ['hand-parsed body', 'body-query-parse', 'parseGraphqlExecutableDocument(JSON.parse(body).query, null)'],
+    [
+      'no path beside a visible spread',
+      'constant-url-plane',
+      'd({ ...(s ? { headers: s } : {}), body })',
+    ],
+    [
+      'hand-parsed body',
+      'body-query-parse',
+      'parseGraphqlExecutableDocument(JSON.parse(body).query, null)',
+    ],
   ]
   for (const [name, shape, call] of REJECTED)
     test(`rejects ${name}`, () => {
