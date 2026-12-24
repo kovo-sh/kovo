@@ -6,7 +6,6 @@
 import { shapePrerequisiteOmission } from '../../prove-prerequisite-producer.ts'
 import {
   NO_CONFIRMED_VETO,
-  NO_DIFF_HOOKS,
   type ProtocolVariant,
   timedArmOf,
 } from '../../prove-protocol-state-contracts.ts'
@@ -14,5 +13,4 @@ import {
 export const variant: ProtocolVariant = {
   shape: (core, state) => shapePrerequisiteOmission(core, state, ex => timedArmOf(core, state, ex)),
   vetoConfirmed: NO_CONFIRMED_VETO,
-  diffHooks: NO_DIFF_HOOKS,
 }

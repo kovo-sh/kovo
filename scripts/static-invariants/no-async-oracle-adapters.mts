@@ -28,10 +28,7 @@ const SENDING_MODULES: ReadonlySet<string> = new Set(
 /** Shrink-only: the async settlement adapters still live, by basename under `oracles/`. */
 const ASYNC_ADAPTER_DEBT: ReadonlySet<string> = new Set([
   'intra-tenant-rbac.settle.ts',
-  'missing-authentication.settle.ts',
-  'protocol-state.settle.ts',
   'tenancy.settle.ts',
-  'terminal.settle.ts',
 ])
 
 const isPure = (rel: string): boolean =>

@@ -27,9 +27,13 @@ import type { DropWatch } from './projector/builders/blind-exec-sentinel.ts'
 import type { EgressDrain } from './projector/builders/egress-exfil.ts'
 import type { HeaderContractWitness } from './projector/builders/header-contract.ts'
 import type { QueryDiffReplay } from './projector/builders/query-differential.ts'
+import type { PreparedAntiAbuse } from './projector/anti-abuse-settlement.ts'
 import type { PreparedDisclosure } from './projector/disclosure-settlement.ts'
+import type { PreparedExportedArtifact } from './projector/exported-artifact-settlement.ts'
 import type { SealedBrowserExecRound } from './prove-causal-browser-exec-producer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import type { PreparedAnonymousCreate } from './prove-missing-auth-settlement.ts'
+import type { ProveOobRoundAttestation } from './prove-oob-custody.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { SealedRoundFacts } from './prove-sealed-round-facts.ts'
 import type { TimingDoseCollection } from './prove-timing-dose-settlement.ts'
@@ -74,7 +78,8 @@ export type ProjectorSettlementContext = Pick<RouteSettlementContext, 'core' | '
  *     `sensitive_disclosure` round, the host-timed dose trials, the closed drop-tree watch of a `blind_exec_sentinel`
  *     round, the drained OOB callbacks of an `egress_exfil` round, a `browser_exec` round's sealed navigations and its
  *     stored-sink re-arms, a `compute_expr` round's replayed twins and actor boundary, a `query_differential` round's
- *     differential windows, the browser witness of a `header_contract` round).
+ *     differential windows, the browser witness of a `header_contract` round, the OOB attestation of a `terminal` round, and the
+ *     sealed arms of a `missing_authentication` round: its anti-abuse burst, exported artifact or anonymous create).
  */
 export type PreparedRound =
   | { readonly kind: 'transcript' }
@@ -90,9 +95,19 @@ export type PreparedRound =
   | { readonly kind: 'compute_expr'; readonly replay: ComputeExprReplay }
   | { readonly kind: 'query_differential'; readonly replay: QueryDiffReplay }
   | { readonly kind: 'header_contract'; readonly witness: HeaderContractWitness }
+  | { readonly kind: 'oob_attestation'; readonly attestation: ProveOobRoundAttestation }
+  | { readonly kind: 'anti_abuse'; readonly round: PreparedAntiAbuse }
+  | { readonly kind: 'exported_artifact'; readonly artifact: PreparedExportedArtifact }
+  | { readonly kind: 'anonymous_create'; readonly create: PreparedAnonymousCreate }
 
-/** A round its arm settles, or one the arm's oracle does not judge: the terminal settlement's. */
-export type Preparation = PreparedRound | { readonly kind: 'terminal' }
+/**
+ * A round its arm settles, or one the arm's oracle does not judge: the terminal settlement's, or (an anonymous private
+ * read claimed as `missing_authentication --mode read`) the tenancy read kernel's.
+ */
+export type Preparation =
+  | PreparedRound
+  | { readonly kind: 'terminal' }
+  | { readonly kind: 'tenancy_read' }
 
 /**
  * A migrated arm's host preparation (`preparations/<name>.ts`, `export const prepare: ArmPrepare`): every request its

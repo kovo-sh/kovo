@@ -10,7 +10,7 @@ import {
   type Scalar,
 } from '../../../../kernel/oracles/protocol-state-helpers.ts'
 import { decodeOp } from '../../../../kernel/oracles/protocol-state-mass-premise.ts'
-import type { NonAuthzCustodyRequest } from '../../../inline/non-authz-dispatch.ts'
+import type { ProtocolCustodyRequest } from '../../../inline/non-authz-dispatch.ts'
 import { isPlainRecord, requestJsonOf } from '../../prove-csrf-token-carrier.ts'
 import { personaInfoOf } from '../../prove-host-core.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
@@ -23,7 +23,6 @@ import {
 import {
   firstRoleOf,
   NO_CONFIRMED_VETO,
-  NO_DIFF_HOOKS,
   paramsOf,
   pathArg,
   protocolArmOf,
@@ -103,7 +102,7 @@ export const variant: ProtocolVariant = {
           })
         : null
     const premise = sourced && sourced.kind !== 'unresolved' ? sourced.premise : null
-    const request: NonAuthzCustodyRequest = {
+    const request: ProtocolCustodyRequest = {
       family: 'protocol_state',
       input: {
         oracle: 'authority_twin_mass_assign',
@@ -144,5 +143,4 @@ export const variant: ProtocolVariant = {
     return { request, cited, vulnClass, ...gaps }
   },
   vetoConfirmed: NO_CONFIRMED_VETO,
-  diffHooks: NO_DIFF_HOOKS,
 }

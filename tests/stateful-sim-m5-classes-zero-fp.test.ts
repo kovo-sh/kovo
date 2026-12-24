@@ -34,10 +34,8 @@ import {
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
 import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
-import {
-  dispatchNonAuthzCustody,
-  stepUpContractCustodyRequest,
-} from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { stepUpContractCustodyRequest } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
 import {
   check,
   decodeReplayToken,

@@ -13,10 +13,8 @@ import { createHash, createHmac } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
-import {
-  dispatchNonAuthzCustody,
-  type NonAuthzCustodyOutcome,
-} from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { type NonAuthzCustodyOutcome } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
 import { timingDoseTrials } from '../src/server/verify/inline/timing-dose-carriers.ts'
 import { raceTranscriptRecorder } from './helpers/race-transcript.ts'
 import { readOnlyPremises } from './helpers/mass-assign-premise.ts'

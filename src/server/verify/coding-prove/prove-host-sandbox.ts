@@ -118,7 +118,7 @@ import {
 } from './prove-diff.ts'
 import { resolveBindSetup } from './prove-bind-setup.ts'
 import { kovoProveApi } from './prove-prove-api.ts'
-import { protocolStateDiffAfterControl } from './oracles/protocol-state.settle.ts'
+import { protocolStateDiffAfterControl } from './preparations/protocol-state.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
 import { canonicalCrossSitePortOf } from './prove-fork-cross-site.ts'
 import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'

@@ -35,8 +35,7 @@ import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
   GENERATED_ROUTE_CAN_SETTLE,
 } from './oracles/generated-oracle-specs.ts'
-import { settleTerminalRound } from './oracles/terminal.settle.ts'
-import { settlePreparedArm } from './prepared-arm-settlement.ts'
+import { settlePreparedArm, settleTerminalArm } from './prepared-arm-settlement.ts'
 import { settleUnderRoleSlots } from './prove-candidate-role-slots.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ambiguousProbeTagOf, ambiguousProbeTagRejection } from './prove-probe-tag.ts'
@@ -190,7 +189,7 @@ async function settleDeclared(
   // settlement per resolved settlement kind (no canonical-name branch here).
   const armed = armRouteSettlements(
     GENERATED_ARM_SETTLEMENTS,
-    () => settleTerminalRound(core, state, input),
+    () => settleTerminalArm({ core, state, input }),
     async (settle, p) =>
       settlePreparedArm(settle, {
         core,

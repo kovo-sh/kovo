@@ -31,7 +31,7 @@ const HINT_MODULES = [
   'projector/builders/file-boundary.ts',
   'prove-temporal-revocation-settlement.ts',
   'prove-cross-site-settlement.ts',
-  'oracles/protocol-state.settle.ts',
+  'projector/builders/protocol-state.ts',
 ]
 const LEGACY = /kovo\.(?:bind|diff|http|mint\.canary)\b/
 

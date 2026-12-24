@@ -24,10 +24,8 @@ import {
   type ProtocolReadArm,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import {
-  dispatchNonAuthzCustody,
-  stepUpContractCustodyRequest,
-} from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { stepUpContractCustodyRequest } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
 
 const ORIGIN = 'https://app.example.test'
 
