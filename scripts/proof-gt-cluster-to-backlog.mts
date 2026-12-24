@@ -140,7 +140,7 @@ const MODULE_BY_REASON: Readonly<Record<string, { module: string; mechanism: str
     mechanism: 'probe target object resolution',
   },
   missing_protocol_state_custody: {
-    module: 'src/server/verify/coding-prove/oracles/protocol-state.settle.ts',
+    module: 'src/server/verify/coding-prove/projector/builders/protocol-state.ts',
     mechanism: 'protocol-state custody',
   },
   oob_external_blind_webhook_only: {

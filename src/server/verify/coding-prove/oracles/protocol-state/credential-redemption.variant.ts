@@ -8,13 +8,10 @@
 import { personaInfoOf } from '../../prove-host-core.ts'
 import { declaredPersonaPrivilege } from '../../prove-persona-privilege.ts'
 import { shapeSessionLifecycle } from '../../prove-protocol-session-lifecycle.ts'
-import { armRedemptionControls } from '../../prove-protocol-state-diff-synthesis.ts'
 import {
   contractOf,
   NO_CONFIRMED_VETO,
-  NO_DIFF_HOOKS,
   pathArg,
-  ProtocolParamError,
   type ProtocolVariant,
   timedArmOf,
 } from '../../prove-protocol-state-contracts.ts'
@@ -35,25 +32,4 @@ export const variant: ProtocolVariant = {
       },
     }),
   vetoConfirmed: NO_CONFIRMED_VETO,
-  // Hook 1: the `kovo.diff` control is the own-credential `ownProbe`; the host's pre-probe controls follow it.
-  diffHooks: {
-    afterControl: (core, state, control) => {
-      let declared: readonly string[] | null
-      try {
-        declared = pathArg(state, 'secretLeafPath')
-      } catch (err) {
-        if (!(err instanceof ProtocolParamError)) throw err
-        declared = null
-      }
-      return armRedemptionControls(
-        core,
-        state,
-        contractOf('credential_redemption'),
-        control,
-        declared,
-        ex => timedArmOf(core, state, ex),
-      )
-    },
-    beforeSettle: NO_DIFF_HOOKS.beforeSettle,
-  },
 }

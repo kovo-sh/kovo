@@ -15,7 +15,7 @@ import {
   relayCustodyOutcome,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import type { KernelRelayInput } from '../src/server/verify/inline/kernel-witness-relay.ts'
-import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
 import { buildAlgebraicRound, setText } from './helpers/algebraic-eval-round-kit.ts'
 
 /* --- Compile-time negative checks (never executed) --- */

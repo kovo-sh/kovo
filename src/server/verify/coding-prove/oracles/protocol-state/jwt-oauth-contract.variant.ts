@@ -21,7 +21,6 @@ import {
   armCustodyOf,
   contractOf,
   NO_CONFIRMED_VETO,
-  NO_DIFF_HOOKS,
   ProtocolParamError,
   type ProtocolVariant,
   stringParam,
@@ -32,7 +31,6 @@ import {
   isCredentialFreeForgedArm,
   replaysRoundIssuedCredential,
 } from '../../prove-protocol-wire-credentials.ts'
-import { anonReplayOfRole } from '../../prove-protocol-state-diff-synthesis.ts'
 import type { ResolvedProtocolCustodySubGap } from '../../prove-reject-facts-types.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import type { RoundState } from '../../prove-round-state.ts'
@@ -142,10 +140,4 @@ export const variant: ProtocolVariant = {
     return { causal: settled.result, cited, vulnClass: 'jwt' }
   },
   vetoConfirmed: NO_CONFIRMED_VETO,
-  // Hook 2: an unbound `unauthControl` is the host's isolated anonymous replay of the tampered probe (its forged
-  // credential stripped), sent after every script hop.
-  diffHooks: {
-    afterControl: NO_DIFF_HOOKS.afterControl,
-    beforeSettle: anonReplayOfRole(() => contractOf('jwt_oauth_bypass'), 'probe'),
-  },
 }

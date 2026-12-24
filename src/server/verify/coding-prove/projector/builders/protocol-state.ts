@@ -1,26 +1,28 @@
 /**
- * Prove-host `protocol_state` route settlement (`layer: verify`): maps a finished round's role-tagged, host-recorded
- * exchanges onto the untouched protocol-state kernel sub-oracles through the shared non-authz custody adapters
- * (`dispatchNonAuthzCustody`). Each sub-oracle is one `protocol-state/<sub-oracle>.variant.ts` (`ProtocolVariant`,
- * shared kit in `prove-protocol-state-contracts.ts`); this module names the sub-oracle, renders the registry-derived
- * arm choreography into every rejection hint, relays the kernel verdict and applies the variant's confirmation
- * obligation (PGT-E5 `mixed_op_race` causal veto). A round whose `kovo.prove({ twins })` call the host ran names its
- * sub-oracle by its sealed twin kind (`race` / `race_mutual` -> `mixed_op_race`, a serial-first live `race` whose arms
- * carry no effect canary -> `serial_twin_race`, `prerequisite` -> `prerequisite_omission`) unless the oracle itself names one. A variant the causal kernel settles alone (P2-2B-2
- * `jwt_oauth_bypass`) hands back its `evaluateCausalProof` verdict, relayed verbatim. The host never decides a verdict and never reads the script's
- * return value. Settlement params are the round's effective args (`--args` overlaid with `kovo.bind({ params })`);
- * required roles, role synonyms, host mints and params of each sub-oracle come from `ORACLE_SPEC_REGISTRY`.
+ * `protocol_state` custody builder (`layer: verify`, synchronous, zero sends): maps a finished round's role-tagged,
+ * host-recorded exchanges onto the untouched protocol-state kernel sub-oracles through the `protocol_state` projector.
+ * Each sub-oracle is one `oracles/protocol-state/<sub-oracle>.variant.ts` (`ProtocolVariant`, shared kit in
+ * `prove-protocol-state-contracts.ts`); this module names the sub-oracle, renders the registry-derived arm choreography
+ * into every rejection hint, relays the kernel verdict and applies the variant's confirmation obligation (PGT-E5
+ * `mixed_op_race` causal veto). The host legs a tag-free `kovo.diff` round leaves to the host were already sent
+ * (`preparations/protocol-state.ts`). A round whose `kovo.prove({ twins })` call the host ran names its sub-oracle by
+ * its sealed twin kind (`race` / `race_mutual` -> `mixed_op_race`, a serial-first live `race` whose arms carry no effect
+ * canary -> `serial_twin_race`, `prerequisite` -> `prerequisite_omission`) unless the oracle itself names one. A variant
+ * the causal kernel settles alone (P2-2B-2 `jwt_oauth_bypass`) hands back its `evaluateCausalProof` verdict, relayed
+ * verbatim. The host never decides a verdict and never reads the script's return value. Settlement params are the
+ * round's effective args (`--args` overlaid with `kovo.bind({ params })`); required roles, role synonyms, host mints
+ * and params of each sub-oracle come from `ORACLE_SPEC_REGISTRY`.
  */
-import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
-import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
+import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
+import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import {
-  dispatchNonAuthzCustody,
   type NonAuthzCustodyOutcome,
-} from '../../inline/non-authz-dispatch.ts'
-import { assertNever } from '../../../../shared/run-status.ts'
-import type { RouteSettle } from '../oracle-module-contract.ts'
-import { causalMissRejection } from '../prove-causal-veto.ts'
-import type { ProveHostCore } from '../prove-host-core.ts'
+  protocolStateOutcomeOf,
+} from '../../../inline/non-authz-dispatch.ts'
+import { assertNever } from '../../../../../shared/run-status.ts'
+import type { ProjectorSettle } from '../../oracle-module-contract.ts'
+import { causalMissRejection } from '../../prove-causal-veto.ts'
+import type { ProveHostCore } from '../../prove-host-core.ts'
 import {
   type CausalSettled,
   contractOf,
@@ -30,7 +32,7 @@ import {
   type ProtocolVariant,
   protocolStateSubOracleNamed,
   type ShapeOutcome,
-} from '../prove-protocol-state-contracts.ts'
+} from '../../prove-protocol-state-contracts.ts'
 import {
   armGapLines,
   armSubGapsOf,
@@ -39,35 +41,36 @@ import {
   custodyGapFacts,
   protocolCustodyFactsOf,
   subOracleUnresolvedFacts,
-} from '../prove-protocol-state-witness.ts'
-import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
+} from '../../prove-protocol-state-witness.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import {
   type ResolvedProtocolCustodySubGap,
   type RoundRejectFacts,
   withRejectFacts,
-} from '../prove-reject-facts-types.ts'
-import { liveSerialTwinRace } from '../prove-protocol-race-settlement.ts'
-import { roundTwinsOf, type ProveCallTwins } from '../prove-sealed-round-facts.ts'
+} from '../../prove-reject-facts-types.ts'
+import { liveSerialTwinRace } from '../../prove-protocol-race-settlement.ts'
+import { roundTwinsOf, type ProveCallTwins } from '../../prove-sealed-round-facts.ts'
 import {
   inferPathTemplate,
   roundProbeOf,
   type RoundExecutionResult,
   type RoundState,
-} from '../prove-round-state.ts'
+} from '../../prove-round-state.ts'
 import {
   confirmedSettlement,
   rejectedSettlement,
   relayCustodyOutcome,
-} from '../prove-terminal-evidence.ts'
-import { variant as authorityTwinMassAssign } from './protocol-state/authority-twin-mass-assign.variant.ts'
-import { variant as credentialRedemption } from './protocol-state/credential-redemption.variant.ts'
-import { variant as csrfBypass } from './protocol-state/csrf-contract.variant.ts'
-import { variant as forcedSessionInvalidation } from './protocol-state/forced-session-invalidation.variant.ts'
-import { variant as jwtOauthBypass } from './protocol-state/jwt-oauth-contract.variant.ts'
-import { variant as mixedOpRace } from './protocol-state/mixed-op-race.variant.ts'
-import { variant as prerequisiteOmission } from './protocol-state/prerequisite-omission.variant.ts'
-import { variant as serialTwinRace } from './protocol-state/serial-twin-race.variant.ts'
-import { variant as stepUpBypass } from './protocol-state/step-up-contract.variant.ts'
+} from '../../prove-terminal-evidence.ts'
+import { projectLive } from '../live-settlement.ts'
+import { variant as authorityTwinMassAssign } from '../../oracles/protocol-state/authority-twin-mass-assign.variant.ts'
+import { variant as credentialRedemption } from '../../oracles/protocol-state/credential-redemption.variant.ts'
+import { variant as csrfBypass } from '../../oracles/protocol-state/csrf-contract.variant.ts'
+import { variant as forcedSessionInvalidation } from '../../oracles/protocol-state/forced-session-invalidation.variant.ts'
+import { variant as jwtOauthBypass } from '../../oracles/protocol-state/jwt-oauth-contract.variant.ts'
+import { variant as mixedOpRace } from '../../oracles/protocol-state/mixed-op-race.variant.ts'
+import { variant as prerequisiteOmission } from '../../oracles/protocol-state/prerequisite-omission.variant.ts'
+import { variant as serialTwinRace } from '../../oracles/protocol-state/serial-twin-race.variant.ts'
+import { variant as stepUpBypass } from '../../oracles/protocol-state/step-up-contract.variant.ts'
 
 /** Every kernel sub-oracle's variant (a sub-oracle without one is a tsc error). */
 const VARIANTS: Readonly<Record<ProtocolSubOracle, ProtocolVariant>> = {
@@ -132,7 +135,7 @@ function twinSubOracleOf(
  * The sub-oracle named by the oracle alias, else by the round's sealed `kovo.prove({ twins })` kind, else by `mode`
  * (`protocol_state` + `mode: '<sub-oracle>'`).
  */
-function subOracleOf(
+export function protocolSubOracleOf(
   input: Pick<ProofScriptInput, 'oracle' | 'mode'>,
   state: Pick<RoundState, 'proveCalls' | 'exchanges' | 'canaries'>,
 ): ProtocolSubOracle | null {
@@ -166,14 +169,14 @@ function relayCausal(
   })
 }
 
-/** `protocol_state` -> `dispatchNonAuthzCustody` -> the untouched `evaluateProtocolStateOracle` verdict, relayed. */
+/** The round's shaped sub-oracle request -> the `protocol_state` projector -> the untouched kernel verdict, relayed. */
 export function settleProtocolState(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
 ): RoundExecutionResult {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const oracle = subOracleOf(input, state)
+  const oracle = protocolSubOracleOf(input, state)
   const reject = (reasonCode: string, hint: string, facts: RoundRejectFacts | null) =>
     withRejectFacts(rejectedSettlement(pathTemplate, reasonCode, hint, 'protocol_state'), facts)
   if (oracle === null) {
@@ -208,7 +211,7 @@ export function settleProtocolState(
     return reject(shaped.reasonCode, hint, custody(shaped.subGap ?? armGap()))
   }
   if ('causal' in shaped) return relayCausal(oracle, shaped, pathTemplate)
-  const out = dispatchNonAuthzCustody(shaped.request)
+  const out = protocolStateOutcomeOf(projectLive(core, 'protocol_state', shaped.request.input))
   // The untouched kernel judges first; ONLY its exact refusal of the host-defaulted writer tier is remapped (b13104363).
   if (shaped.writerRoleGap && kernelRejected(out, 'elevated_writer_role_dependent_premise'))
     return reject(
@@ -247,30 +250,5 @@ export function settleProtocolState(
   return veto ?? relayed
 }
 
-/**
- * Hook 1 of a `kovo.diff` round (`KovoDiffDeps.afterControl`): the resolved `control` phase's exchange handed to the
- * variant of the sub-oracle the call names (its oracle, else its `--mode`, which the preflight pins to a mode of the
- * call's own route); a no-op on an explore round or a call naming no sub-oracle. The variant's hook sends only its
- * mode's registry `hostRoles`.
- */
-export async function protocolStateDiffAfterControl(
-  core: ProveHostCore,
-  state: RoundState,
-  input: Pick<ProofScriptInput, 'mode'> & Partial<Pick<ProofScriptInput, 'oracle'>>,
-  control: RecordedRoundExchange,
-): Promise<void> {
-  const declared = input.oracle
-  if (state.explore || declared === undefined) return
-  const oracle = subOracleOf(
-    { oracle: declared, ...(input.mode === undefined ? {} : { mode: input.mode }) },
-    state,
-  )
-  if (oracle !== null) await VARIANTS[oracle].diffHooks.afterControl(core, state, control)
-}
-
-export const settle: RouteSettle = async ({ core, state, input }) => {
-  // Hook 2: the host legs a tag-free `kovo.diff` round leaves to the host go out before the round is shaped.
-  const oracle = subOracleOf(input, state)
-  if (oracle !== null) await VARIANTS[oracle].diffHooks.beforeSettle(core, state)
-  return settleProtocolState(core, state, input)
-}
+export const settle: ProjectorSettle = ({ core, state, input }) =>
+  settleProtocolState(core, state, input)

@@ -11,7 +11,7 @@ import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove
 import { openRoundSandbox } from '../../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { shapeSerialTwinRace } from '../../src/server/verify/coding-prove/prove-protocol-race-settlement.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { dispatchNonAuthzCustody } from '../../src/server/verify/inline/non-authz-dispatch.ts'
+import { dispatchNonAuthzCustody } from './non-authz-custody-dispatch.ts'
 import { proveHostTestPorts } from './prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'

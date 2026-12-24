@@ -15,7 +15,7 @@ import {
   rejectedSettlement,
   relayCustodyOutcome,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
-import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
 import { buildAlgebraicRound } from './helpers/algebraic-eval-round-kit.ts'
 
 const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({

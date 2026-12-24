@@ -20,9 +20,10 @@ import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-s
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ReadbackReplay } from '../src/server/verify/coding-prove/prove-anti-abuse-readback-control.ts'
 import {
-  settleAntiAbuseParity,
+  prepareAntiAbuseParity,
   type FormLoginDrive,
 } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
+import { settlePreparedAntiAbuse } from '../src/server/verify/coding-prove/projector/anti-abuse-settlement.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
@@ -212,10 +213,11 @@ const settleWithReplay = async (hops: readonly Hop[], opts: RoundOpts, answers: 
   const input = { oracle: 'anti_abuse_parity', mode: 'credential_burst', script: '' }
   const replay = recordingReplay(r, answers, calls)
   const drives: Parameters<FormLoginDrive>[0][] = []
-  const result = await settleAntiAbuseParity(r.core, r.state, input, replay, async drive => {
+  const prepared = await prepareAntiAbuseParity(r.core, r.state, input, replay, async drive => {
     drives.push(drive)
     return { kind: 'preflight_failed', reason: 'readback_not_ok' }
   })
+  const result = settlePreparedAntiAbuse(r.core, prepared)
   return { result, calls, drives, ...r }
 }
 

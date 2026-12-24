@@ -17,7 +17,7 @@ import {
   STEP_UP_IN_SESSION_ARMS,
   STEP_UP_SESSION_ELEVATION_CONTRACT,
 } from '../src/server/verify/coding-prove/oracle-spec-authz-rows.ts'
-import { settleProtocolState } from '../src/server/verify/coding-prove/oracles/protocol-state.settle.ts'
+import { settleProtocolState } from '../src/server/verify/coding-prove/projector/builders/protocol-state.ts'
 import { variant as stepUpVariant } from '../src/server/verify/coding-prove/oracles/protocol-state/step-up-contract.variant.ts'
 import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'

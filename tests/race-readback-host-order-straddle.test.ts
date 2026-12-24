@@ -11,10 +11,8 @@ import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { RaceStateCustody } from '../src/server/verify/inline/non-authz-custody-observations.ts'
 import { raceBatchStateOf } from '../src/server/verify/inline/non-authz-custody-observations.ts'
-import {
-  dispatchNonAuthzCustody,
-  serialTwinRaceCustodyRequest,
-} from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { serialTwinRaceCustodyRequest } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
 import { raceTranscriptRecorder, type RaceTranscriptRecorder } from './helpers/race-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'

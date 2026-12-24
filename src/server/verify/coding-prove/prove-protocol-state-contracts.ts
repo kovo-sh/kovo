@@ -4,7 +4,7 @@
  * settlement owns (C104a `forced_session_invalidation`, `credential_redemption`) is one sub-oracle named by its
  * canonical, contracted by its default mode row. Derived from `ORACLE_SPEC_REGISTRY` only (no hand-kept table).
  *
- * Also the shared variant kit of `oracles/protocol-state.settle.ts`: the `ProtocolVariant` contract every
+ * Also the shared variant kit of `projector/builders/protocol-state.ts`: the `ProtocolVariant` contract every
  * `oracles/protocol-state/<sub-oracle>.variant.ts` implements, plus the host-custody arm shaping and settlement-param
  * parsing they share. Every arm field is a host fact (persona custody, presented-credential digest, fact-log timing /
  * credential carrier) or stays absent so the kernel rejects fail-closed; the host never decides a verdict.
@@ -17,7 +17,7 @@ import type {
   ProtocolStateOracleRequest,
 } from '../../kernel/oracles/protocol-state.ts'
 import { assertNever } from '../../run-status.ts'
-import type { NonAuthzCustodyRequest } from '../inline/non-authz-dispatch.ts'
+import type { ProtocolCustodyRequest } from '../inline/non-authz-dispatch.ts'
 import { parseProveJsonPath, type OracleModeSpec } from './oracle-spec-registry.ts'
 import { requestJsonOf } from './prove-csrf-token-carrier.ts'
 import { protocolArmWireOf } from './prove-exchange-views.ts'
@@ -98,7 +98,7 @@ export const CROSS_OP_FACTOR_GUARD_GAP =
   "kovo.bind({ wrongFactor: res }) to the probe's own request plus one wrong factor field (refused) for the " +
   `in-session step_up_bypass contract. ${STEP_UP_EFFECT_USAGE}`
 
-// ===== Shared variant kit of `oracles/protocol-state.settle.ts` =====
+// ===== Shared variant kit of `projector/builders/protocol-state.ts` =====
 
 export type { ProtocolSubOracle } from './prove-reject-facts-types.ts'
 type JsonPath = readonly string[]
@@ -241,13 +241,13 @@ export function timedArmOf(
 }
 
 /** A sub-oracle request through the shared non-authz custody adapter. */
-export const protocolCustodyRequest = (r: ProtocolStateOracleRequest): NonAuthzCustodyRequest => ({
+export const protocolCustodyRequest = (r: ProtocolStateOracleRequest): ProtocolCustodyRequest => ({
   family: 'protocol_state',
   input: r,
 })
 
 export interface ShapedRequest {
-  readonly request: NonAuthzCustodyRequest
+  readonly request: ProtocolCustodyRequest
   readonly cited: readonly (RecordedRoundExchange | undefined)[]
   readonly vulnClass: string
   /** Host premise-sourcing gap rendered in a rejection hint (the kernel still decides the verdict). */
@@ -280,39 +280,13 @@ export interface CausalSettled {
 export type ShapeOutcome = ShapedRequest | ShapeGap | CausalSettled | null
 
 /**
- * The host negative-control legs a tag-free `kovo.diff` round of the sub-oracle leaves to the host
- * (`prove-protocol-state-diff-synthesis.ts`). Each leg is sent only when the round has no binding of its role, and is
- * never a verdict: the untouched kernel judges every arm it is handed (a host leg the wire refused rejects there).
- */
-export interface ProtocolDiffHooks {
-  /**
-   * Hook 1: runs once the `kovo.diff` `control` phase resolved its attributed exchange, before the call's first
-   * `observe` (host order: after the control, before `beforeRead`).
-   */
-  readonly afterControl: (
-    core: ProveHostCore,
-    state: RoundState,
-    control: RecordedRoundExchange,
-  ) => Promise<void>
-  /** Hook 2: runs after the script finished, before the variant shapes the round (host order: after every hop). */
-  readonly beforeSettle: (core: ProveHostCore, state: RoundState) => Promise<void>
-}
-
-/** The hooks of a sub-oracle whose `kovo.diff` round leaves no leg to the host. */
-export const NO_DIFF_HOOKS: ProtocolDiffHooks = Object.freeze({
-  afterControl: async () => {},
-  beforeSettle: async () => {},
-})
-
-/**
  * One `oracles/protocol-state/<sub-oracle>.variant.ts`: shapes the sub-oracle's kernel request from the round's
  * role-tagged exchanges (a malformed param throws `ProtocolParamError`), names the host obligation a kernel
- * confirmation must still meet (a veto only ever rejects a confirmation, never upgrades a rejection), and the host
- * legs a tag-free `kovo.diff` round leaves to the host ({@link ProtocolDiffHooks}).
+ * confirmation must still meet (a veto only ever rejects a confirmation, never upgrades a rejection). A variant never sends:
+ * the host legs a tag-free `kovo.diff` round leaves to the host are `preparations/protocol-state.ts`.
  */
 export interface ProtocolVariant {
   readonly shape: (core: ProveHostCore, state: RoundState) => ShapeOutcome
-  readonly diffHooks: ProtocolDiffHooks
   readonly vetoConfirmed: (
     core: ProveHostCore,
     state: RoundState,

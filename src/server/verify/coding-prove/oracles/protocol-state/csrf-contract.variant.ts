@@ -14,12 +14,10 @@ import { causalSlotRefusalMessage } from '../../prove-causal-slot-resolver.ts'
 import {
   contractOf,
   NO_CONFIRMED_VETO,
-  NO_DIFF_HOOKS,
   protocolCustodyRequest,
   type ProtocolVariant,
   timedArmOf,
 } from '../../prove-protocol-state-contracts.ts'
-import { armRoleAnonReplay } from '../../prove-protocol-state-diff-synthesis.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 
 /** The arms resolved as causal role receipts (`control` is operation-matched by `selectCsrfControl`). */
@@ -86,16 +84,4 @@ export const variant: ProtocolVariant = {
     }
   },
   vetoConfirmed: NO_CONFIRMED_VETO,
-  // Hook 2: an unbound `unauthControl` is the host's isolated anonymous replay of the operation-matched valid-token
-  // control (no canary, its anti-forgery pair stripped), sent after `afterRead`: outside the readback window.
-  diffHooks: {
-    afterControl: NO_DIFF_HOOKS.afterControl,
-    beforeSettle: async (core, state) => {
-      const contract = contractOf('csrf_bypass')
-      const roles = causalRoleReceipts(state.exchanges, [contract], ['probe'])
-      if (roles.kind === 'refused') return
-      const picked = selectCsrfControl(state.exchanges, contract, roles.receiptOf('probe'))
-      await armRoleAnonReplay(core, state, contract, picked.control, 'unauthControl')
-    },
-  },
 }

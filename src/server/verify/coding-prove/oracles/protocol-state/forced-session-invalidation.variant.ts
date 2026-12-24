@@ -7,11 +7,9 @@
 import { personaInfoOf } from '../../prove-host-core.ts'
 import { declaredPersonaPrivilege } from '../../prove-persona-privilege.ts'
 import { shapeSessionLifecycle } from '../../prove-protocol-session-lifecycle.ts'
-import { armOrderedControlAfter } from '../../prove-protocol-state-diff-synthesis.ts'
 import {
   contractOf,
   NO_CONFIRMED_VETO,
-  NO_DIFF_HOOKS,
   pathArg,
   type ProtocolVariant,
   timedArmOf,
@@ -33,11 +31,4 @@ export const variant: ProtocolVariant = {
       },
     }),
   vetoConfirmed: NO_CONFIRMED_VETO,
-  // Tag-free `kovo.diff` (control = bystander alive read, observe = victim reads): Hook 2 sends the ordered
-  // `controlAfter` replay strictly after `victimAfter`.
-  diffHooks: {
-    afterControl: NO_DIFF_HOOKS.afterControl,
-    beforeSettle: (core, state) =>
-      armOrderedControlAfter(core, state, contractOf('forced_session_invalidation')),
-  },
 }
