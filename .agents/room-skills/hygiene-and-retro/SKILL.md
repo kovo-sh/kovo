@@ -6,8 +6,7 @@ description: >-
 
 # Hygiene, Vestigial Code Sweep & Productivity Retro
 
-Run daily at **06:00 local** (`0 6 * * *`) or on demand.
-Every heavy step is delegated, read-only by default, and **100% silent on green**.
+Cron `0 6 * * *` (or on demand); every heavy step is delegated, read-only by default, and **100% silent on green**.
 
 > Runs in `@qa-bug-hunt-hygiene-ops` alongside [`room-manager/SKILL.md`](../room-manager/SKILL.md).
 > Never overrides the [5-tier routing ladder](../room-manager/rules/routing-ladder.md).
