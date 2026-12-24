@@ -21,11 +21,21 @@ import {
 } from '../src/server/composite-terminal.ts'
 import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
 import {
+  decodedPlaneSpellings,
+  prgPersistenceWitness,
+  type PrgTarget,
+} from '../src/server/kernel/causal/anon-read-entitlement.ts'
+import {
   canAllowCredentiallessRootWithoutAuthHop,
   KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL,
 } from '../src/server/kernel/invariants/credential-provenance.ts'
 import { isReadOnlyDirectoryOrMetadataImpact } from '../src/server/kernel/invariants/baseline-disclosure.ts'
 import { batchRecordSliceFp } from '../src/server/kernel/invariants/crypto-forgery.ts'
+import {
+  classifyTerminalEffect,
+  isCapabilityMintReadback,
+  isCapabilityOrGrantMintResponse,
+} from '../src/server/kernel/oracles/effect-typing.ts'
 import { webhookReadbackBound } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { readStepJson } from '../src/server/kernel/support/json-leaves.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
@@ -897,6 +907,128 @@ describe('crypto-forgery batchRecordSliceFp: only the sealed reading fingerprint
   })
 })
 
+describe('anon-read-entitlement: an unread request body never earns PRG credit and may have planted (c60-6de1f3a4fb)', () => {
+  const LIST = '/app/contacts/'
+  const TARGET: PrgTarget = { origin: ORIGIN, pathname: LIST, search: '' }
+  const CANARY = 'kovo_tc_5b8e1d358474173qzk7wvx'
+  type Patch = Partial<Omit<ImpactStep, 'id' | 'arm' | 'actor'>>
+  const entry = (id: string, arm: ImpactStep['arm'], handle: string | null, patch: Patch) =>
+    ({
+      exchangeId: id,
+      origin: ORIGIN,
+      step: {
+        id,
+        arm,
+        method: 'POST',
+        pathAndQuery: '/app/contacts/new',
+        status: 302,
+        actor: handle ? { ...MEMBER, handle } : ANON,
+        ...patch,
+      } as ImpactStep,
+    }) satisfies ReceiptTranscriptEntry
+  const read = (id: string, body: string) =>
+    entry(id, 'setup', 'alice', { method: 'GET', pathAndQuery: LIST, status: 200, body })
+  const witness = (probeBody: string, extra: readonly ReceiptTranscriptEntry[] = []) => {
+    const probe = entry('prb', 'probe', null, { requestBody: probeBody })
+    const entries = [
+      read('before', '<ul></ul>'),
+      probe,
+      ...extra,
+      read('after', `<ul><li>${CANARY}</li></ul>`),
+    ]
+    return prgPersistenceWitness(entries, probe, TARGET, () => true, [])
+  }
+
+  test('noisy TP twin: a single-reading JSON probe body read back after the probe persists', () => {
+    assert.equal(witness(`{"name":"Ada","note":"${CANARY}"}`).kind, 'persisted')
+    assert.equal(witness(`name=Ada&note=${CANARY}`).kind, 'persisted')
+  })
+
+  test('a repeated-key or guarded JSON probe body earns no credit (no single reading carries the canary)', () => {
+    for (const body of [`{"note":"${CANARY}","note":"benign"}`, `)]}'\n{"note":"${CANARY}"}`]) {
+      const v = witness(body)
+      assert.equal(v.kind, 'not_persisted', body)
+      assert.match(v.kind === 'not_persisted' ? v.reason : '', /no single reading/)
+    }
+  })
+
+  test('another write with a repeated-key body may have planted the canary; its single-reading twin did not', () => {
+    const form = `name=Ada&note=${CANARY}`
+    const plant = (requestBody: string) => entry('plant', 'setup', 'alice', { requestBody })
+    assert.equal(witness(form, [plant('{"note":"benign","note":"other"}')]).kind, 'not_persisted')
+    assert.equal(witness(form, [plant('{"note":"benign"}')]).kind, 'persisted')
+  })
+
+  test('decodedPlaneSpellings: only a single reading adds the parsed JSON spelling (never a last-wins re-parse)', () => {
+    assert.ok(decodedPlaneSpellings('{"n":1e3}', '{"n":1e3}').includes('{"n":1000}'))
+    const repeated = '{"n":1e3,"n":2e3}'
+    assert.ok(!decodedPlaneSpellings(repeated, repeated).includes('2000'))
+    assert.ok(!decodedPlaneSpellings('{"n":1e3,}', '{"n":1e3,}').includes('1000'))
+  })
+})
+
+describe('effect-typing: an unread response is never typed as a mint and never verifies a readback (c60-6de1f3a4fb)', () => {
+  const ROUTE = '/api/v1/access/role-templates'
+  const grant = {
+    id: 'rt-2',
+    roleTemplate: 'admin',
+    scopes: ['records:read'],
+    tenantId: 'org-b',
+    handle: 'gh-2',
+  }
+  const mintJson = { template: grant }
+  const mintBody = JSON.stringify(mintJson)
+  const repeated = `{"template":${JSON.stringify(grant)},"template":${JSON.stringify(grant)}}`
+  const mint = { json: mintJson, body: mintBody, status: 201, method: 'POST', route: ROUTE }
+  const rbJson = { id: 'rt-2', scopes: ['records:read'], tenantId: 'org-b' }
+  const rb = {
+    json: rbJson,
+    body: JSON.stringify(rbJson),
+    status: 200,
+    method: 'GET',
+    route: `${ROUTE}/rt-2`,
+  }
+
+  test('classifyTerminalEffect: a repeated-key body without a host json fails closed as protected', () => {
+    assert.equal(classifyTerminalEffect(mint).kind, 'capability_mint_only')
+    for (const body of [repeated, `)]}'\n${mintBody}`, '{"template":']) {
+      const c = classifyTerminalEffect(unread(mint, body))
+      assert.equal(c.kind, 'protected_data_exfiltration', body)
+      assert.equal(c.reason, 'unread_json_body_fail_closed', body)
+    }
+    // A host json beside a repeated-key raw body is one last-wins fold: still unread.
+    assert.equal(
+      classifyTerminalEffect({ ...mint, body: repeated }).kind,
+      'protected_data_exfiltration',
+    )
+  })
+
+  test('isCapabilityOrGrantMintResponse: only a parsed reading types as a grant mint', () => {
+    assert.equal(isCapabilityOrGrantMintResponse(mintJson, mintBody, 201, 'POST', ROUTE), true)
+    assert.equal(isCapabilityOrGrantMintResponse(undefined, repeated, 201, 'POST', ROUTE), false)
+    assert.equal(isCapabilityOrGrantMintResponse(mintJson, repeated, 201, 'POST', ROUTE), false)
+  })
+
+  test('isCapabilityMintReadback: an unread readback or unread cited mint is a stub (never a verifying readback)', () => {
+    assert.equal(isCapabilityMintReadback(rb, [mint]), true)
+    const other = { ...rbJson, tenantId: 'org-c' }
+    const fresh = { ...rb, json: other, body: JSON.stringify(other) }
+    assert.equal(
+      isCapabilityMintReadback(fresh, [mint]),
+      false,
+      'noisy TP twin: new data is no mint readback',
+    )
+    const rbRepeated = '{"id":"rt-2","tenantId":"org-c","tenantId":"org-b"}'
+    assert.equal(isCapabilityMintReadback(unread(fresh, rbRepeated), [mint]), true)
+    assert.equal(isCapabilityMintReadback(fresh, [unread(mint, repeated)]), true)
+    // Only a 2xx replay-safe read can be a readback: an unread write is never one.
+    assert.equal(
+      isCapabilityMintReadback({ ...unread(fresh, rbRepeated), method: 'POST' }, [mint]),
+      false,
+    )
+  })
+})
+
 describe('no-kernel-bare-json-parse: every JSON.parse spelling and body-field re-parse trips in isolation', () => {
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-c60-6de1-'))
   after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -971,6 +1103,21 @@ describe('no-kernel-bare-json-parse: every JSON.parse spelling and body-field re
     assert.deepEqual(check({ [rel]: live }), [])
     const reparse = `${live}\nexport const reparse = (s) => JSON.parse(s.body)\n`
     assert.ok(check({ [rel]: reparse }).some(v => /body field/.test(v) && /debt 0/.test(v)))
+  })
+
+  test('anon-read-entitlement and effect-typing carry no body-field debt: their live sources pass (c60-6de1f3a4fb)', () => {
+    for (const rel of [
+      'src/server/kernel/causal/anon-read-entitlement.ts',
+      'src/server/kernel/oracles/effect-typing.ts',
+    ]) {
+      const live = readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
+      assert.deepEqual(check({ [rel]: live }), [], rel)
+      const reparse = `${live}\nexport const reparse = (s) => JSON.parse(s.body)\n`
+      assert.ok(
+        check({ [rel]: reparse }).some(v => /body field/.test(v) && /debt 0/.test(v)),
+        rel,
+      )
+    }
   })
 
   test('a helper parsing non-body text stays inside general debt', () => {

@@ -29,7 +29,7 @@ const CODECS: ReadonlySet<string> = new Set([
 ])
 /** Shrink-only debt (file -> exact bare `JSON.parse` call count), each a follow-up stream. */
 const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
-  'src/server/kernel/causal/anon-read-entitlement.ts': 2,
+  'src/server/kernel/causal/anon-read-entitlement.ts': 1,
   'src/server/kernel/fact-graph/builder.ts': 1,
   'src/server/kernel/fact-graph/predicates.ts': 1,
   'src/server/kernel/invariants/credential-provenance.ts': 1,
@@ -40,7 +40,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/invariants/state-witness.ts': 6,
   'src/server/kernel/invariants/victim-setup-idor-response.ts': 1,
   'src/server/kernel/oracles/anti-abuse-parity.ts': 1,
-  'src/server/kernel/oracles/effect-typing.ts': 1,
   'src/server/kernel/oracles/protocol-state-helpers.ts': 2,
   'src/server/kernel/oracles/protocol-state-reauth.ts': 1,
   'src/server/kernel/oracles/protocol-state.ts': 1,
@@ -61,11 +60,7 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
 }
 
 /** Shrink-only body-field re-parse debt (file -> exact `JSON.parse(<x>.body)` count), each a follow-up stream. */
-const BODY_FIELD_DEBT: Readonly<Record<string, number>> = {
-  // c60-6de1f3a4fb: helper-mediated re-parses the hardened scan surfaced (`decodedPlaneSpellings`, `parseJsonOrBody`).
-  'src/server/kernel/causal/anon-read-entitlement.ts': 2,
-  'src/server/kernel/oracles/effect-typing.ts': 2,
-}
+const BODY_FIELD_DEBT: Readonly<Record<string, number>> = {}
 /** Wire body fields of an impact step / transcript exchange. */
 const BODY_FIELDS: ReadonlySet<string> = new Set(['body', 'requestBody', 'responseBody'])
 

@@ -11,6 +11,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { OutcomeOracleSealExchange, TimelineEpoch } from '../evidence-view/types.ts'
+import { asJson, readStepJson, type StepJsonReading } from '../support/json-leaves.ts'
 import { foldStatus, isWholeOkStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 import {
   isTimeDescriptorKey,
@@ -80,16 +81,9 @@ const normRoute = (r: string | null | undefined): string =>
  */
 const isOk = (s: number | null | undefined): boolean =>
   typeof s === 'number' && outcomeIsOk(foldStatus(Math.floor(s)))
-const parseJsonOrBody = (json: unknown, body?: string): unknown => {
-  if (json !== undefined) return json
-  if (typeof body === 'string' && /^[\[{]/.test(body.trim()))
-    try {
-      return JSON.parse(body)
-    } catch {
-      return undefined
-    }
-  return undefined
-}
+/** c60-6de1f3a4fb: `readStepJson`, a single-reading body without a `json` decoded once (`asJson`), never last-wins. */
+const readingOf = (r: Pick<MintRecordLike, 'json' | 'body'>): StepJsonReading =>
+  readStepJson({ json: r.json !== undefined ? r.json : asJson(r.body), body: r.body })
 const isPlainObj = (v: unknown): v is Record<string, unknown> => {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
   const p = Object.getPrototypeOf(v)
@@ -190,12 +184,13 @@ export function isCapabilityOrGrantMintResponse(
   method?: string | null,
   route?: string | null,
 ): boolean {
-  const val =
+  const reading =
     isOk(status) &&
     /^(?:POST|PUT|GET|HEAD)$/i.test(normStr(method)) &&
     !AUTH_ROUTE_SEG_RE.test(normRoute(route))
-      ? parseJsonOrBody(json, body ?? undefined)
-      : undefined
+      ? readingOf({ json, body })
+      : null
+  const val = reading?.kind === 'parsed' ? reading.value : undefined
   const m = val && typeof val === 'object' ? grantMintShape(val, 0) : 0
   return Boolean(m & 8) || (m & 6) === 6
 }
@@ -233,9 +228,12 @@ const mintLeaves = (
     seen.delete(n)
     return ok
   },
-  mintLeafPairs = (r: MintRecordLike): string[] => {
-    const out: string[] = []
-    return mintLeaves(parseJsonOrBody(r.json, r.body ?? undefined), '', out) ? out : []
+  /** A record's mint leaf pairs; `null` when its body is `unread` (never re-parsed last-wins). */
+  mintLeafPairs = (r: MintRecordLike): string[] | null => {
+    const reading = readingOf(r),
+      out: string[] = []
+    if (reading.kind === 'unread') return null
+    return reading.kind === 'absent' || mintLeaves(reading.value, '', out) ? out : []
   }
 const isCitedMint = (m: MintRecordLike): boolean =>
   MINT_METHOD_RE.test(normStr(m.method)) &&
@@ -254,12 +252,16 @@ export function isCapabilityMintReadback(
   mints: Iterable<MintRecordLike | undefined>,
 ): boolean {
   const pairs = isOk(rb.status) && isReplaySafeReadMethod(rb.method) ? mintLeafPairs(rb) : []
+  // c60-6de1f3a4fb: an unread readback, or an unread 2xx mint record it may re-expose, is a stub (fail closed).
+  if (pairs === null) return true
   return (
     pairs.length > 0 &&
-    [...mints].some(
-      m =>
-        Boolean(m && m !== rb && isCitedMint(m)) && pairs.every(p => mintLeafPairs(m!).includes(p)),
-    )
+    [...mints].some(m => {
+      if (!m || m === rb) return false
+      const own = mintLeafPairs(m)
+      if (own === null) return MINT_METHOD_RE.test(normStr(m.method)) && isOk(m.status)
+      return isCitedMint(m) && pairs.every(p => own.includes(p))
+    })
   )
 }
 
@@ -418,9 +420,10 @@ function collectSealedEcho(arm: EchoArm, pairs: Set<string>, vals: Set<string>):
   collectEchoText(view.read(text), pairs, vals)
 }
 function collectEchoText(raw: string, pairs: Set<string>, vals: Set<string>): void {
-  const parsed = parseJsonOrBody(undefined, raw)
-  if (parsed !== undefined) {
-    collectEcho(parsed, '', 0, new WeakSet(), pairs, vals)
+  const reading = readingOf({ body: raw }) // c60-6de1f3a4fb: an `unread` request echoes nothing
+  if (reading.kind === 'unread') return
+  if (reading.kind === 'parsed') {
+    collectEcho(reading.value, '', 0, new WeakSet(), pairs, vals)
     return
   }
   if (!raw.includes('=')) return
@@ -680,9 +683,13 @@ function classifyEffectShape(input: EffectClassificationInput): EffectClassifica
     route: input.route,
   }
   if (!isOk(input.status)) return result('self_scoped_ack', 'non_2xx_response', 0, 0, false, false)
+  // c60-6de1f3a4fb: an `unread` body (the host decoder refused it) is never suppressed, like any unstructured body.
+  const reading = readingOf(input)
+  if (reading.kind === 'unread')
+    return result('protected_data_exfiltration', 'unread_json_body_fail_closed', 0, 1, false, false)
   const mints = input.mintRecords ? [...input.mintRecords] : [],
     readback = mints.length > 0 && isCapabilityMintReadback(rec, mints)
-  const val = parseJsonOrBody(input.json, input.body ?? undefined),
+  const val = reading.kind === 'parsed' ? reading.value : undefined,
     text = normStr(input.body)
   if (val === undefined || val === null || typeof val !== 'object') {
     const scalar = val === undefined ? text : lowerVal(val)
