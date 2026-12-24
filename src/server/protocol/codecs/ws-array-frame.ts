@@ -90,9 +90,14 @@ function containerMember(v: object, members: WsTupleMemberClassifiers): WsMember
  * THE fail-closed fold of several reduced frames / members (tuple members, multi-frame conversations, JSON-RPC batch
  * items): the worst outcome wins (no member -> `error`), its first member's denial reason labels it, and the fold is
  * substantive only when it reads `ok` and a member carries data: an undecodable member reads `error`, so it fails the
- * whole fold and no sibling's data is credited.
+ * whole fold and no sibling's data is credited. `any_member` substance (JSON-RPC batch items, each an independent reply,
+ * like the tRPC / GraphQL batch codecs) reads data served by any member beside a failing sibling as substance for the
+ * public-route veto (c60-0a80a4e2f2); the envelope keeps the worst outcome, so it never credits success.
  */
-export function foldWsMemberOutcomes(decoded: readonly WsMemberOutcome[]): WsMemberOutcome {
+export function foldWsMemberOutcomes(
+  decoded: readonly WsMemberOutcome[],
+  substance: 'ok_fold' | 'any_member',
+): WsMemberOutcome {
   const outcome = worstOutcome(decoded.map(m => m.envelope.outcome))
   const denialReason =
     outcome === 'denied'
@@ -100,7 +105,8 @@ export function foldWsMemberOutcomes(decoded: readonly WsMemberOutcome[]): WsMem
       : undefined
   return {
     envelope: denialReason === undefined ? { outcome } : { outcome, denialReason },
-    substantive: outcome === 'ok' && decoded.some(m => m.substantive),
+    substantive:
+      (substance === 'any_member' || outcome === 'ok') && decoded.some(m => m.substantive),
   }
 }
 
@@ -113,5 +119,6 @@ export function decodeWsArrayReplyFrame(
     frame.map(v =>
       v !== null && typeof v === 'object' ? containerMember(v, members) : scalarMember(v, members),
     ),
+    'ok_fold',
   )
 }
