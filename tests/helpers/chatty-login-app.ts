@@ -105,3 +105,40 @@ export async function chattyLoginApp(t: TestContext, extra: string) {
   })
   return { ...app, seen }
 }
+
+/**
+ * An app that asks for a one-time code after the password. Its code page has no button and ignores Enter: only the
+ * last digit submits it, as a form (`navigation`) or from the page's own script (`fetch`).
+ */
+export async function codeLoginApp(t: TestContext, autoSubmit: 'navigation' | 'fetch') {
+  const submit =
+    autoSubmit === 'navigation'
+      ? `document.getElementById('code').submit()`
+      : `fetch('/verify', { method: 'POST', body: new URLSearchParams({ otp: field.value }) })
+          .then(answer => { if (answer.ok) location.href = '/home' })`
+  const pages: Readonly<Record<string, string>> = {
+    '/login': `<form method="post" action="/login"><input name="username" autocomplete="username">
+      <input name="password" type="password"><button type="submit">Go</button></form>`,
+    '/code': `<form id="code" method="post" action="/verify" onsubmit="return false">
+      <input name="otp" autocomplete="one-time-code"></form>
+      <script>
+        const field = document.querySelector('[name=otp]')
+        field.addEventListener('input', () => { if (field.value.length === 6) ${submit} })
+      </script>`,
+    // The only button of the page the sign-in lands on is not the sign-in's to press.
+    '/home': `<form method="post" action="/logout"><button type="submit">Out</button></form>`,
+  }
+  return await serveWriteLedger(t, (req, res, body) => {
+    if (req.method === 'POST') {
+      const verified = req.url === '/verify' && /^otp=\d{6}$/.test(body)
+      const fetched = verified && autoSubmit === 'fetch'
+      res.writeHead(fetched ? 200 : 303, {
+        ...(fetched ? {} : { location: verified ? '/home' : '/code' }),
+        ...(verified ? { 'set-cookie': 'sid=loopback_session_0123456789abcdef; Path=/' } : {}),
+      })
+      return void res.end()
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(`<!doctype html>${pages[req.url ?? ''] ?? ''}`)
+  })
+}

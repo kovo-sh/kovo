@@ -7,9 +7,12 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { before, describe, test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
+import { browserLoginStrategy } from '../../src/server/boundary/auth/persona-auth-login.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
+import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import {
   chattyLoginApp,
+  codeLoginApp,
   steppedLoginApp,
   type SteppedLoginOptions,
 } from '../helpers/chatty-login-app.ts'
@@ -26,6 +29,23 @@ const SCRIPTED = `<script>
   })
 </script>`
 
+/** The same after a read of its own (a CSRF token, say): the write comes long after the click returned. */
+const READ_FIRST = SCRIPTED.replace(
+  'const answer =',
+  `await fetch('/csrf?slow').then(() => new Promise(done => setTimeout(done, 300)))
+    const answer =`,
+)
+
+/** A beacon the form sends ahead of its own submit, and a read that says it did. */
+const BEACON = `<script>
+  document.getElementById('login').addEventListener('submit', () => {
+    const queued = navigator.sendBeacon('/ingest', 'submit')
+    const say = new XMLHttpRequest()
+    say.open('GET', '/seen?beacon=' + queued, false)
+    say.send()
+  })
+</script>`
+
 before(() => {
   const executable = chromium.executablePath()
   assert.ok(existsSync(executable), `Playwright chromium not installed at ${executable}`)
@@ -35,6 +55,7 @@ describe('a form login in a page that writes in the background', () => {
   for (const [kind, extra] of [
     ['a submitted form', ''],
     ["the page's own script", SCRIPTED],
+    ['a script that reads before it posts', READ_FIRST],
   ] as const) {
     test(`signs in by ${kind}, and nothing else the page writes reaches the app`, async t => {
       const app = await chattyLoginApp(t, extra)
@@ -46,6 +67,56 @@ describe('a form login in a page that writes in the background', () => {
       assert.deepEqual(app.seen, ['refused,refused'], 'the page did try')
     })
   }
+
+  test('a beacon sent ahead of the form submit is refused, and the sign-in goes through', async t => {
+    const app = await chattyLoginApp(t, BEACON)
+    const { storage, projectId, personaId } = loopbackLoginProject(t, app.origin)
+    const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
+    const result = await manager.authenticatePersona(storage, projectId, personaId)
+    assert.match(result.session?.value ?? '', /sid=loopback_session_/)
+    assert.deepEqual(app.writes, ['POST /login'])
+    assert.ok(app.seen.includes('beacon=true'), 'the page did send it')
+  })
+})
+
+/** The production manager's strategy dependencies (launcher, egress proxy, credential-target checks). */
+class LabManager extends PersonaAuthManager {
+  deps() {
+    return this.strategyDeps
+  }
+}
+
+describe('a one-time code that submits itself on its last digit', () => {
+  for (const autoSubmit of ['navigation', 'fetch'] as const)
+    test(`completes the sign-in by ${autoSubmit}, once`, async t => {
+      const app = await codeLoginApp(t, autoSubmit)
+      const account = { email: 'alice@lab.test', password: 'loopback-pass-1' }
+      const persona = {
+        ...{ id: 'persona-code', handle: 'ada', roleLabel: 'User A', authKind: 'login' },
+        ...{ originAllowlist: [app.origin], headerName: null, canaryMarkers: [] },
+        secret: account.password,
+      } as unknown as ResolvedPersona
+      const deps = new LabManager({ resolveHost: async () => ['127.0.0.1'] }).deps()
+      const result = await browserLoginStrategy(
+        deps,
+        persona,
+        { adapter: 'browser_session', email: account.email, loginUrl: `${app.origin}/login` },
+        account.email,
+        account.password,
+        app.origin,
+        'local_lab',
+        {
+          ...{ idpOrigins: [], assetOrigins: [], vendorRoutes: { kind: 'none' } },
+          emailCode: { kind: 'vendor_test_code', code: '424242' },
+        },
+        { issuedOn: () => [], withdraw: () => {} },
+        undefined,
+        null,
+        false,
+      )
+      assert.match(result.session?.value ?? '', /sid=loopback_session_/)
+      assert.deepEqual(app.writes, ['POST /login', 'POST /verify'])
+    })
 })
 
 /** A form nobody sees that submits itself, as the page's own main-frame navigation. */
