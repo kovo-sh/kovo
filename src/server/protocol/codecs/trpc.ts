@@ -37,6 +37,17 @@ const NUMERIC_CODES: ReadonlyMap<number, readonly [SemanticOutcome, string]> = n
   [-32012, ['invalid', 'PRECONDITION_FAILED']],
 ])
 
+/**
+ * The JSON-RPC-style numeric error code table read as an authorization denial: `-32003` an authenticated `forbidden`
+ * refusal, `-32001` `unauthenticated`; any other code (validation `-32600` / `-32602`, parse `-32700`, not found, an
+ * application range code) is no denial (`null`). Shared by the JSON-RPC typed denial envelope reader.
+ */
+export function numericRpcDenial(code: unknown): 'forbidden' | 'unauthenticated' | null {
+  const hit = typeof code === 'number' && Number.isInteger(code) ? NUMERIC_CODES.get(code) : undefined
+  if (hit === undefined || hit[0] !== 'denied') return null
+  return hit[1] === 'FORBIDDEN' ? 'forbidden' : 'unauthenticated'
+}
+
 /** Strip a SuperJSON `{ json, meta? }` wrapper; any other value passes through. */
 function unwrapSuperJson(value: unknown): unknown {
   if (
