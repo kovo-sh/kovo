@@ -170,11 +170,10 @@ const positive = (v: number | undefined): number | undefined =>
 
 /** Broker-observed wire templates (catalog first, then `routes`), de-duplicated by `wireTemplateIdentity`. */
 function seamTemplates(
-  st: SeamBridgeState,
+  catalog: V9Option7ExecutionSeam['wireCatalog'],
   allowedOrigins: readonly string[],
-  routes: NonNullable<SeamBridgeState['seam']['routes']>,
+  routes: NonNullable<V9Option7ExecutionSeam['routes']>,
 ): RuntimeWireTemplate[] {
-  const catalog = st.seam.wireCatalog
   const seen = new Set<string>()
   const out: RuntimeWireTemplate[] = []
   const add = (t: RuntimeWireTemplate): void => {
@@ -193,13 +192,25 @@ function seamTemplates(
   return out
 }
 
+/**
+ * The wire operations owed coverage: the broker-captured catalog plus `captured` session routes. Declared spec /
+ * catalog rows and host placeholders are owed nothing unless the catalog really captured them (`GridRoute.provenance`).
+ */
+export function owedTemplates(
+  seam: Pick<V9Option7ExecutionSeam, 'wireCatalog' | 'routes'>,
+  allowedOrigins: readonly string[],
+): RuntimeWireTemplate[] {
+  const routes = (seam.routes ?? []).filter(r => r.provenance === 'captured')
+  return seamTemplates(seam.wireCatalog, allowedOrigins, routes)
+}
+
 function createSeamVaultPort(
   st: SeamBridgeState,
   allowedOrigins: readonly string[],
 ): KovoScanRuntime['vault'] {
   return {
     listTemplates(limit) {
-      const out = seamTemplates(st, allowedOrigins, st.seam.routes ?? [])
+      const out = seamTemplates(st.seam.wireCatalog, allowedOrigins, st.seam.routes ?? [])
       return limit !== undefined && limit >= 0 ? out.slice(0, limit) : out
     },
     listConcreteGets() {
@@ -514,14 +525,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     coverage: coverage.port,
     getCoverageSummary: () => coverage.port.getSummary(),
     seedCoverageFromProjection: projection =>
-      // A placeholder route is host-invented, so it is owed no attempt unless the catalog really captured it.
-      coverage.seedFromProjection(projection, {
-        templates: seamTemplates(
-          st,
-          allowedOrigins,
-          (seam.routes ?? []).filter(r => r.placeholder !== true),
-        ),
-      }),
+      coverage.seedFromProjection(projection, { templates: owedTemplates(seam, allowedOrigins) }),
     vault,
     surface: surface.port,
     repo: createSeamRepoPort(repoRoot, coverage.observeSourceRead),

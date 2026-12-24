@@ -2,6 +2,8 @@ import type { PersonaPrivilege } from '../../domain/persona.ts'
 
 
 
+export type GridRouteProvenance = 'captured' | 'declared' | 'placeholder'
+
 export interface GridRoute {
   routeKey: string
   origin: string
@@ -13,8 +15,13 @@ export interface GridRoute {
   authoritative: boolean
   /** V10-P1 canonical Operation IR key (`formatOperationKey`); absent on legacy REST-only routes. */
   operationKey?: string
-  /** The host invented this row for an origin with no discovered endpoint: a navigation start, never a known operation. */
-  placeholder?: true
+  /**
+   * Why the host holds this row. `captured`: a recorded exchange or stored Phase-0 endpoint shows the target serves it.
+   * `declared`: an advisory spec / catalog row (uploaded OpenAPI, runtime catalog, SPA call) no exchange attests.
+   * `placeholder`: host-invented navigation start for an origin with no discovered endpoint. Only `captured` rows are
+   * owed coverage: a declared-but-undeployed operation would otherwise hold `coverage_converged` open forever.
+   */
+  provenance: GridRouteProvenance
 }
 
 export interface GridPrincipal {
