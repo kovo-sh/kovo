@@ -1,7 +1,7 @@
 /**
  * @kernel
  * Council 2 Wave 1 (`c2-w1-kernel-sensors`, R3-05): the two pure kernel sensor oracles.
- *   - SQL Token-Containment Law (`kernel/causal/effects/sql-containment-effect.ts`, settled through
+ *   - SQL Token-Containment Law (`kernel/causal/effects/sql-containment.ts`, settled through
  *     `settleQueryDifferentialRound`'s `sql_containment` round): corpus pins
  *     (`tests/parity/corpus/r305-c2-w1-sql-escaped-literal-and-orm-fp.json` `sqlContainmentPins`) confirm the plain,
  *     LIKE-wrapped and MySQL 1-request breakouts and reject escaped literals, bound params, split-word / conditional ORM

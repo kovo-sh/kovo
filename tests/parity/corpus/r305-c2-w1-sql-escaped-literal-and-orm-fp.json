@@ -5,7 +5,7 @@
   "description": "R3-05 C2-W1 rejecting FP (query_differential SQL Token-Containment Law): escaped literals (doubled quote, backslash), parameterized statements, split-word LIKE, conditional 0-row ORM IN (...) queries, comment-held terms, filter-DSL slots, user-supplied opening quotes, stored-function RAISE / location-less csvlog sites, adjacent-literal concatenation, CSRF 403s, cross-talk and truncated journals never confirm; sqlContainmentPins carry the kernel pins plus the confirming noisy-TP twins (plain, LIKE-wrapped, MySQL). The outer receipt replays a rejecting boolean-differential round.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/effects/sql-containment-effect.ts",
+      "src/server/kernel/causal/effects/sql-containment.ts",
       "src/server/kernel/causal/adapters/observational-quotient-adapter.ts",
       "src/server/core/text/sql-tokens.ts"
     ],

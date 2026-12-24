@@ -51,7 +51,7 @@ import {
   evaluateSqlContainment,
   type SqlBreakoutCanary,
   type SqlStatementJournal,
-} from '../effects/sql-containment-effect.ts'
+} from '../effects/sql-containment.ts'
 import { parseDecodedFormUrlEncodedPlane } from '../../../core/http/decoded-param-plane.ts'
 import { unicodeTokens } from '../../../core/text/unicode-tokens.ts'
 import { decodeMultipartEnvelope } from '../../../protocol/codecs/multipart-envelope.ts'
@@ -256,7 +256,7 @@ export interface StoredQueryDiffRound extends StoredSchedule<QueryDiffExchange> 
   readonly pairCanaries: readonly QuotientCanary[]
 }
 /**
- * Council 2 M2: one 1-request SQL Token-Containment round (`sql-containment-effect.ts`): the probe carrying the host's
+ * Council 2 M2: one 1-request SQL Token-Containment round (`sql-containment.ts`): the probe carrying the host's
  * breakout canary, every other exchange the host dispatched from the mint through the probe's completion, and the
  * cloned server's statement journal. The probe decodes over the whole request plane (every header a leaf), so a quote
  * any request byte outside the slot carries is the client's own.

@@ -34,7 +34,7 @@
  * all six arms `2xx`). The two observational planes (`http_abba`, `db_snapshot_diff`) credit `base ≈ true ≠ false`
  * only over controlled, host-fresh operands (`operandControl`). Council 2 M2 deleted the `db_wire_ast_diff` whole-window
  * query-multiset plane (it diffed skeletons of unstripped literals); a statement-journal SQL breakout is the 1-request
- * Token-Containment Law (`sql-containment-effect.ts`). Every failure is a typed miss in the evaluator's
+ * Token-Containment Law (`sql-containment.ts`). Every failure is a typed miss in the evaluator's
  * `CausalRejectCode`.
  */
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
