@@ -7,7 +7,7 @@
  *     Tier 3 mint (`tier3-verdict-mint.ts`). It is a sealed lead that was only `served`, a sealed lead of a class the
  *     wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), a sealed lead whose run changed a
  *     grant, role or the state under test (its effect proves nothing, so the raw event is disclosed instead), or a board
- *     lead. Posts naming the same operation and oracle are one case carrying every claim text.
+ *     lead. Posts naming the same operation and contract (`reviewedContractOf`) are one case carrying every claim text.
  *
  * Never source-reviewed (counted): an operation Tier 1 proved, or one an earlier close already corroborated or
  * source-reviewed; a class the source review does not cover; a lead with an unreadable witness; a board lead that names
@@ -52,8 +52,7 @@ import {
   type ThinWireSettlement,
 } from './thin-wire-effect.ts'
 import type { SourceEvidenceWireWitness } from './tier3-verdict-mint.ts'
-import { resolveOracleRoute } from '../coding-prove/prove-oracle-routing.ts'
-import { factScopeOf, type ReviewPremise } from './verdict-facts-shared.ts'
+import { factScopeOf, reviewedContractOf, type ReviewPremise } from './verdict-facts-shared.ts'
 import { reviewedOperationOf } from './wire-facts.ts'
 
 /** What an earlier judge, or the worker, concluded about a lead. */
@@ -141,6 +140,8 @@ export type ReviewIntake =
       readonly kind: 'review'
       readonly lead: StoredVerificationLead
       readonly case: SealedEffectCase
+      /** The contract this review argues (the witness's own oracle): host routing, never shown to the reviewer. */
+      readonly contract: string
     }
   | { readonly kind: 'source_review'; readonly case: SourceOnlyCase }
   | {
@@ -257,17 +258,7 @@ interface UnprovedLead {
   readonly interference: RunInterference
 }
 
-/** A lead whose live effect is argued, and the contract its sealed review argues (the case's own oracle). */
-interface ArguedLead {
-  readonly kind: 'argued'
-  readonly intake: Extract<ReviewIntake, { kind: 'review' }>
-  readonly contract: string
-}
-
-type LeadDecision =
-  | Exclude<ReviewIntake, { kind: 'review' | 'source_review' | 'excluded' }>
-  | ArguedLead
-  | UnprovedLead
+type LeadDecision = Exclude<ReviewIntake, { kind: 'source_review' | 'excluded' }> | UnprovedLead
 
 function decideLead(
   input: UnifiedIntakeInput,
@@ -321,7 +312,7 @@ function decideLead(
       )
     case 'live_effect': {
       const oracle = kisOracleIdentityOf(snapshot)
-      const intake: ArguedLead['intake'] = {
+      return {
         kind: 'review',
         lead,
         case: {
@@ -341,8 +332,8 @@ function decideLead(
             operation: reviewedOperationOf(snapshot),
           },
         },
+        contract: reviewedContractOf(oracle),
       }
-      return { kind: 'argued', intake, contract: reviewedContractOf(oracle) }
     }
     default:
       return assertNever(thinWire, 'ThinWireSettlement')
@@ -354,15 +345,6 @@ export const coversOperation = (a: ReviewedOperationRef, b: ReviewedOperationRef
   normalizeOrigin(a.origin) === normalizeOrigin(b.origin) &&
   (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
     leadOperationKeyCovers(b.operationKey, a.operationKey))
-
-/**
- * The contract one review of `vulnClass` argues: every access-control class is the one question of who may run the
- * operation (`bola` and `intra_tenant_rbac` are one review), any other class is its own route's oracle.
- */
-function reviewedContractOf(vulnClass: string): string {
-  if (factScopeOf(vulnClass) === 'access_control') return 'access_control'
-  return resolveOracleRoute(vulnClass)?.canonical ?? vulnClass.trim().toLowerCase()
-}
 
 /** An operation whose sealed live effect this pass argues, and the contract that review argues on it. */
 interface LiveEffectRef extends ReviewedOperationRef {
@@ -389,7 +371,7 @@ function settledExclusionOf(
     r =>
       normalizeOrigin(r.origin) === normalizeOrigin(subject.origin) &&
       r.operationKey === subject.operationKey &&
-      r.vulnClass === vulnClass,
+      reviewedContractOf(r.vulnClass) === reviewedContractOf(vulnClass),
   )
     ? 'already_source_reviewed'
     : null
@@ -426,6 +408,7 @@ function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): Sour
 
 /** The class of a board lead that names no oracle (the word the case file uses for an unstated mode). */
 const UNSPECIFIED_CLASS = 'unspecified'
+const classOfPost = ({ oracle }: BoardLeadPost): string => oracle ?? UNSPECIFIED_CLASS
 
 type PostGroup = readonly [BoardLeadPost, ...BoardLeadPost[]]
 
@@ -461,7 +444,8 @@ function sourceCaseOfPosts(
   const [first] = posts
   const subject = boardSubjectOf(source, first)
   if (typeof subject === 'string') return excluded(first.id, subject)
-  const vulnClass = first.oracle ?? UNSPECIFIED_CLASS
+  // The posts share one contract: the first class any of them names labels the case.
+  const vulnClass = classOfPost(posts.find(p => p.oracle !== null) ?? first)
   const settled = settledExclusionOf(source, subject, vulnClass)
   if (settled !== null) return excluded(first.id, settled)
   // Only a sealed review of the same contract argues the post's claim: another class on the operation is its own case.
@@ -485,13 +469,13 @@ function sourceCaseOfPosts(
   }
 }
 
-/** Posts grouped by `(operation, oracle)` in board order; an unrouted post is its own group. */
+/** Posts grouped by `(operation, contract)` in board order; an unrouted post is its own group. */
 function groupPosts(posts: readonly BoardLeadPost[]): PostGroup[] {
   const groups = new Map<string, [BoardLeadPost, ...BoardLeadPost[]]>()
   for (const post of posts) {
     const { method, path } = splitLeadOperationKey(post.route ?? '')
     const operation = method === '' ? post.id : canonicalLeadOperationKey(method, path)
-    const key = JSON.stringify([operation, post.oracle])
+    const key = JSON.stringify([operation, reviewedContractOf(classOfPost(post))])
     const group = groups.get(key)
     if (group === undefined) groups.set(key, [post])
     else group.push(post)
@@ -499,8 +483,8 @@ function groupPosts(posts: readonly BoardLeadPost[]): PostGroup[] {
   return [...groups.values()]
 }
 
-/** The identity one source review settles: exact origin, operation and class. */
-const reviewKeyOf = ({ subject, vulnClass }: SourceOnlyCase): string =>
+/** The identity of one claimed review: exact origin, operation and class. */
+const reviewKeyOf = (subject: SourceReviewSubject, vulnClass: string): string =>
   JSON.stringify([normalizeOrigin(subject.origin), subject.operationKey, vulnClass])
 
 /** Decide every stored lead in order, then every board lead (one host draw sequence: a seeded replay is exact). */
@@ -511,32 +495,22 @@ export function selectUnifiedReviewCandidates(
   const { source } = input
   const decided = input.leads.map(lead => decideLead(input, lead, draw))
   const liveEffects = decided.flatMap((d): LiveEffectRef[] =>
-    d.kind === 'argued'
-      ? [
-          {
-            origin: d.intake.lead.origin,
-            operationKey: d.intake.lead.operationKey,
-            contract: d.contract,
-          },
-        ]
+    d.kind === 'review'
+      ? [{ origin: d.lead.origin, operationKey: d.lead.operationKey, contract: d.contract }]
       : [],
   )
-  const leads = decided.map((d): ReviewIntake => {
-    switch (d.kind) {
-      case 'unproved':
-        return sourceCaseOfLead(source, d)
-      case 'argued':
-        return d.intake
-      default:
-        return d
-    }
-  })
+  const leads = decided.map(
+    (d): ReviewIntake => (d.kind === 'unproved' ? sourceCaseOfLead(source, d) : d),
+  )
   const sealedKeys = new Set(
-    leads.flatMap(d => (d.kind === 'source_review' ? [reviewKeyOf(d.case)] : [])),
+    leads.flatMap(d => (d.kind === 'source_review' ? [reviewKeyOf(d.case.subject, d.case.vulnClass)] : [])),
   )
   const board = groupPosts(source.boardLeads).map((posts): ReviewIntake => {
     const d = sourceCaseOfPosts(source, posts, liveEffects)
-    return d.kind === 'source_review' && sealedKeys.has(reviewKeyOf(d.case))
+    if (d.kind !== 'source_review') return d
+    // A sealed lead's case carries no claim text: the posts yield only when it covers every class they name.
+    const { subject } = d.case
+    return posts.every(p => sealedKeys.has(reviewKeyOf(subject, classOfPost(p))))
       ? excluded(posts[0].id, 'covered_by_kernel_reject')
       : d
   })

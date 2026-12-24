@@ -262,6 +262,15 @@ export function factScopeOf(vulnClass: string): FactScope {
   }
 }
 
+/**
+ * The contract one review of `vulnClass` argues: every access-control class is the one question of who may run the
+ * operation (`bola` and `intra_tenant_rbac` are one review), any other class is its own route's oracle.
+ */
+export function reviewedContractOf(vulnClass: string): string {
+  if (factScopeOf(vulnClass) === 'access_control') return 'access_control'
+  return resolveOracleRoute(vulnClass)?.canonical ?? vulnClass.trim().toLowerCase()
+}
+
 /** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every reviewer shown one. */
 export const WIRE_READING_GUIDE = `\
 The case file states the contract a differential verifier checked, the operation, the parties (persona, tenant,

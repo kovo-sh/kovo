@@ -21,8 +21,9 @@
  *      (offline replay) is skipped for a sealed effect; a source-only case has nothing else behind it and abstains.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2) and a source-only case only through
  * `tier3-verdict-mint.ts` (`source_evidenced`, Tier 3); the two record sinks take different brands. Sealed effects are
- * queued first, and a source-only case waits for the sealed ones on its own operation: once one of them settled `judged`,
- * the operation is Tier 2 and is not argued again. Every abstain is returned with its full detail (advisory telemetry);
+ * queued first, and a source-only case waits for the sealed ones on its own operation AND contract: once one of them
+ * settled `judged` or was acquitted (`label_intentionally_open`), that contract is not argued again there, while a case of
+ * another contract (an injection beside an access-control review) keeps its own review. Every abstain is returned with its full detail (advisory telemetry);
  * nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.
  */
 import { createHash } from 'node:crypto'
@@ -71,7 +72,7 @@ import {
 } from './verdict.ts'
 import { projectSourceCase, sourceReviewerSystemPromptOf } from './source-only-case.ts'
 import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
-import type { FactScope } from './verdict-facts-shared.ts'
+import { reviewedContractOf, type FactScope } from './verdict-facts-shared.ts'
 import {
   settleSourceEvidencedVerdict,
   type SettledSourceEvidence,
@@ -298,6 +299,7 @@ type BriefedCase = {
   | {
       readonly kind: 'sealed_effect'
       readonly lead: StoredVerificationLead
+      readonly contract: string
       readonly effect: SealedEffectCase['effect']
       readonly bearing: SealedEffectCase['bearing']
     }
@@ -376,10 +378,11 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
         sourceCases.push(entry.case)
         break
       case 'review': {
-        const { lead, case: sealedCase } = entry
+        const { lead, case: sealedCase, contract } = entry
         sealed.push({
           kind: 'sealed_effect',
           lead,
+          contract,
           brief: briefOfCase(sealedCase, { leadId: lead.id, network, labels: labelsOf(draw) }),
           probe: spanClaimProbeOf(sealedCase.doc),
           effect: sealedCase.effect,
@@ -627,6 +630,17 @@ const outcomeKey = (o: LeadJudgedOutcome): string => {
   }
 }
 
+/** What the settled sealed reviews of one operation and contract leave a source-only case on it (`null`: its own review). */
+function sealedExclusionOf(settled: readonly LeadJudgedOutcome[]): SourceReviewExclusion | null {
+  if (settled.some(o => o.kind === 'judged')) return 'already_corroborated'
+  // An acquittal answered the same question over a live effect: another draw would only fish for a conviction.
+  return settled.some(
+    o => o.kind === 'abstain' && o.abstention.assessment.reason === 'label_intentionally_open',
+  )
+    ? 'covered_by_live_effect'
+    : null
+}
+
 /** Argue every case, at most `lanes` at once (one fresh conversation per case, each settling on its own). */
 export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2JudgedSummary> {
   const { decided, briefed } = prepare(pass, hostDrawOf(pass.random))
@@ -653,24 +667,27 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
       open -= 1
     }
   }
-  // Sealed conversations by lead. They are queued first, so every one is under way before a source-only case waits on it.
-  const settling = new Map<StoredVerificationLead, Promise<LeadJudgedOutcome>>()
+  // Sealed conversations. They are queued first, so every one is under way before a source-only case waits on it.
+  const settling: { sealed: SealedBrief; outcome: Promise<LeadJudgedOutcome> }[] = []
   const argueOne = async (c: BriefedCase): Promise<LeadJudgedOutcome> => {
     switch (c.kind) {
       case 'sealed_effect': {
         const outcome = inSandbox(() => judge(pass, c, count))
-        settling.set(c.lead, outcome)
+        settling.push({ sealed: c, outcome })
         return outcome
       }
       case 'source_only': {
-        const sameOperation = await Promise.all(
-          [...settling].flatMap(([lead, outcome]) =>
-            coversOperation(lead, c.case.subject) ? [outcome] : [],
+        const contract = reviewedContractOf(c.case.vulnClass)
+        const sameReview = await Promise.all(
+          settling.flatMap(({ sealed, outcome }) =>
+            sealed.contract === contract && coversOperation(sealed.lead, c.case.subject)
+              ? [outcome]
+              : [],
           ),
         )
         if (pass.signal.aborted) return WALL_EXHAUSTED
-        if (sameOperation.some(o => o.kind === 'judged'))
-          return { kind: 'source_excluded', reason: 'already_corroborated' }
+        const reason = sealedExclusionOf(sameReview)
+        if (reason !== null) return { kind: 'source_excluded', reason }
         return inSandbox(() => reviewSource(pass, c, count))
       }
       default:
