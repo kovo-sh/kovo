@@ -10,7 +10,8 @@ import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
 import { scopeVendorQuestions } from './lab-vendors.mjs'
 import { resolveHome } from './rpc.mjs'
-import { labProjectId, loadSetupState, nextStep, runStep } from './setup-state.mjs'
+import { labProjectId, loadSetupState } from './setup-state.mjs'
+import { recordLabBoot } from './lab-boot-consent.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { labSource } from './setup-windows.mjs'
@@ -111,8 +112,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       finished.kind === 'vendor_choice' ? { ...finished, questions: scopeVendorQuestions(lab, finished.questions) } : finished
     const data = { ...labData(result), source }
     const outcome = labOutcome(result, data)
-    if (selectedRepo === repo && nextStep(state) === 'lab_boot')
-      await runStep(home, 'lab_boot', () => outcome, ctx.now)
+    if (selectedRepo === repo) recordLabBoot(home, outcome, ctx.now)
     if (result.kind === 'needs_human' || result.kind === 'vendor_choice')
       return emit('needs_human', result.reason, data, outcome.fixes)
     if (result.kind === 'lab_file_missing') return emit('lab_file_needed', outcome.reason, data, outcome.fixes)

@@ -5,6 +5,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
+import { advance, loadSetupState, nextStep } from './setup-state.mjs'
 
 /**
  * @typedef {{ kind: 'boot' } | { kind: 'ask', reason: string }} LabBootConsent `ask`: setup reports `reason` and waits
@@ -47,4 +48,16 @@ export function labBootConsent(state, repo) {
     reason: `Setup did not boot the lab on its own, because its files changed since setup started or last booted it (${changed.join(', ')}). ` +
       'Finish writing them, then boot the lab.',
   }
+}
+
+/**
+ * Record a finished `kovo lab boot` of setup's own repo. While setup waits on the lab boot step, any outcome settles
+ * it. Once the step is done, only a successful boot updates it: it is the lab's new last successful boot, so files the
+ * user explicitly booted are trusted for setup's later re-boots; a failed re-boot leaves the earlier success standing.
+ * @param {string} home @param {import('./setup-state.mjs').StepOutcome} outcome @param {() => number} now
+ */
+export function recordLabBoot(home, outcome, now) {
+  const state = loadSetupState(home, now())
+  const reboot = outcome.kind === 'done' && state.steps.lab_boot.status === 'done'
+  if (nextStep(state) === 'lab_boot' || reboot) advance(home, 'lab_boot', outcome, now())
 }
