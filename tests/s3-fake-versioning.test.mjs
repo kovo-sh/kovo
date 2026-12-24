@@ -164,10 +164,7 @@ test('with versioning on, every write is kept, a delete adds a marker, and remov
   await ask('DELETE', `${B}/a?versionId=${(await ask('GET', `${B}/a`)).version}`)
 
   const undone = await ask('DELETE', `${B}/a?versionId=${deleted.version}`)
-  assert.deepEqual(
-    [undone.status, undone.version, undone.marker],
-    [204, deleted.version, 'true'],
-  )
+  assert.deepEqual([undone.status, undone.version, undone.marker], [204, deleted.version, 'true'])
   assert.deepEqual(await read(), ['two', v2])
   const removed = await ask('DELETE', `${B}/a?versionId=${v2}`)
   assert.deepEqual([removed.version, removed.marker], [v2, null])
@@ -207,7 +204,9 @@ async function pages(ask, query, between = async () => {}) {
     const [key, id] = ['NextKeyMarker', 'NextVersionIdMarker'].map(name => page.all(name)[0])
     assert.equal(page.all('IsTruncated')[0], String(key !== undefined))
     next =
-      key === undefined ? null : `&key-marker=${key}${id === undefined ? '' : `&version-id-marker=${id}`}`
+      key === undefined
+        ? null
+        : `&key-marker=${key}${id === undefined ? '' : `&version-id-marker=${id}`}`
   } while (next !== null)
   return seen
 }
@@ -231,7 +230,10 @@ test('ListObjectVersions pages through every version once, for any page size, pr
   const grouped = await pages(ask, `${url}&delimiter=%2F&max-keys=1`)
   assert.deepEqual(grouped.flatMap(rows), whole.slice(0, -3))
   const prefixes = grouped.flatMap(p => [...p.text.matchAll(/<CommonPrefixes><Prefix>([^<]*)/g)])
-  assert.deepEqual(prefixes.map(m => m[1]), ['dir/'])
+  assert.deepEqual(
+    prefixes.map(m => m[1]),
+    ['dir/'],
+  )
   assert.deepEqual(rows(await ask('GET', `${B}?versions&key-marker=b${url}`)), whole.slice(5))
   const bad = query => ask('GET', `${B}?versions${query}`)
   assert.equal((await bad('&version-id-marker=null')).code, 'InvalidArgument')
