@@ -36,7 +36,9 @@ const planes = (method: string, h: Headers): SealedRequestPlanes => ({
   body: '',
   armIdentity: PRE_W1_ARM_IDENTITY,
 })
-const READBACK = { kind: 'any_operation', principal: 'other', body: 'free' } as const
+const READBACK = { kind: 'any_operation', principal: 'other', body: 'state_readback' } as const
+/** An S1-RK5 media-type reference pairing (`intra-tenant-rbac-controls` `TARGET_READBACK`): negotiation binds exactly. */
+const MEDIA_REFERENCE = { kind: 'any_operation', principal: 'other', body: 'free' } as const
 
 describe('readback pairing: a lone generic Accept on one arm binds (recall-0e2d272afe)', () => {
   it('@kernel TP twin: a readback omitting the write generic Accept binds (rejected on the parent)', () => {
@@ -110,5 +112,28 @@ describe('readback pairing: every non-generic or ambiguous negotiation differenc
     assert.equal(sameTargetExceptValue(a, planes('GET', {}), { kind: 'none' }), false)
     const denied = { kind: 'denied_control', principal: 'same', body: { kind: 'equal' } } as const
     assert.equal(sameTargetExceptValue(a, planes('GET', {}), denied), false)
+  })
+})
+
+describe('P0 afd12d4401: only a state readback drops a lone generic Accept, never a media-type reference', () => {
+  const write = (h: Headers): SealedRequestPlanes => ({
+    ...planes('DELETE', h),
+    body: '',
+  })
+  it('@kernel FP: a same-target reference omitting the probe generic Accept never binds (it could type HTML)', () => {
+    for (const accept of ['application/json', '*/*']) {
+      const probe = write({ accept })
+      assert.equal(sameTargetExceptValue(probe, planes('GET', {}), MEDIA_REFERENCE), false, accept)
+      assert.equal(sameTargetExceptValue(planes('GET', {}), probe, MEDIA_REFERENCE), false, accept)
+    }
+  })
+  it('@kernel clean twin: a reference under the probe own negotiation (or none on both) binds', () => {
+    const json = { accept: 'application/json' }
+    assert.equal(sameTargetExceptValue(write(json), planes('GET', json), MEDIA_REFERENCE), true)
+    assert.equal(sameTargetExceptValue(write({}), planes('GET', {}), MEDIA_REFERENCE), true)
+  })
+  it('@kernel TP twin: the same pair as a state readback still binds (recall-0e2d272afe kept)', () => {
+    const probe = write({ accept: 'application/json' })
+    assert.equal(sameTargetExceptValue(probe, planes('GET', {}), READBACK), true)
   })
 })
