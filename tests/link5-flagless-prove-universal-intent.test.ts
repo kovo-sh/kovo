@@ -210,18 +210,17 @@ describe('flagless kovo.prove confirms each AuthZ class through its own route', 
   })
 
   // The flagless route is the claim under test, so the anonymous control stays cookie-free (`sessionless` hands no guest
-  // pair); a guest-warmed control is the kernel's known peer-pairing gap, pinned below.
+  // pair); the guest-warmed control is pinned below.
   it('equal-rank peer: a member reads another member of its own tenant', async () => {
     const r = await prove({ csrf: 'sessionless' }, READ.replace("'bob'", "'dan'"))
     assertConfirmed(r, 'cross_tenant_read')
   })
 
-  // Known false negative, pinned as today's reject (same class as `tenancy-peer-write-guest-control-gap.test.ts`): the
-  // sealed guest cookie on the anonymous control never pairs `credential_free`. recall-659010daa3 flips this to confirmed.
-  it('known gap (recall-659010daa3): a guest-warmed anonymous peer control rejects today', async () => {
+  // recall-659010daa3: the anonymous control rides only the broker-minted guest `csrftoken` jar cookie, which the peer
+  // pairing reads as `credential_free_or_guest` (a 401 is still the only credited refusal); the public twin below rejects.
+  it('equal-rank peer (recall-659010daa3): a guest-warmed anonymous peer control confirms', async () => {
     const r = await prove({}, READ.replace("'bob'", "'dan'"))
-    assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.out.reasonCode, 'missing_same_object_anon_control', dump(r))
+    assertConfirmed(r, 'cross_tenant_read')
   })
 
   it('RBAC: the role-restriction witness is sent before the probe and the member delete confirms', async () => {

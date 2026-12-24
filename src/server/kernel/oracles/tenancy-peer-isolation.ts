@@ -558,11 +558,12 @@ export function assessPeerIsolation(w: PeerIsolationInput): string | null {
       ra = refIn(av, af),
       rf = refIn(av, f)
     return (
-      // c60-8c7ee98750: the anon control's sealed identity is credential-free beside the probe's (never a session).
+      // c60-8c7ee98750: the anon control's sealed identity is credential-free beside the probe's (never a session);
+      // recall-659010daa3: or rides only a broker-minted guest jar (a CSRF-warmed guest session, auth-shaped refusal only).
       armIdentitiesAdmit(
         recordedIdentity(w.input.probeExchange),
         recordedIdentity(a),
-        'credential_free',
+        'credential_free_or_guest',
       ) &&
       !!av &&
       !!ra &&

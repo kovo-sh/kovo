@@ -135,6 +135,8 @@ export function relateArms(
  * How a pairing reads the host identities: `same_principal` (a repeated or same-principal read: `same_wire` only),
  * `same_or_credential_free` (a same-principal or credential-free readback / denied control: `same_wire` or
  * `credential_free`), `credential_free` (an anonymous control: the arm carries no credential and no atom, never the probe's own session),
+ * `credential_free_or_guest` (a peer anonymous control that may ride a CSRF-warmed guest session: `credential_free`, or
+ * {@link guestOnlyAnonymous}; every other `credential_free` caller keeps refusing a guest jar),
  * `any_principal` (a cross-principal control or reader whose principal the caller binds elsewhere:
  * {@link anyPrincipalAdmits}), `any_attested` (arms whose principals differ by construction and whose oracle binds
  * each principal through its own host custody: a leaked-credential redemption's controls, a login-stage readback group
@@ -145,6 +147,7 @@ export type ArmIdentityPairing =
   | 'same_principal'
   | 'same_or_credential_free'
   | 'credential_free'
+  | 'credential_free_or_guest'
   | 'any_principal'
   | 'any_attested'
 
@@ -210,6 +213,28 @@ function anyPrincipalAdmits(
   return !carriesCredential(pp) && probe.atoms.length === 0 && carriesCredential(ap)
 }
 
+/** `credential_free`: the arm itself carries no credential (an anonymous probe's own anonymous replay is `same_wire`). */
+const credentialFreeArm = (arm: AttestedIdentity, relation: ArmRelation): boolean =>
+  relation.kind === 'credential_free' ||
+  (relation.kind === 'same_wire' && !carriesCredential(arm.principal) && arm.atoms.length === 0)
+
+/** A cookie the broker's session jar supplied under its DJ-7 S2 `ephemeral_guest` provenance stamp. */
+const isGuestJarCookie = (a: AttestedWireAtom): boolean =>
+  a.carrier === 'cookie' && a.source.kind === 'jar_entry' && a.source.guest
+
+/**
+ * recall-659010daa3: an attested `anonymous` arm (no vault, no caller credential) in the probe's HMAC domain whose
+ * every atom is a broker-minted guest jar cookie (a CSRF-warmed guest session), and none of whose values rides the
+ * probe's own wire (a guest jar echoing the prober's session value is never anonymous). A persona or non-guest jar
+ * cookie, a caller-supplied value, or an unattested arm never reads as one.
+ */
+function guestOnlyAnonymous(probe: AttestedIdentity, arm: AttestedIdentity): boolean {
+  if (probe.domain !== arm.domain || arm.principal.kind !== 'anonymous') return false
+  if (arm.atoms.length === 0 || !arm.atoms.every(isGuestJarCookie)) return false
+  const probeValues = new Set<string>(probe.atoms.map(a => a.valueHmac))
+  return !arm.atoms.some(a => probeValues.has(a.valueHmac))
+}
+
 /**
  * Whether two arms' recorded host identities admit `pairing`. Two explicit `legacy_pre_w1` records (a genuinely pre-W1
  * KIS capsule's arms) carry no egress identity fact, so the caller's header-plane binding alone decides; one legacy arm
@@ -234,11 +259,9 @@ export function armIdentitiesAdmit(
     case 'same_or_credential_free':
       return relation.kind === 'same_wire' || relation.kind === 'credential_free'
     case 'credential_free':
-      // The arm itself carries no credential (an anonymous probe's own anonymous replay is `same_wire` too).
-      return (
-        relation.kind === 'credential_free' ||
-        (relation.kind === 'same_wire' && !carriesCredential(a.principal) && a.atoms.length === 0)
-      )
+      return credentialFreeArm(a, relation)
+    case 'credential_free_or_guest':
+      return credentialFreeArm(a, relation) || guestOnlyAnonymous(p, a)
     case 'any_principal':
       return anyPrincipalAdmits(p, a, relation)
     case 'any_attested':

@@ -1,10 +1,9 @@
 /**
  * systemic-e448186a86 follow-up: a same-tenant peer write on an app whose CSRF warm-up hands the host's anonymous
- * control a guest session. The kernel credits that arm's `401` as a `guest_bound` refusal, then
- * `assessPeerIsolation` pairs it `credential_free`, which admits no wire atom at all, so the sealed guest cookies refuse
- * the claim (`missing_same_object_anon_control`). Before `roundKernelView` carried `armIdentity` the arms read as pre-W1
- * records and this case confirmed. The reject is pinned until the kernel pairing admits a sealed guest-bound arm
- * (recall-659010daa3); hiding the identity from the kernel is never the fix.
+ * control a guest session. The kernel credits that arm's `401` as a `guest_bound` refusal, and (recall-659010daa3)
+ * `assessPeerIsolation` pairs its sealed identity `credential_free_or_guest`: an anonymous arm whose every atom is a
+ * broker-minted guest jar cookie. `roundKernelView` carries `armIdentity`, so the kernel reads the real guest cookies
+ * (hiding the identity from the kernel is never the fix); the owner-checked twin still never confirms.
  *
  * Rung-1 loopback over the production spine (real broker, fact log, settlement and kernel). Defensive QA only.
  */
@@ -109,12 +108,9 @@ describe('same-tenant peer write: the anonymous control and its sealed arm ident
     assert.equal(out.confirmed, true, brief)
   })
 
-  // Known false negative, pinned as today's reject. recall-659010daa3 (the chained Stage 2 kernel change: peer pairing
-  // admits a sealed guest-bound arm) flips this case back to `confirmed: true`; update the assertion there.
-  it('known gap (recall-659010daa3): a CSRF-warmed guest control refused 401 -> rejects today', async t => {
+  it('TP (recall-659010daa3): a CSRF-warmed guest control refused 401 pairs as a guest arm -> confirms', async t => {
     const { out, brief } = await provePeerWrite(t, { guestSession: true, ownerChecked: false })
-    assert.equal(out.confirmed, false, brief)
-    assert.equal(out.reasonCode, 'missing_same_object_anon_control', brief)
+    assert.equal(out.confirmed, true, brief)
   })
 
   it('clean twin: an owner-checked write never confirms, warmed guest control or not', async t => {
