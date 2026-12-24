@@ -248,6 +248,8 @@ describe('kovo.diff setup: the owner canary planting write maps onto victimSetup
       view: recorded => recorded.exchangeId,
       isOwnerCanary: handle => owned.has(handle),
       afterControl: async () => {},
+      observesBeforeProbe: () => true,
+      afterProbe: async () => {},
       record: call => void records.push(call),
       crossSite: { kind: 'none' },
     })

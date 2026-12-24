@@ -52,6 +52,8 @@ function diffRound() {
     view: recorded => ({ view: recorded.exchangeId }),
     isOwnerCanary: handle => handle === OWNER_CANARY,
     afterControl: async () => {},
+    observesBeforeProbe: () => true,
+    afterProbe: async () => {},
     record: call => void records.push(call),
     crossSite: { kind: 'none' },
   }

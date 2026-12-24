@@ -119,6 +119,7 @@ import {
 import { resolveBindSetup } from './prove-bind-setup.ts'
 import { kovoProveApi } from './prove-prove-api.ts'
 import { protocolStateDiffAfterControl } from './preparations/protocol-state.ts'
+import { armPostProbeReadControl, observesBeforeProbe } from './prove-read-observe.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
 import { canonicalCrossSitePortOf } from './prove-fork-cross-site.ts'
 import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
@@ -580,6 +581,8 @@ export function openRoundSandbox(
     isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
     record: c => diffCalls.push(c),
     afterControl: control => protocolStateDiffAfterControl(sendCore, state, input, control),
+    observesBeforeProbe: () => observesBeforeProbe(usedPlaintexts),
+    afterProbe: probe => armPostProbeReadControl(sendCore, state, probe),
     crossSite: {
       kind: 'bound',
       hasOrigin: () => crossSiteClosers.length > 0,
