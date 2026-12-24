@@ -17,6 +17,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOT = 'src/server/kernel'
 const CODECS: ReadonlySet<string> = new Set([
@@ -80,17 +81,8 @@ const isBareJsonParse = (n: ts.Node): n is ts.CallExpression => {
 }
 /** `x.body` / `x?.body` / `x['body']` (through parens, `as`, `satisfies` and `!`). */
 function readsBodyField(arg: ts.Expression | undefined): boolean {
-  let e = arg
-  while (
-    e &&
-    (ts.isParenthesizedExpression(e) ||
-      ts.isAsExpression(e) ||
-      ts.isSatisfiesExpression(e) ||
-      ts.isNonNullExpression(e) ||
-      ts.isTypeAssertionExpression(e))
-  )
-    e = e.expression
-  if (!e) return false
+  if (!arg) return false
+  const e = unwrapExpression(arg)
   if (ts.isPropertyAccessExpression(e)) return BODY_FIELDS.has(e.name.text)
   return (
     ts.isElementAccessExpression(e) &&

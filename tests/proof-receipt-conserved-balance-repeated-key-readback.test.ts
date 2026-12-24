@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { hostRequestDebitOf } from '../src/server/kernel/receipts/proof-receipt-2.ts'
+import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
 
@@ -118,7 +119,7 @@ test('a served debit with a repeated key binds no request debit', () => {
     },
     requestJson: { amount: 5 },
     body: '{"amount":10,"amount":5}',
-  }
+  } satisfies ImpactStep
   assert.equal(hostRequestDebitOf({ ...step, body: '{"amount":5}', json: { amount: 5 } }), 5)
   assert.equal(hostRequestDebitOf(step), null, 'a conflicting repeated served debit must bind none')
 })

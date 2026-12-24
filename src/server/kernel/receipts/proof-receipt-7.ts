@@ -100,10 +100,10 @@ export function isUnverifiedTargetProbeStub(
       pj = pre ? parseStepJson(pre.step) : undefined
     if (pre && stepJsonUnread(pre.step)) return true // ...nor does one against an unread baseline
     const lc = intermediateLifecycleState(
-        parseStepJson(e.step),
-        e.step.status,
-        pj && typeof pj === 'object' ? flattenJson(pj) : new Map(),
-      )
+      parseStepJson(e.step),
+      e.step.status,
+      pj && typeof pj === 'object' ? flattenJson(pj) : new Map(),
+    )
     return Boolean(lc.state && !lc.existingMutated)
   }
   const later = [...hydrated.values()]

@@ -566,7 +566,9 @@ export function parseStepJson(step: ImpactStep): unknown {
 
 /** A JSON-shaped response body with no host reading (repeated key, malformed or cut): never one reading, fail closed. */
 export const stepJsonUnread = (step: ImpactStep): boolean =>
-  step.json === undefined && typeof step.body === 'string' && '{['.includes(step.body.trim()[0] ?? '_')
+  step.json === undefined &&
+  typeof step.body === 'string' &&
+  '{['.includes(step.body.trim()[0] ?? '_')
 
 /** BH82: injective path segment, so a literal dotted key never spells the same path as nested members. */
 const numericPathSegment = (key: string): string => key.replace(/[\\.]/g, '\\$&')
