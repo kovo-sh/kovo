@@ -408,7 +408,8 @@ function declaresNonJsonMediaType(responseHeaders: StepJsonSource['responseHeade
  * section, a Markdown checklist, a bracketed log line): no broker cut mark, a declared non-JSON `content-type` (the
  * media-type rule state-witness `wireResponse` honors) and a sealed-codec refusal that is `malformed`, never a cut
  * (`truncated`) or an over-ceiling document. A repeated JSON key is already refused by `readStepJson` upstream; an
- * absent or JSON media type, a JSONP / XSSI-guarded lead and a cut JSON-shaped text stay `unread` (fail closed).
+ * absent or JSON media type, a JSONP / XSSI-guarded lead and a cut JSON-shaped text stay `unread` (fail closed), as
+ * does a text holding any cut newline-delimited JSON frame (a cut NDJSON / JSON Lines stream, c60-da985b9c76).
  */
 function isDeclaredTextBody(step: StepJsonSource): boolean {
   const body = step.body
@@ -417,7 +418,19 @@ function isDeclaredTextBody(step: StepJsonSource): boolean {
   const doc = trimJsonWs(body)
   if (doc[0] !== '[' && doc[0] !== '{') return false
   const wj = parseWireJsonText(doc)
-  return wj.kind === 'invalid_or_truncated' && wj.reason === 'malformed'
+  if (wj.kind !== 'invalid_or_truncated' || wj.reason !== 'malformed') return false
+  return !body.split('\n').some(f => isCutJsonFrame(f))
+}
+
+/**
+ * c60-da985b9c76: a newline-delimited frame the sealed codec reads as a cut JSON prefix (`truncated`). A whole first
+ * NDJSON / JSON Lines frame followed by a cut last frame refuses as `malformed` (trailing bytes) as a whole document,
+ * so each frame is read on its own: any cut frame (or the cut opening line of a multi-line value) is never text.
+ */
+function isCutJsonFrame(frame: string): boolean {
+  if (trimJsonWs(frame) === '') return false
+  const wj = parseWireJsonText(frame)
+  return wj.kind === 'invalid_or_truncated' && wj.reason === 'truncated'
 }
 
 /**

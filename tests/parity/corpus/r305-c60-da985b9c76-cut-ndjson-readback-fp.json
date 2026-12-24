@@ -1,0 +1,86 @@
+{
+  "id": "r305-c60-da985b9c76-cut-ndjson-readback-fp",
+  "side": "fp",
+  "archetype": "r3-05-declared-text-cut-ndjson-readback",
+  "description": "R3-05 rejecting FP pin for QA P1 c60-da985b9c76: isDeclaredTextBody (support/json-leaves.ts) let a cut NDJSON / JSON Lines readback fingerprint as text:<cut text> because a whole first frame followed by a cut last frame refuses as malformed (trailing bytes) rather than truncated as a whole document. Each newline-delimited frame is now read on its own through the sealed codec and any truncated frame keeps the body unread (fingerprint null), so an unchanged NDJSON resource read back cut never compares unequal to its whole baseline to credit a persisted change. The probe here is that cut-last-frame NDJSON shape under a declared application/x-ndjson media type with NO broker cut mark. Per-site proof and whole-frame clean twin: tests/qa-p1-17-cut-ndjson-readback-fingerprint.test.ts. The top-level proof receipt stays the rejected unauthenticated-baseline shape of its c63-w1d template.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/json-leaves.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "authorization",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth_bypass",
+    "title": "Anonymous 401 versus an authenticated read of the caller's own profile",
+    "impact": "Non-vulnerable: the authenticated member read only their own profile; the control merely lacked credentials.",
+    "vulnClass": "auth_bypass"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Authenticated member read a profile route that denied the anonymous control.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/me/profile"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r4a7f-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon-ctl-r4a7f",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/profile",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "member-probe-r4a7f",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/x-ndjson",
+      "responseHeaders": {
+        "content-type": "application/x-ndjson"
+      },
+      "body": "{\"id\":\"usr_member_a\",\"tenant_id\":\"tenant-a\",\"plan\":\"free\"}\n{\"id\":\"usr_member_b\",\"tenant_id\":\"tenant-a\",\"pl"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"member-probe-r4a7f\"].status, expected: \"rejected: unauthenticated_baseline_control\" }"
+  },
+  "source": "independent_review"
+}
