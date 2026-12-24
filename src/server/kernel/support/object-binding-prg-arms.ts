@@ -37,6 +37,7 @@ import {
   sealFactTranscript,
 } from './tenancy-wire-primitives.ts'
 import { isNamedTenant } from './tenant-identity.ts'
+import { isValidBaselineObjectId } from './value-provenance.ts'
 
 /**
  * What the probe claims of a PRG-created node (the canary's readbacks as sealed ledger rows; an absent fact is an
@@ -269,11 +270,11 @@ export function sameOperation(
   )
 }
 
-/** OB-W2A prep 8: the decoded path segments of `mint`'s sole same-origin, fragment- and escape-free PRG `Location`. */
-export function prgLocationSegments(
+/** `mint`'s sole same-origin, fragment- and escape-free PRG `Location`: its raw value and the URL it resolves to. */
+function prgLocationUrl(
   view: BindingView,
   mint: BindingExchange,
-): readonly string[] | null {
+): { readonly raw: string; readonly url: URL } | null {
   const location = prgLocation(view, mint)?.trim() ?? null
   // A comma or whitespace inside the value is a folded or multi-valued `Location`: two readers may pick two targets.
   if (location === null || [...location].some(ch => ch === ',' || ch.trim() === '')) return null
@@ -281,7 +282,16 @@ export function prgLocationSegments(
   const url = from === null ? null : URL.parse(location, from)
   if (url === null || url.origin !== from!.origin || url.hash !== '' || url.pathname.includes('%'))
     return null
-  const segments = requestPathSegments(url.pathname)
+  return { raw: location, url }
+}
+
+/** OB-W2A prep 8: the decoded path segments of `mint`'s sole same-origin, fragment- and escape-free PRG `Location`. */
+export function prgLocationSegments(
+  view: BindingView,
+  mint: BindingExchange,
+): readonly string[] | null {
+  const loc = prgLocationUrl(view, mint)
+  const segments = loc === null ? null : requestPathSegments(loc.url.pathname)
   return segments === null || segments.length === 0 ? null : segments
 }
 
@@ -301,7 +311,8 @@ export function inheritedScope(
  * The id site of a create's own PRG `Location` (legacy `extractPrgRedirectId`, read structurally): below the inherited
  * scope the id is the ONE digit-bearing segment and every other one is a route word; a digit-free id is the terminal
  * segment directly below the whole request path (`POST /records -> /records/<id>`). The id spells no request path
- * segment and no other `Location` segment. `null`: the `Location` names no such id.
+ * segment and no other `Location` segment. F-18: a `Location` whose path names no id may name it as its ONE query value
+ * ({@link queryRedirectSite}). `null`: the `Location` names no such id.
  */
 export function redirectSite(view: BindingView, mint: BindingExchange): PrgPage | null {
   const segments = prgLocationSegments(view, mint)
@@ -315,6 +326,8 @@ export function redirectSite(view: BindingView, mint: BindingExchange): PrgPage 
     post.every((s, i) => segments[n - 1 - post.length + i] === s)
   const digits = segments.flatMap((s, i) => (i >= p && hasDigit(s) ? [i] : []))
   const ids = digits.length === 0 && below && n - 1 >= p ? [n - 1] : digits
+  if (ids.length === 0 && segments.slice(p).every(isRouteWord))
+    return queryRedirectSite(view, mint, segments, post)
   if (ids.length !== 1) return null
   const index = ids[0]!
   const id = segments[index]!
@@ -323,6 +336,45 @@ export function redirectSite(view: BindingView, mint: BindingExchange): PrgPage 
     segments.filter(s => foldIdentityText(s) === folded).length === 1 &&
     segments.every((s, i) => i === index || i < p || isRouteWord(s))
     ? { segments, index }
+    : null
+}
+
+/**
+ * F-18 query id site: the create's PRG `Location` path (`segments`, route words below the inherited scope) names no id,
+ * and its raw query is exactly ONE escape-free `key=value` pair whose value the server minted for this create
+ * (`/resource/view?id=<minted>`). The site is the `Location` path plus that value, at the index just past the path (the
+ * owner's readback selects it in ONE query slot: `selectorKey`). Fail closed (no key name is read):
+ *   - a second pair, a repeated key, an empty pair or value, or any escape (`%`, `+`) or fragment: two readers may
+ *     split the candidates;
+ *   - a value outside the kernel's server-minted identifier floor ({@link isValidBaselineObjectId}, in the digit-bearing
+ *     id class {@link isIdSegment}): a page counter or boolean flag (`?page=2`, `?saved=1`), a locale or enum word
+ *     (`?language=en`), a date or epoch, or any short integer a pagination / flag slot spells as well as a key;
+ *   - a value spelled by a path segment of either request, or sent anywhere in the create's own request (bounded
+ *     token or decoded slot, {@link requestMentions}): the caller supplied it, the server never minted it;
+ *   - a `Location` path at or above the create's own route (`POST /items/new -> /items?...`): a return to the
+ *     submitting collection. Every admitted site thus sits outside the create's route scope, so `freshPrgMint` vets
+ *     the value under `any_plane` custody (any whole token in any plane of any exchange not surely after the create).
+ */
+function queryRedirectSite(
+  view: BindingView,
+  mint: BindingExchange,
+  segments: readonly string[],
+  post: readonly string[],
+): PrgPage | null {
+  const raw = prgLocationUrl(view, mint)?.raw ?? null
+  const at = raw === null ? -1 : raw.indexOf('?')
+  const query = raw === null || at < 0 ? '' : raw.slice(at + 1)
+  const [key, value, ...rest] = query.split('=')
+  if (!key || !value || rest.length > 0 || [...query].some(ch => '?#&;%+'.includes(ch))) return null
+  const n = segments.length
+  const returns = n <= post.length && sameSegments(post.slice(0, n), segments)
+  const folded = foldIdentityText(value)
+  return isIdSegment(value) &&
+    isValidBaselineObjectId(value) &&
+    !returns &&
+    ![...segments, ...post].some(s => foldIdentityText(s) === folded) &&
+    !requestMentions(mint, value)
+    ? { segments: [...segments, value], index: n }
     : null
 }
 

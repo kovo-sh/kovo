@@ -5,8 +5,8 @@
  * canary runs unchanged while every PRG-eligible `createdObjectBinding` call it makes (a read, or a non-peer write over a
  * non-JSON create) is recorded here: the authoritative k2 PRG binding (`prgNodeBinding`, the sole PRG authority since the
  * legacy bindings were deleted), the created-object id the canary actually received, and the k2 PRG leg replayed
- * STANDALONE from EVERY segment of the create's sealed `Location` and every PRG start id (an adversarial start: no start
- * may bind a node other than the authoritative one). Every other export is the real module's.
+ * STANDALONE from EVERY segment and query value of the create's sealed `Location` and every PRG start id (an adversarial
+ * start: no start may bind a node other than the authoritative one). Every other export is the real module's.
  */
 import { createdObjectBinding as realBinding } from '../../src/server/kernel/oracles/tenancy-created-id.ts'
 import { isNonJsonCreate } from '../../src/server/kernel/oracles/tenancy-created-id-html-read.ts'
@@ -16,6 +16,7 @@ import {
   objectBindingKey,
   victimPrivateObjectHandle,
 } from '../../src/server/kernel/support/entity-handle.ts'
+import { prgLocation } from '../../src/server/kernel/support/object-binding-containment.ts'
 import { prgLocationSegments } from '../../src/server/kernel/support/object-binding-prg-arms.ts'
 import {
   prgObjectLeg,
@@ -24,7 +25,10 @@ import {
 import { buildOracleFactGraph } from '../../src/server/kernel/oracles/tenancy-visibility.ts'
 import { prgNodeBinding } from '../../src/server/kernel/support/tenancy-prg-node-binding.ts'
 import { victimLegsInputs } from '../../src/server/kernel/support/tenancy-sealed-run.ts'
-import type { BindingExchange } from '../../src/server/kernel/support/object-binding-types.ts'
+import type {
+  BindingExchange,
+  BindingView,
+} from '../../src/server/kernel/support/object-binding-types.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -63,7 +67,14 @@ function eligible(
   return w.mode === 'read' || (w.mode === 'write' && !peer && isNonJsonCreate(mf))
 }
 
-/** The k2 PRG leg standalone from every sealed `Location` segment and PRG start id: the bound node keys and the start id's outcome. */
+/** F-18: every decoded query value of the create's sole PRG `Location` (each an adversarial start). */
+function locationQueryValues(view: BindingView, mint: BindingExchange): readonly string[] {
+  const location = prgLocation(view, mint)
+  const url = location === null ? null : URL.parse(location.trim(), mint.origin)
+  return url === null ? [] : [...url.searchParams.values()].filter(v => v !== '')
+}
+
+/** The k2 PRG leg standalone from every sealed `Location` segment and query value and PRG start id: the bound node keys and the start id's outcome. */
 function standalone(
   graph: Parameters<typeof realBinding>[0],
   mintKey: string,
@@ -90,7 +101,11 @@ function standalone(
     responseHeaderValues: (x: BindingExchange) => x.responseHeaderValues,
   }
   const startIds = prgStartIds(sealed)
-  const starts = [...startIds, ...(prgLocationSegments(at.legs.view, at.mintRow) ?? [])]
+  const starts = [
+    ...startIds,
+    ...(prgLocationSegments(at.legs.view, at.mintRow) ?? []),
+    ...locationQueryValues(at.legs.view, at.mintRow),
+  ]
   const bound = new Set<string>()
   let outcome = 'not_prg'
   for (const [i, start] of starts.entries()) {
