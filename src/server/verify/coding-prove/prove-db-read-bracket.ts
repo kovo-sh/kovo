@@ -58,6 +58,8 @@ import {
   openDbBracketCursor,
   signRoundDbRead,
   sealedRoundLedgerOf,
+  snapshotPortOfRound,
+  snapshotPortOn,
   swapTargetSlot,
   type DbBracketQuiesceCursor,
   type DbPeerReplay,
@@ -66,7 +68,7 @@ import {
 } from './prove-db-bracket-scope.ts'
 import { isWireAttestedGraphqlRead } from './graphql-read-wire-attestation.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
-import { ROUND_DIAL } from './prove-fork-universe.ts'
+import { ROUND_DIAL, type HopDial } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
@@ -260,13 +262,15 @@ function preWindowTargetOf(found: PreWindowLocated, hop: PreProbeHop): LocatedTa
   }
 }
 
-/** The pre-window's legs: the hop's abort signal, the round's own pre-probe arms, the bracket's dispatch and plant. */
+/** The pre-window's legs: the hop's abort signal and dial, the round's own pre-probe arms, the bracket's dispatch and plant. */
 export interface ReadPreWindowLegs {
   readonly signal: AbortSignal
   readonly arms: () => Promise<void>
   readonly dispatch: ArmDispatch<CausalArm>
   /** The probe hop's host plant provenance (its lease admission's isolation witness input). */
   readonly plant: HopPlantProvenance
+  /** Where the probe hop's socket dials: a fork-dialed probe opens no bracket (`snapshotPortOn`). */
+  readonly dial: HopDial
 }
 
 /**
@@ -286,10 +290,10 @@ export async function bracketDbRowReadPreWindow(
   const eligible =
     hop.role === 'probe' &&
     !state.explore &&
-    boundSnapshotPort(core) !== null &&
     state.dbRowSnapshots.read === null &&
     intent.kind === 'tenancy' &&
-    intent.mode === 'read'
+    intent.mode === 'read' &&
+    snapshotPortOn(core, legs.dial) !== null
   const found: PreWindowLocated = eligible
     ? await preWindowLocated(core, state, hop, signal)
     : { kind: 'fresh', located: [] }
@@ -552,12 +556,12 @@ export async function replayBracketedDbRowRead(
   const read = replayableReadOf(probe)
   const replayable =
     !state.explore &&
-    boundSnapshotPort(core) !== null &&
     intent.kind === 'tenancy' &&
     intent.mode === 'read' &&
     probe.status >= 200 &&
     probe.status < 300 &&
-    read !== null
+    read !== null &&
+    snapshotPortOfRound(core, state) !== null
   if (!replayable || intent.kind !== 'tenancy') return { kind: 'not_applicable' }
   core.onCounter?.(`coding_prove.db_row_read.replay.${read}`)
   const headers = probeAnonReplayHeaders(core, probe).headers

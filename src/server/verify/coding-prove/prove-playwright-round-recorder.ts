@@ -185,7 +185,7 @@ async function beforeProbePageHop(
   if (!claimDiffProbeHop()) {
     const { urlHandles, usedHandles } = maskedRequestOf(state, hop, body)
     const plant = hopPlantOf(state.canaries, urlHandles, usedHandles)
-    return openPageCreateSpan(core, state, { ...request, role: undefined }, signal, plant)
+    return openPageCreateSpan(core, state, { ...request, role: undefined }, signal, plant, dial)
   }
   core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)
   const pre = { ...request, role: 'probe' }
@@ -204,7 +204,7 @@ async function beforeProbePageHop(
       hostControlFirstDispatch(core, state, inherit),
     )
   }
-  await bracketDbRowPreWindow(core, state, pre, signal, arms, control, UNPLANTED_HOP)
+  await bracketDbRowPreWindow(core, state, pre, signal, arms, control, UNPLANTED_HOP, dial)
 }
 
 /** The round tap every live page of `state` binds (`jar: 'round'`). */
