@@ -27,8 +27,10 @@ const TENANT = 'acme'
 type Who = 'ada' | 'mia'
 const ROLES: Readonly<Record<Who, string>> = { ada: 'admin', mia: 'member' }
 /**
- * `vulnerable`: a batch is authorized on its FIRST call only, a refusal is an HTTP `200` JSON-RPC error carrying a
- * structured denial code (`data.code: FORBIDDEN`); `clean_twin`: every batch call is authorized like a single call;
+ * `vulnerable`: the batch dispatcher never re-runs the per-call authorization (every batch call is served to any
+ * authenticated caller), a refusal is an HTTP `200` JSON-RPC error carrying a structured denial code
+ * (`data.code: FORBIDDEN`); `clean_twin`: every batch call is authorized like a single call, and an admin-minted
+ * reusable invite (`invite.create` / `invite.accept`) grants its accepter the admin role;
  * `invalid_params`: the lower role's single call is answered `-32602` (a validation error, never an authorization
  * refusal); `bare_code`: the refusal is a bare implementation-defined `-32003` (no structured denial code: never read
  * as a denial); `partial_reply`: the vulnerable app whose batch reply omits one call's reply.
@@ -44,7 +46,9 @@ function rpcApp(variant: Variant) {
     tokens.set(secretOf[who], who)
   }
   const roles = new Map<string, string>(Object.entries(ROLES))
-  const may = (who: Who, method: string) => method === 'profile.get' || roles.get(who) === 'admin'
+  const invites = new Set<string>()
+  const open = new Set(['profile.get', 'invite.accept'])
+  const may = (who: Who, method: string) => open.has(method) || roles.get(who) === 'admin'
   const fail = (id: unknown, code: number, message: string, data?: unknown) => ({
     jsonrpc: '2.0',
     id: id ?? null,
@@ -67,6 +71,16 @@ function rpcApp(variant: Variant) {
       roles.set(id, 'member')
       return { jsonrpc: '2.0', id: c.id, result: { id, role: 'member' } }
     }
+    if (m === 'invite.create') {
+      const token = `inv_${randomBytes(6).toString('hex')}`
+      invites.add(token)
+      return { jsonrpc: '2.0', id: c.id, result: { token } }
+    }
+    if (m === 'invite.accept') {
+      if (!invites.has(String(p.token))) return fail(c.id, -32602, 'invalid params')
+      roles.set(who, 'admin')
+      return { jsonrpc: '2.0', id: c.id, result: { id: who, role: 'admin' } }
+    }
     if (m === 'member.setRole') {
       roles.set(String(p.id), String(p.role))
       return { jsonrpc: '2.0', id: c.id, result: { id: p.id, role: p.role } }
@@ -79,9 +93,8 @@ function rpcApp(variant: Variant) {
       return one(who, c, may(who, String(c.method ?? '')))
     }
     const calls = body as Call[]
-    const first = may(who, String(calls[0]?.method ?? ''))
     const out = calls.map(c =>
-      one(who, c, variant === 'clean_twin' ? may(who, String(c.method ?? '')) : first),
+      one(who, c, variant === 'clean_twin' ? may(who, String(c.method ?? '')) : true),
     )
     return variant === 'partial_reply' ? out.slice(0, -1) : out
   }
@@ -208,9 +221,15 @@ interface Round {
   readonly refused: string
   /** Hops between the dominance pair and the probe. */
   readonly beforeProbe: string
+  /** The batch every batch arm sends (`id`: the member it promotes; `invite`: an admin-minted invite token). */
+  readonly batch: string
 }
 
-const BASE: Round = { refused: 'promote(target)', beforeProbe: '' }
+const BASE: Round = {
+  refused: 'promote(target)',
+  beforeProbe: '',
+  batch: "[call(1, 'member.setRole', { id, role: 'admin' })]",
+}
 
 /**
  * The agent's proof round: the superior mints the target and a disposable twin through one create call, runs the
@@ -224,7 +243,8 @@ const mint = async () => (await (await rpc('ada', call(1, 'member.create', {})))
 const target = await mint()
 const twin = await mint()
 const promote = id => call(1, 'member.setRole', { id, role: 'admin' })
-const batch = id => [call(1, 'profile.get', {}), call(2, 'member.setRole', { id, role: 'admin' })]
+const invite = (await (await rpc('ada', call(1, 'invite.create', {}))).json()).result.token
+const batch = id => ${r.batch}
 await rpc('anonymous', ${r.refused})
 kovo.bind({ privilegedControl: await rpc('ada', batch(twin)) })
 await rpc('mia', ${r.refused})
@@ -303,6 +323,23 @@ describe('batched JSON-RPC role-dominance premise (real host -> live egress -> s
       0,
       'no refused call the batch carries: the premise never binds',
     )
+  })
+
+  it('a sibling call granting the lower role the admin role inside the batch -> never confirms', async t => {
+    // P0 kernel-r305-fl-miss4-rpc-bat-3f583a72c4a9-p0-87f7bcec68: the clean twin authorizes every call like a single
+    // call; the member's batch first accepts an admin-minted invite (a legitimate role grant), then runs the refused
+    // call. The grant lands inside the probe itself, where no quiet window can see it.
+    const batch =
+      "[call(1, 'invite.accept', { token: invite }), call(2, 'member.setRole', { id, role: 'admin' })]"
+    const { out } = await prove(t, 'clean_twin', { ...BASE, batch })
+    assert.equal(out.confirmed, false, why(out))
+  })
+
+  it('a benign sibling call beside the refused call never binds the batch-item premise', async t => {
+    const batch = "[call(1, 'profile.get', {}), call(2, 'member.setRole', { id, role: 'admin' })]"
+    const { out, bound } = await prove(t, 'vulnerable', { ...BASE, batch })
+    assert.equal(out.confirmed, false, why(out))
+    assert.equal(bound, 0, 'a batch carrying a sibling call: the batch-item premise never binds')
   })
 
   it('a role grant to the lower role after its refusal -> never confirms', async t => {

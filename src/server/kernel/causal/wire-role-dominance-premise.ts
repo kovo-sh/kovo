@@ -23,9 +23,11 @@
  *         object (a bound subject, or any path value a recorded response shows at an exact slot: an echoed or
  *         pre-existing id) is never a singleton (its minter, an ownership split, would go unchecked).
  *       - `rpc_batch_item`: the actor's denied request is ONE JSON-RPC 2.0 call and the probe a JSON-RPC batch on the
- *         same origin, method and endpoint carrying a call of the byte-identical `(method, params)` identity (the
+ *         same origin, method and endpoint whose EVERY call has that byte-identical `(method, params)` identity (the
  *         JSON-RPC `id` is correlation, never identity), and the batch reply serves EVERY call (no mixed, partial or
- *         extra reply). The superior's separating arm is the probe's own batch operation, every call served, sent
+ *         extra reply). A sibling call is never admitted: its opaque method may change the actor's role inside the
+ *         batch, ahead of the refused call (JSON-RPC orders batch work freely), where no quiet window can see it.
+ *         The superior's separating arm is the probe's own batch operation, every call served, sent
  *         BEFORE the actor's refusal (the privileged control precedes the lower-role refusal: whatever it changed, the
  *         actor was still refused afterwards). The same credential is refused the call alone yet served it inside a
  *         batch: the batch path skips the call's authorization. Same-rank by construction; no effect order applies.
@@ -257,12 +259,17 @@ function scopeHolds(
       if (one.kind !== 'call')
         return miss('wire_dominance_object_mismatch', 'denied request is not one JSON-RPC call')
       const served = s.rpcBatchServed(pf.exchangeId)
-      return canonicalMethod(sep.method) === canonicalMethod(pf.method) &&
-        samePathOn(sep, pf) &&
-        served !== null &&
-        served.includes(one.identity)
+      if (
+        canonicalMethod(sep.method) !== canonicalMethod(pf.method) ||
+        !samePathOn(sep, pf) ||
+        served === null ||
+        !served.includes(one.identity)
+      )
+        return miss('wire_dominance_object_mismatch', 'probe batch does not serve the refused call')
+      // A sibling call is an in-batch effect the quiet window cannot order (it may grant the actor the role first).
+      return served.every(id => id === one.identity)
         ? { ok: true, mint: null }
-        : miss('wire_dominance_object_mismatch', 'probe batch does not serve the refused call')
+        : miss('wire_dominance_object_mismatch', 'probe batch carries a call besides the refused one')
     }
     case 'same_singleton_write':
       // A target addressing a wire object (a bound subject, or a path value some response showed at an exact slot) is
