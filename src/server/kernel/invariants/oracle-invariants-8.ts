@@ -517,10 +517,14 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     const mine = new Set(ids(mutatingProbe.actor))
     const personas = new Set(allSteps.flatMap(s => ids(s.actor)))
     // c60-9cadf70954 (pmr-bb43d312fe7f): a keyed field binds the record; a scalar list item (a share list) only grants.
-    const leafValues = (b: ImpactStep, scope: 'keyed' | 'protected' | 'all'): string[] =>
+    // recall-14804836f9: an owner leaf is a protected owner-identity field (`owner`, `tenant_id`, `email`); a protected
+    // non-identity leaf (`visibility`, `role`, `price_cents`) is no owner (r305 review).
+    const ownerLeaf = (k: string, v: string): boolean =>
+      isProtectedField(k) && isOwnerBoundIdentityLocal(k.split('.').pop() ?? '', v, undefined, null)
+    const leafValues = (b: ImpactStep, scope: 'keyed' | 'owner' | 'all'): string[] =>
       [...flattenJson(probeReadView(b)).entries()]
         .filter(([k]) => scope === 'all' || !k.endsWith(']'))
-        .filter(([k]) => scope !== 'protected' || isProtectedField(k))
+        .filter(([k, v]) => scope !== 'owner' || ownerLeaf(k, v.trim().toLowerCase()))
         .map(([, v]) => v.trim().toLowerCase())
     // recall-62d47746f7 / p0-2807e73a30: list items stand in for the record's identity only when no keyed field names
     // a persona and no protected keyed owner-identity field carries an opaque (non-persona, non-literal) value: a list
@@ -532,13 +536,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       const keyedWho = leafValues(b, 'keyed').filter(v => personas.has(v))
       const opaqueOwner = [...flattenJson(probeReadView(b)).entries()].some(([k, raw]) => {
         const v = raw.trim().toLowerCase()
-        return (
-          !k.endsWith(']') &&
-          isProtectedField(k) &&
-          isOwnerBoundIdentityLocal(k.split('.').pop() ?? '', v, undefined, null) &&
-          !literal(v) &&
-          !personas.has(v)
-        )
+        return !k.endsWith(']') && ownerLeaf(k, v) && !literal(v) && !personas.has(v)
       })
       const who =
         keyedWho.length > 0 || opaqueOwner
@@ -559,7 +557,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     const removedRecordOwnedByPeer = (b: ImpactStep | null, cross: boolean): boolean => {
       if (!b) return false
       const keyed = new Set(leafValues(b, 'keyed'))
-      const owners = new Set(leafValues(b, 'protected'))
+      const owners = new Set(leafValues(b, 'owner'))
       const peer = (a: Actor): boolean =>
         isNamedNonAnonymousActor(a) &&
         !isUnknownDerivedPrincipal(a) &&
