@@ -40,11 +40,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { resolveLabForkStandbyDepth } from '../../run-safety-budgets.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import type {
-  LabForkOutcome,
-  LabForkPrewarmOutcome,
-  LabForkUniverse,
-} from './lab-fork-router.ts'
+import type { LabForkOutcome, LabForkPrewarmOutcome, LabForkUniverse } from './lab-fork-router.ts'
 import type { ForkReadmission } from './lab-fork-pg-route.ts'
 import {
   attestS0Forkability,

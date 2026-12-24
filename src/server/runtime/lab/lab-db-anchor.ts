@@ -256,7 +256,9 @@ export async function dsnAliasAnchors(
       for (const c of [...project, ...neighbours])
         if (
           c.id !== meta.id &&
-          c.endpoints.some(e => e.network === network && e.names.some(n => n.toLowerCase() === token))
+          c.endpoints.some(
+            e => e.network === network && e.names.some(n => n.toLowerCase() === token),
+          )
         )
           holders.add(c.id)
     return [...holders].sort()

@@ -18,8 +18,8 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 const asStrings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string' && s !== '') : []
 
-/** The engines' default networks (Docker's, Podman's): their DNS answers no container name. */
-const NAMELESS_NETWORKS: ReadonlySet<string> = new Set(['bridge', 'podman'])
+/** Docker's default network: it has no DNS that answers container names. */
+const DEFAULT_BRIDGE = 'bridge'
 
 /** DNS names compare case-insensitively. */
 const folded = (names: readonly string[]): Set<string> => new Set(names.map(n => n.toLowerCase()))
@@ -33,7 +33,7 @@ interface ListedContainer {
   readonly composeProjects: readonly string[]
   /** The Kovo run that booted it, if one did. */
   readonly runs: readonly string[]
-  /** The names the engine's DNS answers for it on each network it is on, its own included (none on a default one). */
+  /** The names the engine attests its DNS answers for it on each network it is on (none on the default bridge). */
   readonly networks: ReadonlyMap<string, ReadonlySet<string>>
   readonly env: readonly string[]
   /** The names its own `--add-host` entries answer without any container. */
@@ -49,7 +49,6 @@ function listedContainer(doc: Record<string, unknown>): ListedContainer {
   if (typeof id !== 'string' || id === '')
     throw new Error('container engine: an inspected container has no Id')
   const name = typeof rawName === 'string' ? rawName.replace('/', '') : ''
-  const own = asStrings([name])
   const up = isUp(doc)
   const labels = labelsOfDoc(doc)
   const endpoints = Object.entries(asRecord(asRecord(doc.NetworkSettings).Networks))
@@ -63,8 +62,8 @@ function listedContainer(doc: Record<string, unknown>): ListedContainer {
       endpoints.map(([key, raw]) => {
         const { NetworkID, Aliases, DNSNames } = asRecord(raw)
         const network = typeof NetworkID === 'string' && NetworkID !== '' ? NetworkID : key
-        const names = [...own, ...asStrings(Aliases), ...asStrings(DNSNames)]
-        return [network, folded(NAMELESS_NETWORKS.has(key) ? [] : names)]
+        const names = [...asStrings(Aliases), ...asStrings(DNSNames)]
+        return [network, folded(key === DEFAULT_BRIDGE ? [] : names)]
       }),
     ),
     env: asStrings(asRecord(doc.Config).Env),
