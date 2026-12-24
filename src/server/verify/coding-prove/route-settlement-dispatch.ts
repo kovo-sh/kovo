@@ -13,11 +13,13 @@ import type {
   UnroutedAutoArmerPlan,
 } from './auto-armer/types.ts'
 import type { ArmSettlementTable } from './oracle-module-contract.ts'
+import { resolveOracleRoute, routeSettlesNonAuthz } from './prove-oracle-routing.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
-import type {
-  OracleCitation,
-  SealedRoundFacts,
-  UniversalCandidateReject,
+import {
+  hasExclusiveNonAuthzMint,
+  type OracleCitation,
+  type SealedRoundFacts,
+  type UniversalCandidateReject,
 } from './prove-sealed-round-facts.ts'
 
 /**
@@ -160,7 +162,7 @@ export async function settleUniversalSet(
     }
   }
   onCounter('coding_prove.universal.unconfirmed')
-  const primary = attributedRejectOf(settled)
+  const primary = attributedRejectOf(facts, settled)
   if (primary !== settled[0])
     onCounter(`coding_prove.universal.reject_attributed.${primary.oracle}`)
   const head = primary.result
@@ -179,11 +181,22 @@ export async function settleUniversalSet(
  * The candidate an unconfirmed set's rejection is attributed to: the first whose reject is the kernel's verdict on the
  * round's own claim ({@link isVerdictBearingReject}), else the first in menu order. A cross-tenant round thus reports its
  * `tenancy_canary` kernel reject, never the `missing_role_restriction_premise` of an inapplicable RBAC twin.
+ *
+ * When the round's mints name a non-AuthZ claim alone, only its non-AuthZ candidates are read (all of them when it has
+ * none): an anonymous template-evaluation probe reports `compute_expr`, never the owner canary `missing_authentication`
+ * asks for.
  */
 function attributedRejectOf<
   S extends { readonly oracle: string; readonly result: RoundExecutionResult },
->(settled: readonly S[]): S {
-  return settled.find(s => isVerdictBearingReject(s.result)) ?? settled[0]!
+>(facts: SealedRoundFacts, settled: readonly S[]): S {
+  const specific = hasExclusiveNonAuthzMint(facts)
+    ? settled.filter(s => {
+        const route = resolveOracleRoute(s.oracle)
+        return route !== null && routeSettlesNonAuthz(route)
+      })
+    : []
+  const pool = specific.length > 0 ? specific : settled
+  return pool.find(s => isVerdictBearingReject(s.result)) ?? pool[0]!
 }
 
 /** A rejected candidate's raw settlement facts (verbatim; the rejection boundary scrubs, redacts and clips them). */
