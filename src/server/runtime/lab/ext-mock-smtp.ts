@@ -9,6 +9,7 @@
  * (typed `message_too_large`). Accepted mail lands in a FIFO {@link CaptureRing}; querying a recipient or message
  * the ring evicted raises `SEED_RECIPE_DRIFT` (`stage: 'ext_capture_evicted'`).
  */
+import { Parser } from 'htmlparser2'
 import { z } from 'zod'
 import { CaptureRing } from './ext-mock-http.ts'
 import type { CaptureRingTelemetry } from './ext-mock-http.ts'
@@ -171,17 +172,20 @@ export class MockSmtpInbox {
     return null
   }
 
-  /** Host-only: unique RFC 3986 http(s) URLs across every decoded text part of message `seq` (document order). */
+  /**
+   * Host-only: the unique http(s) links a reader of message `seq` could open (document order): the `href` of each anchor
+   * in its HTML parts and each URL written in its plain-text parts. Other parts have none.
+   */
   extractLinks(seq: number): string[] {
-    const links = new Set<string>()
-    for (const { text } of mimeParts(Buffer.from(this.#ring.get(seq).raw, 'latin1'))) {
-      for (const match of text
-        .replace(/&amp;/gi, '&')
-        .matchAll(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/g)) {
-        links.add(trimUrlTail(match[0]))
-      }
-    }
-    return [...links]
+    const parts = mimeParts(Buffer.from(this.#ring.get(seq).raw, 'latin1'))
+    return [
+      ...new Set(
+        parts.flatMap(({ type, text }) => {
+          if (type === 'text/html') return anchorLinks(text)
+          return type === 'text/plain' ? writtenUrls(text) : []
+        }),
+      ),
+    ]
   }
 
   telemetry(): SmtpInboxTelemetry {
@@ -546,6 +550,36 @@ function splitMultipart(body: string, boundary: string): string[] {
   }
   if (current !== null) parts.push(current.join(CRLF))
   return parts
+}
+
+/** Reads start tags only: with every element void the parser keeps no open-element stack, so nesting costs nothing. */
+class StartTagParser extends Parser {
+  protected override isVoidElement(): boolean {
+    return true
+  }
+}
+
+/** The http(s) `href` of every anchor element, character references decoded. */
+function anchorLinks(html: string): string[] {
+  const links: string[] = []
+  const parser = new StartTagParser({
+    onopentag(name, { href }) {
+      const link = name === 'a' && href !== undefined ? href.trim() : ''
+      if (!URL.canParse(link)) return
+      const { protocol } = new URL(link)
+      if (protocol === 'http:' || protocol === 'https:') links.push(link)
+    },
+  })
+  parser.end(html)
+  return links
+}
+
+/** Every RFC 3986 http(s) URL written in plain text. */
+function writtenUrls(text: string): string[] {
+  const urls = text
+    .replace(/&amp;/gi, '&')
+    .matchAll(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/g)
+  return Array.from(urls, ([url]) => trimUrlTail(url))
 }
 
 /** Drops sentence punctuation glued to a URL tail and a closing paren with no opening partner. */
