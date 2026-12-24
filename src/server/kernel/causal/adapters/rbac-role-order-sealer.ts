@@ -2,7 +2,9 @@
  * WRU-K2: the wire role-order sealer (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-regex, zero-wordlist).
  * It seals one transcript into the `RoleOrderPort` that `judgeRoleOrderWitness` (`../role-order-witness.ts`) judges,
  * with every reading taken from the sealed view or host custody, never a role name:
- *   - `served` / `forbidden`: the sealed outcome fold (a credited substantive `2xx`; a wire-status `403`, never a `401`);
+ *   - `served` / `forbidden`: the sealed outcome fold (a credited substantive `2xx`; a wire-status `403`, or a `2xx`
+ *     clean typed GraphQL / tRPC / JSON-RPC `forbidden` envelope over the sealed raw body (`isTypedEnvelopeForbidden`,
+ *     the one typed-denial reading), never a `401`);
  *   - `requestBytes`: method, exact target and verbatim request body (a lossy or cut body is `unobserved`);
  *   - `objectId` / `operation`: the one wire-minted object the request addresses and the request's address with that
  *     object elided (`../../support/request-subject-ids.ts`; a non-REST operation is `unobserved`: its object never
@@ -33,6 +35,13 @@ import { evaluateObligationTree, need } from '../../primitives/obligation-core.t
 import { hostTenantHandle, victimPrivateObjectHandle } from '../../support/entity-handle.ts'
 import { firstCreateMint, shownAtExactSlot } from '../../support/first-sight.ts'
 import { extractRequestAddressSurface } from '../../support/object-address.ts'
+import { isTypedEnvelopeForbidden } from '../../support/typed-envelope-denial.ts'
+import {
+  jsonRpcAllAuthRefused,
+  jsonRpcBatchAllServed,
+  readJsonRpcCalls,
+  type JsonRpcCallReading,
+} from '../../../protocol/codecs/jsonrpc-reply-ids.ts'
 import {
   assessSealedViewSoftDenial,
   sealedViewTemplate,
@@ -136,7 +145,8 @@ function sealPort(view: EvidenceView, arms: readonly CustodyArm[]): SealedRoleOr
     served,
     forbidden: a => {
       const o = outcomeOf(a)
-      return o.kind === 'denied' && o.basis === 'wire_status' && o.outcome.kind === 'forbidden'
+      if (o.kind !== 'denied' || o.outcome.kind !== 'forbidden') return false
+      return o.basis === 'wire_status' || typedEnvelopeForbidden(view, a)
     },
     separatingSoftForbidden: (actorDenied, superiorServed, probe) =>
       soft.reading(actorDenied, superiorServed, probe),
@@ -166,6 +176,22 @@ function sealPort(view: EvidenceView, arms: readonly CustodyArm[]): SealedRoleOr
     writes: arms.filter(a => isStateChangingMethod(a.fact.method)).map(a => a.fact.exchangeId),
   }
   return { view, rows, port, sameOperation, softBefore: soft.before }
+}
+
+/** The complete sealed raw body text of one plane (`null`: absent, lossy or cut). */
+function rawText(view: EvidenceView, a: CustodyArm, plane: 'request' | 'response'): string | null {
+  const raw = view.rawBodyText(a.ref, plane)
+  return 'kind' in raw ? null : view.read(raw)
+}
+
+/**
+ * A `2xx` envelope denial (the sealed fold's `envelope` basis) credits as an authorization refusal only through the ONE
+ * typed-denial reading over the sealed raw body and the sealed decoded operation (a clean single-operation `forbidden`
+ * envelope: every error a structured denial code, no surviving data; a batch never reads here).
+ */
+function typedEnvelopeForbidden(view: EvidenceView, a: CustodyArm): boolean {
+  const op = view.decodedOperation(a.ref)
+  return op.ok && isTypedEnvelopeForbidden(a.fact.status, rawText(view, a, 'response'), op.value)
 }
 
 /** The host-attested persona of an arm's sender (`null`: anonymous or unattested). */
@@ -365,6 +391,24 @@ type DominanceKind = Extract<
 const admitted = (port: RoleOrderPort<CustodyArm>, a: CustodyArm): boolean =>
   port.served(a) && !port.softTemplated(a)
 
+/**
+ * The covering superior mirror of one actor arm (search only; the judge re-checks the span): a non-write mirror first,
+ * else the latest mirror the host orders after the actor's arm (a superior write mirror only ever closes the witness
+ * span, so one sent before the actor's arm never stands in for a later one), else the first.
+ */
+function coverageMirror(
+  t: SealedTranscript,
+  actor: CustodyArm,
+  mirrors: readonly CustodyArm[],
+): CustodyArm | undefined {
+  const writes = new Set(t.port.writes)
+  return (
+    mirrors.find(s => !writes.has(s.fact.exchangeId)) ??
+    mirrors.findLast(s => t.view.order(actor.ref, s.ref) === 'before') ??
+    mirrors[0]
+  )
+}
+
 /** Each persona arm whose request bytes the seal read whole, keyed by those bytes (an unreadable arm is never a mirror). */
 function byRequest(port: RoleOrderPort<CustodyArm>, arms: readonly CustodyArm[]) {
   const out = new Map<string, CustodyArm[]>()
@@ -416,7 +460,7 @@ function capabilityDominance(
   const coverage: CoveragePair<CustodyArm>[] = []
   for (const a of inf.filter(x => !port.forbidden(x))) {
     const m = mirrors(a).filter(s => !port.forbidden(s))
-    const pick = port.served(a) ? m.find(s => admitted(port, s)) : m[0]
+    const pick = coverageMirror(t, a, port.served(a) ? m.filter(s => admitted(port, s)) : m)
     if (pick === undefined) break
     coverage.push({ actor: a, superior: pick })
   }
@@ -560,9 +604,19 @@ export interface SealedWireDominance {
   readonly pathObjectShown: (id: string) => boolean
   /** Host exchange ids of every recorded write. */
   readonly writes: readonly string[]
+  /** The JSON-RPC 2.0 `(method, params)` calls `id`'s sealed raw request carries (an unknown id: `unreadable`). */
+  readonly rpcCalls: (id: string) => JsonRpcCallReading
+  /**
+   * The call identities of `id` when it is a served JSON-RPC batch whose reply serves EVERY call (one `result` per call,
+   * ids one to one); `null` for a mixed, partial, extra or null-result reply, a single call or any other request.
+   */
+  readonly rpcBatchServed: (id: string) => readonly string[] | null
+  /** Whether `id` is a `2xx` whose sealed raw reply refuses every JSON-RPC call with a clean typed (structured-code) denial. */
+  readonly rpcBodyRefused: (id: string) => boolean
 }
 
 const UNBOUND: WireDominanceObject = Object.freeze({ kind: 'unbound' })
+const UNREADABLE_CALLS: JsonRpcCallReading = Object.freeze({ kind: 'unreadable' })
 
 /**
  * `operation` (the `[METHOD, address]` JSON key `request-subject-ids.ts` serializes) with the arm's own method prefix
@@ -664,9 +718,34 @@ export function sealWireDominanceTranscript(
     const ledger = rows.map(r => r.sight)
     return slots.some(x => shownAtExactSlot(t.view, x.folded, ledger))
   }
+  const rpcCalls = (id: string): JsonRpcCallReading => {
+    const a = arm(id)
+    const text = a === null ? null : rawText(t.view, a, 'request')
+    return text === null ? UNREADABLE_CALLS : readJsonRpcCalls(text)
+  }
+  const rpcBatchServed = (id: string): readonly string[] | null => {
+    const a = arm(id)
+    const calls = rpcCalls(id)
+    if (a === null || calls.kind !== 'batch' || !admitted(port, a)) return null
+    const reply = rawText(t.view, a, 'response')
+    return reply !== null && jsonRpcBatchAllServed(calls, reply) ? calls.identities : null
+  }
+  const rpcBodyRefused = (id: string): boolean => {
+    const a = arm(id)
+    const reply = a === null ? null : rawText(t.view, a, 'response')
+    return (
+      a !== null &&
+      reply !== null &&
+      isHttp2xx(a.fact.status) &&
+      jsonRpcAllAuthRefused(rpcCalls(id), reply)
+    )
+  }
   return {
     actor: t.actor,
     globalDominance,
+    rpcCalls,
+    rpcBatchServed,
+    rpcBodyRefused,
     before: (a, b) => {
       const [x, y] = [arm(a), arm(b)]
       return x !== null && y !== null && t.view.order(x.ref, y.ref) === 'before'

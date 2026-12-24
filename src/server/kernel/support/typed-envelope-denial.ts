@@ -1,9 +1,9 @@
 /**
- * Gen10-W2 (R3-05): the ONE `2xx` typed-denial reading shared by the RBAC read premise (`intra-tenant-rbac-read-premise`)
- * and resource-scoped RBAC (`resource-scoped-rbac`): a single GraphQL operation / tRPC procedure whose RAW response text
- * is a clean typed `forbidden` envelope.
+ * Gen10-W2 (R3-05): the ONE `2xx` typed-denial reading shared by the RBAC read premise (`intra-tenant-rbac-read-premise`),
+ * resource-scoped RBAC (`resource-scoped-rbac`) and the wire role-order sealer: a single GraphQL operation / tRPC
+ * procedure / JSON-RPC call whose RAW response text is a clean typed `forbidden` envelope.
  *
- * Holds only when ALL of: the request decodes to one non-batch `graphql` / `trpc` operation; the raw body decodes as JSON
+ * Holds only when ALL of: the request decodes to one non-batch `graphql` / `trpc` / `jsonrpc` operation; the raw body decodes as JSON
  * with no repeated key (a last-wins fold could hide surviving data); {@link classifyTypedDenialEnvelope} reads a clean
  * `forbidden` denial (every error a structured denial code, `data` strictly `null` / absent, no partial surviving data);
  * and the ONE typed fold ({@link foldTranscriptEntryOutcome}, as the sealed fold reads it) agrees it is a `forbidden` envelope. Callers hand in sealed readings
@@ -26,7 +26,8 @@ export function isTypedEnvelopeForbidden(
   req: DecodedRequest | null,
 ): boolean {
   if (!req || req.isBatch === true || rawBody === null) return false
-  if (req.transport !== 'graphql' && req.transport !== 'trpc') return false
+  if (req.transport !== 'graphql' && req.transport !== 'trpc' && req.transport !== 'jsonrpc')
+    return false
   const wire = parseWireJsonText(rawBody)
   if (wire.kind !== 'unique') return false
   const env = classifyTypedDenialEnvelope(req.transport, wire.value)

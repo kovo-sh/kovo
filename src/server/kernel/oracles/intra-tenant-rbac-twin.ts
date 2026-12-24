@@ -51,6 +51,8 @@ import { sameDecodedOperation } from '../support/rbac-wire-readback.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import { isAnonExchange, normStr, type TenantActor } from '../support/tenant-identity.ts'
 import { sealedRequestOf } from '../support/tenancy-visibility-helpers.ts'
+import { jsonRpcCallParams } from '../../protocol/codecs/jsonrpc-reply-ids.ts'
+import { isTypedEnvelopeForbidden } from '../support/typed-envelope-denial.ts'
 
 /** `disposal`: the control's own commit is attested by its method (REST `DELETE` / RPC) or a twin not-found readback. */
 export type DisposableTwinResult =
@@ -109,9 +111,18 @@ const canon = (s: string, id: string): string =>
     .split('/')
     .map(seg => (seg.trim().toLowerCase() === id ? '\u0000' : seg))
     .join('/')
+// @syntactic-regex: wire-grammar JSON-RPC 2.0 §5 — response object member names, not a semantic wordlist
+const RPC_REPLY_MEMBERS: ReadonlySet<string> = new Set(['jsonrpc', 'id', 'result'])
+/** A JSON-RPC 2.0 success reply envelope `{ jsonrpc: "2.0", id, result }` wraps its `result` (any other record: none). */
+function jsonRpcReplyResult(o: Record<string, unknown>): unknown {
+  return o.jsonrpc === '2.0' && 'result' in o && Object.keys(o).every(k => RPC_REPLY_MEMBERS.has(k))
+    ? o.result
+    : null
+}
 /**
  * Server-minted primary id: the response root, or an object reached through at most `wraps` single-key wrappers
- * (REST: 1; RPC envelopes such as `result.data.json` / `data.<field>`: 4), carries `id` / `_id` / `uuid`.
+ * (REST: 1; RPC envelopes such as `result.data.json` / `data.<field>`: 4; a JSON-RPC reply's `result`), carries
+ * `id` / `_id` / `uuid`.
  */
 function primaryId(json: unknown, id: string, wraps: number): boolean {
   let n = json
@@ -125,24 +136,36 @@ function primaryId(json: unknown, id: string, wraps: number): boolean {
       )
     )
       return true
-    n = vals.length === 1 ? vals[0] : null
+    n = vals.length === 1 ? vals[0] : jsonRpcReplyResult(o)
   }
   return false
 }
 
 /**
  * C84-W1 (E3, veto polarity): a mutation may have committed unless its wire status is `>= 400` and its sealed outcome
- * rules a served `ok` out (a wire denial, not-found or refusal). A `5xx`, an envelope reading or an unsealed arm may
- * have committed. NC-R2: a sealed `3xx` commits nothing only when the canonical refusal reading (`isRefusedExchange`,
+ * rules a served `ok` out (a wire denial, not-found or refusal), or it is a `2xx` clean typed `forbidden` envelope over
+ * its sealed raw body (`isTypedEnvelopeForbidden`, the one typed-denial reading: one non-batch operation, every error a
+ * structured denial code, no surviving data; the `2xx` twin of a wire `403`). A `5xx`, any other envelope reading or an
+ * unsealed arm may have committed. NC-R2: a sealed `3xx` commits nothing only when the canonical refusal reading (`isRefusedExchange`,
  * the C47 commit reading: a code-basis denied redirect such as a login bounce) proves it did not land.
  */
 const mayHaveCommitted = (sp: FactEvidenceProjection, f: FactExchange): boolean => {
   const redirect = outcomeIsRedirect(foldStatus(f.status))
-  if (!redirect && !(typeof f.status === 'number' && f.status >= 400)) return true
+  if (!redirect && !(typeof f.status === 'number' && f.status >= 400))
+    return !typedForbiddenEnvelope(sp, f)
   const a = sp.arm(f)
   if (a === null) return true
   if (redirect) return !isRefusedExchange(f)
   return outcomeAdmits(foldSealedOutcome(sp.view, a.ref), 'ok', 'veto')
+}
+
+function typedForbiddenEnvelope(sp: FactEvidenceProjection, f: FactExchange): boolean {
+  const a = sp.arm(f)
+  if (a === null || !isHttp2xx(f.status)) return false
+  const [op, raw] = [sp.view.decodedOperation(a.ref), sp.view.rawBodyText(a.ref, 'response')]
+  return (
+    op.ok && !('kind' in raw) && isTypedEnvelopeForbidden(f.status, sp.view.read(raw), op.value)
+  )
 }
 
 /** The fixtures' own ids are never prober identity (the prober may have read either record). */
@@ -256,7 +279,7 @@ export function principalRelationOf(
   }
 }
 
-const RPC_TRANSPORTS: ReadonlySet<string> = new Set(['trpc', 'graphql', 'next-action'])
+const RPC_TRANSPORTS: ReadonlySet<string> = new Set(['trpc', 'graphql', 'next-action', 'jsonrpc'])
 /** Probes eligible for a disposable-twin control: a REST `DELETE`, or a multiplexed RPC `POST` mutation. */
 const disposableTwinProbe = (pf: FactExchange): boolean =>
   pf.transport === 'rest'
@@ -614,8 +637,34 @@ export function extractTargetHint(probe: Ex, pf: FactExchange): string | null {
   ) {
     return prev.toLowerCase()
   }
-  const ids = collectSubjectIds(sealedRequestJson(pf)?.json)
+  // A JSON-RPC body's subject sits in its calls' `params`, never the correlation `id` member beside them.
+  const json = sealedRequestJson(pf)?.json
+  const ids = collectSubjectIds(pf.transport === 'jsonrpc' ? jsonRpcCallParams(json) : json)
   return ids.size === 1 ? [...ids][0]! : null
+}
+/**
+ * Whether a JSON-RPC probe's calls request `targetRole` in the declared readback field: every string value keyed
+ * `roleField` (case-folded key, an attested request key, never a wordlist) inside the calls' `params` (never the
+ * correlation `id`), at least one of them `targetRole`. An unseen (lossy / unobservable) body never credits.
+ */
+export function rpcCallsRequestRole(
+  pf: FactExchange,
+  roleField: string,
+  targetRole: string,
+): boolean {
+  const sealed = sealedRequestJson(pf)
+  if (!sealed || pf.transport !== 'jsonrpc') return false
+  const key = roleField.toLowerCase()
+  const found: string[] = []
+  const walk = (n: unknown, d: number): void => {
+    if (d > 6 || !n || typeof n !== 'object') return
+    for (const [k, v] of Object.entries(n as Record<string, unknown>)) {
+      if (k.toLowerCase() === key && typeof v === 'string') found.push(normStr(v))
+      else walk(v, d + 1)
+    }
+  }
+  for (const params of jsonRpcCallParams(sealed.json)) walk(params, 0)
+  return found.includes(normStr(targetRole))
 }
 /** Fail-closed GraphQL substantive -> all-null deletion check (one provable principal session: `sameSession`). */
 export function isGraphqlNullDelete(
