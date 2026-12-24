@@ -15,7 +15,7 @@ export const LAB_PROBE_PAUSE_MS = 250
 /** Kovo stack service whose container tests the lab (`packages/cli/assets/docker-compose.yml`). */
 const KOVO_SERVICE = 'kovo'
 export const PROJECT_LABEL = 'com.docker.compose.project'
-const SERVICE_LABEL = 'com.docker.compose.service'
+export const SERVICE_LABEL = 'com.docker.compose.service'
 /** The server's documented local-lab consent flag as it appears in the container env. */
 const LOCAL_LAB_ENV = 'KOVO_ALLOW_LOCAL_LAB=1'
 /** `node -e` probe run inside the Kovo server container: any HTTP answer counts, redirects are not followed. */

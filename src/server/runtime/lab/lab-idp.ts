@@ -27,6 +27,7 @@ import type {
 } from './lab-idp-config.ts'
 import {
   googleTokenInfo,
+  LAB_AVATAR_SVG,
   labIdpDiscovery,
   labIdpEndpoint,
   labIdpIssuer,
@@ -236,6 +237,8 @@ export class LabIdp {
         const claims = z.record(z.string(), z.unknown()).parse(JSON.parse(answer.body))
         return json(200, labIdpProfile(endpoint.profile, claims))
       }
+      case 'avatar':
+        return reply(200, 'image/svg+xml', LAB_AVATAR_SVG)
       case 'tokeninfo':
         return this.#tokenInfo(provider, endpoint.version, req, url)
       case 'authorize':

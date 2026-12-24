@@ -80,7 +80,7 @@ import { isHostName } from './lab-repo-config.mjs'
  */
 
 /** Compose service and network Kovo adds to every lab; a lab file may not use either name. */
-const EGRESS_SERVICE = 'kovo-egress'
+export const EGRESS_SERVICE = 'kovo-egress'
 const EGRESS_OUT_NETWORK = 'kovo-egress-out'
 /** The gate's proxy port inside its container, and the first port its relays listen on. */
 export const GATE_PORT = 3128

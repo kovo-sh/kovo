@@ -148,6 +148,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-20 [core] Relay vendor questions; never pick test mode. «`data.vendorQuestions`» «Never pick test mode for the user»
 - S4-21 [core] When the app has sign-in, read the test-accounts page before writing the seed. «When the app has sign-in, also read the test-accounts page»
 - S4-23 [ref:lab-file] The app's own public URL: ask for the lab origin before the first boot and set it in one pass. «kovo lab boot --plan --service web --port 3000 --json» «Set every such variable to its `data.origin`»
+- S4-24 [core] Read the app's own log when it fails at boot, at a sign-in or on a page. «read its log with `kovo lab logs --json`»
 
 ## External services (reference)
 
@@ -194,6 +195,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-41 [ref:external-services] Google, Microsoft and OIDC sign-in: `signIn` in the lab file with callback paths and test accounts. «turn on `signIn` in the lab file» «"google": { "redirectUris": ["/auth/google/callback"] }» «set the app's issuer to `http://mock-idp:8080`» «needs its own setting that allows one»
 - EX-42 [ref:external-services] The made-up client id and secret come from `.kovo/.env`. «`GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}`»
 - EX-43 [ref:external-services] What the sign-in fake does not cover. «It does not cover Google One Tap»
+- EX-48 [ref:external-services] What a Google account carries; where an app error after the sign-in shows. «Google accounts carry `email_verified`, `name`, `given_name`, `family_name`, `picture`» «read the app's own error with `kovo lab logs --json`»
 - EX-44 [ref:external-services] S3 object storage uses the `aws` fake: seeded buckets, one minted key, endpoint setting or real hosts. «Object storage is not one of them: use the `aws` fake.» «KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}»
 - EX-45 [ref:external-services] Read the email the lab's app sent. «run `kovo lab mail --json`» «`--latest` for only the newest message with its text»
 - EX-46 [ref:external-services] Services get no proxy; the fakes' credential checks are in the boot data. «Services get no proxy settings» «`data.credentialChecks`»

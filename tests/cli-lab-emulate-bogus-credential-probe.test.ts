@@ -499,7 +499,16 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
   // Every routed host that takes a credential is asked, and each kind of forgery on each provider.
   const asked = lab.plan.providers.flatMap((p: any) => labIdpCli.idpChecks(p))
   const hosts = lab.routes.kind === 'gate' ? lab.routes.hosts.map(h => h.host).sort() : []
-  assert.deepEqual([...new Set(asked.map((c: any) => c.host))].sort(), hosts)
+  // The one routed host that takes none serves Google's profile pictures: the same public image whatever token is sent.
+  const pictures = 'lh3.googleusercontent.com'
+  assert.deepEqual([...new Set([...asked.map((c: any) => c.host), pictures])].sort(), hosts)
+  assert.ok(!asked.some((c: any) => c.host === pictures))
+  const picture = await lab.ask(`https://${pictures}/a/any`)
+  assert.match(picture.body, /^<svg /)
+  const headers = { authorization: 'Bearer forged' }
+  assert.deepEqual(await lab.ask(`https://${pictures}/a/any`, { headers }), picture)
+  for (const path of new Set<string>(asked.map((c: any) => c.path.split('?')[0])))
+    assert.equal((await lab.ask(`https://${pictures}${path}`, { headers })).status, 404, path)
   assert.deepEqual([...new Set(asked.map((c: any) => c.name))].sort(), [
     'a forged access_token',
     'a forged code',
@@ -636,7 +645,7 @@ test('a boot with signIn adds the provider, routes its hosts, and stops when it 
     ],
   )
   const routed = (routes as any).routes.hosts.filter((h: any) => h.vendor === 'mock-idp')
-  assert.equal(routed.length, 7, 'six Google and Microsoft hosts, and the lab issuer mock-idp')
+  assert.equal(routed.length, 8, 'seven Google and Microsoft hosts, and the lab issuer mock-idp')
   const doc = JSON.parse(
     override.replaceAll('!reset []', '[]').replaceAll(/!override (\[[^\]]*\])/g, '$1'),
   )

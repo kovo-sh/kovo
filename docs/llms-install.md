@@ -188,6 +188,8 @@ kovo lab boot --json
 - `lab_boot_failed`: read `data.stage`, `data.fixBy`, `data.message` and `data.logs`. If `data.fixBy` is `compose_file`,
   fix the lab file and boot again; for any other value (`build_hosts`, `network`, `sandbox_memory`, `kovo`), follow
   `data.message` and `remediation`. The lab-file page ("When the boot fails") explains each case.
+- The app itself fails, at boot, at a sign-in or on a page: read its log with `kovo lab logs --json` (add a service
+  name, `--tail <n>` or `--since 10m`) before you change anything.
 - `needs_human` with `data.candidates`: several services publish ports. Pick the app's one and run that
   `remediation[].command` (`kovo lab boot --json --service <name> --port <n>`). Ask the user only if you cannot tell.
   Kovo remembers the choice: later boots need no flags.

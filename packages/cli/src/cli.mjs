@@ -14,6 +14,7 @@ import { cmdSetup, cmdUninstall, onboardingCommand } from './setup.mjs'
 import { cmdLabBoot, cmdLabDown } from './setup-lab-commands.mjs'
 import { cmdSetupStatus } from './setup-status.mjs'
 import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stack.mjs'
+import { cmdLabLogs } from './lab-logs.mjs'
 import { cmdLabMail } from './lab-mail.mjs'
 import { cmdLabVendor } from './lab-vendors.mjs'
 import { CliError, createContext, redactSecrets } from './util.mjs'
@@ -32,7 +33,7 @@ Usage: kovo <command> [options]
 Setup:
   setup     Install the sandbox, connect OpenRouter, and choose an app
   status    Show setup progress (pass --url for stack health)
-  lab       Boot the selected app in its sandbox (boot | down | mail | vendor)
+  lab       Boot the selected app in its sandbox (boot | down | logs | mail | vendor)
   uninstall Remove Kovo (pass --purge to remove its data)
 
 Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
@@ -153,6 +154,10 @@ With --json, the envelope holds only what comes next; add --full for every step'
         options: { json: bool, repo: str, purge: bool },
         run: (ctx, flags, _positionals, overrides) => cmdLabDown(ctx, flags, overrides.setup),
       },
+      logs: {
+        options: { json: bool, repo: str, tail: str, since: str },
+        run: (ctx, flags, positionals, overrides) => cmdLabLogs(ctx, flags, overrides.setup, positionals),
+      },
       mail: {
         options: { json: bool, repo: str, to: str, latest: bool },
         run: (ctx, flags, _positionals, overrides) => cmdLabMail(ctx, flags, overrides.setup),
@@ -167,6 +172,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
       [--learn-build-hosts]
   kovo lab boot --plan --service <name> --port <n> [--json] [--repo <path>]
   kovo lab down [--purge] [--json] [--repo <path>]
+  kovo lab logs [<service>] [--tail <n>] [--since <10m|time>] [--json] [--repo <path>]
   kovo lab mail [--to <address>] [--latest] [--json] [--repo <path>]
   kovo lab vendor <name> --use fake|test|off [--json] [--repo <path>]
 
@@ -181,6 +187,8 @@ before the lab file exists, so the app's own public URL variables can be set in 
 .kovo/lab.json buildHosts. The first build does this by itself; later builds reach only the recorded hosts.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the keys of the Clerk
 development app Kovo created for the lab (a plain down keeps them for the next boot).
+logs: print each lab service's newest log lines (default 40), stopped services included, with every .kovo/.env value
+replaced. Use it when a boot, a sign-in or a page fails with an error of the app's own.
 mail: list the email the lab's app sent (Kovo's mail catcher holds it, nobody receives it), newest first: sender,
 recipients, subject, time and the links in each body. --to keeps one recipient's; --latest shows only the newest one,
 with its text.
@@ -475,7 +483,7 @@ export async function runCli(argv, overrides = {}) {
       }
       const subSpec = spec.subcommands[sub]
       if (!subSpec) throw new CliError(`Unknown subcommand "${command} ${sub}".`, { hint: `Run \`kovo ${command} --help\`.` })
-      const { values, positionals } = parse(subArgs, subSpec.options, command !== 'lab' || sub === 'vendor')
+      const { values, positionals } = parse(subArgs, subSpec.options, command !== 'lab' || ['logs', 'vendor'].includes(sub))
       if (values.help) {
         ctx.out(spec.help)
         return 0
@@ -497,8 +505,7 @@ export async function runCli(argv, overrides = {}) {
   } catch (error) {
     if (onboardingJson && error instanceof CliError) {
       const subcommand = COMMANDS[command]?.subcommands?.[rest[0]] ? rest[0] : null
-      const namesSub = subcommand !== null && (command !== 'lab' || ['boot', 'down', 'mail', 'vendor'].includes(subcommand))
-      const named = namesSub ? `${command} ${subcommand}` : command
+      const named = subcommand === null ? command : `${command} ${subcommand}`
       return onboardingCommand(ctx, { json: true }, named, () => {
         throw new CliError(error.message, { exitCode: 8, hint: error.hint })
       })

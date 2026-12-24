@@ -52,15 +52,18 @@ const IDP_VENDOR = 'mock-idp'
 const TENANT = '{tenant}'
 
 /**
- * Every provider: the outside hosts its client libraries call for a sign-in and nothing else (none for the plain issuer,
- * a name of the lab itself), the endpoints Kovo probes there,
+ * Every provider: the outside hosts its client libraries call for a sign-in, Google's profile pictures, and nothing else
+ * (none for the plain issuer, a name of the lab itself), the endpoints Kovo probes there,
  * and the prefix of its variables in `.kovo/.env`.
  */
 const SIGN_IN_PROVIDERS = Object.freeze({
   google: {
     label: 'Google sign-in',
     env: 'KOVO_GOOGLE',
-    hosts: ['accounts.google.com', 'oauth2.googleapis.com', 'openidconnect.googleapis.com', 'www.googleapis.com'],
+    hosts: [
+      'accounts.google.com', 'oauth2.googleapis.com', 'openidconnect.googleapis.com', 'www.googleapis.com',
+      'lh3.googleusercontent.com',
+    ],
     issuer: 'https://accounts.google.com',
     authorize: ['https://accounts.google.com/o/oauth2/v2/auth', 'https://accounts.google.com/o/oauth2/auth'],
     token: ['https://oauth2.googleapis.com/token', 'https://www.googleapis.com/oauth2/v4/token'],
