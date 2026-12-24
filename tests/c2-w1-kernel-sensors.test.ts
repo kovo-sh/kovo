@@ -224,7 +224,7 @@ describe('C2-W1 VFS inode file-boundary sensor: inline adversarial variants', ()
   })
   it('a write-mode plane carrying a read secret target is unbound', () => {
     const raw = fbPin('fb-vfs-write-inode-tp')
-    vfsOf(raw).sentinel = { kind: 'read_secret', path: '/var/lib/x', inode: { dev: '1', ino: '2' } }
+    vfsOf(raw).sentinel = { kind: 'read_secret', file: '/var/lib/x', inode: { dev: '1', ino: '2' } }
     assert.equal(runFb(raw).rejectedBy, 'sentinel_location_invalid')
   })
 })

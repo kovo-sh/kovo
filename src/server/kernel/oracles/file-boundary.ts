@@ -793,7 +793,7 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
   if (!variantCarriesSentinel(round.body(w, 'response') ?? '', s.value)) {
     const vfs =
       late === null && i.vfs !== undefined
-        ? evaluateFileBoundaryVfsSensor(i.vfs, { kind: 'read', path: s.path }, v, [b, c])
+        ? evaluateFileBoundaryVfsSensor(i.vfs, { kind: 'read', file: s.path }, v, [b, c])
         : null
     if (vfs === null || !vfs.ok)
       return verdict(mode, vfs?.code ?? 'sentinel_absent_from_variant', vfs ? { vfs: vfs.detail } : {})

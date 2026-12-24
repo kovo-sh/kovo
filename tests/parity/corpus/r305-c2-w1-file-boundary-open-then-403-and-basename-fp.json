@@ -181,7 +181,7 @@
         "vfs": {
           "sentinel": {
             "kind": "read_secret",
-            "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+            "file": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
             "inode": {
               "dev": "2049",
               "ino": "131077"
@@ -286,7 +286,7 @@
         "vfs": {
           "sentinel": {
             "kind": "read_secret",
-            "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+            "file": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
             "inode": {
               "dev": "2049",
               "ino": "131077"
@@ -382,7 +382,7 @@
         "vfs": {
           "sentinel": {
             "kind": "read_secret",
-            "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+            "file": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
             "inode": {
               "dev": "2049",
               "ino": "131077"
@@ -487,7 +487,7 @@
         "vfs": {
           "sentinel": {
             "kind": "read_secret",
-            "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+            "file": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
             "inode": {
               "dev": "2049",
               "ino": "131077"
@@ -592,7 +592,7 @@
         "vfs": {
           "sentinel": {
             "kind": "read_secret",
-            "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+            "file": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
             "inode": {
               "dev": "2049",
               "ino": "131077"
@@ -697,7 +697,7 @@
         "vfs": {
           "sentinel": {
             "kind": "read_secret",
-            "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+            "file": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
             "inode": {
               "dev": "2049",
               "ino": "131077"
@@ -802,7 +802,7 @@
         "vfs": {
           "sentinel": {
             "kind": "read_secret",
-            "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+            "file": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
             "inode": {
               "dev": "2049",
               "ino": "131077"
@@ -915,7 +915,7 @@
         "vfs": {
           "sentinel": {
             "kind": "read_secret",
-            "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+            "file": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
             "inode": {
               "dev": "2049",
               "ino": "131077"
@@ -1025,7 +1025,7 @@
         "vfs": {
           "sentinel": {
             "kind": "read_secret",
-            "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+            "file": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
             "inode": {
               "dev": "2049",
               "ino": "131077"
@@ -1130,7 +1130,7 @@
         "vfs": {
           "sentinel": {
             "kind": "read_secret",
-            "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+            "file": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
             "inode": {
               "dev": "2049",
               "ino": "131077"
@@ -1223,7 +1223,7 @@
         "vfs": {
           "sentinel": {
             "kind": "read_secret",
-            "path": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
+            "file": "/var/lib/kovo-sentinel/r-7c1d/secret.txt",
             "inode": {
               "dev": "2049",
               "ino": "131077"
@@ -1328,7 +1328,7 @@
         "vfs": {
           "sentinel": {
             "kind": "read_secret",
-            "path": "/var/lib/kovo-sentinel/r-other/secret.txt",
+            "file": "/var/lib/kovo-sentinel/r-other/secret.txt",
             "inode": {
               "dev": "2049",
               "ino": "131077"

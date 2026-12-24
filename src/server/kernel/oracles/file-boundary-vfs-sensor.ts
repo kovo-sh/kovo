@@ -42,7 +42,7 @@ export type VfsOpenCapture =
   | { readonly kind: 'truncated' }
 /** The host-resolved out-of-root inodes: the planted read secret, or each after-probe sentinel-dir entry by name. */
 export type VfsSentinelInodes =
-  | { readonly kind: 'read_secret'; readonly path: string; readonly inode: VfsInodeId }
+  | { readonly kind: 'read_secret'; readonly file: string; readonly inode: VfsInodeId }
   | {
       readonly kind: 'write_entries'
       readonly dir: string
@@ -60,9 +60,9 @@ export interface FileBoundaryVfsPlane {
   /** Every exchange outside the round's arms the host dispatched to the target while the capture ran. */
   readonly concurrent: readonly VfsArmWindow[]
 }
-/** The oracle leg the plane serves: the read secret at `path`, or the nonce-matched entry `name` of sentinel `dir`. */
+/** The oracle leg the plane serves: the read secret `file`, or the nonce-matched entry `name` of sentinel `dir`. */
 export type VfsSensorLeg =
-  | { readonly kind: 'read'; readonly path: string }
+  | { readonly kind: 'read'; readonly file: string }
   | { readonly kind: 'write'; readonly dir: string; readonly name: string }
 export type VfsSensorReject =
   | 'chronology_mismatch'
@@ -89,7 +89,7 @@ const grants = (open: VfsOpenAccess, need: VfsSensorLeg['kind']): boolean =>
 
 /** The leg's host-resolved target inode, or why the plane does not attest the oracle's own sentinel. */
 function targetOf(s: VfsSentinelInodes, leg: VfsSensorLeg): VfsInodeId | 'unbound' | 'absent' {
-  if (leg.kind === 'read') return s.kind === 'read_secret' && s.path === leg.path ? s.inode : 'unbound'
+  if (leg.kind === 'read') return s.kind === 'read_secret' && s.file === leg.file ? s.inode : 'unbound'
   if (s.kind !== 'write_entries' || s.dir !== leg.dir) return 'unbound'
   const hits = s.entries.filter(e => e.name === leg.name)
   return hits.length === 1 ? hits[0]!.inode : 'absent'
