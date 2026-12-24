@@ -112,6 +112,27 @@ const check = (repo: PinnedRepo, path: string, line: number): string => {
   return v!.kind === 'verified' ? v!.span.text : v!.reason
 }
 
+test('a committed blob is read from git once per pin; every citation is still checked, and no pin reads another', async t => {
+  const dir = scratch(t)
+  const root = committed(dir, { 'keys.js': `// note\n${KEYS_JS}`, 'other.js': KEYS_JS })
+  const first = await pinned(t, root, join(dir, 'pins'))
+  assert.equal(check(first, 'keys.js', 3), `  ${GUARD}`)
+  assert.equal(check(first, 'late.js', 1), 'not_a_committed_file')
+  writeFileSync(join(root, 'keys.js'), 'export const rotated = 1\n')
+  gitIn(root, 'commit', '-qam', 'after intake')
+  const second = await pinned(t, root, join(dir, 'pins'))
+  assert.equal(check(second, 'keys.js', 1), 'export const rotated = 1')
+  // With the object store gone only an already-read blob still resolves, and only through its own pin object.
+  rmSync(first.gitDir, { recursive: true, force: true })
+  assert.equal(check(first, 'keys.js', 3), `  ${GUARD}`)
+  assert.equal(check(first, 'keys.js', 1), 'prose_only')
+  assert.equal(check(first, 'keys.js', 99), 'line_range')
+  assert.equal(check(first, '../keys.js', 1), 'path_escape')
+  assert.equal(check(first, 'other.js', 1), 'not_a_committed_file')
+  assert.equal(check({ ...first }, 'keys.js', 3), 'not_a_committed_file')
+  assert.equal(check(second, 'keys.js', 1), 'export const rotated = 1')
+})
+
 const conviction = {
   violationCase: 'Rotation is owner-only.',
   steelmanDefense: 'Members may be meant to rotate.',

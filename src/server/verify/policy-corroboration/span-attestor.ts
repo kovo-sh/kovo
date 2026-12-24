@@ -15,6 +15,7 @@
  *   `startLine..endLine` (1-based, inclusive) joined with `\n`.
  * - `maskedSpanText` is a verified span with every comment and docstring masked: the only form a second model
  *   conversation reads (`span-claim-check.ts`), so prose in the cited source never argues to that check.
+ * - A committed blob is read from git once per pin (`blobsOfPin`); every citation is still checked in full.
  * - The pin itself (a clean checkout's `HEAD`, or a sealed snapshot of any other tree) is `intake-pin.ts`.
  */
 import { createHash } from 'node:crypto'
@@ -122,8 +123,8 @@ type BlobRead =
   | { readonly kind: 'read'; readonly bytes: Buffer }
   | { readonly kind: 'rejected'; readonly reason: 'not_a_committed_file' | 'blob_over_ceiling' }
 
-/** The committed regular-file blob at `<intakeHeadSha>:<path>` (never the working tree). */
-function readCommittedBlob(repo: PinnedRepo, path: string): BlobRead {
+/** The committed regular-file blob at `<intakeHeadSha>:<path>`, read from git (never the working tree). */
+function readBlobFromGit(repo: PinnedRepo, path: string): BlobRead {
   let entry: string
   try {
     entry = git(repo, ['ls-tree', '-z', repo.intakeHeadSha, '--', path]).toString('utf8')
@@ -143,6 +144,24 @@ function readCommittedBlob(repo: PinnedRepo, path: string): BlobRead {
     const over = (err as NodeJS.ErrnoException).code === 'ENOBUFS'
     return { kind: 'rejected', reason: over ? 'blob_over_ceiling' : 'not_a_committed_file' }
   }
+}
+
+/**
+ * The blobs already read through one pin object (one run's intake), by git dir, commit and path: a commit's content
+ * never changes. Held weakly, so they are freed with the pin and never outlive its run.
+ */
+const blobsOfPin = new WeakMap<PinnedRepo, Map<string, BlobRead>>()
+
+/** `readBlobFromGit`, once per pin and path. A rejected read is never kept: its cause may be a transient git fault. */
+function readCommittedBlob(repo: PinnedRepo, path: string): BlobRead {
+  const blobs = blobsOfPin.get(repo) ?? new Map<string, BlobRead>()
+  blobsOfPin.set(repo, blobs)
+  const key = [repo.gitDir, repo.intakeHeadSha, path].join('\0')
+  const known = blobs.get(key)
+  if (known !== undefined) return known
+  const blob = readBlobFromGit(repo, path)
+  if (blob.kind === 'read') blobs.set(key, blob)
+  return blob
 }
 
 function verifyOne(
