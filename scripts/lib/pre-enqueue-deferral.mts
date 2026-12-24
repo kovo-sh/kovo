@@ -327,8 +327,9 @@ export type FlakePassLedger =
  *  - `inconclusive` (DEVEX-FRICTION-FIX b): every failing file was a pure wall-cap timeout under measured host load
  *    (`load-flake`): no code verdict, so the head is deferred to the merge gate (an `unverified` ticket gates solo
  *    and the merge gate runs every check) instead of spending an AUTO_REPAIR session.
- * Only a row the FULL check ledgered on completion qualifies: a `fast-test` FAIL against the current train main whose
- * failing files are exactly the recheck's `files`. Anything else (no row: the full check crashed or never ran; a
+ * Only a row the FULL check ledgered on completion qualifies: a `fast-test` FAIL whose failing files are exactly the
+ * recheck's `files`. The outcome stays anchored to that row's tested main (the main the recheck re-examined), never
+ * the live train main: a main move during the minutes-long recheck never discards it (admission re-reads the row). Anything else (no row: the full check crashed or never ran; a
  * row naming other failures; an unreadable row) leaves the ledger untouched: the head never gains a verdict it was
  * not checked to.
  */
@@ -355,8 +356,6 @@ export function recordFlakeRecheckOutcome(
   const { verdict, main } = cur.row
   if (verdict.kind !== 'failed') return notLedgered(`full-check-verdict=${verdict.kind}`)
   if (verdict.reason !== 'fast-test') return notLedgered(`full-check-reason=${verdict.reason}`)
-  const anchor = trainMainAnchor(queueDir)
-  if (!sameMain(main, anchor)) return notLedgered('full-check-on-another-main')
   const want = [...recheck.files].sort()
   const got = [...verdict.failedFiles].sort()
   if (want.length !== got.length || want.some((f, i) => f !== got[i]))
@@ -365,7 +364,7 @@ export function recordFlakeRecheckOutcome(
     throw new Error(`pre-enqueue verdict: ${head.branch} needs a 40-hex sha, got ${head.sha}`)
   // Written directly: ledgerVerdict never lets an inconclusive check overwrite a same-main FAIL blind; this one
   // replaces exactly the FAIL it re-examined.
-  writeRow(queueDir, { at: now().toISOString(), ...head, main: anchor, verdict: final })
+  writeRow(queueDir, { at: now().toISOString(), ...head, main, verdict: final })
   return { kind: 'ledgered' }
 }
 
