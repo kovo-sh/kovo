@@ -14,7 +14,10 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { chromium } from 'playwright-core'
-import { PersonaAuthError, PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
+import {
+  PersonaAuthError,
+  PersonaAuthManager,
+} from '../../src/server/boundary/auth/persona-auth.ts'
 import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import { crossSiteSeedCookies } from '../../src/server/boundary/browser/cross-site-browser-session.ts'
@@ -24,7 +27,10 @@ import {
   frameForSessionOrigin,
   normalizeBrowserStorageBundle,
 } from '../../src/server/boundary/custody/vault.ts'
-import type { PersonaCookieRecord, ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
+import type {
+  PersonaCookieRecord,
+  ResolvedPersona,
+} from '../../src/server/boundary/custody/vault.ts'
 
 const EMAIL = 'ada@app-a.test'
 const PASSWORD = 'cookie-custody-pass-7c1d'
