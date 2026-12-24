@@ -1,5 +1,5 @@
 /**
- * `query_differential` arm resolution for `CodingProveHost.settleQueryDifferential` (`layer: verify`).
+ * `query_differential` arm resolution for `preparations/query-differential.ts` (`layer: verify`).
  *
  * Matches host-minted `booleanOperands` records (or `booleanPair` records, via `resolveBooleanPairArms`) to the
  * round's recorded exchanges and enforces strict byte-envelope + same-actor parity before any kernel dispatch:
@@ -244,7 +244,7 @@ export type ResolveQueryDiffArmsResult =
   | ArmsRejection
   | BooleanPairBaselineGap
 
-/** Single entry for `CodingProveHost.settleQueryDifferential`: routes `booleanPair` or `booleanOperands` through byte parity. */
+/** Single entry for `preparations/query-differential.ts`: routes `booleanPair` or `booleanOperands` through byte parity. */
 export function resolveQueryDifferentialArms(
   booleanPairs: readonly BooleanPairRecordView[],
   booleanOperands: readonly BooleanOperandsMintRecord[],

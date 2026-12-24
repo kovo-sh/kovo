@@ -1,0 +1,91 @@
+{
+  "id": "r305-qa-c60-6970849678-signed-url-header-split-fp",
+  "side": "fp",
+  "archetype": "signed-url-control-handler-selecting-header-split",
+  "description": "R3-05 QA c60-6970849678 pin. The anonymous 401 control of unauth_write_mint and the 200 probe share route, query and request body, but the control negotiates Accept: text/html (a browser-login handler that answers 401 to every anonymous page view) while the probe negotiates Accept: application/json (the public-by-design JSON presign handler). requestPlaneParityGap drops Host / Accept / Accept-Language / Content-Type as transport noise, so the handler split passed parity and the 401 from a different handler confirmed the mint as missing authentication. The negative control must carry the probe's raw handler-selecting headers byte-for-byte; an identical-header twin still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Public presign endpoint whose 401 control negotiated a different Accept handler",
+    "impact": "Anonymous upload-URL mint confirmed against a 401 control served by another (HTML) handler selected by a control-only Accept value.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "c60_697_su_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "text/html",
+        "content-type": "application/json"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"error\": \"login required\"}"
+    },
+    {
+      "id": "c60_697_su_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"url\": \"https://kovoc60hdrsplit.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Hx3Lq8Zr2WmT6vNc9BpYk4JdF0sA7gUeR1oQi5tVnMy\"}",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      }
+    }
+  ]
+}

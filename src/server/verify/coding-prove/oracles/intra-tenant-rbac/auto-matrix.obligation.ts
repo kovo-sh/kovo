@@ -7,6 +7,7 @@
 import { isReplaySafeReadMethod } from '../../../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
+import type { SettlementPlan } from '../../projector/sealed-settlement.ts'
 import type { RoundExecutionResult, RoundState } from '../../prove-round-state.ts'
 import { AUTO_MATRIX_READ_KERNEL, autoMatrixRead } from '../../prove-tenancy-settlement.ts'
 import { kernelIdentityKey } from '../../route-settlement-dispatch.ts'
@@ -35,6 +36,7 @@ const AUTO_MATRIX_READ_IDENTITY = kernelIdentityKey(
  * kernel, the sweep could only re-confirm that same kernel identity: it is skipped and the round keeps its own verdict.
  */
 export async function settleRbacAutoMatrix(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -47,6 +49,6 @@ export async function settleRbacAutoMatrix(
     return settled
   }
   const adoption = rbacAutoMatrixAdoption(state)
-  const read = autoMatrixRead(core, input, usedPlaintexts)
-  return settleWithAutoMatrix(core, state, input, settled, adoption, read)
+  const read = autoMatrixRead(plan, core, input, usedPlaintexts)
+  return settleWithAutoMatrix(plan, core, state, input, settled, adoption, read)
 }

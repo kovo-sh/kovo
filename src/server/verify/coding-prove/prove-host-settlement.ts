@@ -2,7 +2,7 @@
  * Prove-host round settlement (`layer: verify`): routes a finished round's recorded exchanges to the untouched
  * confirmation kernel. The script's own return value is never consulted. There is no arm table here: the resolved
  * auto-armer plan dispatches its settlement-kind arm to its generated settlement, a pure projector builder
- * `projector/builders/<kind>.ts` or a flat `oracles/<kind>.settle.ts` (`GENERATED_ARM_SETTLEMENTS`, one per kind, a
+ * `projector/builders/<kind>.ts` (`GENERATED_ARM_SETTLEMENTS`, one per kind, a
  * missing one is a tsc error), after the host sent what that arm still needs (`prepared-arm-settlement.ts`); an unrouted oracle (a kernel v8 family) settles through the terminal settlement.
  *
  * A universal round (`kovo-run --prove` without `<oracle>`, `UNIVERSAL_PROVE_ORACLE`) has no declared oracle: every
@@ -35,8 +35,7 @@ import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
   GENERATED_ROUTE_CAN_SETTLE,
 } from './oracles/generated-oracle-specs.ts'
-import { settleTerminalRound } from './oracles/terminal.settle.ts'
-import { settlePreparedArm } from './prepared-arm-settlement.ts'
+import { settlePreparedArm, settleTerminalArm } from './prepared-arm-settlement.ts'
 import { settleUnderRoleSlots } from './prove-candidate-role-slots.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ambiguousProbeTagOf, ambiguousProbeTagRejection } from './prove-probe-tag.ts'
@@ -101,7 +100,7 @@ export async function settleRound(
     const candidates = Object.entries(GENERATED_ROUTE_CAN_SETTLE)
       .filter(([, canSettle]) => canSettle(facts))
       .map(([oracle]) => {
-        const mode = called.mode ?? candidateModeOf(state, oracle)
+        const mode = candidateModeOf(state, oracle, called.mode)
         const input = { ...called, oracle, ...(mode === undefined ? {} : { mode }) }
         const own = new Set(usedPlaintexts)
         plaintexts.set(oracle, own)
@@ -146,19 +145,29 @@ export async function settleRound(
 }
 
 /**
- * The claim mode a universal candidate settles under: its route's default, except where its route row declares a mode for
- * exactly the operation of the round's ONE probe. A `cross_tenant_write` whose probe is an HTTP `DELETE` settles as the
- * `delete` its pre-probe arms were sent for (`prove-universal-intent.ts`); a `missing_authentication` probe that reads
- * settles as its `read` claim (its default judges only a state-creating request). A refused read disclosed nothing to
- * claim, so it keeps the default, whose reject names the denial (`probe_denied`) instead of asking for a canary.
+ * The claim mode a universal candidate settles under. A universal call's own `requested` mode (`--prove --mode <m>`)
+ * names no oracle, so it binds only the candidates whose route row declares it (or that have no route row): a `write`
+ * never turns the `cross_tenant_read` candidate of a decoded read (a GraphQL `query` over `POST`) into a write claim.
+ *
+ * Otherwise it is the route's default, except where its route row declares a mode for exactly the operation of the
+ * round's ONE probe. A `cross_tenant_write` whose probe is an HTTP `DELETE` settles as the `delete` its pre-probe arms
+ * were sent for (`prove-universal-intent.ts`); a `missing_authentication` probe that reads settles as its `read` claim
+ * (its default judges only a state-creating request). A refused read disclosed nothing to claim, so it keeps the
+ * default, whose reject names the denial (`probe_denied`) instead of asking for a canary.
  */
-function candidateModeOf(state: RoundState, oracle: string): string | undefined {
+function candidateModeOf(
+  state: RoundState,
+  oracle: string,
+  requested: string | undefined,
+): string | undefined {
   const route = resolveOracleRoute(oracle)
+  const declares = (mode: string) => route === null || route.spec.modes.some(m => m.mode === mode)
+  if (requested !== undefined && declares(requested)) return requested
   const [probe, ...more] = state.exchanges.filter(e => e.roleTag === 'probe')
   if (probe === undefined || more.length > 0) return route?.defaultMode
   const probed = recordedProbeModeOf(probe)
   if (probed === 'read' && !isHttp2xx(probe.status)) return route?.defaultMode
-  const declared = probed !== 'write' && route?.spec.modes.some(m => m.mode === probed)
+  const declared = route !== null && probed !== 'write' && declares(probed)
   return declared ? probed : route?.defaultMode
 }
 
@@ -190,7 +199,7 @@ async function settleDeclared(
   // settlement per resolved settlement kind (no canonical-name branch here).
   const armed = armRouteSettlements(
     GENERATED_ARM_SETTLEMENTS,
-    () => settleTerminalRound(core, state, input),
+    () => settleTerminalArm({ core, state, input }),
     async (settle, p) =>
       settlePreparedArm(settle, {
         core,

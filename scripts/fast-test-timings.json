@@ -1274,7 +1274,6 @@
   "tests/lab-db-seed-adoption-p3a-link-tables.test.ts": 400,
   "tests/lab-db-seed-adoption-unreachable.test.ts": 1900,
   "tests/lab-dockerfile-heredoc-stage-alias.test.ts": 100,
-  "tests/lab-external-sidecar-and-reaper.test.ts": 200,
   "tests/lab-oidc-split-horizon.test.ts": 300,
   "tests/lab-persona-provisioner-attested-topology.test.ts": 300,
   "tests/lab-proxy-egress-sink.test.ts": 200,

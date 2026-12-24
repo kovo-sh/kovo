@@ -41,6 +41,10 @@ export const DECLARED_SPEC_ROUTE_IR_BUDGET: RouteIRBudget = Object.freeze({
   maxFileBytes: DECLARED_SPEC_MAX_FILE_BYTES,
 })
 
+/**
+ * Residual Heuristic (Debt): a fixed name list of vendored / build-output trees, so a repo keeping first-party source
+ * under one of these names loses it. `repo-tree.md` lists every directory skipped by it; do not grow the list.
+ */
 const PRUNED_DIRS_TABLE: Readonly<Record<string, true>> = {
   node_modules: true, '.git': true, '.next': true, '.turbo': true, '.nuxt': true, '.svelte-kit': true, '.vercel': true,
   dist: true, build: true, out: true, coverage: true, '.cache': true, vendor: true, __pycache__: true, '.venv': true,

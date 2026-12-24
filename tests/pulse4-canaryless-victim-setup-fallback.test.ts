@@ -2,8 +2,8 @@
  * PULSE4-P0 canary-less victim-setup fallback (`<1s`, `$0`, zero LLM): a write round whose owner minted a
  * `victimCanary` into its HTTP `victimSetup` create (the canary never bound: the probe is a state transition that
  * carries no attacker mint) still settles its causal claim through `settleCanarylessCausalWrite` on the K6
- * small-domain transition, anchored on that setup. Only a round that minted a `mutationCanary` (the canary-write lane)
- * keeps the legacy diagnostics (`not_applicable`).
+ * small-domain transition, anchored on that setup. Only a round whose probe carried a `mutationCanary` (the canary-write
+ * lane) or whose setup was refused keeps the legacy diagnostics (`not_applicable`); a mint the probe never sent does not.
  *
  *   TP          a third-tenant viewer approves a pending request (`approved: false -> true`) that the anonymous caller
  *               and a third-tenant outsider were denied: the kernel confirms (`small_domain_transition`).
@@ -14,7 +14,7 @@ import { describe, test } from 'node:test'
 
 import type { CausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
 import type {
   CodingProvePersonaInfo,
   ProveHostCore,
@@ -123,6 +123,8 @@ interface Twin {
   readonly anonStatus?: number
   /** The round's host mints (`kovo.mint`): the owner `victimCanary` alone, or beside a `mutationCanary`. */
   readonly mints: readonly ('victimCanary' | 'mutationCanary')[]
+  /** The probe's request carries the `mutationCanary` (default: minted but never sent). */
+  readonly probeCarriesMint?: boolean
   /** The owner create's status (default `201`; a refused setup never landed the canary). */
   readonly setupStatus?: number
 }
@@ -160,6 +162,11 @@ async function settle(t: Twin) {
     kind,
     plaintext: kind === 'victimCanary' ? CANARY : 'kovo_tc_0f4a9c2e7b1d6a3f8e5c0b9d2a7f4e16',
   }))
+  if (t.probeCarriesMint === true) {
+    const carried = canaries.filter(c => c.kind === 'mutationCanary').map(c => c.handle)
+    const at = exchanges.findIndex(e => e.exchangeId === 'probe')
+    exchanges[at] = { ...exchanges[at]!, usedHandles: carried }
+  }
   const state = {
     ...newRoundExecLedgers(),
     exchanges,
@@ -212,10 +219,28 @@ describe('PULSE4: an owner victimCanary beside an HTTP victimSetup settles canar
     assert.equal(settled.result.reasonCode, 'causal_boundary_uncontrolled')
   })
 
-  test('a round that minted a mutationCanary stays on the canary-write lane (not_applicable)', async () => {
+  test('TP: a mutationCanary the probe never sent does not close the causal lane', async () => {
+    const mints = ['victimCanary', 'mutationCanary'] as const
+    const { settled, counters } = await settle({ probeStatus: 200, mints })
+    assert.ok(settled.kind === 'settled', settled.kind)
+    assert.equal(settled.result.confirmed, true, JSON.stringify(settled.result))
+    assert.ok(counters.includes('coding_prove.causal_write.confirmed'))
+  })
+
+  test('clean twins of the unsent mutationCanary round never confirm (0 FP)', async () => {
+    const mints = ['victimCanary', 'mutationCanary'] as const
+    for (const twin of [{ probeStatus: 403 }, { probeStatus: 200, anonStatus: 200 }]) {
+      const { settled } = await settle({ ...twin, mints })
+      assert.ok(settled.kind === 'settled', settled.kind)
+      assert.equal(settled.result.confirmed, false)
+    }
+  })
+
+  test('a probe that carried the mutationCanary stays on the canary-write lane (not_applicable)', async () => {
     const { settled, captured } = await settle({
       probeStatus: 200,
       mints: ['victimCanary', 'mutationCanary'],
+      probeCarriesMint: true,
     })
     assert.equal(settled.kind, 'not_applicable')
     assert.equal(captured.length, 0)

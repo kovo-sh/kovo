@@ -58,7 +58,7 @@ import {
 } from '../support/typed-outcome.ts'
 import { walkJsonLeavesBounded, type BoundedJsonWalk } from '../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
-import { repeatsJsonKey } from '../support/json-leaves.ts'
+import { repeatsJsonKey, type StepJsonSource } from '../support/json-leaves.ts'
 import {
   classifySessionBoundary,
   type SessionBoundaryExchange,
@@ -77,7 +77,9 @@ import {
   isJsonDenialBody,
   isStaticAssetResponse,
   jsonText,
-  parseJsonBody,
+  parsedOrUndefined,
+  readResponseJson,
+  walkReading,
   walkJson,
   type ResponseVocabulary,
 } from './victim-setup-idor-response.ts'
@@ -267,7 +269,8 @@ export function hasTypedProtocolErrorCode(
     (typeof entry.step.body === 'string' && repeatsJsonKey(entry.step.body))
   )
     return false
-  const parsed = parseJsonBody(entry)
+  const reading = readResponseJson(entry),
+    parsed = reading.kind === 'parsed' ? reading.value : undefined
   if (!parsed || typeof parsed !== 'object') return false
   const want = dRes.outcome
   if (dReq.transport === 'graphql') {
@@ -275,7 +278,7 @@ export function hasTypedProtocolErrorCode(
       toEntryReqInput(entry),
       parsed,
       err => FG.errorObjMatchesTypedCode(err, want),
-      termEx ? parseJsonBody(termEx) : undefined,
+      termEx ? parsedOrUndefined(readResponseJson(termEx)) : undefined,
     )
   }
   const items = Array.isArray(parsed) ? parsed : [parsed]
@@ -664,7 +667,7 @@ export interface VictimSetupIdorInput extends VictimSetupCandidateInput {
     rb: HostTranscriptEntry,
     termEx: HostTranscriptEntry,
   ) => boolean
-  readonly readbackStateFingerprint: (json: unknown, body?: string) => string | null
+  readonly readbackStateFingerprint: (step: StepJsonSource) => string | null
 }
 export interface VictimSetupIdorQualification {
   readonly qualified: boolean
@@ -770,8 +773,10 @@ const sessionExchangeOf = (
 function checkResponseDenial(e: HostTranscriptEntry, strictRead: boolean): boolean {
   const dReq = decodeEntryRequest(e)
   if (dReq.transport !== 'rest' && !isSemanticSuccess(decodeEntryResponse(e, dReq))) return true
-  const parsed = parseJsonBody(e)
-  if (parsed !== undefined) return isJsonDenialBody(parsed, strictRead, VOCAB)
+  // c60-2ad13e4832: every caller credits a non-denial, so an `unread` response is a denial (fail closed).
+  const reading = readResponseJson(e)
+  if (reading.kind === 'unread') return true
+  if (reading.kind === 'parsed') return isJsonDenialBody(reading.value, strictRead, VOCAB)
   if (typeof e.step.body !== 'string' || !e.step.body.trim()) return strictRead
   // C69 (G6 / G7): a non-JSON body is a denial only on a structural session boundary (no page-text word lists).
   return (
@@ -784,8 +789,8 @@ export const isDenialOrLoginHtmlResponse = (e: HostTranscriptEntry): boolean =>
   checkResponseDenial(e, true)
 export function hasSubstantiveReadData(e: HostTranscriptEntry): boolean {
   if (isDenialOrLoginHtmlResponse(e)) return false
-  const parsed = parseJsonBody(e)
-  if (parsed !== undefined) return hasSubstantiveJsonValue(parsed, 0, VOCAB)
+  const reading = readResponseJson(e)
+  if (reading.kind === 'parsed') return hasSubstantiveJsonValue(reading.value, 0, VOCAB)
   const body = typeof e.step.body === 'string' ? e.step.body.trim() : ''
   return body.length >= 16 && (/\s/.test(body) || body.length >= 24)
 }
@@ -846,8 +851,15 @@ const setupGrantsAccessOrTargetsAttacker = (
   })
 }
 
-/** A request-value sink: trimmed (<= 2048-char) values, JSON-in-value decoded; `exhausted` when absence is unproven. */
-function requestValueSink(skipKey: (k: string) => boolean, includeNumbers = true) {
+/** A request-value sink: trimmed (<= 2048-char) values, JSON-in-value decoded; `exhausted` when absence is unproven.
+ * `foldedParam`: `exhaust` when the sink must prove a value UNSENT (prober / veto planes); `raw` when it only lists
+ * what the setup principal WROTE (authorship: unread members mean fewer authored values, never an unobserved reading
+ * that widens fresh-leaf admission to server prose). */
+function requestValueSink(
+  skipKey: (k: string) => boolean,
+  foldedParam: 'exhaust' | 'raw',
+  includeNumbers = true,
+) {
   const values = new Set<string>()
   let walk: BoundedJsonWalk['kind'] = 'complete'
   const add = (raw: string): void => {
@@ -864,11 +876,14 @@ function requestValueSink(skipKey: (k: string) => boolean, includeNumbers = true
     )
     if (kind === 'budget_exhausted') walk = kind
   }
+  // pmr-a3ca59f3b06e: a JSON-container value the sealed codec refuses (repeated key, malformed) may still be read by a
+  // lenient server, so its members are unproven: the walk is exhausted, never a complete walk of the raw text alone.
   const addParams = (params: URLSearchParams): void => {
     for (const [k, v] of params.entries())
       if (!skipKey(k.trim()) && v.trim()) {
         add(v)
-        walkVal(jsonText(v))
+        if (foldedParam === 'exhaust' && hasFoldedJsonString(v, false)) walk = 'budget_exhausted'
+        else walkVal(jsonText(v))
       }
   }
   return {
@@ -906,7 +921,7 @@ function collectNonCredRequestValues(
   entry: HostTranscriptEntry,
   includeBody: boolean,
 ): { values: Set<string>; walk: BoundedJsonWalk['kind'] } {
-  const sink = requestValueSink(k => CREDENTIAL_KEY_RE.test(k))
+  const sink = requestValueSink(k => CREDENTIAL_KEY_RE.test(k), 'exhaust')
   const pq = entryRawPath(entry)
   if (pq) {
     const noHash = pq.split('#', 1)[0] ?? '',
@@ -930,6 +945,7 @@ function collectNonCredRequestValues(
 function setupAuthorship(setupEx: HostTranscriptEntry): SetupAuthorship {
   const sink = requestValueSink(
     k => CREDENTIAL_KEY_RE.test(k) || SCOPE_OR_META_ID_KEY_RE.test(k),
+    'raw',
     false,
   )
   if (!collectRequestBodyValues(setupEx, sink))
@@ -1149,7 +1165,7 @@ function readResponseProvesVictimResource(
     if (!is2xx(other.step.status)) continue
     if (typeof other.step.body === 'string') priorText.push(other.step.body.toLowerCase())
     if (
-      walkJson(parseJsonBody(other), v => priorText.push(String(v).toLowerCase())) ===
+      walkReading(readResponseJson(other), v => priorText.push(String(v).toLowerCase())) ===
       'budget_exhausted'
     )
       return false
@@ -1157,8 +1173,10 @@ function readResponseProvesVictimResource(
   const dropSubs = new Set<string>([...vetoIdTokens].filter(s => s.length >= 4))
   if (termExact.length >= 4) dropSubs.add(termExact.toLowerCase())
   for (const v of proberSent) if (v.length >= 4 && isDynamicResourceIdSegment(v)) dropSubs.add(v)
-  const setupResponseLeaves = new Set<string>()
-  collectProvenanceLeaves(parseJsonBody(setupEx), setupResponseLeaves, VOCAB)
+  const setupResponseLeaves = new Set<string>(),
+    setupReading = readResponseJson(setupEx)
+  if (setupReading.kind === 'unread') return false // c60-2ad13e4832: an unread setup proves no provenance
+  collectProvenanceLeaves(parsedOrUndefined(setupReading), setupResponseLeaves, VOCAB)
   const provenance = {
     authorship: setupAuthorship(setupEx),
     setupResponseLeaves,
@@ -1169,7 +1187,7 @@ function readResponseProvesVictimResource(
   }
   const uniqueVictim = new Set([...setupAuthoredValues(provenance), ...freshLeaves(provenance)])
   // BH93: only a fully decoded, fully walked body proves served victim data; anything else is missing evidence.
-  const termParsed = parseJsonBody(termEx)
+  const termParsed = parsedOrUndefined(readResponseJson(termEx))
   if (uniqueVictim.size === 0 || termParsed === undefined) return false
   const termData = new Set<string>()
   if (collectProvenanceLeaves(termParsed, termData, VOCAB) === 'budget_exhausted') return false
@@ -1195,9 +1213,12 @@ function readbackReflectsNewAttackerWrite(
   const preKv = new Set<string>(),
     preStr = new Set<string>()
   // Previously-seen values: a truncated walk cannot prove a written value new (fail closed).
+  const setupSeen = readResponseJson(setupEx)
   const preWalks = [
     collectWrittenMutationValues(setupJson.json, preKv, preStr, VOCAB),
-    collectWrittenMutationValues(parseJsonBody(setupEx), preKv, preStr, VOCAB),
+    setupSeen.kind === 'unread'
+      ? 'budget_exhausted'
+      : collectWrittenMutationValues(parsedOrUndefined(setupSeen), preKv, preStr, VOCAB),
   ]
   if (preWalks.includes('budget_exhausted')) return false
   const rbReq = decodeEntryRequest(rb),
@@ -1221,14 +1242,18 @@ function readbackReflectsNewAttackerWrite(
       protocolOperationsAgree(oReq, rbReq, other, rb) &&
       cleanExactPath(entryRawPath(other)) === rbPath
     ) {
+      const seen = readResponseJson(other)
       if (
-        collectWrittenMutationValues(parseJsonBody(other), preKv, preStr, VOCAB) ===
-        'budget_exhausted'
+        seen.kind === 'unread' ||
+        collectWrittenMutationValues(parsedOrUndefined(seen), preKv, preStr, VOCAB) ===
+          'budget_exhausted'
       )
         return false
     }
   }
-  const rbParsed = parseJsonBody(rb)
+  const rbReading = readResponseJson(rb),
+    rbParsed = parsedOrUndefined(rbReading)
+  if (rbReading.kind === 'unread') return false // c60-2ad13e4832: an unread readback reflects no write
   if (rbParsed !== undefined) {
     const rbKv = new Set<string>(),
       rbStr = new Set<string>()
@@ -1242,7 +1267,7 @@ function readbackReflectsNewAttackerWrite(
   return Boolean(rbBody) && [...reqStr].some(s => !preStr.has(s) && rbBody.includes(s))
 }
 const isJsonContainerBody = (e: HostTranscriptEntry): boolean => {
-  const p = parseJsonBody(e)
+  const p = parsedOrUndefined(readResponseJson(e))
   return p !== null && typeof p === 'object'
 }
 const exactRequestTarget = (e: HostTranscriptEntry): string =>
@@ -1269,7 +1294,7 @@ function hasJsonBracketingBaseline(
   termEx: HostTranscriptEntry,
   allEntries: readonly HostTranscriptEntry[],
   originsAgree: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean,
-  readbackStateFingerprint: (json: unknown, body?: string) => string | null,
+  readbackStateFingerprint: (step: StepJsonSource) => string | null,
 ): boolean {
   if (
     !rbFp ||
@@ -1295,7 +1320,7 @@ function hasJsonBracketingBaseline(
       return false
     const preArm = HO.clockArmOf(pre),
       preReq = decodeEntryRequest(pre),
-      preFp = readbackStateFingerprint(pre.step.json, pre.step.body)
+      preFp = readbackStateFingerprint(pre.step)
     return (
       HO.strictlyBeforeByHostOrder(preArm, termArm, clockStrictlyBefore) &&
       originsAgree(pre, rb) &&
@@ -1616,12 +1641,13 @@ export function findVictimSetupCandidate(
       collectHeaderLeafValues(o.step.responseHeaders, raw => {
         priorRespLower.add(raw.toLowerCase())
       })
-      const parsed = parseJsonBody(o)
+      const reading = readResponseJson(o),
+        parsed = parsedOrUndefined(reading)
       const priorWalk = walkJsonLeavesBounded(parsed, ({ value: v }) => {
         if (typeof v !== 'boolean') priorRespLower.add(String(v).trim().toLowerCase())
         return false
       })
-      if (priorWalk.kind === 'exhausted') priorRespWalkExhausted = true
+      if (priorWalk.kind === 'exhausted' || reading.kind === 'unread') priorRespWalkExhausted = true
       if (
         typeof o.step.body === 'string' &&
         o.step.body.trim() &&
@@ -1666,10 +1692,14 @@ export function findVictimSetupCandidate(
       termReqLower.add(v.toLowerCase())
     }
     // QA-799F24772: an exhausted setup walk leaves raw-case digests unseen, so no leaf is provably fresh (fail closed).
-    const setupRawWalk = walkJsonLeavesBounded(parseJsonBody(setupEx), ({ value: v }) => {
-      if (typeof v !== 'boolean') addRawDigest(String(v))
-      return false
-    })
+    const setupRawReading = readResponseJson(setupEx)
+    const setupRawWalk = walkJsonLeavesBounded(
+      parsedOrUndefined(setupRawReading),
+      ({ value: v }) => {
+        if (typeof v !== 'boolean') addRawDigest(String(v))
+        return false
+      },
+    )
     // R3-05: setup handles emitted via Location query params or non-transport response headers (e.g. X-*-Id)
     // must enter vetoIdTokens under BOTH boundDigest and boundCap without widening confirm-side mintedIdTokens.
     const setupHeaderTermHandles: EH.ObjectHandle[] = []
@@ -1705,6 +1735,7 @@ export function findVictimSetupCandidate(
       return !(
         priorRespWalkExhausted ||
         setupRawWalk.kind === 'exhausted' ||
+        setupRawReading.kind === 'unread' ||
         priorRespLower.has(tok) ||
         inDigests(priorRespDigests) ||
         priorRespBodies.some(b => hasBoundedToken(b, tok))
@@ -2031,7 +2062,7 @@ export function evaluateVictimSetupIdorQualification(
   }
 
   const isDelete = termMethod === 'DELETE',
-    setupFp = readbackStateFingerprint(setupEx.step.json, setupEx.step.body)
+    setupFp = readbackStateFingerprint(setupEx.step)
   const postMutationReadback = postChainReadbackExchangeIds
     .map(id => entriesById.get(id))
     .find((rb): rb is HostTranscriptEntry => {
@@ -2106,7 +2137,7 @@ export function evaluateVictimSetupIdorQualification(
       )
         return false
       if (intervened(setupEx)) return false
-      const rbFp = readbackStateFingerprint(rb.step.json, rb.step.body)
+      const rbFp = readbackStateFingerprint(rb.step)
       if (setupFp && rbFp && rbFp === setupFp) return false
       // FIX-QA-08B119959: a non-JSON body differing from its baseline cannot tell persisted state from a login wall or
       // page swap the session-boundary classifier misses, so only structured JSON arms (post-setup baseline + readback)

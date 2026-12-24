@@ -11,13 +11,13 @@
  * Strictly pure: no I/O, no clocks/randomness/env, no async, no module-level mutable state, regex literals only.
  */
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
-import { stepReadsState } from '../../oracle-invariants.ts'
+import { stepMayReadState, stepReadsState } from '../../oracle-invariants.ts'
 import { extractTenantMarkers } from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { extractWireLeafSet, MAX_WIRE_BODY_CHARS, MAX_WIRE_LEAVES } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
-import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { asJson, readBodyJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import {
   hasOwnTenantTextBaselineDifferential,
   toTextExportView,
@@ -246,25 +246,21 @@ export function isReadOnlyDirectoryOrMetadataImpact(
 ): boolean {
   if (!termEx) return false
   const mutatingVerb = /^(?:PATCH|POST|PUT)$/i.test(termEx.step.method.trim())
-  if (!stepReadsState(termEx.step) && (!mutatingVerb || postMutationDeltaCorroborated)) return false
+  // c60-dcb4c49ebf: veto polarity: a step that may read (an `unknown` effect included) stays inside the veto.
+  if (!stepMayReadState(termEx.step) && (!mutatingVerb || postMutationDeltaCorroborated))
+    return false
   const cleanPath = cleanExactPath(termEx.step.route ?? termEx.step.pathAndQuery)
   if (cleanPath && PRIVILEGED_SENSITIVE_PATH_RE.test(cleanPath)) return false
   const isDirPath = Boolean(cleanPath && READONLY_DIRECTORY_PATH_RE.test(cleanPath))
   const isExplicitDirPath = Boolean(
     cleanPath && EXPLICIT_DIRECTORY_METADATA_PATH_RE.test(cleanPath),
   )
-  let parsed = termEx.step.json
-  if (
-    parsed === undefined &&
-    typeof termEx.step.body === 'string' &&
-    /^[\[{]/.test(termEx.step.body.trim())
-  ) {
-    try {
-      parsed = JSON.parse(termEx.step.body)
-    } catch {
-      parsed = undefined
-    }
-  }
+  // c60-e869c5d418 / c60-967d3f645a: an `unread` body (a repeated key, a broker cut mark, malformed, past the body
+  // ceiling, guard- or JSONP-wrapped) holds the veto: never a last-wins re-parse nor the non-JSON `isDirPath` fallback
+  // that lifts the veto off a non-directory path. A json-less body decodes once through the sealed wire codec.
+  const reading = readBodyJson(termEx.step)
+  if (reading.kind === 'unread') return true
+  const parsed = reading.kind === 'parsed' ? reading.value : undefined
   if (!parsed || typeof parsed !== 'object') return isDirPath && !mutatingVerb
   let hasDirMarker = false
   let hasListing = Array.isArray(parsed) && parsed.length > 0
@@ -287,7 +283,7 @@ export function isReadOnlyDirectoryOrMetadataImpact(
   )
   return (
     allAllowed &&
-    (mutatingVerb && !stepReadsState(termEx.step)
+    (mutatingVerb && !stepMayReadState(termEx.step)
       ? hasListing || isExplicitDirPath
       : hasDirMarker || isDirPath)
   )

@@ -281,25 +281,45 @@ async function subscribeByApi(stripe, { mode, email, price, recorded }) {
 }
 
 /**
+ * Why a checkout path most likely led to no Checkout, from the HTTP status of the page the browser ended on (null when
+ * it saw none). @param {string} path @param {string} handle @param {number | null} status
+ */
+function noCheckoutCause(path, handle, status) {
+  if (status === 401 || status === 403)
+    return `Likely cause: ${path} needs a signed-in session the browser did not send. Kovo had signed ${handle} in, but a page visit `
+      + "carries only cookies, so an app whose own scripts send a token refuses it; or this account may not open that path. Use a "
+      + 'path a signed-in user opens in the address bar, if the app has one.'
+  if (status === 404 || status === 405)
+    return `Likely cause: ${path} is not a page the app serves to a plain GET (a wrong path, or an endpoint its button calls with POST).`
+  if (status !== null && status >= 500)
+    return `Likely cause: the app failed while starting the checkout. Read its log for ${path}, for example for a missing Stripe setting.`
+  if (status !== null && status < 400)
+    return `Likely cause: ${path} is not the path that starts the checkout: it showed a page instead of redirecting to Checkout.`
+  return `Likely cause: ${path} is not the path that starts the checkout.`
+}
+
+/**
  * checkout mode: the server's sign-in browser pays; what came of it is read from the fake.
  * @param {FakeStripe} stripe @param {{ path: string, email: string | null, price: string, handle: string,
- *   recorded: PersonaEntitlement | null, pay: (path: string) => Promise<any> }} input @returns {Promise<Subscribed>}
+ *   recorded: PersonaEntitlement | null, pay: (path: string) => Promise<any>, apiMode: string }} input `apiMode`: the
+ *   api-mode command for the same account and price @returns {Promise<Subscribed>}
  */
-async function subscribeByCheckout(stripe, { path, email, price, handle, recorded, pay }) {
+async function subscribeByCheckout(stripe, { path, email, price, handle, recorded, pay, apiMode }) {
   const live = await liveSubscription(stripe, recorded, await customersByEmail(stripe, email), price)
   if (live !== null) return { customer: live.customer, subscription: live, created: false, checkout: null }
   const paid = await pay(path)
   const where = `${paid?.landedOn ?? 'no page'}${paid?.httpStatus ? ` (HTTP ${paid.httpStatus})` : ''}`
   switch (paid?.kind) {
     case 'refused':
-      throw new CliError(`${stripe.scrub(paid.reason)} Use the api mode (without --checkout-path) instead.`, { hint: 'kovo persona --help' })
+      throw new CliError(`${stripe.scrub(paid.reason)} Use the api mode (without --checkout-path) instead.`, { hint: apiMode })
     case 'sign_in_failed':
       throw new CliError(`Persona ${handle} did not sign in, so Kovo did not open the checkout: ${stripe.scrub(paid.reason)}`,
         { hint: `kovo persona test ${handle} --json` })
     case 'no_checkout':
       throw new CliError(`Opening ${path} as ${handle} did not lead to the lab's fake Stripe Checkout: the browser ended on ${where}. `
-        + `${stripe.scrub(paid.reason)} Kovo opens the path with a plain GET and follows redirects; it presses no button. Pick the `
-        + 'path that redirects to Checkout, or use the api mode with the fields the app links by.', { hint: 'kovo persona --help' })
+        + `${stripe.scrub(paid.reason)} ${noCheckoutCause(path, handle, paid.httpStatus ?? null)} Kovo opens the path with a plain `
+        + 'GET and follows redirects; it presses no button. Or use the api mode, which needs no checkout page: replace <field>=<value> '
+        + 'with what the app links a Stripe customer to its user by (read its webhook handler).', { hint: apiMode })
     case 'submitted':
       break
     default:
@@ -405,9 +425,9 @@ function verdict(webhooks, checkout, { handle, again, test }) {
   }
 }
 
-/** The account's sign-in email, or `--email` for an account that has none (cookie, token). */
+/** The account's sign-in email, or `--email` for an account that has none (a username, cookie or token). */
 function accountEmail(detail, persona, flags) {
-  const stored = detail.personas.find(p => p?.id === persona.id)?.loginConfig?.email
+  const stored = persona.signInWith === 'email' ? detail.personas.find(p => p?.id === persona.id)?.loginConfig?.email : null
   const known = typeof stored === 'string' && stored !== '' ? stored : null
   if (known !== null && flags.email !== undefined && flags.email !== known)
     throw usage(`Persona ${persona.handle} signs in with another email: drop --email.`, EXAMPLE)
@@ -468,6 +488,8 @@ export function cmdPersonaSubscribe(ctx, flags, positionals) {
       case 'checkout':
         done = await subscribeByCheckout(stripe, {
           path: mode.path, email, price, handle: persona.handle, recorded: persona.entitlement,
+          apiMode: `kovo persona subscribe ${persona.handle} --project ${projectId} --price ${price} `
+            + `${email === null ? "--email '<email>' " : ''}--customer-metadata '<field>=<value>'`,
           pay: path => rpcCall(ctx, conn, 'payPersonaCheckout', { projectId, personaId: persona.id, path }, { timeoutMs: CHECKOUT_RPC_TIMEOUT_MS }),
         })
         break

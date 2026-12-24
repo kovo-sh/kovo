@@ -134,7 +134,7 @@ export type RunRepoPort =
 
 export type RunWorkspaceUnavailableReason = 'no_worker_shell_pool'
 
-/** The run's docker worker shell pool (one dedicated workspace container per swarm worker), or why none is bound. */
+/** The run's docker worker shell pool (every swarm worker's workspace runs over it), or why none is bound. */
 export type RunWorkspacePort =
   | {
       readonly kind: 'docker_pool'

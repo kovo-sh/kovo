@@ -131,7 +131,7 @@ const settle = (ledger: SwarmRouteLedger, opId: string, reasonCode: string) => {
 }
 
 describe('(a) refused or gap-ended writes stay unprobed', () => {
-  test('401 / 403 / 404 / 422 never retire a write; a 2xx does; any answer retires a read', () => {
+  test('401 / 403 / 404 / 422 never retire a write; a 2xx does; a live 403 retires a read', () => {
     const { ledger, round } = harness()
     ledger.seedDeclaredRoutes([
       declared('POST', '/api/notes'),
@@ -221,7 +221,7 @@ describe('(b) seen_before round footer', () => {
     const rt = await createSeamScanRuntime({
       target,
       personas: { alice: headersOf('alice'), bob: headersOf('bob') },
-      seedTemplates: [{ method: 'GET', pathTemplate: '/api/reports' }],
+      seedTemplates: [{ method: 'GET', pathTemplate: '/api/reports', provenance: 'captured' }],
     })
     t.after(() => rt.dispose())
     const { ledger, round } = harness(() => {}, target)
@@ -365,6 +365,7 @@ describe('(f) a child re-reads the board before it exits', () => {
       sessionPrefix: 'link3',
       signal: run.signal,
       admitTurn: () => true,
+      admitsWork: () => true,
       budgetUsd: 1,
       deadlineMs: () => null,
       contextWindow: 200_000,
@@ -392,11 +393,13 @@ describe('(f) a child re-reads the board before it exits', () => {
     assert.equal(report?.summary, 'reply 1\n\nreply 2')
   })
 
-  test('a sibling lifecycle event or a Root-only note never holds the exit', async () => {
-    const { transcripts } = await runChild(board => {
+  test('a sibling lifecycle event or a Root-only note adds no turn past the one text-only warning', async () => {
+    const { transcripts, report } = await runChild(board => {
       board.recordWorkerLifecycle('w9', { phase: 'spawned', area: 'src/api' })
       board.postNote('w9', 'plain note')
     })
-    assert.equal(transcripts.length, 1)
+    assert.equal(transcripts.length, 2)
+    assert.match(transcripts[1]!, /your next text-only reply ends this session/)
+    assert.equal(report?.status, 'finished')
   })
 })

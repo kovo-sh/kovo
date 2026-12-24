@@ -35,6 +35,7 @@
     "src/server/core/js/proto-keys.ts",
     "src/server/core/json/wire-json.ts",
     "src/server/core/ports/kernel-host-ports.ts",
+    "src/server/core/text/sql-tokens.ts",
     "src/server/core/text/unicode-tokens.ts",
     "src/server/core/url/path-shape.ts",
     "src/server/evidence-provenance.ts",
@@ -106,6 +107,7 @@
     "src/server/kernel/causal/effects/private-read-custody.ts",
     "src/server/kernel/causal/effects/read-disclosure-effect.ts",
     "src/server/kernel/causal/effects/retained-read-effect.ts",
+    "src/server/kernel/causal/effects/sql-containment.ts",
     "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
     "src/server/kernel/causal/entity-binding.ts",
     "src/server/kernel/causal/entity-request-custody.ts",
@@ -153,9 +155,11 @@
     "src/server/kernel/fact-graph/bounded-json-walk.ts",
     "src/server/kernel/fact-graph/builder.ts",
     "src/server/kernel/fact-graph/index.ts",
+    "src/server/kernel/fact-graph/jsonrpc-batch-veto-scope.ts",
     "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
     "src/server/kernel/fact-graph/predicates.ts",
     "src/server/kernel/fact-graph/text-codecs.ts",
+    "src/server/kernel/fact-graph/typed-error-code.ts",
     "src/server/kernel/fact-graph/types.ts",
     "src/server/kernel/index.ts",
     "src/server/kernel/invariants/baseline-disclosure.ts",
@@ -329,6 +333,7 @@
     "src/server/kernel/support/evidence-binding.ts",
     "src/server/kernel/support/fetch-cors-safelist.ts",
     "src/server/kernel/support/field-scope-membership.ts",
+    "src/server/kernel/support/file-boundary-vfs-sensor.ts",
     "src/server/kernel/support/first-sight.ts",
     "src/server/kernel/support/followed-login-bounce.ts",
     "src/server/kernel/support/forgery-plane-drift.ts",
@@ -533,6 +538,7 @@
     "src/server/protocol/operation-stamp.ts",
     "src/server/protocol/operation-types.ts",
     "src/server/protocol/query-filter-term.ts",
+    "src/server/protocol/request-state-effect.ts",
     "src/server/protocol/typed-denial-envelope.ts",
     "src/server/retry-governor.ts",
     "src/server/safe-regex.ts",
@@ -687,6 +693,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -728,6 +735,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -769,6 +777,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -810,6 +819,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -850,6 +860,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -882,11 +893,20 @@
     {
       "file": "src/server/core/http/crud-methods.ts",
       "reasons": [
-        "re_export_target"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/support/missing-authentication-anon-carriers.ts::re-export"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -933,6 +953,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -974,6 +995,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -1248,6 +1270,10 @@
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
@@ -1263,6 +1289,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -1398,6 +1425,16 @@
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/core/text/sql-tokens.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
       ]
     },
     {
@@ -2075,6 +2112,16 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/causal/effects/sql-containment.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
+      ]
+    },
+    {
       "file": "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
       "reasons": [
         "kernel_directory"
@@ -2392,6 +2439,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
@@ -2410,6 +2458,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
@@ -2445,6 +2494,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
@@ -2480,6 +2530,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
@@ -2518,6 +2569,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
@@ -2556,6 +2608,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
@@ -2591,6 +2644,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
@@ -2672,6 +2726,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
@@ -2706,6 +2761,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
@@ -2728,7 +2784,6 @@
       ],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
@@ -2746,6 +2801,19 @@
         "src/server/kernel/fact-graph/builder.ts::re-export",
         "src/server/kernel/fact-graph/predicates.ts::re-export",
         "src/server/kernel/fact-graph/types.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/kernel/fact-graph/jsonrpc-batch-veto-scope.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -2803,6 +2871,25 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/fact-graph/typed-error-code.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
@@ -2888,6 +2975,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -4357,7 +4445,9 @@
         "verifyAuthBypassReceipt"
       ],
       "reachableFrom": [
-        "src/server/proof-receipt.ts::verifyReceipt"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -4579,6 +4669,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
@@ -4640,6 +4731,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -4887,6 +4979,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -4965,6 +5058,14 @@
       "reachableFrom": [
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/file-boundary-vfs-sensor.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/first-sight.ts",
@@ -5085,6 +5186,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -5124,6 +5226,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -5378,6 +5481,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -5430,6 +5534,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -5567,6 +5672,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -5855,6 +5961,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -5968,6 +6075,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
@@ -6016,6 +6124,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -6281,6 +6390,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -6330,6 +6440,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -7053,6 +7164,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -7117,6 +7229,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
@@ -7236,6 +7349,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -7416,6 +7530,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -7427,6 +7542,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -7483,6 +7599,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
@@ -8249,13 +8366,35 @@
       ]
     },
     {
+      "file": "src/server/protocol/request-state-effect.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
       "file": "src/server/protocol/typed-denial-envelope.ts",
       "reasons": [
         "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {

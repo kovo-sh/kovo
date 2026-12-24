@@ -453,6 +453,9 @@ export function windowGrantVetoes(
       owner,
       i.probeExchange,
     )
+  // S1-RK4: a strictly in-window inert grant-object read (`inertGrantObjectRead` only) by a non-prober re-scopes no one.
+  const inWindow = cv.before(w.anchor, ex) && !sameObject && !proberIssued(ex, i.probeExchange)
+  if (inWindow && TPR.inertGrantObjectRead(ex, f, ctx())) return false
   if (!cv.before(ex, w.anchor))
     return (
       (!cv.before(w.anchor, ex) ||

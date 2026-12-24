@@ -15,7 +15,7 @@
  * {@link brokerPreProbeParentWitness} sends that same parent-collection pair strictly BEFORE a write probe, so the
  * round's own probe (never re-sent) is judged with it. F2: {@link ensureParentCollectionWitness} brokers the one other
  * structural candidate, the probe's parent collection (the segments above its concrete id, whether that id is the leaf or
- * sits right before one trailing action segment, query dropped), as a safe `GET` pair (owner first, then member) when the resolver names no dominance pair (`no_denial_witnesses` /
+ * sits right before one trailing action segment, scoping query kept), as a safe `GET` pair (owner first, then member) when the resolver names no dominance pair (`no_denial_witnesses` /
  * `no_witness_for_probe_persona`) or none on an ancestor-prefix read (`sibling_path_not_prefix`); the resolver's
  * `collection_read_gate` then re-checks the listing names the probe's id.
  *
@@ -39,6 +39,7 @@ import type {
   LiveDynamicDenialWitness,
 } from '../../../inline/live-dynamic-role-premises.ts'
 import { isConcreteIdValue } from '../../../inline/role-premise-coverage.ts'
+import { withParentCollectionQuery } from '../../parent-collection-query.ts'
 import type { RbacMemberAlivePort } from '../../prove-rbac-cutover-wiring.ts'
 import { dominancePairScopeOf } from '../../prove-rbac-dominance-pair.ts'
 import { sendWithinBudget } from '../../prove-rbac-witness-plumbing.ts'
@@ -305,9 +306,9 @@ function isIdSegment(segment: string | undefined): boolean {
 }
 
 /**
- * The probe's parent collection: the path above its concrete id, the query dropped, where that id is the leaf
- * (`/api/items/it_7` -> `/api/items`) or sits right before one trailing non-id segment (`/api/items/it_7/<tail>` ->
- * `/api/items`, whatever the tail spells); else `null` (no such id, or no segment left above it). Structural only: the
+ * The probe's parent collection: the path above its concrete id, where that id is the leaf (`/api/items/it_7` ->
+ * `/api/items`) or sits right before one trailing non-id segment (`/api/items/it_7/<tail>` -> `/api/items`, whatever
+ * the tail spells), with the probe's scoping query kept (`withParentCollectionQuery`); else `null` (no such id, or no segment left above it). Structural only: the
  * resolver re-checks what the pair proves about the probe.
  */
 function parentCollectionOf(pathAndQuery: string): string | null {
@@ -315,7 +316,10 @@ function parentCollectionOf(pathAndQuery: string): string | null {
   const at = wire.indexOf('?')
   const path = (at < 0 ? wire : wire.slice(0, at)).split('/').filter(seg => seg !== '')
   const idAt = isIdSegment(path.at(-1)) ? path.length - 1 : path.length - 2
-  return idAt > 0 && isIdSegment(path[idAt]) ? `/${path.slice(0, idAt).join('/')}` : null
+  const item = path[idAt]
+  if (idAt <= 0 || item === undefined || !isIdSegment(item)) return null
+  const query = at < 0 ? '' : wire.slice(at + 1)
+  return withParentCollectionQuery(`/${path.slice(0, idAt).join('/')}`, query, item)
 }
 
 function parentOutcomeCounter(o: ParentWitnessOutcome): string {

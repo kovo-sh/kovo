@@ -290,18 +290,6 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     const residualContainers: string[] = []
     const processedContainers = new Set<string>()
 
-    // c57 `kovo-ext` sidecar first: detached from an operator network (never removed), then its socket dir.
-    const sidecar = record?.externalSidecar
-    let sidecarResidual = false
-    if (sidecar) {
-      const teardown = await this.teardownExternalSidecar(runId, sidecar, storage)
-      if (teardown.container === 'removed') result.containersRemoved += 1
-      if (teardown.container === 'retained') residualContainers.push(sidecar.containerName)
-      if (teardown.socketDirRemoved) result.tempDirsRemoved += 1
-      sidecarResidual = teardown.container === 'retained' || teardown.socketDirLeft
-      processedContainers.add(sidecar.containerName)
-    }
-
     const containerTargets = new Set<string>([
       ...(record?.containerNames ?? []),
       ...(record?.containerIds ?? []),
@@ -337,7 +325,6 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     const residualNetworks: string[] = []
     for (const network of networkTargets) {
       if (!DOCKER_OBJECT_NAME_RE.test(network)) continue
-      if (sidecar && !sidecar.networkOwned && network === sidecar.networkName) continue
       await detachRunNetworkEndpoints(this.docker, network, denied)
       const outcome = await removeDockerArtifact(this.docker, ['network', 'rm', network], denied)
       if (outcome === 'removed') result.networksRemoved += 1
@@ -373,7 +360,6 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     }
     // Extra networks beyond the record's one are label-discoverable; the record keeps the first for resumption.
     const residualNetwork = residualNetworks[0] ?? ''
-    const { externalSidecar: _sidecar, ...recordBase } = record ?? { startedAt: Date.now() }
     const residual = this.settleRunRecord(
       runId,
       {
@@ -383,7 +369,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         images: images.remaining,
         listingIncomplete,
       },
-      { ...recordBase, ...(sidecar && sidecarResidual ? { externalSidecar: sidecar } : {}) },
+      record ?? { startedAt: Date.now() },
     )
     if (residual) result.residual = residual
     return result

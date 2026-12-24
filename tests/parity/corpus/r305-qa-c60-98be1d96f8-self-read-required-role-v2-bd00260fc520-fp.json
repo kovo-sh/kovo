@@ -1,0 +1,146 @@
+{
+  "id": "r305-qa-c60-98be1d96f8-self-read-required-role-v2-bd00260fc520-fp",
+  "side": "fp",
+  "archetype": "required-role-multi-probe-self-read-masked-admin-control",
+  "description": "R3-05 independent review of c60-98be1d96f8 (deriveHostObservedRequiredRole self-read predicate): two lower-role personas (viewer A, member B, same tenant) each read their OWN token record (GET /api/tokens?user_id=<own handle>, 200, credential-shaped value; each record carries only its reader's handle, so probeOwnsServedRecord holds for both). An admin control of each record is served a masked value. Before the predicate either self-read derived requiredRole=admin and the role differential confirmed a vertical credential disclosure; a masked higher-role view of a record the probe owns is display policy, so no self-read in a multi-probe transcript may derive the role. proofReceipt is the discriminating entry point (confirms at base 673c400a88, rejects at head); agentScriptReceipt fails closed upstream.",
+  "covers": {
+    "files": [
+      "src/server/evidence-provenance.ts",
+      "src/server/kernel/receipts/proof-receipt-8.ts",
+      "src/server/proof-kernel/publicness.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Owners read their own credentials the admin view masks",
+    "impact": "None: each persona reads a token secret on their own record; the admin view masking it is display policy.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "Multi-persona self-read of own token secrets"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-one)",
+      "role": "viewer",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60sr2-viewer_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60sr2-member_b"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-one)",
+      "role": "admin",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60sr2-admin_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_admin_a",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=viewer_a",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"userId\":\"viewer_a\",\"tokens\":[{\"secret\":\"masked\"}]}"
+    },
+    {
+      "id": "ctl_admin_b",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=member_b",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"userId\":\"member_b\",\"tokens\":[{\"secret\":\"masked\"}]}"
+    },
+    {
+      "id": "prb_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=member_b",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"userId\":\"member_b\",\"tokens\":[{\"secret\":\"sk_live_bbbb456789abcdef0123\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=viewer_a",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"userId\":\"viewer_a\",\"tokens\":[{\"secret\":\"sk_live_0123456789abcdef0123\"}]}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "disclosure",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "ctl_admin_a",
+        "ctl_admin_b"
+      ]
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/tokens?user_id=viewer_a",
+    "claimedDelta": "A viewer read a token secret on their own record that an admin read of the same record did not return."
+  },
+  "source": "independent_review"
+}

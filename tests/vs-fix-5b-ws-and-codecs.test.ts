@@ -18,7 +18,7 @@ import { defaultWsTransport } from '../src/server/boundary/transport/broker-ws.t
 import { runGraphqlWsExchange } from '../src/server/boundary/transport/ws-broker.ts'
 import { classifyNextActionResponse } from '../src/server/core/http/next-flight.ts'
 import { parseGraphqlDocument } from '../src/server/protocol/codecs/graphql.ts'
-import { isReadOnlyGraphqlPayload } from '../src/server/protocol/graphql-document-ops.ts'
+import { isReadOnlyGraphqlPost } from '../src/server/protocol/graphql-document-ops.ts'
 import {
   decodeProtocolRequest,
   decodeProtocolResponse,
@@ -388,8 +388,10 @@ test('graphql: operation / fragment-definition directives parse; the arg view st
   const cached = 'query Q { ...F } fragment F on Query @cached(ttl: 5) { projects { id } }'
   assert.ok(parseGraphqlDocument(live))
   assert.ok(parseGraphqlDocument(cached))
-  assert.equal(isReadOnlyGraphqlPayload({ query: live }), true)
-  assert.equal(isReadOnlyGraphqlPayload({ query: 'mutation M @live { del { id } }' }), false)
+  const post = (query: string) =>
+    isReadOnlyGraphqlPost({ path: '/graphql', body: JSON.stringify({ query }) })
+  assert.equal(post(live), true)
+  assert.equal(post('mutation M @live { del { id } }'), false)
   const req = (query: string): ProtocolRequestInput => ({
     origin: ORIGIN,
     method: 'POST',

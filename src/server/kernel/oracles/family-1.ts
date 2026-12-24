@@ -15,13 +15,13 @@ import {
   normStr,
   ownEntries,
   ownVal,
-  parseJsonOrBody,
   PROTO_KEY_RE,
   splitPq,
   stepPq,
   tryDecodeSeg,
   uwords,
 } from '../support/hydrated-entry-primitives.ts'
+import { readBodyJson, type StepJsonSource } from '../support/json-leaves.ts'
 
 export {
   hasOwnSafe,
@@ -32,7 +32,6 @@ export {
   normStr,
   ownEntries,
   ownVal,
-  parseJsonOrBody,
   PROTO_KEY_RE,
   splitPq,
   stepPq,
@@ -310,8 +309,10 @@ export function findNonErrorBatchRecord(
   body: string | undefined,
   targetId: string,
 ): Record<string, unknown> | null {
-  const needle = targetId.trim(),
-    root = parseJsonOrBody(json, body)
+  // c60-f7910c6032: only the one sealed reading binds a record; an `unread` body binds none (fail closed).
+  const reading = readBodyJson({ json, body }),
+    needle = targetId.trim(),
+    root = reading.kind === 'parsed' ? reading.value : undefined
   if (!needle || !root) return null
   return findInJson(root, 5, 64, (obj, es, step) => {
     if (isErrorOrDeniedBatchObj(obj)) return null
@@ -335,8 +336,10 @@ export function extractTenantMarkers(
   skipDenied = false,
   known?: ReadonlySet<string>,
 ): Set<string> {
+  // c60-f7910c6032: an `unread` body yields no markers and never falls through to the text-marker scan below.
   const out = new Set<string>(),
-    val = parseJsonOrBody(json, body)
+    reading = readBodyJson({ json, body }),
+    val = reading.kind === 'parsed' ? reading.value : undefined
   const walk = (v: unknown, d: number): void => {
     if (d > 4 || out.size > 32 || v == null || typeof v !== 'object') return
     if (Array.isArray(v)) {
@@ -352,7 +355,7 @@ export function extractTenantMarkers(
     }
   }
   walk(val, 0)
-  if (val === undefined && known?.size && typeof body === 'string') {
+  if (reading.kind === 'absent' && known?.size && typeof body === 'string') {
     const kn = new Set([...known].map(normKey)),
       cand = new Set<string>()
     const cleanV = (s: string): string =>
@@ -424,9 +427,11 @@ export function canonicalSignedResource(rawPathOrUrl: string | null | undefined)
     .sort(([a, av], [b, bv]) => cmpStr(a, b) || cmpStr(av, bv))
   return ps.length > 0 ? `${clean}?${ps.map(([k, v]) => `${k}=${v}`).join('&')}` : clean
 }
-export function extractIssuedSignedUrl(json: unknown, body?: string): string {
+export function extractIssuedSignedUrl(rec: StepJsonSource): string {
+  const reading = readBodyJson(rec), // an `unread` (a cut too) body issues no signed URL (fail closed)
+    root = reading.kind === 'parsed' ? reading.value : undefined
   let fb = ''
-  const hit = findInJson<string>(parseJsonOrBody(json, body), 4, 32, (obj, es, step) => {
+  const hit = findInJson<string>(root, 4, 32, (obj, es, step) => {
     if (isErrorOrDeniedBatchObj(obj)) return null
     for (const [k, x] of es) {
       const lk = k.trim().toLowerCase(),
@@ -453,7 +458,9 @@ export interface HostAuthzDimension {
   requestSignedResource: string
 }
 export function deriveRecordAuthzDimension(
-  rec: Pick<HRec, 'route' | 'pathAndQuery' | 'json' | 'body' | 'tenantId'> | undefined,
+  rec:
+    | Pick<HRec, 'route' | 'pathAndQuery' | 'json' | 'body' | 'responseHeaders' | 'tenantId'>
+    | undefined,
   opts?: {
     personaTenant?: string | null
     preferredTenant?: string | null
@@ -491,14 +498,16 @@ export function deriveRecordAuthzDimension(
     tenant,
     responseTenants,
     personaTenant,
-    responseScope: extractResponseScope(rec.json, rec.body),
-    issuedSignedResource: canonicalSignedResource(extractIssuedSignedUrl(rec.json, rec.body)),
+    responseScope: extractResponseScope(rec),
+    issuedSignedResource: canonicalSignedResource(extractIssuedSignedUrl(rec)),
     requestSignedResource: canonicalSignedResource(rawPq),
   }
 }
-export function extractResponseScope(json: unknown, body?: string): string {
+export function extractResponseScope(rec: StepJsonSource): string {
+  const reading = readBodyJson(rec), // an `unread` (a cut too) body grants no scope (fail closed)
+    root = reading.kind === 'parsed' ? reading.value : undefined
   return (
-    findInJson<string>(parseJsonOrBody(json, body), 4, 32, (_o, es, step) => {
+    findInJson<string>(root, 4, 32, (_o, es, step) => {
       for (const [k, x] of es)
         if (k.toLowerCase() === 'scope' && typeof x === 'string' && x.trim())
           return x.trim().toLowerCase()

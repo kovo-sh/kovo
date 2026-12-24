@@ -88,6 +88,7 @@ function orchestrator(f: Facts) {
     openFrontier: () => ({ tier0Open: f.tier0Open ?? leads(3) }),
     unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
+      redirected_writes: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: [],
       untouchedDirs: [],
@@ -135,7 +136,8 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
     })
     const expected =
       'left=$1.50 (75%) / 500s active_children=2 idle_worker_slots=0 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
-      'confirmed=3 (authz=1 non_authz=2) tier0_open=3 source_modules=1/4 route_ledger=unbound'
+      'confirmed=3 (authz=1 non_authz=2) tier0_open=3 source_modules=1/4 dirs_touched=0/0 ' +
+      'route_ledger=unbound redirected_writes=0 verbs_sent=unbound'
     assert.equal(root.hostFacts(), expected)
     assert.equal(root.hostFacts(), expected, 'same facts render byte-identically')
   })
@@ -183,7 +185,10 @@ describe('C49 6A (b) / C87 M2: raw frontier facts ride the footer and the spill,
       tier0Open: [],
       modules: { inspected: 3, total: 4, dirsTouched: 0, dirsTotal: 0 },
     })
-    assert.match(h.root.hostFacts(), / tier0_open=0 source_modules=3\/4 route_ledger=unbound$/)
+    assert.match(
+      h.root.hostFacts(),
+      / tier0_open=0 source_modules=3\/4 dirs_touched=0\/0 route_ledger=unbound /,
+    )
     assert.deepEqual(await acceptAndSpill(h), [])
   })
 })
@@ -349,7 +354,7 @@ const obligation = (o: { tier: 0 | 1; kind: string; attempts: number; i: number 
   method: 'GET',
   pathTemplate: `/api/o${o.i}`,
   oracleFamily: 'idor',
-  handlerRef: o.kind === 'sink_hypothesis' ? `src/h${o.i}.ts` : null,
+  handlerRef: null,
   parentKey: null,
 })
 
@@ -387,8 +392,8 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
       ...Array.from({ length: 11 }, (_, i) =>
         obligation({ tier: 0, kind: 'blackbox_frontier', attempts: 0, i }),
       ),
-      obligation({ tier: 1, kind: 'sink_hypothesis', attempts: 2, i: 20 }),
-      obligation({ tier: 1, kind: 'sink_hypothesis', attempts: 0, i: 21 }),
+      obligation({ tier: 1, kind: 'attempt', attempts: 2, i: 20 }),
+      obligation({ tier: 1, kind: 'attempt', attempts: 0, i: 21 }),
     ]
     const summary = () =>
       ({
@@ -416,7 +421,6 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     const footer = appended(seen, 2)
     assert.match(footer, / proves_run=2 \(authz=1 non_authz=1\)/)
     assert.doesNotMatch(footer, /active_children=|tier0_open=/)
-    assert.equal(footer.includes('unprobed_sink_leads'), false)
     assert.doesNotMatch(footer, EXIT_NUDGE)
     for (const gone of [
       'root.finish.reflection.no_confirmed',

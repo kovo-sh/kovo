@@ -15,7 +15,11 @@
  * tainted, the live surface exposes no `addInitScript`, and a lease opened before any mint stays unarmed.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
+import {
+  browserExecTestHost,
+  sealedLoad,
+  settleBrowserExecRoundWithRenderSweep,
+} from './helpers/browser-exec-causal-host.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -44,7 +48,6 @@ import { withLiveWitnessEntry } from '../src/server/verify/coding-prove/prove-br
 import {
   captureRenderSweepTwinsBeforeWrite,
   mintBrowserExecNonce,
-  settleBrowserExecRoundWithRenderSweep,
   type BrowserExecRenderSweep,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import type { RenderSweepBrowserPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
@@ -339,6 +342,15 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
     )
     assert.deepEqual(out.receipt?.['navigationIds'], ['r1:1:live:1', 'r1:1:sweep:control'])
     assert.deepEqual(out.receipt?.['exchangeIds'], ['ex-3'])
+  })
+
+  test('a third persona viewer pairs with its OWN pre-write twin and confirms; a twin fired pre-write rejects', async () => {
+    const personas = ['alice', 'bob', 'carol']
+    const { out, visits } = await liveRound('carol', 1, undefined, { personas })
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.deepEqual(visits, [FEED, FEED], 'one pre-write twin per distinct viewer (bob, carol)')
+    const fired = await liveRound('carol', 1, undefined, { personas, twin: 'fired' })
+    assert.equal(fired.out.confirmed, false)
   })
 
   test("same-principal execution (the writer's own live page) never confirms", async () => {

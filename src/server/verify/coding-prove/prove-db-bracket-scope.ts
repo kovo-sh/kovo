@@ -61,6 +61,7 @@ import type { CausalArm } from './prove-arm-plan.ts'
 import type { ArmDispatch } from './prove-arm-sandwich.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import type { LabPlantPersona } from '../../runtime/lab/lab-db-plant-startup.ts'
+import { boundSnapshotPort } from './prove-db-universe-port.ts'
 import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
@@ -201,10 +202,6 @@ export const actorUnresolved = (
 ): boolean =>
   plane.unresolvedParties.includes(actor) ||
   plane.unresolvedParties.includes(canonicalPersonaId(actor))
-
-/** The bound snapshot port of the run (`null`: no lab DB, nothing is bracketed). */
-export const boundSnapshotPort = (core: ProveHostCore) =>
-  core.dbSnapshots.kind === 'bound' ? core.dbSnapshots : null
 
 function sealedRowsOf(rows: readonly PersonaPlantedRow[] | undefined) {
   return (rows ?? []).flatMap(r => sealedPlantedRowOf(r) ?? [])
@@ -392,7 +389,7 @@ export async function locatedTargetsOf(
   signal: AbortSignal,
   gate: CanaryLocateGate,
 ): Promise<LocatedTarget[]> {
-  const port = boundSnapshotPort(core)
+  const port = boundSnapshotPort(core, state)
   const round = roundCanariesOf(core, state)
   const canaries = gate.kind === 'fresh_only' ? round.filter(c => c.planted === null) : round
   if (port === null || canaries.length === 0) return []
@@ -448,7 +445,7 @@ export function buildLiveDbBracketScope(
   round: RoundState,
   located: readonly DbRowTarget[],
 ): Pick<DbBracketScope, 'targets' | 'ownership'> | null {
-  if (boundSnapshotPort(core) === null || round.explore) return null
+  if (boundSnapshotPort(core, round) === null || round.explore) return null
   const targets = claimedTargets([...plantedTargetsOf(core), ...located])
   return { targets, ownership: { personas: roundLabPersonasOf(core) } }
 }

@@ -6,10 +6,11 @@ import { isAbsolute, resolve } from 'node:path'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { describeSignInObservation, parseSignInObservation, signInObservationFix } from './persona-sign-in-observed.mjs'
 import { clerkTestAddress, createClerkUser, newClerkPassword, personaClerk, registerLabSignIn } from './lab-clerk.mjs'
+import { readLabSignIn } from './lab-idp.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import {
-  duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInEmail, sentCredentialKey,
+  duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInName, sentCredentialKey,
 } from './persona-duplicates.mjs'
 import { personaCoverage, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { personaTestReport, removeEach, subject } from './persona-test-output.mjs'
@@ -34,6 +35,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 const SECRET_KINDS = Object.freeze(['login', 'cookie', 'bearer', 'header'])
 const LOGIN_ADAPTERS = Object.freeze(['browser_session', 'json'])
+/** `sso`: through the lab's sign-in provider; `form`: the app's own form, even for an account the provider also has. */
+const SIGN_IN_VIA = Object.freeze(['sso', 'form'])
 const PRIVILEGES = Object.freeze(['viewer', 'member', 'editor', 'admin', 'owner'])
 /** The server caps a persona secret at 4096 characters; the prompt buffer holds that many 4-byte characters. */
 const SECRET_PROMPT_BYTES = 4 * 4096 + 1
@@ -124,7 +127,8 @@ export function pickPersona(detail, project, ref) {
 
 const describe = p => {
   const plan = p.entitlement === null ? '' : `, subscribed to ${p.entitlement.price} (${p.entitlement.status})`
-  return `${p.handle} (${p.authKind}${p.tenantRef ? `, tenant ${p.tenantRef}` : ''}${plan})`
+  const by = p.signInWith === 'username' ? ' by username' : ''
+  return `${p.handle} (${p.authKind}${by}${p.tenantRef ? `, tenant ${p.tenantRef}` : ''}${plan})`
 }
 
 /** The last sign-in check in one word. @param {import('./persona-scan.mjs').PersonaSignIn} signIn */
@@ -172,7 +176,7 @@ export function cmdPersonaList(ctx, flags, positionals) {
 /** The same `persona add` the agent ran, with `--secret-prompt`, for the user to run in their own terminal. */
 function userPromptCommand(ctx, flags, project) {
   const parts = ['persona', 'add', '--project', project.projectId]
-  for (const name of ['handle', 'kind', 'email', 'login-url', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
+  for (const name of ['handle', 'kind', 'email', 'username', 'login-url', 'sign-in-via', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
     'verify-path']) {
     if (flags[name] !== undefined) parts.push(`--${name}`, userShellQuote(ctx, String(flags[name])))
   }
@@ -223,7 +227,7 @@ function addExample(flags) {
     case 'header':
       return `${who} --kind header --header-name X-Api-Key --verify-path /<signed-in page> --secret-prompt`
     default:
-      return `${who} --kind login --email alice@example.com --secret-prompt`
+      return `${who} --kind login ${flags.username === undefined ? '--email alice@example.com' : '--username alice'} --secret-prompt`
   }
 }
 
@@ -256,7 +260,7 @@ function checkAddFlags(flags) {
     if (flags['secret-stdin'] || flags['secret-prompt']) {
       throw usage('--storage-state holds the signed-in session: drop --secret-stdin/--secret-prompt.', example)
     }
-    for (const name of ['email', 'login-url', 'adapter', 'header-name']) {
+    for (const name of ['email', 'username', 'login-url', 'sign-in-via', 'adapter', 'header-name']) {
       if (flags[name] !== undefined) throw usage(`--${name} does not apply to --storage-state.`, example)
     }
     return 'storage_state'
@@ -264,9 +268,14 @@ function checkAddFlags(flags) {
   if (!SECRET_KINDS.includes(flags.kind)) {
     throw usage(`--kind must be one of ${SECRET_KINDS.join('|')} (or pass --storage-state <file>).`, example)
   }
-  const loginOnly = ['email', 'login-url', 'adapter']
+  const loginOnly = ['email', 'username', 'login-url', 'sign-in-via', 'adapter']
   if (flags.kind === 'login') {
-    if (!flags.email) throw usage('--kind login needs --email (the account to sign in as).', example)
+    if (flags.email !== undefined && flags.username !== undefined) {
+      throw usage('Use either --email or --username: the one the app\'s sign-in form asks for.', example)
+    }
+    if (!flags.email && !flags.username) {
+      throw usage('--kind login needs the account to sign in as: --email, or --username when the app signs in by username.', example)
+    }
     const loginUrl = flags['login-url']
     if (loginUrl !== undefined && !(URL.canParse(loginUrl) && ['http:', 'https:'].includes(new URL(loginUrl).protocol))) {
       throw usage(`--login-url must be the sign-in page's absolute URL (got "${loginUrl}"). Pass it only when the sign-in `
@@ -275,6 +284,13 @@ function checkAddFlags(flags) {
     }
     if (flags.adapter !== undefined && !LOGIN_ADAPTERS.includes(flags.adapter)) {
       throw usage(`--adapter must be ${LOGIN_ADAPTERS.join(' or ')}.`, example)
+    }
+    const via = flags['sign-in-via']
+    if (via !== undefined && !SIGN_IN_VIA.includes(via)) {
+      throw usage("--sign-in-via must be sso (the lab's sign-in provider) or form (the app's own sign-in form).", example)
+    }
+    if (via === 'sso' && flags.adapter === 'json') {
+      throw usage('--sign-in-via sso signs in with a browser: drop --adapter json.', example)
     }
   } else {
     for (const name of loginOnly) {
@@ -323,6 +339,24 @@ export async function personaLab(ctx, home, project) {
 async function labClerk(ctx, home, project) {
   const lab = await personaLab(ctx, home, project)
   return lab === null ? { kind: 'none' } : personaClerk(home, lab.name, lab.repo)
+}
+
+/**
+ * Whether a login account signs in through the lab's sign-in provider: as `--sign-in-via` says, else when
+ * `signIn.accounts` of the lab file lists its email (what that provider signs in). `signInVia` is what the server stores:
+ * the account's own `provider` there, else `sso` for whichever the sign-in page leads to.
+ * @param {Parameters<typeof personaLab>[0]} ctx @param {Record<string, any>} flags @param {string} home
+ * @param {PersonaProject} project @returns {Promise<{ kind: 'no' }
+ *   | { kind: 'asked' | 'listed', signInVia: 'sso' | import('./lab-idp.mjs').SignInKind }>}
+ */
+async function viaSignInProvider(ctx, flags, home, project) {
+  const asked = flags['sign-in-via']
+  if (asked === 'form' || flags.adapter === 'json') return { kind: 'no' }
+  const lab = await personaLab(ctx, home, project)
+  const signIn = lab === null ? null : readLabSignIn(lab.repo)
+  const account = signIn?.kind === 'on' ? signIn.accounts.find(a => a.email === flags.email) : undefined
+  if (asked === undefined && account === undefined) return { kind: 'no' }
+  return { kind: asked === undefined ? 'listed' : 'asked', signInVia: account?.provider ?? 'sso' }
 }
 
 /** A Playwright `storageState.json` export, sent as-is; its contents never reach an error message. */
@@ -410,6 +444,8 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     }
     // A Clerk test address: Kovo's sign-in answers its email-code step with Clerk's fixed development code.
     const email = flags['create-in-clerk'] ? clerkTestAddress(flags.email) : flags.email
+    // The server keeps the sign-in name in `email`, whichever it is; `signInWith` marks a username.
+    const signInName = flags.username === undefined ? { email } : { email: flags.username, signInWith: 'username' }
     const roleLabel = flags.role ?? flags.privilege ?? ''
     const base = {
       requestId: randomUUID(), projectId: project.projectId, handle: flags.handle, roleLabel,
@@ -419,6 +455,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     let created
     /** @type {string | null} */
     let sentKey = null
+    const viaProvider = kind === 'login' ? await viaSignInProvider(ctx, flags, resolveHome(ctx, flags.dir), project) : { kind: /** @type {const} */ ('no') }
     if (kind === 'storage_state') {
       const storageState = readStorageState(ctx, flags['storage-state'])
       created = await rpcCall(ctx, conn, 'registerBrowserSessionPersona', { ...base, storageState, ...verifyPath })
@@ -436,7 +473,8 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
           [{ text: 'The user runs this in their own terminal', command }])
       }
       const loginConfig = {
-        adapter: flags.adapter ?? 'browser_session', email,
+        adapter: flags.adapter ?? 'browser_session', ...signInName,
+        ...(viaProvider.kind === 'no' ? {} : { signInVia: viaProvider.signInVia }),
         ...(flags['login-url'] === undefined ? {} : { loginUrl: flags['login-url'] }), ...verifyPath,
       }
       const input = {
@@ -469,8 +507,11 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const test = `kovo persona test ${persona.handle} --project ${project.projectId}`
     const clerkUser = clerk.kind === 'clerk' && flags['create-in-clerk'] ? clerkUserNote(clerk, email) : ''
     const noRole = roleLabel.trim() === '' ? ' It has no role label: --privilege or --role sets one.' : ''
+    const provider = viaProvider.kind === 'listed'
+      ? ` Kovo signs it in through the lab's ${viaProvider.signInVia === 'sso' ? '' : `${viaProvider.signInVia} `}sign-in provider, `
+        + 'because `signIn.accounts` in .kovo/lab.json lists it.' : ''
     const message = `Added persona ${describe(persona)} to project ${project.projectId}.${duplicateSentence(persona.handle, duplicate)}`
-      + `${noRole}${clerkUser} Check that it signs in: ${test}`
+      + `${noRole}${clerkUser}${provider} Check that it signs in: ${test}`
     return emit('ok', message, data,
       [...duplicateFix(persona.handle, duplicate, project.projectId), { text: 'Check that the persona signs in', command: test }])
   })
@@ -503,21 +544,27 @@ const TOKEN_ACCOUNTS = '"Token accounts for an API that ignores cookies" in '
   + 'https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md'
 
 /**
- * Whether Kovo's browser signed in and only the checked page answered 401: the server opens that page (and so reports its
- * status) only after the sign-in step succeeded, and a sign-in that failed on a step carries what the browser saw there.
- * @param {SignInCheck} check @param {PersonaView} persona
+ * What the checked page refused after Kovo signed in: the `session` (401: it may not read the browser's), or this
+ * `account` (403: it knows who asks and says no). `none`: the sign-in itself failed, or nothing proves it worked. The
+ * server opens that page (and so reports its status) only after the sign-in step succeeded, and a sign-in that failed on a
+ * step carries what the browser saw there. A stored credential (cookie, header, imported session) never signed in here.
+ * @param {SignInCheck} check @param {PersonaView} persona @returns {'none' | 'session' | 'account'}
  */
-function signedInButPageRefused(check, persona) {
-  if (persona.authKind !== 'login' || persona.adapter !== 'browser_session' || persona.accountKey === null) return false
-  if (check.httpStatus !== 401 || (check.outcome !== 'expired' && check.outcome !== 'rejected')) return false
+function refusedAfterSignIn(check, persona) {
+  if (persona.authKind !== 'login' || persona.accountKey === null) return 'none'
   const seen = check.signIn
-  return seen === null || (seen.step === 'completion' && seen.errorResponses.length === 0
+  const signedIn = seen === null || (seen.step === 'completion' && seen.errorResponses.length === 0
     && seen.httpStatus !== null && seen.httpStatus >= 200 && seen.httpStatus < 300)
+  if (!signedIn) return 'none'
+  if (check.httpStatus === 403 && check.outcome === 'rejected')
+    return persona.adapter === 'browser_session' || persona.adapter === 'json' ? 'account' : 'none'
+  const unread = check.httpStatus === 401 && (check.outcome === 'expired' || check.outcome === 'rejected')
+  return unread && persona.adapter === 'browser_session' ? 'session' : 'none'
 }
 
 /**
  * The next step for a failed sign-in, from the server's outcome alone: only an explicit refusal of the credentials
- * (`rejected`: HTTP 401/403 or a signed-out status) points at the secret; the rest name what else to check first.
+ * (`rejected`, unless {@link refusedAfterSignIn}) points at the secret; the rest name what else to check first.
  * @param {string} outcome @param {PersonaView} persona
  */
 function signInNextStep(outcome, persona) {
@@ -567,7 +614,7 @@ function signInRemediation(outcome, persona, handles, projectId, retry) {
  * @typedef {{ outcome: string, origin: string | null, path: string | null, httpStatus: number | null,
  *   retryAfterSec: number | null, signIn: import('./persona-sign-in-observed.mjs').SignInObservation | null }} SignInCheck
  *   `path` and `httpStatus`: the check page and its own status, null when it was never opened (a sign-in that failed first
- *   has its page and status in `signIn`); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
+ *   has its page and status in `signIn`); `outcome` is the server's, or `page_refused` ({@link refusedAfterSignIn} `account`); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
  * @typedef {import('./persona-test-output.mjs').Said & { facts: string | null }} SignInWords
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
@@ -583,18 +630,21 @@ const unopenedCheck = outcome =>
   ({ outcome, origin: null, path: null, httpStatus: null, retryAfterSec: null, signIn: null })
 
 /**
- * The verdict of a persona whose sign-in email another persona already has: Kovo asks for no sign-in, which would only
- * spend the app's own sign-in limit. Null for any other persona. {@link withDuplicate} adds the account and the fix.
+ * The verdict of a persona whose sign-in email or username another persona already has: Kovo asks for no sign-in, which
+ * would only spend the app's own sign-in limit. Null for any other persona. {@link withDuplicate} adds the account and the fix.
  * @param {PersonaView[]} personas @param {PersonaView} persona @returns {SignInVerdict | null}
  */
 function knownRepeat(personas, persona) {
-  if (!repeatsSignInEmail(personas, persona)) return null
+  if (!repeatsSignInName(personas, persona)) return null
   return { status: 'error', check: unopenedCheck('duplicate'), say: handles => {
     const facts = `Kovo did not sign ${handles.join(', ')} in, because the project already has `
       + (handles.length === 1 ? 'this account.' : 'these accounts.')
     return { message: facts, fixes: [], facts }
   } }
 }
+
+/** How long the server may take: a sign-in check signs in twice when one sign-in cannot tell the session headers. */
+const SIGN_IN_CHECK_RPC_TIMEOUT_MS = 180_000
 
 /**
  * Sign in as one persona on the server and say its verdict (`ok` signed in; `inconclusive` looked like anonymous;
@@ -613,7 +663,7 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
     result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
       projectId: project.projectId, personaId: persona.id,
       ...(flags.origin === undefined ? {} : { origin: normalizeOrigin(flags.origin) }), ...(path === undefined ? {} : { path }),
-    })
+    }, { timeoutMs: SIGN_IN_CHECK_RPC_TIMEOUT_MS })
   } catch (error) {
     // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
     if (!(error instanceof RpcServerError)) throw error
@@ -681,7 +731,19 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
       fixes: signInObservationFix(signIn, handles, project.projectId) ?? [], facts: null,
     }) }
   }
-  if (signedInButPageRefused(check, persona)) {
+  const refused = refusedAfterSignIn(check, persona)
+  if (refused === 'account') {
+    // The server's hint for a 403 blames the credentials, which the finished sign-in proved right.
+    return { status: 'error', check: { ...check, outcome: 'page_refused' }, say: handles => ({
+      message: `${subject(handles)} signed in; ${where} refused ${handles.length === 1 ? 'this persona' : 'these personas'} `
+        + '(likely the role), so the sign-in page and the secret are not the problem.',
+      fixes: [{
+        text: `Test a page this role may open: ${testAgain(handles)} --verify-path /<path>`, command: null,
+      }],
+      facts: null,
+    }) }
+  }
+  if (refused === 'session') {
     return { status: 'error', check, say: handles => ({
       message: `${subject(handles)} signed in, but ${where} refused the session (${check.outcome}).${observed}${saw} `
         + 'The API may not read the browser session and take only a token in a header, so the sign-in page and the secret are '
@@ -778,8 +840,8 @@ async function checkInTurn(ctx, personas, known, check) {
 /**
  * `kovo persona test <handle|id>... [--origin <url>] [--verify-path <path>]`: check that each named persona signs in.
  * The answer groups the personas that share an outcome and its advice (persona-test-output.mjs), with the wait of a
- * rate-limited one in its entry's `rateLimit`. A persona whose sign-in email another one has is reported as its duplicate
- * without a sign-in.
+ * rate-limited one in its entry's `rateLimit`. A persona whose sign-in email or username another one has is reported as its
+ * duplicate without a sign-in.
  */
 export function cmdPersonaTest(ctx, flags, positionals) {
   return agentCommand(ctx, flags, 'persona test', async agentEmit => {

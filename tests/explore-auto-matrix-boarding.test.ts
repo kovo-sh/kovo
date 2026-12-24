@@ -63,7 +63,7 @@ after(() => {
 
 const row = (path: string, verdict: ExploreAutoMatrixRow['verdict']): ExploreAutoMatrixRow => ({
   owner: 'a',
-  replay: { trigger: 'canary_bytes' },
+  replay: { trigger: 'canary_bytes', headers: {} },
   url: `${TARGET}${path.replace(':id', '5')}`,
   endpoint: `GET ${TARGET}${path}`,
   verdict,
@@ -175,6 +175,7 @@ describe('kovo-run explore: confirmed auto-matrix receipts board like a --prove 
       scratchDir,
       signal: ac.signal,
       admitTurn: () => true,
+      admitsWork: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,
@@ -204,7 +205,6 @@ describe('kovo-run explore: confirmed auto-matrix receipts board like a --prove 
         terminal: {
           provesAuthz: 0,
           provesNonAuthz: 0,
-          unprobedSinkLeads: 0,
           tier0Open: 0,
           personaAuthDegradedActive: 0,
           wireIndexFrames: 0,

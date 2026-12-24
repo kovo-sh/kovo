@@ -31,7 +31,9 @@ import {
   SANDBOX_PROBE_ARGS, SANDBOX_PROBE_TIMEOUT_MS, checkHostUserns, judgeChromiumSandbox, readSandboxProbe, sandboxEngine,
 } from './sandbox-userns.mjs'
 import { CLI_VERSION, IMAGE_TAG_RE, compareVersions, imagesForTag, installSource, serverPin } from './version.mjs'
-import { ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope } from './server-pin.mjs'
+import {
+  ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope, errorFixes,
+} from './server-pin.mjs'
 import {
   DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, mintPairingLink, normalizeServerUrl, resolveHome,
   writeSession, TOKEN_RE,
@@ -184,19 +186,21 @@ export function localLabConsent(home) {
 }
 
 /**
- * Write the consent overlay and recreate the `kovo` service through the normal `kovo up` path (same tag, port and
- * bind), waiting for /health. Callers invoke it only when the running server lacks the opt-in, so it runs once.
- * @returns {Promise<{ kind: 'enabled' } | { kind: 'failed', reason: string }>}
+ * Write the consent overlay and recreate the `kovo` service through the normal `kovo up` path (the image this CLI
+ * pins, same port and bind), waiting for /health. Callers invoke it only when the running server lacks the opt-in, so it
+ * runs once. A tag an older CLI saved is not passed on: after a reinstall it would name a server this CLI refuses.
+ * @returns {ReturnType<import('./lab-network.mjs').EnableLocalLab>}
  */
 export async function enableLocalLab(ctx, home) {
   writeAtomic(stackPaths(home).localLab, renderLocalLabFile())
   try {
-    await startStack(ctx, { json: true, dir: home, tag: resolveStackConfig(ctx, home).tag })
+    await startStack(ctx, { json: true, dir: home })
     return { kind: 'enabled' }
   } catch (error) {
     const hint = error instanceof CliError && error.hint ? ` ${error.hint}` : ''
     const message = String(error?.message ?? error).replace(/\.$/, '')
-    return { kind: 'failed', reason: redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`) }
+    const reason = redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`)
+    return { kind: 'failed', reason, fixes: errorFixes(error) }
   }
 }
 
@@ -262,7 +266,11 @@ export function managedEngineError(result) {
   const reason = result.kind === 'restart_required'
     ? 'Windows needs a restart to finish preparing the sandbox.'
     : redactText((result.kind === 'missing' ? result.plan : result.reason) ?? 'Kovo could not start its sandbox engine.')
-  return new CliError(reason, { hint: 'Run `kovo setup --json` to finish preparing the sandbox.' })
+  const command = 'kovo setup --json'
+  return new CliError(reason, {
+    hint: `Run \`${command}\` to finish preparing the sandbox.`,
+    remediation: [{ code: 'sandbox_not_ready', message: 'Finish preparing the sandbox', command }],
+  })
 }
 
 /** Kovo VM dashboard forwards established per stack config (QEMU drops them when the VM restarts). */
@@ -272,7 +280,7 @@ const vmPublished = new WeakMap()
  * The engine a stack command drives. On the Kovo VM the dashboard port is also forwarded from host 127.0.0.1 into
  * the guest (idempotent), so `http://127.0.0.1:<port>` works after every VM (re)start, as with a native engine.
  */
-async function stackRuntime(ctx, config) {
+export async function stackRuntime(ctx, config) {
   const runtime = await engineRuntime(ctx, config)
   if (runtime.engine !== VM_ENGINE) return runtime
   let published = vmPublished.get(config)

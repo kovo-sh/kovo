@@ -14,6 +14,7 @@ import type {
   LabExtPlaneCapturePort,
   LabRunExtServicesBinding,
 } from '../src/server/runtime/lab/lab-run-ext-services.ts'
+import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 
@@ -33,7 +34,7 @@ const unread = (): never => assert.fail('the bind never reads capture planes')
 const planeCaptures: LabExtPlaneCapturePort = {
   smtp: { list: () => [], get: unread, extractLinks: () => [], telemetry: unread },
   http: { exchanges: () => [], exchange: unread, telemetry: unread },
-  sensors: { envelope: unread, status: unread, telemetry: unread, watchSecret: unread },
+  sensors: { envelopeFor: unread, status: unread, telemetry: unread, watchSecret: unread },
   oidc: { signedSnapshot: unread, read: unread },
 }
 
@@ -45,7 +46,7 @@ function binding(): { binding: LabRunExtServicesBinding; closes: () => number } 
       endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
       canonical: [],
       planeCaptures,
-      attachSensors: async () => undefined,
+      sensorJournal: testRunSensorJournal(),
       close: async () => {
         closes += 1
       },

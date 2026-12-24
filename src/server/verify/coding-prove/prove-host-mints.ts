@@ -416,6 +416,24 @@ function sqlBreakoutOptOf(raw: unknown): SqlBooleanBreakout | undefined {
   return Object.fromEntries(fields) as SqlBooleanBreakout
 }
 
+/**
+ * The host's P38 second-create witness canary, drawn like the owner seed it stands beside (same strict-field `format`).
+ * Its own `prg_witness` ledger kind keeps it out of every owner seed selection; no `kovo.mint(kind)` names it.
+ */
+export function mintPrgWitnessCanary(
+  state: RoundState,
+  usedPlaintexts: Set<string>,
+  format: ProveCanaryFormat | undefined,
+): string {
+  const bytes = canarySecretBytesOf('victimCanary', format)
+  const prefix = format ? '' : 'kovo_tc'
+  const plaintext = mintUniqueSecret(prefix, usedPlaintexts, state, format, undefined, bytes)
+  const handle = format ? plaintext : mintHandle(plaintext)
+  state.mints.set(handle, { handle, kind: 'prg_witness', plaintext })
+  state.canaries.push({ handle, kind: 'prg_witness', plaintext, ...(format ? { format } : {}) })
+  return handle
+}
+
 /** The sandbox `kovo.mint(kind, opts?)` entry point (+ typed `kovo.mint.*` methods) bound to one round's state and plaintext ledger. */
 export function roundMintApi(
   core: ProveHostCore,

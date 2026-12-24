@@ -175,6 +175,8 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
   const importPaths = new ImportPathResolver(new Set(fileIdByPath.keys()))
   const resolver = new CallResolver()
   const allCalls: IndexedCall[] = []
+  const callableNames = new Set<string>()
+  for (const f of parsed) for (const d of f.defs) if (d.callable === 1) callableNames.add(d.name)
 
   for (const f of parsed) {
     const fid = fileIdByPath.get(f.relPath)!
@@ -212,6 +214,10 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
     }
     counts.defs += f.defs.length
     for (const c of f.calls) {
+      // A bare-name argument is a callback reference only if it can name a callable; the rest are data (`req`, `id`).
+      if (c.nodeType === 'arg_ref' && c.receiverKind === 'none' && !callableNames.has(c.callee))
+        continue
+      counts.calls++
       const cid = c.callerLocalId === null ? null : ids[c.callerLocalId]!
       const info = insCall.run(
         fid,
@@ -233,7 +239,6 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
         receiverName: c.receiverName,
       })
     }
-    counts.calls += f.calls.length
     for (const h of f.headerRefs) {
       const did = ids[h.defLocalId]!
       insHref.run(did, h.role, h.head, h.via, h.line)

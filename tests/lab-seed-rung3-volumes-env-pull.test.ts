@@ -23,6 +23,7 @@ import type {
   LaunchLabServiceParams,
   LaunchedLabService,
 } from '../src/server/runtime/lab/lab-runner-types.ts'
+import { newLabLaunchProfile } from '../src/server/runtime/lab/lab-launch-profile.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   createSeedLabPort,
@@ -175,6 +176,8 @@ describe('lab env keys', () => {
 /** Exposes the protected launch so the real wiring (provision → run → inspect → diagnose → remove) runs end to end. */
 class LaunchProbe extends LabRunner {
   launch(params: LaunchLabServiceParams): Promise<LaunchedLabService> {
+    const profile = newLabLaunchProfile({ fsSentinelMount: undefined, bootOrigins: new Map() })
+    this.launchProfiles.set(params.runId, profile)
     return this.launchServiceContainer(params)
   }
 }
@@ -310,7 +313,7 @@ describe('kovo seed pin image pull', () => {
       supervisor: {
         docker: () => Promise.reject(new Error('observePin never drives the supervisor')),
         ownerExtraLabels: () => ({}),
-        teardownExternalSidecar: () => Promise.reject(new Error('no sidecar')),
+        removeContainerOutcome: () => Promise.reject(new Error('no container')),
       },
     }
     const signal = AbortSignal.timeout(4000)

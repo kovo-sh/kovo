@@ -313,7 +313,8 @@ export function otherLedgerWrites(
 export type CausalKisCore = Pick<ProveHostCore, 'kernel' | 'kernelSnapshots' | 'onCounter'>
 
 /**
- * C95-S1E: the ONE live `kernel.evaluateCausalProof` call site. Every evaluation, confirmed AND rejected, hands its exact
+ * C95-S1E: the ONE verdict-bearing live `kernel.evaluateCausalProof` call site (`preparations/browser-exec.ts` reads the
+ * pure kernel once more, only to plan a re-arm). Every evaluation, confirmed AND rejected, hands its exact
  * request + result to the run's KIS tap (a replayable `schemaVersion: 2` capsule); the tap never alters the verdict.
  */
 export function evaluateCausalProofWithKis(
@@ -423,25 +424,25 @@ async function armSmallDomainTransition(
   return { kind: 'armed_small_domain', request }
 }
 
-/** K6 inside the intra-tenant RBAC settlement: not its claim, a named producer miss, or the kernel's verdict. */
+/** K6 inside the intra-tenant RBAC settlement: not its claim, a named producer miss, or the armed kernel request. */
 export type RbacSmallDomainK6 =
   | { readonly kind: 'not_applicable' }
   | { readonly kind: 'unarmed'; readonly reason: string }
   | {
-      readonly kind: 'settled'
-      readonly result: CausalProofFacadeResult
+      readonly kind: 'armed'
+      readonly request: SmallDomainTransitionRequest
       /** The exchanges the request cites as the owner's create, baseline, probe and readback. */
       readonly exchangeIds: readonly string[]
     }
 
 /**
  * Gap 2A W2 (M4c): the intra-tenant RBAC settlement's K6 arm. A same-tenant served write of an owner's entity carrying
- * no 128-bit delta mint is planned by `planSmallDomainTransition` and settled on `evaluateCausalProofWithKis` ONLY on
+ * no 128-bit delta mint is planned by `planSmallDomainTransition` and armed for `evaluateCausalProofWithKis` ONLY on
  * its outranked-peer `bound_denial` role-differential custody (a recorded same-tenant peer the host order ranks above
  * the actor on the probe's own request, cited as the `role_denied` control): a collaborative toggle that peer was also
  * served rejects in the kernel (`control_not_denied`). A cross-tenant owner or a mint-bearing write is not this claim.
  */
-export async function settleRbacSmallDomainK6(
+export async function armRbacSmallDomainK6(
   core: ProveHostCore,
   state: RoundState,
   claim: CausalDeltaClaim,
@@ -462,12 +463,10 @@ export async function settleRbacSmallDomainK6(
       const { request } = arming
       if ('crossTenant' in request || request.entitlement.peer.kind !== 'bound_denial')
         return { kind: 'unarmed', reason: 'role_differential_unbound' }
-      const result = evaluateCausalProofWithKis(core, request)
-      core.onCounter?.('coding_prove.rbac.small_domain_k6_settled')
       const { create, ownerBefore, ownerAfter } = request.effect
       return {
-        kind: 'settled',
-        result,
+        kind: 'armed',
+        request,
         exchangeIds: [create, ownerBefore, request.probe, ownerAfter],
       }
     }
@@ -476,6 +475,15 @@ export async function settleRbacSmallDomainK6(
       throw new TypeError(`unknown causal arming ${JSON.stringify(unreachable)}`)
     }
   }
+}
+
+/** Settle an armed RBAC K6 request on `evaluateCausalProofWithKis` (counted once per judgment). */
+export function judgeRbacSmallDomainK6(
+  port: CausalKisCore,
+  request: SmallDomainTransitionRequest,
+): CausalProofFacadeResult {
+  port.onCounter?.('coding_prove.rbac.small_domain_k6_settled')
+  return evaluateCausalProofWithKis(port, request)
 }
 
 /**

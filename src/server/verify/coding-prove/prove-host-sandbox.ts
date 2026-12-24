@@ -115,7 +115,8 @@ import {
 } from './prove-diff.ts'
 import { resolveBindSetup } from './prove-bind-setup.ts'
 import { kovoProveApi } from './prove-prove-api.ts'
-import { protocolStateDiffAfterControl } from './oracles/protocol-state.settle.ts'
+import { protocolStateDiffAfterControl } from './preparations/protocol-state.ts'
+import { armPostProbeReadControl, observesBeforeProbe } from './prove-read-observe.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
 import { canonicalCrossSitePortOf } from './prove-fork-cross-site.ts'
 import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
@@ -138,12 +139,8 @@ import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.t
 import { assertNoStringifiedPathSegment } from './prove-url-literal-segments.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
 import { chainPlaneBindPortsOf } from './prove-chain-plane-capture.ts'
-import {
-  assertCanonicalUniverse,
-  exploreForkStateOf,
-  newRoundForkLedger,
-  runInFork,
-} from './prove-fork-universe.ts'
+import { assertCanonicalUniverse, exploreForkStateOf, runInFork } from './prove-fork-universe.ts'
+import { newRoundForkLedger } from './prove-fork-round-ledger.ts'
 import { roundSessionPlan } from './prove-round-session-plan.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
@@ -227,7 +224,10 @@ export function openRoundSandbox(
   sessionSeq: number,
   round: 0 | 1 | 2,
   /** Proof rounds pass their `oracle` (explore rounds have none): it decides `kovo.settle` lease yielding. */
-  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'caller' | 'settlementSource'> &
+  input: Pick<
+    ProofScriptInput,
+    'args' | 'mode' | 'stateSnapshot' | 'caller' | 'settlementSource' | 'bracketPeer'
+  > &
     Partial<Pick<ProofScriptInput, 'oracle'>>,
   usedPlaintexts: Set<string>,
   notes: Map<string, ProveScriptNote>,
@@ -285,6 +285,7 @@ export function openRoundSandbox(
     retryAfter: roundRetryAfterPolicyOf(round, input),
     ...(input.settlementSource === undefined ? {} : { settlementSource: input.settlementSource }),
   }
+  state.dbRowSnapshots.nominatedPeer = input.bracketPeer ?? null
   // Every script callback a `kovo.*` bridge runs later (on the host queue) enters the realm only through `scope.call`:
   // a watchdog-bounded trampoline compiled before any script ran, so the script function is never bound, read or
   // awaited on the host stack (`Function.prototype.bind` alone reads a script `length` / `name` getter). A realm object
@@ -553,6 +554,8 @@ export function openRoundSandbox(
     isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
     record: c => diffCalls.push(c),
     afterControl: control => protocolStateDiffAfterControl(sendCore, state, input, control),
+    observesBeforeProbe: () => observesBeforeProbe(usedPlaintexts),
+    afterProbe: probe => armPostProbeReadControl(sendCore, state, probe),
     crossSite: {
       kind: 'bound',
       hasOrigin: () => crossSiteClosers.length > 0,

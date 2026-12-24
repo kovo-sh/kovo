@@ -97,10 +97,14 @@ export function nearestImageWarning(pin) {
     : null
 }
 
-/** Why the started image is not the pin: an explicit `--tag` or a KOVO_IMAGE override, named so the user can drop it. */
-function overrides(ctx, config) {
+/**
+ * Why the started image is not the pin: this command's own `--tag` or a KOVO_IMAGE override, named so the user can drop
+ * it. The tag a past start saved in `kovo-cli.json` is nobody's choice and is never named.
+ */
+function overrides(ctx, config, flags) {
   const named = []
-  if (config.tag !== config.pin.tag) named.push(`--tag ${config.tag}`)
+  const tag = String(flags.tag ?? '').trim()
+  if (tag !== '' && tag !== config.pin.tag) named.push(`--tag ${tag}`)
   const envImage = String(ctx.env.KOVO_IMAGE ?? '').trim()
   if (envImage !== '' && envImage !== `${KOVO_IMAGE_REPOSITORY}:${config.pin.tag}`) named.push(`KOVO_IMAGE=${envImage}`)
   return named
@@ -125,12 +129,21 @@ export class ServerMismatchError extends CliError {
     const cause = named.length
       ? ` ${named.join(' and ')} ${named.length > 1 ? 'override' : 'overrides'} the pin: drop it (unset KOVO_IMAGE / omit --tag), then run \`${command}\`.`
       : ` Run \`${command}\` to pull the pinned image and recreate the server.`
-    super(`${describeSubject(subject, check.running)}, but this CLI pins ${describePin(check.pin)}.${cause}`)
+    super(`${describeSubject(subject, check.running)}, but this CLI pins ${describePin(check.pin)}.${cause}`, {
+      remediation: [{ code: 'server_image_mismatch', message: 'Run the server image this CLI pins', command }],
+    })
     this.check = check
     this.subject = subject
-    this.remediation = [{ code: 'server_image_mismatch', message: 'Run the server image this CLI pins', command }]
   }
 }
+
+/**
+ * The commands that resolve `error`, as onboarding remediation: a refused server or an engine that is not ready names
+ * its own; any other error none.
+ * @param {unknown} error @returns {{ text: string, command: string }[]}
+ */
+export const errorFixes = error =>
+  error instanceof CliError ? error.remediation.map(({ message, command }) => ({ text: message, command })) : []
 
 /** @param {CheckedSubject} subject @param {RunningServer} running */
 function describeSubject(subject, running) {
@@ -158,13 +171,14 @@ async function inspectLabels(ctx, config, ref, what) {
 /**
  * Refuse a local (just pulled or already present) server image that is not the pinned one, BEFORE `compose up`
  * starts it: a refused image is never started and the previous server, if any, keeps running.
- * @param {object} ctx @param {{ tag: string, pin: ServerPin, kovoImage: string }} config @param {{ dir?: string }} flags
+ * @param {object} ctx @param {{ pin: ServerPin, kovoImage: string }} config
+ * @param {{ dir?: string, tag?: string }} flags
  * @returns {Promise<Extract<ServerCheck, { kind: 'match' }>>}
  */
 export async function assertImagePin(ctx, config, flags) {
   const check = checkServer(config.pin, await inspectLabels(ctx, config, config.kovoImage, 'image'))
   if (check.kind === 'match') return check
-  throw new ServerMismatchError(check, { kind: 'image', image: config.kovoImage }, overrides(ctx, config), serverFixCommand(flags.dir))
+  throw new ServerMismatchError(check, { kind: 'image', image: config.kovoImage }, overrides(ctx, config, flags), serverFixCommand(flags.dir))
 }
 
 /** Read the running `kovo` container's image labels. @returns {Promise<RunningServer>} */
@@ -177,13 +191,13 @@ async function readRunningServer(ctx, config) {
 
 /**
  * Refuse a running server that is not the pinned image. Called right after `docker compose up` recreated the stack.
- * @param {object} ctx @param {{ tag: string, pin: ServerPin }} config @param {{ dir?: string }} flags
+ * @param {object} ctx @param {{ pin: ServerPin }} config @param {{ dir?: string, tag?: string }} flags
  * @returns {Promise<Extract<ServerCheck, { kind: 'match' }>>}
  */
 export async function assertServerPin(ctx, config, flags) {
   const check = checkServer(config.pin, await readRunningServer(ctx, config))
   if (check.kind === 'match') return check
-  throw new ServerMismatchError(check, { kind: 'container' }, overrides(ctx, config), serverFixCommand(flags.dir))
+  throw new ServerMismatchError(check, { kind: 'container' }, overrides(ctx, config, flags), serverFixCommand(flags.dir))
 }
 
 /**
@@ -197,6 +211,18 @@ export function serverStatus(ctx, home) {
   const recorded = readState(home).server
   const samePin = recorded && JSON.stringify(recorded.pinned) === JSON.stringify(pinned)
   return { pinned, running: samePin ? recorded.running : null }
+}
+
+/**
+ * True when the server the last start left running is not the image this CLI pins, e.g. after a reinstall: setup and a
+ * lab boot then move it before they use it. Reads only the saved state, no Docker. A start that saved a tag but no
+ * verified server (an older CLI, or a start that failed half way) counts as outdated.
+ * @param {object} ctx @param {string} home @returns {boolean}
+ */
+export function serverOutdated(ctx, home) {
+  const { tag, server } = readState(home)
+  if (!server?.running) return Boolean(tag)
+  return checkServer(serverPin((ctx.installSource ?? installSource)()), server.running).kind === 'mismatch'
 }
 
 /** The `kovo.agent/v1` error envelope for a refused server, naming the pinned and running versions. */

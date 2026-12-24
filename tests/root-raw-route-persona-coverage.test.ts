@@ -206,6 +206,7 @@ function rootOf(routes: RouteCoverageFacts) {
 }
 
 const OPEN: RouteCoverageFacts = {
+  redirected_writes: [],
   unprovedLive2xxOps: [],
   routeStrataGaps: [],
   untouchedDirs: [],
@@ -226,7 +227,7 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
     assert.match(footer, /^left=\$1\.50 \(75%\) \/ 480s /)
     assert.match(
       footer,
-      / unprobed_routes=2 unprobed_write_routes=1 notfound_only_routes=1 prove_thrash_max=31\(GET \/api\/x\/:id idor\)$/,
+      / unprobed_routes=2 unprobed_write_routes=1 redirected_writes=0 verbs_sent=unbound notfound_only_routes=1 prove_thrash_max=31\(GET \/api\/x\/:id idor\)$/,
     )
     assert.doesNotMatch(footer, /must|should|before finishing|continue/i, 'zero coaching prose')
 
@@ -237,7 +238,7 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
       remainingWallSec: 480,
       tier0Open: [],
       unprovedLive2xxOps: [],
-      unprobedWriteRoutes: ['POST /api/gamma'],
+      unprobedWriteRoutes: { total: 1, added: ['POST /api/gamma'], file: null },
       noWriteSiblingOps: [],
       observedReadOnlyIdRoutes: [],
       unprobedRouteFamilies: [],
@@ -245,6 +246,7 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
       routeCoverageFile: null,
       notFoundOnlyRoutes: OPEN.notFoundOnlyRoutes,
       thrashRoutes: OPEN.thrashRoutes.map(t => ({ ...t, unsentWriteSiblings: [] })),
+      repeatedRejectClasses: [],
     })
   })
 

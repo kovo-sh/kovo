@@ -432,7 +432,7 @@ test('.kovo/lab.json external services reach the ready result; a non-test mode o
   assert.deepEqual(config.readLabManifest(fixture(t).repo), {
     kind: 'manifest',
     externalServices: [],
-    buildHosts: [],
+    buildHosts: { kind: 'unrecorded' },
   })
 })
 
@@ -460,8 +460,8 @@ test('install guide: secrets only in .kovo/.env, the external-services ladder, E
       '**every service sets `"strict_scopes": true`**',
       'Stripe also needs `api_keys`',
       'A fake key that only Emulate accepts is not a secret',
-      'These two names answer only while a Kovo scan runs',
-      'must start without contacting them',
+      'They are up before the app starts and stay up with the lab',
+      'the app reaches them under these names',
       'stripe-node has no base-URL env var',
       '**Last resort: the real service in test mode.**',
       '`.kovo/lab.json`',

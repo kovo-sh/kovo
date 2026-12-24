@@ -28,6 +28,8 @@ import {
 } from './lab-boot.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { checkLabNetworksSealed, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
+import { LAB_MAIL_REPORT } from './lab-ext.mjs'
+import { prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
@@ -47,6 +49,10 @@ import { settleLabVendors } from './lab-vendors.mjs'
  *   LabRestoreInput
  */
 
+/** What a restart reports about images: it builds none (`--no-build`), so nothing was blocked, pulled, checked or learned. */
+const NOTHING_BUILT = Object.freeze({
+  fixes: [], blockedHosts: [], baseImageRegistries: [], credentialChecks: [], buildHosts: { kind: 'not_built' },
+})
 const REBOOT = 'Run `kovo lab boot --json` to boot the lab again'
 
 /** How long one host port check waits for 127.0.0.1 to accept. */
@@ -107,8 +113,7 @@ export function loopbackPortOpen(port) {
  */
 export async function labRestore(ctx, input) {
   /** @param {string} hint @returns {LabBootResult} */
-  const refused = hint =>
-    ({ kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint, blockedHosts: [], baseImageRegistries: [] })
+  const refused = hint => ({ kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint, ...NOTHING_BUILT })
   const manifest = readLabManifest(input.repo)
   if (manifest.kind === 'invalid')
     return refused(manifest.reason)
@@ -119,7 +124,7 @@ export async function labRestore(ctx, input) {
   // `compose up` re-reads the lab file: the Clerk keys the boot used again (never a new app).
   const clerk = storedLabClerk({ home: input.home, project: labProjectName(input.repo), repo: input.repo, vendors: vendors.vendors })
   if (clerk.kind === 'failed') return refused(clerk.reason)
-  const reports = [...vendors.vendors, ...signInReports(readLabSignIn(input.repo))]
+  const reports = [...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(readLabSignIn(input.repo))]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
   const result = await restoreLab(ctx, input, clerked)
   return scrubLabSecrets(scrubLabSecrets(result, readLabSecrets(input.repo), LAB_ENV_FILE), clerked.secrets, clerked.from)
@@ -134,8 +139,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   const { engine } = input
   const project = labProjectName(input.repo)
   const record = readLabRecord(input.home, project)
-  const fail = (stage, fixBy, services, hint) =>
-    ({ kind: 'failed', stage, fixBy, services, hint, blockedHosts: [], baseImageRegistries: [] })
+  const fail = (stage, fixBy, services, hint) => ({ kind: 'failed', stage, fixBy, services, hint, ...NOTHING_BUILT })
   if (record === null || record.restore === null)
     return fail('start', 'kovo', [], `Kovo has no record of how this lab was started. ${REBOOT}.`)
   const spec = record.restore
@@ -145,7 +149,6 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   // `compose up` re-reads the lab file, which may have changed since the boot: refuse what a boot refuses, on the same
   // base model a boot checks (without the egress override, whose gate service and out-network are Kovo's own).
-  const stdin = { input: Buffer.from(spec.override) }
   const hostRoot = resolve(input.repo)
   const composePath = join(hostRoot, ...spec.composeFile.split('/'))
   let text
@@ -164,6 +167,11 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   }
   const policy = validateLabCompose(model, { root: spec.root, hostRoot, project, text, shown: spec.composeFile })
   if (policy.kind === 'refused') return fail('validate', 'compose_file', policy.services, policy.hint)
+  // The lab's mail catcher and sign-in provider keep their records; only their image follows an updated Kovo.
+  const ext = await prepareLabExt(engine, project)
+  if (ext.kind === 'failed') return fail('start', 'kovo', [], ext.reason)
+  const override = withCurrentExtImage(spec.override, ext.place.image)
+  const stdin = { input: Buffer.from(override) }
   // `LAB_UP_ARGS` carries `--no-build`: a `build:` service added since the boot fails here (reboot builds it in the gate).
   const up = await lab(['-f', '-', ...LAB_UP_ARGS], stdin)
   if (up.code !== 0) {
@@ -208,10 +216,10 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   const ready = readyServices(await serviceStates(lab))
   // Committed vendor-key warnings belong to `kovo lab boot`, which reads the repo; a restart reuses the booted lab. The
   // restored lab runs the egress gate the boot recorded in its override.
-  const { attempts, warnings } = await runtimeEgressReport(lab, spec.override)
+  const { attempts, warnings } = await runtimeEgressReport(lab, override)
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
   const { origin, projectId } = record
   return {
-    kind: 'ready', origin, projectId, services: ready, externalServices, warnings, blockedHosts, baseImageRegistries: [], vendors,
+    kind: 'ready', origin, projectId, services: ready, externalServices, warnings, vendors, ...NOTHING_BUILT, blockedHosts,
   }
 }

@@ -8,7 +8,8 @@
 //   leaks    refuses the boot when a committable file under `.kovo/` contains a value of `.kovo/.env` (exact bytes, no
 //            secret-shape heuristics), or when git would commit `.kovo/.env` itself
 //   services reads the real external hosts the agent listed in `.kovo/lab.json` (test mode only), surfaced in the
-//            boot envelope, and its `buildHosts` (bare host names the image builds may reach, never the running lab)
+//            boot envelope, and its `buildHosts` (bare host names the image builds may reach, never the running lab;
+//            absent until the first image build, which Kovo then writes them from: `lab-build-hosts.mjs`)
 //   vendors  warns (never refuses) when a committable repo env file holds a value shaped like a live vendor key
 //            (documented prefixes of the vendors Emulate fakes), naming file:line and the variable, never the value,
 //            unless the lab already overrides the variable as the warning asks (`.kovo/.env`, or after compose
@@ -30,10 +31,11 @@ import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
  * @typedef {{ name: string, host: string, mode: 'test' }} ExternalService a real third-party host the lab app calls
  *   (step 2 of the external-services ladder); `mode` is always `test`: live keys are never allowed in a lab
  * @typedef {{ name: string, value: string }} LabSecret one `NAME=value` entry of `.kovo/.env`
- * @typedef {{ kind: 'prepared', secrets: LabSecret[], externalServices: ExternalService[], buildHosts: string[],
- *   warnings: LabWarning[] } | { kind: 'refused', hint: string }} LabRepoPreflight `buildHosts`: hosts only the image
- *   builds may reach (`.kovo/lab.json`), never the running lab
- * @typedef {{ kind: 'manifest', externalServices: ExternalService[], buildHosts: string[] }
+ * @typedef {{ kind: 'unrecorded' } | { kind: 'recorded', hosts: string[] }} RecordedBuildHosts `.kovo/lab.json`
+ *   `buildHosts`: hosts only the image builds may reach, never the running lab; `unrecorded` while the file has no such key
+ * @typedef {{ kind: 'prepared', secrets: LabSecret[], externalServices: ExternalService[], buildHosts: RecordedBuildHosts,
+ *   warnings: LabWarning[] } | { kind: 'refused', hint: string }} LabRepoPreflight
+ * @typedef {{ kind: 'manifest', externalServices: ExternalService[], buildHosts: RecordedBuildHosts }
  *   | { kind: 'invalid', reason: string }} LabManifest
  */
 
@@ -146,7 +148,7 @@ function readLabEnv(repo) {
  */
 export function readLabManifest(repo) {
   const file = hostPath(repo, LAB_MANIFEST)
-  if (!isFile(file)) return { kind: 'manifest', externalServices: [], buildHosts: [] }
+  if (!isFile(file)) return { kind: 'manifest', externalServices: [], buildHosts: { kind: 'unrecorded' } }
   const invalid = why => ({ kind: 'invalid', reason: `${LAB_MANIFEST} ${why}. Fix it, then retry.` })
   let parsed
   try {
@@ -167,11 +169,34 @@ export function readLabManifest(repo) {
       return invalid(`${at}.mode must be "test": a lab only uses real services with test-mode keys`)
     externalServices.push({ name: entry.name.trim(), host: entry.host.toLowerCase(), mode: 'test' })
   }
-  const hosts = parsed.buildHosts ?? []
+  if (parsed.buildHosts === undefined) return { kind: 'manifest', externalServices, buildHosts: { kind: 'unrecorded' } }
+  const hosts = parsed.buildHosts
   if (!Array.isArray(hosts)) return invalid('needs `buildHosts` to be an array of bare host names')
   for (const [i, host] of hosts.entries())
     if (!isHostName(host)) return invalid(`buildHosts[${i}] must be a bare host name such as downloads.example.com`)
-  return { kind: 'manifest', externalServices, buildHosts: [...new Set(hosts.map(h => h.toLowerCase()))].sort() }
+  const recorded = [...new Set(hosts.map(h => h.toLowerCase()))].sort()
+  return { kind: 'manifest', externalServices, buildHosts: { kind: 'recorded', hosts: recorded } }
+}
+
+/**
+ * Add the hosts a learning build used to `.kovo/lab.json` `buildHosts`, keeping that list and every other key as the file
+ * has them now (a build takes minutes, so it is read again: a host the user added or removed meanwhile stays so).
+ * @param {string} repo @param {string[]} learned
+ * @returns {{ kind: 'written', hosts: string[] } | { kind: 'failed', reason: string }} `hosts`: the whole list written
+ */
+export function recordBuildHosts(repo, learned) {
+  const manifest = readLabManifest(repo)
+  if (manifest.kind === 'invalid') return { kind: 'failed', reason: manifest.reason }
+  const recorded = manifest.buildHosts.kind === 'recorded' ? manifest.buildHosts.hosts : []
+  const hosts = [...new Set([...recorded, ...learned])].sort()
+  const file = hostPath(repo, LAB_MANIFEST)
+  try {
+    const current = isFile(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+    writeFileDurable(file, `${JSON.stringify({ ...current, buildHosts: hosts }, null, 2)}\n`, 0o644)
+  } catch (error) {
+    return { kind: 'failed', reason: `could not write ${LAB_MANIFEST} (${String(error?.message ?? error)}).` }
+  }
+  return { kind: 'written', hosts }
 }
 
 /** A host name with no scheme, path, port or credentials: what `new URL` keeps as the whole host. */

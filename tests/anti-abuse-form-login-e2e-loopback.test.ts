@@ -1,6 +1,6 @@
 /**
  * DJ-AFL S3b end-to-end (rung 1, $0, 127.0.0.1 loopback, no LLM): `anti_abuse_parity` settlement of a server-rendered
- * form login through the production chain: `settleAntiAbuseParityVariant` -> host form-login drive -> prove dispatch ->
+ * form login through the production chain: `missing_authentication` arm -> host form-login drive -> prove dispatch ->
  * seam send -> real `RequestBroker` -> `live-egress` -> `HostFactLog` -> unmodified `evaluateAntiAbuseParity`.
  *
  * The synthetic `app-a` login answers a wrong password with its `200` login page re-rendered and a valid one with
@@ -45,8 +45,7 @@ import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-a
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
-import { settleAntiAbuseParityVariant } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
-import type { RouteSettlementContext } from '../src/server/verify/coding-prove/oracle-module-contract.ts'
+import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   buildProveHostCore,
@@ -246,7 +245,7 @@ function liveProveCore(origin: string) {
   return { core, state, factLog, counters, recorded, teardown }
 }
 
-/** Run one twin: the script's template guess + control, then the production variant settlement. */
+/** Run one twin: the script's template guess + control, then the production arm settlement. */
 async function settleTwin(twin: Twin) {
   const { server, stats } = formLoginApp(twin)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -272,15 +271,8 @@ async function settleTwin(twin: Twin) {
     await login(PASSWORD, 'validControl')
     assert.equal(stats.staleTokenPosts, 0, 'the script arms pass the anti-forgery check')
     const postsBeforeSettle = stats.loginPosts
-    const ctx = {
-      core: h.core,
-      state: h.state,
-      input: { oracle: 'anti_abuse_parity', mode: 'credential_burst', script: '' },
-      usedPlaintexts: new Set<string>(),
-      plan: { route: { canonical: 'anti_abuse_parity' } },
-    } as unknown as RouteSettlementContext
-    const result = await settleAntiAbuseParityVariant(ctx)
-    assert.ok(result)
+    const input = { oracle: 'anti_abuse_parity', mode: 'credential_burst', script: '' }
+    const result = await settlePrepared(h.core, h.state, input)
     return { result, hostLoginPosts: stats.loginPosts - postsBeforeSettle, stats, ...h }
   } finally {
     h.teardown()

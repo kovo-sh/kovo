@@ -291,7 +291,7 @@ export function evaluatePrerequisiteOmission<
     arms: own[i]!.map(exchange => ({ exchange })),
     cited: own[i]!,
   }))
-  const readings = { ...H, responseMints, headerCarries }
+  const readings = { ...H, responseMints, responseLists: responseMints, headerCarries }
   const fresh = freshStateTokens(views, [], tr, values, readings)
   if (typeof fresh === 'string') return fail(fresh)
   const tok = runs.map(run => H.cleanStr(run.setup.token))

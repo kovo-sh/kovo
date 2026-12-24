@@ -19,7 +19,7 @@ import type {
 } from '../../kernel/oracles/protocol-state.ts'
 import {
   serialTwinRaceCustodyRequest,
-  type NonAuthzCustodyRequest,
+  type ProtocolCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
 import type { RaceExchangeRecord, RaceTranscript } from '../inline/race-twin-request-identity.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
@@ -53,7 +53,7 @@ export type RaceShapeGap =
 export type RaceShape =
   | {
       readonly kind: 'shaped'
-      readonly request: NonAuthzCustodyRequest
+      readonly request: ProtocolCustodyRequest
       readonly cited: readonly (RecordedRoundExchange | undefined)[]
     }
   /** The run has no recording fact log: host custody unavailable. */

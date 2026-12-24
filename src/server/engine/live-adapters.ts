@@ -26,6 +26,7 @@ import { runHostOrderClock } from '../runtime/lab/physical-sensor-envelope.ts'
 import { readExternalReportIntake } from '../discovery/external-report-intake.ts'
 import { readSeedManifestIntake } from './coding-swarm/seed-manifest-intake.ts'
 import { projectSpecOpenapiRowsOf } from './coding-swarm/served-openapi-ops.ts'
+import { phase0ServedSpecRowsOf } from './coding-swarm/phase0-served-spec-rows.ts'
 import { readFocusEndpointsIntake } from '../discovery/focus-endpoints-intake.ts'
 import {
   resolveProfilePoolForRole,
@@ -452,8 +453,11 @@ export function buildV9LiveSeam(
       externalReport: readExternalReportIntake(host.storage, run.id), // operator `--report`: staged on /kovo-shared
       seedManifest: readSeedManifestIntake(host.storage, run.id), // verified `--seed-manifest`: /kovo-shared
       focusEndpoints: readFocusEndpointsIntake(host.storage, run.id), // dev-only `--focus-endpoint`: Root brief
-      // project spec ops: /kovo-shared/openapi-routes.jsonl before turn 1
-      runtimeSpecRows: projectSpecOpenapiRowsOf(host.storage, run, [...approvedOrigins]),
+      // project spec + Phase-0 served spec ops: /kovo-shared/openapi-routes.jsonl before turn 1
+      runtimeSpecRows: [
+        ...projectSpecOpenapiRowsOf(host.storage, run, [...approvedOrigins]),
+        ...phase0ServedSpecRowsOf(host.storage, run.id, [...approvedOrigins]),
+      ],
       ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),
@@ -529,7 +533,7 @@ function bindLiveTurnDriver(
   horizon: ReturnType<typeof createStallCreditedRunTimeHorizon>,
   onEvent: SeamEventSink,
 ): V9SeamLlm {
-  const { graph: host, run, metrics, maxDurationMs, secrets } = session
+  const { graph: host, run, metrics, secrets } = session
   assertV9ModelConfigured(host.storage, run, host.profiles)
   // Dual-role routing: a `reasoning` conversation (`role` on every turn request) is admitted to the
   // distinct reasoning pool once, run-constant, under the registered reasoning USD ceiling.
@@ -548,7 +552,6 @@ function bindLiveTurnDriver(
         secrets,
         metrics,
         horizon,
-        maxDurationMs,
         turnTimeouts: host.config.turnTimeouts,
         ...deps,
         checkRunLimit: () => checkRunLimit(host, run.id, metrics, horizon.deadlineMs),

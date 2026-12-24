@@ -221,29 +221,34 @@ describe('UI-D: a token the sign-in answered with signs no write, and is still c
         const value = ${JSON.stringify(value)}.replace(${JSON.stringify(value.split(' ').at(-1))}, token.split(' ').at(-1))
         await say('orders', write('/api/orders', '{}', { ...json, '${header}': value }))
         form.remove()`
-      const PEER = value.startsWith('Basic') ? 'Basic YmVhOm90aGVyLWtleQ==' : 'peer-token-of-bea-1'
+      // A session token changes from one sign-in to the next: a second one is what proves the header.
+      const issued = value.split(' ').at(-1)!
+      const again = `${issued.slice(0, -4)}wxyz`
+      const reissued = value.replace(issued, again)
+      let signIns = 0
+      const mint = ({ json: body, body: raw, ...rest }: FlowAnswer): FlowAnswer => {
+        const swap = (text: string) => (signIns === 1 ? text : text.replaceAll(issued, again))
+        return raw === undefined
+          ? { ...rest, json: JSON.parse(swap(JSON.stringify(body))) }
+          : { ...rest, body: Buffer.from(swap(raw.toString())) }
+      }
       const app = await signInFlowApp(
         t,
         page(run, {
-          'POST /api/login': answer,
+          'POST /api/login': () => (signIns++, mint(answer)),
           'GET /api/profile': req => {
             const sent = req.headers[header.toLowerCase()]
-            if (sent === value) return { json: { email: ACCOUNT.email } }
-            return sent === PEER ? { json: { email: 'bea@lab.test' } } : { status: 401, json: {} }
+            if (sent === value || sent === reissued) return { json: { email: ACCOUNT.email } }
+            return { status: 401, json: {} }
           },
         }),
       )
-      const issued = new Map([[header === 'Authorization' ? header : header.toLowerCase(), PEER]])
-      const captured = await session(app.origin, {
-        verifyPath: '/api/profile',
-        peers: {
-          issuedOn: () => [{ account: 'bea@lab.test', headers: issued }],
-          withdraw: () => {},
-        },
-      })
-      assert.deepEqual(app.writes, ['POST /api/login'])
-      assert.deepEqual(app.seen, ['orders=refused'])
-      assert.ok(captured.includes(value.replace('Bearer ', '')), captured)
+      const captured = await session(app.origin, { verifyPath: '/api/profile' })
+      assert.ok(app.writes.length > 0 && app.writes.every(write => write === 'POST /api/login'))
+      assert.ok(app.seen.length > 0 && app.seen.every(seen => seen === 'orders=refused'))
+      // A Bearer is a session after one sign-in; any other header after the pair, as the second one issued it.
+      const held = signIns === 1 ? value : reissued
+      assert.ok(captured.includes(held.replace('Bearer ', '')), captured)
     })
 })
 

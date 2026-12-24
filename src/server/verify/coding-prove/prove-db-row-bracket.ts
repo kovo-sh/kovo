@@ -52,7 +52,6 @@ import { peerControlArm } from './prove-control-first-arms.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
   actorUnresolved,
-  boundSnapshotPort,
   buildLiveDbBracketScope,
   dbBracketRequestOf,
   exchangesBetween,
@@ -61,10 +60,16 @@ import {
   locatedTargetsOf,
   norm,
   openDbBracketCursor,
+  originQuiesceOf,
   signRoundDbRead,
   sealedRoundLedgerOf,
   swapTargetSlot,
 } from './prove-db-bracket-scope.ts'
+import {
+  boundSnapshotPort,
+  sealRoundMutationWitness,
+  snapshotPortOn,
+} from './prove-db-universe-port.ts'
 import {
   bracketPeerOf,
   captureOn,
@@ -79,6 +84,7 @@ import {
   type AddressingHop,
 } from './prove-db-preseeded-target.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
+import type { HopDial } from './prove-fork-universe.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import {
@@ -259,7 +265,7 @@ export async function captureRoundDbSnapshot(
   phase: DbBracketPhase,
   signal: AbortSignal,
 ): Promise<HostDbRowSnapshotFact | null> {
-  const bound = boundSnapshotPort(core)
+  const bound = boundSnapshotPort(core, state)
   const ledger = state.dbRowSnapshots
   const scope = ledger.scope
   if (bound === null || scope === null) return null
@@ -348,7 +354,7 @@ function supersededScopeOf(
  * each adopted when an arm already sent that demand), then `s1PreProbe`. P27-KU1: an untagged authenticated write the
  * script may bind as its probe later opens the same bracket (`bracketOpenerOf`), and a later claimed probe hop, or a
  * later untagged write after a clean `4xx`, supersedes it (`supersededScopeOf`) under a new control generation
- * (`controlDemandKeyOf`). Any other hop, round or intent, an unbound port, or a hop addressing no single foreign
+ * (`controlDemandKeyOf`). Any other hop, round or intent, an unbound port, a fork-dialed hop (`snapshotPortOn`), or a hop addressing no single foreign
  * planted, located or pre-seeded (`preSeededTargetOf`) row only runs `arms`.
  */
 export async function bracketDbRowPreWindow(
@@ -359,10 +365,11 @@ export async function bracketDbRowPreWindow(
   arms: () => Promise<void>,
   dispatch: ArmDispatch<CausalArm>,
   plant: HopPlantProvenance,
+  dial: HopDial,
 ): Promise<DbWriteBracketOpening> {
   const intent = hopSettlementIntentOf(core, state, hop)
   if (intent.kind === 'tenancy' && intent.mode === 'read') {
-    await bracketDbRowReadPreWindow(core, state, hop, { signal, arms, dispatch, plant })
+    await bracketDbRowReadPreWindow(core, state, hop, { signal, arms, dispatch, plant, dial })
     return 'not_opened'
   }
   const opener = bracketOpenerOf(core, hop)
@@ -370,9 +377,9 @@ export async function bracketDbRowPreWindow(
   const open =
     opener === null ||
     state.explore ||
-    boundSnapshotPort(core) === null ||
     intent.kind !== 'tenancy' ||
-    isReplaySafeReadMethod(hop.method)
+    isReplaySafeReadMethod(hop.method) ||
+    snapshotPortOn(core, state, dial) === null
       ? 'blocked'
       : supersededScopeOf(state, opener)
   const eligible = opener !== null && open !== 'blocked'
@@ -403,7 +410,7 @@ export async function bracketDbRowPreWindow(
   const peerRow =
     planted === null || address === null || createdInRound
       ? null
-      : await discoverPeerRow(core, address, planted, hop.persona, signal)
+      : await discoverPeerRow(core, state, address, planted, hop.persona, signal)
   // Re-read after the awaits (locate, pre-seeded target and peer row discovery): a concurrent hop may have opened or replaced the bracket.
   const now = opener === null || address === null ? 'blocked' : supersededScopeOf(state, opener)
   if (
@@ -446,7 +453,13 @@ export async function bracketDbRowPreWindow(
   })
   const anon = anonDeleteControlArm(core, state, hop, decoded, onCounter)
   const arm: CausalArm = intent.mode === 'delete' ? anon : { ...anon, code: 'control_first_anon' }
-  const peer = bracketPeerOf(core, address, liveOwnedIn(state, ['s0PreControl']), hop.persona)
+  const peer = bracketPeerOf(
+    core,
+    address,
+    liveOwnedIn(state, ['s0PreControl']),
+    hop.persona,
+    state.dbRowSnapshots.nominatedPeer,
+  )
   const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
   const peerArm =
@@ -597,6 +610,9 @@ export async function armDbRowDiffRequest(
     return { kind: 'unarmed', reason: 'db_bracket_probe_unbracketed' }
   const signal = effectiveRoundSignal(state.signal)
   await captureRoundDbSnapshot(core, state, 's2PostProbe', signal)
+  sealRoundMutationWitness(core, state, probe.exchangeId, () =>
+    originQuiesceOf(core, state, scope.cursor),
+  )
   // CE-7: an autonomous replay never seals a row disappearance (a background job may have deleted it in the window).
   const window = checkAutoReplayDbDiffWindow({
     authorship: probeAuthorshipOf(state, probe),
@@ -615,7 +631,13 @@ export async function armDbRowDiffRequest(
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
   // G1: the third-tenant peer's replay is the outsider (the kernel never discharges on an anonymous denial alone).
-  const peer = bracketPeerOf(core, scope, liveOwnedIn(state, ['s0PreControl']), probe.actorPersona)
+  const peer = bracketPeerOf(
+    core,
+    scope,
+    liveOwnedIn(state, ['s0PreControl']),
+    probe.actorPersona,
+    state.dbRowSnapshots.nominatedPeer,
+  )
   const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
   if (peer === null || outsider === undefined)
     return { kind: 'unarmed', reason: 'db_bracket_outsider_control_missing' }

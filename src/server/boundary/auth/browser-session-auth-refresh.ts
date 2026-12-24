@@ -36,6 +36,7 @@ import {
   normalizeRefreshAbortError,
   throwIfRefreshAborted,
 } from './refresh-abort.ts'
+import { attestIssuedSameSite } from './issued-same-site.ts'
 import { deriveExpRefreshSchedule } from './observed-custody-manifest.ts'
 import {
   calibrationForRequest,
@@ -204,7 +205,7 @@ export async function refreshBrowserSessionWith(
   const observer = createAuthWireObserver({
     policy: egressPolicy,
     exactOriginHeadersOnly: true,
-    recordCustody: false,
+    recordCustody: true,
     onNavigationOrigin: undefined,
   })
 
@@ -302,7 +303,13 @@ export async function refreshBrowserSessionWith(
         }),
       )
     }
-    const normalizedFreshState = normalizePlaywrightStorageState(rawFreshState)
+    const freshJar = normalizePlaywrightStorageState(rawFreshState)
+    const { exchanges } = await observer.settleCustody()
+    throwIfRefreshAborted(signal, 'while settling the wire record')
+    const normalizedFreshState = {
+      ...freshJar,
+      cookies: attestIssuedSameSite(freshJar.cookies, exchanges, inputStorageState.cookies),
+    }
     const { storageState: freshStorageState } = egressPolicy.filterStorageState(
       normalizedFreshState,
       thirdParty,

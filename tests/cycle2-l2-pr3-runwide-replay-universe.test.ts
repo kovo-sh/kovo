@@ -39,6 +39,7 @@ import {
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
 
 const PERSONAS = { alice: { headers: { 'x-persona': 'alice' }, tenant: 't1', role: 'member' } }
 const dir = mkdtempSync(join(tmpdir(), 'kovo-c2l2-pr3-'))
@@ -114,6 +115,7 @@ describe('run-wide <worker>:r<N> replay', () => {
       scratchDir: join(dir, workerId),
       signal: new AbortController().signal,
       admitTurn: () => true,
+      admitsWork: () => true,
       contextWindow: 200_000,
       toolOutputMaxBytes: 65_536,
     })
@@ -238,7 +240,7 @@ describe('raw universe footer', () => {
         forkability: forkableAtS0,
         fork: async () => ({
           kind: 'forked',
-          fork: { ...fork, fsSentinel: { kind: 'not_mounted' } },
+          fork: { ...fork, fsSentinel: { kind: 'not_mounted' }, dbSnapshots: NO_FORK_DB },
         }),
       },
     }

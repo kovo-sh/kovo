@@ -30,17 +30,15 @@ import { join, relative, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { idpIssuanceLedgerPlane } from '../../src/server/runtime/lab/ext-oidc-issuance-ledger.ts'
+import { labExtServicesBinding } from '../../src/server/runtime/lab/lab-ext-binding.ts'
 import { LabExternalServicesHost } from '../../src/server/runtime/lab/lab-external-host.ts'
-import {
-  KOVO_SENSOR_BPF_SOCKET_PATH,
-  type LabEbpfSensorStatus,
-} from '../../src/server/runtime/lab/lab-ebpf-sensor-collector.ts'
+import type { LabEbpfSensorStatus } from '../../src/server/runtime/lab/lab-ebpf-sensor-collector.ts'
 import { createLabSocketDir } from '../../src/server/runtime/lab/lab-socket-dir.ts'
 import { labBootTimeoutMs } from '../../src/server/lab-runner.ts'
 import type { LabRunner } from '../../src/server/lab-runner.ts'
 import type { LabRunAttachScope } from '../../src/server/runtime/lab/lab-attach-fork.ts'
 import type { LabRunExtServicesBinding } from '../../src/server/runtime/lab/lab-run-ext-services.ts'
+import type { LabRunSensorReport } from '../../src/server/runtime/lab/lab-runner-sensors.ts'
 import type { LabConfig } from '../../src/server/runtime/lab/lab-proxy-spec.ts'
 import { resolveLabColdBootDiscoveryMs } from '../../src/server/run-safety-budgets.ts'
 import {
@@ -324,8 +322,6 @@ export async function rehydrateSeedExtHost(input: {
 }): Promise<{
   oidc: SeedExtOidcSurvival
   binding: LabRunExtServicesBinding
-  /** The ext host's eBPF sensor status (`closed` + final telemetry once `close` ran). */
-  ebpfSensors(): LabEbpfSensorStatus
   close(): Promise<void>
 }> {
   const statePath = join(input.workDir, 'ext-host-state.json')
@@ -387,27 +383,7 @@ export async function rehydrateSeedExtHost(input: {
     return {
       oidc: { issuer: host.oidc.issuer, jwksUri: jwksUri.href, jwksKeys },
       // The run's split-horizon binding: the persisted issuer alias -> the rehydrated IdP's loopback listener.
-      binding: {
-        endpoints,
-        canonical: [{ service: 'oidc', origin: host.oidc.issuer }],
-        planeCaptures: {
-          smtp: opened.smtp,
-          http: opened.http,
-          sensors: opened.sensors,
-          oidc: idpIssuanceLedgerPlane(opened.oidc),
-        },
-        attachSensors: ({ containers, docker, attachDbWireJournal }) => {
-          attachDbWireJournal(opened.sensors)
-          return opened.attachEbpfSensors({
-            containers,
-            docker,
-            socketPath: KOVO_SENSOR_BPF_SOCKET_PATH,
-            signal: input.signal,
-          })
-        },
-        close,
-      },
-      ebpfSensors: () => opened.ebpfSensorStatus(),
+      binding: labExtServicesBinding({ host: opened, endpoints, signal: input.signal, close }),
       close,
     }
   } catch (err) {
@@ -423,6 +399,8 @@ export type CliLabSeedReport = FixtureSnapshotTelemetry & {
   readonly oidc: SeedExtOidcSurvival
   /** Host eBPF physical sensor outcome over the run (an absent daemon is `unavailable`, never a scan failure). */
   readonly ebpfSensors: LabEbpfSensorStatus
+  /** The run's fork app containers the sensors watched / refused (`null`: the run never bound the ext host). */
+  readonly forkSensorCgroups: LabRunSensorReport['forkCgroups'] | null
 } & FixtureRestoreOutcome
 
 export interface CliLabSeed {
@@ -433,7 +411,7 @@ export interface CliLabSeed {
    */
   bindRun(
     runId: string,
-    runner: Pick<LabRunner, 'bindExternalServices'>,
+    runner: Pick<LabRunner, 'bindExternalServices' | 'releaseExternalServices'>,
     scope: LabRunAttachScope,
     signal: AbortSignal,
   ): Promise<void>
@@ -466,16 +444,27 @@ export async function openCliLabSeed(
       signal: input.signal,
     })
     const opened = ext
+    // The bound run's sensor release (its collector + DB taps, then the ext host): the report's final sensor status.
+    let releaseRun: () => Promise<LabRunSensorReport | null> = () => Promise.resolve(null)
     return {
       generation,
       bindRun: async (runId, runner, scope, signal) => {
         await runner.bindExternalServices(runId, opened.binding, scope, signal)
+        releaseRun = () => runner.releaseExternalServices(runId)
       },
       close: async () => {
         try {
+          const sensors = await releaseRun()
           await opened.close()
-          const ebpfSensors = opened.ebpfSensors()
-          return { ...snapshot.telemetry, oidc: opened.oidc, ebpfSensors, ...snapshot.restore() }
+          const ebpfSensors = sensors?.ebpf ?? { kind: 'detached' }
+          const forkSensorCgroups = sensors?.forkCgroups ?? null
+          return {
+            ...snapshot.telemetry,
+            oidc: opened.oidc,
+            ebpfSensors,
+            forkSensorCgroups,
+            ...snapshot.restore(),
+          }
         } finally {
           snapshot.dispose()
         }

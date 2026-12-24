@@ -1,16 +1,17 @@
 /**
  * KOVO-NEXT-P3 byte-identical KV-prefix worker fork for pass@k `attempt_group` siblings (`SwarmWorkerPool`).
  *
- *   - Every sibling of one attempt group runs over the SAME frozen head: the run-constant worker system prompt
- *     (`buildWorkerSystemPrompt`, built once per session by `worker-loop.ts`). The pool's per-child LLM port hands
+ *   - Every sibling of one attempt group runs over the SAME frozen head: `messages[0]` the run-constant worker system
+ *     prompt (`buildWorkerSystemPrompt`) and `messages[1]` the write-once app prelude (`worker-prelude.ts`); the
+ *     sibling's own assignment starts at `messages[2]`. The pool's per-child LLM port hands
  *     every provider-bound request to `observeRequest`, and `forkWorkerPrefix` verifies its head with the provider
  *     seam's own `createKvPrefixGuard` (the group is one branch key: the first request freezes the head, every later
  *     request of any sibling must re-send it byte for byte). A drifted head fails closed (throws): a fork never
  *     silently runs over a different prefix.
  *   - A member's kernel `CONFIRMED` receipt cancels exactly the running siblings whose own anchored lead (`spawn_worker`
- *     `lead`) it settles (`confirmationSettlesLead`: same operation, and same oracle when the lead names one): each
+ *     `lead`) it settles (`confirmationSettlesLead`: same operation and same oracle): each
  *     sibling's own `AbortController` (the pool's `stop_worker` path, so its report still reaches the Root). An
- *     unrelated confirmation, or a sibling with no anchored lead, cancels nothing: the board's `attempt_group` fact
+ *     unrelated confirmation, or a sibling whose lead names no route or no oracle, cancels nothing: the board's `attempt_group` fact
  *     already tells every sibling, and the model decides.
  *   - Branch factor: how many of the group's `k` forks the live burn-bound width (`resolveBurnBoundMaxSubWorkers`)
  *     funds right now (`forkBranchFactor`): never a static concurrency count.
@@ -35,11 +36,12 @@ export interface WorkerPrefixFork {
   readonly kvPrefixHash: string
 }
 
-/** The frozen head of a provider request: its leading system message (the run-constant worker system prompt). */
-function requestHeadOf(messages: readonly SwarmLlmMessage[]): readonly ContextMessage[] {
-  const head = messages[0]
-  return head === undefined ? [] : [{ role: head.role, content: head.content ?? '' }]
-}
+/** Frozen head size: the system prompt and the app prelude. */
+const FORK_PREFIX_MESSAGES = 2
+
+/** The frozen head of a provider request. */
+const requestHeadOf = (messages: readonly SwarmLlmMessage[]): readonly ContextMessage[] =>
+  messages.slice(0, FORK_PREFIX_MESSAGES).map(m => ({ role: m.role, content: m.content ?? '' }))
 
 /**
  * Verify one sibling request head over the group's KV prefix through `guard` (one branch key per group, `turn` = the
@@ -52,7 +54,14 @@ export function forkWorkerPrefix(
   workerId: string,
   messages: readonly SwarmLlmMessage[],
 ): WorkerPrefixFork {
-  const out = guard.apply(`attempt_group:${group}`, turn, requestHeadOf(messages))
+  const head = requestHeadOf(messages)
+  // The guard passes a short array through unverified, so a request without the whole head is refused here.
+  if (head.length < FORK_PREFIX_MESSAGES)
+    throw new Error(
+      `forkWorkerPrefix: attempt group '${group}' fork ${workerId} sent ${head.length} of the ` +
+        `${FORK_PREFIX_MESSAGES} frozen KV prefix messages`,
+    )
+  const out = guard.apply(`attempt_group:${group}`, turn, head)
   if (out.driftedIndexes.length > 0 || !guard.telemetry().kvPrefixStable)
     throw new Error(
       `forkWorkerPrefix: attempt group '${group}' fork ${workerId} drifted from the frozen KV prefix ` +
@@ -73,10 +82,10 @@ type AttemptConfirmation = Pick<
   'workerId' | 'oracle' | 'operationKey'
 >
 
-/** Whether a confirmation settles the lead `anchor` names: its exact route, and its oracle when it names one. */
+/** Whether a confirmation settles the lead `anchor` names: its exact route AND oracle (a lead naming no oracle: never). */
 function confirmationSettlesLead(anchor: LeadAnchor, c: AttemptConfirmation): boolean {
   if (anchor.route === null || c.operationKey === undefined) return false
-  if (anchor.oracle !== null && anchor.oracle !== c.oracle) return false
+  if (anchor.oracle !== c.oracle) return false
   return operationMatchesLeadRoute(anchor.route, c.operationKey)
 }
 
@@ -103,7 +112,7 @@ export class AttemptGroupForks {
   join(group: string, workerId: string, member: AttemptGroupMember): void {
     let g = this.groups.get(group)
     if (g === undefined) {
-      const guard = createKvPrefixGuard({ prefixMessages: 1 })
+      const guard = createKvPrefixGuard({ prefixMessages: FORK_PREFIX_MESSAGES })
       g = { guard, requests: 0, kvPrefixHash: null, members: new Map() }
       this.groups.set(group, g)
     }

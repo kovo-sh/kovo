@@ -107,8 +107,17 @@ export interface ShellExecInlineResult extends ShellExecResultBase {
   stderr: string
   head?: never
   tail?: never
+  omitted?: never
   outputPath?: never
   spillTruncated?: never
+}
+
+/** The gap between a spill's `head` and `tail`: 0-based inclusive bytes, 1-based inclusive lines of the raw output. */
+export interface ShellOmittedRange {
+  firstByte: number
+  lastByte: number
+  firstLine: number
+  lastLine: number
 }
 
 /** Spilled result: the combined output went to disk; the response MUST carry the spill locator + head/tail slices. */
@@ -116,9 +125,10 @@ export interface ShellExecSpilledResult extends ShellExecResultBase {
   truncated: true
   stdout: ''
   stderr: ''
-  /** Leading / trailing slices of the interleaved combined output. */
+  /** Leading / trailing slices of the interleaved combined output, cut at line boundaries (never inside a code point). */
   head: string
   tail: string
+  omitted: ShellOmittedRange
   /** Absolute path of the full raw output inside the worker scratch dir. */
   outputPath: string
   /** `true` when the on-disk spill itself hit the worker disk ceiling. */

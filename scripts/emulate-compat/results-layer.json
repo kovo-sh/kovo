@@ -141,6 +141,27 @@
     },
     {
       "service": "aws",
+      "call": "S3 PutBucketVersioning + GetBucketVersioning",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 object versions (read an old one, delete marker, restore)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 ListObjectVersions pages, each deleted before the next",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
       "call": "auth: made-up access key refused (S3 ListBuckets)",
       "result": {
         "kind": "works"

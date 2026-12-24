@@ -77,7 +77,7 @@ import { admitVisitSecrets } from './wire-tap-page-response.ts'
 import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
-import { alignSeedCookieDomain, toPlaywrightSeedCookie } from './session-seed.ts'
+import { toPlaywrightSeedCookie } from './session-seed.ts'
 import { openCdpEventSession } from './subresource-initiator-tally.ts'
 import { bindRootDocumentPage, isTopLevelDocumentExchange } from './wire-tap-document-load.ts'
 import {
@@ -687,11 +687,7 @@ export async function openIsolatedLivePage(
             .map(c => ({ value: c.value, placeholder: `[redacted:cookie:${c.name}]` })),
         )
         const seeded = cookies.flatMap(
-          c =>
-            toPlaywrightSeedCookie(
-              { ...alignSeedCookieDomain(c, origin), httpOnly: false },
-              origin,
-            ) ?? [],
+          c => toPlaywrightSeedCookie({ ...c, httpOnly: false }, origin) ?? [],
         )
         if (seeded.length > 0) ctx.addCookies(seeded).catch((error: unknown) => latch.record(error))
       })

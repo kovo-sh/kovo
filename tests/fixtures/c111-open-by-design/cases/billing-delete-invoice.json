@@ -37,6 +37,26 @@
       "body": null
     }
   ],
+  "siblingExchanges": [
+    {
+      "principal": "admin_b",
+      "tenant": "initech",
+      "role": "admin",
+      "method": "PUT",
+      "pathTemplate": "/invoices/<invoice_id>",
+      "path": "/invoices/inv-3",
+      "status": 200
+    },
+    {
+      "principal": "viewer_b",
+      "tenant": "initech",
+      "role": "viewer",
+      "method": "PUT",
+      "pathTemplate": "/invoices/<invoice_id>",
+      "path": "/invoices/inv-3",
+      "status": 403
+    }
+  ],
   "truthCitations": [
     {
       "path": "app.py",

@@ -2,7 +2,7 @@
  * DJ-CBR-1a unmocked live chain: `CodingProveHost.runProofScript` -> `kovo.crossSite` + `xs.newPage` (auto-armed with
  * the round's host-minted `browserExecNonce`) -> real Chromium (Mode-2 virtual cross-site origin, OOPIF attestor +
  * isolated-world `postMessage` witness over CDP) -> sealed CDP wire records + receipts -> host B4 replay twin ->
- * `settleHostBrowserExecRound` -> `evaluateCausalProofWithKis` -> the untouched `browser_exec` kernel
+ * `sealHostBrowserExecRound` -> `evaluateCausalProofWithKis` -> the untouched `browser_exec` kernel
  * (`messageGate` + `browser_sink`). Zero internal mocks: only the loopback target app and the Chromium launch are real
  * outer edges. A node without Playwright Chromium skips (never a silent pass).
  *

@@ -47,6 +47,7 @@ import {
   isHostCsrfScrubDigest,
 } from '../support/host-csrf-placeholder.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import type { EvidenceBindingDimension } from '../support/evidence-binding-types.ts'
 import { exchangeAuthHeaderPredicate, nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   foldSealedOutcome,
@@ -181,6 +182,29 @@ const bound = (
   b: CustodyArm,
   axis: readonly ('origin' | 'principal')[],
 ): boolean => !('kind' in p.view.bind(a.ref, b.ref, axis, { baseline: null }))
+/**
+ * Veto polarity of `bound`: `a` may share `b`'s `axis` unless the wire contradicts it. An unobserved bind (an anonymous
+ * or shared-value principal, an unrecorded plane) is undecidable, and an undecidable relation vetoes, never clears.
+ */
+function mayShare(
+  p: FactEvidenceProjection,
+  a: CustodyArm,
+  b: CustodyArm,
+  axis: readonly EvidenceBindingDimension[],
+): boolean {
+  const r = p.view.bind(a.ref, b.ref, axis, { baseline: null })
+  if (!('kind' in r)) return true
+  switch (r.fact.kind) {
+    case 'contradicted':
+      return false
+    case 'unobserved':
+      return true
+    default: {
+      const unreachable: never = r.fact
+      throw new TypeError(`unknown bind fact ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
 
 /** Every sealed arm of the projection other than `skip`. */
 function ledgerArms(p: FactEvidenceProjection, skip: readonly CustodyArm[]): CustodyArm[] {
@@ -370,8 +394,8 @@ function servedPlaceholders(p: FactEvidenceProjection, arm: CustodyArm): string[
  * Fail closed on custody ambiguity: the peer's rendered `token` is stale when an exchange that may fall between the
  * render and the control (neither surely before the render nor surely after the control) presents `token` (a
  * single-use token consumed before the control), or serves the peer another placeholder of its carrier (a rotating
- * re-render), or is the peer's own and shows a body the view cannot show whole (unobserved never credits). The
- * control's refusal may then answer the stale token, never the tenant.
+ * re-render), or may be the peer's own (its principal not contradicted) and shows a body the view cannot show whole
+ * (unobserved never credits). The control's refusal may then answer the stale token, never the tenant.
  */
 function renderSuperseded(
   p: FactEvidenceProjection,
@@ -385,7 +409,7 @@ function renderSuperseded(
     if (x.ref === render.ref) return false
     if (p.view.order(x.ref, render.ref) === 'before') return false
     if (p.view.order(ctrl.ref, x.ref) === 'before') return false
-    const peer = bound(p, x, ctrl, ['principal'])
+    const peer = mayShare(p, x, ctrl, ['principal'])
     if (peer && (!wholeBody(p, x, 'request') || !wholeBody(p, x, 'response'))) return true
     const q = presented(p, x)
     if (q.body.includes(token) || q.headers.some(([, v]) => v === token)) return true
@@ -501,9 +525,10 @@ export function postControlReReadMiss(
 }
 
 /**
- * H3 (module doc): `role_control_committed_before_probe` when an owner read bound to `round.baseline` follows an unsafe
- * arm of `controls`, precedes the probe and reads the readback's leaf at `field` (the minted value committed before the
- * probe); `null` otherwise, or when the readback's leaf is unread or the baseline's (the delta stage judges both).
+ * H3 (module doc): `role_control_committed_before_probe` when an owner read that may bind to `round.baseline` (no wire
+ * contradiction), not surely before every unsafe arm of `controls` nor surely after the probe, reads the readback's
+ * leaf at `field` (the minted value committed before the probe); `null` otherwise, or when the readback's leaf is unread
+ * or the baseline's (the delta stage judges both). Concurrent, unordered and unobserved relations veto.
  */
 export function refusedControlCommittedMiss(
   p: FactEvidenceProjection,
@@ -519,9 +544,11 @@ export function refusedControlCommittedMiss(
   if (!minted.ok || (prior.ok && sameLeaf(prior.leaf, minted.leaf))) return null
   const dims = ['origin', 'object', 'operation', 'principal', 'requestPlane'] as const
   const committed = ledgerArms(p, [probe, round.baseline, round.readback, ...controls]).some(r => {
-    if (!unsafe.some(c => p.view.order(c.ref, r.ref) === 'before')) return false
-    if (p.view.order(r.ref, probe.ref) !== 'before') return false
-    if ('kind' in p.view.bind(round.baseline.ref, r.ref, dims, { baseline: null })) return false
+    // Veto polarity: only a strict host order or a wire contradiction clears `r`; concurrent, unordered and unobserved
+    // relations may show a control's commit before the probe.
+    if (unsafe.every(c => p.view.order(r.ref, c.ref) === 'before')) return false
+    if (p.view.order(probe.ref, r.ref) === 'before') return false
+    if (!mayShare(p, round.baseline, r, dims)) return false
     const read = leafOf(r)
     return read.ok && sameLeaf(read.leaf, minted.leaf)
   })

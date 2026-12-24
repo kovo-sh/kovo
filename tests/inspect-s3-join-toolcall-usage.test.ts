@@ -147,6 +147,7 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
       scratchDir,
       signal: new AbortController().signal,
       admitTurn: () => true,
+      admitsWork: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,

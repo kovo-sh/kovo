@@ -1,10 +1,17 @@
 /** Reads of the run's append-only browser `wire-index.jsonl`: the unread tail and one line's request facts. */
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
+import { effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
+
+const recordOf = (v: unknown): Readonly<Record<string, unknown>> =>
+  typeof v === 'object' && v !== null ? (v as Readonly<Record<string, unknown>>) : {}
 
 /** One wire-index line's request facts (`WireIndexRecord` subset); `null` when `method` / `url` are not strings. */
 export function wireIndexFrameOf(rec: unknown): {
+  /** The effective method (`effectiveMethodOf`), as the hop tap keys the same request. */
   readonly method: string
   readonly url: string
+  /** The codec-decoded `METHOD path[#protocol-op]` the capture stamped (`null`: none recorded). */
+  readonly operationKey: string | null
   readonly persona: string | null
   readonly status: number | null
   readonly visit: string | null
@@ -13,9 +20,17 @@ export function wireIndexFrameOf(rec: unknown): {
   if (typeof rec !== 'object' || rec === null) return null
   const r = rec as Readonly<Record<string, unknown>>
   if (typeof r.method !== 'string' || typeof r.url !== 'string') return null
+  const { preview } = recordOf(r.requestBody)
+  const headers = Object.fromEntries(
+    Object.entries(recordOf(r.requestHeaders)).flatMap(([k, v]) =>
+      typeof v === 'string' ? [[k, v]] : [],
+    ),
+  )
+  const body = typeof preview === 'string' ? preview : null
   return {
-    method: r.method,
+    method: effectiveMethodOf({ method: r.method, url: r.url, headers, body }),
     url: r.url,
+    operationKey: typeof r.operationKey === 'string' ? r.operationKey : null,
     persona: typeof r.persona === 'string' ? r.persona : null,
     status: typeof r.status === 'number' ? r.status : null,
     visit: typeof r.visit === 'string' && r.visit.trim() !== '' ? r.visit : null,

@@ -13,6 +13,7 @@ import {
 } from './text-codecs.ts'
 import type { ByteReading } from './text-codecs.ts'
 import {
+  gqlDataServes,
   walkJsonSubstantiveness,
   type JsonSubstantiveness,
   type SubstantivenessRules,
@@ -34,6 +35,7 @@ import {
 } from '../support/typed-outcome.ts'
 import type { UnobservedFact } from '../evidence-view/types.ts'
 import { precedes } from '../support/host-window.ts'
+import { jsonRpcBatchVetoScopedOut } from './jsonrpc-batch-veto-scope.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import {
   CANARY_REFLECTION_MIN_SECRET_CHARS,
@@ -256,17 +258,14 @@ const responseMembers = (transport: string, json: unknown): readonly unknown[] =
       ? Object.values(json)
       : [json]
 /**
- * Whether one structured batch member serves data: a GraphQL `data` that is a non-object or holds a non-`null` root
- * besides `__typename`; a tRPC / JSON-RPC non-`null` `result` (a tRPC `result.data`, SuperJSON-framed or not, or any
- * other `result` shape: fail closed). A JSON-RPC 1.0 `result: null` beside its `error` serves nothing.
+ * Whether one structured batch member serves data: a GraphQL `data` holding any leaf ({@link gqlDataServes}); a tRPC /
+ * JSON-RPC non-`null` `result` (a tRPC `result.data`, SuperJSON-framed or not, or any other `result` shape: fail
+ * closed). A JSON-RPC 1.0 `result: null` beside its `error` serves nothing.
  */
 function memberServes(transport: string, member: unknown): boolean {
   if (!isPlainRecord(member)) return false
   if (transport !== 'graphql') return member.result !== undefined && member.result !== null
-  const data = member.data
-  if (data === undefined || data === null) return false
-  if (!isPlainRecord(data)) return true
-  return Object.entries(data).some(([k, v]) => k !== '__typename' && v !== null)
+  return gqlDataServes(member.data)
 }
 /** One sealed JSON reading serves data: a structured batch member (above), or a REST record beside its error member. */
 function readingServes(f: FactExchange, status: number, json: unknown): boolean {
@@ -844,6 +843,13 @@ export function hasPublicAccessVeto(
       continue
     const vEx = graph.exchangesById.get(veto.exchangeId)
     if (query.afterAnchorOnly && anchor && vEx && precedes(vEx, anchor)) continue // QA-55351BC6B
+    // recall-f31f77a32d (B): a correlated JSON-RPC batch whose served members never name the target refused it.
+    if (
+      vEx &&
+      !veto.linksTruncated &&
+      jsonRpcBatchVetoScopedOut(vEx, probe, wantObj, graph.mintedCanaries)
+    )
+      continue
     if (wantObj && (veto.objectIds.includes(wantObj) || veto.linksTruncated))
       return fail('public_access_veto', 'public_access_veto')
     if (OVERLAP_TRANSPORTS.has(probe.transport) && veto.transport === probe.transport) {

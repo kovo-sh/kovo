@@ -1,0 +1,93 @@
+{
+  "id": "r305-qa-c60-9e0b6c170a-signed-url-ua-drift-fp",
+  "side": "fp",
+  "archetype": "signed-url-control-user-agent-drift",
+  "description": "R3-05 QA c60-9e0b6c170a pin. The anonymous 403 control of unauth_write_mint and the 200 probe share route, query, request body and every handler-selecting header (Accept, Content-Type), but the control was sent with User-Agent: curl/8.5.0 (a bot gate in front of the presign handler answers 403 to non-browser agents) while the probe carried a browser User-Agent and reached the public-by-design presign handler. handlerHeaderParityGap compared only a closed 4-name list (Host / Accept / Accept-Language / Content-Type) and requestPlaneParityGap drops User-Agent as transport noise, so the 403 from the bot gate confirmed the mint as missing authentication. The negative control must now carry EVERY probe header byte-for-byte except credential carriers and derived / volatile transport fields (Date, Content-Length, trace context, x-kovo-*); the same pair with the probe's User-Agent on the control still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Public presign endpoint whose 403 control was sent with a different User-Agent",
+    "impact": "Anonymous upload-URL mint confirmed against a 403 control a User-Agent bot gate served instead of the presign handler.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 403."
+  },
+  "exchanges": [
+    {
+      "id": "c60_9e0_su_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json",
+        "user-agent": "curl/8.5.0"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"error\": \"forbidden\"}"
+    },
+    {
+      "id": "c60_9e0_su_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"url\": \"https://kovoc60uadrift.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Hx3Lq8Zr2WmT6vNc9BpYk4JdF0sA7gUeR1oQi5tVnMy\"}",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json",
+        "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+      }
+    }
+  ]
+}

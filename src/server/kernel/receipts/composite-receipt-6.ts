@@ -26,6 +26,7 @@ import {
   evaluateKernelInvariants,
   evaluateStateWitnessInvariant,
   hasBracketingBaselineDelta,
+  isCommittedNonSuccessShape,
   isCredentiallessEntry,
   isDagMintedCredential,
   isSinglePrincipalChain,
@@ -247,7 +248,17 @@ export function verifyTerminalImpactGate(
     }),
   )
   let isStub = Boolean(termEx && isStubEntry(termEx)) || prHasStub
-  if (c.ti.terminalExchangeId && (!termEx || termEx.step.arm !== 'probe' || !isSuccProbe(termEx))) {
+  // S1-RK1: a declared committed non-success write (PRG / `500`) of the terminal hop stands only on the strict readback.
+  const committedTerm = Boolean(
+    termEx &&
+    isCommittedNonSuccessShape(termEx) &&
+    termHop.exchangeIds.includes(termEx.exchangeId) &&
+    postMutRb,
+  )
+  if (
+    c.ti.terminalExchangeId &&
+    (!termEx || termEx.step.arm !== 'probe' || !(isSuccProbe(termEx) || committedTerm))
+  ) {
     return failUnproven(
       `terminalExchangeId "${c.ti.terminalExchangeId}" is not a succeeding probe exchange.`,
     )
@@ -565,7 +576,7 @@ export function verifyTerminalImpactGate(
         .split('&')
         .filter(q => !q.startsWith('_rsc='))
         .join(),
-      readbackStateFingerprint(e.step.json, e.step.body),
+      readbackStateFingerprint(e.step),
     ])
   const bac = contract === 'access_control'
   if (

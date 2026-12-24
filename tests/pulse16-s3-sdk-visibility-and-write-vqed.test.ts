@@ -18,7 +18,10 @@ import { afterEach, describe, it } from 'node:test'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { renderKovoRunHelp } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import type { RouteCoverageFacts } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import { rootIdleSurfaceOf } from '../src/server/engine/coding-swarm/root-idle-surface.ts'
+import {
+  rootIdleSurfaceOf,
+  UnprobedWriteRouteDeltas,
+} from '../src/server/engine/coding-swarm/root-idle-surface.ts'
 import type { SwarmFloorPersona } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import {
   CODING_SWARM_PROOF_API_PREAMBLE,
@@ -191,12 +194,15 @@ describe('single-stratum live write footholds surface as unprovedLive2xxOps', ()
       assert.equal(unproved.has(op), false, op)
 
     const surface = rootIdleSurfaceOf({
-      idleWorkerSlots: 1,
+      maxChildren: 1,
+      activeChildren: 0,
+      repeatedRejectClasses: [],
       remainingWallSec: null,
       tier0Open: () => [],
       unprobedRouteFamilies: () => [],
       routes,
       routeCoverageFile: null,
+      writeRouteDeltas: new UnprobedWriteRouteDeltas(),
     })
     assert.equal(surface?.slots, 'idle')
     if (surface?.slots !== 'idle') return

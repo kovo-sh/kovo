@@ -25,6 +25,7 @@ import { idpIssuanceLedgerPlane } from '../src/server/runtime/lab/ext-oidc-issua
 import { LabExtResolverMap } from '../src/server/runtime/lab/lab-ext-resolver.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import type { LabExternalEndpoints } from '../src/server/runtime/lab/lab-external-host.ts'
+import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 
 const ISSUER = 'http://mock-idp:8080'
 const EXT_ORIGIN = 'http://kovo-ext:8081'
@@ -316,12 +317,10 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
             sensors: runHost.sensors,
             oidc: idpIssuanceLedgerPlane(runHost.oidc),
           },
-          attachSensors: targets =>
-            runHost.attachEbpfSensors({
-              ...targets,
-              socketPath: join(runDir, 'kovo-sensor-bpf.sock'),
-              signal: AbortSignal.abort(),
-            }),
+          sensorJournal: testRunSensorJournal(
+            runHost.sensors,
+            join(runDir, 'kovo-sensor-bpf.sock'),
+          ),
           close: async () => {
             closes += 1
             await runHost.close()
@@ -330,9 +329,6 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
         { kind: 'lab' },
         new AbortController().signal,
       )
-      // No lab booted under the run: the eBPF sensor reports an unmapped cgroup, never a fabricated watch.
-      const ebpf = runHost.ebpfSensorStatus()
-      assert.equal(ebpf.kind === 'unavailable' ? ebpf.reason : ebpf.kind, 'cgroup_unmapped')
       const idpPort = runEndpoints.oidc.loopback?.port ?? 0
       const extPort = runEndpoints.http.loopback?.port ?? 0
       const expected = [
@@ -370,6 +366,9 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
         'oidc + smtp + http: one AF_UNIX + one loopback listener each',
       )
 
+      // No lab booted under the run: the eBPF sensor reports an unmapped cgroup, never a fabricated watch.
+      const ebpf = (await runner.releaseExternalServices('run-ext-a'))?.ebpf
+      assert.equal(ebpf?.kind === 'unavailable' ? ebpf.reason : ebpf?.kind, 'cgroup_unmapped')
       await runner.stopLabTarget('run-ext-a')
       assert.equal(closes, 1)
       assert.deepEqual([...runner.extResolverFor('run-ext-a').virtualUpstreams()], [])
@@ -403,8 +402,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
               sensors: runHost.sensors,
               oidc: idpIssuanceLedgerPlane(runHost.oidc),
             },
-            attachSensors: () =>
-              Promise.reject(new Error('a refused binding never attaches sensors')),
+            sensorJournal: testRunSensorJournal(runHost.sensors),
             close: () => runHost.close(),
           },
           { kind: 'lab' },

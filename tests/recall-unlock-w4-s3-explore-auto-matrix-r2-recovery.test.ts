@@ -31,7 +31,7 @@ const COUNTER = 'coding_prove.explore_auto_matrix.transient_unsettled'
 
 const pendingRow = (path: string): ExploreAutoMatrixRow => ({
   owner: 'alice',
-  replay: { trigger: 'canary_bytes' },
+  replay: { trigger: 'canary_bytes', headers: {} },
   url: `${TARGET}${path.replace(':id', '7')}`,
   endpoint: `GET ${TARGET}${path}`,
   verdict: { kind: 'pending' },

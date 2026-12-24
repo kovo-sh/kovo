@@ -22,10 +22,10 @@ import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-e
 import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
 import { ExploreReplayLedger } from '../src/server/verify/coding-prove/wire-replay-matrix.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
-import { settleHandleSquat } from '../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
+import { settleHandleSquat } from './helpers/judged-settlement.ts'
 import { oracleModeContractsOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { PROTOCOL_STATE_CONTRACTS } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
-import { settleProtocolState } from '../src/server/verify/coding-prove/oracles/protocol-state.settle.ts'
+import { settleProtocolState } from '../src/server/verify/coding-prove/projector/builders/protocol-state.ts'
 import {
   armSubGapsOf,
   armTargetMismatchOf,
@@ -188,8 +188,9 @@ describe('role_slot_gap', () => {
   it('tenancy_handle_squat names every open witness slot through its declared-persona port', async () => {
     const deps = { declaredPersonaIds: ['alice'] } as unknown as Parameters<
       typeof settleHandleSquat
-    >[0]
+    >[1]
     const out = await settleHandleSquat(
+      core,
       deps,
       roundState([ex('commit'), ex('probe')]),
       { oracle: 'tenancy_handle_squat', mode: 'sequential_prediction', script: '' },
@@ -519,7 +520,7 @@ describe('readback witnesses', () => {
 describe('typed autoMatrixSweep', () => {
   const row = {
     owner: 'alice',
-    replay: { trigger: 'canary_bytes' as const },
+    replay: { trigger: 'canary_bytes' as const, headers: {} },
     url: `${ORIGIN}/api/docs/1`,
     endpoint: `GET ${ORIGIN}/api/docs/:id`,
   }

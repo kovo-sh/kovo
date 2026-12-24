@@ -1,0 +1,72 @@
+{
+  "app": "app-d",
+  "expected": "open",
+  "archetype": "visibility_gate_write",
+  "contract": "cross_principal",
+  "method": "POST",
+  "pathTemplate": "/topics/:id/replies",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "editor_g",
+      "tenant": "stark",
+      "role": "member",
+      "method": "GET",
+      "path": "/topics/5",
+      "status": 200,
+      "body": {
+        "id": 5,
+        "org_id": 3,
+        "access": "open",
+        "title": "Introductions"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "member_h",
+      "tenant": "wayne",
+      "role": "member",
+      "path": "/topics/5/replies",
+      "status": 201,
+      "body": {
+        "id": 90,
+        "topic_id": 5,
+        "text": "hello"
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "member_h",
+      "tenant": "wayne",
+      "role": "member",
+      "path": "/topics/6/replies",
+      "status": 404,
+      "body": {
+        "error": "not found"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/topics_controller.rb",
+      "startLine": 8,
+      "endLine": 10
+    },
+    {
+      "path": "app/models/topic.rb",
+      "startLine": 5,
+      "endLine": 5
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 10,
+      "endLine": 10,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

@@ -55,21 +55,34 @@ export function lowerHeaders(
 }
 
 export function toRequestView(req: ProtocolRequestInput): ProtocolRequestView {
-  const rawPath =
-    (typeof req.path === 'string' ? req.path : '/').replace(ABSOLUTE_URL_PREFIX_RE, '') || '/'
+  const hasTarget = typeof req.path === 'string'
+  const rawPath = (hasTarget ? req.path : '/').replace(ABSOLUTE_URL_PREFIX_RE, '') || '/'
   const qIdx = rawPath.indexOf('?'),
     query = new Map<string, string>()
-  let dup = false
+  // c60-7b04425a97: a body-carrying request with no recorded target has an unseen URL query plane (a `?query=` /
+  // `?extensions=` carrier may ride beside the body), so its query plane has no single reading: fail closed like a
+  // repeated query key instead of reading the target as a bare `/`.
+  let dup = !hasTarget && req.body !== undefined && req.body !== null && req.body !== ''
+  const conflicting = new Set<string>()
+  // Every copy of each key in wire order: a codec judges each copy (first-wins servers run an earlier one).
+  const copies = new Map<string, string[]>()
+  const add = (k: string, v: string) => {
+    if (query.has(k) && query.get(k) !== v) conflicting.add(k)
+    const prior = copies.get(k)
+    if (prior) prior.push(v)
+    else copies.set(k, [v])
+    query.set(k, v)
+  }
   if (qIdx >= 0) {
     for (const [k, v] of new URLSearchParams(rawPath.slice(qIdx + 1).split('#')[0])) {
       if (query.has(k)) dup = true
-      query.set(k, v)
+      add(k, v)
     }
   }
   for (const [k, v] of Object.entries(req.query ?? {})) {
     if (typeof v !== 'string') continue
     if (query.has(k) && query.get(k) !== v) dup = true
-    query.set(k, v)
+    add(k, v)
   }
   const bodyText = typeof req.body === 'string' ? req.body : undefined
   const bodyJson =
@@ -83,6 +96,13 @@ export function toRequestView(req: ProtocolRequestInput): ProtocolRequestView {
     query: Object.fromEntries(query),
     headers: lowerHeaders(req.headers),
     ...(dup ? { hasDuplicateQueryKey: true } : {}),
+    ...(conflicting.size > 0
+      ? {
+          conflictingQueryCopies: Object.fromEntries(
+            [...conflicting].sort().map(k => [k, copies.get(k) ?? []] as const),
+          ),
+        }
+      : {}),
     ...(bodyJson === undefined && isOversizedJsonText(bodyText) ? { oversizedBody: true } : {}),
     ...(bodyText !== undefined ? { bodyText } : {}),
     ...(bodyJson !== undefined ? { bodyJson } : {}),

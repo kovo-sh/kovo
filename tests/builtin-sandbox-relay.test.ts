@@ -317,6 +317,7 @@ test('seam workspace: each sticky lease gets the shim PATH + a fresh token; rele
     },
   }
   const sandbox = createSeamSandbox({
+    leaseMode: 'sticky_workspace',
     pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
     bump: c.bump,
     seedSharedPlane: () => undefined,

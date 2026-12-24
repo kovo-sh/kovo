@@ -1,5 +1,5 @@
 /**
- * Wire-conservation invariants every TP-invariance transform (v1 axes, empirical `T01`-`T22`, stacks) is held to, applied
+ * Wire-conservation invariants every TP-invariance transform (v1 axes, empirical `T01`-`T26`, stacks) is held to, applied
  * by the engine after a transform chain (`applyToFixture`):
  *   - `Content-Length` conservation: a rewritten request / response body gets its recorded `Content-Length` recomputed to
  *     the byte length of the new body (dropped under `Transfer-Encoding: chunked`), so no transform plants a fake

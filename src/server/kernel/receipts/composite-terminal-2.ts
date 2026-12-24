@@ -15,7 +15,7 @@ import {
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { clockSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
-import { repeatsJsonKey } from '../support/json-leaves.ts'
+import { readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { stableCanonicalJson } from '../support/signed-url-exchange.ts'
 import { reqPlane } from '../support/transcript-host-view.ts'
 import { parseRoleMemberships } from '../../oracle-invariants.ts'
@@ -675,21 +675,25 @@ export function canonicalPathSegments(rawPath: string | null | undefined): strin
 }
 export const stripExt = (s: string): string => s.replace(FMT_EXT_RE, '')
 export const stripUs = (s: string): string => (s.startsWith('_') ? s.slice(1) : s)
+/** c60-e869c5d418: the host decoder's one response reading (`parsed`), never a last-wins re-parse of the body. */
 export const parsedJsonOf = (e: Entry): unknown => {
-  if (e.step.json !== undefined) return e.step.json
-  const t = typeof e.step.body === 'string' ? e.step.body.trim() : ''
-  if (t && /^[\[{]/.test(t)) {
-    try {
-      return JSON.parse(t)
-    } catch {
-      return undefined
-    }
-  }
-  return undefined
+  const reading = readStepJson(e.step)
+  return reading.kind === 'parsed' ? reading.value : undefined
 }
-export const isTrivialBody = (e: Entry): boolean => {
-  const j = parsedJsonOf(e),
-    raw = (typeof e.step.body === 'string' ? e.step.body : '').trim()
+/**
+ * A response body's triviality. c60-e869c5d418: `unread` (a JSON-shaped body the host decoder refused) is neither
+ * trivial nor substantive: each caller picks its fail-closed polarity (never substantive data, never a bare denial).
+ */
+export type BodyTriviality = 'trivial' | 'substantive' | 'unread'
+export const bodyTriviality = (e: Entry): BodyTriviality => {
+  const reading = readStepJson(e.step)
+  if (reading.kind === 'unread') return 'unread'
+  return isTrivialReading(reading.kind === 'parsed' ? reading.value : undefined, e)
+    ? 'trivial'
+    : 'substantive'
+}
+const isTrivialReading = (j: unknown, e: Entry): boolean => {
+  const raw = (typeof e.step.body === 'string' ? e.step.body : '').trim()
   if (j === undefined) return !raw || TRIVIAL_ACK_RE.test(raw) || /^(?:null|\{\}|\[\])$/i.test(raw)
   if (j === null || typeof j !== 'object')
     return typeof j !== 'string' || !j.trim() || TRIVIAL_ACK_RE.test(j.trim())

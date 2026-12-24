@@ -3,8 +3,8 @@
  * `lab-db-row-ownership.ts`, the live ownership engine it classifies against).
  *   - `classifyRowWithFrontier`: one keyed row's live owner custody (`liveCustodyOf`, with its `LiveOwnershipProof`
  *     lineage) plus its grant frontier (`links`): every row whose declared FK points at the row or at one of its FK
- *     ancestors, the ancestors themselves and the party identity rows, bounded by `DB_ROW_SNAPSHOT_MAX_ROWS` (a breach
- *     is `truncated`, fail closed);
+ *     ancestors, the ancestors themselves and the party identity rows, however many (every row of an owner hangs off the
+ *     owner's identity row, so a row count says nothing about the target);
  *   - `classifyFrontierSiblings`: present same-table frontier siblings re-classified by the same live custody walk.
  * The frontier reads one inbound hop around the row and its ancestors (a 2-hop share through another container is not
  * observed here: the kernel's own share checks stay the guard). Never reads a table or column name.
@@ -12,7 +12,6 @@
  * into or out of a walked row the walk cannot follow (`fk_unwalkable`) is named in the classification's `omitted`
  * tables, never silently skipped: the kernel fails closed on an absence claim over a table the read did not cover.
  */
-import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { compositePkComponents, compositeRowPk } from '../../core/ids/custody-ids.ts'
 import type {
   DbOmittedTable,
@@ -33,12 +32,10 @@ import {
 } from './lab-db-row-ownership.ts'
 import { rowKey } from './lab-db-seed-adoption-fk-walk.ts'
 
-/** The ceiling breach of a frontier read (`DB_ROW_SNAPSHOT_MAX_ROWS` / `_CELLS_PER_ROW`): the caller fails closed. */
-export class FrontierCeilingError extends Error {
-  readonly ceiling: 'row_ceiling' | 'cell_ceiling'
-  constructor(ceiling: 'row_ceiling' | 'cell_ceiling') {
-    super(`db row frontier ${ceiling}`)
-    this.ceiling = ceiling
+/** A frontier table wider than one signed row holds (`wholeRowColumns`): the caller fails closed (`cell_ceiling`). */
+class FrontierCellCeilingError extends Error {
+  constructor() {
+    super('db row frontier cell_ceiling')
   }
 }
 
@@ -146,7 +143,7 @@ export type FrontierClassification =
       /** The tables a declared FK of the row or its ancestors reaches that the walk could not follow. */
       readonly omitted: readonly DbOmittedTable[]
     }
-  | { readonly kind: 'truncated'; readonly cause: 'row_ceiling' | 'cell_ceiling' }
+  | { readonly kind: 'truncated'; readonly cause: 'cell_ceiling' }
 
 export interface FrontierRow {
   readonly key: string
@@ -171,12 +168,9 @@ async function frontierOf(
   const unclassified: RowOwnerCustody = { kind: 'owner_fk_unproven', reason: 'U6' }
   const out = new Map<string, FrontierRow>()
   const visited = new Set([rowKey(ref)])
-  const spaceLeft = () => {
-    if (out.size > DB_ROW_SNAPSHOT_MAX_ROWS) throw new FrontierCeilingError('row_ceiling')
-  }
   const whole = (table: string): readonly [string, ...string[]] => {
     const cols = wholeRowColumns(graph.tables.get(table)!)
-    if (cols === null) throw new FrontierCeilingError('cell_ceiling')
+    if (cols === null) throw new FrontierCellCeilingError()
     return cols
   }
   const parentsOf = (table: string, cols: readonly string[], vals: readonly (string | null)[]) => {
@@ -211,7 +205,6 @@ async function frontierOf(
         key: rowKey(r),
         row: observeRow(schema, r, reqs[i]!.columns, found[0]!, unclassified),
       })
-      spaceLeft()
       chain.push(r)
       level.push(
         ...parentsOf(r.table, reqs[i]!.columns, found[0]!).map(e => ({
@@ -248,10 +241,28 @@ async function frontierOf(
         key,
         row: observeRow(schema, { table: via, pk }, req.columns, vals, unclassified),
       })
-      spaceLeft()
     }
   }
   return [...out.values()]
+}
+
+/** The live custody walk a sibling is classified by: `liveCustodyOf`, or one capture's memo of it. */
+export type CustodyWalk = typeof liveCustodyOf
+
+/**
+ * `liveCustodyOf` walked once per `(row, claimed owner)`, for the ONE capture (one plant view, one resolution) that
+ * holds it: hundreds of targets of one owner share the same frontier siblings.
+ */
+export function capturedCustodyWalk(): CustodyWalk {
+  const walked = new Map<string, Promise<LiveCustody>>()
+  return (plant, res, target, cells, signal) => {
+    const key = JSON.stringify([target.table, target.pk, target.owner])
+    const known = walked.get(key)
+    if (known !== undefined) return known
+    const walk = liveCustodyOf(plant, res, target, cells, signal)
+    walked.set(key, walk)
+    return walk
+  }
 }
 
 /** Present same-table frontier siblings re-classified by the ONE live `liveCustodyOf` walk against `target.owner`. */
@@ -261,21 +272,19 @@ export async function classifyFrontierSiblings(
   target: OwnedRowTarget,
   frontier: readonly FrontierRow[],
   signal: AbortSignal,
+  custodyOf: CustodyWalk = liveCustodyOf,
 ): Promise<readonly FrontierRow[]> {
-  const out: FrontierRow[] = []
-  for (const f of frontier) {
-    if (f.row.table !== target.table || f.row.presence !== 'present') {
-      out.push(f)
-      continue
-    }
+  // Every sibling walks at once, so a coalescing plant reads one ancestor level of all of them together.
+  const classify = async (f: FrontierRow): Promise<FrontierRow> => {
+    if (f.row.table !== target.table || f.row.presence !== 'present') return f
     const cells = new Map(
       f.row.cells.map(c => [c.column, c.value.kind === 'text' ? c.value.spelling : null]),
     )
     const sibling = { ...target, pk: f.row.pk }
-    const { owner } = await liveCustodyOf(plant, resolution, sibling, cells, signal)
-    out.push({ key: f.key, row: { ...f.row, owner } })
+    const { owner } = await custodyOf(plant, resolution, sibling, cells, signal)
+    return { key: f.key, row: { ...f.row, owner } }
   }
-  return out
+  return Promise.all(frontier.map(classify))
 }
 
 /**
@@ -288,6 +297,7 @@ export async function classifyRowWithFrontier(
   target: OwnedRowTarget,
   resolution: LiveOwnershipResolution,
   signal: AbortSignal,
+  custodyOf: CustodyWalk = liveCustodyOf,
 ): Promise<FrontierClassification> {
   const graph = resolution.graph
   const t = graph.tables.get(target.table)
@@ -301,8 +311,7 @@ export async function classifyRowWithFrontier(
     [{ table: target.table, keyColumn: keyed.keyColumn, key: keyed.key, columns }],
     signal,
   )
-  // A composite key's first-column read may return its siblings: bounded before they are narrowed (fail closed).
-  if (read!.length > DB_ROW_SNAPSHOT_MAX_ROWS) return { kind: 'truncated', cause: 'row_ceiling' }
+  // A composite key's first-column read returns every sibling under that column: narrowed here, never counted.
   const rows = read!.filter(values => keyed.matches(columns, values))
   if (rows.length !== 1)
     return {
@@ -314,19 +323,18 @@ export async function classifyRowWithFrontier(
   const values = rows[0]!
   const cells = new Map(columns.map((c, i) => [c, values[i] ?? null] as const))
   try {
-    const custody = await liveCustodyOf(plant, resolution, target, cells, signal)
+    const custody = await custodyOf(plant, resolution, target, cells, signal)
     const ref = { table: target.table, pk: target.pk }
     const omitted: DbOmittedTable[] = []
     const read = await frontierOf(plant, graph, ref, columns, values, signal, omitted)
     const frontier =
       custody.kind === 'owned' && target.owner !== null
-        ? await classifyFrontierSiblings(plant, resolution, target, read, signal)
+        ? await classifyFrontierSiblings(plant, resolution, target, read, signal, custodyOf)
         : read
     const links = new Map(frontier.map(f => [f.key, f.row] as const))
     // A party identity row keeps its party custody even when it is also an FK ancestor of the row.
     for (const r of resolution.partyIdentityRows)
       if (rowKey(r) !== rowKey(ref)) links.set(rowKey(r), r)
-    if (links.size > DB_ROW_SNAPSHOT_MAX_ROWS) return { kind: 'truncated', cause: 'row_ceiling' }
     return {
       kind: 'classified',
       custody,
@@ -334,7 +342,7 @@ export async function classifyRowWithFrontier(
       omitted: canonicalOmitted(omitted),
     }
   } catch (err) {
-    if (err instanceof FrontierCeilingError) return { kind: 'truncated', cause: err.ceiling }
+    if (err instanceof FrontierCellCeilingError) return { kind: 'truncated', cause: 'cell_ceiling' }
     throw err
   }
 }

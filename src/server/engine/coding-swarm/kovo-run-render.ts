@@ -427,13 +427,21 @@ function foreignCanaryLinesOf(ex: ProveExploreExchange): string[] {
   return (ex.foreignCanaryHits ?? []).map(hit => `   ${renderForeignCanaryHit(hit)}`)
 }
 
-/** Explore round as a compact table: `[r<N>]` header, one line per exchange, console, notes, return value. */
+/** Explore round as a compact table: `[r<N>]` header, notes, one line per exchange, console, return value. */
 export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): string {
   const n = out.exchanges.length
   const lines = [`[${scriptId}] explore ${out.ok ? 'ok' : 'failed'}: ${n} exchange(s)`]
+  // Host notes lead the evidence: a spilled result's inline head still shows them.
+  if (out.notes.length > 0) {
+    const noteText = (x: (typeof out.notes)[number]) =>
+      `${x.label}${x.detail ? `: ${x.detail}` : ''}`
+    lines.push('notes:', ...out.notes.flatMap(x => indentedLines('  ', noteText(x), '    ')))
+  }
   out.exchanges.forEach((ex, i) => {
     const snippet = oneLine(ex.preview)
-    const row = `${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)`
+    const to = ex.redirectLocationTemplate
+    const location = to === undefined ? '' : ` Location: ${oneLine(to)}`
+    const row = `${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)${location}`
     lines.push(...indentedLines(`#${i + 1} `, `${row}${snippet ? ` ${snippet}` : ''}`, '   '))
     const canary = ex.redirectCanaryOrigin
     if (canary)
@@ -442,6 +450,12 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
     const archived = archiveLineOf(ex)
     if (archived) lines.push(...indentedLines('   ', archived, '     '))
   })
+  const html = out.htmlAffordances
+  if (html !== undefined) {
+    const clipped =
+      html.clippedPages > 0 ? ` (${html.clippedPages} clipped page(s) not indexed)` : ''
+    lines.push(`html: ${html.forms} form(s), ${html.links} link(s) -> ${html.path}${clipped}`)
+  }
   // Host exchange ids keyed by row number (`ids: #1=<exchangeId> ...`), so a later step can cite an exact exchange.
   const ids = out.exchanges.flatMap((ex, i) =>
     ex.exchangeId ? [`#${i + 1}=${ex.exchangeId}`] : [],
@@ -449,11 +463,6 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
   if (ids.length > 0) lines.push(`ids: ${ids.join(' ')}`)
   if (out.consoleLines.length > 0) {
     lines.push('console:', ...out.consoleLines.flatMap(l => indentedLines('  ', l, '  ')))
-  }
-  if (out.notes.length > 0) {
-    const noteText = (x: (typeof out.notes)[number]) =>
-      `${x.label}${x.detail ? `: ${x.detail}` : ''}`
-    lines.push('notes:', ...out.notes.flatMap(x => indentedLines('  ', noteText(x), '    ')))
   }
   if (out.returnValue !== undefined) lines.push(`return: ${JSON.stringify(out.returnValue)}`)
   const e = out.error

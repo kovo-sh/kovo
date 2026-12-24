@@ -5,7 +5,7 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
-import { stepReadsState } from '../invariants/oracle-invariants-1.ts'
+import { stepMayMutate, stepMutatesState } from '../invariants/oracle-invariants-1.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'
 import {
   DYNAMIC_SEG_RE,
@@ -19,13 +19,13 @@ import {
   originsCompat,
   ownEntries,
   ownVal,
-  parseJsonOrBody,
   splitPq,
   stepPq,
   tryDecodeSeg,
   type GuardChronoEntry,
 } from './hydrated-entry-primitives.ts'
 import { allHeaderStrings, singleHeader } from './v8-family-evidence.ts'
+import { readBodyJson, type StepJsonReading } from './json-leaves.ts'
 
 type HEntry = HydratableEntry
 
@@ -62,6 +62,9 @@ const VETO_BAR = Object.freeze({ depth: 5, arrayElements: 64, tokenScanChars: 65
 const assertNeverReach = (r: never): never => {
   throw new TypeError(`unhandled leaf reach: ${String(r)}`)
 }
+const assertNeverReading = (r: never): never => {
+  throw new TypeError(`unhandled step JSON reading: ${JSON.stringify(r)}`)
+}
 const walksKey = (k: string): boolean => !JSON_ECHO_KEY_RE.test(k)
 /** Whether `v` carries `id` as a JSON leaf admissible under {@link VETO_BAR}: the `veto_bar` reach. */
 const jsonHasLeafWithinBar = (v: unknown, id: string, d = 0): boolean => {
@@ -96,12 +99,11 @@ const jsonHasLeafAnywhere = (root: unknown, id: string): boolean => {
   }
   return false
 }
-/** A recorded JSON-shaped body that does not parse (wire-truncated): its content is unknown, never read as absence. */
-const unreadableJsonBody = (e: HEntry): boolean => {
-  if (e.step.json !== undefined || typeof e.step.body !== 'string') return false
-  const t = e.step.body.trimStart()
-  return (t.startsWith('{') || t.startsWith('[')) && parseJsonOrBody(undefined, t) === undefined
-}
+/**
+ * A recorded JSON-shaped body with no one sealed reading (`unread`: wire-truncated, a repeated key, a cut mark): its
+ * content is unknown, never read as absence.
+ */
+const unreadableJsonBody = (e: HEntry): boolean => readBodyJson(e.step).kind === 'unread'
 const jsonHasLeafAt = (parsed: unknown, id: string, reach: LeafReach): boolean => {
   switch (reach) {
     case 'whole':
@@ -122,8 +124,41 @@ const tokenWindow = (body: string, reach: LeafReach): string => {
       return assertNeverReach(reach)
   }
 }
+/**
+ * Whether the raw body text names `id` as a token, for a body with no parsed reading. An `absent` (non-JSON) body is
+ * scanned within the reach's {@link tokenWindow}. An `unread` JSON-shaped body (repeated key, cut, malformed) has no one
+ * sealed reading: the raw scan sees every copy, including echo keys ({@link walksKey}) the leaf walk skips, so it may
+ * only KEEP the pre-creation veto (`whole`: a creation, a `clock_first` shadow that credits nothing) and never
+ * discharge it (`veto_bar` admits nothing: a sighting or shadow from an unread body would read an echoed id as
+ * pre-existence; P0 d1b135720f).
+ */
+const rawBodyNamesId = (
+  e: HEntry,
+  reading: StepJsonReading,
+  id: string,
+  reach: LeafReach,
+): boolean => {
+  if (typeof e.step.body !== 'string') return false
+  const scan = (): boolean =>
+    tokenWindow(e.step.body as string, reach)
+      .toLowerCase()
+      .split(/[^a-z0-9_.:-]+/)
+      .includes(id)
+  switch (reading.kind) {
+    case 'parsed':
+      return false
+    case 'absent':
+      return scan()
+    case 'unread':
+      return reach === 'whole' && scan()
+    default:
+      return assertNeverReading(reading)
+  }
+}
 const respRefsEntityAt = (e: HEntry, id: string, anyLoc: boolean, reach: LeafReach): boolean => {
-  const parsed = parseJsonOrBody(e.step.json, e.step.body)
+  // c60-f7910c6032: an `unread` body binds no one reading; {@link rawBodyNamesId} decides it by veto polarity.
+  const reading = readBodyJson(e.step),
+    parsed = reading.kind === 'parsed' ? reading.value : undefined
   if (jsonHasLeafAt(parsed, id, reach)) return true
   const h = anyLoc ? null : singleHeader(e.step.responseHeaders, 'location')
   const locs = anyLoc
@@ -135,14 +170,7 @@ const respRefsEntityAt = (e: HEntry, id: string, anyLoc: boolean, reach: LeafRea
     locs.some(loc => idSegsFromRaw(loc.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '')).includes(id))
   )
     return true
-  return (
-    parsed === undefined &&
-    typeof e.step.body === 'string' &&
-    tokenWindow(e.step.body, reach)
-      .toLowerCase()
-      .split(/[^a-z0-9_.:-]+/)
-      .includes(id)
-  )
+  return rawBodyNamesId(e, reading, id, reach)
 }
 const entityRefsAt = (e: HEntry, id: string, anyLoc: boolean, reach: LeafReach): boolean =>
   normKey(e.entityId) === id || idSegsOf(e).includes(id) || respRefsEntityAt(e, id, anyLoc, reach)
@@ -163,7 +191,7 @@ const lastSeg = (e: HEntry): string =>
  */
 const mayHideCreation = (e: HEntry, id: string): boolean =>
   isOk(e.step.status) &&
-  !stepReadsState(e.step) &&
+  stepMayMutate(e.step) &&
   unreadableJsonBody(e) &&
   (e.step.status === 201 ||
     !idSegsOf(e).includes(id) ||
@@ -272,7 +300,8 @@ function creationExchangeAt<T extends HydratableEntry>(
   const before = hostBefore(pool)
   const shadowReach = shadowReachOf(read)
   const hasCrFlag = (e: T): boolean => {
-    const j = parseJsonOrBody(e.step.json, e.step.body)
+    const reading = readBodyJson(e.step) // `unread`: no creation flag (`mayHideCreation` holds its veto)
+    const j = reading.kind === 'parsed' ? reading.value : undefined
     return (
       isObj(j) &&
       (ownVal(j, 'created') === true ||
@@ -280,8 +309,11 @@ function creationExchangeAt<T extends HydratableEntry>(
         Object.hasOwn(j, 'created_at'))
     )
   }
+  // Veto polarity for the scan: an `unknown` effect (persisted-query / unread `POST` body) may be the creation, so it
+  // keeps a pre-creation veto and never shadows as a pre-existence reference. A `clock_first` creator is credit: one
+  // that is not a provable write names no creator (fail closed).
   const isCr = (e: T): boolean => {
-    if (stepReadsState(e.step)) return false
+    if (!stepMayMutate(e.step)) return false
     if (e.step.status === 201) return entityRefsAt(e, nid, true, crReach)
     if (!respRefsEntityAt(e, nid, true, crReach)) return false
     if (!idSegsOf(e).includes(nid)) return true
@@ -289,7 +321,7 @@ function creationExchangeAt<T extends HydratableEntry>(
       o =>
         o.exchangeId !== e.exchangeId &&
         isOk(o.step.status) &&
-        !stepReadsState(o.step) &&
+        stepMayMutate(o.step) &&
         before(e, o) &&
         entityRefsAt(o, nid, true, crReach),
     )
@@ -299,7 +331,7 @@ function creationExchangeAt<T extends HydratableEntry>(
     isOk(u.step.status) && !finiteNum((u as GuardChronoEntry).timestampMs) && isCr(u)
   for (const e of pool) {
     if (!isOk(e.step.status)) continue
-    if (isCr(e)) return e
+    if (isCr(e)) return read === 'clock_first' && !stepMutatesState(e.step) ? null : e
     if (!respRefsEntityAt(e, nid, false, shadowReach)) continue
     // An earlier mention proves the entity pre-existed; an untimed creation cannot be host-ordered before it, so no
     // creator is provable (fail closed: every `clock_first` reader treats no creator as no credit / no foreign custody).

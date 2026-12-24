@@ -1,13 +1,15 @@
 /**
  * Lab DB anchor (`layer: runtime`, `lab-db-plant-startup.ts` sibling): which containers hold the lab's databases and
  * how the host logs in to each, from engine-attested container metadata only (no app, table or path wordlists):
- *   - `inspectContainerMeta`: one container's env, working directory, `.Mounts` and network endpoints (each endpoint's
+ *   - `inspectContainerMeta`: one container's env, working directory, `.Mounts`, RAM mounts and network endpoints (each endpoint's
  *     engine-attested DNS names: `Aliases` / `DNSNames`);
  *   - `dsnAliasAnchors`: a DB container outside the compose project (a separate stack, an external network) that a
  *     project container's env names by one of its DNS aliases on a network both are attached to. An env value names a
- *     container only through the host of its DSN wire syntax (`dsnHosts`): a URL authority's host(s), or a value that is
+ *     container only through the host of its DSN wire syntax (`readDsn`): a URL authority's host(s), or a value that is
  *     wholly `host[:port]`, so `HOST=db`, `postgres://u:p@db:5432/x` and `jdbc:postgresql://db/x` anchor `db`, while the
- *     scheme, user, password, database path and query of a DSN anchor nothing. An alias some project container also answers
+ *     scheme, user, password, database path and query of a DSN anchor nothing, nor does a value whose query names
+ *     another host or socket. Such a value is never dropped silently when it may dial an outside container
+ *     (`mayDialOutside`): it is the typed `dsn_unread` gap. An alias some project container also answers
  *     anchors nothing new (the project already owns it); one answered by two or more outside containers is the typed
  *     `alias_ambiguous` gap (fail closed: the engine DNS may answer either, so no candidate is guessed). Only a sidecar the host
  *     attests by its exact engine id (`excludeContainerIds`) is no DB of the lab: it never anchors nor counts as an
@@ -23,17 +25,23 @@
  */
 import { posix } from 'node:path'
 import type { DbClientAuth, DbConnection, DbPlantExecutor } from './db-plant.ts'
-import { type ContainerMount, parseMounts } from './lab-db-discovery.ts'
+import {
+  type ContainerMount,
+  type ContainerRamMounts,
+  parseMounts,
+  parseRamMounts,
+} from './lab-db-discovery.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /**
  * Why a lab DB candidate never reached planting: a `_FILE` secret the host refused to read, a DSN alias answered by
- * several outside containers, a candidate DB whose catalog / files could not be reached, a reached catalog with no
+ * several outside containers, a DSN that may dial an outside container in a way the host does not read, a candidate DB whose catalog / files could not be reached, a reached catalog with no
  * table, or a container that names no DB engine at all (env contract, SQLite file).
  */
 export type LabDbGapReason =
   | 'secret_file_refused'
   | 'alias_ambiguous'
+  | 'dsn_unread'
   | 'db_unreachable'
   | 'no_tables'
   | 'no_engine_env'
@@ -56,6 +64,7 @@ export interface ContainerMeta {
   readonly env: ReadonlyMap<string, string>
   readonly workdir: string
   readonly mounts: readonly ContainerMount[]
+  readonly ram: ContainerRamMounts
   readonly endpoints: readonly NetworkEndpoint[]
 }
 
@@ -91,12 +100,12 @@ export async function inspectContainerMeta(
 ): Promise<ContainerMeta | null> {
   const format =
     '[{{json .Name}},{{json .Config.Env}},{{json .Config.WorkingDir}},{{json .Mounts}},' +
-    '{{json .NetworkSettings.Networks}}]'
+    '{{json .NetworkSettings.Networks}},{{json .HostConfig.Tmpfs}},{{json .HostConfig.IpcMode}}]'
   const raw = JSON.parse(
     (await run(exec, ['inspect', '--type', 'container', '--format', format, id], signal)).trim(),
   ) as unknown
   if (!Array.isArray(raw)) return null
-  const [name, envList, workdir, mounts, networks] = raw as unknown[]
+  const [name, envList, workdir, mounts, networks, tmpfs, ipcMode] = raw as unknown[]
   const env = new Map<string, string>()
   for (const kv of Array.isArray(envList) ? envList : []) {
     if (typeof kv !== 'string' || !kv.includes('=')) continue
@@ -108,6 +117,7 @@ export async function inspectContainerMeta(
     env,
     workdir: typeof workdir === 'string' && workdir.startsWith('/') ? workdir : '/',
     mounts: parseMounts(mounts),
+    ram: parseRamMounts(tmpfs, ipcMode),
     endpoints: parseEndpoints(networks),
   }
 }
@@ -133,21 +143,66 @@ function hostOfHostPort(raw: string): string | null {
   return host.length > 0 && [...host].every(isHostnameChar) ? host : null
 }
 
+/** Podman's DNS answers `<name>` as `<name>.dns.podman` too. */
+const PODMAN_DNS_SUFFIX = '.dns.podman'
+
+/** `host` as the engine's DNS compares it: lower case, without the root dot or the engine's own domain. */
+function engineDnsName(host: string): string {
+  const lower = host.toLowerCase()
+  const name = lower.endsWith('.') ? lower.slice(0, -1) : lower
+  return name.endsWith(PODMAN_DNS_SUFFIX) ? name.slice(0, -PODMAN_DNS_SUFFIX.length) : name
+}
+
 /**
- * The host names an env value carries, by DSN wire syntax only: a URL form (`scheme://[userinfo@]host[:port][,host2…]
- * [/path][?query]`, incl. `jdbc:postgresql://`) names only its authority's hosts, never its scheme, user, password,
- * database path or query; a value that is wholly `host[:port]` (`DB_HOST=db`, `db:5432`) names that host. Any other
- * value names nothing (a miss, never a guessed anchor).
+ * What an env value dials, by wire syntax only. `read`: the whole value was understood, and these hosts are all it
+ * names. `unread`: what it dials is not known.
  */
-export function dsnHosts(value: string): Set<string> {
+export type DsnReading =
+  | { readonly kind: 'read'; readonly hosts: ReadonlySet<string> }
+  | { readonly kind: 'unread' }
+
+/**
+ * Query parameters that say where a client connects instead of the authority: libpq's host, address and service name,
+ * and the socket path of the MySQL clients. Compared in lower case: some clients take a key in any case.
+ */
+// @syntactic-regex: wire-grammar libpq connection-URI and MySQL client DSN parameter keywords — not a semantic wordlist
+const DIAL_PARAMS = ['host', 'hostaddr', 'service', 'socket', 'unix_socket'] as const
+
+/** Whether the query of URL-form `value` says where the client connects. */
+function dialsByQuery(value: string): boolean {
+  if (!value.includes('://') || !value.includes('?')) return false
+  const query = new URLSearchParams(value.slice(value.indexOf('?') + 1))
+  const keys = new Set([...query.keys()].map(k => k.toLowerCase()))
+  return DIAL_PARAMS.some(name => keys.has(name))
+}
+
+/** Every hostname-grammar run of an `unread` value of any form (`u:p@tcp(db:3306)/app`), as the engine's DNS compares it. */
+function hostRunsOf(value: string): ReadonlySet<string> {
+  const runs = [...value].map(ch => (isHostnameChar(ch) ? ch : ' ')).join('')
+  return new Set(runs.split(' ').flatMap(host => (host === '' ? [] : [engineDnsName(host)])))
+}
+
+const isSpace = (ch: string): boolean => ch.trim() === ''
+
+/**
+ * Read an env value by DSN wire syntax: a URL form (`scheme://[userinfo@]host[:port][,host2…][/path][?query]`, incl.
+ * `jdbc:postgresql://`) names only its authority's hosts, never its scheme, user, password, database path or query; a
+ * value that is wholly `host[:port]` (`DB_HOST=db`, `db:5432`) names that host. Any
+ * other value (a path, a libpq `host=pg port=5432`, a URL without a host or with a host, service or socket in
+ * its query, several URLs) is `unread`.
+ */
+export function readDsn(value: string): DsnReading {
   const v = value.trim()
-  const sep = v.indexOf('://')
   const hosts = new Set<string>()
+  if (v === '') return { kind: 'read', hosts }
+  const sep = v.indexOf('://')
   if (sep < 0) {
     const host = hostOfHostPort(v)
-    if (host !== null) hosts.add(host)
-    return hosts
+    return host === null
+      ? { kind: 'unread' }
+      : { kind: 'read', hosts: hosts.add(engineDnsName(host)) }
   }
+  const scheme = v.slice(0, sep)
   const rest = v.slice(sep + 3)
   let end = rest.length
   for (const delim of ['/', '?', '#']) {
@@ -155,16 +210,23 @@ export function dsnHosts(value: string): Set<string> {
     if (at >= 0 && at < end) end = at
   }
   const authority = rest.slice(0, end)
+  const tail = rest.slice(end)
+  let whole =
+    [...scheme].every(ch => ch === '+' || ch === ':' || isHostnameChar(ch)) &&
+    !tail.includes('://') &&
+    ![...tail].some(isSpace) &&
+    !dialsByQuery(v)
   for (const part of authority.slice(authority.lastIndexOf('@') + 1).split(',')) {
     const host = hostOfHostPort(part)
-    if (host !== null) hosts.add(host)
+    if (host === null) whole = false
+    else hosts.add(engineDnsName(host))
   }
-  return hosts
+  return whole ? { kind: 'read', hosts } : { kind: 'unread' }
 }
 
 /**
  * The DB containers outside the compose project that a project container's env names by a DNS alias on a shared
- * network (module doc), each inspected in full, plus the typed `alias_ambiguous` gaps. Lists each project network's
+ * network (module doc), each inspected in full, plus the typed `alias_ambiguous` and `dsn_unread` gaps. Lists each project network's
  * containers by ONE `ps --filter network=<id>` and reads the outside ones' endpoints by ONE batched `inspect`; an
  * unreadable listing refuses every outside anchor (fail closed). `excludeContainerIds` are the host-attested bridge
  * sidecars (`KOVO_LAB_SENSORS_FILE` `bridgePeers`; the engine's full ids, or their 12-char short form).
@@ -216,16 +278,32 @@ export async function dsnAliasAnchors(
       for (const c of [...project, ...neighbours])
         if (
           c.id !== meta.id &&
-          c.endpoints.some(e => e.network === network && e.names.includes(token))
+          c.endpoints.some(
+            e => e.network === network && e.names.some(n => n.toLowerCase() === token),
+          )
         )
           holders.add(c.id)
     return [...holders].sort()
   }
+  /** Whether an `unread` value may dial an outside container: its query says where it connects, or it names one. */
+  const mayDialOutside = (meta: ContainerMeta, value: string): boolean =>
+    dialsByQuery(value) ||
+    [...hostRunsOf(value)].some(token => {
+      const holders = holdersOf(meta, token)
+      return holders.length > 0 && !holders.some(h => projectIds.has(h))
+    })
   const anchors = new Set<string>()
   const gaps: LabDbGap[] = []
   for (const meta of project)
     for (const [key, value] of [...meta.env].sort(([a], [b]) => a.localeCompare(b))) {
-      for (const token of dsnHosts(value)) {
+      const reading = readDsn(value)
+      if (reading.kind === 'unread') {
+        // The authority it shows may not be what it dials: nothing is anchored, and the caller is told.
+        const detail = `${key} of ${shortId(meta.id)} may dial an outside container: its DSN is not understood`
+        if (mayDialOutside(meta, value)) gaps.push({ reason: 'dsn_unread', detail })
+        continue
+      }
+      for (const token of reading.hosts) {
         const holders = holdersOf(meta, token)
         // A project container answering the alias already anchors it through the compose labels.
         if (holders.length === 0 || holders.some(h => projectIds.has(h))) continue
@@ -478,6 +556,7 @@ export function labDbSkipReason(
   if (has('alias_ambiguous')) return 'alias_ambiguous'
   if (has('secret_file_refused')) return 'secret_file_refused'
   if (has('db_unreachable')) return 'db_unreachable'
+  if (has('dsn_unread')) return 'dsn_unread'
   if (has('no_tables')) return 'no_tables'
   return 'no_engine_env'
 }

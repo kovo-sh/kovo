@@ -21,11 +21,15 @@ import {
   isReadMethod,
   knownOracleEvent,
   stepMutatesState,
+  stepReadsState,
   type ImpactInput,
   type ImpactStep,
 } from '../../oracle-invariants.ts'
 import { uncitedBooleanPairRound } from '../../proof-kernel/boolean-differential.ts'
-import { crossTenantReadBindsVictimRecord } from '../../proof-kernel/publicness.ts'
+import {
+  crossTenantReadBindsVictimRecord,
+  probeOwnsServedRecord,
+} from '../../proof-kernel/publicness.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
 import { isCrossTenantClass } from '../support/conversion-guards.ts'
 import { deriveImpactRemediationCode } from '../../retry-governor.ts'
@@ -369,7 +373,9 @@ export function verifyReceipt(
       'terminal_impact_unproven: probe response is only an intermediate job/handle/ack stub without substantive post-probe terminal impact.',
     )
   }
-  // Target = mutating probe, not GET readback (no route substitution).
+  // Target = mutating probe, not GET readback (no route substitution). The bound probe is the FIRST cited 2xx mutating
+  // probe in host order: the very probe `assessImpactEvidence` and `primaryProbe` evaluate. Binding a later
+  // target-matching write instead would let a confirming write on route X vouch for a clean own write on route Y.
   const mutatingProbeEntry = citedEntries.find(
     entry =>
       entry.step.arm === 'probe' &&
@@ -439,7 +445,13 @@ export function verifyReceipt(
     impactClass: impactClass!,
     steps: citedEntries.map(winStep),
     allTranscriptSteps,
-    requiredRole: deriveHostObservedRequiredRole(steps, impactClass, mutatingProbe, routeOf),
+    requiredRole: deriveHostObservedRequiredRole(
+      steps,
+      impactClass,
+      mutatingProbe,
+      routeOf,
+      probeOwnsServedRecord,
+    ),
     // BH48: a deletion's victim tenant comes only from foreign-tenant reads of the deleted object itself
     // (`exactResourceKey`): a pre-delete 2xx and a post-delete 404/410. A 404 on the id after reading an
     // unrelated record is tenant isolation, and it must never set crossTenant for the caller's own delete.
@@ -553,7 +565,7 @@ export function verifyReceipt(
       // echoes stripped) on the assessed primary probe proves foreign disclosure. A key-name visitor or an unrelated
       // secondary probe piggybacked onto the receipt never vouches for an own-tenant read.
       const hasForeign =
-        !stepMutatesState(authPrimaryProbe) &&
+        stepReadsState(authPrimaryProbe) && // credit: an `unknown` effect never clears the anon-control veto
         hasForeignTenantOrOwnerDisclosure(authSteps, authPrimaryProbe, null)
       if (!hasForeign) {
         return reject(

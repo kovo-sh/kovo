@@ -16,7 +16,9 @@
  * dominance pair is the best-ranked pair; the separating pair is the lowest-effect best-ranked pair on the probe's
  * wire-minted object (the kernel sealer's object reading: a create mint a served read merely echoes back to its
  * requester still binds, CE-01), else a safe read of the probe's exact target (a singleton), else the dominance pair
- * itself. A structurally complete arm set is always handed to the kernel, so a refuted premise surfaces its typed
+ * itself. A JSON-RPC batch probe binds the `rpc_batch_item` scope: the actor's latest pre-probe refusal of ONE call of a
+ * `(method, params)` identity the batch carries, paired with the latest superior batch of the probe's own operation
+ * (every call served) sent before that refusal (else the dominance pair, which the kernel then rejects). A structurally complete arm set is always handed to the kernel, so a refuted premise surfaces its typed
  * `wire_dominance_*` reject, never a silent miss (a singleton whose target addresses a wire object rejects
  * `wire_dominance_object_mismatch`: its minter would go unchecked).
  */
@@ -114,13 +116,59 @@ function separatingPairs(
   return pairs.slice().sort(cmp)
 }
 
+/**
+ * `rpc_batch_item`: the actor's latest pre-probe refusal of the one call EVERY batch item carries (a sibling call never
+ * binds: the kernel admits no in-batch effect it cannot order), and the latest superior batch of the probe's own
+ * operation (every call served) before it; `null` when the round holds no such pair.
+ */
+function batchItemPair(
+  facts: readonly FactExchange[],
+  pf: FactExchange,
+  s: SealedWireDominance,
+  tenant: string,
+  identities: readonly string[],
+): Pair | null {
+  const pre = facts.filter(f => f !== pf && s.before(f.exchangeId, pf.exchangeId))
+  const denied = pre.findLast(f => {
+    const one = s.rpcCalls(f.exchangeId)
+    return (
+      f.canonicalActor === s.actor &&
+      s.forbidden(f.exchangeId) &&
+      one.kind === 'call' &&
+      identities.every(i => i === one.identity)
+    )
+  })
+  const served =
+    denied &&
+    pre.findLast(
+      f =>
+        !f.isAnonymous &&
+        f.canonicalActor !== null &&
+        f.canonicalActor !== s.actor &&
+        normStr(f.tenant) === tenant &&
+        canonicalMethod(f.method) === canonicalMethod(pf.method) &&
+        f.pathAndQuery === pf.pathAndQuery &&
+        f.operationKey === pf.operationKey &&
+        s.rpcBatchServed(f.exchangeId) !== null &&
+        s.before(f.exchangeId, denied.exchangeId),
+    )
+  return denied && served ? { served, denied } : null
+}
+
 /** The separating pair on the probe's own resource (lowest effect first), else the dominance pair (kernel names it). */
 function separatingPairFor(
+  facts: readonly FactExchange[],
   pairs: readonly Pair[],
   dom: Pair,
   pf: FactExchange,
   s: SealedWireDominance,
+  tenant: string,
 ): { readonly pair: Pair; readonly scope: WireRoleDominanceScope } {
+  const batch = s.rpcCalls(pf.exchangeId)
+  if (batch.kind === 'batch') {
+    const item = batchItemPair(facts, pf, s, tenant, batch.identities)
+    return { pair: item ?? dom, scope: { kind: 'rpc_batch_item' } }
+  }
   const probeObject = s.object(pf.exchangeId)
   if (probeObject.kind === 'bound') {
     const onObject = pairs.filter(p => {
@@ -139,15 +187,23 @@ function separatingPairFor(
   return { pair: gate ?? dom, scope: { kind: 'same_singleton_write' } }
 }
 
-/** A credential-free arm auth-denied on `target`'s exact method and wire target. */
-const anonDeniedOn = (facts: readonly FactExchange[], target: FactExchange) =>
+/**
+ * A credential-free arm auth-denied (wire `401` / `403`, or a `2xx` reply refusing every JSON-RPC call) on `target`'s
+ * exact method, wire target and decoded operation (one JSON-RPC endpoint carries many operations).
+ */
+const anonDeniedOn = (
+  facts: readonly FactExchange[],
+  target: FactExchange,
+  s: SealedWireDominance,
+) =>
   facts.find(
     f =>
       f.isAnonymous &&
       !f.hasAuthHeaders &&
-      isHttpAuthDenied(f.status) &&
+      (isHttpAuthDenied(f.status) || s.rpcBodyRefused(f.exchangeId)) &&
       canonicalMethod(f.method) === canonicalMethod(target.method) &&
-      f.pathAndQuery === target.pathAndQuery,
+      f.pathAndQuery === target.pathAndQuery &&
+      f.operationKey === target.operationKey,
   )
 
 /**
@@ -167,7 +223,7 @@ export function resolveLiveWireRoleDominance(
   const pairs = separatingPairs(graph.exchanges, pf, s, tenant)
   const dom = pairs[0]
   if (dom === undefined) return unresolved('wire_dominance_no_separating_pair')
-  const { pair: sep, scope } = separatingPairFor(pairs, dom, pf, s)
+  const { pair: sep, scope } = separatingPairFor(graph.exchanges, pairs, dom, pf, s, tenant)
   const alive = graph.exchanges.findLast(
     f =>
       f.canonicalActor === s.actor &&
@@ -178,8 +234,8 @@ export function resolveLiveWireRoleDominance(
   )
   if (alive === undefined) return unresolved('wire_dominance_no_alive_read')
   const [anonSep, anonProbe] = [
-    anonDeniedOn(graph.exchanges, sep.served),
-    anonDeniedOn(graph.exchanges, pf),
+    anonDeniedOn(graph.exchanges, scope.kind === 'rpc_batch_item' ? sep.denied : sep.served, s),
+    anonDeniedOn(graph.exchanges, pf, s),
   ]
   if (anonSep === undefined || anonProbe === undefined)
     return unresolved('wire_dominance_no_anon_control')

@@ -6,6 +6,7 @@ import { canonicalPathAndQuery, routePatternForPath } from './policy-origins.ts'
 import type { RoutePattern, ScopePolicy, ScopeRequest } from './policy-origins.ts'
 import { headerValue } from './policy-text-scan.ts'
 import { detectMethodOverride, isReadOnlyHttpMethod } from './policy-method-override.ts'
+import { isReadOnlyEgressRequest } from './policy-graphql.ts'
 import { hasDestructiveActionToken } from '../../../domain/approval.ts'
 import type { AuthCustodyRoute } from '../http/auth-custody-facts.ts'
 import { hitsSessionEndRoute } from '../http/session-end-wire.ts'
@@ -42,7 +43,8 @@ function hasPrivilegedSideEffectToken(pathAndQuery: string): boolean {
 
 /**
  * `readOnlyPrivileged` guard for persona-backed (privileged) read-only exploration: permits idempotent reads
- * (safe methods, or a body operation the Operation IR decoded as read-only) and denies + records mutations,
+ * (safe methods whose URL carries no GraphQL write, or a body operation the Operation IR decoded as read-only) and
+ * denies + records mutations,
  * method-override carriers, side-effecting GETs that would destroy state, and any request to a route the wire
  * attested to end a session (`sessionEndRoutes`: login-capture custody plus the broker's session-end tripwire).
  */
@@ -63,10 +65,10 @@ export function evaluateReadOnlyPrivilegedGuard(input: {
     ...(input.headers !== undefined ? { headers: input.headers } : {}),
     ...(input.body !== undefined ? { body: input.body } : {}),
   })
-  if (
-    override.hasOverrideRisk ||
-    (!isReadOnlyHttpMethod(override.effectiveMethod, input.body) && !input.readOperation)
-  ) {
+  const reads = isReadOnlyHttpMethod(override.effectiveMethod, input.body)
+    ? isReadOnlyEgressRequest(input, override)
+    : input.readOperation
+  if (override.hasOverrideRisk || !reads) {
     return { allowed: false, reason: 'privileged_mutation' }
   }
   const cut = [input.pathAndQuery.indexOf('?'), input.pathAndQuery.indexOf('#')].filter(i => i >= 0)

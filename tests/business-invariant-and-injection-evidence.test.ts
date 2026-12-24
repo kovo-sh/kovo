@@ -25,7 +25,8 @@ const owner = {
 function step(
   fields: Pick<ImpactStep, 'id' | 'arm' | 'method' | 'status'> & Partial<ImpactStep>,
 ): ImpactStep {
-  return { actor: owner, ...fields }
+  // c60-dcb4c49ebf: production steps always carry their recorded target (`HostFactLog.toImpactStep`).
+  return { actor: owner, ...(fields.route ? { pathAndQuery: fields.route } : {}), ...fields }
 }
 
 function setterSteps(

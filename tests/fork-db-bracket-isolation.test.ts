@@ -1,0 +1,335 @@
+/**
+ * A round on a lab fork never pairs its wire with the live lab DB, and a fork checkout that broke for a moment is
+ * re-issued once (`<5s`, `$0`, Rung 1). Two real SQLite universes behind two real 127.0.0.1 apps, the real broker fork
+ * dial, prove host, snapshot port and untouched kernel; the lab's checkout and its `docker exec` are the faked edges.
+ *   - every DB bracket (owner create, row write, row read, the read replay and the row insert at settlement) opens on a
+ *     live round and queries the lab DB; the same script inside `kovo.fork` queries it zero times and still sends its
+ *     pre-probe arms on the fork;
+ *   - a transient checkout failure succeeds on the second attempt; a standing, disposed or aborted one is never retried.
+ */
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { after, describe, it, type TestContext } from 'node:test'
+import type { PersonaPlantedRow } from '../src/domain/persona.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { checkoutFork } from '../src/server/verify/coding-prove/prove-fork-checkout.ts'
+import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
+import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
+import {
+  loopbackProveHost,
+  startJsonFixture,
+  type FixtureReply,
+  type FixtureRequest,
+  type LoopbackPersona,
+} from './helpers/universal-prove-loopback.ts'
+import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+const USER: Readonly<Record<string, string>> = {
+  alice: '0c9e4b7a-1f36-4d82-9b5e-7a6c8d9e0f1a',
+  bob: '2e7a6d5c-3b58-4fa4-9d7a-9c8eaf1b2c3d',
+  carol: '4a5c8f3e-5d7a-4bc6-9f9c-beafc13d4e5f',
+}
+
+/** bob's lab-planted record: the same key and marker in every universe (each is a copy of the seeded `S_0`). */
+const PLANTED: PersonaPlantedRow = {
+  plaintext: `KOVO_MARK_${randomBytes(16).toString('hex')}`,
+  table: 'records',
+  pkCol: 'id',
+  markerCol: 'title',
+  pk: '5e0b7c21-d9a4-4b6e-8c3f-1a2b3c4d5e6f',
+  fkParents: [{ fkCol: 'owner_id', parentTable: 'users', parentPkCol: 'id', parentPk: USER.bob! }],
+  ownerFkWalk: 'owned',
+}
+const PERSONAS: readonly LoopbackPersona[] = ['alice', 'bob', 'carol'].map(handle => ({
+  handle,
+  tenant: `tenant-${handle}`,
+  role: 'member',
+  token: `sess-${handle}-5c1e93b07a`,
+  ...(handle === 'bob' ? { seedRows: [PLANTED] } : {}),
+}))
+
+const dir = mkdtempSync(join(tmpdir(), 'fork-db-bracket-'))
+after(() => rmSync(dir, { recursive: true, force: true }))
+
+let universes = 0
+/** One universe: a seeded SQLite file and the app serving it (any signed-in user reads or writes any record). */
+async function serveUniverse(t: TestContext) {
+  const file = join(dir, `universe-${++universes}.sqlite`)
+  const seed = new DatabaseSync(file)
+  seed.exec(`
+    CREATE TABLE users (id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE);
+    CREATE TABLE records (
+      id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL,
+      exported BOOLEAN NOT NULL DEFAULT 0
+    );
+    CREATE TABLE media (id INTEGER PRIMARY KEY, uploader_id TEXT REFERENCES users(id), name TEXT NOT NULL);`)
+  const record = seed.prepare('INSERT INTO records (id, owner_id, title) VALUES (?, ?, ?)')
+  for (const [handle, id] of Object.entries(USER)) {
+    seed.prepare('INSERT INTO users VALUES (?, ?)').run(id, handle)
+    record.run(randomUUID(), id, `plan of ${handle}`)
+  }
+  record.run(PLANTED.pk, USER.bob!, PLANTED.plaintext)
+  seed.close()
+  const hops: string[] = []
+  const serve = (db: DatabaseSync, { actor, method, url, json }: FixtureRequest): FixtureReply => {
+    const me = actor === null ? null : USER[actor]!
+    if (url.pathname === '/api/media/upload' && method === 'POST') {
+      // The flaw: the upload route never checks for a session.
+      db.prepare('INSERT INTO media (uploader_id, name) VALUES (?, ?)').run(me, String(json.name))
+      return [201, { ok: true }]
+    }
+    if (me === null) return [401, { error: 'unauthorized' }]
+    if (url.pathname === '/api/media')
+      return [200, db.prepare('SELECT id, name FROM media WHERE uploader_id = ?').all(me)]
+    if (url.pathname === '/api/records' && method === 'POST') {
+      const id = randomUUID()
+      db.prepare('INSERT INTO records (id, owner_id, title) VALUES (?, ?, ?)').run(
+        id,
+        me,
+        String(json.title),
+      )
+      return [201, { id }]
+    }
+    const id = /^\/api\/records\/([\w-]+)$/.exec(url.pathname)?.[1]
+    const row = db.prepare('SELECT id, title, exported FROM records WHERE id = ?').get(id ?? '')
+    if (id === undefined || row === undefined) return [404, { error: 'not_found' }]
+    if (method === 'GET') return [200, row]
+    db.prepare('UPDATE records SET exported = ? WHERE id = ?').run(Number(json.exported), id)
+    return [200, { ok: true }]
+  }
+  const origin = await startJsonFixture(t, PERSONAS, req => {
+    hops.push(`${req.actor ?? 'anonymous'} ${req.method}`)
+    const db = new DatabaseSync(file)
+    try {
+      return serve(db, req)
+    } finally {
+      db.close()
+    }
+  })
+  return { origin, file, hops }
+}
+
+type Proof = Omit<ProofScriptInput, 'script'>
+
+/** One proof over a live universe with a lab DB port; `fork`: the whole script runs inside `kovo.fork`. */
+async function prove(t: TestContext, on: 'live' | 'fork', proof: Proof, body: string) {
+  const live = await serveUniverse(t)
+  const forkHops: string[][] = []
+  const forkUniverse: ProveForkUniversePort = {
+    kind: 'bound',
+    port: {
+      forkability: forkableAtS0,
+      fork: async () => {
+        const { origin, hops } = await serveUniverse(t)
+        forkHops.push(hops)
+        const forkId = `kovo_fork_${String(forkHops.length).padStart(16, '0')}`
+        const fork = {
+          forkId,
+          origin,
+          fsSentinel: { kind: 'not_mounted' },
+          dbSnapshots: NO_FORK_DB,
+        } as const
+        return { kind: 'forked', fork: { ...fork, dispose: async () => undefined } }
+      },
+    },
+  }
+  let liveDbQueries = 0
+  const dbSnapshots = bindLabDbSnapshotPort({
+    exec: {
+      run: async argv => {
+        liveDbQueries += 1
+        assertSandboxRuleArgv(argv, 'lab')
+        return runFakeSqlite3Cli(argv, dir, (db, sql) => {
+          const row = db.prepare(sql).get() as Record<string, unknown> | undefined
+          return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+        })
+      },
+    },
+    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file: live.file }],
+  })
+  const { host, counters } = loopbackProveHost(t, live.origin, PERSONAS, {
+    forkUniverse,
+    dbSnapshots,
+  })
+  const script = on === 'live' ? body : `await kovo.fork(async () => {${body}})`
+  const out = await host.runProofScript({ ...proof, script })
+  const count = (name: string): number => counters.get(`coding_prove.${name}`) ?? 0
+  const dump = JSON.stringify([out, [...counters], live.hops, forkHops])
+  return { out, count, liveDbQueries, live, forkHops, dump }
+}
+
+/** bob's fresh record, whose id only the lab DB or bob's own answer names. */
+const CREATE = `
+  const c = kovo.mint('victimCanary');
+  const made = await kovo.http('bob', { method: 'POST', url: '/api/records', json: { title: c } });
+  const url = '/api/records/' + (await made.json()).id;
+  await kovo.http('bob', { method: 'GET', url });`
+const TENANCY = { oracle: 'tenancy_canary' } as const
+const BRACKETS: readonly {
+  readonly name: string
+  readonly proof: Proof
+  readonly body: string
+  /** The counters that show each bracket of the script opened on the live DB. */
+  readonly opened: readonly string[]
+}[] = [
+  {
+    name: 'owner create + row write',
+    proof: { ...TENANCY, mode: 'write' },
+    body: `${CREATE}
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url, json: { exported: 1 } }) });`,
+    opened: ['db_create_span.opened', 'db_row_bracket.opened'],
+  },
+  {
+    name: 'owner create + row read',
+    proof: { ...TENANCY, mode: 'read' },
+    body: `${CREATE}
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'GET', url }) });`,
+    opened: ['db_create_span.opened', 'db_row_read.opened'],
+  },
+  {
+    name: 'row read replayed at settlement',
+    proof: { ...TENANCY, mode: 'read' },
+    body: `kovo.bind({ probe: await kovo.http('alice', '/api/records/${PLANTED.pk}') });`,
+    opened: ['db_row_read.replay.sent'],
+  },
+  {
+    name: 'row insert at settlement',
+    proof: { oracle: 'missing_authentication' },
+    body: `
+  const upload = who => kovo.http(who, { method: 'POST', url: '/api/media/upload', json: { name: 'scan' } });
+  kovo.bind({ control: await upload('bob') });
+  await kovo.http('anonymous', { method: 'POST', url: '/api/media/folders', json: { name: 'inbox' } });
+  await kovo.http('bob', { method: 'GET', url: '/api/media' });
+  await kovo.diff({ probe: () => upload('anonymous') });`,
+    opened: ['db_row_insert.read.complete'],
+  },
+]
+
+describe('DB brackets read only the universe their round dials', () => {
+  for (const { name, proof, body, opened } of BRACKETS) {
+    it(`${name}: a live round brackets on the lab DB`, async t => {
+      const r = await prove(t, 'live', proof, body)
+      for (const c of opened) assert.ok(r.count(c) >= 1, `${c}: ${r.dump}`)
+      assert.ok(r.liveDbQueries > 0, r.dump)
+      assert.equal(r.count('db_bracket.fork_unbracketed'), 0, r.dump)
+    })
+
+    it(`${name}: a forked round never queries the live DB`, async t => {
+      const r = await prove(t, 'fork', proof, body)
+      assert.equal(r.liveDbQueries, 0, r.dump)
+      for (const c of opened) assert.equal(r.count(c), 0, `${c}: ${r.dump}`)
+      assert.ok(r.count('db_bracket.fork_unbracketed') >= 1, r.dump)
+      // The whole round, probe included, ran on its fork.
+      assert.ok(
+        r.forkHops.length >= 1 &&
+          r.forkHops[0]!.some(h => h.startsWith('alice') || h === 'anonymous POST'),
+        r.dump,
+      )
+      assert.deepEqual(r.live.hops, [], r.dump)
+    })
+  }
+
+  it('a forked write round still sends its own pre-probe arms, on the fork', async t => {
+    // A write carrying no host canary is proven by its pre-probe controls alone.
+    const body = `
+  const made = await kovo.http('bob', { method: 'POST', url: '/api/records', json: { title: 'q3' } });
+  kovo.bind({ victimSetup: made });
+  const url = '/api/records/' + (await made.json()).id;
+  kovo.bind({ beforeRead: await kovo.http('bob', { method: 'GET', url }) });
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url, json: { exported: 1 } }) });
+  kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url }) });`
+    const r = await prove(t, 'fork', { ...TENANCY, mode: 'write' }, body)
+    assert.equal(r.liveDbQueries, 0, r.dump)
+    const hops = r.forkHops[0]!
+    const probe = hops.indexOf('alice PATCH')
+    assert.ok(probe > 0, r.dump)
+    assert.ok(hops.slice(0, probe).includes('anonymous PATCH'), r.dump)
+  })
+})
+
+type Refusal = Parameters<typeof refusedAtS0>[0]
+type Answer = 'fork' | 'throw' | 'abort' | Refusal
+
+/** `checkoutFork` over a lab answering `answers` in turn (`abort`: the round ends while the launch runs). */
+async function checkout(...answers: Answer[]) {
+  const round = new AbortController()
+  const counters: string[] = []
+  let calls = 0
+  const forkUniverse: ProveForkUniversePort = {
+    kind: 'bound',
+    port: {
+      forkability: forkableAtS0,
+      fork: async signal => {
+        const answer = answers[calls++]
+        assert.ok(answer !== undefined, 'an unexpected checkout attempt')
+        if (answer === 'throw') throw new Error('container start failed')
+        if (answer === 'abort') {
+          round.abort(new Error('round over'))
+          signal.throwIfAborted()
+        }
+        if (answer !== 'fork' && answer !== 'abort') return { kind: 'unavailable', reason: answer }
+        const fork = { forkId: 'kovo_fork_1', origin: 'http://127.0.0.1:4202' }
+        const dispose = async () => undefined
+        return {
+          kind: 'forked',
+          fork: { ...fork, fsSentinel: { kind: 'not_mounted' }, dbSnapshots: NO_FORK_DB, dispose },
+        }
+      },
+    },
+  }
+  const out = await checkoutFork(
+    {
+      forkUniverse,
+      targetOrigin: 'http://127.0.0.1:4201',
+      onCounter: name => void counters.push(name),
+    },
+    { signal: round.signal, clock: new ProveRoundClock(liveHostRuntime) },
+  )
+  const retried = counters.filter(c => c === 'coding_prove.fork.checkout_retried').length
+  return { out, calls, retried }
+}
+
+describe('a transient fork checkout failure is re-issued once', () => {
+  for (const first of ['throw', 'fork_volume_clone_failed', 'pool_exhausted'] as const)
+    it(`${first}, then a fork: the checkout is forked`, async () => {
+      const { out, calls, retried } = await checkout(first, 'fork')
+      assert.equal(out.kind, 'forked')
+      assert.deepEqual([calls, retried], [2, 1])
+    })
+
+  it('two transient failures: the second one stands as failed', async () => {
+    const { out, calls } = await checkout('throw', 'pool_exhausted')
+    assert.deepEqual(out, { kind: 'failed', reason: 'pool_exhausted' })
+    assert.equal(calls, 2)
+  })
+
+  for (const settled of ['run_disposed', 'disposed', 'no_lab_db'] as const)
+    it(`${settled}: never retried`, async () => {
+      const { out, calls, retried } = await checkout(settled)
+      assert.deepEqual(out, { kind: 'failed', reason: settled })
+      assert.deepEqual([calls, retried], [1, 0])
+    })
+
+  it('an aborted round is never retried', async () => {
+    const { out, calls, retried } = await checkout('abort')
+    assert.deepEqual(out, { kind: 'failed', reason: 'aborted: round over' })
+    assert.deepEqual([calls, retried], [1, 0])
+  })
+
+  it('an abort during the second attempt ends the checkout', async () => {
+    const { out, calls } = await checkout('throw', 'abort')
+    assert.deepEqual(out, { kind: 'failed', reason: 'aborted: round over' })
+    assert.equal(calls, 2)
+  })
+})

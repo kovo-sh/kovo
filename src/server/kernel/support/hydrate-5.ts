@@ -88,6 +88,7 @@ import {
   ECON_KEYS,
   extractBalanceMap,
   chargedAndSettled,
+  isMayMut,
   isRealMut,
   isRaceOpEntry,
   SERIAL_STATUS,
@@ -507,8 +508,9 @@ function hydrateEconomicOperands(
         strictlyBeforeByHostOrder(cfArm, arm, clockStrictlyBefore)
       )
     }
-    const inWinMut = [...c.idx.entriesById.values()].filter(e => isRealMut(e) && !outsideWindow(e))
+    const inWinMut = [...c.idx.entriesById.values()].filter(e => isMayMut(e) && !outsideWindow(e))
     const okSerial = (e: HEntry): boolean =>
+      isRealMut(e) && // credit: an in-window `unknown` effect is no calibrated serial write
       e.step.arm === 'control' &&
       !isRaceOpEntry(e) &&
       SERIAL_STATUS.has(e.step.status ?? 0) &&
@@ -551,7 +553,7 @@ function hydrateEconomicOperands(
     }
     if (
       [...c.idx.entriesById.values()].some(
-        e => isRealMut(e) && !outsideProbeWindow(e) && !actIds.has(e.exchangeId),
+        e => isMayMut(e) && !outsideProbeWindow(e) && !actIds.has(e.exchangeId),
       )
     )
       return

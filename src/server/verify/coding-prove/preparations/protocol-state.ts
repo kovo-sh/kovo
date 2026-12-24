@@ -1,0 +1,136 @@
+/**
+ * Host preparation of `protocol_state` (`layer: verify`): the negative-control legs a tag-free `kovo.diff` round of a
+ * sub-oracle leaves to the host (`prove-protocol-state-diff-synthesis.ts`). Each leg is sent only when the round has no
+ * binding of its role and only for its mode's registry `hostRoles`, and is never a verdict: the untouched kernel judges
+ * every arm it is handed (a host leg the wire refused rejects there). Two hooks:
+ *   - Hook 1 (`afterControl`, {@link protocolStateDiffAfterControl}): in round, once the `kovo.diff` `control` phase
+ *     resolved its exchange and before the call's first `observe`;
+ *   - Hook 2 (`beforeSettle`, {@link prepare}): after the script's last hop, before the builder shapes the round.
+ */
+import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
+import type { ArmPrepare } from '../oracle-module-contract.ts'
+import { protocolSubOracleOf } from '../projector/builders/protocol-state.ts'
+import { selectCsrfControl } from '../prove-csrf-control-selection.ts'
+import { causalRoleReceipts } from '../prove-exchange-views.ts'
+import type { ProveHostCore } from '../prove-host-core.ts'
+import {
+  contractOf,
+  pathArg,
+  ProtocolParamError,
+  type ProtocolSubOracle,
+  timedArmOf,
+} from '../prove-protocol-state-contracts.ts'
+import {
+  anonReplayOfRole,
+  armOrderedControlAfter,
+  armRedemptionControls,
+  armRoleAnonReplay,
+} from '../prove-protocol-state-diff-synthesis.ts'
+import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import type { RoundState } from '../prove-round-state.ts'
+
+/** The host legs of one sub-oracle's `kovo.diff` round, per hook (module doc). */
+interface ProtocolHostLegs {
+  readonly afterControl: (
+    core: ProveHostCore,
+    state: RoundState,
+    control: RecordedProveExchange,
+  ) => Promise<void>
+  readonly beforeSettle: (core: ProveHostCore, state: RoundState) => Promise<void>
+}
+
+/** A sub-oracle whose `kovo.diff` round leaves no leg to the host. */
+const NO_LEGS: ProtocolHostLegs = Object.freeze({
+  afterControl: async () => {},
+  beforeSettle: async () => {},
+})
+
+/** The script's declared `secretLeafPath` (`[]`: absent; `null`: malformed, and the settlement names the param). */
+function declaredSecretLeafPath(state: RoundState): readonly string[] | null {
+  try {
+    return pathArg(state, 'secretLeafPath')
+  } catch (err) {
+    if (!(err instanceof ProtocolParamError)) throw err
+    return null
+  }
+}
+
+/** Every sub-oracle's host legs (a sub-oracle without a row is a tsc error). */
+const HOST_LEGS: Readonly<Record<ProtocolSubOracle, ProtocolHostLegs>> = {
+  authority_twin_mass_assign: NO_LEGS,
+  mixed_op_race: NO_LEGS,
+  prerequisite_omission: NO_LEGS,
+  serial_twin_race: NO_LEGS,
+  // Hook 1: the `kovo.diff` control is the own-credential `ownProbe`; the host's pre-probe controls follow it.
+  credential_redemption: {
+    ...NO_LEGS,
+    afterControl: (core, state, control) =>
+      armRedemptionControls(
+        core,
+        state,
+        contractOf('credential_redemption'),
+        control,
+        declaredSecretLeafPath(state),
+        ex => timedArmOf(core, state, ex),
+      ),
+  },
+  // Hook 1: an unbound `unauthControl` is the host's isolated anonymous replay of the `kovo.diff` wrong-factor
+  // control, sent right after it and before the first `observe` (the kernel orders every control before beforeRead).
+  step_up_bypass: {
+    ...NO_LEGS,
+    afterControl: (core, state, control) =>
+      armRoleAnonReplay(core, state, contractOf('step_up_bypass'), control, 'unauthControl'),
+  },
+  // Hook 2: an unbound `unauthControl` is the host's isolated anonymous replay of the operation-matched valid-token
+  // control (no canary, its anti-forgery pair stripped), sent after `afterRead`: outside the readback window.
+  csrf_bypass: {
+    ...NO_LEGS,
+    beforeSettle: async (core, state) => {
+      const contract = contractOf('csrf_bypass')
+      const roles = causalRoleReceipts(state.exchanges, [contract], ['probe'])
+      if (roles.kind === 'refused') return
+      const picked = selectCsrfControl(state.exchanges, contract, roles.receiptOf('probe'))
+      await armRoleAnonReplay(core, state, contract, picked.control, 'unauthControl')
+    },
+  },
+  // Hook 2: an unbound `unauthControl` is the host's isolated anonymous replay of the tampered probe (its forged
+  // credential stripped), sent after every script hop.
+  jwt_oauth_bypass: {
+    ...NO_LEGS,
+    beforeSettle: anonReplayOfRole(() => contractOf('jwt_oauth_bypass'), 'probe'),
+  },
+  // Hook 2 (control = bystander alive read, observe = victim reads): the ordered `controlAfter` replay, strictly after
+  // `victimAfter`.
+  forced_session_invalidation: {
+    ...NO_LEGS,
+    beforeSettle: (core, state) =>
+      armOrderedControlAfter(core, state, contractOf('forced_session_invalidation')),
+  },
+}
+
+/**
+ * Hook 1 of a `kovo.diff` round (`KovoDiffDeps.afterControl`): the resolved `control` phase's exchange handed to the
+ * sub-oracle the call names (its oracle, else its `--mode`, which the preflight pins to a mode of the call's own
+ * route); a no-op on an explore round or a call naming no sub-oracle.
+ */
+export async function protocolStateDiffAfterControl(
+  core: ProveHostCore,
+  state: RoundState,
+  input: Pick<ProofScriptInput, 'mode'> & Partial<Pick<ProofScriptInput, 'oracle'>>,
+  control: RecordedProveExchange,
+): Promise<void> {
+  const declared = input.oracle
+  if (state.explore || declared === undefined) return
+  const oracle = protocolSubOracleOf(
+    { oracle: declared, ...(input.mode === undefined ? {} : { mode: input.mode }) },
+    state,
+  )
+  if (oracle !== null) await HOST_LEGS[oracle].afterControl(core, state, control)
+}
+
+/** Hook 2: the host legs a tag-free `kovo.diff` round leaves to the host go out before the round is shaped. */
+export const prepare: ArmPrepare = async ({ core, state, input }) => {
+  const oracle = protocolSubOracleOf(input, state)
+  if (oracle !== null) await HOST_LEGS[oracle].beforeSettle(core, state)
+  return { kind: 'transcript' }
+}

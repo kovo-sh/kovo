@@ -36,6 +36,7 @@ import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import { isAuthRefusal } from './issued-session-header-proof.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
 import { witnessPathsOn } from './signed-in-page-gets.ts'
+import { personaCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { redact } from '../../redact.ts'
@@ -238,8 +239,9 @@ async function probePersonaAuth(
   const initialPath = normalizeVerifyPath(namedPath)
   check.path = initialPath
 
-  // Playwright / browser-form logins need more than 20 s for launch, hydration, and redirect.
-  const timeoutMs = persona.authKind === 'login' ? 60_000 : 20_000
+  // Playwright / browser-form logins need more than 20 s for launch, hydration, and redirect: 60 s for each sign-in of a
+  // pair (`sign-in-pair.ts`), and the 30 s time step a one-time code may have to wait for between them.
+  const timeoutMs = persona.authKind === 'login' ? 150_000 : 20_000
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), timeoutMs)
   const ksBound = ks.bindSignal(controller.signal, tenantId)
@@ -384,6 +386,14 @@ async function signInAgain(
   }
 }
 
+/**
+ * Headers the app insists on that are no credential (`SignInHeaderCustody.companions`), sent signed in and signed out
+ * alike, so the two answers differ by the session alone.
+ */
+const companions = ({ persona, origin }: CheckScope) => ({
+  headers: Object.fromEntries(personaCompanionHeaders(persona, new URL(origin))),
+})
+
 /** The broker grant of a check: this persona alone, on its own origins. */
 function checkGrant({ project, resolved, persona, origin }: CheckScope) {
   return {
@@ -421,7 +431,7 @@ async function checkOnPageGet(
   for (const path of paths) {
     try {
       const signedOut = await broker.executeHttp(
-        { origin, method: 'GET', pathAndQuery: path, ...CHECK_REQUEST },
+        { origin, method: 'GET', pathAndQuery: path, ...CHECK_REQUEST, ...companions(scope) },
         grant,
         signal,
       )
@@ -478,6 +488,7 @@ async function checkSession(
       pathAndQuery: initialPath,
       persona: persona.handle,
       ...CHECK_REQUEST,
+      ...companions(scope),
       onRawResponse,
     },
     grant,
@@ -520,6 +531,7 @@ async function checkSession(
           pathAndQuery: sameOriginNext,
           persona: persona.handle,
           ...CHECK_REQUEST,
+          ...companions(scope),
           onRawResponse,
         },
         grant,
@@ -595,6 +607,7 @@ async function checkSession(
           method: 'GET',
           pathAndQuery: initialPath,
           ...CHECK_REQUEST,
+          ...companions(scope),
         },
         grant,
         signal,
@@ -617,6 +630,7 @@ async function checkSession(
                 method: 'GET',
                 pathAndQuery: anonSameOriginNext,
                 ...CHECK_REQUEST,
+                ...companions(scope),
               },
               grant,
               signal,

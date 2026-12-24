@@ -1,5 +1,5 @@
 /**
- * Workload-scaled run wall clock, worker concurrency, global turn ceiling, and the pre-investigator request share
+ * Workload-scaled run wall clock, worker concurrency, and the pre-investigator request share
  * (C2-B / SPEEDUP-DYAD(d) / v9 / v10 Wave 5). This module owns these budget tables and their resolvers;
  * `run-safety-budgets.ts` re-exports them.
  */
@@ -68,9 +68,23 @@ export const SWARM_AGENT_HOST_MEMORY_BOUNDS = Object.freeze({
   bytesPerAgent: 512 * 1024 * 1024,
 } as const)
 
-/** Live agents (Root included, >= 1) the host's physical memory runs at once (`SWARM_AGENT_HOST_MEMORY_BOUNDS`). Pure. */
-export function resolveSwarmAgentHostCeiling(hostMemoryBytes: number): number {
-  const agents = finiteNonNegative(hostMemoryBytes) / SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
+/** Memory the swarm may still take: the kernel's `MemAvailable` minus what the warm lab standbys are about to use. */
+export interface HostMemoryHeadroom {
+  readonly memAvailableBytes: number
+  readonly standbyReserveBytes: number
+}
+
+/**
+ * Live agents (Root included, >= 1) the host runs at once (`SWARM_AGENT_HOST_MEMORY_BOUNDS`): sized from the live
+ * `MemAvailable - standbyReserve` headroom, or from a plain byte count (total RAM, which ignores what is in use). Pure.
+ */
+export function resolveSwarmAgentHostCeiling(hostMemory: number | HostMemoryHeadroom): number {
+  const bytes =
+    typeof hostMemory === 'number'
+      ? finiteNonNegative(hostMemory)
+      : finiteNonNegative(hostMemory.memAvailableBytes) -
+        finiteNonNegative(hostMemory.standbyReserveBytes)
+  const agents = bytes / SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
   return Math.max(1, Math.floor(agents))
 }
 
@@ -82,26 +96,6 @@ export const RUN_WORKER_CONCURRENCY_HARD_CEILINGS = {
 export const RUN_WORKER_CONCURRENCY_ENV_KEYS = {
   /** Single env-name source shared with the target-load knob parser (`core/config/schema.ts`). */
   workerConcurrency: TARGET_LOAD_ENV_KEYS.workerConcurrency,
-} as const
-
-/**
- * v9 Option 7 global LLM turn safety ceiling (Wave-2 KVM forensics: a flat 1200-turn clamp paused $8.00 / 30m
- * DeepSeek Flash scans at ~$0.60 with >91% of the USD budget and >18m of wall clock unspent). The logical turn
- * count is only a finite runaway / OOM backstop — the USD budget and the wall-clock deadline govern termination.
- *   - Duration-scaled base (unbudgeted / legacy): `turnsPerSecond` per second of run window in `[minTurns, baseMaxTurns]`.
- *   - Budgeted runs: up to `turnsPerUsd` turns per USD, bounded only by the `maxTurns` hard ceiling (no per-second
- *     clause: a wide cheap swarm spends its USD, not a turn quota), never below the duration-scaled base.
- */
-export const V9_GLOBAL_TURN_BUDGET_DEFAULTS = {
-  minTurns: 480,
-  baseMaxTurns: 1_200,
-  turnsPerSecond: 1.2,
-  turnsPerUsd: 1_000,
-  defaultDurationMs: 30 * 60_000,
-} as const
-
-export const V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS = {
-  maxTurns: 6_000,
 } as const
 
 // ---- Pre-investigator request share (Phase-0 live recon + the $0-LLM matrix sweep / baseline seeder) ----
@@ -120,11 +114,6 @@ export type RunWorkerConcurrencyInput = {
   budgetUsd?: number
   explicit?: number
   env?: Readonly<Record<string, string | undefined>>
-}
-
-export type V9GlobalTurnBudgetInput = {
-  readonly maxDurationMs?: number
-  readonly budgetUsd?: number
 }
 
 export type PrepassRequestCeilingInput = {
@@ -409,81 +398,6 @@ export function resolveBurnBoundMaxSubWorkers(
       bound: topology.ceilingChildren === topology.maxChildren ? 'topology' : 'agent_ceiling',
     }
   return children === topology.maxChildren ? keep : { maxChildren: children, bound: 'burn_rate' }
-}
-
-export interface ResolvedV9GlobalTurnBudget {
-  readonly maxTurns: number
-  readonly source: 'duration' | 'budget_scaled'
-  /** Duration-only ceiling (the pre-budget-scaling value, always computed for telemetry). */
-  readonly durationScaled: number
-  /** True when the budget-scaled request exceeded the hard turn ceiling. */
-  readonly truncated: boolean
-}
-
-/** Resolve the v9 global turn ceiling from the run window and (optional) USD budget; omitting `budgetUsd` is the legacy curve. */
-export function resolveV9GlobalTurnBudget(
-  input: V9GlobalTurnBudgetInput = {},
-): ResolvedV9GlobalTurnBudget {
-  const d = V9_GLOBAL_TURN_BUDGET_DEFAULTS
-  const hardMax = V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS.maxTurns
-  const durationMs =
-    finiteNonNegative(input.maxDurationMs) > 0
-      ? finiteNonNegative(input.maxDurationMs)
-      : d.defaultDurationMs
-  const seconds = durationMs / 1000
-  const durationScaled = Math.max(
-    d.minTurns,
-    Math.min(d.baseMaxTurns, Math.floor(seconds * d.turnsPerSecond)),
-  )
-  const usd = finiteNonNegative(input.budgetUsd)
-  if (usd <= 0)
-    return { maxTurns: durationScaled, source: 'duration', durationScaled, truncated: false }
-  const requested = Math.floor(usd * d.turnsPerUsd)
-  const maxTurns = Math.max(durationScaled, Math.min(hardMax, requested))
-  return {
-    maxTurns,
-    source: maxTurns > durationScaled ? 'budget_scaled' : 'duration',
-    durationScaled,
-    truncated: requested > hardMax && requested > durationScaled,
-  }
-}
-
-/** Swarm-start turn window input: the configured run budget plus the hard deadline and the swarm start instant. */
-export type SwarmTurnWindowInput = {
-  /** Configured run wall-clock budget (`effectiveV9DurationMs`); absent on harness-built drivers. */
-  readonly maxDurationMs?: number
-  /** Hard run deadline (epoch ms): still stops every turn; it only stops governing the turn COUNT ceiling. */
-  readonly deadlineMs: number
-  /** Swarm start (epoch ms): the instant the turn driver is built, after every pre-swarm stage. */
-  readonly nowMs: number
-}
-
-export interface ResolvedSwarmTurnWindow {
-  /** Window the global turn ceiling scales with (`resolveV9GlobalTurnBudget` `maxDurationMs`). */
-  readonly windowMs: number
-  readonly source: 'run_duration' | 'remaining' | 'default_window'
-  /** Wall clock left on the hard deadline at swarm start. */
-  readonly remainingMs: number
-  /** Pre-swarm stages consumed enough wall clock that the remaining time alone would have shrunk the window. */
-  readonly preSwarmShrinkAbsorbed: boolean
-}
-
-/**
- * Explicit swarm-start turn window: the configured run duration when known, else the larger of the remaining wall
- * clock and the default v9 window. Pre-swarm overruns therefore never crush the LLM turn ceiling to its floor, while
- * the hard deadline keeps bounding the run (every turn still checks it before it is served).
- */
-export function resolveSwarmTurnWindow(input: SwarmTurnWindowInput): ResolvedSwarmTurnWindow {
-  const defaultMs = V9_GLOBAL_TURN_BUDGET_DEFAULTS.defaultDurationMs
-  const remainingMs = finiteNonNegative(input.deadlineMs - input.nowMs)
-  const configuredMs = finiteNonNegative(input.maxDurationMs)
-  const [windowMs, source]: [number, ResolvedSwarmTurnWindow['source']] =
-    configuredMs > 0
-      ? [configuredMs, 'run_duration']
-      : remainingMs >= defaultMs
-        ? [remainingMs, 'remaining']
-        : [defaultMs, 'default_window']
-  return { windowMs, source, remainingMs, preSwarmShrinkAbsorbed: remainingMs < windowMs }
 }
 
 export interface ResolvedPrepassRequestCeiling {

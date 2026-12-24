@@ -214,7 +214,7 @@ describe('SQLite volume and placeholder discovery', () => {
     if (outcome.kind !== 'planted') return
     const finds = log.filter(a => a[2] === 'find')
     assert.equal(finds.length, 1)
-    assert.deepEqual(finds[0]!.slice(3, 6), ['/config', '/var/www/html', '-xdev'])
+    assert.deepEqual(finds[0]!.slice(3, 7), ['/config', '/dev/shm', '/var/www/html', '-xdev'])
     assert.ok(!finds[0]!.includes('/etc/app-ro'), 'read-only mounts are never searched')
     assert.deepEqual(
       outcome.databases.map(d => [d.database, d.rows.map(r => r.status)]),

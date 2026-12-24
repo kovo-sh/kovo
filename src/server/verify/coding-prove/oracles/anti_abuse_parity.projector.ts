@@ -7,7 +7,12 @@
 import { evaluateAntiAbuseParity, type AntiAbuseParityInput } from '../../../kernel/index.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
-export const projector = defineGraphProjector<'anti_abuse_parity', AntiAbuseParityInput>({
+export const projector = defineGraphProjector<
+  'anti_abuse_parity',
+  AntiAbuseParityInput,
+  never,
+  ReturnType<typeof evaluateAntiAbuseParity>
+>({
   family: 'anti_abuse_parity',
   inputs: {
     invalidBurst: 'required',

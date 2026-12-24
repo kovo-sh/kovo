@@ -19,7 +19,7 @@ import {
   createProveHostKernel,
   type ProveRoleWitnessPort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import {
@@ -174,7 +174,7 @@ async function settle(hops: readonly Hop[], opts: SettleOpts = {}) {
             kind: 'bound',
             onRbacKernel: opts.onKernelInput,
             onTenancyCanaryEvaluated: () => undefined,
-            onHeaderContractEvaluated: () => undefined,
+            onProjectorSettled: () => undefined,
             onCausalProofEvaluated: () => undefined,
             onScenarioOracleEvaluated: () => undefined,
           }

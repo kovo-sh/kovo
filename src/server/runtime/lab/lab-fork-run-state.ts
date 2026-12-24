@@ -14,16 +14,18 @@
  *     starts cleanly again (pause / resume).
  *   - Frozen forkability: the run's `S_0` attestation (`lab-s0-forkability.ts`) runs once its universe started and before
  *     any fork launches, single-flight on the run's lifetime. An attested value lives in the ledger both routers share,
- *     not in a run: `disposeRun`, `disposeAll` and a resume keep it, and only the end of the run (`run-disposers.ts`)
- *     drops it. Whichever router attests a run first settles it for the other.
+ *     not in a run: `disposeRun` and `disposeAll` keep it; the end of the run (`run-disposers.ts`) or another boot of
+ *     its lab drops it, and so does a patch swap of the primary for `no_lab_db`: the patched container is launched from
+ *     other code, so it is surveyed itself. Whichever router attests a run first settles it for the other.
  *     `permanently_unforkable` answers every later call without starting anything. An `unsettled` one freezes nothing:
  *     its caller gets the fault and the next caller asks again (a start it refused is dropped and started again, and so
  *     is one whose primary was replaced since: `fork_primary_drifted`). A reading is frozen for the origin it was
- *     attested of: a run without a target now, or with another one, never answers it. Once a
+ *     attested of: a run without a target now, or with another one, never answers it. A run whose target is another one
+ *     releases its standbys, and once it holds no fork it is dropped: the next caller starts the new target's universe. Once a
  *     target is frozen `forkable`, no start, launch or re-admission can answer a standing reason (`checkoutFaultOf`).
- *   - Warm standby: `prewarm(signal)` keeps `resolveLabForkStandbyDepth` forks warm while `signal` is live: one, or two
- *     once the run's latest fork boot measured slow (`LAB_FORK_STANDBY_BUDGET`), so back-to-back rounds overlap the
- *     refill. A warming launch holds its slot until it settles, so ready + warming standbys never exceed the depth.
+ *   - Warm standby: `prewarm(signal)` keeps `resolveLabForkStandbyDepth` forks warm while `signal` is live: one per live
+ *     checkout (held or waiting), one more once the latest fork boot measured slow, bounded by the memory of a fork. A
+ *     warming launch holds its slot until it settles. A drained DB pool only pauses refill while another standby lives.
  *     `fork` takes a matching ready standby out synchronously and re-admits it (the live stack may have changed since
  *     it launched: a refused one is disposed and the next standby tried), then refills; else it claims the oldest
  *     matching unclaimed warming one, re-admitted likewise before it is handed over; else it launches cold, through a
@@ -40,15 +42,11 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { resolveLabForkStandbyDepth } from '../../run-safety-budgets.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import type {
-  LabForkOutcome,
-  LabForkPrewarmOutcome,
-  LabForkUnavailableReason,
-  LabForkUniverse,
-} from './lab-fork-router.ts'
+import type { LabForkOutcome, LabForkPrewarmOutcome, LabForkUniverse } from './lab-fork-router.ts'
 import type { ForkReadmission } from './lab-fork-pg-route.ts'
 import {
   attestS0Forkability,
+  canonicalOrigin,
   checkoutFaultOf,
   ContainerSpawnMeter,
   unsettled,
@@ -59,7 +57,18 @@ import type {
   S0Finding,
   S0Ledger,
   S0Reading,
+  UnsettledFinding,
 } from './lab-s0-forkability.ts'
+import type {
+  LaunchedFork,
+  ReadySlot,
+  StandbyClaimant,
+  StandbyDisabled,
+  StandbySettled,
+  StandbySlot,
+  WarmingSlot,
+} from './lab-fork-standby-slot.ts'
+import type { ClaimedLaunch, CurrentTarget, LiveRun, RunEntry } from './lab-fork-run-entry.ts'
 import { untilAborted } from './until-aborted.ts'
 import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
 
@@ -81,12 +90,6 @@ export interface LabForkStandbyKey {
   readonly id: string
 }
 
-/** A launched fork and its re-admission: whether the isolation it launched under still holds on the live stack. */
-export interface LaunchedFork {
-  readonly fork: LabForkUniverse
-  readonly readmit: (signal: AbortSignal) => Promise<ForkReadmission>
-}
-
 export type LabForkLaunchOutcome =
   | ({ readonly kind: 'forked' } & LaunchedFork)
   | LabForkCheckoutRefusal
@@ -103,6 +106,8 @@ export interface LabForkRunEngine<S extends LabForkStarted, K extends LabForkSta
   readonly s0: S0Ledger
   /** The origin of the run's current target, or `undefined` while it has none: a frozen reading is of one origin. */
   originOf(runId: string): string | undefined
+  /** The container id of the primary Kovo launched for the run, or `undefined` while it has none. */
+  primaryIdOf(runId: string): string | undefined
   /** The executor the `S_0` survey reads the engine through. */
   readonly exec: Pick<DbPlantExecutor, 'run'>
   /** Whether the started universe can be forked, read through `exec` alone (no container is started). */
@@ -114,90 +119,21 @@ export interface LabForkRunEngine<S extends LabForkStarted, K extends LabForkSta
   ): Promise<S0Finding>
   /** The run's current launch template key, or `undefined` while it has no target. */
   keyOf(runId: string): K | undefined
+  /** Memory of one fork's whole container set on `key`'s template (measured, else limit-estimated): bounds standbys. */
+  forkMemoryBytes(runId: string, started: S, key: K): number
   /** Launch one fork on `key`'s template; a thrown launch has already torn down what it started. */
   launch(runId: string, started: S, key: K, signal: AbortSignal): Promise<LabForkLaunchOutcome>
   /** Drop what the run's start left behind (`started` is `null` when the start never became ready). */
   dropStarted(runId: string, started: S | null): Promise<void>
 }
 
-export type StandbyClaimant = {
-  readonly signal: AbortSignal
-  readonly resolve: (outcome: LabForkOutcome) => void
-  readonly reject: (err: unknown) => void
-}
-
-export type StandbySlot<K> =
-  | {
-      readonly state: 'warming'
-      readonly key: K
-      readonly cancel: AbortController
-      readonly promise: Promise<StandbySettled>
-      claimant: StandbyClaimant | null
-    }
-  | ({ readonly state: 'ready'; readonly key: K } & LaunchedFork)
-
-type WarmingSlot<K> = Extract<StandbySlot<K>, { state: 'warming' }>
-type ReadySlot<K> = Extract<StandbySlot<K>, { state: 'ready' }>
-
-/** How one standby launch settled: its fork armed or went to a live claimant, else it was dropped. */
-type StandbySettled = 'delivered' | 'dropped'
-
-/** The prewarm signal the standby is maintained for, armed with its abort listener. */
-type StandbyArm =
-  | { readonly kind: 'unarmed' }
-  | { readonly kind: 'armed'; readonly signal: AbortSignal; readonly disarm: () => void }
-
-/**
- * Whether refill may launch: `enabled`, or `disabled` by a standby launch that answered `unavailable` (`prewarm`
- * resolves its reason) or failed (`prewarm` rethrows the engine error).
- */
-type StandbyRefill =
-  | { readonly kind: 'enabled' }
-  | { readonly kind: 'disabled'; readonly cause: StandbyDisabled }
-
-type StandbyDisabled =
-  | { readonly kind: 'unavailable'; readonly reason: LabForkUnavailableReason }
-  | { readonly kind: 'failed'; readonly error: unknown }
-
-interface LiveRun<S extends LabForkStarted, K> {
-  readonly kind: 'live'
-  readonly lifetime: AbortController
-  readonly started: Promise<S | RefusedFinding>
-  /** The origin its started universe was read from, once it started (`undefined`: the run had no target). */
-  origin: string | undefined
-  /** The containers its start and `S_0` survey launched. */
-  readonly meter: ContainerSpawnMeter
-  /** The `S_0` attestation in flight, shared by every caller. */
-  attesting: Promise<S0Reading> | null
-  readonly forks: Map<string, LabForkUniverse>
-  /** Every launch, standby launch and background teardown still running: `disposeRun` awaits them all. */
-  readonly inflight: Set<Promise<unknown>>
-  /** Background teardown failures (stale / idle standby disposal), rethrown by `disposeRun`. */
-  readonly failures: unknown[]
-  /** Every standby, oldest first: at most the run's depth, each warming launch included until it settles. */
-  readonly standbys: Set<StandbySlot<K>>
-  /** How long the run's latest fork boot took (`null`: none finished yet). */
-  observedBootMs: number | null
-  arm: StandbyArm
-  refill: StandbyRefill
-}
-
-type RunEntry<S extends LabForkStarted, K> =
-  | LiveRun<S, K>
-  | { readonly kind: 'disposing'; readonly promise: Promise<void> }
-
 const REFILL_ENABLED = { kind: 'enabled' } as const
 const READY = { kind: 'ready' } as const
 const ABORTED = { kind: 'aborted' } as const
 const RUN_DISPOSED = { kind: 'unavailable', reason: 'run_disposed' } as const
 const TEMPLATE_RETARGETING = { kind: 'unavailable', reason: 'template_retargeting' } as const
+const PRIMARY_DRIFTED = { kind: 'unavailable', reason: 'fork_primary_drifted' } as const
 const CLONE_FAILED = { kind: 'unavailable', reason: 'fork_volume_clone_failed' } as const
-
-/** How a caller's claim on the warming standby ended: its fork, a thrown launch, or no fork (none claimed / refused). */
-type ClaimedLaunch =
-  | { readonly kind: 'forked'; readonly outcome: LabForkOutcome }
-  | { readonly kind: 'failed'; readonly error: unknown }
-  | { readonly kind: 'none' }
 
 const NO_CLAIM = { kind: 'none' } as const
 
@@ -233,11 +169,14 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
    */
   async forkability(runId: string, signal: AbortSignal): Promise<S0Reading> {
     signal.throwIfAborted()
-    const frozen = this.#frozen(runId)
-    if (frozen !== undefined) return frozen
-    if (this.#runs.get(runId)?.kind === 'disposing')
-      return unsettled('run_disposed', `run ${runId} is being disposed`)
+    const target = this.#targetOf(runId)
+    if (target.kind === 'nameless') return target.finding
     try {
+      const frozen = this.#frozen(runId)
+      if (frozen !== undefined) return frozen
+      const entry = this.#runs.get(runId)
+      if (entry?.kind === 'disposing')
+        return unsettled(entry.refusal.reason, `run ${runId} is being disposed`)
       return await untilAborted(this.#attest(runId, this.#ensureRun(runId)), signal)
     } catch (error) {
       signal.throwIfAborted()
@@ -245,10 +184,50 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     }
   }
 
-  /** The reading frozen for the run's current target, if any. */
-  #frozen(runId: string): S0Reading | undefined {
+  /** The run's current target; an origin that names none (`nameless`) is a fault of every call, never a rejection. */
+  #targetOf(runId: string): CurrentTarget {
     const origin = this.#engine.originOf(runId)
-    return origin === undefined ? undefined : this.#engine.s0.get({ runId, origin })
+    if (origin === undefined) return { kind: 'none' }
+    try {
+      return { kind: 'named', origin: canonicalOrigin(origin) }
+    } catch (error) {
+      return { kind: 'nameless', finding: unsettled('not_started', errDetail(error)) }
+    }
+  }
+
+  /** The canonical origin of the run's current target, if it has one that names it. */
+  #originOf(runId: string): string | undefined {
+    const target = this.#targetOf(runId)
+    return target.kind === 'named' ? target.origin : undefined
+  }
+
+  /** Why no fork can be asked for now, whatever the run does: its origin names no target, or its target is unforkable. */
+  #refusal(runId: string): LabForkUnavailable | null {
+    const target = this.#targetOf(runId)
+    return target.kind === 'nameless'
+      ? { kind: 'unavailable', reason: target.finding.fault }
+      : this.#standing(runId)
+  }
+
+  /** The reading frozen for the run's current target, if any; one a patch swap superseded is dropped with its start. */
+  #frozen(runId: string): S0Reading | undefined {
+    const origin = this.#originOf(runId)
+    if (origin === undefined) return undefined
+    const frozen = this.#engine.s0.get({ runId, origin })
+    if (frozen === undefined || !this.#superseded(runId, frozen)) return frozen
+    this.#engine.s0.release({ runId, origin })
+    const entry = this.#runs.get(runId)
+    if (entry?.kind === 'live') this.#forget(runId, entry) // its start answered of the replaced primary
+    return undefined
+  }
+
+  /** Whether `reading` is a "no database" of a primary the run has since replaced (away for a moment replaces nothing). */
+  #superseded(runId: string, reading: S0Reading): boolean {
+    if (reading.kind !== 'attested' || reading.value.kind !== 'permanently_unforkable') return false
+    const { standingReason, topology } = reading.value
+    if (standingReason !== 'no_lab_db') return false
+    const current = this.#engine.primaryIdOf(runId)
+    return current !== undefined && current !== topology.primary.containerId
   }
 
   /** The refusal a permanently unforkable target answers every call with, or null. */
@@ -266,10 +245,10 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     if (run.attesting !== null) return run.attesting
     const attesting = this.#attestOnce(runId, run)
     run.attesting = attesting
-    run.inflight.add(attesting)
+    run.callers.add(attesting)
     const settle = (): void => {
       run.attesting = null
-      run.inflight.delete(attesting)
+      run.callers.delete(attesting)
     }
     attesting.then(settle, settle)
     return attesting
@@ -277,14 +256,22 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
 
   async #attestOnce(runId: string, run: LiveRun<S, K>): Promise<S0Reading> {
     const started = await run.started
-    const { signal } = run.lifetime
+    const { origin, lifetime } = run
+    const { signal } = lifetime
     if (signal.aborted) return unsettled('run_disposed', `run ${runId} is being disposed`)
     if (started.kind === 'unsettled') return started
     const engine = this.#engine
-    run.origin ??= engine.originOf(runId)
-    const { origin } = run
-    const moved = unsettled('template_retargeting', `run ${runId} has another target now`)
-    if (origin === undefined || engine.originOf(runId) !== origin) return moved
+    const ready = started.kind === 'ready' ? started : null
+    const moved = async (): Promise<S0Reading> => {
+      const frozen = origin !== undefined && engine.s0.get({ runId, origin }) !== undefined
+      // An attested target that is only away (a patch swap) keeps its universe; one replaced by another does not.
+      if (!frozen || this.#originOf(runId) !== undefined) {
+        this.#releaseStandbys(run)
+        await this.#retire(runId, run, ready, TEMPLATE_RETARGETING)
+      }
+      return unsettled('template_retargeting', `run ${runId} has another target now`)
+    }
+    if (origin === undefined || this.#originOf(runId) !== origin) return moved()
     let reading: S0Reading
     try {
       reading = await attestS0Forkability({
@@ -298,28 +285,69 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
       if (!signal.aborted) throw error
       return unsettled('run_disposed', `run ${runId} is being disposed`)
     }
-    if (reading.kind === 'attested')
-      return engine.originOf(runId) === origin
-        ? engine.s0.freeze({ runId, origin }, reading)
-        : moved
+    if (reading.kind === 'attested') {
+      if (this.#originOf(runId) !== origin) return moved()
+      if (!this.#superseded(runId, reading)) return engine.s0.freeze({ runId, origin }, reading)
+      this.#forget(runId, run)
+      return unsettled('fork_primary_drifted', `the primary of run ${runId} was replaced`)
+    }
     // The start read a primary that is gone: every later survey of it would answer the same.
-    if (reading.fault === 'fork_primary_drifted' && started.kind === 'ready')
-      await this.#retire(runId, run, started)
+    if (reading.fault === 'fork_primary_drifted' && ready !== null)
+      await this.#retire(runId, run, ready, PRIMARY_DRIFTED)
     return reading
   }
 
-  /** Drop a started universe no fork was ever launched from, so that the next caller starts afresh. */
-  async #retire(runId: string, run: LiveRun<S, K>, started: S): Promise<void> {
-    try {
-      await this.#engine.dropStarted(runId, started)
-    } finally {
-      this.#forget(runId, run)
-    }
+  /**
+   * Drop the started universe of an idle run, so that the next caller starts afresh; every call is answered `refusal`
+   * meanwhile. A run still in use is left alone, and one being disposed is dropped by its teardown.
+   */
+  async #retire(
+    runId: string,
+    run: LiveRun<S, K>,
+    started: S | null,
+    refusal: LabForkCheckoutRefusal,
+  ): Promise<void> {
+    if (!this.#idle(runId, run)) return
+    this.#disarm(run)
+    run.ended = refusal
+    await this.#end(runId, refusal, () => this.#drop(runId, started, run.failures))
+  }
+
+  /** Whether the run is still the live entry, and nothing uses its universe: no fork, standby, launch or teardown. */
+  #idle(runId: string, run: LiveRun<S, K>): boolean {
+    const used = run.forks.size + run.standbys.size + run.inflight.size
+    return this.#live(runId, run) && used === 0
+  }
+
+  /** Replace the run's entry by its teardown, and remove it once that settled. */
+  #end(
+    runId: string,
+    refusal: LabForkCheckoutRefusal,
+    teardown: () => Promise<void>,
+  ): Promise<void> {
+    const promise = Promise.resolve()
+      .then(teardown)
+      .finally(() => {
+        if (this.#runs.get(runId) === ending) this.#runs.delete(runId)
+      })
+    const ending = { kind: 'disposing', promise, refusal } as const
+    this.#runs.set(runId, ending)
+    return promise
+  }
+
+  /** Drop what the run's start left, then throw its failure with the `earlier` ones. */
+  async #drop(runId: string, started: S | null, earlier: readonly unknown[]): Promise<void> {
+    const { label } = this.#engine
+    const failures = [...earlier]
+    await this.#engine
+      .dropStarted(runId, started)
+      .catch((error: unknown) => void failures.push(error))
+    throwAll(failures, `${label} teardown of run ${runId} failed`)
   }
 
   /** Remove the run's live entry, unless it was replaced or is being disposed: the next caller starts it again. */
   #forget(runId: string, run: LiveRun<S, K>): void {
-    if (!this.#live(runId, run) || run.forks.size > 0 || run.standbys.size > 0) return
+    if (!this.#idle(runId, run)) return
     this.#disarm(run)
     this.#runs.delete(runId)
   }
@@ -372,9 +400,10 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
    */
   async prewarm(runId: string, standbySignal: AbortSignal): Promise<LabForkPrewarmOutcome> {
     if (standbySignal.aborted) return ABORTED
-    const standing = this.#standing(runId)
-    if (standing !== null) return standing
-    if (this.#runs.get(runId)?.kind === 'disposing') return RUN_DISPOSED
+    const refusal = this.#refusal(runId)
+    if (refusal !== null) return refusal
+    const entry = this.#runs.get(runId)
+    if (entry?.kind === 'disposing') return entry.refusal
     const run = this.#ensureRun(runId)
     this.#arm(run, standbySignal)
     let started: S | LabForkUnavailable
@@ -388,7 +417,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     // Each round awaits one real standby launch: a dropped one (stale template, replaced slot) is re-evaluated.
     for (;;) {
       if (standbySignal.aborted) return ABORTED
-      if (!this.#live(runId, run)) return RUN_DISPOSED
+      if (!this.#live(runId, run)) return run.ended
       if (!this.#standbyLive(run)) return ABORTED // disarmed: a later prewarm's signal released the standby
       this.#refill(runId, run, started)
       const warming: Promise<StandbySettled>[] = []
@@ -419,16 +448,17 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
   }
 
   async fork(runId: string, signal: AbortSignal): Promise<LabForkOutcome> {
-    const standing = this.#standing(runId)
-    if (standing !== null) return standing
-    if (this.#runs.get(runId)?.kind === 'disposing') return RUN_DISPOSED
+    const refusal = this.#refusal(runId)
+    if (refusal !== null) return refusal
+    const entry = this.#runs.get(runId)
+    if (entry?.kind === 'disposing') return entry.refusal
     const run = this.#ensureRun(runId)
     const pending = this.#forkIn(runId, run, signal)
-    run.inflight.add(pending)
+    run.callers.add(pending)
     try {
       return await pending
     } finally {
-      run.inflight.delete(pending)
+      run.callers.delete(pending)
     }
   }
 
@@ -440,14 +470,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     const entry = this.#runs.get(runId)
     if (entry === undefined) return Promise.resolve()
     if (entry.kind === 'disposing') return entry.promise
-    const promise = Promise.resolve()
-      .then(() => this.#teardown(runId, entry))
-      .finally(() => {
-        if (this.#runs.get(runId) === disposing) this.#runs.delete(runId)
-      })
-    const disposing = { kind: 'disposing', promise } as const
-    this.#runs.set(runId, disposing)
-    return promise
+    return this.#end(runId, RUN_DISPOSED, () => this.#teardown(runId, entry))
   }
 
   async disposeAll(): Promise<void> {
@@ -463,17 +486,20 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     const run: LiveRun<S, K> = {
       kind: 'live',
       lifetime,
+      origin: this.#originOf(runId), // read before the start is
       started: this.#start(runId, lifetime.signal, meter),
-      origin: undefined,
       meter,
       attesting: null,
       forks: new Map(),
+      callers: new Set(),
       inflight: new Set(),
       failures: [],
       standbys: new Set(),
+      waiting: 0,
       observedBootMs: null,
       arm: { kind: 'unarmed' },
       refill: REFILL_ENABLED,
+      ended: RUN_DISPOSED,
     }
     this.#runs.set(runId, run)
     // A start that failed or was refused by a fault left nothing (`#start`): the next caller retries it (each caller sees
@@ -495,8 +521,9 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
 
   #arm(run: LiveRun<S, K>, signal: AbortSignal): void {
     this.#disarm(run)
-    const onAbort = (): void => this.#onStandbyAbort(run)
+    const onAbort = (): void => this.#releaseStandbys(run)
     signal.addEventListener('abort', onAbort, { once: true })
+    this.#resumeRefill(run)
     run.arm = {
       kind: 'armed',
       signal,
@@ -509,8 +536,11 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     run.arm = { kind: 'unarmed' }
   }
 
-  /** The prewarm signal aborted: stop refilling, cancel unclaimed warming launches, dispose idle ready forks. */
-  #onStandbyAbort(run: LiveRun<S, K>): void {
+  /**
+   * The prewarm signal aborted, or the run has another target: stop refilling, cancel unclaimed warming launches,
+   * dispose idle ready forks.
+   */
+  #releaseStandbys(run: LiveRun<S, K>): void {
     this.#disarm(run)
     for (const slot of [...run.standbys]) this.#release(run, slot, 'lab fork standby released')
   }
@@ -563,9 +593,34 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
   }
 
   async #forkIn(runId: string, run: LiveRun<S, K>, signal: AbortSignal): Promise<LabForkOutcome> {
-    const started = await untilAborted(this.#open(runId, run), signal)
-    if (started.kind === 'unavailable') return started
-    if (!this.#live(runId, run)) return RUN_DISPOSED
+    let started: S | LabForkUnavailable
+    let outcome: LabForkOutcome
+    run.waiting++
+    try {
+      started = await untilAborted(this.#open(runId, run), signal)
+      if (started.kind === 'unavailable') return started
+      if (!this.#live(runId, run)) return run.ended
+      const checkout = this.#checkout(runId, run, started, signal)
+      run.inflight.add(checkout)
+      outcome = await checkout.finally(() => run.inflight.delete(checkout))
+    } finally {
+      run.waiting--
+    }
+    // The one refill per checkout: its fork now counts as held, no longer as waiting.
+    if (outcome.kind === 'forked') {
+      this.#resumeRefill(run)
+      this.#refill(runId, run, started)
+    }
+    return outcome
+  }
+
+  /** One fork off the started universe: a standby if one is admitted, else a cold launch. */
+  async #checkout(
+    runId: string,
+    run: LiveRun<S, K>,
+    started: S,
+    signal: AbortSignal,
+  ): Promise<LabForkOutcome> {
     // Read after the (possibly long) universe start: a patch swap meanwhile retargets the template.
     const key = this.#engine.keyOf(runId)
     if (key === undefined) return TEMPLATE_RETARGETING
@@ -577,9 +632,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
           await slot.fork.dispose()
           return RUN_DISPOSED
         }
-        const fork = this.#register(run, slot.fork)
-        this.#refill(runId, run, started)
-        return { kind: 'forked', fork }
+        return { kind: 'forked', fork: this.#register(run, slot.fork) }
       }
       // No longer isolated: the next standby, or the cold launch below, answers its own admission.
       this.#track(run, slot.fork.dispose())
@@ -614,7 +667,6 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     const fork = this.#register(run, outcome.fork)
     // A cold launch worked: an earlier standby failure no longer describes the engine (one refill per fork, no spin).
     run.refill = REFILL_ENABLED
-    this.#refill(runId, run, started)
     return { kind: 'forked', fork }
   }
 
@@ -718,12 +770,21 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     })
   }
 
+  /** The drained DB pool had time to mint: refill may launch again (a disabled refill stays disabled). */
+  #resumeRefill(run: LiveRun<S, K>): void {
+    if (run.refill.kind === 'pool_drained') run.refill = REFILL_ENABLED
+  }
+
   /** Launch standby forks up to the run's depth while the prewarm signal is live. */
   #refill(runId: string, run: LiveRun<S, K>, started: S): void {
-    if (!this.#live(runId, run) || !this.#standbyLive(run) || run.refill.kind === 'disabled') return
+    if (!this.#live(runId, run) || !this.#standbyLive(run) || run.refill.kind !== 'enabled') return
     const key = this.#engine.keyOf(runId)
     if (key === undefined) return
-    const depth = resolveLabForkStandbyDepth(run.observedBootMs)
+    const depth = resolveLabForkStandbyDepth({
+      observedBootMs: run.observedBootMs,
+      demand: run.forks.size + run.waiting,
+      forkMemoryBytes: this.#engine.forkMemoryBytes(runId, started, key),
+    })
     while (run.standbys.size < depth) this.#launchStandby(runId, run, started, key)
   }
 
@@ -765,7 +826,11 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     const { claimant } = slot
     slot.claimant = null
     if (outcome.kind === 'unavailable') {
-      run.refill = { kind: 'disabled', cause: { kind: 'unavailable', reason: outcome.reason } }
+      const { reason } = outcome
+      // The pool mints behind each checkout: while another standby lives, its next event refills again.
+      if (reason === 'pool_exhausted' && run.standbys.size > 0 && run.refill.kind !== 'disabled')
+        run.refill = { kind: 'pool_drained' }
+      else run.refill = { kind: 'disabled', cause: { kind: 'unavailable', reason } }
       claimant?.resolve(outcome)
       return 'dropped'
     }
@@ -777,8 +842,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
         claimant.resolve(RUN_DISPOSED)
         return 'dropped'
       }
-      claimant.resolve({ kind: 'forked', fork: this.#register(run, fork) })
-      this.#refill(runId, run, started)
+      claimant.resolve({ kind: 'forked', fork: this.#register(run, fork) }) // its `#forkIn` refills
       return 'delivered'
     }
     if (
@@ -788,7 +852,8 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
       this.#engine.keyOf(runId)?.id === slot.key.id
     ) {
       run.standbys.add({ state: 'ready', key: slot.key, fork, readmit: outcome.readmit })
-      this.#refill(runId, run, started) // this boot may just have measured slow: arm the second standby
+      this.#resumeRefill(run)
+      this.#refill(runId, run, started) // this boot may just have measured slow: arm one more standby
       return 'delivered'
     }
     await this.#disposeOrphan(run, fork)
@@ -817,7 +882,8 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     this.#disarm(run)
     await Promise.allSettled([run.started])
     // Settling launches may track more teardown: wait until nothing is in flight.
-    while (run.inflight.size > 0) await Promise.allSettled([...run.inflight])
+    while (run.callers.size + run.inflight.size > 0)
+      await Promise.allSettled([...run.callers, ...run.inflight])
     // Every warming launch has settled, so only ready standbys are left.
     const idle = [...run.standbys].flatMap(slot => (slot.state === 'ready' ? [slot.fork] : []))
     run.standbys.clear()
@@ -830,9 +896,6 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
       s => (s.kind === 'standing' || s.kind === 'unsettled' ? null : s),
       () => null,
     )
-    await this.#engine
-      .dropStarted(runId, started)
-      .catch((error: unknown) => void failures.push(error))
-    throwAll(failures, `${label} teardown of run ${runId} failed`)
+    await this.#drop(runId, started, failures)
   }
 }

@@ -224,10 +224,10 @@ const FROZEN: Record<string, FrozenSurface> = {
         'services: { oidc: MockOidcProvider; smtp: MockSmtpInbox; http: MockHttpSink; sensors: LabPhysicalSensorJournal; }); ' +
         'static async create(seed: LabExternalHostSeed, runtime: LabExternalHostRuntime): Promise<LabExternalServicesHost>; ' +
         'static async load(runtime: LabExternalHostRuntime): Promise<LabExternalServicesHost>; ' +
+        'applySignIn(config: LabIdpConfig | null): void; persistOnChange(onError: (err: unknown) => void): void; disown(): void; ' +
         'faults(): LabExternalListenerFaults; async start(): Promise<LabExternalEndpoints>; ' +
         'async persist(): Promise<void>; ' +
-        "async attachEbpfSensors(target: Omit<LabEbpfSensorTarget, 'frameBudgetBytes'>): Promise<void>; " +
-        'ebpfSensorStatus(): LabEbpfSensorStatus; async close(): Promise<void>; }',
+        'get captureBudgetBytes(): number; async close(): Promise<void>; }',
     },
     localClosure: [],
     localClosureSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',

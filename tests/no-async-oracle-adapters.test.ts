@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/no-async-oracle-adapters.mts'
 
@@ -32,12 +33,12 @@ const cases: readonly (readonly [string, Readonly<Record<string, string>>, RegEx
   [
     'a new .settle.ts',
     { [`${PROVE}/oracles/fresh.settle.ts`]: 'export const settle = 1\n' },
-    /new async oracle settlement adapter/,
+    /is an async oracle settlement adapter/,
   ],
   [
     'an adapter under another file name',
     { [`${PROVE}/oracles/fresh.adapter.ts`]: 'export const settle: RouteSettle = c => c\n' },
-    /new async oracle settlement adapter/,
+    /is an async oracle settlement adapter/,
   ],
   [
     'an await in a projector',
@@ -65,14 +66,23 @@ const cases: readonly (readonly [string, Readonly<Record<string, string>>, RegEx
     },
     /live\.ts imports the legacy replay shim/,
   ],
-  [
-    'a debt entry whose adapter is gone',
-    { [`${PROVE}/oracles/generated-oracle-settlements.ts`]: 'export {}\n' },
-    /stale ASYNC_ADAPTER_DEBT entry 'tenancy\.settle\.ts'/,
-  ],
+  ...['tenancy.settle.ts', 'intra-tenant-rbac.settle.ts'].map(
+    file =>
+      [
+        `the retired ${file} (no adapter debt is left to excuse it)`,
+        { [`${PROVE}/oracles/${file}`]: 'export const settle: RouteSettle = async c => c\n' },
+        /is an async oracle settlement adapter/,
+      ] as const,
+  ),
 ]
 for (const [name, files, expected] of cases)
   test(`rejects ${name}`, () => assert.match(violations(files).join('\n'), expected))
+
+test('this repo holds no async settlement adapter', () =>
+  assert.deepEqual(
+    invariant.check(createRepoContext(fileURLToPath(new URL('..', import.meta.url)))),
+    [],
+  ))
 
 test('accepts a type-only host import in a projector and the customer retest caller', () => {
   const clean = {

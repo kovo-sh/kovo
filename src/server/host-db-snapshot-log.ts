@@ -149,6 +149,78 @@ export interface HostDbRowSnapshotFact {
   readonly hostSignature: string
 }
 
+/**
+ * Council 2 M6: one changed cell of a probe's row delta. `before` / `after` are the catalog-typed canonical values
+ * (`row_absent` on the side where the row does not exist); `temporal` columns never enter a delta.
+ */
+export interface DbMutatedCell {
+  readonly column: string
+  readonly valueClass: Exclude<DbRowValueClass, 'temporal'>
+  readonly before: DbCellObservation['value'] | { readonly kind: 'row_absent' }
+  readonly after: DbCellObservation['value'] | { readonly kind: 'row_absent' }
+}
+
+/** One keyed row a probe inserted, updated or deleted, with the host's owner custody on each side of it. */
+export interface DbMutatedRow {
+  readonly table: string
+  readonly pk: string
+  readonly mutation: 'inserted' | 'updated' | 'deleted'
+  readonly beforeOwner: RowOwnerCustody
+  readonly afterOwner: RowOwnerCustody
+  readonly changedCells: readonly DbMutatedCell[]
+}
+
+/** Which universe the delta was read in: the canonical lab database, or one `kovo.fork()` universe's own database. */
+export type DbMutationUniverse =
+  | { readonly kind: 'canonical' }
+  | { readonly kind: 'fork'; readonly forkId: string }
+
+/**
+ * A whole delta (`complete`: every changed row of the captured scope, plus the tables it could not cover), or one that
+ * is not whole and carries no rows at all, so no reader can credit a partial delta.
+ */
+export type DbMutationCapture =
+  | {
+      readonly kind: 'complete'
+      readonly rows: readonly DbMutatedRow[]
+      readonly omittedTables: readonly DbOmittedTable[]
+    }
+  | { readonly kind: 'truncated'; readonly cause: 'row_ceiling' | 'cell_ceiling' | 'read_aborted' }
+  | { readonly kind: 'refused'; readonly reason: string }
+
+/**
+ * Council 2 M6: the host-signed `(sPre, sPost)` row delta around one probe exchange (`probeExchangeId`), exported
+ * read-only for Council 1's Tier-2 judge. Strictly corroborating evidence: a delta alone never confirms Tier 1 (it
+ * carries no ownership or control premise). A reader fails closed unless `capture` is `complete` with no
+ * `omittedTables`, and on any changed row in `ambientTables` (tables the host saw change without the probe's cause).
+ * `stateIsolation`: the fork's app heap was a fresh `S_0` (`clean_s0_heap`) or only its database was reset
+ * (`db_reset_dirty_heap`); `attribution`: the probe was the fork's sole client, or the canonical lab was quiesced.
+ * `hostSignature`: HMAC-SHA256 (hex) of every other member under the run's host signing key.
+ */
+export interface HostDbMutationWitness {
+  readonly witnessId: string
+  readonly probeExchangeId: string
+  readonly universe: DbMutationUniverse
+  readonly stateIsolation: 'clean_s0_heap' | 'db_reset_dirty_heap'
+  readonly attribution: 'sole_client_fork' | 'quiesced_canonical'
+  readonly catalogDigest: string
+  readonly ownershipDigest: string
+  readonly ambientTables: readonly string[]
+  readonly capture: DbMutationCapture
+  readonly hostSignature: string
+}
+
+/**
+ * The prove host's read-only witness port: `bound` (a run whose lab database the host can bracket; `witnessOf` answers
+ * `null` for an exchange it never bracketed), or `unavailable` with the reason (never a silent empty port).
+ */
+export type ProveDbMutationWitnessPort =
+  | {
+      readonly kind: 'bound'
+      readonly witnessOf: (probeExchangeId: string) => HostDbMutationWitness | null
+    }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
 /** Canonical JSON: object keys sorted, `undefined` members dropped, array order kept. */
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)

@@ -49,7 +49,7 @@ async function bodyValues(bytes: Buffer, contentType: string): Promise<string[]>
   })
   // `name=value` pairs count whatever type the page declared: a string body goes out as `text/plain`.
   const values = [text, text.trim(), ...slots.map(([, value]) => value), ...fragmentValues(text)]
-  values.push(...jsonLeaves(text).map(leaf => leaf.value))
+  values.push(...jsonLeaves(text))
   try {
     const form = await new Response(new Uint8Array(bytes), {
       headers: { 'content-type': contentType },
@@ -149,7 +149,7 @@ export function deliveredValues(answer: {
   const values = [
     ...headers.filter(([name]) => name.toLowerCase() !== 'set-cookie').map(([, value]) => value),
     ...(to === null ? [] : [...to.searchParams.values(), ...fragmentValues(to.hash)]),
-    ...(leaves.find(found => found.length > 0) ?? []).map(leaf => leaf.value),
+    ...(leaves.find(found => found.length > 0) ?? []),
     ...(whole.length > 0 ? [] : [body, ...fragmentValues(body)]),
   ]
   return values

@@ -85,6 +85,7 @@ const planOf = (
   planWriteReplays({
     personas: [persona('alice', 'tenant-a', alice), persona('bob', 'tenant-b', bob)],
     wire: [patch(path)],
+    run: [],
     canaries: [CANARY],
     sessionVeto: () => ({ kind: 'admitted' }),
   })

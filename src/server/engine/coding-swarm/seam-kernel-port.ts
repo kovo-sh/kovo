@@ -57,7 +57,7 @@ import {
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/index.ts'
 import {
-  AUTO_MATRIX_NO_WIRE_LEAK,
+  autoMatrixPreKernelStageOf,
   withoutExploreAutoMatrix,
 } from '../../core/ports/explore-auto-matrix.ts'
 import { settleExploreAutoMatrix } from '../../verify/coding-prove/prove-explore-auto-matrix.ts'
@@ -446,7 +446,8 @@ export function createSeamKernelPort(
         st.bump('kernel.proof_drain_ms', Math.round(st.seam.hostRuntime.monotonicNow() - startedMs))
       if (first) rounds.reportQuiesceTelemetry()
     },
-    runProofScript: ({ settlementSource: _s, ...input }) => runProofScript(input, 'agent_prove'),
+    runProofScript: ({ settlementSource: _s, bracketPeer: _p, ...input }) =>
+      runProofScript(input, 'agent_prove'),
   }
 
   /** One tracked proof of `source` (an agent's `--prove`, or a host-authored explore auto-matrix row). */
@@ -509,8 +510,8 @@ export function createSeamKernelPort(
     const settled = withWireWall(verdict, kis.linkage.wallOf(probeExchangeId ?? null), n =>
       st.bump(n),
     )
-    // A clean auto-matrix sweep (no wire leak) never reached the kernel: a pre-kernel settlement, no KIS capsule.
-    const noWireLeak = !settled.confirmed && settled.reasonCode === AUTO_MATRIX_NO_WIRE_LEAK
+    // A clean or unsettled auto-matrix sweep never reached the kernel: a pre-kernel settlement, no KIS capsule.
+    const sweepStage = settled.confirmed ? null : autoMatrixPreKernelStageOf(settled.reasonCode)
     reportSeamVerdict(
       verdicts,
       'two_round',
@@ -526,8 +527,8 @@ export function createSeamKernelPort(
       },
       unroutable
         ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
-        : noWireLeak
-          ? { kind: 'pre_kernel', stage: AUTO_MATRIX_NO_WIRE_LEAK }
+        : sweepStage !== null
+          ? { kind: 'pre_kernel', stage: sweepStage }
           : { kind: 'kernel', probeExchangeId: probeExchangeId ?? null },
       verdictTargetRouteOf(factLog, {
         kind: 'two_round',
@@ -538,8 +539,8 @@ export function createSeamKernelPort(
     st.bump(
       settled.confirmed
         ? 'kernel.confirmed'
-        : noWireLeak
-          ? `kernel.pre_kernel.${AUTO_MATRIX_NO_WIRE_LEAK}`
+        : sweepStage !== null
+          ? `kernel.pre_kernel.${sweepStage}`
           : `kernel.rejected.${settled.reasonCode ?? 'kernel_rejected'}`,
     )
     onOutcome?.(settled, probeExchangeId)

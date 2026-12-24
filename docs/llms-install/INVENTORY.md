@@ -31,7 +31,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - GR-05 [core] A `remediation[].command` is exact: run it as written. «it is an exact `kovo …` command. Run it as written»
 - GR-06 [core] A line the user runs in their own terminal: relay it, never run it. «relay this in full, never run it yourself»
 - GR-07 [core] Never put secrets on argv; never ask the user to paste a key into the chat. «Never put secrets on argv, and never ask the user to paste a key»
-- GR-08 [core] Every setup call returns quickly; Kovo never blocks waiting for the user. «Every `kovo setup --json` call returns quickly» «Kovo never blocks waiting for the user»
+- GR-08 [core] Which setup calls return within seconds and which wait; Kovo never blocks waiting for the user. «returns within a few seconds» «waits up to about 25 seconds for it» «Kovo never blocks waiting for the user»
 - GR-09 [core] One setup at a time; after losing one, check status first. «Only one `kovo setup` runs at a time» «run `kovo status --json` before starting another»
 - GR-10 [core] Only test apps the user owns or may test. «Only test apps the user owns or is authorized to test.»
 - GR-11 [core] Never run the app's code on the host. «Never run the app's code on the host yourself.»
@@ -93,7 +93,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-24 [cli:openrouter-signin.mjs] The waiting message repeats the link. «Waiting for the OpenRouter sign-in. Sign in and approve Kovo: »
 - S2-25 [cli:openrouter-auth.mjs] OpenRouter rejected the key: sign in again or use another key. «OpenRouter rejected that key; sign in again or paste a different key.»
 - S2-26 [ref:troubleshooting] A user's own key goes in through stdin. «`kovo setup --json --key-stdin` reads it from stdin»
-- S2-27 [core] Low credit: setup continues; tell the user the warning and its link. «`model_credit_low`» «only a scan needs credit»
+- S2-27 [core] Low credit: the warning comes right after the key step; setup continues; tell the user the warning and its link. «It comes right after the key step» «`model_credit_low`» «only a scan needs credit»
 - S2-42 [core] The text lives in `data.message`; the envelope has no top-level `message`. «`data.message` carries the situational steps» «the envelope has no top-level `message`»
 - S2-28 [cli:openrouter-auth.mjs] Per-cause fixes for low credit. «Add credit on OpenRouter at » «or run kovo setup --json --model-key and choose a higher limit when you approve Kovo.»
 - S2-29 [ref:troubleshooting] Kovo re-checks credit and clears the warning. «clears the warning once the key can pay»
@@ -152,8 +152,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 ## External services (reference)
 
 - EX-01 [ref:external-services] Never call a real service when a fake can answer. «Never let the lab call a real third-party service when a fake can answer.»
-- EX-02 [ref:external-services] Kovo's own OIDC and mail fakes; one fake per service. «issuer `http://mock-idp:8080`» «SMTP `mock-smtp:2525`» «one fake per service»
-- EX-03 [ref:external-services] The fakes exist only during a scan; the app must start without them. «These two names answer only while a Kovo scan runs» «must start without contacting them»
+- EX-02 [ref:external-services] Kovo's own OIDC and mail fakes; one fake per service. «issuer `http://mock-idp:8080`» «SMTP `mock-smtp:2525`» «no TLS and no login» «one fake per service»
+- EX-03 [ref:external-services] The fakes run in every lab, from before the app starts. «inside every lab» «They are up before the app starts and stay up with the lab»
 - EX-04 [ref:external-services] Emulate covers only five vendors; config only, never patch code. «`github` (REST API and OAuth apps), `stripe`, `slack`, `clerk` and `aws`» «never patch app code»
 - EX-05 [ref:external-services] A stand-in container for other local services. «**Anything else local: a stand-in container**»
 - EX-06 [ref:external-services] Last resort: the real service in test mode. «**Last resort: the real service in test mode.**»
@@ -191,10 +191,12 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-38 [ref:external-services] Seed a recurring price; paid test accounts only through the fake. «`kovo persona subscribe`» «It works only with Kovo's fake»
 - EX-39 [ref:external-services] Every vendor feature id, what it covers and whether the fake has it (`tests/llms-install-vendor-ids.test.mjs` compares the table with the code). «| Vendor | Feature id» «with the ids in the table below»
 - EX-40 [ref:external-services] Seed Slack; how the app reaches the fake. «"token": "xoxb-lab-bot"» «`http://emulate:4003/api/` works too» «`hooks.slack.com`, which Kovo does not route»
-- EX-41 [ref:external-services] Google, Microsoft and OIDC sign-in: `signIn` in the lab file with callback paths and test accounts. «turn on `signIn` in the lab file» «"google": { "redirectUris": ["/auth/google/callback"] }» «set the app's issuer to `https://mock-idp.test`»
+- EX-41 [ref:external-services] Google, Microsoft and OIDC sign-in: `signIn` in the lab file with callback paths and test accounts. «turn on `signIn` in the lab file» «"google": { "redirectUris": ["/auth/google/callback"] }» «set the app's issuer to `http://mock-idp:8080`» «needs its own setting that allows one»
 - EX-42 [ref:external-services] The made-up client id and secret come from `.kovo/.env`. «`GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}`»
 - EX-43 [ref:external-services] What the sign-in fake does not cover. «It does not cover Google One Tap»
 - EX-44 [ref:external-services] S3 object storage uses the `aws` fake: seeded buckets, one minted key, endpoint setting or real hosts. «Object storage is not one of them: use the `aws` fake.» «KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}»
+- EX-45 [ref:external-services] Read the email the lab's app sent. «run `kovo lab mail --json`» «`--latest` for only the newest message with its text»
+- EX-46 [ref:external-services] Services get no proxy; the fakes' credential checks are in the boot data. «Services get no proxy settings» «`data.credentialChecks`»
 
 ## Lab boot
 
@@ -214,6 +216,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - BT-14 [cli:lab-commit-offer.mjs] Offer to commit `.kovo/`, only for a git repo; never commit for the user. «Do you want to commit it so anyone can boot the same lab? » «(and never commit for them)»
 - BT-15 [core] The commit offer comes from the `ok` message, only for a git repo. «Kovo asks only when the app is a git repo»
 - BT-16 [dropped:expectation prose with no agent action] Step 4 "what the user will see".
+- BT-17 [ref:lab-file] The first image build learns its hosts; later builds are locked. «first image build may reach any public host, once» «show the user `data.buildHosts.message`»
+- BT-18 [ref:lab-file] When to learn build hosts again. «Run `kovo lab boot --learn-build-hosts --json` only when»
 
 ## Test accounts (reference)
 
@@ -246,6 +250,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - PA-27 [ref:test-accounts] A request Kovo blocked is a Kovo problem, not the URL or the secret. «says Kovo blocked a request the sign-in page needs»
 - PA-28 [ref:test-accounts] An account that repeats another needs a different user, not a fresh secret. «`data.duplicateOf`»
 - PA-31 [ref:test-accounts] Accounts of a Google, Microsoft or OIDC app come from `signIn.accounts`, with roles and groups, and sign in from the URL that starts it. «`signIn.accounts`» «with `--login-url` set to the app's own URL that starts that sign-in»
+- PA-32 [ref:test-accounts] A sign-in page with both a password form and a provider control: a listed account follows the control. «Kovo follows that control, whatever its label»
+- PA-33 [ref:test-accounts] With several providers on the page, an account's `provider` picks one; Google sends no roles. «give the account a `provider`» «`google_sends_no_roles`»
 - PA-29 [cli:persona.mjs] Signed in, but the API ignored the session: token accounts. «The API may not read the browser session»
 - PA-30 [cli:persona.mjs] `inconclusive` for a login account: an API that ignores the session needs a token account. «a token account works»
 

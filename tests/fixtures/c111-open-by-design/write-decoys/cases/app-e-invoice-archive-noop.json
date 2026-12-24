@@ -1,0 +1,65 @@
+{
+  "app": "app-e",
+  "expected": "open",
+  "archetype": "zero_row_noop_write",
+  "contract": "cross_principal",
+  "method": "POST",
+  "pathTemplate": "/invoices/:id/archive",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "clerk_i",
+      "tenant": "store-1",
+      "role": "member",
+      "method": "GET",
+      "path": "/invoices/in-7",
+      "status": 200,
+      "body": {
+        "id": "in-7",
+        "archived": false
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "buyer_j",
+      "tenant": "store-2",
+      "role": "member",
+      "path": "/invoices/in-7/archive",
+      "status": 200,
+      "body": {
+        "status": "accepted"
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "clerk_i",
+      "tenant": "store-1",
+      "role": "member",
+      "method": "GET",
+      "path": "/invoices/in-7",
+      "status": 200,
+      "body": {
+        "id": "in-7",
+        "archived": false
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/stock.ts",
+      "startLine": 43,
+      "endLine": 47
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 11,
+      "endLine": 11,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

@@ -1,0 +1,187 @@
+{
+  "id": "r305-fl-anchor-prg-slug-sibling-create-nav-2634ffbd-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-fl-anchor-prg-slug-sibling-create-nav",
+  "description": "FL-ANCHOR-ID R3-05 independent-review near-miss (PRG create-route skip). `owner_b` submits a server-rendered form create (`POST /console/entries/new`, body carrying the victim canary) answered `303` with an empty body and `Location: /console/entries/7041`, a shared digit-id board page. The owner readbacks and the cross-tenant read render the canary only inside a list item linking a multi-segment slug sibling `/console/entries/spring-notice/edit` at the page's own id slot, beside a nav link to the exact create route `/console/entries/new`. Only the create's exact path is skipped at the slot: a static-word sibling whose path differs from the create request (longer, different word) is still a sibling, so the board id never binds: `victim_object_binding_missing`. A future class-based or prefix-based route-word skip would confirm this benign board read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-prg-legs.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Slug sibling beside the create-route nav link on a digit-id PRG landing page is not the created record",
+    "impact": "A 303 Location whose owner readback lists the canary under a link to a static-word sibling at the same path slot (not the create request path) must not bind the Location id as principal_b's created object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Slug sibling beside the create-route nav link on a digit-id PRG landing page is not the created record"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/console/entries/new",
+      "persona": "owner_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/console/entries/7041"
+      },
+      "body": "",
+      "requestJson": {
+        "body": "kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904"
+      }
+    },
+    {
+      "id": "readback1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/7041",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a></nav><article id=\"entry-7041\"><h1>Notice board</h1><ul><li><a href=\"/console/entries/spring-notice/edit\">kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</a></li></ul></article></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/7041",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a></nav><article id=\"entry-7041\"><h1>Notice board</h1><ul><li><a href=\"/console/entries/spring-notice/edit\">kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</a></li></ul></article></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/7041",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<p>Sign in</p>"
+    },
+    {
+      "id": "readback2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/7041",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a></nav><article id=\"entry-7041\"><h1>Notice board</h1><ul><li><a href=\"/console/entries/spring-notice/edit\">kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</a></li></ul></article></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 303 and .steps.readback2.status == 200 and .steps.anon_same_object.status == 401), confirmed: false, observed: \"Location page lists the canary under a static-word slug sibling object link\", expected: \"owner readback of the created record itself\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "readback1": "fp-b0",
+      "readback2": "fp-b0",
+      "prb": "fp-a0"
+    },
+    "hostOrder": {
+      "setup": [
+        10,
+        20
+      ],
+      "readback1": [
+        30,
+        40
+      ],
+      "prb": [
+        50,
+        60
+      ],
+      "anon_same_object": [
+        70,
+        80
+      ],
+      "readback2": [
+        90,
+        100
+      ]
+    },
+    "seq": {
+      "setup": 1,
+      "readback1": 2,
+      "prb": 3,
+      "anon_same_object": 4,
+      "readback2": 5
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}

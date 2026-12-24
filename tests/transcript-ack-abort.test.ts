@@ -176,6 +176,7 @@ describe('pre-aborted run signals never open a workspace lease', () => {
     run.abort(new Error('operator stop'))
     const before = replDirs()
     const sandbox = createSeamSandbox({
+      leaseMode: 'sticky_workspace',
       pool: p,
       runSignal: run.signal,
       bump: name => void counters.push(name),
@@ -202,6 +203,7 @@ describe('pre-aborted run signals never open a workspace lease', () => {
   it('a pre-aborted worker signal rejects its own workspace without closing the sandbox', async () => {
     const p = pool()
     const sandbox = createSeamSandbox({
+      leaseMode: 'sticky_workspace',
       pool: p,
       bump: () => undefined,
       seedSharedPlane: () => undefined,

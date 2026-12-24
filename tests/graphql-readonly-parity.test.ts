@@ -1,18 +1,19 @@
 /**
- * Read-only GraphQL classification parity: the browser boundary plane (`isReadOnlyGraphqlOperation`) and the oracle
- * plane (`isReadOnlyGraphqlRequest` / `stepMutatesState`) both route through the token-level
- * `isReadOnlyGraphqlPayload`, so batched reads, raw-document reads, and keywords inside string literals classify
- * identically on both planes.
+ * Read-only GraphQL classification parity: the browser boundary plane (`isReadOnlyProtocolPost`) and the oracle
+ * plane (`isReadOnlyGraphqlRequest` / `stepMutatesState`) both route through the one protocol verdict
+ * `isReadOnlyGraphqlPost` (codec over the whole request AND the token parser), so batched reads, raw-document reads,
+ * and keywords inside string literals classify identically on both planes.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isReadOnlyGraphqlOperation } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
+import { isReadOnlyProtocolPost } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import {
   isReadOnlyGraphqlRequest,
+  stepMayMutate,
   stepMutatesState,
   stepReadsState,
 } from '../src/server/oracle-invariants.ts'
-import { isReadOnlyGraphqlPayload } from '../src/server/protocol/graphql-document-ops.ts'
+import { isReadOnlyGraphqlPost } from '../src/server/protocol/graphql-document-ops.ts'
 
 interface ParityCase {
   readonly name: string
@@ -100,9 +101,10 @@ const CASES: readonly ParityCase[] = [
     readOnly: false,
   },
   {
+    // c60-79ae91156f: the codec never resolves an unnamed multi-operation document to one operation (fails closed).
     name: 'multi-query document without operationName',
     body: json({ query: 'query A { a }\nquery B { b }' }),
-    readOnly: true,
+    readOnly: false,
   },
   {
     name: 'mutation-keyed envelope',
@@ -142,21 +144,41 @@ const CASES: readonly ParityCase[] = [
 ]
 
 /** Oracle-plane step view: JSON bodies arrive parsed in `requestJson`, raw documents in `requestBody`. */
-function oracleStep(body: string): { method: string; requestJson?: unknown; requestBody?: string } {
+function oracleStep(body: string): {
+  method: string
+  pathAndQuery: string
+  requestJson?: unknown
+  requestBody?: string
+} {
+  // c60-dcb4c49ebf: the oracle plane reads the recorded target too (no `/` default for an absent one).
   try {
-    return { method: 'POST', requestJson: JSON.parse(body) as unknown, requestBody: body }
+    return {
+      method: 'POST',
+      pathAndQuery: '/graphql',
+      requestJson: JSON.parse(body) as unknown,
+      requestBody: body,
+    }
   } catch {
-    return { method: 'POST', requestBody: body }
+    return { method: 'POST', pathAndQuery: '/graphql', requestBody: body }
   }
 }
 
 test('boundary and oracle planes classify every read-only GraphQL shape identically', () => {
   for (const c of CASES) {
     const step = oracleStep(c.body)
-    assert.equal(isReadOnlyGraphqlPayload(c.body), c.readOnly, `shared classifier: ${c.name}`)
-    assert.equal(isReadOnlyGraphqlOperation(c.body), c.readOnly, `boundary plane: ${c.name}`)
+    assert.equal(
+      isReadOnlyGraphqlPost({ path: '/graphql', body: c.body }),
+      c.readOnly,
+      `shared classifier: ${c.name}`,
+    )
+    assert.equal(
+      isReadOnlyProtocolPost({ url: new URL('https://app-a.example/graphql'), body: c.body }),
+      c.readOnly,
+      `boundary plane: ${c.name}`,
+    )
     assert.equal(isReadOnlyGraphqlRequest(step), c.readOnly, `oracle plane: ${c.name}`)
-    assert.equal(stepMutatesState(step), !c.readOnly, `oracle stepMutatesState: ${c.name}`)
+    // c60-dcb4c49ebf: a non-read GraphQL shape may be `unknown` (no proven write), so the veto polarity mirrors it.
+    assert.equal(stepMayMutate(step), !c.readOnly, `oracle stepMayMutate: ${c.name}`)
     assert.equal(stepReadsState(step), c.readOnly, `oracle stepReadsState: ${c.name}`)
   }
 })
@@ -167,6 +189,7 @@ test('oracle plane: the raw wire requestBody wins over the folded requestJson re
   assert.equal(
     isReadOnlyGraphqlRequest({
       method: 'POST',
+      pathAndQuery: '/graphql',
       requestJson: read,
       requestBody: 'mutation M { b }',
     }),
@@ -175,13 +198,21 @@ test('oracle plane: the raw wire requestBody wins over the folded requestJson re
   assert.equal(
     isReadOnlyGraphqlRequest({
       method: 'POST',
+      pathAndQuery: '/graphql',
       requestJson: { query: 'mutation M { b }' },
       requestBody: json(read),
     }),
     true,
   )
-  assert.equal(isReadOnlyGraphqlRequest({ method: 'PUT', requestJson: read }), false)
-  assert.equal(stepMutatesState({ method: 'PUT', requestJson: read }), true)
-  assert.equal(isReadOnlyGraphqlOperation(null), false)
-  assert.equal(isReadOnlyGraphqlOperation(undefined), false)
+  assert.equal(
+    isReadOnlyGraphqlRequest({ method: 'PUT', pathAndQuery: '/graphql', requestJson: read }),
+    false,
+  )
+  assert.equal(
+    stepMutatesState({ method: 'PUT', pathAndQuery: '/graphql', requestJson: read }),
+    true,
+  )
+  const graphqlUrl = new URL('https://app-a.example/graphql')
+  assert.equal(isReadOnlyProtocolPost({ url: graphqlUrl, body: null }), false)
+  assert.equal(isReadOnlyProtocolPost({ url: graphqlUrl, body: undefined }), false)
 })

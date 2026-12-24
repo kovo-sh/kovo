@@ -4,7 +4,12 @@
  */
 import { hasDestructiveActionToken, isHighRiskCarrierKey } from '../domain/approval.ts'
 import type { ApprovalLeaseScope } from '../domain/approval.ts'
-import { isVerifiedReadOnlyGraphqlQuery } from './core/scope/policy.ts'
+import {
+  detectMethodOverride,
+  isReadOnlyEgressRequest,
+  isReadOnlyHttpMethod,
+  isVerifiedReadOnlyGraphqlQuery,
+} from './core/scope/policy.ts'
 import { parseStrictJson } from './core/scope/policy-strict-json.ts'
 import { isDocumentBoundApqExtension } from './core/scope/policy-graphql.ts'
 import { parseGraphqlExecutableDocument } from './core/graphql/lexer.ts'
@@ -219,20 +224,26 @@ function graphqlParamsMayMutate(params: URLSearchParams): boolean {
 function classifyGraphqlBodyForLease(
   pathAndQuery: string,
   body: string | null | undefined,
-  headers?: Record<string, string>,
-  options?: { confirmedEndpoints?: readonly string[]; origin?: string; method?: string },
+  headers: Record<string, string> | undefined,
+  options: { confirmedEndpoints?: readonly string[]; origin?: string; method: string },
 ): 'none' | 'mutation' | 'ambiguous' {
   const trimmed = (body ?? '').trim()
   const contentType = leaseHeaderLookup(headers, 'content-type').toLowerCase()
+  // GraphQL-over-HTTP servers also read `query` / `extensions` URL params on POST: judged before any body verdict.
+  const queryAt = pathAndQuery.indexOf('?')
+  const search = queryAt >= 0 ? (pathAndQuery.slice(queryAt + 1).split('#', 1)[0] ?? '') : ''
+  if (search && graphqlParamsMayMutate(new URLSearchParams(search))) return 'mutation'
+  // A read verb takes the shared whole-request verdict; a body riding it is still judged below.
+  if (isReadOnlyHttpMethod(options.method, body)) {
+    if (!isReadOnlyEgressRequest({ method: options.method, pathAndQuery, headers, body }))
+      return 'mutation'
+    if (!trimmed) return 'none'
+  }
   if (isGraphqlPathForLease(pathAndQuery) || contentType.includes('application/graphql')) {
     return isVerifiedReadOnlyGraphqlQuery(pathAndQuery, body ?? null, headers, options)
       ? 'none'
       : 'mutation'
   }
-  // GraphQL-over-HTTP servers also read `query` / `extensions` URL params on POST.
-  const queryAt = pathAndQuery.indexOf('?')
-  const search = queryAt >= 0 ? (pathAndQuery.slice(queryAt + 1).split('#', 1)[0] ?? '') : ''
-  if (search && graphqlParamsMayMutate(new URLSearchParams(search))) return 'mutation'
   if (!trimmed) return 'none'
   // Over-cap bodies are refused structurally before this runs; never classify a partial view as safe.
   if (trimmed.length > LEASE_BODY_SCAN_MAX_CHARS) return 'ambiguous'
@@ -381,6 +392,19 @@ export function evaluateLeaseCarrierEligibility(
   input: LeaseEligibilityInput,
 ): LeaseEligibilityResult {
   const pathAndQuery = input.pathAndQuery || '/'
+  const override = detectMethodOverride({
+    method: input.method,
+    pathAndQuery,
+    ...(input.headers !== undefined ? { headers: input.headers } : {}),
+    body: input.body ?? null,
+  })
+  if (input.hasMethodOverride || override.hasOverride) {
+    return {
+      eligible: false,
+      code: 'non_overridable_structural',
+      reason: 'Method-override carriers are never eligible for approval leases.',
+    }
+  }
   const effectiveMethod = (input.effectiveMethod ?? input.method ?? '').trim().toUpperCase()
   const { jsonRpc, graphqlBody } = classifyLeaseMutationCarriers(
     input,

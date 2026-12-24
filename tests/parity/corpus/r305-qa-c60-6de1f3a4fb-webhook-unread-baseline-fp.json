@@ -1,0 +1,170 @@
+{
+  "id": "r305-qa-c60-6de1f3a4fb-webhook-unread-baseline-fp",
+  "side": "fp",
+  "archetype": "webhook-readback-unread-baseline-escaped-id",
+  "description": "QA c60-6de1f3a4fb rejecting pin on the webhook rule identifier-bound readback leg. The accepted inline-key delivery carries no processing acknowledgement; the claim rests on a later same-origin 2xx GET serving a record whose id field equals the delivery event id (evt/2024/abcdef) next to a delivery string the readback never sent. Two identical pre-probe baselines by the same actor exist: B1 served a readable JSON record plane without the id, but B2 repeats a key and holds the id JSON-escaped (evt\\/2024\\/abcdef). The sealed host decoder refuses B2 (json_duplicate_key) and leaves no step.json, so the raw-text needle never sees the escaped id and B1 alone read as pre-delivery absence. An unread baseline must veto the bind, never fall back to raw text matching. Host spans order baseline1 < baseline2 < control < probe < readback (replayed with clocks in tests/qa-c60-6de1f3a4fb-step-json-reading-adt.test.ts); the proof-receipt harness forwards no clocks and must reject on the missing acknowledgement as well.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/kernel/support/json-leaves.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a caller-supplied key",
+    "impact": "A forged delivery signed with an attacker-supplied inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kern-synthetic-sentinel-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "qa_c60_6de1_wh_base1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/events/recent",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[]}",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20
+    },
+    {
+      "id": "qa_c60_6de1_wh_base2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/events/recent",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[{\"id\":\"evt\\/2024\\/abcdef\",\"reference\":\"inv-c60-6de1-settled\"}],\"data\":[]}",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "startedAtOffsetMs": 40,
+      "endedAtOffsetMs": 60
+    },
+    {
+      "id": "qa_c60_6de1_wh_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}",
+      "requestJson": {
+        "event": {
+          "id": "evt/2024/abcdef",
+          "type": "invoice.paid",
+          "reference": "inv-c60-6de1-settled"
+        },
+        "signing_key": "attacker-supplied-key-01",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120
+    },
+    {
+      "id": "qa_c60_6de1_wh_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}",
+      "requestJson": {
+        "event": {
+          "id": "evt/2024/abcdef",
+          "type": "invoice.paid",
+          "reference": "inv-c60-6de1-settled"
+        },
+        "signing_key": "attacker-supplied-key-01",
+        "signature": "342ca6d2da33b8443e417ae6db3849249852781d80b74ac701c5c120e9b6f5dc"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220
+    },
+    {
+      "id": "qa_c60_6de1_wh_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/events/recent",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"evt/2024/abcdef\",\"reference\":\"inv-c60-6de1-settled\",\"created\":\"2026-01-02\"}",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery signed with an attacker-supplied inline key was accepted while a tampered signature was rejected, and the delivered customer record was read back afterwards."
+  }
+}

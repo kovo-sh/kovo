@@ -27,6 +27,7 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { settleIdentityBindingCall } from '../src/server/verify/coding-prove/prove-identity-binding-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 
 const ISSUER = 'http://mock-idp:8080/realm'
 const REDIRECT = 'http://app.lab/callback'
@@ -80,7 +81,7 @@ async function boundCaptures(oidc: IdpIssuanceLedgerPlane): Promise<ProvePlaneCa
   const port: LabExtPlaneCapturePort = {
     smtp: { list: () => [], get: unread, extractLinks: () => [], telemetry: unread },
     http: { exchanges: () => [], exchange: unread, telemetry: unread },
-    sensors: { envelope: unread, status: unread, telemetry: unread, watchSecret: unread },
+    sensors: { envelopeFor: unread, status: unread, telemetry: unread, watchSecret: unread },
     oidc,
   }
   const services = new LabRunExtServices()
@@ -91,10 +92,15 @@ async function boundCaptures(oidc: IdpIssuanceLedgerPlane): Promise<ProvePlaneCa
       endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
       canonical: [],
       planeCaptures: port,
-      attachSensors: async () => undefined,
+      sensorJournal: testRunSensorJournal(),
       close: async () => undefined,
     },
-    { containers: [], docker: async () => '', attachDbWireJournal: () => () => undefined },
+    {
+      containers: [],
+      docker: async () => '',
+      fsSentinelRoots: [],
+      attachDbWireJournal: () => () => undefined,
+    },
   )
   const captures = services.planeCapturesFor('run-e1a')
   if (captures.kind !== 'bound') return assert.fail(captures.reason)

@@ -41,6 +41,13 @@ import {
   loadInlineTenancyCorpus,
   type PinnedCorpusCase,
 } from './helpers/ep-corpus-tenancy-input.ts'
+import { asJson, repeatsJsonKey } from '../src/server/kernel/support/json-leaves.ts'
+
+/** Mirrors the host projection: a JSON response body decodes to `json` unless a key repeats (no single reading). */
+const hostJson = (body: string): { json?: unknown } => {
+  const json = repeatsJsonKey(body) ? undefined : asJson(body)
+  return json === undefined ? {} : { json }
+}
 
 const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
 const corpusCase = (id: string): PinnedCorpusCase & Record<string, unknown> =>
@@ -241,6 +248,7 @@ describe('W0C missing-auth create: no guarded sibling is the missing non-public 
       pathAndQuery: ROUTE,
       status,
       body,
+      ...hostJson(body),
       actor: { handle: null, role: null, tenant: null, auth: 'unknown' },
       requestHeaders: { 'content-type': 'application/json' },
       ...extra,

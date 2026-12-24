@@ -8,7 +8,7 @@ import test from 'node:test'
 import { KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { emptyState } from '../src/server/core/kill-switch/kill-switch-state.ts'
 import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
-import { IsolatedSessionCache } from '../src/server/broker-session-isolation.ts'
+import { CANONICAL_LOGIN, IsolatedSessionCache } from '../src/server/broker-session-isolation.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerReauthHandler } from '../src/server/boundary/transport/broker-types.ts'
 import {
@@ -66,7 +66,13 @@ function retry(
       isolatedKey: null,
       servedIsolated: null,
     },
-    ...{ isolatedSessions: new IsolatedSessionCache(), reauthHandler, callerSignal, surface },
+    ...{
+      isolatedSessions: new IsolatedSessionCache(),
+      universe: CANONICAL_LOGIN,
+      reauthHandler,
+      callerSignal,
+      surface,
+    },
     rebuildSharedHeaders: () => ({ Authorization: 'Bearer fresh' }),
     clearJarCookies: rebuilt => void cleared.push(rebuilt),
   })
@@ -156,7 +162,7 @@ test('retry path: recovered rebuilds headers; throw, no handler, and abort fail 
       isolatedKey: null,
       servedIsolated: null,
     },
-    ...{ isolatedSessions: new IsolatedSessionCache(), surface },
+    ...{ isolatedSessions: new IsolatedSessionCache(), universe: CANONICAL_LOGIN, surface },
     rebuildSharedHeaders: () => assert.fail('no rebuild without a handler'),
     clearJarCookies: () => assert.fail('no jar clear without a handler'),
   })

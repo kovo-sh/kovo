@@ -27,6 +27,11 @@ import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-sc
 import type { BrowserWriterPrivilege } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
+  settleSealedBrowserExec,
+  type SealedBrowserExecRound,
+} from '../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
+import {
+  adoptStoredSink,
   armStoredSink,
   hasCallerAuthHeaders,
   planStoredSinkArm,
@@ -37,7 +42,7 @@ import {
   captureRenderSweepTwinsBeforeWrite,
   mintBrowserExecNonce,
   recordBrowserAttestation,
-  settleBrowserExecRoundWithRenderSweep,
+  sealBrowserExecRoundWithRenderSweep,
   sweptNavigationsOf,
   type BrowserExecRenderSweep,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
@@ -316,14 +321,10 @@ async function manualSelfProbe(state: RoundState, persona: string, nonce: string
 }
 
 const INPUT = { oracle: 'xss_stored', script: '' }
-const settleWith = (privilege: (writer: string) => BrowserWriterPrivilege) => (round: RoundState) =>
-  settleBrowserExecRoundWithRenderSweep(
-    round,
-    INPUT,
-    browserExecTestHost(credentialOf),
-    sweep,
-    privilege,
-  )
+const HOST = browserExecTestHost(credentialOf)
+const sealWith = (privilege: (writer: string) => BrowserWriterPrivilege) => (round: RoundState) =>
+  sealBrowserExecRoundWithRenderSweep(round, INPUT, HOST, sweep, privilege)
+const judge = (sealed: SealedBrowserExecRound) => settleSealedBrowserExec(sealed, HOST.evaluate)
 const ALL_LOW = () => 'low' as const
 const ADMIN_ALICE = (w: string) => (w === 'alice' ? 'privileged' : 'low') as BrowserWriterPrivilege
 const PERSONA_INFOS = [
@@ -334,14 +335,14 @@ const PERSONA_INFOS = [
 /** Every run persona is visible to the round (the run roster and the round's `roundPersonasOf` view agree). */
 const ALL_VISIBLE = { run: PERSONA_INFOS, round: PERSONA_INFOS }
 
-/** Plan + arm a settled round exactly as `oracles/browser-exec.settle.ts` does (production port shape). */
+/** Plan + arm a settled round exactly as `preparations/browser-exec.ts` and its builder do (production port shape). */
 async function armRound(
   state: RoundState,
   write: RecordedProveExchange,
   privilege: (writer: string) => BrowserWriterPrivilege,
 ) {
-  const settle = settleWith(privilege)
-  const rejected = await settle(state)
+  const seal = sealWith(privilege)
+  const rejected = judge(await seal(state))
   const plan = planStoredSinkArm({
     rejectCode: rejected.confirmed ? null : rejected.reasonCode,
     write,
@@ -352,17 +353,17 @@ async function armRound(
     },
   })
   const counters: string[] = []
+  const onCounter = (name: string) => counters.push(name)
   const port: StoredSinkPort = {
-    rejected,
     write,
     sweepAs: (round, persona) => sweptNavigationsOf(round, { ...sweep, personas: [persona] }),
-    settle,
+    seal,
     mintNonce: sub => mintBrowserExecNonce(sub, RUN_ID, Date.now()),
     dispatch: (sub: RoundState, persona: string, req: ProveHttpRequest) =>
       plantAs(sub, persona, req.body ?? ''),
-    onCounter: name => counters.push(name),
+    onCounter,
   }
-  const out = await armStoredSink(state, plan, port)
+  const out = adoptStoredSink(rejected, await armStoredSink(state, plan, port), judge, onCounter)
   return { rejected, plan, out, counters }
 }
 
@@ -588,7 +589,7 @@ describe('(c) state safety: foreign persona seed markers are never replanted', (
       'alice',
       JSON.stringify({ text: payload(mint.handle), owner: 'seed-carol-0001' }),
     )
-    const rejected = await settleWith(ADMIN_ALICE)(state)
+    const rejected = judge(await sealWith(ADMIN_ALICE)(state))
     assert.equal(rejected.reasonCode, 'xss_stored_privileged_writer')
     const plan = planStoredSinkArm({
       rejectCode: rejected.confirmed ? null : rejected.reasonCode,
@@ -599,16 +600,16 @@ describe('(c) state safety: foreign persona seed markers are never replanted', (
     assert.deepEqual(plan, { kind: 'declined', reason: 'write_carries_foreign_seed_marker' })
     const ledger = state.exchanges.length
     const counters: string[] = []
-    const out = await armStoredSink(state, plan, {
-      rejected,
+    const attempts = await armStoredSink(state, plan, {
       write,
       sweepAs: () => assert.fail('a declined plan never renders'),
-      settle: () => assert.fail('a declined plan never settles a sub-round'),
+      seal: () => assert.fail('a declined plan never seals a sub-round'),
       mintNonce: () => assert.fail('a declined plan never mints'),
       dispatch: () => assert.fail('a declined plan never sends'),
       onCounter: name => counters.push(name),
     })
-    assert.equal(out, rejected)
+    assert.deepEqual(attempts, [])
+    assert.equal(adoptStoredSink(rejected, attempts, judge, assert.fail), rejected)
     assert.equal(state.exchanges.length, ledger, 'nothing reached the wire')
     assert.deepEqual(counters, [`${STORED_SINK}.declined.write_carries_foreign_seed_marker`])
     assert.deepEqual(
@@ -632,7 +633,7 @@ describe('(c2) state safety: a cross-round run persona seed marker is never repl
       'alice',
       JSON.stringify({ text: payload(mint.handle), owner: 'seed-dave-0001' }),
     )
-    const rejected = await settleWith(ADMIN_ALICE)(state)
+    const rejected = judge(await sealWith(ADMIN_ALICE)(state))
     assert.equal(rejected.reasonCode, 'xss_stored_privileged_writer')
     const personas = storedSinkPersonasOf(CROSS_ROUND, write, credentialOf)
     assert.deepEqual(
@@ -704,7 +705,6 @@ describe('(d) caller-supplied credential headers: never re-armed as another pers
   it('a replant never copies a caller credential header onto the low persona (defense in depth)', async () => {
     mode = 'raw'
     const { state, write } = await storedRound('alice', BEARER)
-    const rejected = await settleWith(ADMIN_ALICE)(state)
     const sentHeaders: Readonly<Record<string, string>>[] = []
     await armStoredSink(
       state,
@@ -713,10 +713,9 @@ describe('(d) caller-supplied credential headers: never re-armed as another pers
         steps: [{ kind: 'replant_as', persona: 'bob', writeExchangeId: write.exchangeId }],
       },
       {
-        rejected,
         write,
         sweepAs: () => assert.fail('a replant never renders as principal_b'),
-        settle: settleWith(ADMIN_ALICE),
+        seal: sealWith(ADMIN_ALICE),
         mintNonce: sub => mintBrowserExecNonce(sub, RUN_ID, Date.now()),
         dispatch: (sub, persona, req) => {
           sentHeaders.push(req.headers ?? {})

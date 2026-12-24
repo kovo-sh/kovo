@@ -2,7 +2,7 @@
  * C103 false-negative (recall-killer) mutation fuzzer (`scripts/c103-recall-killer-fuzzer.mts`, mutators in
  * `tests/helpers/tp-scenarios/recall-killer-mutators.ts`).
  *
- * - Unit: the registry (8 base mutators first, then the extended library), the pure plan transforms (moved id, compound prefix, session bootstrap) compile for
+ * - Unit: the registry (8 base mutators first, then the extended and noise libraries), the pure plan transforms (moved id, compound prefix, session bootstrap) compile for
  *   every passing seed, the buffered wire decorators rewrite only what they declare, and `summarize` groups
  *   discoveries by `(mutation, rejectCode)` (unfired / clean cells never count; a clean confirm is an FP).
  * - Loopback (real seam pool -> broker -> prove host -> untouched kernel): every shipped mutator keeps every clean twin
@@ -38,6 +38,7 @@ import {
   summarize,
 } from './helpers/tp-scenarios/recall-killer-mutators.ts'
 import { EXTENDED_RECALL_KILLER_MUTATORS } from './helpers/tp-scenarios/recall-killer-mutators-extended.ts'
+import { NOISE_RECALL_KILLER_MUTATORS } from './helpers/tp-scenarios/recall-killer-mutators-noise.ts'
 
 const seeds = passingCandidates(loadScenarioCatalog())
 const recipeOfSeed = (e: ScenarioEntry): RecordRecipe => {
@@ -60,11 +61,12 @@ const hasIdRef = (parts: readonly unknown[]) =>
   parts.some(p => JSON.stringify(p).includes('"name":"id"'))
 
 describe('recall-killer mutators (unit)', () => {
-  test('the registry ships the 8 base mutators then the extended library, each resolvable and composable', () => {
+  test('the registry ships the 8 base mutators then the extended and noise libraries, each resolvable and composable', () => {
     const ids = RECALL_KILLER_MUTATORS.map(m => m.id)
     assert.deepEqual(ids, [
       ...RECALL_MUTATOR_IDS,
       ...EXTENDED_RECALL_KILLER_MUTATORS.map(m => m.id),
+      ...NOISE_RECALL_KILLER_MUTATORS.map(m => m.id),
     ])
     assert.ok(ids.length >= 26, `${ids.length} mutators`)
     assert.equal(new Set(ids).size, ids.length)

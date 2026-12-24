@@ -4,8 +4,10 @@
  * `(method, pathTemplate, oracle)`. Only `confirmed` / `not_applicable` settle an operation; a gap (`no_round`,
  * `host_unarmed` or `kernel_open`: `proveGapKindOf`) and a transport-transient verdict leave it owed. A `GET` verdict never keys the
  * `PATCH` on the same path, and a prove whose `opId` is not `METHOD /path` has no operation key (it settles nothing);
- * a flagless `kovo.prove(...)` confirmation keys on its receipt's attested probe method + path template, and a flagless
- * rejection on its `decisive.probe` (host-anchored probe only, never a positional fallback).
+ * a flagless `kovo.prove(...)` confirmation keys on its receipt's attested probe method + path template + dispatch
+ * query, and a flagless rejection on its `decisive.probe` (host-anchored probe only, never a positional fallback). The
+ * attested method and dispatch are the hop tap's own (`request-dispatch-identity.ts`), so a settlement names the very
+ * operation the route ledger sighted (`POST /index.php?action=x`, an override `POST` as `DELETE`).
  * A key keeps its protocol operation (`POST /graphql#gql:query:me`), so a verdict on one multiplexed operation never
  * settles another on the same URL.
  * `kind` is the ONE disposition every consumer renders (the `--prove` header's `[<kind>]`);
@@ -31,6 +33,7 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
+import { dispatchQueryOf } from '../../core/http/request-dispatch-identity.ts'
 import { assertNever } from './seam-contracts.ts'
 
 export type ProveDispositionKind = 'confirmed' | 'not_applicable' | ProveGapKind | 'transient'
@@ -89,7 +92,8 @@ function refusedActorOf(
 ): string | null {
   const route = operationKey === null ? null : routeOfKey(operationKey)
   if (route === null) return null
-  const { path } = splitOperationSuffix(route.template)
+  // The timeline's wire route is a pathname: an operation's `?dispatch` query never spells into it.
+  const path = splitOperationSuffix(route.template).path.split('?', 1)[0]!
   const personas = new Set<string>()
   for (const x of timeline) {
     if (x.status < 400 || x.wireRoute === null || canonicalMethod(x.method) !== route.method)
@@ -115,7 +119,7 @@ const probingActorOf = (outcome: Pick<ProofScriptOutcome, 'decisive'>): string |
 }
 
 /**
- * `METHOD /template[#protocol-op] oracle` from an operation of the exact `METHOD /path[#protocol-op]` shape, else `null`
+ * `METHOD /template[?dispatch][#protocol-op] oracle` from an operation of the exact `METHOD /path[#protocol-op]` shape, else `null`
  * (fail closed). A protocol op carrying a host marker is dropped, as the hop tap drops it.
  */
 function operationKeyFrom(op: string, oracle: string): string | null {
@@ -126,7 +130,14 @@ function operationKeyFrom(op: string, oracle: string): string | null {
   if (!path.startsWith('/') || path.includes(' ')) return null
   const { path: transport, opId } = splitOperationSuffix(path)
   const template = normalizePathTemplate(foldHostMarkers(transport))
-  return `${method} ${withOperationSuffix(template, foldHostMarkers(opId) === opId ? opId : '')} ${oracle}`
+  const query = transport.includes('?')
+    ? dispatchQueryOf(
+        method,
+        new URL(transport.slice(transport.indexOf('?')), `http://host${template}`),
+      )
+    : ''
+  const route = `${template}${foldHostMarkers(query) === query ? query : ''}`
+  return `${method} ${withOperationSuffix(route, foldHostMarkers(opId) === opId ? opId : '')} ${oracle}`
 }
 
 /**
@@ -147,7 +158,7 @@ export function settledOracleOf(
 /** The settled verdict's host-attested facts the operation key reads when the prove named no `--op`. */
 type AttestedOperation = Pick<
   ProofScriptOutcome,
-  'probeMethod' | 'probeProtocolOp' | 'pathTemplate' | 'decisive'
+  'probeMethod' | 'probeDispatch' | 'probeProtocolOp' | 'pathTemplate' | 'decisive'
 > &
   Partial<Pick<ProofScriptOutcome, 'oracle'>>
 
@@ -159,7 +170,7 @@ function rejectedProbeKeyOf(probe: ProofDecisiveProbe, oracle: string): string |
       return probe.wireRoute === null
         ? null
         : operationKeyFrom(
-            `${probe.probeMethod} ${withOperationSuffix(probe.wireRoute, probe.protocolOp)}`,
+            `${probe.probeMethod} ${withOperationSuffix(`${probe.wireRoute}${probe.dispatch}`, probe.protocolOp)}`,
             oracle,
           )
     case 'none':
@@ -172,8 +183,10 @@ function rejectedProbeKeyOf(probe: ProofDecisiveProbe, oracle: string): string |
 /** The key the verdict's own host record attests: the confirmed receipt's probe, else the rejection's decisive one. */
 function attestedKeyOf(outcome: AttestedOperation, oracle: string): string | null {
   const { probeMethod: method, pathTemplate: template, probeProtocolOp } = outcome
+  // The receipt probe's own dispatch query: the oracle's path template is a pathname (`normalizePathTemplate`).
+  const route = `${template}${outcome.probeDispatch ?? ''}`
   if (method && template)
-    return operationKeyFrom(`${method} ${withOperationSuffix(template, probeProtocolOp)}`, oracle)
+    return operationKeyFrom(`${method} ${withOperationSuffix(route, probeProtocolOp)}`, oracle)
   const probe = outcome.decisive?.probe ?? null
   return probe === null ? null : rejectedProbeKeyOf(probe, oracle)
 }

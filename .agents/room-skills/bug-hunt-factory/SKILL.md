@@ -27,7 +27,9 @@ node scripts/bug-hunt-gate.mjs --json
 
 ## Step 2 — Wide fan-out cadence dispatch (`RUN_FULL`)
 
-All audit lenses run regular `--model opus --mode research --effort high` ([effort policy](../room-manager/rules/routing-ladder.md#opus-reasoning-effort-policy---effort-lowmediumhigh)); zero Gemini on the recurring cadence.
+All audit lenses run `--model opus-56 --mode research --effort high` ([effort policy](../room-manager/rules/routing-ladder.md#opus-reasoning-effort-policy---effort-lowmediumhigh)). Research jobs never auto-escalate, so re-dispatch a lens that refuses (exit 42) with `--model opus`. Prosecutor seats (Step 3b) and proofs (Step 3c) stay on `--model opus`.
+
+Before Step 3c, one Gemini Neon High seat (`--model neon --mode research --allow-gemini-research`) checks every Opus 5.6 P1 row line by line against live code ([zero trust](../room-manager/rules/review-models.md)); only rows it confirms go to proofs. No other Gemini runs on the recurring cadence.
 
 First precompute the delta files on the **host** (`--mode research` has no shell; [`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)):
 
@@ -48,6 +50,7 @@ Dispatch per the Pool column below ([`reference.md` §2](reference.md#2-batch-ma
 | Sibling sweep        | `--pool auto`                | Covers `siblingSweeps` — every P0/P1 fixed since the last audit gets a whole-repo sweep for the same defect shape on its first hit |
 | D (soaks)            | `$0` CLI                     | 50-seed Synth-LLM soak (`chaos-fuzzer` + `adversarial-liar`, 25 seeds each)                                                        |
 
+- **`over-veto` rows** (Lens A `delta`): when a delta adds or tightens a veto or reject path, also report class `over-veto`, a realistic true positive the new veto rejects, with its TP twin and clean twin ([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)); every such row goes to Step 3c.
 - **`golden-arch` lens** (in `LENSES`): audits the 9 [AGENTS.md](../../../AGENTS.md#golden-architecture) tenets; rows use class `golden-arch-t<N>-*` with an AST, `rg`, or failing-test repro; proven rows → coord-backlog `systemic`; recurring classes → Step 3d.
 
 ```bash
@@ -71,6 +74,7 @@ concrete failing scenario, then either promote to P1 (record it, route to Step 3
 For each P1 candidate, dispatch one `opus` `--mode implement` job with `--hold` on a throwaway `bh-proof-<sha>` branch to
 write a failing test or a base-vs-head harness. Its result decides confirmation, the test is reused by the fix stream, and
 the throwaway branch never merges ([`reference.md` §3c](reference.md#3c-proof-carrying-lens)).
+Every `over-veto` row gets a TP-twin proof; only a `CONFIRMED` verdict makes it P1.
 
 ## Step 3d — Recurring-class escalation
 

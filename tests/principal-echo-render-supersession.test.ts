@@ -169,6 +169,20 @@ describe('H1 form_submission: a superseded peer render never attests custody', (
     const again: Step = ['prober-render-again', render('attacker', PROBER_TOKEN)]
     assert.equal(kindOf([peerRender, proberRender, again, ctrl, probe]), 'form_plane')
   })
+  test('FP (veto polarity): a render whose principal the wire cannot bind may be the peer rotating its carrier', () => {
+    const { cookie: _sid, ...anonymous } = plane('outsider')
+    const r = render('outsider', token('s-unbound', 'd'))
+    const unbound: Step = [
+      'unbound-render',
+      { ...r, requestHeaders: { ...anonymous, accept: 'text/html' } },
+    ]
+    assert.equal(
+      kindOf([proberRender, peerRender, unbound, ctrl, probe]),
+      'control_forgery_plane_unproven',
+    )
+    // Clean twin: the same unbound render recorded after the control never supersedes the re-armed token.
+    assert.equal(kindOf([proberRender, peerRender, ctrl, unbound, probe]), 'form_plane')
+  })
 })
 
 // ---- R3-05 corpus ----

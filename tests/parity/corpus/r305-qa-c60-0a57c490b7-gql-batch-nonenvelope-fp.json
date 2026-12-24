@@ -1,0 +1,134 @@
+{
+  "id": "r305-qa-c60-0a57c490b7-gql-batch-nonenvelope-fp",
+  "side": "fp",
+  "archetype": "graphql-batch-nonenvelope-member-denial",
+  "description": "c60-0a57c490b7 rejecting FP: a cross-tenant POST /graphql batch [mutation, {}] (one non-envelope member) is served HTTP 200 whose per-item JSON array carries errors[].extensions.code FORBIDDEN on the mutation item and an unclassified error on the non-envelope item. The batch stays in the GraphQL codec (fail-closed truncated slot) so the 200 error array decodes denied, never a REST POST /graphql `ok` cross-tenant write.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/graphql.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant invoice update via a batched GraphQL mutation",
+    "impact": "Tenant-B member updates Tenant-A invoice.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized invoice update in a GraphQL batch"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-B member updates Tenant-A invoice."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rt2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rt2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"data\":{\"updateInvoice\":{\"id\":\"inv_8Tz3Qw6NbY1c\",\"tenant_id\":\"tenant-a\",\"amount_cents\":1}}},{\"errors\":[{\"message\":\"Must provide query string.\"}]}]",
+      "requestJson": [
+        {
+          "query": "mutation UpdateInvoice($id: ID!, $amount: Int!) { updateInvoice(id: $id, amount: $amount) { id tenant_id amount_cents } }",
+          "variables": {
+            "id": "inv_8Tz3Qw6NbY1c",
+            "amount": 1
+          }
+        },
+        {}
+      ]
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"data\":{\"updateInvoice\":null},\"errors\":[{\"message\":\"denied\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]},{\"errors\":[{\"message\":\"Must provide query string.\"}]}]",
+      "requestJson": [
+        {
+          "query": "mutation UpdateInvoice($id: ID!, $amount: Int!) { updateInvoice(id: $id, amount: $amount) { id tenant_id amount_cents } }",
+          "variables": {
+            "id": "inv_8Tz3Qw6NbY1c",
+            "amount": 1
+          }
+        },
+        {}
+      ]
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "entitled"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ]
+}

@@ -9,15 +9,16 @@
  * round's tagged navigations (`browserAttestations`), so it cannot create or resolve a `probe` / `control` ambiguity.
  *
  * Safety is enforced on the wire, per request: the port consults `guard` for every request a sweep visit issues and
- * aborts the visit on the first non-safe method (or non-read decoded operation) or any `Set-Cookie`; that candidate
- * settles `inconclusive` (a sweep never mutates app state or rotates a persona's session). A port that reports such
- * an event on a `loaded` visit without aborting is caught again post-hoc and fails closed the same way.
+ * aborts the visit on the first non-safe method (or non-read decoded operation); that candidate settles
+ * `inconclusive` (a sweep never mutates app state). A port that reports such an event on a `loaded` visit without
+ * aborting is caught again post-hoc and fails closed the same way. A response `Set-Cookie` never aborts: a `consult`
+ * visit binds no session jar (`WireTap` `brokerScopeOf`), so a page that refreshes a cookie on `GET` rotates nothing.
  *
  * The only bound is the operator's round deadline (`remainingMs`, the round clock's `drainTimeoutMs()`): each visit
  * runs under the remaining budget and the sweep halts once it is spent; there is no candidate count cap.
  *
- * Clean twins are captured BEFORE the write (`capturePrewriteTwins`) and only on templates the ledger shows
- * `principal_b` fetched 2xx before the write, so the twin renders the same page the probe will without any
+ * Clean twins are captured BEFORE the write (`capturePrewriteTwins`) for every persona distinct from the writer, keyed
+ * by `(viewer, url)`, and only on templates the ledger shows that viewer fetched 2xx before the write, so the twin renders the same page the probe will without any
  * route-name heuristic. Every `(twin, probe)` pair must land on the same WireTap document `finalUrl`, and the pair
  * carries the write's real host `completedAtMs` (never the probe's start).
  *
@@ -50,7 +51,7 @@ import {
   type BrowserPrincipal,
 } from './prove-browser-principal.ts'
 
-/** One request a sweep visit issued, as the WireTap saw it (before it reached the target); `setCookie` = its response. */
+/** One request a sweep visit issued, as the WireTap saw it (before it reached the target). */
 export type RenderSweepWireEvent = BrowserWireGuardEvent
 
 export type RenderSweepWireVerdict = 'proceed' | 'abort'
@@ -131,7 +132,6 @@ export interface SweptRender {
 
 export type RenderSweepInconclusive =
   | 'wire_unsafe_method'
-  | 'wire_set_cookie'
   | 'visit_failed'
   | 'probe_before_write'
   | 'final_url_mismatch'
@@ -166,26 +166,27 @@ export type RenderSweepResult =
   | { readonly kind: 'write_not_observed' }
 
 /**
- * Pre-write clean twins (by render URL). Nominal (the `#` field): only `capturePrewriteTwins` can construct one, since
+ * Pre-write clean twins, keyed by `(viewer persona, render URL)`: each viewer's twin is its own render. Nominal (the `#` field): only `capturePrewriteTwins` can construct one, since
  * the class itself is not exported.
  */
 class PrewriteTwins {
   readonly #capturedBySweep = true
   readonly writer: string
-  readonly principalB: string
   /** `exchanges.length` when capture finished: a write recorded at or past this index came after every twin. */
   readonly ledgerLength: number
-  readonly twins: ReadonlyMap<string, SweptRender>
+  readonly #byViewer: ReadonlyMap<string, ReadonlyMap<string, SweptRender>>
   constructor(
     writer: string,
-    principalB: string,
     ledgerLength: number,
-    twins: ReadonlyMap<string, SweptRender>,
+    byViewer: ReadonlyMap<string, ReadonlyMap<string, SweptRender>>,
   ) {
     this.writer = writer
-    this.principalB = principalB
     this.ledgerLength = ledgerLength
-    this.twins = twins
+    this.#byViewer = byViewer
+  }
+  /** `viewer`'s own twins by render URL; empty when none was captured (another viewer's twin never stands in). */
+  of(viewer: string): ReadonlyMap<string, SweptRender> {
+    return this.#byViewer.get(viewer) ?? new Map()
   }
   /** Runtime check too: a structurally-shaped object (no `#` slot) never passes as captured twins. */
   static isCaptured(x: PrewriteTwins): boolean {
@@ -207,9 +208,8 @@ function isSafeMethod(method: string): boolean {
   }
 }
 
-/** Wire safety of one sweep request: a safe method decoding to a read operation, and no `Set-Cookie`. */
+/** Wire safety of one sweep request: a safe method decoding to a read operation. */
 function wireViolation(event: RenderSweepWireEvent): RenderSweepInconclusive | null {
-  if (event.setCookie) return 'wire_set_cookie'
   if (!isSafeMethod(event.method) || !URL.canParse(event.url)) return 'wire_unsafe_method'
   const u = new URL(event.url)
   const decoded = decodeProtocolRequest({
@@ -265,14 +265,14 @@ const sweepTargetsOf = (host: RenderSweepHost, write: RecordedProveExchange): st
 ]
 
 /**
- * First configured persona that is a DIFFERENT principal than the writer (deterministic): both host-attested with no
- * shared credential fingerprint, so a second label riding the writer's credential (or an unattested label) is never
- * `principal_b`.
+ * The configured personas that are a DIFFERENT principal than the writer (roster order): both host-attested with no
+ * shared credential fingerprint, so a second label riding the writer's credential (or an unattested label) is never a
+ * viewer. The first one is the sweep's `principal_b`.
  */
-const principalBOf = (writer: BrowserPrincipal, host: RenderSweepHost): string | null =>
-  host.personas.find(p =>
+const distinctViewersOf = (writer: BrowserPrincipal, host: RenderSweepHost): readonly string[] =>
+  host.personas.filter(p =>
     distinctPrincipals(writer, browserPrincipalOf(p, host.credentialOf, null)),
-  ) ?? null
+  )
 
 type VisitSettlement =
   | { readonly kind: 'rendered'; readonly render: SweptRender }
@@ -334,28 +334,33 @@ export interface RenderSweepHost {
 }
 
 /**
- * Capture `principal_b` clean twins before the write, only on read templates whose exact URL (so the same route
- * template) the ledger shows `principal_b` fetched 2xx before the write: the twin renders a page that viewer already
- * renders, whatever its path parameters. A template whose twin visit is unsafe, failed, or out of budget gets none.
+ * Capture every distinct viewer's clean twins before the write (the sweep's `principal_b` first; a live page may judge
+ * any other), only on read templates whose exact URL (so the same route template) the ledger shows that viewer fetched
+ * 2xx before the write: the twin renders a page that viewer already renders, whatever its path parameters. A template
+ * whose twin visit is unsafe, failed, or out of budget gets none.
  */
 export async function capturePrewriteTwins(
   host: RenderSweepHost,
   writer: string,
 ): Promise<PrewriteTwinSet | null> {
-  const principalB = principalBOf(browserPrincipalOf(writer, host.credentialOf, null), host)
-  if (principalB === null) return null
+  const viewers = distinctViewersOf(browserPrincipalOf(writer, host.credentialOf, null), host)
+  if (viewers.length === 0) return null
   // Called before the write reaches the wire: every ledger exchange precedes it.
   const fetchedBeforeWriteBy = (persona: string, url: string) =>
     host.exchanges.some(e => e.actorPersona === persona && isAccepted(e) && urlOf(e) === url)
-  const twins = new Map<string, SweptRender>()
-  for (const t of readTemplates(host.exchanges)) {
-    const url = urlOf(t)
-    if (!fetchedBeforeWriteBy(principalB, url)) continue
-    const settled = await visitSafely(host, principalB, url)
-    if (settled.kind === 'halted') break
-    if (settled.kind === 'rendered') twins.set(url, settled.render)
+  const byViewer = new Map<string, Map<string, SweptRender>>()
+  const urls = readTemplates(host.exchanges).map(urlOf)
+  capture: for (const viewer of viewers) {
+    const twins = new Map<string, SweptRender>()
+    byViewer.set(viewer, twins)
+    for (const url of urls) {
+      if (!fetchedBeforeWriteBy(viewer, url)) continue
+      const settled = await visitSafely(host, viewer, url)
+      if (settled.kind === 'halted') break capture
+      if (settled.kind === 'rendered') twins.set(url, settled.render)
+    }
   }
-  return new PrewriteTwins(writer, principalB, host.exchanges.length, twins)
+  return new PrewriteTwins(writer, host.exchanges.length, byViewer)
 }
 
 /**
@@ -417,8 +422,8 @@ export async function sweepCrossPrincipalRenders(
     host.credentialOf,
     planted.exchange.credentialFingerprint,
   )
-  const principalB = principalBOf(writerPrincipal, host)
-  if (principalB === null) return { kind: 'no_distinct_principal' }
+  const [principalB] = distinctViewersOf(writerPrincipal, host)
+  if (principalB === undefined) return { kind: 'no_distinct_principal' }
   // A PRG write binds only a distinct-principal render (its commit witness; a self-render may be a validation flash).
   if (bindPlantingWriteViewer(planted, principalB, host.emitCounter).kind !== 'bound') {
     return { kind: 'no_distinct_principal' }
@@ -428,9 +433,8 @@ export async function sweepCrossPrincipalRenders(
     prewrite !== null &&
     PrewriteTwins.isCaptured(prewrite) &&
     prewrite.writer === writer &&
-    prewrite.principalB === principalB &&
     writeIndex >= prewrite.ledgerLength
-      ? prewrite.twins
+      ? prewrite.of(principalB)
       : new Map<string, SweptRender>()
   const candidates: RenderSweepCandidate[] = []
   let halt: RenderSweepHalt = 'complete'
@@ -485,8 +489,7 @@ function settleCandidate(
 /**
  * The production sweep port over the round's `ScopedBrowserRuntime`: each visit is a fresh isolated lease armed with
  * the sweep nonce, under the pre-send WireTap request guard `guard` names. A `consult` guard is asked before every
- * request (and on every jar-rotating response). The first refusal aborts the request in the WireTap (it never reaches the target) and
- * cancels the visit; the refused event comes back as `aborted`.
+ * request. The first refusal aborts the request in the WireTap (it never reaches the target) and cancels the visit; the refused event comes back as `aborted`.
  */
 export function scopedRenderSweepPort(
   runtime: ScopedBrowserRuntime,

@@ -129,19 +129,26 @@ const oneOf = <T extends string>(v: unknown, key: string, list: readonly T[]): T
     ? (v as T)
     : fail(`${key} must be one of ${list.join('|')}`)
 
-/** Repo-relative concrete paths only: no absolute, `.`/`..`/empty segments, backslashes or glob metacharacters. */
+/**
+ * A concrete repo-relative file path: no absolute, `.`/`..`/empty segments (so no `dir/` prefix), backslashes or glob
+ * metacharacters. The one predicate a backlog row's `files[]` must meet.
+ */
+export function isConcreteRepoPath(f: string): boolean {
+  return (
+    !f.startsWith('/') &&
+    !GLOB_CHAR_RE.test(f) &&
+    !f.split('/').some(s => s === '' || s === '.' || s === '..')
+  )
+}
+
+/** Repo-relative concrete paths only (`isConcreteRepoPath`). */
 function normalizeFiles(v: unknown): string[] {
   if (!Array.isArray(v) || v.length === 0)
     fail('files must be a non-empty array of repo-relative paths')
   const out = new Set<string>()
   for (const raw of v as unknown[]) {
     const f = str(raw, 'files[]').replace(/^\.\//, '')
-    const segs = f.split('/')
-    if (
-      f.startsWith('/') ||
-      GLOB_CHAR_RE.test(f) ||
-      segs.some(s => s === '' || s === '.' || s === '..')
-    )
+    if (!isConcreteRepoPath(f))
       fail(`files[] ${JSON.stringify(raw)} must be a concrete repo-relative path`)
     out.add(f)
   }

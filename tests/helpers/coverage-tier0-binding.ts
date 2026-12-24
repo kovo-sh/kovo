@@ -39,7 +39,6 @@ export function tier0CoverageBinding(o: {
     orderedExchanges: () => [],
   } as unknown as HostFactLog
   const binding = createRuntimeCoverageBinding({
-    origin: o.origin,
     personas: [{ id: o.actor, authenticated: true }],
     whiteBox: true,
     factLog,

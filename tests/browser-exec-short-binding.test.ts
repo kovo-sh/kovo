@@ -24,7 +24,6 @@ import type { RuntimeBrowserShortAlias } from '../src/server/core/ports/kovo-sca
 import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
-  settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -34,7 +33,11 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
-import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
+import {
+  browserExecTestHost,
+  sealedLoad,
+  settleBrowserExecRound,
+} from './helpers/browser-exec-causal-host.ts'
 
 const APP = 'https://app.short-binding.example'
 const ALIAS = KOVO_SHORT_EXECUTION_ATTESTATION_BINDING

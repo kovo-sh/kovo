@@ -296,7 +296,7 @@ export const confirmedSettlement = (
 })
 
 /**
- * Relay one `dispatchNonAuthzCustody`-shaped kernel verdict: a rejection keeps the kernel's code under
+ * Relay one normalized custody verdict (`verify/inline/non-authz-dispatch.ts`): a rejection keeps the kernel's code under
  * `custody_oracle_rejected` (`rejectionHint` defaults to the kernel's reason) plus the kernel's typed obligation UNSAT
  * diff when it has one; a confirmation's receipt leads with the kernel's oracle id.
  */

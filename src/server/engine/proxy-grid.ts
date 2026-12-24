@@ -1,6 +1,31 @@
 import type { PersonaPrivilege } from '../../domain/persona.ts'
+import type { EndpointSource } from '../../domain/verification.ts'
+import { assertNever } from '../../shared/run-status.ts'
+import type { RuntimeTemplateProvenance } from '../core/ports/kovo-scan-runtime-http.ts'
 
 
+
+export type GridRouteProvenance = RuntimeTemplateProvenance
+
+/**
+ * The one mapping from a stored endpoint's discovery `source` to route provenance. Only wire-observed sources are
+ * `captured`: `surface_probe` (a recorded exchange) and `spa_crawl` (a WireTap operation-ledger row). Spec / AST
+ * sources (`openapi`, `graphql`, `repo_ast`, `js_ast`) are `declared`: no exchange shows the target serves them.
+ */
+export function endpointSourceProvenance(source: EndpointSource): Exclude<GridRouteProvenance, 'placeholder'> {
+  switch (source) {
+    case 'surface_probe':
+    case 'spa_crawl':
+      return 'captured'
+    case 'openapi':
+    case 'graphql':
+    case 'repo_ast':
+    case 'js_ast':
+      return 'declared'
+    default:
+      return assertNever(source, 'endpointSourceProvenance')
+  }
+}
 
 export interface GridRoute {
   routeKey: string
@@ -13,6 +38,14 @@ export interface GridRoute {
   authoritative: boolean
   /** V10-P1 canonical Operation IR key (`formatOperationKey`); absent on legacy REST-only routes. */
   operationKey?: string
+  /**
+   * Why the host holds this row. `captured`: a recorded exchange or wire-observed stored endpoint shows the target
+   * serves it (`endpointSourceProvenance`). `declared`: an advisory spec / AST / catalog row (uploaded OpenAPI, repo
+   * SDL, runtime catalog, SPA call) no exchange attests.
+   * `placeholder`: host-invented navigation start for an origin with no discovered endpoint. Only `captured` rows are
+   * owed coverage: a declared-but-undeployed operation would otherwise hold `coverage_converged` open forever.
+   */
+  provenance: GridRouteProvenance
 }
 
 export interface GridPrincipal {

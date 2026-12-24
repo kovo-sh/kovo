@@ -38,6 +38,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
+import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
 const ASSETS = 'http://127.0.0.1:4022'
@@ -172,6 +173,7 @@ function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
                   forkId,
                   origin: 'http://127.0.0.1:41001',
                   fsSentinel: { kind: 'not_mounted' },
+                  dbSnapshots: NO_FORK_DB,
                   dispose,
                 },
               }
@@ -305,6 +307,34 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     assert.deepEqual(
       assets.map(h => [h.persona, h.universe, h.hopCustody]),
       [['recon_r1', ASSETS, 'shared_explore']],
+    )
+  })
+
+  it('a canonical-plane hop of a forkable round admits the shared_any admin as an unforkable round does', async () => {
+    const lab = labOf('forkable', ELEVATED_GRANT)
+    const out = await lab.host.runExploreScript({
+      timeoutMs: 4_000,
+      script: `
+        const code = async (id, req) => { try { return (await kovo.http(id, req)).status } catch (e) {
+          return /shared_recon_destructive_refused/.test(e.message) ? 'shared_recon_destructive_refused' : e.reasonCode ?? e.message } }
+        return {
+          admin: await code('admin_a1', '${ASSETS}/app.js'),
+          adminDelete: await code('admin_a1', { method: 'DELETE', url: '${ASSETS}/api/v1/notes/1' }),
+          reserved: await code('prove_p2', '${ASSETS}/app.js'),
+        }`,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    const got = out.returnValue as Record<string, string | number>
+    assert.equal(got.admin, 200)
+    assert.notEqual(
+      got.adminDelete,
+      204,
+      'the shared recon judge still refuses a canonical destructive write',
+    )
+    assert.equal(got.reserved, 'persona_reserved_for_prove')
+    assert.deepEqual(
+      lab.sent.map(h => [h.persona, h.hopCustody]),
+      [['admin_a1', 'shared_explore']],
     )
   })
 

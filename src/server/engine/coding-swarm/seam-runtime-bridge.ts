@@ -23,8 +23,8 @@
  *                           every committed assistant turn also reaches `seam.onTurn` (live `turnsUsed`).
  *   - `sandbox`          -> `seam.swarmRuntime.workerShellPool` leases (`<assignmentId>-shell-<slot>` sessions),
  *                           `execBash` forwarded to the worker session's `shellExec` (`docker-proxy EXEC=0` safe);
- *                           `openWorkspace` gives each swarm worker ONE dedicated container with its private scratch
- *                           mounted read/write at `/kovo-scratch` (`seam-workspace.ts`).
+ *                           `openWorkspace` runs each swarm worker over those leases and, once it needs private state, in ONE
+ *                           dedicated container with its scratch at `/kovo-scratch` (`seam-workspace.ts`).
  *   - `repo`             -> jailed `readSlice` / `listFiles` (`seam-repo-port.ts`).
  *   - `surface`          -> `seam-surface.ts`: live wire templates + role denials, and (white-box) the `$0` repo topology
  *                           digest seeded into the read-only run-shared `/kovo-shared` plane (the app projector's
@@ -44,6 +44,7 @@ import type {
   KovoEngineConfig,
   KovoScanRuntime,
   RuntimeTranscriptPort,
+  RuntimeTemplateProvenance,
   RuntimeWireTemplate,
   RuntimeCoverageSummary,
 } from '../../core/ports/kovo-scan-runtime.ts'
@@ -60,6 +61,7 @@ import type { TranscriptDurability } from '../live-transcript-writer.ts'
 import {
   createRuntimeCoverageBinding,
   type CoverageProjectionSeed,
+  type CoverageWireSeed,
   type HostedRuntimeCoveragePort,
   type RuntimeCoverageBinding,
 } from '../runtime-coverage-binding.ts'
@@ -130,7 +132,7 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
         listFiles(prefix?: string): Promise<readonly string[]>
       })
     | null
-  /** One dedicated workspace container per swarm worker (absent iff the `RunWorkspacePort` is `unavailable`). */
+  /** One workspace per swarm worker (absent iff the `RunWorkspacePort` is `unavailable`). */
   readonly openWorkspace?: MinimalSwarmRuntime['openWorkspace']
   /** The run's persistent scratch root (workspaces + host-only worker scratch land under it). */
   readonly runScratchDir: string | null
@@ -168,30 +170,89 @@ export interface SeamRuntimeBridge {
 const positive = (v: number | undefined): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined
 
-/** Broker-observed wire templates (catalog first, then stored routes), de-duplicated by `wireTemplateIdentity`. */
+/** `captured` outranks everything, `placeholder` nothing. */
+const outranks = (a: RuntimeTemplateProvenance, b: RuntimeTemplateProvenance): boolean =>
+  a !== b && (a === 'captured' || b === 'placeholder')
+
+/** One row per key in first-seen order; a later row replaces it only with a stronger provenance (`captured` wins). */
+function strongestByKey<T extends RuntimeWireTemplate>(
+  rows: readonly T[],
+  keyOf: (t: T) => string,
+): T[] {
+  const out = new Map<string, T>()
+  for (const t of rows) {
+    const key = keyOf(t)
+    const held = out.get(key)
+    if (held === undefined || outranks(t.provenance, held.provenance)) out.set(key, t)
+  }
+  return [...out.values()]
+}
+
+/**
+ * Host-held operations with their serving origin and provenance (broker-captured catalog first, then `routes`),
+ * de-duplicated per origin by `wireTemplateIdentity`: the coverage seed keys each one on the origin its attempts are
+ * recorded under.
+ */
+function seamWireOperations(
+  catalog: V9Option7ExecutionSeam['wireCatalog'],
+  allowedOrigins: readonly string[],
+  routes: NonNullable<V9Option7ExecutionSeam['routes']>,
+): CoverageWireSeed[] {
+  const captured = catalog ? catalog.topTemplates(catalog.size, allowedOrigins) : []
+  const rows: CoverageWireSeed[] = [
+    ...captured.map(t => ({
+      origin: t.origin,
+      method: t.method,
+      pathTemplate: t.pathTemplate,
+      ...(t.operationKey ? { opId: t.operationKey } : {}),
+      provenance: 'captured' as const,
+    })),
+    ...routes.map(r => ({
+      origin: r.origin,
+      method: r.method,
+      pathTemplate: r.pathTemplate,
+      provenance: r.provenance,
+    })),
+  ]
+  return strongestByKey(rows, t => `${t.origin} ${wireTemplateIdentity(t)}`)
+}
+
+/** Host-held templates (catalog first, then `routes`), de-duplicated by `wireTemplateIdentity`, strongest provenance. */
+function seamTemplates(
+  catalog: V9Option7ExecutionSeam['wireCatalog'],
+  allowedOrigins: readonly string[],
+  routes: NonNullable<V9Option7ExecutionSeam['routes']>,
+): RuntimeWireTemplate[] {
+  const templates = seamWireOperations(catalog, allowedOrigins, routes).map(
+    (op): RuntimeWireTemplate => ({
+      method: op.method,
+      pathTemplate: op.pathTemplate,
+      ...(op.opId !== undefined ? { opId: op.opId } : {}),
+      provenance: op.provenance,
+    }),
+  )
+  return strongestByKey(templates, wireTemplateIdentity)
+}
+
+/**
+ * The wire operations owed coverage: the broker-captured catalog plus `captured` session routes. Declared spec /
+ * catalog rows and host placeholders are owed nothing unless the catalog really captured them (`GridRoute.provenance`).
+ */
+export function owedTemplates(
+  seam: Pick<V9Option7ExecutionSeam, 'wireCatalog' | 'routes'>,
+  allowedOrigins: readonly string[],
+): CoverageWireSeed[] {
+  const routes = (seam.routes ?? []).filter(r => r.provenance === 'captured')
+  return seamWireOperations(seam.wireCatalog, allowedOrigins, routes)
+}
+
 function createSeamVaultPort(
   st: SeamBridgeState,
   allowedOrigins: readonly string[],
 ): KovoScanRuntime['vault'] {
   return {
     listTemplates(limit) {
-      const catalog = st.seam.wireCatalog
-      const fromCatalog = catalog ? catalog.topTemplates(catalog.size, allowedOrigins) : []
-      const seen = new Set<string>()
-      const out: RuntimeWireTemplate[] = []
-      const add = (t: RuntimeWireTemplate): void => {
-        const key = wireTemplateIdentity(t)
-        if (!seen.has(key)) out.push(t)
-        seen.add(key)
-      }
-      for (const t of fromCatalog) {
-        add({
-          method: t.method,
-          pathTemplate: t.pathTemplate,
-          ...(t.operationKey ? { opId: t.operationKey } : {}),
-        })
-      }
-      for (const r of st.seam.routes ?? []) add({ method: r.method, pathTemplate: r.pathTemplate })
+      const out = seamTemplates(st.seam.wireCatalog, allowedOrigins, st.seam.routes ?? [])
       return limit !== undefined && limit >= 0 ? out.slice(0, limit) : out
     },
     listConcreteGets() {
@@ -337,7 +398,6 @@ function bindSeamCoverage(
 ): RuntimeCoverageBinding {
   const { seam } = st
   const coverage = createRuntimeCoverageBinding({
-    origin: contract.targetMode.liveBaseUrl,
     personas,
     whiteBox: targetModeRepoRoot(contract.targetMode) !== null,
     factLog: seam.swarmRuntime!.factLog!,
@@ -506,7 +566,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     coverage: coverage.port,
     getCoverageSummary: () => coverage.port.getSummary(),
     seedCoverageFromProjection: projection =>
-      coverage.seedFromProjection(projection, surface.port.read()),
+      coverage.seedFromProjection(projection, { templates: owedTemplates(seam, allowedOrigins) }),
     vault,
     surface: surface.port,
     repo: createSeamRepoPort(repoRoot, coverage.observeSourceRead),

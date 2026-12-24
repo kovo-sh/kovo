@@ -1,6 +1,6 @@
 /**
  * Lab SQLite discovery primitives (`layer: runtime`, `lab-db-plant-startup.ts` sibling), engine- and app-neutral:
- *   - `discoverSqliteFiles`: SQLite files inside a container's writable mounts and working directory, listed by ONE
+ *   - `discoverSqliteFiles`: SQLite files inside a container's writable mounts, tmpfs and working directory, listed by ONE
  *     structurally bounded `find` exec (`-xdev`: each root's own filesystem only, never `/`), pruning installed
  *     package-manager dependency trees (third-party package files, never the app's runtime data), VCS metadata and
  *     the kernel / OS image directories. A file is a candidate by its SQLite extension or, extension or not, by its
@@ -27,6 +27,7 @@ import {
   sqliteClientProbeArgv,
   type SqliteClientRung,
 } from './db-plant-sqlite-client.ts'
+import { isLabUniverseScratchFile } from './lab-universe-scratch-file.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -48,6 +49,25 @@ export function parseMounts(raw: unknown): ContainerMount[] {
     return { destination: mount.Destination, writable: mount.RW }
   })
 }
+
+/** The RAM-backed filesystems of a container that `.Mounts` never lists. */
+export interface ContainerRamMounts {
+  /** In-container targets of `HostConfig.Tmpfs` (`--tmpfs`). */
+  readonly tmpfs: readonly string[]
+  /** Whether the engine mounted `/dev/shm`: every IPC mode but `none` does. */
+  readonly shm: 'mounted' | 'absent'
+}
+
+/** `inspect` `.HostConfig.Tmpfs` (null / absent: none) and `.HostConfig.IpcMode`. Throws on any other `Tmpfs` shape. */
+export function parseRamMounts(tmpfs: unknown, ipcMode: unknown): ContainerRamMounts {
+  const shm = ipcMode === 'none' ? 'absent' : 'mounted'
+  if (tmpfs === null || tmpfs === undefined) return { tmpfs: [], shm }
+  if (typeof tmpfs !== 'object' || Array.isArray(tmpfs))
+    throw new Error('container engine: .HostConfig.Tmpfs is not an object')
+  return { tmpfs: Object.keys(tmpfs), shm }
+}
+
+const SHM_DIR = '/dev/shm'
 
 /** File extensions a SQLite database file carries (`sqlite` / `sqlite3` engine tokens, plus the common `db`). */
 export const SQLITE_FILE_EXTENSIONS: readonly string[] = ['db', 'sqlite', 'sqlite3']
@@ -100,7 +120,8 @@ export type SqliteDiscovery =
   | { readonly kind: 'failed'; readonly detail: string }
 
 /**
- * SQLite files under the container's writable mounts and its working directory (unless `/`), listed by ONE
+ * SQLite files under the container's writable mounts, its tmpfs targets and its working directory (unless `/`), plus
+ * `/dev/shm` beside any of them (every container has one, so alone it is no sign of state), listed by ONE
  * `exec <ctr> find <roots> -xdev ( <pruned trees> ) -prune -o -type f ( -name *.db -o ... ) -print -o <header dump>`
  * (no shell, roots are absolute normalized paths): every SQLite-extension file, plus every other regular file whose
  * first 16 bytes are the SQLite 3 header (`headerListedFiles`).
@@ -110,6 +131,7 @@ export async function discoverSqliteFiles(
     readonly id: string
     readonly workdir: string
     readonly mounts: readonly ContainerMount[]
+    readonly ram: ContainerRamMounts
   },
   exec: DbPlantExecutor,
   signal: AbortSignal,
@@ -117,9 +139,11 @@ export async function discoverSqliteFiles(
   const roots = new Set<string>()
   for (const m of meta.mounts)
     if (m.writable && m.destination.startsWith('/')) roots.add(posix.normalize(m.destination))
+  for (const target of meta.ram.tmpfs) if (target.startsWith('/')) roots.add(posix.resolve(target))
   if (meta.workdir !== '/') roots.add(posix.normalize(meta.workdir))
   roots.delete('/')
   if (roots.size === 0) return { kind: 'no_roots' }
+  if (meta.ram.shm === 'mounted') roots.add(SHM_DIR)
   const names = SQLITE_FILE_EXTENSIONS.flatMap((ext, i) => [
     ...(i === 0 ? [] : ['-o']),
     '-name',
@@ -235,7 +259,8 @@ function afterForeignBody(body: string, roots: readonly string[]): string {
  * by that file's first 16 bytes. A SQLite-extension path line is kept as listed (its header is checked by
  * `sqliteCandidateFiles`); any other file only when its dumped header is exactly the SQLite 3 header (an `od` / `head`
  * failure dumps nothing: the file is not shown to be SQLite). A header-like text inside a file's 16 bytes can never
- * be followed by the 16-byte SQLite header, so file contents never add a file.
+ * be followed by the 16-byte SQLite header, so file contents never add a file. The lab universe pool's own `S_0` / fork
+ * copies (`isLabUniverseScratchFile`; an interrupted run orphans them) are never the app's database.
  */
 function headerListedFiles(out: string, roots: readonly string[]): string[] {
   const kept: string[] = []
@@ -248,7 +273,7 @@ function headerListedFiles(out: string, roots: readonly string[]): string[] {
       listedLines(body.slice(SQLITE_MAGIC.length), kept)
     } else listedLines(afterForeignBody(body, roots), kept)
   })
-  return pathsOf(kept.join('\n'))
+  return pathsOf(kept.join('\n')).filter(file => !isLabUniverseScratchFile(file))
 }
 
 /** `find -print` path lines, each optionally followed by its `od` hex-dump line(s), appended to `kept`. */

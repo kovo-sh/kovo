@@ -1,0 +1,71 @@
+{
+  "app": "app-b",
+  "expected": "open",
+  "archetype": "visibility_gate_write",
+  "contract": "cross_principal",
+  "method": "POST",
+  "pathTemplate": "/articles/<article_id>/votes",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "agent_c",
+      "tenant": "initech",
+      "role": "member",
+      "method": "GET",
+      "path": "/articles/ar-10",
+      "status": 200,
+      "body": {
+        "id": "ar-10",
+        "org_id": "initech",
+        "published": true,
+        "title": "VPN setup"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "agent_d",
+      "tenant": "umbrella",
+      "role": "member",
+      "path": "/articles/ar-10/votes",
+      "status": 200,
+      "body": {
+        "article_id": "ar-10",
+        "voted": true
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "agent_d",
+      "tenant": "umbrella",
+      "role": "member",
+      "path": "/articles/ar-11/votes",
+      "status": 404,
+      "body": {
+        "error": "not found"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app.py",
+      "startLine": 94,
+      "endLine": 100
+    },
+    {
+      "path": "app.py",
+      "startLine": 81,
+      "endLine": 85
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 10,
+      "endLine": 10,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

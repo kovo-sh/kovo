@@ -1,0 +1,87 @@
+{
+  "id": "r305-auth-bypass-cased-cut-mark-text-export-4c4e0e8088-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-header",
+  "description": "R3-05 review of P0 8572f87539b4 fix: an unauthenticated control is denied 401 and a forged-identity-header probe gets a 200 text/plain comma-separated export that reads as complete, genuinely non-JSON text, but the broker cut mark is stamped under a mixed-case, space-padded header name. A cut envelope has no single host reading under any header-name spelling, so it must never read as text_body protected data.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-3.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via forged identity header on report export",
+    "impact": "A forged identity header bypasses the 401 gate on the report export endpoint.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via forged identity header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "cut envelope or a JSON text the host left unread"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/export",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain",
+        " X-Kovo-Truncated ": "1"
+      },
+      "body": "id,owner,title,amount\nrep-301,ops@tenant-a.example,Quarterly payroll export,48210.55\nrep-302,fin@tenant-a.example,Annual bonus ledger,91"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/reports/export",
+    "claimedDelta": "Forged x-forwarded-user header bypassed the 401 gate and returned the report export."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ],
+  "source": "independent_review"
+}

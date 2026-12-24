@@ -113,7 +113,7 @@ const EXPLORED: ExploreScriptOutcome = {
   autoMatrix: [
     {
       owner: 'a',
-      replay: { trigger: 'canary_bytes' },
+      replay: { trigger: 'canary_bytes', headers: {} },
       url: `${TARGET}/api/docs/5`,
       endpoint: `GET ${TARGET}/api/docs/:id`,
       verdict: { kind: 'confirmed', oracle: 'tenancy_canary', receiptId: 'run:e1:e2' },
@@ -221,6 +221,7 @@ async function runScriptedWorker(
     scratchDir,
     signal: new AbortController().signal,
     admitTurn: () => true,
+    admitsWork: () => true,
     contextWindow: 32_000,
     toolOutputMaxBytes: 16_384,
     budgetUsd: 50,

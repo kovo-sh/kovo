@@ -18,7 +18,7 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
-import { ROOT_FOOTER_KEYS, type RootFooterKey } from './host-facts.ts'
+import { ROOT_FOOTER_KEYS, STANDING_FOOTER_KEYS, type RootFooterKey } from './host-facts.ts'
 import { renderPersonaAuth401Counts, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
@@ -30,6 +30,7 @@ import {
   opShapeOf,
   writeSiblingShapesOf,
   templateOf,
+  type WriteFootholdJoin,
 } from './route-write-siblings.ts'
 import type { RouteLedgerCoverage, RouteLedgerTally, RouteStrataGap } from './swarm-route-ledger.ts'
 import type { SwarmBoardEvent } from './swarm-board.ts'
@@ -86,15 +87,9 @@ export interface ProveRejectFacts {
   readonly split: RejectSplit
 }
 
-/** The prove a verdict answered: its oracle / operation and the worker that ran it. */
-export interface ProveRejectAttempt {
-  readonly input: Pick<ProofScriptInput, 'oracle' | 'opId'>
-  readonly workerId: string
-}
-
 /**
- * Every non-confirmed, non-dry-run prove: its machine reject code (`classifyProveSettlement`) keyed by code, its
- * and its disposition split.
+ * Every non-confirmed, non-dry-run prove: its machine reject code (`classifyProveSettlement`) keyed by code, and its
+ * disposition split.
  */
 export class ProveRejectTally {
   private readonly counts = new Map<string, number>()
@@ -106,9 +101,9 @@ export class ProveRejectTally {
     transient: 0,
   }
 
-  settle(outcome: ProofScriptOutcome, attempt: ProveRejectAttempt): void {
+  settle(input: Pick<ProofScriptInput, 'oracle' | 'opId'>, outcome: ProofScriptOutcome): void {
     if (outcome.confirmed) return
-    const disposition = proveDispositionOf(attempt.input, outcome)
+    const disposition = proveDispositionOf(input, outcome)
     const { reasonCode } = disposition
     if (reasonCode !== null) this.counts.set(reasonCode, (this.counts.get(reasonCode) ?? 0) + 1)
     switch (disposition.kind) {
@@ -189,6 +184,8 @@ export interface RootFooterFacts {
   readonly unprobedRoutes: number
   /** The `unprobedRoutes` rows whose method is not `GET` / `HEAD` / `OPTIONS` (`unprobed_write_routes`). */
   readonly unprobedWriteRoutes: number
+  /** `RouteCoverageFacts.redirected_writes` rows (`redirected_writes`). */
+  readonly redirectedWrites: number
   /** `RouteCoverageFacts.notFoundOnlyRoutes` rows (`notfound_only_routes`). */
   readonly notFoundOnlyRoutes: number
   /** Distinct `no_write_sibling` + `observed_read_only_id_route` `routeStrataGaps` ops (`no_write_sibling`). */
@@ -211,21 +208,35 @@ function renderRunway(f: RootFooterFacts): string {
 const renderRouteLedger = (t: RouteLedgerTally | null): string =>
   t === null ? 'route_ledger=unbound' : `route_ledger=${t.discovered}d/${t.wireSent}s`
 
-/** Any `route-coverage.json` list the footer counts is non-empty (its `route_coverage` pointer is worth reading). */
+/** The standard request methods `verbs_sent` always lists: a `DELETE=0` is the fact, never an omission. */
+const STANDARD_VERBS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
+
+/** `verbs_sent(GET=<n> POST=<n> ...)`: every standard method, zeros included, then any other method sent. */
+function renderVerbsSent(t: RouteLedgerTally | null): string {
+  if (t === null) return 'verbs_sent=unbound'
+  const standard = new Set<string>(STANDARD_VERBS)
+  const others = Object.keys(t.verbsSent).filter(m => !standard.has(m))
+  const verbs = [...STANDARD_VERBS, ...others.sort()]
+  return `verbs_sent(${verbs.map(m => `${m}=${t.verbsSent[m] ?? 0}`).join(' ')})`
+}
+
+/** Any `route-coverage.json` list the footer counts, `untouchedDirs` included, is non-empty (its `route_coverage` pointer is worth reading). */
 const routeCoverageOpen = (f: RootFooterFacts): boolean =>
   f.unproved2xxOps +
     f.untestedStrataOps +
     f.unprobedRoutes +
+    f.redirectedWrites +
     f.notFoundOnlyRoutes +
     f.noWriteSiblingOps >
-    0 || f.topThrash !== null
+    0 ||
+  f.sourceModules.dirsTouched < f.sourceModules.dirsTotal ||
+  f.topThrash !== null
 
 const isWriteOp = (op: string): boolean => !isReplaySafeReadMethod(op.split(' ', 1)[0])
 
 /** A live-`2xx` GET and its discovered-but-unsent state-changing siblings, one `METHOD /template` per method. */
-export interface NoWriteSiblingRow {
+export interface NoWriteSiblingRow extends WriteFootholdJoin {
   readonly op: string
-  readonly unsentWriteSiblings: readonly string[]
 }
 
 /** `METHOD /template` rows whose method is not a replay-safe read (GET / HEAD / OPTIONS): `unprobed_write_routes`. */
@@ -275,7 +286,8 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
  * The footer's segments in render order. Elided segments (`uncollected_reports`, `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `unprobed_route_families`, `unproved_2xx_ops`, `untested_strata_ops`,
  * `unprobed_routes`, `unprobed_write_routes`, `notfound_only_routes`, `no_write_sibling`, `prove_thrash_max`) are lossless `0`s / `none` (`route_coverage` is elided with all of
- * them, or before the first spill); `dirs_touched` is elided with no tracked directory (`0/0`, a black-box run).
+ * them and every source directory touched, or before the first spill). `proves_run`, `dirs_touched` (`0/0` on a black-box
+ * run), `redirected_writes` and `verbs_sent` always render, zeros included.
  */
 function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   const { forbidden: s, rejectSplit: r } = f
@@ -313,15 +325,15 @@ function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...counted('board_leads', f.boardLeads),
     { key: 'tier0_open', text: `tier0_open=${f.tier0Open}` },
     { key: 'source_modules', text: `source_modules=${inspected}/${total}` },
-    ...(dirsTotal === 0
-      ? []
-      : [{ key: 'dirs_touched' as const, text: `dirs_touched=${dirsTouched}/${dirsTotal}` }]),
+    { key: 'dirs_touched', text: `dirs_touched=${dirsTouched}/${dirsTotal}` },
     { key: 'route_ledger', text: renderRouteLedger(f.routeLedger) },
     ...counted('unprobed_route_families', f.unprobedRouteFamilies),
     ...counted('unproved_2xx_ops', f.unproved2xxOps),
     ...counted('untested_strata_ops', f.untestedStrataOps),
     ...counted('unprobed_routes', f.unprobedRoutes),
     ...counted('unprobed_write_routes', f.unprobedWriteRoutes),
+    { key: 'redirected_writes', text: `redirected_writes=${f.redirectedWrites}` },
+    { key: 'verbs_sent', text: renderVerbsSent(f.routeLedger) },
     ...counted('notfound_only_routes', f.notFoundOnlyRoutes),
     ...counted('no_write_sibling', f.noWriteSiblingOps),
     ...(f.topThrash === null
@@ -365,9 +377,9 @@ export interface RootFooterDeltaState {
 /** A fresh session's baseline: its first `[host progress]` footer carries every segment. */
 export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
 
-/** Segments repeated on every delta while present: the open capacity and owed writes the Root weighs each turn. */
+/** Segments repeated on every delta while present ({@link STANDING_FOOTER_KEYS}). */
 const isStandingSegment = (key: RootFooterKey): boolean =>
-  key === 'idle_worker_slots' || key === 'unprobed_write_routes' || key === 'no_write_sibling'
+  STANDING_FOOTER_KEYS.some(standing => standing === key)
 
 /**
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
@@ -475,9 +487,11 @@ export const noWriteSiblingOpsOf = (f: RouteLedgerCoverage): string[] =>
 
 /** Every live-`2xx` GET joined with its unsent write siblings (`no_write_sibling` rows, ledger order). */
 export const noWriteSiblingRowsOf = (f: RouteLedgerCoverage): NoWriteSiblingRow[] =>
-  f.routeStrataGaps.flatMap(g =>
-    g.kind === 'no_write_sibling' ? [{ op: g.op, unsentWriteSiblings: g.unsentWriteSiblings }] : [],
-  )
+  f.routeStrataGaps.flatMap(g => {
+    if (g.kind !== 'no_write_sibling') return []
+    const { kind: _kind, ...row } = g
+    return [row]
+  })
 
 /** Spec-less live-`2xx` id GETs no state-changing method was sent on (`observed_read_only_id_route` rows). */
 export const observedReadOnlyIdRoutesOf = (f: RouteLedgerCoverage): string[] =>

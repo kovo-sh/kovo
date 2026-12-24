@@ -32,6 +32,7 @@ import {
   resolveHostTimeoutConfig,
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   createV9BrokerTransport,
   type V9EgressCtx,
@@ -158,6 +159,8 @@ function seamRuntime(): RuntimeUnderTest {
     personas: new Map([['principal_a', persona]]),
   }
   let n = 0
+  // The run's ONE host fact log: the transport records into it and the prove host reads it.
+  const factLog = new HostFactLog()
   const egress = {
     host: {
       runtime: liveHostRuntime,
@@ -181,7 +184,7 @@ function seamRuntime(): RuntimeUnderTest {
     principalTiers: new Map(),
     deadlineMs: Date.now() + 120_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog: { recordExchange: () => {} },
+    factLog,
   } as unknown as V9EgressCtx
   const transport = createV9BrokerTransport(egress)
   const sent: EngineHttpRequest[] = []
@@ -212,7 +215,7 @@ function seamRuntime(): RuntimeUnderTest {
     ],
     swarmRuntime: {
       persistSwarmLead: () => {}, // no durable run board in this harness
-      factLog: { size: 0, getExchange: () => undefined },
+      factLog,
       personas: new Map([['principal_a', {}]]),
       hostBreaker: { check: () => ({ quarantined: false }) },
       closeWorkerShellPool: async () => {},

@@ -84,7 +84,7 @@ const settleRejected = (ledger: SwarmRouteLedger, opId: string): void =>
   )
 
 describe('(a) a read prove never retires the state-changing methods on the same resource', () => {
-  test('unprobedRouteFamilies keeps /api/items until a write prove settles it', () => {
+  test('unprobedRouteFamilies keeps /api/items until every sent method is settled', () => {
     const { ledger, fold } = ledgerOf()
     fold([
       ex('alice', 'GET', '/api/items/1', 200),
@@ -99,17 +99,18 @@ describe('(a) a read prove never retires the state-changing methods on the same 
       ['/api/items'],
       'one refused actor settles no write',
     )
-    ledger.settleProve(
-      proveDispositionOf(
-        { oracle: 'cross_tenant_read', opId: 'DELETE /api/items/1' },
-        { confirmed: false, reasonCode: 'not_applicable' },
-      ),
-    )
-    assert.deepEqual(
-      ledger.unprobedRouteFamilies(),
-      [],
-      'a settled write prove names the write class',
-    )
+    const settle = (method: string) =>
+      ledger.settleProve(
+        proveDispositionOf(
+          { oracle: 'cross_tenant_read', opId: `${method} /api/items/1` },
+          { confirmed: false, reasonCode: 'not_applicable' },
+        ),
+      )
+    settle('DELETE')
+    settle('GET')
+    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/items'], 'DELETE never settles PATCH')
+    settle('PATCH')
+    assert.deepEqual(ledger.unprobedRouteFamilies(), [])
   })
 
   test('diversity order: GET attempts on a family never sort its unsent DELETE behind other families', () => {
@@ -159,7 +160,9 @@ describe('(b) per-method live-2xx write siblings', () => {
       {
         kind: 'no_write_sibling',
         op: 'GET /api/items/:id',
+        liveExemplar: null,
         unsentWriteSiblings: ['DELETE /api/items/{itemId}', 'PATCH /api/items/{itemId}'],
+        sentAs: [],
       },
     ])
   })
@@ -258,7 +261,7 @@ describe('(c) the signal-dense wait_for_workers surface', () => {
       },
       { ...THRASH[1]!, unsentWriteSiblings: [] },
     ])
-    assert.deepEqual(s.unprobedWriteRoutes, [
+    assert.deepEqual(s.unprobedWriteRoutes.added, [
       'DELETE /api/items/{itemId}', // (a) live-2xx anchored, thrashed read, parameterized
       'PATCH /api/items/{itemId}',
       'POST /api/items', // (b) live-2xx anchored
@@ -281,18 +284,23 @@ describe('(c) the signal-dense wait_for_workers surface', () => {
       noWriteSiblingOps: [
         {
           op: 'GET /api/items/:id',
+          liveExemplar: null,
           unsentWriteSiblings: ['DELETE /api/items/{itemId}', 'PATCH /api/items/{itemId}'],
+          sentAs: [],
         },
         {
           op: 'GET /api/items',
+          liveExemplar: null,
           unsentWriteSiblings: [
             'POST /api/items',
             'DELETE /api/items/{itemId}',
             'PATCH /api/items/{itemId}',
           ],
+          sentAs: [],
         },
       ],
       observedReadOnlyIdRoutes: [],
+      repeatedRejectClasses: [],
     })
     const quiet = rootOver(ledgerOf().ledger, { active: 3, thrash: [] })
     await quiet.wait()

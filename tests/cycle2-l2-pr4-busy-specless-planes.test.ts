@@ -22,6 +22,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   rootIdleSurfaceOf,
+  UnprobedWriteRouteDeltas,
   type RootIdleSurfaceFacts,
 } from '../src/server/engine/coding-swarm/root-idle-surface.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
@@ -76,12 +77,15 @@ describe('(a) busy spec-less rows', () => {
     const round = { workerId: 'w1', roundId: 'r1', personaCount: 2, plane: tempDir() }
     ledger.foldExplore({ ...round, exchanges })
     return rootIdleSurfaceOf({
-      idleWorkerSlots: 0,
+      maxChildren: 1,
+      activeChildren: 1,
+      repeatedRejectClasses: [],
       remainingWallSec: null,
       tier0Open: () => [],
       unprobedRouteFamilies: () => [],
       routes: { ...ledger.coverage(), untouchedDirs: [], thrashRoutes: [] },
       routeCoverageFile: null,
+      writeRouteDeltas: new UnprobedWriteRouteDeltas(),
     })
   }
 
@@ -90,6 +94,7 @@ describe('(a) busy spec-less rows', () => {
       slots: 'busy',
       noWriteSiblingOps: [],
       observedReadOnlyIdRoutes: ['GET /api/items/:id'],
+      repeatedRejectClasses: [],
     }
     const get = ['GET', '/api/items/1', 200] as const
     assert.deepEqual(surfaceAfter([get]), owed)

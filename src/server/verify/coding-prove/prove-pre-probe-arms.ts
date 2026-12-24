@@ -4,6 +4,8 @@
  * (`decodeProtocolRequest`) — never a raw HTTP verb or a canary's mere presence — decide which arms the kernel judging
  * that claim needs strictly BEFORE the probe, and only when the claim's typed custody premise already exists:
  *
+ * - `owner_prg_readback`: a tenancy `read` probe whose bound owner setup is a PRG `302` / `303` create: the owner's
+ *   readback of its `Location` (`prove-prg-owner-readback.ts`);
  * - `owner_baseline_read`: a tenancy `write` / `delete` probe whose owner created the entity in-round but never read it:
  *   the owner's untagged read of it, ahead of every control (`prove-owner-baseline-read.ts`);
  * - `delete_anon_control`: a tenancy `delete` probe's same-object anonymous control (afterwards the object is gone),
@@ -47,6 +49,7 @@ import {
   probeMutationMarkerOf,
 } from './prove-rbac-field-mask-arms.ts'
 import { readMissingBaseline } from './prove-owner-baseline-read.ts'
+import { readPrgCreatedLocation } from './prove-prg-owner-readback.ts'
 import { rbacTwinProbeArms } from './prove-rbac-twin-arms.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
@@ -66,6 +69,8 @@ export interface PreProbeHop {
   readonly resolvedHeaders: NonNullable<HeaderBag>
   readonly resolvedBody: string | undefined
   readonly resolvedWireBody: ProveWireBody | undefined
+  /** The mint handles the hop's request carries (the ones its recorded exchange will name). */
+  readonly usedHandles: ReadonlySet<string>
 }
 
 type DecodedHop = ReturnType<typeof decodeProtocolRequest>
@@ -103,6 +108,9 @@ export async function brokerPreProbeArms(
     )
       await readMissingBaseline(core, state, hop, anchor, dispatch, onCounter)
   }
+  // FL-ANCHOR-ID: a read round's PRG create names its object only in `Location`; the owner's readback binds it.
+  if (intent.kind === 'tenancy' && intent.mode === 'read')
+    await readPrgCreatedLocation(core, state, dispatch, onCounter)
   const arms = armsOf(core, state, hop, decoded, intent, onCounter)
   const plan: ArmPlan = { intent, arms, onCounter }
   if (arms.length > 0) await runArmSandwich(state.exchanges, plan, dispatch)

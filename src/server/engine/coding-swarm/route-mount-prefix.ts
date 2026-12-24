@@ -7,9 +7,10 @@
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import {
   inferObservedLiveMountPrefixes,
+  inferSpecProbeMountPrefixes,
   type MountPrefixEvidence,
 } from '../../core/url/mount-prefix.ts'
-import { isStateChangingOp } from './route-write-siblings.ts'
+import { isLiveRouteStatus, isStateChangingOp } from './route-write-siblings.ts'
 
 // The observed live mount-prefix primitive lives in `core` (shared with Phase-0 runtime spec discovery).
 export {
@@ -25,18 +26,49 @@ export {
 export const bootMountPrefixesOf = (
   authPaths: readonly string[],
   evidence: readonly MountPrefixEvidence[],
-): string[] =>
-  inferObservedLiveMountPrefixes([
-    ...evidence,
-    ...authPaths.map(path => ({ kind: 'auth_path' as const, path })),
-  ])
+): string[] => inferObservedLiveMountPrefixes(withAuthPaths(authPaths, evidence))
+
+const withAuthPaths = (
+  authPaths: readonly string[],
+  evidence: readonly MountPrefixEvidence[],
+): MountPrefixEvidence[] => [
+  ...evidence,
+  ...authPaths.map(path => ({ kind: 'auth_path' as const, path })),
+]
+
+/** The ledger's explored operations by `METHOD /template` (the sighting statuses are all this module reads). */
+type SightedRoutes = ReadonlyMap<
+  string,
+  { readonly sightings: ReadonlyMap<string, { readonly status: number }> }
+>
+
+/** `METHOD /template` of every explored route with a live sighting. */
+const liveOpsOf = (routes: SightedRoutes): string[] =>
+  [...routes]
+    .filter(([, e]) => [...e.sightings.values()].some(s => isLiveRouteStatus(s.status)))
+    .map(([op]) => op)
+
+const liveShapeEvidenceOf = (liveOps: readonly string[]): MountPrefixEvidence[] =>
+  liveOps.map(op => ({ kind: 'live_shape' as const, path: op.slice(op.indexOf(' ') + 1) }))
+
+/**
+ * The mount prefixes `probeMountSpecs` walks, each on its own: those of the explored live routes, then those of the boot
+ * evidence and attested auth pathnames (`inferSpecProbeMountPrefixes`; a declared route is never evidence).
+ */
+export const specProbePrefixesOf = (
+  routes: SightedRoutes,
+  authPaths: readonly string[],
+  evidence: readonly MountPrefixEvidence[],
+): string[] => [
+  ...new Set([
+    ...inferSpecProbeMountPrefixes(liveShapeEvidenceOf(liveOpsOf(routes))),
+    ...inferSpecProbeMountPrefixes(withAuthPaths(authPaths, evidence)),
+  ]),
+]
 
 /** The path of each `METHOD path` op key, in order (a cross-origin `METHOD https://...` key is no mount evidence). */
 export const opPathsOf = (ops: Iterable<string>): string[] =>
   [...ops].map(op => op.slice(op.indexOf(' ') + 1)).filter(path => path.startsWith('/'))
-
-/** Distinct mounted shapes a single prefix must explain before it is a mount (one or two is a coincidence). */
-const MIN_DOMINANT_MOUNT_MATCHES = 3
 
 /** `METHOD /shape` of one `METHOD /template` key (every id placeholder syntax folds to `{id}`). */
 export function routeShapeKeyOf(op: string): string {
@@ -99,9 +131,9 @@ function mountStrippedShapesOf(
 
 /**
  * The live deployment mount prefix `P` (`/ctx`) the repo declared spec omits, inferred from wire / served-spec shape
- * keys (`mountedShapes`): the one prefix no declared route spells under which at least three distinct mounted
- * `METHOD /shape` keys are `P + <a declared shape>`, strictly more than any competing prefix (a tie, or fewer than
- * three, is `null`: never guessed). Pure shape arithmetic, no config parser, no framework vocabulary.
+ * keys (`mountedShapes`): the one prefix no declared route spells under which two or more distinct mounted
+ * `METHOD /shape` keys are `P + <a declared shape>`, strictly more than any competing prefix (a tie, or one
+ * uncorroborated match, is `null`: never guessed). Pure shape arithmetic, no config parser, no framework vocabulary.
  */
 export function inferDominantMountPrefix(
   mountedShapes: Iterable<string>,
@@ -118,18 +150,18 @@ export function inferDominantMountPrefix(
     }
   const ranked = [...byPrefix].map(([p, keys]) => ({ p, n: keys.size })).sort((a, b) => b.n - a.n)
   const [top, next] = ranked
-  if (top === undefined || top.n < MIN_DOMINANT_MOUNT_MATCHES) return null
+  if (top === undefined || top.n < 2) return null // one match has no second route to corroborate it
   return next !== undefined && next.n === top.n ? null : top.p
 }
 
 function declaredMountProjection(
-  discovered: readonly string[],
+  mountEvidence: readonly string[],
   coveredShapes: readonly string[],
   mapShapes: ReadonlySet<string>,
 ): (op: string) => string {
   const wireShapes = new Set([
     ...coveredShapes,
-    ...discovered.map(routeShapeKeyOf).filter(k => !mapShapes.has(k)),
+    ...mountEvidence.map(routeShapeKeyOf).filter(k => !mapShapes.has(k)),
   ])
   const prefix = inferDominantMountPrefix(wireShapes, mapShapes)
   if (prefix === null) return op => op
@@ -163,26 +195,51 @@ export function discoveredWriteShapeMatcher(
 }
 
 /**
+ * Whether the declared or served spec itself declares a path (any method): spelled the same (`specShapes`), or a
+ * declared-spec one the path covers once its mount prefix is stripped.
+ */
+export function declaredPathMatcher(
+  specShapes: ReadonlySet<string>,
+  mapShapes: ReadonlySet<string>,
+): (pathTemplate: string) => boolean {
+  const specPaths = new Set(opPathsOf(specShapes))
+  const mapPaths = new Set(opPathsOf(mapShapes))
+  const mapPrefixes = mapSpelledPrefixesOf(mapShapes, false)
+  return pathTemplate => {
+    const key = routeShapeKeyOf(`GET ${pathTemplate}`)
+    return (
+      opPathsOf([key]).some(path => specPaths.has(path)) ||
+      mountSplitsOf(key, mapPrefixes).some(({ suffix }) =>
+        opPathsOf([suffix]).some(path => mapPaths.has(path)),
+      )
+    )
+  }
+}
+
+/**
  * Discovered routes (declared-spec, browser wire-index, served-spec spellings) the run's probes have not retired
- * (`coveredShapes`; `wireShapes` is every shape sent or proved, the live mount evidence, retired or not), one
- * row per `METHOD /shape` in first-seen order. Shape-keyed (`normalizeRouteShape`): a declared `/x/{xId}` and a wire
+ * (`coveredShapes`, `operationShapeKeyOf` keys plus their bare transports; `wireShapes` is every shape sent or proved, the live mount evidence, retired or not), one
+ * row per `METHOD /shape[operation]` in first-seen order. Shape-keyed (`normalizeRouteShape`): a declared `/x/{xId}` and a wire
  * `/x/:id` name one operation. A mounted app / servlet context path the declared spec omits: a probed `/ctx/api/x/{id}`
  * also covers the spec's `/api/x/{id}`, and an unprobed declared route is listed under the dominant inferred live mount
  * (`declaredMountProjection`), deduplicated against the mounted wire / served-spec spelling of the same operation.
  */
 export function unprobedRoutesOf(o: {
   readonly discovered: readonly string[]
+  /** The discovered ops whose spelling may attest the deployment mount (`mountEvidenceOf`). */
+  readonly mountEvidence: readonly string[]
   readonly coveredShapes: readonly string[]
   readonly wireShapes: readonly string[]
   readonly mapShapes: ReadonlySet<string>
+  readonly operationKeyOf: (op: string) => string
   readonly counter: (name: string) => void
 }): string[] {
   const { discovered, coveredShapes, wireShapes, mapShapes, counter } = o
   const covered = new Set(coveredShapes)
   const mounted = mountStrippedShapesOf(coveredShapes, mapShapes)
-  const project = declaredMountProjection(discovered, wireShapes, mapShapes)
+  const project = declaredMountProjection(o.mountEvidence, wireShapes, mapShapes)
   return discovered.map(project).filter(op => {
-    const key = routeShapeKeyOf(op)
+    const key = o.operationKeyOf(op)
     if (covered.has(key)) return false
     if (mounted.has(key)) {
       counter('route_ledger.mount_suffix_covered')
@@ -201,33 +258,20 @@ export interface UnprefixedNotFoundRoute {
   readonly mountedLive: string | null
 }
 
-/** Live wire statuses that attest a route exists (`2xx`, RFC 9110 `401` / `403`); a `404` never does. */
-const isLiveRouteStatus = (status: number): boolean =>
-  (status >= 200 && status < 300) || status === 401 || status === 403
-
 /**
  * The route ledger's live base-prefix facts (`route-coverage.json`): the dominant prefix of every same-origin explored
  * route with a live sighting, and each `404`-only route that omits it (with the live mounted spelling, if any).
  */
 export function observedLivePrefixCoverageOf(
-  routes: ReadonlyMap<
-    string,
-    { readonly sightings: ReadonlyMap<string, { readonly status: number }> }
-  >,
+  routes: SightedRoutes,
   notFoundOnly: readonly { readonly op: string }[],
 ): {
   readonly observedLivePrefixes: string[]
   readonly unprefixedNotFoundOnly: UnprefixedNotFoundRoute[]
 } {
-  const liveOps = [...routes]
-    .filter(([, e]) => [...e.sightings.values()].some(s => isLiveRouteStatus(s.status)))
-    .map(([op]) => op)
+  const liveOps = liveOpsOf(routes)
   const liveShapes = new Set(liveOps.map(routeShapeKeyOf))
-  const evidence = liveOps.map(op => ({
-    kind: 'live_shape' as const,
-    path: op.slice(op.indexOf(' ') + 1),
-  }))
-  const observedLivePrefixes = inferObservedLiveMountPrefixes(evidence)
+  const observedLivePrefixes = inferObservedLiveMountPrefixes(liveShapeEvidenceOf(liveOps))
   const [livePrefix] = observedLivePrefixes
   if (livePrefix === undefined) return { observedLivePrefixes, unprefixedNotFoundOnly: [] }
   const unprefixedNotFoundOnly = notFoundOnly.flatMap(({ op }): UnprefixedNotFoundRoute[] => {

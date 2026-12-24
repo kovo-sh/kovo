@@ -22,6 +22,7 @@ import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.t
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   assessBusinessLogicImpact,
+  type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
 import {
   defaultHostMintedOracle,
@@ -429,11 +430,12 @@ test('receipt gate: strict default proofReceiptMode, oracleDeclared fixes', () =
   const workflowRes = assessBusinessLogicImpact({
     impactClass: 'business_logic',
     oracleEvents: ['workflow_skip'],
-    steps: [
+    steps: ([
       { id: 'r1', arm: 'control', method: 'GET', route: '/api/jobs', status: 200, actor: { handle: 'owner', role: 'owner', tenant: null, auth: 'header', sameSite: null }, json: { items: [{ id: 'j1', status: 'pending' }] } },
       { id: 'p1', arm: 'probe', method: 'POST', route: '/api/jobs/j1/complete', status: 200, actor: { handle: 'owner', role: 'owner', tenant: null, auth: 'header', sameSite: null }, requestJson: {}, json: { ok: true, status: 'done' } },
       { id: 'r2', arm: 'control', method: 'GET', route: '/api/jobs', status: 200, actor: { handle: 'owner', role: 'owner', tenant: null, auth: 'header', sameSite: null }, json: { items: [{ id: 'j1', status: 'done' }] } },
-    ],
+      // c60-dcb4c49ebf: production steps always carry their recorded target (`HostFactLog.toImpactStep`).
+    ] satisfies ImpactStep[]).map(s => ({ ...s, pathAndQuery: s.route })),
   })
   assert.equal(workflowRes.satisfied, true, workflowRes.reason)
 })

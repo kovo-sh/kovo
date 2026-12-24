@@ -14,7 +14,8 @@
  * mutation, both twins: a vuln cell that flips `confirmed: true -> false` is a recall-killer discovery (grouped by
  * `(mutation, rejectCode, hop)`); a clean cell that confirms is a clean-twin FP (the 0.0% FP contract broke).
  *
- * The registry is the 8 base mutators below plus the extended library (`recall-killer-mutators-extended.ts`). Work is
+ * The registry is the 8 base mutators below, the extended library (`recall-killer-mutators-extended.ts`) and the
+ * real-world noise library (`recall-killer-mutators-noise.ts`). Work is
  * shardable: the seed-major `(seed, mutation)` unit list splits into contiguous chunks, each shard baselines only the
  * seeds it touches, and {@link mergeRecallReports} folds shard reports back into the unsharded report.
  */
@@ -59,6 +60,10 @@ import {
   EXTENDED_RECALL_KILLER_MUTATORS,
   type ExtendedRecallMutatorId,
 } from './recall-killer-mutators-extended.ts'
+import {
+  NOISE_RECALL_KILLER_MUTATORS,
+  type NoiseRecallMutatorId,
+} from './recall-killer-mutators-noise.ts'
 
 // ---- mutator contract -----------------------------------------------------------------------------------------------
 
@@ -94,11 +99,12 @@ export interface RecallKillerMutator<Id extends string = string> {
   readonly plan: (steps: readonly ProofStep[], recipe: RecordRecipe) => ProofStep[]
   /**
    * Where the quirk sits in the re-dressed app's stack. `resource`: a handler / serializer quirk, composed in spec order
-   * around the record app. `error_envelope`: a response-only gateway that re-dresses error statuses as `2xx` bodies; it
+   * around the record app. `protocol`: an RPC / GraphQL front door that re-addresses the resource reads, outside every
+   * resource quirk (ids, prefixes and body shapes are already what the front door serves). `error_envelope`: a response-only gateway that re-dresses error statuses as `2xx` bodies; it
    * always composes outermost (see {@link compositionOrder}), so no resource reshaper ever re-dresses a denial as a
    * successful read and the access decision stays the inner app's.
    */
-  readonly layer: 'resource' | 'error_envelope'
+  readonly layer: 'resource' | 'protocol' | 'error_envelope'
   /** The broker jar the quirk needs (`round_jar` when the app hands out cookies the client must replay). */
   readonly jar: TwinCellVariant['jar']
 }
@@ -587,9 +593,9 @@ const compoundTenantAndParentPrefix: RecallKillerMutator<RecallMutatorId> = {
   },
 }
 
-/** The 8 base mutators (in {@link RECALL_MUTATOR_IDS} order), then the extended library. Ids are unique. */
+/** The 8 base mutators (in {@link RECALL_MUTATOR_IDS} order), then the extended and noise libraries. Ids are unique. */
 export const RECALL_KILLER_MUTATORS: readonly RecallKillerMutator<
-  RecallMutatorId | ExtendedRecallMutatorId
+  RecallMutatorId | ExtendedRecallMutatorId | NoiseRecallMutatorId
 >[] = [
   http200ErrorEnvelope,
   prg302RedirectWrite,
@@ -600,6 +606,7 @@ export const RECALL_KILLER_MUTATORS: readonly RecallKillerMutator<
   empty200SelectorDenial,
   compoundTenantAndParentPrefix,
   ...EXTENDED_RECALL_KILLER_MUTATORS,
+  ...NOISE_RECALL_KILLER_MUTATORS,
 ]
 {
   const ids = RECALL_KILLER_MUTATORS.map(m => m.id)
@@ -635,17 +642,26 @@ export function parseMutation(spec: string): RecallMutation {
   return { id: mutators.map(m => m.id).join('+'), mutators }
 }
 
+/**
+ * recall-f31f77a32d (C): a gateway re-dresses the app's error statuses once. Stacking two `error_envelope` gateways
+ * makes the outer one wrap the inner one's `200 { code: 401 }` denial as a served record (`{ data: { node } }`, no
+ * `errors`), so the anon control reads public on the wire itself: no real app, never a kernel recall miss.
+ */
+const isComposableMutation = (m: RecallMutation): boolean =>
+  m.mutators.filter(x => x.layer === 'error_envelope').length <= 1
+
 export const mutationApplies = (m: RecallMutation, recipe: RecordRecipe): boolean =>
-  m.mutators.every(x => x.applies(recipe))
+  isComposableMutation(m) && m.mutators.every(x => x.applies(recipe))
 
 /**
- * The inner-to-outer stack a mutation composes: resource quirks in spec order, then the error-envelope gateways (a real
+ * The inner-to-outer stack a mutation composes: resource quirks in spec order, the protocol front doors, then the error-envelope gateways (a real
  * gateway / error middleware wraps every serializer). Composing an envelope inside a read reshaper would re-dress the
  * enveloped denial as a CSV / XML / paginated / sibling-carrying record, flipping the anon control into a public read.
  * Serve and plan share this one order, so every plan transform stays relative to the mutators inside it.
  */
 const compositionOrder = (m: RecallMutation): readonly RecallKillerMutator[] => [
   ...m.mutators.filter(x => x.layer === 'resource'),
+  ...m.mutators.filter(x => x.layer === 'protocol'),
   ...m.mutators.filter(x => x.layer === 'error_envelope'),
 ]
 

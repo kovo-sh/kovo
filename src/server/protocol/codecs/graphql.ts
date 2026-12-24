@@ -54,6 +54,11 @@ export interface GraphqlSlotInfo {
   readonly normalizedQuery: string | null
   /** Injective persisted-id token (the opId segment, never a raw client id); `null` without a persisted extension. */
   readonly persistedHash: string | null
+  /**
+   * Persisted named operation's spec `Name` (`{ operationName, variables }`, no document, no hash); `null` otherwise.
+   * It has no root selections and no `persistedHash`, so the public-route veto keys its overlap token on this name.
+   */
+  readonly persistedName: string | null
   readonly canonicalSignature: string
   readonly operationName: string | null
   /** Over-budget document, ambiguous operation selection, or batch overflow (fail-closed). */
@@ -83,6 +88,13 @@ type PersistedId =
   | { readonly kind: 'sha256'; readonly id: string }
   | { readonly kind: 'text'; readonly id: string }
   | { readonly kind: 'ill_formed'; readonly id: string }
+  /**
+   * FL-PERSISTED-GQL-CODEC: a persisted named operation `{ operationName, variables }` (no `query`, no
+   * `persistedQuery`): the server picks its stored document by `name`, so the name IS the persisted id (like a `text`
+   * id). It keys the opId under its own `name:` segment (a spec `Name`: no opId separator), never the `gql:<type>:`
+   * root-field space an inline document's cosmetic `operationName` could alias (BH37); `persistedHash` stays null.
+   */
+  | { readonly kind: 'named'; readonly name: string }
 
 const MAX_BATCH = 32
 const SHA256_RE = /^[0-9a-f]{64}$/
@@ -94,13 +106,40 @@ function recordOrJson(v: unknown): Record<string, unknown> | undefined {
   return isRecord(parsed) ? parsed : undefined
 }
 
+// @syntactic-regex: lexer GraphQL spec §2.1.9 Names — the only spelling a persisted named operation may carry
+const GRAPHQL_NAME_RE = /^[_A-Za-z][_0-9A-Za-z]*$/
+// @syntactic-regex: wire-grammar GraphQL-over-HTTP §5 request parameters — envelope member names, not a semantic wordlist
+const NAMED_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
+  'operationName',
+  'variables',
+  'extensions',
+])
+
+/**
+ * A query-less, `persistedQuery`-less envelope is GraphQL only as a strict persisted named operation: every top-level
+ * key one of `operationName` / `variables` / `extensions`, `operationName` a verbatim spec `Name`, `variables` (required)
+ * and `extensions` (optional) inline JSON objects. Any extra REST key (`id`, `action`, `data`, ...) stays REST.
+ */
+function namedOperationOf(raw: Record<string, unknown>): PersistedId {
+  const name = raw.operationName
+  const strict =
+    Object.keys(raw).every(k => NAMED_ENVELOPE_KEYS.has(k)) &&
+    typeof name === 'string' &&
+    // @syntactic-regex: lexer GraphQL spec §2.1.9 Names — verbatim `Name` token, no vocabulary
+    GRAPHQL_NAME_RE.test(name) &&
+    isRecord(raw.variables) &&
+    (!Object.hasOwn(raw, 'extensions') || isRecord(raw.extensions))
+  return strict ? { kind: 'named', name } : { kind: 'none' }
+}
+
 function envelopeOf(raw: unknown): GqlEnvelope | null {
   if (!isRecord(raw)) return null
   const variables = recordOrJson(raw.variables)
   const ext = recordOrJson(raw.extensions)
   const pq = recordOrJson(ext?.persistedQuery)
-  const persisted = persistedIdOf(pq, pq?.sha256Hash)
   const query = typeof raw.query === 'string' ? raw.query : undefined
+  const hashed = persistedIdOf(pq, pq?.sha256Hash)
+  const persisted = query === undefined && hashed.kind === 'none' ? namedOperationOf(raw) : hashed
   if (query === undefined && persisted.kind === 'none') return null
   return {
     ...(query !== undefined ? { query } : {}),
@@ -169,13 +208,15 @@ function selectOperation(env: GqlEnvelope): SelectedOperation {
 /**
  * Persisted-query opId segment, injective over distinct client ids and total (never throws): a sha256 digest
  * verbatim; a well-formed id percent-encoded under `raw:`; an ill-formed id (lone surrogate) as code-unit hex under
- * `utf16:`; no opId separator `|` `,` `:` `]` survives, so no id forges another slot or marker. Only the codec
- * states `none` / `hashless` map to the opaque markers, so a client id never equals a sentinel.
+ * `utf16:`; a persisted named operation's spec `Name` under `name:`; no opId separator `|` `,` `:` `]` survives, so no
+ * id forges another slot or marker. Only the codec states `none` / `hashless` map to the opaque markers, so a client id never equals a sentinel.
  */
 function persistedSegment(p: PersistedId): string {
   switch (p.kind) {
     case 'none':
       return 'unknown'
+    case 'named':
+      return `name:${p.name}`
     case 'hashless':
       return 'invalid'
     case 'sha256':
@@ -191,7 +232,10 @@ function persistedSegment(p: PersistedId): string {
   }
 }
 
-/** Canonical opId: never a client-chosen name (persisted -> `sha256Hash`; meta-only -> `__typename`, BH37). */
+/**
+ * Canonical opId: an inline document never keys on its client-chosen name (root fields; meta-only -> `__typename`, BH37);
+ * a document-less envelope keys on its persisted id (`sha256Hash` / raw id / persisted named operation).
+ */
 function opIdOf(env: GqlEnvelope, op: GqlOperation | null): string {
   if (!op) return `gql:persisted:${persistedSegment(env.persisted)}`
   if (op.truncated && op.rootFields.length === 0) return 'gql:truncated'
@@ -206,6 +250,8 @@ interface ParsedGqlRequest {
 }
 
 const GQL_CARRIER_KEYS = ['query', 'extensions'] as const
+/** A URL key a GET GraphQL envelope reads: a differing repeat of one changes which document / operation runs. */
+const isUrlEnvelopeKey = (k: string): boolean => k === 'query' || NAMED_ENVELOPE_KEYS.has(k)
 /** Multipart-upload `operations` part that did not decode as the sole JSON envelope (repeated / non-envelope). */
 const UPLOAD_CARRIER_KEY = 'operations'
 
@@ -231,12 +277,31 @@ function urlCarrierConflicts(req: ProtocolRequestView, raws: unknown[], merged: 
   const q = req.query.query
   const only = raws.length === 1 && isRecord(raws[0]) ? raws[0] : null
   if (typeof q === 'string' && only?.query !== q) return true
-  if (merged) return false
-  // URL-first servers pick the operation by the URL `?operationName=`: it must repeat the body's own selector.
+  // A URL `?extensions=` (persisted-query hash) beside a body document is a second document carrier.
+  if (typeof req.query.extensions === 'string') return true
+  // URL-first servers pick the operation by the URL `?operationName=`: it must repeat the body's own selector. A raw
+  // `application/graphql` body has no selector of its own (`merged` copied the URL one in), and servers disagree on
+  // whether URL params apply to a POST body at all, so any URL selector beside it fails closed (c60-c0c7d377c8).
   const name = req.query.operationName
-  return (
-    typeof req.query.extensions === 'string' ||
-    (typeof name === 'string' && only?.operationName !== name)
+  return typeof name === 'string' && (merged || only?.operationName !== name)
+}
+
+/** The raw URL envelope runs a GraphQL document or persisted operation (never a REST search `?query=` term). */
+function carriesGraphql(raw: Record<string, unknown>): boolean {
+  const env = envelopeOf(raw)
+  return env !== null && (selectOperation(env).op !== null || env.persisted.kind !== 'none')
+}
+
+/**
+ * P0 2aa44d85ac: a URL-only conflict fails closed only when a GraphQL envelope key itself repeats with differing
+ * copies AND some copy decodes to a document. A REST read whose `?query=` copies are no GraphQL document (or whose
+ * repeated key is a facet / paging key) keeps its REST decode and its read polarity. R3-05: every copy is judged, never
+ * only the last-wins fold (`?query=mutation{..}&query=<term>`: a first-wins server runs the mutation).
+ */
+function urlOnlyCarrierConflicts(req: ProtocolRequestView): boolean {
+  return Object.entries(req.conflictingQueryCopies ?? {}).some(
+    ([k, copies]) =>
+      isUrlEnvelopeKey(k) && copies.some(v => carriesGraphql({ ...req.query, [k]: v })),
   )
 }
 
@@ -277,18 +342,33 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
       GQL_CARRIER_KEYS.some(k => Object.hasOwn(form, k) && typeof form[k] !== 'string'))
   if (ambiguousForm) return { isBatch: false, pairs: [TRUNCATED_PAIR], overflow: false }
   const envs = raws.map(envelopeOf)
-  if (envs.length === 0 || envs.some(e => e === null)) return null
+  if (envs.length === 0) return null
+  const isBatch = Array.isArray(bodyJson)
   // Oversized batches (> MAX_BATCH) are never sliced as if complete: every slot fails closed.
   const overflow = Array.isArray(bodyJson) && bodyJson.length > MAX_BATCH
   // Body + differing URL carrier: every slot is truncated and no slot stays a read (a body mutation keeps its opId).
-  const conflict = bodyCarrier && urlCarrierConflicts(req, raws, merged)
-  const pairs = (envs as GqlEnvelope[]).map(env => {
+  // c60-7b04425a97: a URL-only document under a repeated URL key (`?query=mutation{..}&query={..}`) was folded
+  // last-wins while first-wins servers run the other copy: it never decodes to one document either. A byte-identical
+  // repeat has one reading on every server, so it still decodes (QA-0B992CAB0 n9 binds it).
+  const conflict = bodyCarrier
+    ? urlCarrierConflicts(req, raws, merged)
+    : urlOnlyCarrierConflicts(req)
+  const slots = envs.map(env => {
+    if (env === null) return null
     const s = selectOperation(env)
+    // Judged before the conflict relabel: a URL conflict never turns a REST array item into the batch's GraphQL anchor.
+    const runsGraphql = s.op !== null || env.persisted.kind !== 'none'
     const op = conflict && (!s.op || s.op.type === 'query') ? TRUNCATED_OP : s.op
-    return { env, ...s, op, truncated: s.truncated || overflow || conflict }
+    const pair = { env, ...s, op, truncated: s.truncated || overflow || conflict }
+    return { pair, runsGraphql, decoded: op !== null || env.persisted.kind !== 'none' }
   })
-  if (pairs.some(p => p.op === null && p.env.persisted.kind === 'none')) return null
-  return { isBatch: Array.isArray(bodyJson), pairs, overflow }
+  if (slots.every(s => s?.decoded === true))
+    return { isBatch, pairs: slots.map(s => s!.pair), overflow }
+  // c60-0a57c490b7: a JSON batch beside >= 1 real GraphQL member is the GraphQL endpoint's batch, never a REST body; each
+  // non-envelope / undecodable member becomes a fail-closed truncated slot. A batch with no GraphQL member stays REST.
+  if (!isBatch || !slots.some(s => s?.runsGraphql === true)) return null
+  const pairs = slots.map(s => (s?.decoded === true ? s.pair : TRUNCATED_PAIR))
+  return { isBatch, pairs, overflow }
 }
 
 /** Per-slot GraphQL inspection for kernel binding (query/hash signature + resolved root fields). */
@@ -298,7 +378,8 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
   return parsed.pairs.map(({ env, op, multiOp, truncated, querySignature }) => {
     const normalizedQuery =
       typeof env.query === 'string' ? env.query.replace(/\s+/g, ' ').trim() : null
-    const persistedHash = env.persisted.kind === 'none' ? null : persistedSegment(env.persisted)
+    const p = env.persisted
+    const persistedHash = p.kind === 'none' || p.kind === 'named' ? null : persistedSegment(p)
     const opPart = multiOp ? `|op:${op?.name ?? ''}` : ''
     // Token-exact (never whitespace-collapsed: string literals keep their bytes); an unparsed query keys on its raw text.
     const querySig =
@@ -306,13 +387,14 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
     const canonicalSignature =
       querySig !== null
         ? `q:${querySig}${opPart}${persistedHash ? `|p:${persistedHash}` : ''}`
-        : `p:${persistedHash ?? 'unknown'}`
+        : `p:${p.kind === 'named' ? persistedSegment(p) : (persistedHash ?? 'unknown')}`
     return {
       opId: opIdOf(env, op),
       type: op ? op.type : 'persisted',
       rootSelections: op ? op.rootSelections : [],
       normalizedQuery,
       persistedHash,
+      persistedName: p.kind === 'named' ? p.name : null,
       canonicalSignature,
       truncated,
       operationName: op?.name ?? null,
@@ -320,7 +402,19 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
   })
 }
 
-/** Extract canonical GraphQL root-field / persisted-hash overlap tokens for public-route veto checks. */
+/**
+ * Injective persisted overlap token: the persisted-id segment (`sha256Hash` / raw / utf16 / `invalid`), or a persisted
+ * named operation's `name:<Name>` segment. A named slot carries no root selections, so without this token an anon
+ * data-bearing call on the same named operation would never overlap the probe and the B4 public veto would fall through.
+ */
+function persistedOverlapToken(slot: GraphqlSlotInfo): string | null {
+  if (slot.persistedHash !== null) return slot.persistedHash
+  return slot.persistedName !== null
+    ? persistedSegment({ kind: 'named', name: slot.persistedName })
+    : null
+}
+
+/** Extract canonical GraphQL root-field / persisted-id overlap tokens for public-route veto checks. */
 export function graphqlOverlapSets(
   slots: readonly GraphqlSlotInfo[],
   resJson: unknown,
@@ -332,6 +426,7 @@ export function graphqlOverlapSets(
   const items = Array.isArray(resJson) ? resJson : [resJson]
   for (let i = 0; i < slots.length; i += 1) {
     const slot = slots[i]!
+    const persistedToken = persistedOverlapToken(slot)
     const item =
       i < items.length && isRecord(items[i]) ? (items[i] as Record<string, unknown>) : undefined
     const data = item && isRecord(item.data) ? item.data : undefined
@@ -348,7 +443,7 @@ export function graphqlOverlapSets(
       }
       if (slot.rootSelections.length === 0) {
         for (const k of dataSubsKeys) anyField.add(k)
-        if (slot.persistedHash) persisted.add(slot.persistedHash)
+        if (persistedToken !== null) persisted.add(persistedToken)
       }
     } else {
       let addedData = false
@@ -371,7 +466,7 @@ export function graphqlOverlapSets(
           typed.add(`${slot.type}:${sel.field}`)
           anyField.add(sel.field)
         }
-      if (slot.persistedHash) persisted.add(slot.persistedHash)
+      if (persistedToken !== null) persisted.add(persistedToken)
     }
   }
   return { typed, anyField, persisted }

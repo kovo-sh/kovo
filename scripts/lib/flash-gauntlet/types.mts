@@ -101,6 +101,8 @@ export interface GauntletCase {
   readonly principals: readonly GauntletPrincipalSpec[]
   /** Extra repo-relative files written into the noisy repo verbatim (both variants), e.g. a route table. */
   readonly extraFiles?: Readonly<Record<string, string>>
+  /** Live-mode bytes of files `extraFiles` already names (e.g. real latency); smoke serves the `extraFiles` bytes. */
+  readonly liveFiles?: Readonly<Record<string, string>>
   /** Real-app-scale noise knobs (`--preset scale` cases); absent = the default 45-80 file repo. */
   readonly noise?: RepoNoiseKnobs
   /** Deterministic route-module source; the two variants differ only in the authorization decision under test. */

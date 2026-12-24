@@ -31,6 +31,8 @@ export type CounterSink = (name: string, delta?: number) => void
  *   actor at settlement, re-sent as the round's `probe` hop so the host's DB read bracket opens around it;
  * - `db_insert_bracket_arm` (`prove-db-insert-bracket.ts`, KU-3): a recorded round exchange's replay inside the host's
  *   DB row-insert bracket (each bracket member its own `demandKey`);
+ * - `owner_prg_readback` (`prove-prg-owner-readback.ts`, FL-ANCHOR-ID): a tenancy `read` round's bound PRG `302` / `303`
+ *   create read back once by its owner at the one `Location` before the probe (the settlement's flash drain re-reads it);
  * - `missing_auth_witness` (`prove-missing-auth-witness.ts`): a recorded create replayed credential-free (then as its own
  *   persona) after a served anonymous probe, the guard denial its kernel names missing.
  */
@@ -42,6 +44,7 @@ export type ArmDemandCode =
   | 'forgery_plane_render'
   | 'owner_baseline_read'
   | 'owner_baseline_reread'
+  | 'owner_prg_readback'
   | 'control_first_peer'
   | 'post_control_reread'
   | 'owner_probe_readback'

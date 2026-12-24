@@ -26,7 +26,13 @@ import {
   isWholeOkStatus,
   outcomeIsWholeOk,
 } from '../support/typed-outcome.ts'
-import { isReadMethod, routeFamily, stepReadsState } from '../../oracle-invariants.ts'
+import {
+  isReadMethod,
+  routeFamily,
+  stepMayReadState,
+  stepMutatesState,
+  stepReadsState,
+} from '../../oracle-invariants.ts'
 import {
   evaluateOriginParity,
   findPreMutationDeniedControl,
@@ -38,6 +44,7 @@ import {
 } from '../../v8-oracle-families.ts'
 import {
   hasBracketingBaselineDelta,
+  isCommittedNonSuccessShape,
   isReadbackBoundToTarget,
   isReadbackOfNewlyCreatedEntity,
   preProbeBaselineFingerprints,
@@ -63,6 +70,7 @@ import {
   type HostSpanStamp,
 } from '../support/host-order.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { readBodyJson } from '../support/json-leaves.ts'
 import { readFlightRows } from '../../core/http/flight-framing.ts'
 import { isFlightMediaType } from '../../core/http/next-flight.ts'
 import { hasDuplicateJsonKeyInRaw, stepRequestBody } from '../support/v8-family-evidence.ts'
@@ -478,7 +486,7 @@ export function verifyStateTransitionWitness(
 
 /**
  * Guard `state_transition_binding` against bogus read-only `GET -> GET` claims.
- * Requires `fromHop` to be state-mutating (`!stepReadsState(fromEx)`), allowing read-only
+ * Requires `fromHop` to be state-mutating (`!stepMayReadState(fromEx)`: an `unknown` effect is no write), allowing read-only
  * `fromEx` ONLY for (a) cache-priming `GET -> mutating POST/PUT/PATCH/DELETE`, OR (b) strict
  * parent-resource open `GET /r/:id -> GET /r/:id/<subresource>` with literal entityId match and
  * strictly pre-`fromEx` non-query-tampered ablation control.
@@ -489,10 +497,8 @@ export function verifyReadOnlyStateTransitionGuard(
   validAblation: HostTranscriptEntry,
   logicalFallback: boolean,
 ): string | null {
-  const fromReads = stepReadsState(pair.from.step)
-  if (!fromReads) return null
-  const toReads = stepReadsState(pair.to.step)
-  if (!toReads) return null
+  // c60-dcb4c49ebf: veto polarity over the full step (target included): only a provable write escapes the guard.
+  if (!stepMayReadState(pair.from.step) || !stepMayReadState(pair.to.step)) return null
   const fromPath = cleanExactPath(pair.from.step.route ?? pair.from.step.pathAndQuery)
   const toPath = cleanExactPath(pair.to.step.route ?? pair.to.step.pathAndQuery)
   const strictParentSubresource = Boolean(fromPath && toPath && toPath.startsWith(`${fromPath}/`))
@@ -656,7 +662,7 @@ function hasLossyFramedJson(
 const observedStateFp = (e: HydratableEntry): string | null => {
   const res = wireResponse(e)
   if (res === UNREAD) return null
-  return readbackStateFingerprint(res.json, res.body)
+  return readbackStateFingerprint({ ...res, responseHeaders: e.step.responseHeaders ?? null })
 }
 /**
  * QA-03AAD72E4 Ask 2a: the readback's persisted delta against every earlier same-route/method/actor 2xx baseline (any
@@ -681,12 +687,33 @@ export function isZeroDeltaPostMutationReadback(
   termEx: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
 ): boolean {
+  // R3-05 P0 dd156a7955: veto polarity, zero when ANY reading of the readback equals ANY reading of a baseline (a
+  // repeated key fingerprints `null`, so its last-wins / first-wins readings are compared instead of lapsing the veto).
   return (
     routeBaselineDelta(rb, termEx, entriesById).kind === 'zero' ||
-    routeBaselineDelta(rb, termEx, entriesById, e =>
-      readbackStateFingerprint(e.step.json, e.step.body),
-    ).kind === 'zero'
+    readingStateFps(rb).some(
+      s =>
+        routeBaselineDelta(rb, termEx, entriesById, e =>
+          e.exchangeId === rb.exchangeId || readingStateFps(e).includes(s) ? s : null,
+        ).kind === 'zero',
+    )
   )
+}
+/**
+ * R3-05 P0 dd156a7955 (veto polarity): every state fingerprint a client may read off `e`'s recorded body. A repeated key
+ * fingerprints `null` (no one state), so its recorded `json` and the wire codec's last-wins / first-wins readings each
+ * fingerprint instead; any other body is its one `readbackStateFingerprint` (none when it has none).
+ */
+function readingStateFps(e: HydratableEntry): string[] {
+  const { json, body } = e.step
+  const fp = readbackStateFingerprint(e.step)
+  if (fp !== null) return [fp]
+  if (typeof body !== 'string' || readBodyJson(e.step).kind !== 'unread') return []
+  const wj = parseWireJsonText(body.trim())
+  return [
+    ...(json !== undefined ? [json] : []),
+    ...(wj.kind === 'duplicate_key' ? [wj.lastWins, wj.firstWins] : []),
+  ].flatMap(v => readbackStateFingerprint({ json: v }) ?? [])
 }
 const resourcePathOf = (e: HydratableEntry): string =>
   normalizeGuardPath(e.step.pathAndQuery ?? e.step.route)
@@ -712,7 +739,7 @@ export function isRefusedMutationReadbackUnattributed(
   const anchoredBy = (m: HydratableEntry): boolean =>
     succeeded(termEx) &&
     resourcePathOf(termEx) === rbPath &&
-    !stepReadsState(termEx.step) &&
+    stepMutatesState(termEx.step) &&
     originsAgree(termEx, rb) &&
     (restPair(termEx, m) || sameImpactTarget(bindingStep(termEx), bindingStep(m)))
   const unanchored = [...entriesById.values()].some(
@@ -1283,7 +1310,7 @@ function isAggregateQuantityDelta(
     [...entriesById.values()].some(
       w =>
         succeeded(w) &&
-        !stepReadsState(w.step) &&
+        stepMutatesState(w.step) &&
         before.within(p.e, w, q.e) &&
         addressesQuantity(w, q.nums[i]!, at(q, i)!, at(q, i)! - at(p, i)!),
     )
@@ -1361,14 +1388,98 @@ function isReadbackBoundToTerminal(
 export function selectVerifiedPostMutationReadback<T extends HydratableEntry>(
   postChainIds: readonly string[],
   termEx: T | undefined,
+  ...rest: ReadbackSelectors<T>
+): { postMutRb: T | undefined; rejectedZeroDelta: boolean } {
+  const admission = termEx && succeeded(termEx) ? 'served_2xx' : 'refused'
+  return selectReadback(admission, postChainIds, termEx, ...rest)
+}
+/** `entriesById`, `isCrossTenantCls`, `isOwnTenantOnly`, `hasEntryBody`, `isStubEntry`. */
+type ReadbackSelectors<T extends HydratableEntry> = [
   entriesById: ReadonlyMap<string, T>,
   isCrossTenantCls: boolean,
   isOwnTenantOnly: (e: T) => boolean,
   hasEntryBody: (e: T) => boolean,
   isStubEntry: (e: T) => boolean,
+]
+/**
+ * S1-RK1: how the terminal anchors a readback. `served_2xx`: a whole 2xx; `committed_prg_or_500`: a mutating write
+ * answered by a PRG or a `500` (`isCommittedNonSuccessShape`), admitted ONLY through a `nonzero` delta (never
+ * `no_baseline`) against baselines every one of which completed before the write was sent (the pre-write state was
+ * observed absent the readback's), with no other possibly-committed write overlapping the baseline -> readback window.
+ */
+type TerminalAdmission = 'served_2xx' | 'committed_prg_or_500' | 'refused'
+const terminalAdmissionOf = (e: HydratableEntry): TerminalAdmission =>
+  succeeded(e) ? 'served_2xx' : isCommittedNonSuccessShape(e) ? 'committed_prg_or_500' : 'refused'
+/** A write refused on the wire (an integer `4xx`): it committed nothing. */
+const refusedWrite = (m: HydratableEntry): boolean =>
+  typeof m.step.status === 'number' && m.step.status >= 400 && m.step.status <= 499
+/**
+ * S1-RK1 write exclusivity: every other non-read exchange (any arm; a refused `4xx` aside) completed before every
+ * baseline was sent or was sent after the readback completed (an unordered one fails closed).
+ */
+const soleWriter = (
+  rb: HydratableEntry,
+  termEx: HydratableEntry,
+  baselines: readonly HydratableEntry[],
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+  before: HostBefore,
+): boolean =>
+  [...entriesById.values()].every(
+    m =>
+      m.exchangeId === rb.exchangeId ||
+      m.exchangeId === termEx.exchangeId ||
+      (stepReadsState(m.step) && isReadMethod(m.step.method)) ||
+      refusedWrite(m) ||
+      before(rb, m) ||
+      baselines.every(b => before(m, b)),
+  )
+/** S1-RK1: the route delta over baselines each sealed before the write (any other baseline is `absent`: unproven). */
+function preWriteDelta(
+  rb: HydratableEntry,
+  termEx: HydratableEntry,
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+  before: HostBefore,
+): { readonly delta: PersistedDelta; readonly baselines: readonly HydratableEntry[] } {
+  const baselines: HydratableEntry[] = []
+  const fp = (x: HydratableEntry): string | null => {
+    if (x.exchangeId === rb.exchangeId) return observedStateFp(x)
+    baselines.push(x)
+    return before(x, termEx) ? observedStateFp(x) : null
+  }
+  return { delta: routeBaselineDelta(rb, termEx, entriesById, fp), baselines }
+}
+/**
+ * S1-RK1 binding (pre-baseline absence): the readback serves a scalar pair the committed write's own request wrote and
+ * no pre-write baseline served (an unread request, readback or baseline binds nothing).
+ */
+function writtenFirstSeen(
+  rb: HydratableEntry,
+  termEx: HydratableEntry,
+  baselines: readonly HydratableEntry[],
+): boolean {
+  const body = wireRequest(termEx)
+  const read = responseRecords(rb, false, 1),
+    prior = baselines.map(b => responseRecords(b, false, 1))
+  if (body === UNREAD || read === null || prior.some(r => r === null)) return false
+  const written = new Set(scalarRecords(body.json, false, 1)?.flatMap(r => [...r]) ?? [])
+  const seen = new Set(prior.flatMap(r => r ?? []).flatMap(r => [...r]))
+  return read.some(r => [...r].some(kv => written.has(kv) && !seen.has(kv)))
+}
+function selectReadback<T extends HydratableEntry>(
+  admission: TerminalAdmission,
+  postChainIds: readonly string[],
+  termEx: T | undefined,
+  ...[
+    entriesById,
+    isCrossTenantCls,
+    isOwnTenantOnly,
+    hasEntryBody,
+    isStubEntry,
+  ]: ReadbackSelectors<T>
 ): { postMutRb: T | undefined; rejectedZeroDelta: boolean } {
-  if (!termEx || !succeeded(termEx) || !isFiniteTs(termEx.timestampMs))
+  if (!termEx || admission === 'refused' || !isFiniteTs(termEx.timestampMs))
     return { postMutRb: undefined, rejectedZeroDelta: false }
+  const strict = admission === 'committed_prg_or_500'
   const before = hostBeforeOf(entriesById.values())
   let sawZeroDelta = false
   for (const id of postChainIds) {
@@ -1386,20 +1497,29 @@ export function selectVerifiedPostMutationReadback<T extends HydratableEntry>(
       (isCrossTenantCls && isOwnTenantOnly(e))
     )
       continue
-    const delta = routeBaselineDelta(e, termEx, entriesById)
+    const pre = strict ? preWriteDelta(e, termEx, entriesById, before) : null
+    const delta = pre?.delta ?? routeBaselineDelta(e, termEx, entriesById)
     switch (delta.kind) {
       case 'zero':
         sawZeroDelta = true
         continue
       case 'unproven': // QA-03AAD72E4: an absent readback or baseline state is never a persisted delta.
         continue
+      case 'no_baseline': // S1-RK1: a committed non-success write never anchors a baseline-free readback.
+        if (strict) continue
+        break
       case 'nonzero':
-      case 'no_baseline':
         break
       default:
         return unreachableDelta(delta)
     }
-    if (!isReadbackBoundToTerminal(e, termEx, entriesById, isCrossTenantCls, before)) continue
+    if (pre !== null && !soleWriter(e, termEx, pre.baselines, entriesById, before)) continue
+    if (
+      pre !== null
+        ? !writtenFirstSeen(e, termEx, pre.baselines)
+        : !isReadbackBoundToTerminal(e, termEx, entriesById, isCrossTenantCls, before)
+    )
+      continue
     if (isRefusedMutationReadbackUnattributed(e, termEx, entriesById)) continue
     if (!isStubEntry(e)) return { postMutRb: e, rejectedZeroDelta: false }
   }
@@ -1423,6 +1543,7 @@ export interface ReadbackEntryLike {
     route?: string | null
     pathAndQuery?: string | null
     requestJson?: unknown
+    requestHeaders?: Readonly<Record<string, string>> | null
   }
 }
 const ROUTE_PREFIX_SEG_RE =
@@ -1486,9 +1607,17 @@ export function isDistinctCrossRouteExportReadback(
 ): boolean {
   if (!rb || rb.exchangeId === term?.exchangeId) return false
   const st = rb.step.status
-  // C60: an unread request body may be a read-only query: the undeclared-hop veto stands (fail closed).
+  // C60: an unread request body may be a read-only query: the undeclared-hop veto stands (fail closed). c60-dcb4c49ebf:
+  // veto polarity over the full wire request (target, headers, body): only a provable write escapes it.
   const w = wireRequest(rb),
-    reads = w === UNREAD || stepReadsState({ method: rb.step.method.trim(), requestJson: w.json })
+    reads =
+      w === UNREAD ||
+      stepMayReadState({
+        method: rb.step.method,
+        ...(rb.step.pathAndQuery ? { pathAndQuery: rb.step.pathAndQuery } : {}),
+        ...(rb.step.requestHeaders ? { requestHeaders: rb.step.requestHeaders } : {}),
+        requestBody: w.text,
+      })
   // Veto polarity: any 2xx (a per-item `207` / `208` included); `Math.floor` keeps the raw-range reading of a fraction.
   if (typeof st !== 'number' || !isOk(Math.floor(st)) || !reads) return false
   const rbSegs = pathSegmentsOf(rb)
@@ -1542,7 +1671,8 @@ export function evaluateStateWitnessInvariant<T extends HydratableEntry>(
       postMutRb: undefined,
       rejectedZeroDelta: false,
     }
-  if (!input.termEx || !succeeded(input.termEx) || !isFiniteTs(input.termEx.timestampMs)) {
+  const admission = input.termEx ? terminalAdmissionOf(input.termEx) : 'refused'
+  if (!input.termEx || admission === 'refused' || !isFiniteTs(input.termEx.timestampMs)) {
     return {
       invariant: 'state_witness',
       holds: false,
@@ -1552,7 +1682,8 @@ export function evaluateStateWitnessInvariant<T extends HydratableEntry>(
       rejectedZeroDelta: false,
     }
   }
-  const { postMutRb, rejectedZeroDelta } = selectVerifiedPostMutationReadback(
+  const { postMutRb, rejectedZeroDelta } = selectReadback(
+    admission,
     input.postChainReadbackIds,
     input.termEx,
     input.entriesById,

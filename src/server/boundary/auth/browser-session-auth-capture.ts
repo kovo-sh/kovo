@@ -48,6 +48,7 @@ import type {
   ScreencastFrame,
 } from './browser-session-auth-types.ts'
 import { fingerprintLoginShell, storageStateTokenCandidates } from './session-liveness.ts'
+import { attestIssuedSameSite } from './issued-same-site.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 import type { BrowserDocumentResponse } from './browser-session-auth-document.ts'
@@ -585,8 +586,13 @@ export async function runInteractiveLoginCapture(
       state = 'completed'
       try {
         const rawState = await context.storageState()
-        const storageState = normalizePlaywrightStorageState(rawState)
-        const custodyManifest = captureCustodyManifest(await observer.settleCustody())
+        const capture = await observer.settleCustody()
+        const jar = normalizePlaywrightStorageState(rawState)
+        const storageState = {
+          ...jar,
+          cookies: attestIssuedSameSite(jar.cookies, capture.exchanges, []),
+        }
+        const custodyManifest = captureCustodyManifest(capture)
         const meta = computeMetadata(storageState, custodyManifest)
         completedMeta = meta
         const capturedDocument = observer.snapshot().latestDocument

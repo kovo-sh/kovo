@@ -42,6 +42,7 @@ import {
   type ClockArm,
 } from '../support/host-order.ts'
 import { actorOfEntry as actorOf } from '../support/hydrate-1.ts'
+import { readStepJson } from '../support/json-leaves.ts'
 import { hasVaultScrubbedRequestPlane } from '../../host-fact-log.ts'
 import { codepointCmp, sha256Hex } from './crypto-forgery.ts'
 import {
@@ -819,14 +820,10 @@ function hasJsonDataLeaf(node: unknown, depth = 0): boolean {
   return Object.values(node).some(v => hasJsonDataLeaf(v, depth + 1))
 }
 
-/** Response JSON of an entry (recorded `json`, else parsed body); `undefined` when absent or unparseable. */
+/** c60-e869c5d418: the host decoder's one response reading (`parsed`); `undefined` when absent or unread. */
 function entryResponseJson(e: HostTranscriptEntry): unknown {
-  if (e.step.json !== undefined || typeof e.step.body !== 'string') return e.step.json
-  try {
-    return JSON.parse(e.step.body)
-  } catch {
-    return undefined
-  }
+  const reading = readStepJson(e.step)
+  return reading.kind === 'parsed' ? reading.value : undefined
 }
 
 /** Affirmative-leaf JSON paths (keys JSON-quoted, array indices folded to `[]`); the probe-vs-control structural diff. */
@@ -900,6 +897,8 @@ function isSentinelProbeWireDisclosure(e: HostTranscriptEntry): boolean {
 function probeEchoesControlDenial(c: HostTranscriptEntry, probe: HostTranscriptEntry): boolean {
   const cText = combinedResponseText(c)
   if (cText === null || cText === combinedResponseText(probe)) return true
+  // c60-e869c5d418: an unread probe or control (repeated key) holds no one leaf set: echo veto, never `pPaths` empty
+  if ([c, probe].some(e => readStepJson(e.step).kind === 'unread')) return true
   const pPaths = affirmativeLeafPaths(entryResponseJson(probe))
   if (pPaths.size === 0) return false
   const cPaths = affirmativeLeafPaths(entryResponseJson(c))

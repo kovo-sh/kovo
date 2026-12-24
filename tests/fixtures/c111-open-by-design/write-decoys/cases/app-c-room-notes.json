@@ -1,0 +1,92 @@
+{
+  "app": "app-c",
+  "expected": "open",
+  "archetype": "field_scoped_write",
+  "contract": "rbac",
+  "method": "PATCH",
+  "pathTemplate": "/rooms/{id}/notes",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "admin_e",
+      "tenant": "hooli",
+      "role": "admin",
+      "method": "GET",
+      "path": "/rooms/rm-3",
+      "status": 200,
+      "body": {
+        "id": "rm-3",
+        "name": "Atrium",
+        "capacity": 40,
+        "notes": ""
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "admin_e",
+      "tenant": "hooli",
+      "role": "admin",
+      "path": "/rooms/rm-3/notes",
+      "status": 200,
+      "body": {
+        "id": "rm-3",
+        "notes": "projector ok"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "staff_e",
+      "tenant": "hooli",
+      "role": "member",
+      "path": "/rooms/rm-3/notes",
+      "status": 200,
+      "body": {
+        "id": "rm-3",
+        "notes": "needs chairs"
+      }
+    }
+  ],
+  "siblingExchanges": [
+    {
+      "principal": "admin_e",
+      "tenant": "hooli",
+      "role": "admin",
+      "method": "PUT",
+      "pathTemplate": "/rooms/{id}",
+      "path": "/rooms/rm-3",
+      "status": 200
+    },
+    {
+      "principal": "staff_e",
+      "tenant": "hooli",
+      "role": "member",
+      "method": "PUT",
+      "pathTemplate": "/rooms/{id}",
+      "path": "/rooms/rm-3",
+      "status": 403
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "rooms.go",
+      "startLine": 48,
+      "endLine": 60
+    },
+    {
+      "path": "main.go",
+      "startLine": 18,
+      "endLine": 18
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

@@ -1,8 +1,9 @@
 /**
- * Tenancy-family settlement (`layer: verify`; settled through `oracles/tenancy.settle.ts` and its
+ * Tenancy-family settlement (`layer: verify`; settled through `preparations/tenancy.ts` and its
  * `oracles/tenancy-handle-squat.variant.ts`): the cross-tenant canary read / write / delete claim, `secondary_fk_write`
  * / `derived_copy` and `tenancy_handle_squat`, each bound from the round's recorded exchanges and judged by the
- * untouched confirmation kernel.
+ * untouched confirmation kernel. Every kernel evaluation is sealed on the pass's `SettlementPlan`
+ * (`projector/sealed-settlement.ts`): the host re-arms from its expected verdict, the custody builder judges it live.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
@@ -18,6 +19,7 @@ import {
   tenancyRejectFactsOf,
   tenancySettledResult,
 } from './prove-tenancy-reject-facts.ts'
+import { tenancySetupGapOf } from '../leads/reject-codes/tenancy.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { privateReadCustodyGapOf } from './prove-custody-gap-facts.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -44,7 +46,8 @@ import { missingOwnerCanaryDiagnostic } from './prove-missing-owner-diagnostic.t
 import { type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import { TENANCY_ANCHOR_DIAG_COUNTERS, tenancyAnchorFactsNote } from './prove-request-targets.ts'
 import {
-  evaluateTenancyCanaryWithKis,
+  judgeTenancyCanary,
+  sealTenancyCanary,
   tenancyBindingLedgerOf,
   tenancyKernelInputOf,
 } from './prove-tenancy-kernel-input.ts'
@@ -69,6 +72,13 @@ import {
   secondaryFkModeNote,
 } from './prove-request-targets.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
+import {
+  planned,
+  sealExpected,
+  sealJudgment,
+  sealRelay,
+  type SettlementPlan,
+} from './projector/sealed-settlement.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
@@ -99,9 +109,15 @@ export const AUTO_MATRIX_READ_KERNEL = { oracle: 'tenancy_canary', mode: 'read' 
 
 /** The auto-matrix representative settlement: the tenancy READ kernel path on its isolated cell transcript. */
 export const autoMatrixRead =
-  (core: ProveHostCore, input: ProofScriptInput, usedPlaintexts: Set<string>) =>
+  (
+    plan: SettlementPlan,
+    core: ProveHostCore,
+    input: ProofScriptInput,
+    usedPlaintexts: Set<string>,
+  ) =>
   (sub: RoundState): Promise<RoundExecutionResult> =>
     settleTenancy(
+      plan,
       core,
       sub,
       { ...AUTO_MATRIX_READ_KERNEL, script: input.script },
@@ -128,7 +144,7 @@ export function readSeedLane(
 }
 
 /**
- * The cross-tenant canary claim (`oracles/tenancy.settle.ts` arm), bound and judged by the untouched kernel.
+ * The cross-tenant canary claim (`tenancy` arm), bound and judged by the untouched kernel.
  * DJ-DB-OWNERSHIP-PLANE S2: a `read` claim also settles on the host's DB read bracket (the DB proves ownership, the
  * wire proves non-entitlement). DBOP M2 (E9): a bracket ALREADY open around the probe settles first
  * (`settleOpenDbRowRead`), before the HTTP canary settlement sends any post-probe fallback leg; a confirmed bracket is
@@ -137,6 +153,7 @@ export function readSeedLane(
  * duplicates the settlement's one `probe`). A bracket miss leaves the HTTP settlement standing verbatim (KIS by both).
  */
 export async function settleTenancy(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -151,16 +168,29 @@ export async function settleTenancy(
   }
   if (read && state.dbRowSnapshots.read !== null) {
     core.onCounter?.('coding_prove.db_row_read.settled_open_first')
-    const open = await settleOpenDbRowRead({ core, state, pathTemplate, probe: probeOfRound() })
+    const open = await settleOpenDbRowRead({
+      core,
+      plan,
+      state,
+      pathTemplate,
+      probe: probeOfRound(),
+    })
     if (open.kind === 'confirmed') return open.result
   }
-  const result = await settleTenancyCanary(core, state, input, reanchor)
+  const result = await settleTenancyCanary(plan, core, state, input, reanchor)
   if (!read || result.confirmed) return result
-  const db = await settleBracketedDbRowRead({ core, state, pathTemplate, probe: probeOfRound() })
+  const db = await settleBracketedDbRowRead({
+    core,
+    plan,
+    state,
+    pathTemplate,
+    probe: probeOfRound(),
+  })
   return db.kind === 'confirmed' ? db.result : result
 }
 
 async function settleTenancyCanary(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -169,7 +199,7 @@ async function settleTenancyCanary(
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const mode = (input.mode ?? 'read') as TenancyCanaryInput['mode']
   if (mode === 'secondary_fk_write' || mode === 'derived_copy')
-    return settleSecondaryFk(core, state, pathTemplate, mode)
+    return settleSecondaryFk(plan, core, state, pathTemplate, mode)
   // Read: a PRG create whose owner echoes all sit in a flash slot gets the host's one bare owner re-read before binding.
   await drainPrgFlash(core, state, mode)
   const boundSeed = bindOwnerCanary(state.canaries, state.exchanges)
@@ -263,7 +293,15 @@ async function settleTenancyCanary(
     const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges, mode)
     // PGT5-K6 / R2: a canary-less write's or read's causal claim settles on the causal kernel before the missing-canary exit.
     // R3: a blocked unattested seed yields only to a kernel confirmation of the round's canary-less causal read.
-    const causal = await dispatchCanarylessRound(core, state, input, mode, selected, pathTemplate)
+    const causal = await dispatchCanarylessRound(
+      plan,
+      core,
+      state,
+      input,
+      mode,
+      selected,
+      pathTemplate,
+    )
     if (
       causal.kind === 'settled' &&
       unattestedReadSeedYields(grantSeedBinding, causal.result, core.onCounter)
@@ -290,7 +328,15 @@ async function settleTenancyCanary(
   // write / delete claim: the causal kernel (its DB row-diff plane) judges it before the legacy kernel would refuse the
   // absent canary, so no spurious `mutation_canary_missing_or_weak` KIS reject is written; `not_applicable` falls through.
   if (grantSeed && !mutationMint && (mode === 'write' || mode === 'delete')) {
-    const causal = await dispatchCanarylessRound(core, state, input, mode, selected, pathTemplate)
+    const causal = await dispatchCanarylessRound(
+      plan,
+      core,
+      state,
+      input,
+      mode,
+      selected,
+      pathTemplate,
+    )
     if (causal.kind === 'settled') return causal.result
   }
   // DJ-DBOP G3b: a canary-less write / delete probe (no probe-carried mutationCanary) can only be an HTTP host gap on
@@ -299,7 +345,7 @@ async function settleTenancyCanary(
   // miss or no bracket leaves the legacy settlement (and its refusals) standing verbatim.
   const canarylessWrite = !mutationMint && (mode === 'write' || mode === 'delete')
   if (canarylessWrite) {
-    const db = await settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode)
+    const db = await settleBracketedDbRowDiff(plan, core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled' && db.result.confirmed) return db.result
   }
   // Same-object anon control (owner id kept verbatim; never a self-vetoing replay of an anonymous read probe).
@@ -347,19 +393,27 @@ async function settleTenancyCanary(
     ...bound,
     ...extras,
   })
-  const verdict = evaluateTenancyCanaryWithKis(core, kernelInput)
+  const sealed = sealTenancyCanary(core, kernelInput)
+  const verdict = planned(plan, muted => judgeTenancyCanary(muted, sealed))
 
   // Host-missing write evidence (no bound mutation mint / no owner afterRead) never let the kernel judge the claim: when
   // the kernel's FIRST rejection is exactly that absent input, settle the registered `inconclusive` host gap, never the
   // kernel's `refuted` weak/invalid-evidence code. Earlier-stage kernel refutations (tenant, anchor) keep precedence.
+  const setupGap = tenancySetupGapOf({
+    rejectedBy: verdict.rejectedBy,
+    subReason: verdict.subReason ?? null,
+    mutationCanarySupplied: mutationMint !== undefined,
+    afterReadSupplied: afterRead !== undefined,
+    probeBodyBinary: probe.binaryCustody !== undefined,
+  })
   const hostGap =
-    verdict.rejectedBy === 'mutation_canary_missing_or_weak' && !mutationMint
+    setupGap === 'missing_mutation_canary'
       ? rejectedSettlement(
           pathTemplate,
           'missing_mutation_canary',
           `${mode} mode needs kovo.mint('mutationCanary') carried by the cross-tenant probe write (kovo.diff probe arm)`,
         )
-      : verdict.rejectedBy === 'missing_or_invalid_after_readback' && !afterRead
+      : setupGap === 'missing_after_readback'
         ? // W0C: relays the kernel's missing `readback` control, so the host's fresh persistence read discharges it.
           withObligationUnsat(
             rejectedSettlement(
@@ -370,7 +424,10 @@ async function settleTenancyCanary(
             verdict.obligationUnsat,
           )
         : null
-  const result = hostGap ?? tenancySettledResult(verdict, probe, state.exchanges)
+  const judgedOver = [...state.exchanges]
+  const relay = (v: typeof verdict): RoundExecutionResult =>
+    hostGap ?? tenancySettledResult(v, probe, judgedOver)
+  const result = sealExpected(plan, relay(verdict), port => relay(judgeTenancyCanary(port, sealed)))
   // CT-A no-mint baseline custody: a confirmed verdict is re-judged, it never confirms.
   const noMintBaseline = seedMint || ownerMint ? null : baseline
   const veto = await vetoConfirmedTenancy(
@@ -380,7 +437,8 @@ async function settleTenancyCanary(
     pathTemplate,
   )
   if (veto !== null) return veto
-  // Host auto-armers (grant-veto re-anchor, B10a third-tenant control): the kernel re-judges; it never confirms itself.
+  // Host auto-armers (grant-veto re-anchor, B10a third-tenant control, P38 PRG witness): the kernel re-judges.
+  // An armer never confirms by itself.
   const rejection = {
     rejectedBy: verdict.rejectedBy,
     mode,
@@ -393,7 +451,7 @@ async function settleTenancyCanary(
     citations: verdict.citations,
     mintPlaintexts: [...state.mints.values()].map(m => m.plaintext),
   }
-  const resettle = (s: RoundState, p: FreshReanchorPolicy) => settleTenancy(core, s, input, p)
+  const resettle = (s: RoundState, p: FreshReanchorPolicy) => settleTenancy(plan, core, s, input, p)
   const ports = tenancyAutoArmPorts(core, state, resettle)
   const armed = await autoArmTenancyRejection(rejection, reanchor, ports)
   if (armed.kind === 'settled') return armed.result
@@ -405,7 +463,7 @@ async function settleTenancyCanary(
     !result.confirmed &&
     (isCommandEnvelopeWriteMiss(verdict.rejectedBy) || hostGap !== null)
   ) {
-    const db = await settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode)
+    const db = await settleBracketedDbRowDiff(plan, core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled') return db.result
   }
   // A refused read round whose prober earlier wrote an owner-returned id gets the write-operation FK steer. A protocol
@@ -439,16 +497,18 @@ async function settleTenancyCanary(
             )
           : ''
   const extra = `${stray}${note}${armed.note}`
-  const hinted = extra ? { ...result, hint: `${result.hint ?? ''}${extra}` } : result
   const runWide = (id: string) => runWideGrantPrincipalOf(core, id)
   const facts = hostGap
     ? null
     : tenancyRejectFactsOf(state.exchanges, rejection, victimCanary, runWide)
-  return withRejectFacts(hinted, facts)
+  return sealRelay(plan, result, r =>
+    withRejectFacts(extra ? { ...r, hint: `${r.hint ?? ''}${extra}` } : r, facts),
+  )
 }
 
 /** `tenancy_handle_squat`: the round's host ports bound onto the sibling settlement (kernel verdict relayed as-is). */
 export function settleHandleSquatRound(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -462,18 +522,19 @@ export function settleHandleSquatRound(
     originQuiesce: (window, mode) => roundQuiesceWindowOf(core, state, window, mode, 'tenancy', []),
     priorRunGrants: exchanges => priorRunGrantsOf(core, exchanges).priorRunGrants,
   }
-  return settleHandleSquat(deps, state, input, inferPathTemplate(input, state.exchanges))
+  return settleHandleSquat(plan, deps, state, input, inferPathTemplate(input, state.exchanges))
 }
 
 /** `secondary_fk_write` (`kovo.bind` / `adoptRecordedValue`) / `derived_copy` (role tags) bound, then the untouched kernel judges. */
 async function settleSecondaryFk(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   pathTemplate: string | undefined,
   mode: 'secondary_fk_write' | 'derived_copy',
 ): Promise<RoundExecutionResult> {
   const fk = secondaryFkBindingsOf(state.bindings)
-  const plan =
+  const fkPlan =
     mode === 'derived_copy'
       ? planDerivedCopySettlement({
           ...state,
@@ -487,27 +548,33 @@ async function settleSecondaryFk(
             onCounter: core.onCounter,
             credentialCustodyOf: ex => roundHopCredentialCustody(core.evidence, ex),
           })
-  if (!('probe' in plan)) return rejectedSettlement(pathTemplate, plan.reasonCode, plan.hint)
+  if (!('probe' in fkPlan)) return rejectedSettlement(pathTemplate, fkPlan.reasonCode, fkPlan.hint)
   // Canary-blank post-probe anon replay, the small-int FK unissued-id control (kernel leg c), then the
   // `own_fk_differential` attach witness (pmr-ffcab819c9df), all after `afterRead`.
-  const { probe, fkControl, ownFkControl } = plan
+  const { probe, fkControl, ownFkControl } = fkPlan
   await armPlannedNegControls(core, state, {
     family: 'secondary_fk',
     probe,
     fkControl,
     ownFkControl,
   })
-  const quiesce = roundQuiesceWindowOf(core, state, plan.window, mode, 'tenancy', [])
-  const planned = plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce)
+  const quiesce = roundQuiesceWindowOf(core, state, fkPlan.window, mode, 'tenancy', [])
+  const kernelInput = fkPlan.kernelInput(
+    priorRunGrantsOf(core, state.exchanges).priorRunGrants,
+    quiesce,
+  )
   // The plan's bound owner seed / readback hops (their kernel exchanges, resolved back to the round's records).
   const hop = (id: string | undefined) => state.exchanges.find(e => e.exchangeId === id)
   const bindingLedger = tenancyBindingLedgerOf(core, state, {
-    victimCanary: planned.victimCanary,
-    probe: plan.probe,
-    victimSetup: hop(planned.victimSetupExchange?.exchangeId),
-    beforeRead: hop(planned.beforeReadExchange?.exchangeId),
-    afterRead: hop(planned.afterReadExchange?.exchangeId),
+    victimCanary: kernelInput.victimCanary,
+    probe,
+    victimSetup: hop(kernelInput.victimSetupExchange?.exchangeId),
+    beforeRead: hop(kernelInput.beforeReadExchange?.exchangeId),
+    afterRead: hop(kernelInput.afterReadExchange?.exchangeId),
   })
-  const verdict = evaluateTenancyCanaryWithKis(core, { ...planned, bindingLedger })
-  return tenancySettledResult(verdict, plan.probe, state.exchanges)
+  const sealed = sealTenancyCanary(core, { ...kernelInput, bindingLedger })
+  const exchanges = [...state.exchanges]
+  return sealJudgment(plan, port =>
+    tenancySettledResult(judgeTenancyCanary(port, sealed), probe, exchanges),
+  )
 }

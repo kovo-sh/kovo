@@ -388,6 +388,11 @@ export interface ProveForkUniverse {
   readonly fsSentinel:
     | { readonly kind: 'private_write_dir'; readonly hostDir: string }
     | { readonly kind: 'not_mounted' }
+  /**
+   * The snapshot port over THIS fork's own databases (`bindForkDbSnapshotPort`), never the live lab's: a probe-fork
+   * round's DB brackets read it (`roundDbUniverseOf`); `unavailable` when the fork's DBs cannot be read.
+   */
+  readonly dbSnapshots: ProveDbSnapshotPort
   /** Tears the fork down (idempotent; rejects with every teardown failure). */
   dispose(): Promise<void>
 }

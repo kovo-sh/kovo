@@ -57,6 +57,7 @@ import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
 import { runPrimaryOriginOf, sealRunEgress } from './run-egress-seal.ts'
 import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
 import { closeRunSession, startLivePostLoopReview } from './run-session-close.ts'
+import { borrowRunLabExt, type ReleaseRunLabExt } from './run-lab-ext.ts'
 import { bindRunLabSensors, type RunLabSensors } from './run-lab-sensors.ts'
 import { seedAttachBootFacts } from './run-attach-boot-facts.ts'
 import { createConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
@@ -91,6 +92,7 @@ import {
 } from './preflight-target-health.ts'
 import {
   disposeRunForksThenDrain,
+  labForkDbSnapshots,
   runForkSourceOf,
   runForkUniverseBinding,
   startRunForkPrewarm,
@@ -333,7 +335,7 @@ export function openRunSession(
     primaryOrigin,
   )
   const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
-  const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope)
+  const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope, labForkDbSnapshots)
   sealRunEgress(graph.broker, run.id, {
     authority: 'run_session',
     approvedOrigins: [primaryOrigin, ...approvedOrigins],
@@ -586,7 +588,9 @@ export async function runRunSession<R>(
 ): Promise<R> {
   let session: RunSession | null = null
   let forkPrewarm: ReturnType<typeof startRunForkPrewarm> | null = null
+  let releaseLabExt: ReleaseRunLabExt | null = null
   try {
+    releaseLabExt = await borrowRunLabExt(graph, run)
     session = openRunSession(graph, source.prepare(graph, run), source)
     refuseUnhealthyPreflight(session)
     // Attach mode: the attached container's declared healthcheck seeds Turn 0's boot mount probe and its forks.
@@ -611,8 +615,13 @@ export async function runRunSession<R>(
     return await source.drive(session)
   } finally {
     forkPrewarm?.stop()
-    if (session) await session.dispose()
-    else await graph.scope.drainAndDispose()
+    try {
+      if (session) await session.dispose()
+      else await graph.scope.drainAndDispose()
+    } finally {
+      // After the session: its close still reads the records (the sensor envelope, late proofs).
+      await releaseLabExt?.()
+    }
     await forkPrewarm?.done
   }
 }

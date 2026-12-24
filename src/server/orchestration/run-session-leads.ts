@@ -18,10 +18,12 @@ import { resolveTier2JudgedBudget } from '../run-safety-budgets.ts'
 import type { Run } from '../store.ts'
 import type { VerificationLeadInput } from '../storage/repos/verification-leads.ts'
 import {
-  createWireLeadAccumulator,
   selectUnprovedExploreLeads,
-  type ConfirmedOperationLedger,
   type UnprovedExploreSelection,
+} from '../verify/leads/explore-lead-admission.ts'
+import {
+  createWireLeadAccumulator,
+  type ConfirmedOperationLedger,
   type WireLeadAccumulator,
   type WireLeadSelection,
 } from '../verify/leads/lead-admission.ts'
@@ -160,7 +162,7 @@ export function settleRunSessionLeads(
           attempted: accumulator.attemptedOperations(),
           confirmed: confirmed.operations(),
         })
-  if (unreadable > 0) graph.trace.count('seam.lead.kis_unbound', unreadable)
+  if (unreadable > 0) graph.trace.count('seam.lead.unreadable', unreadable)
   graph.trace.count('seam.lead.evaluated', evaluated)
   graph.trace.count('seam.lead.admitted', selection.leads.length)
   graph.trace.count('seam.lead.refuted', selection.refutingCapsules)

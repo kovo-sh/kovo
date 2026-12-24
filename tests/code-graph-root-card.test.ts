@@ -85,7 +85,12 @@ describe('Root orientation card: code graph section', () => {
   test('the observed surface and the code graph share a tight ceiling proportionally', () => {
     const routes = Array.from({ length: 200 }, (_, i): ObservedSurfaceLine => ({
       protocol: 'rest',
-      record: { source: 'wire', method: 'GET', pathTemplate: `/area/module-${i}` },
+      record: {
+        source: 'wire',
+        method: 'GET',
+        pathTemplate: `/area/module-${i}`,
+        provenance: 'captured',
+      },
     }))
     const bigGraph = Array.from(
       { length: 200 },
@@ -127,6 +132,7 @@ const liveSeam = (repoRoot: string, seedThrows = false) => {
     shellExec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false as const }),
   }
   const sandbox = createSeamSandbox({
+    leaseMode: 'sticky_workspace',
     pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
     bump,
     seedSharedPlane: async (sharedDir, signal) => {

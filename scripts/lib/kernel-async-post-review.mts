@@ -9,8 +9,9 @@
  *      needs anything at all: a pass (no kernel-lane file, format-/type-only-equivalent, AST-verified
  *      `Kernel-cosmetic:` / `Kernel-move:`, a valid `Reviewed-by:`, or an existing `Post-review: pending <id>`)
  *      returns ok on the unchanged head, nothing stamped;
- *   2. otherwise the deterministic <5s clean-twin fuzz pre-check (`kernel-clean-twin-precheck.mts`, the same one
- *      the synchronous chain runs before any reviewer) must pass: a confirming mutant fails the job closed;
+ *   2. otherwise the deterministic fuzz pre-check (`kernel-clean-twin-precheck.mts`: the clean-twin fuzzer, then the
+ *      TP-invariance fuzzer; the same one the synchronous chain runs before any reviewer) must pass: a confirming
+ *      mutant or a dropped baseline TP cell fails the job closed;
  *   3. the host adds ONE empty trailer-only commit `Post-review: pending <id>` (`postReviewIdFor`) and re-runs the
  *      range gate, which must now pass (an attempted-but-invalid `Reviewed-by:` or any other violation still fails
  *      closed: the checker admits a pending ID only when nothing else is wrong).

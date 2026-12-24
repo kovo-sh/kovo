@@ -42,11 +42,8 @@ export const DELIVERY = { retryDelaysMs: [1_000, 5_000, 25_000], timeoutMs: 10_0
 /** How much of an endpoint's answer a delivery keeps (`DeliveryAnswer.bodyChars` says how long it was). */
 const ANSWER_EXCERPT_CHARS = 600
 
-/** The customer an event is about: its object when that is a customer, else the object's `customer`. */
-const customerOf = object => {
-  if (object.object === 'customer') return object.id
-  return typeof object.customer === 'string' ? object.customer : null
-}
+/** A signing secret as Stripe makes one. */
+const newSecret = () => `whsec_${randomBytes(24).toString('hex')}`
 
 /** Sign a webhook body as Stripe does. @param {string} body @param {string} secret @param {number} t unix seconds */
 function stripeSignature(body, secret, t) {
@@ -56,7 +53,8 @@ function stripeSignature(body, secret, t) {
 /**
  * The lab's endpoints from the `stripe` seed's `webhooks`: `url`, optional `events` (default every event), and the
  * signing secret, given as `secret` or as `secret_env`, the name of a variable in the layer's environment (the lab
- * passes the same value the app reads, so the secret never sits in a committed file).
+ * passes the same value the app reads, so the secret never sits in a committed file). An app that never verifies needs
+ * neither: the endpoint then gets a made-up secret, because Stripe signs every delivery.
  * @param {unknown} webhooks @param {Record<string, string | undefined>} env
  * @returns {SeedEndpoint[]}
  */
@@ -70,9 +68,11 @@ export function seedEndpoints(webhooks, env) {
     const events = hook.events ?? ['*']
     if (!Array.isArray(events) || !events.every(e => typeof e === 'string'))
       throw new Error(`${at}.events must list event types`)
+    if (hook.secret === undefined && hook.secret_env === undefined)
+      return { url: hook.url, events, secret: newSecret() }
     const named = typeof hook.secret_env === 'string'
     if (named === (typeof hook.secret === 'string'))
-      throw new Error(`${at} needs exactly one of secret or secret_env`)
+      throw new Error(`${at} takes one of secret or secret_env, as text`)
     const secret = named ? env[hook.secret_env] : hook.secret
     if (typeof secret !== 'string' || secret === '')
       throw new Error(
@@ -202,9 +202,10 @@ export function createWebhooks({ seeded, now, log, outward, delivery }) {
     /**
      * Publish one event: log it and queue its delivery to every matching endpoint.
      * @param {string} type @param {Record<string, any>} object a snapshot @param {Record<string, unknown> | null} previous
+     * @param {string | null} customer whom the event is about (`ledger.mjs`), for `deliveriesOf` and `resend`
      * @returns {StripeEvent}
      */
-    publish(type, object, previous) {
+    publish(type, object, previous, customer) {
       const targets = [...endpoints.values()].filter(
         t => t.endpoint.status === 'enabled' && matches(t.endpoint.enabled_events, type),
       )
@@ -226,7 +227,7 @@ export function createWebhooks({ seeded, now, log, outward, delivery }) {
         const record = {
           event: event.id,
           type,
-          customer: customerOf(object),
+          customer,
           endpoint: target.endpoint.id,
           url: target.endpoint.url,
           state: 'pending',
@@ -279,7 +280,7 @@ export function createWebhooks({ seeded, now, log, outward, delivery }) {
      *   apiVersion: string | null }} p
      */
     createEndpoint(p) {
-      const secret = `whsec_${randomBytes(24).toString('hex')}`
+      const secret = newSecret()
       const endpoint = endpointObject(p.url, p.enabled, now(), {
         api_version: p.apiVersion,
         description: p.description,

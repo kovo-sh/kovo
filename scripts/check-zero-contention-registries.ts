@@ -7,9 +7,8 @@
  *     tenancy / intra-tenant RBAC corpus case embeds a typed `tenancyPin` / `intraRbacPin` block in its own
  *     `tests/parity/corpus/<id>.json` (validated by `tests/helpers/parity-{tenancy,intra-rbac}-pin.ts`).
  *   - the retired `settlementArms` auto-armer dispatch table of `src/server/verify/coding-prove/prove-host-settlement.ts`
- *     (`absent_anchor`, ceiling 0): every settlement kind is a generated flat route settlement
- *     (`oracles/<kind>.settle.ts`), a new oracle family its own per-oracle module (`oracles/<id>/{spec,settle}.ts`);
- *     re-declaring the anchor fails.
+ *     (`absent_anchor`, ceiling 0): every settlement kind is a generated custody builder
+ *     (`projector/builders/<kind>.ts`) behind an optional host preparation (`preparations/<kind>.ts`); re-declaring the anchor fails.
  *
  * Retired anchors are searched across the WHOLE tree (`src/`, `tests/`, `scripts/`, `worker/`), case- and
  * underscore-insensitively by name containment (`zero-contention-tree-scan.mts`), so moving a hub to another file or
@@ -122,13 +121,13 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
   {
     id: 'prove-host-settlement-arms',
     file: 'src/server/verify/coding-prove/prove-host-settlement.ts',
-    // ASJ-H2d: every settlement kind settles through its generated flat route settlement; the arm table is retired.
+    // ASJ-H2d: every settlement kind settles through its generated custody builder; the arm table is retired.
     kind: 'absent_anchor',
     anchor: 'settlementArms',
     ceiling: 0,
     remediation:
-      'add a flat route settlement (src/server/verify/coding-prove/oracles/<kind>.settle.ts, a sub-route as its ' +
-      '<name>.variant.ts) or a per-oracle module (oracles/<id>/{spec,settle}.ts), then ' +
+      'add a custody builder (src/server/verify/coding-prove/projector/builders/<kind>.ts), with a host preparation ' +
+      '(preparations/<kind>.ts) for whatever it must send and a sub-route as its oracles/<name>.variant.ts, then ' +
       '`node scripts/gen-oracle-module-index.mts --write`, instead of a prove-host arm table',
   },
   // NO-SCRIPT-BLOAT shrink-only allowlists (each ceiling: the exact count when the lock landed).
@@ -137,7 +136,7 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     file: NO_SCRIPT_BLOAT,
     kind: 'array_literal_elements',
     anchor: 'STANDALONE_CHECK_SCRIPTS',
-    ceiling: 69,
+    ceiling: 68,
     remediation:
       'add a small plugin rule in scripts/static-invariants/*.mts instead of a new standalone scripts/check-* script',
   },
@@ -173,7 +172,7 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     file: 'scripts/static-invariants/static-check-findings-cache.mts',
     kind: 'array_literal_elements',
     anchor: 'FINDINGS_CACHE_DEBT',
-    ceiling: 32,
+    ceiling: 31,
     remediation:
       'route the per-file scan through the findings cache (StaticCheckContext.findings) instead of pinning new debt',
   },

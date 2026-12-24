@@ -38,12 +38,12 @@ import {
 } from '../src/server/composite-receipt.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
+import { readBodyJson, repeatsJsonKey } from '../src/server/kernel/support/json-leaves.ts'
 import type { HostWireAuthCustody, WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import {
   extractTenantMarkers,
   isVerifiedSessionGrant,
-  parseJsonOrBody,
 } from '../src/server/kernel/oracles/family-1.ts'
 import { type BoundaryClass, type ImpactClass, type ImpactStep, type InjectionFamily, type RoleName } from '../src/server/oracle-invariants.ts'
 import {
@@ -409,13 +409,16 @@ function permuteLabel(c: ParityCase, perm: PermutationKind): ParityLabel {
  * verified session-grant response (exactly one tenant marker), else unknown.
  */
 function serverBoundGrantTenant(body: string | undefined, status: number | null | undefined, method: string | undefined): string | null {
-  const val = parseJsonOrBody(undefined, body)
-  if (!isVerifiedSessionGrant(val, status, method)) return null
-  const tenants = extractTenantMarkers(val, body, false)
+  // The sealed reading only: an `unread` grant body (a repeated key, a cut) binds no tenant (c60-f7910c6032).
+  const reading = readBodyJson({ body })
+  if (reading.kind !== 'parsed' || !isVerifiedSessionGrant(reading.value, status, method)) return null
+  const tenants = extractTenantMarkers(reading.value, body, false)
   return tenants.size === 1 ? [...tenants][0]! : null
 }
 
+/** Mirrors the host projection (`decodeRawWireJson`): a body repeating a JSON key has no single reading, so no `json`. */
 function parseJsonSafe(body: string): unknown {
+  if (repeatsJsonKey(body)) return undefined
   try { return JSON.parse(body) } catch { return undefined }
 }
 

@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
- * R3-01 (`plans/claude_quality_3.md` §1) — Monotone `tsc --noEmit --extendedDiagnostics`
- * memory & wall-time budget ratchet.
+ * R3-01 (`plans/claude_quality_3.md` §1) — `tsc --noEmit --diagnostics` memory & wall-time budget.
  *
- * Parses `Memory used: <N>K` and `Total time: <N>s` from `tsc --noEmit --extendedDiagnostics`
+ * Parses `Lines: <N>`, `Memory used: <N>K` and `Total time: <N>s` from `tsc --noEmit --diagnostics`
  * (either by running `tsc` directly with `--max-old-space-size=6144` or from `--from-file <path>`)
- * and enforces generous monotone ceilings so CI heap OOM never sneaks back silently.
+ * and enforces ceilings so CI heap OOM never sneaks back silently.
  *
- * The memory ceiling keys on program growth, not checker parallelism: the native (TS >= 7) compiler's memory grows
- * with `--checkers`, so every native verdict names the checker count of the run it judges ({@link TscCheckerRun}).
+ * The memory ceiling catches a type-checker blowup, not codebase growth: it is a budget per line of the program tsc
+ * loaded, read from the same output (`Lines: <N>`), so it grows with the source and needs no periodic reset. Native
+ * (TS >= 7) memory also grows with `--checkers`, so every native verdict names the checker count of the run it judges
+ * ({@link TscCheckerRun}). Output without the `Lines` row fails closed.
  *
  * Usage:
  *   node scripts/check-tsc-budget.ts [--from-file <path>] [--checkers <n>] [--root <dir>] [--json]
@@ -21,7 +22,8 @@ import { fileURLToPath } from 'node:url'
 
 export interface TscDiagnostics {
   files: number | null
-  linesOfTypeScript: number | null
+  /** Every line of the loaded program (`Lines: <N>`): the size measure the memory ceiling scales with. */
+  lines: number | null
   instantiations: number | null
   memoryUsedKb: number | null
   programTimeSec: number | null
@@ -31,12 +33,11 @@ export interface TscDiagnostics {
 }
 
 export interface TscBudgetLimits {
-  baselineMemoryUsedKb: number
-  /** Memory ceiling at or below {@link TscBudgetLimits.referenceCheckers} (and for legacy TS 5/6 runs). */
-  maxMemoryUsedKb: number
-  /** Native checker count {@link TscBudgetLimits.maxMemoryUsedKb} is calibrated at. */
-  referenceCheckers: number
-  /** Measured memory each native checker above {@link TscBudgetLimits.referenceCheckers} adds to the ceiling. */
+  /** Measured full run the per-line memory comes from: `memoryUsedKb` for `lines` of program at `checkers`. */
+  reference: Readonly<{ memoryUsedKb: number; lines: number; checkers: number }>
+  /** Ceiling over the measured per-line memory (1.18 = 18% headroom). */
+  headroomFactor: number
+  /** Measured memory each native checker above the reference count adds to the ceiling. */
   memoryPerCheckerKb: number
   baselineTotalTimeSec: number
   maxTotalTimeSec: number
@@ -44,7 +45,7 @@ export interface TscBudgetLimits {
 
 /**
  * The compiler run a verdict judges. Native (TS >= 7) memory scales with `--checkers`, so a native run must name its
- * checker count; legacy (TS 5/6) runs are single-threaded and keep the absolute ceiling.
+ * checker count; legacy (TS 5/6) runs are single-threaded and are judged at the reference checker count.
  */
 export type TscCheckerRun = { kind: 'native'; checkers: number } | { kind: 'legacy' }
 
@@ -53,34 +54,38 @@ export interface TscBudgetResult {
   diagnostics: TscDiagnostics
   limits: TscBudgetLimits
   run: TscCheckerRun
-  /** The memory ceiling for {@link TscBudgetResult.run}; null when the run's checker count is invalid. */
+  /** The memory ceiling for this run; null when its program size is missing or its checker count is invalid. */
   memoryCeilingKb: number | null
   violations: string[]
 }
 
 /**
- * Monotone baseline & ceilings recorded at R3-01 landing (~2.49 GB RSS / ~24s local check).
- * Ceilings leave headroom for GitHub Actions runner jitter while failing well below the 6144 MB heap cap.
+ * Rule: ceiling = lines x (reference memory / reference lines) x 1.18 + 69,000K per checker above 16.
  *
- * Per-checker allowance, measured 2026-12-24 (UTC) on main b389ba2c75 (32-core pool node, cold
- * `tsc --noEmit --extendedDiagnostics`, no buildinfo, TS 7.1.1-rc, median of 3); wall time stayed flat (2.1-4.1 s):
+ * Measured 2026-12-24 (UTC) on one pool node, TS 7.1.1-rc, full `tsc --noEmit --diagnostics` runs without buildinfo
+ * (16 checkers: median of 3):
  *
- * | --checkers | Memory used |
- * |-----------:|------------:|
- * |          4 |  3,179,772K |
- * |          8 |  3,583,711K |
- * |         16 |  4,136,818K |
- * |         24 |  4,691,320K |
- * |         32 |  5,117,641K |
+ * | Tree              | Lines     | --checkers | Memory used | K per line |
+ * |-------------------|----------:|-----------:|------------:|-----------:|
+ * | 2231b3fae3 Dec 15 | 2,413,958 |         16 |  3,496,484K |      1.448 |
+ * | 2231b3fae3 Dec 15 | 2,413,958 |         24 |  3,999,766K |      1.657 |
+ * | main a0f5d1afc5   | 2,828,601 |         16 |  4,191,755K |      1.482 |
+ * | main a0f5d1afc5   | 2,828,601 |         24 |  4,664,928K |      1.649 |
+ * | main a0f5d1afc5   | 2,828,601 |         25 |  4,749,659K |      1.679 |
  *
- * The 4 -> 32 slope is ~69,200K per checker, so the 4,900,000K ceiling holds at 16 checkers (~18% headroom over
- * the 16-checker reading) and grows 69,000K per checker above that (32 checkers: 6,004,000K, ~17% headroom).
- * Below 16 checkers the ceiling never drops under 4,900,000K. Program growth at a fixed checker count still fails.
+ * 17% more lines moved the 16-checker ratio 2%. The lines added in between cost 1.68K each, 13% above the reference
+ * ratio, so growth at that rate stays under the 18% headroom at any program size.
+ *
+ * `Lines` is the size measure because it is the same on every run of a tree. `Instantiations` moves with the checker
+ * count (11.2M at 16, 14.7M at 25) and reads 0 when an incremental run has nothing to re-check.
+ *
+ * Checker slope, measured on main b389ba2c75 (32-core pool node, median of 3): 3,179,772K at 4 checkers, 3,583,711K
+ * at 8, 4,136,818K at 16, 4,691,320K at 24, 5,117,641K at 32, or ~69,200K per checker. Below 16 checkers the ceiling
+ * stays at the 16-checker value.
  */
 export const TSC_BUDGET_BASELINE: Readonly<TscBudgetLimits> = Object.freeze({
-  baselineMemoryUsedKb: 2_500_000,
-  maxMemoryUsedKb: 4_900_000,
-  referenceCheckers: 16,
+  reference: Object.freeze({ memoryUsedKb: 4_191_755, lines: 2_828_601, checkers: 16 }),
+  headroomFactor: 1.18,
   memoryPerCheckerKb: 69_000,
   baselineTotalTimeSec: 25,
   maxTotalTimeSec: 120,
@@ -101,11 +106,11 @@ function matchFloat(text: string, re: RegExp): number | null {
   return Number.isFinite(n) ? n : null
 }
 
-/** Parse key metrics from `tsc --noEmit --extendedDiagnostics` (or `--diagnostics`, as the gate runs it) output. */
+/** Parse key metrics from `tsc --noEmit --diagnostics` output (native `--extendedDiagnostics` prints the same rows). */
 export function parseTscDiagnostics(output: string): TscDiagnostics {
   return {
     files: matchInt(output, /^\s*Files:\s*([\d,]+)\s*$/m),
-    linesOfTypeScript: matchInt(output, /^\s*Lines of TypeScript:\s*([\d,]+)\s*$/m),
+    lines: matchInt(output, /^\s*Lines:\s*([\d,]+)\s*$/m),
     instantiations: matchInt(output, /^\s*Instantiations:\s*([\d,]+)\s*$/m),
     memoryUsedKb: matchInt(output, /^\s*Memory used:\s*([\d,]+)K\s*$/m),
     programTimeSec: matchFloat(output, /^\s*Program time:\s*([0-9.]+)s\s*$/m),
@@ -119,16 +124,14 @@ function assertNever(value: never): never {
   throw new Error(`unhandled tsc checker run: ${JSON.stringify(value)}`)
 }
 
-/** Memory ceiling for one compiler run; null when a native run's checker count is not a positive integer. */
-export function tscMemoryCeilingKb(run: TscCheckerRun, limits: TscBudgetLimits): number | null {
+/** Checkers above the reference count; null when a native run's checker count is not a positive integer. */
+function extraCheckers(run: TscCheckerRun, limits: TscBudgetLimits): number | null {
   switch (run.kind) {
     case 'legacy':
-      return limits.maxMemoryUsedKb
-    case 'native': {
+      return 0
+    case 'native':
       if (!Number.isSafeInteger(run.checkers) || run.checkers < 1) return null
-      const extra = Math.max(0, run.checkers - limits.referenceCheckers)
-      return limits.maxMemoryUsedKb + extra * limits.memoryPerCheckerKb
-    }
+      return Math.max(0, run.checkers - limits.reference.checkers)
     default:
       return assertNever(run)
   }
@@ -145,37 +148,39 @@ function describeRun(run: TscCheckerRun): string {
   }
 }
 
-/** Evaluate parsed `tsc --extendedDiagnostics` output against monotone memory and wall-time ceilings. */
+/** Evaluate parsed `tsc --diagnostics` output against the per-line memory and wall-time ceilings. */
 export function evaluateTscBudget(
   diagnostics: TscDiagnostics,
   run: TscCheckerRun,
   overrides: Partial<TscBudgetLimits> = {},
 ): TscBudgetResult {
-  const limits: TscBudgetLimits = {
-    baselineMemoryUsedKb: overrides.baselineMemoryUsedKb ?? TSC_BUDGET_BASELINE.baselineMemoryUsedKb,
-    maxMemoryUsedKb: overrides.maxMemoryUsedKb ?? TSC_BUDGET_BASELINE.maxMemoryUsedKb,
-    referenceCheckers: overrides.referenceCheckers ?? TSC_BUDGET_BASELINE.referenceCheckers,
-    memoryPerCheckerKb: overrides.memoryPerCheckerKb ?? TSC_BUDGET_BASELINE.memoryPerCheckerKb,
-    baselineTotalTimeSec: overrides.baselineTotalTimeSec ?? TSC_BUDGET_BASELINE.baselineTotalTimeSec,
-    maxTotalTimeSec: overrides.maxTotalTimeSec ?? TSC_BUDGET_BASELINE.maxTotalTimeSec,
-  }
-  const memoryCeilingKb = tscMemoryCeilingKb(run, limits)
+  const limits: TscBudgetLimits = { ...TSC_BUDGET_BASELINE, ...overrides }
+  const { reference, headroomFactor, memoryPerCheckerKb } = limits
+  const { lines, memoryUsedKb } = diagnostics
+  const extra = extraCheckers(run, limits)
   const violations: string[] = []
-  if (memoryCeilingKb === null) {
+  if (extra === null) {
     violations.push(`native tsc run has no valid checker count (${JSON.stringify(run)})`)
   }
-  if (diagnostics.memoryUsedKb === null) {
-    violations.push('missing "Memory used: <N>K" line in tsc --extendedDiagnostics output')
-  } else if (memoryCeilingKb !== null && diagnostics.memoryUsedKb > memoryCeilingKb) {
-    const used = `${diagnostics.memoryUsedKb}K (${(diagnostics.memoryUsedKb / 1024).toFixed(0)} MiB)`
-    const ceiling = `${memoryCeilingKb}K (${(memoryCeilingKb / 1024).toFixed(0)} MiB @ ${describeRun(run)}`
-    const rule = `${limits.maxMemoryUsedKb}K + ${limits.memoryPerCheckerKb}K/checker above ${limits.referenceCheckers}`
+  if (!lines) {
+    violations.push('missing program size: no "Lines: <N>" line in tsc --diagnostics output, so no memory ceiling')
+  }
+  const memoryCeilingKb =
+    extra === null || !lines
+      ? null
+      : Math.round((lines * reference.memoryUsedKb * headroomFactor) / reference.lines) + extra * memoryPerCheckerKb
+  if (memoryUsedKb === null) {
+    violations.push('missing "Memory used: <N>K" line in tsc --diagnostics output')
+  } else if (memoryCeilingKb !== null && memoryUsedKb > memoryCeilingKb) {
+    const perLine = (reference.memoryUsedKb / reference.lines).toFixed(3)
     violations.push(
-      `tsc memoryUsedKb=${used} exceeds ceiling ${ceiling}; ${rule}; baseline ${limits.baselineMemoryUsedKb}K)`,
+      `tsc memoryUsedKb=${memoryUsedKb}K (${(memoryUsedKb / 1024).toFixed(0)} MiB) exceeds ceiling ` +
+        `${memoryCeilingKb}K (${(memoryCeilingKb / 1024).toFixed(0)} MiB @ ${lines} lines, ${describeRun(run)}); ` +
+        `${perLine}K/line x ${headroomFactor} + ${memoryPerCheckerKb}K/checker above ${reference.checkers}`,
     )
   }
   if (diagnostics.totalTimeSec === null) {
-    violations.push('missing "Total time: <N>s" line in tsc --extendedDiagnostics output')
+    violations.push('missing "Total time: <N>s" line in tsc --diagnostics output')
   } else if (diagnostics.totalTimeSec > limits.maxTotalTimeSec) {
     violations.push(
       `tsc totalTimeSec=${diagnostics.totalTimeSec.toFixed(2)}s exceeds ceiling ${limits.maxTotalTimeSec}s (baseline ${limits.baselineTotalTimeSec}s)`,
@@ -191,11 +196,13 @@ export function evaluateTscBudget(
 export function formatTscBudgetVerdict(result: TscBudgetResult): string {
   if (!result.ok) return `check-tsc-budget: FAIL — ${result.violations.join('; ')}`
   const { diagnostics, limits } = result
+  const usedKb = diagnostics.memoryUsedKb ?? 0
   const ceilingKb = result.memoryCeilingKb ?? 0
   const ceilingGib = (ceilingKb / 1024 / 1024).toFixed(1)
-  const memory = `memory=${diagnostics.memoryUsedKb}K <= ceiling ${ceilingGib} GiB (${ceilingKb}K) @ ${describeRun(result.run)}`
+  const margin = `margin ${(((ceilingKb - usedKb) / ceilingKb) * 100).toFixed(1)}% of ceiling`
+  const memory = `memory=${usedKb}K <= ceiling ${ceilingGib} GiB (${ceilingKb}K) @ ${describeRun(result.run)}, ${margin}`
   const time = `totalTime=${diagnostics.totalTimeSec?.toFixed(2)}s <= ${limits.maxTotalTimeSec}s`
-  const size = `files=${diagnostics.files ?? '?'}, tsLines=${diagnostics.linesOfTypeScript ?? '?'}`
+  const size = `files=${diagnostics.files ?? '?'}, lines=${diagnostics.lines ?? '?'}`
   return `check-tsc-budget: PASS (${memory}, ${time}, ${size})`
 }
 
@@ -278,7 +285,7 @@ function runCli(): void {
   } else {
     const localTsc = join(rootDir, 'node_modules/.bin/tsc')
     const cmd = existsSync(localTsc) ? localTsc : 'npx'
-    const tscArgs = ['--noEmit', '--extendedDiagnostics']
+    const tscArgs = ['--noEmit', '--diagnostics']
     if (checkerRun.kind === 'native') tscArgs.push('--checkers', String(checkerRun.checkers))
     const cmdArgs = existsSync(localTsc) ? tscArgs : ['tsc', ...tscArgs]
     const res = spawnSync(cmd, cmdArgs, {

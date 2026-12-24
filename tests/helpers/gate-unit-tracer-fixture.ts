@@ -71,7 +71,13 @@ export function twin(
       lane: 'twin',
       root,
       jobs: 1,
-      env: { KOVO_GATE_UNIT_CACHE: 'shadow', KOVO_CACHE_DIR: cache, KOVO_TMPDIR: scratch },
+      env: {
+        KOVO_GATE_UNIT_CACHE: 'shadow',
+        KOVO_CACHE_DIR: cache,
+        // Custody (the consult latch): unset, it is the host's live `~/.config/kovo`.
+        KOVO_DATA_DIR: join(scratch, `${name}-data`),
+        KOVO_TMPDIR: scratch,
+      },
       log: l => lines.push(l),
     })
     assert.ok(s)

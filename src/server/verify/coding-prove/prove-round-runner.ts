@@ -79,6 +79,7 @@ import {
   round2TimeoutNoteDetailOf,
   round2TransientTimeoutOf,
 } from './prove-round2-timeout-retry.ts'
+import { replaysWithoutObserve } from './prove-read-observe.ts'
 
 /** The run-scoped host state a proof round reads (owned by `CodingProveHost`). */
 export interface ProveRoundRunner {
@@ -292,6 +293,7 @@ async function runIsolatedRound(
  * racing the lease boundary, never the script's own) is replayed ONCE in a freshly acquired quiet window, and that
  * replay's kernel verdict is the round's. An upstream-cancelled run never replays, nor does a round the SC-4 dry check
  * proves would still reject on a quiet wire (`dry_quiesce_ineligible`: the replay could not change the verdict).
+ * A round rejected over its own non-read pre-probe `observe` is replayed once without it (`prove-read-observe.ts`).
  * A Round 2 after a confirmed Round 1 that ended on a transient timeout is retried once ({@link retryRound2OnTimeout}).
  */
 export async function runRoundInQuietWindow(
@@ -302,7 +304,12 @@ export async function runRoundInQuietWindow(
   timeoutMs: number,
   cancel: AbortSignal | null,
 ): Promise<ProveRoundAttempt> {
-  const settled = await quietWindowAttempt(runner, round, input, usedPlaintexts, timeoutMs, cancel)
+  const run = () => quietWindowAttempt(runner, round, input, usedPlaintexts, timeoutMs, cancel)
+  const first = await run()
+  const settled =
+    !cancel?.aborted && replaysWithoutObserve(runner.core, usedPlaintexts, first)
+      ? supersedeAttempt(first, await run())
+      : first
   const attempt =
     round === 2
       ? await retryRound2OnTimeout(runner, input, usedPlaintexts, cancel, settled)

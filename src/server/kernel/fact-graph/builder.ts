@@ -55,7 +55,7 @@ import { hostOrderOf } from '../support/host-window.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import { sseVetoLinkScan } from '../wire-event-leaves.ts'
 import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
-import { AUTH_DENIAL_CODE_KINDS } from '../../core/http/auth-denial-codes.ts'
+import { errorObjMatchesTypedCode } from './typed-error-code.ts'
 import {
   codecRequestBody,
   foldStatus,
@@ -78,6 +78,9 @@ import {
 } from '../support/evidence-binding-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
+import { readBodyJson } from '../support/json-leaves.ts'
+
+export { errorObjMatchesTypedCode }
 
 /** 2B-Pre-4k4 (C60): raw stamp custody; any stamp `hostOrderOf` refuses (one-sided, non-integer, `sent >= done`). */
 function hostOrderStampOf(sent: unknown, done: unknown): HostOrderStamp {
@@ -102,11 +105,6 @@ const JOB_STUB_STATUSES: ReadonlySet<string> = new Set(
 )
 const MASKED_VAL_RE =
   /^(?:[*•xX#]{3,}|\[?(?:redacted|masked|hidden|censored)\]?|<redacted>|\*{2,}[^*]{0,4}|[^*]{0,4}\*{3,})$/i
-const TYPED_NOT_FOUND_CODES: ReadonlySet<string> = new Set(
-  'NOT_FOUND RESOURCE_NOT_FOUND NOTFOUND'.split(' '),
-)
-const TYPED_DENIAL_NUMS: ReadonlySet<number> = new Set([401, 403, -32001, -32003])
-const TYPED_NOT_FOUND_NUMS: ReadonlySet<number> = new Set([404, 410, -32004])
 
 const normKey = (k: string): string => k.trim().toLowerCase().replace(/[_-]+/g, '')
 const normLower = (v: string | null | undefined): string | null =>
@@ -144,44 +142,20 @@ const hostMsOf = (startedAtMs: unknown, endedAtMs: unknown): FactExchange['hostM
     : null
 const isObj = (v: unknown): v is Record<string, unknown> =>
   Boolean(v && typeof v === 'object' && !Array.isArray(v))
-function parseJsonSafe(raw: string | null | undefined): unknown {
-  const t = typeof raw === 'string' ? raw.trim() : ''
-  if (t.length === 0 || t.length > MAX_JSON_PARSE_CHARS || (t[0] !== '{' && t[0] !== '['))
-    return undefined
-  try {
-    return JSON.parse(t) as unknown
-  } catch {
-    return undefined
-  }
-}
-/** Pure typed structured-error classifier (GraphQL / tRPC / JSON-RPC auth-denial and not-found codes). */
-export function errorObjMatchesTypedCode(
-  err: unknown,
-  want: 'denied' | 'not_found' | 'any' = 'any',
-): boolean {
-  if (!isObj(err)) return false
-  if (isObj(err.json)) return errorObjMatchesTypedCode(err.json, want)
-  const ext = isObj(err.extensions) ? err.extensions : undefined,
-    data = isObj(err.data) ? err.data : undefined,
-    extHttp = isObj(ext?.http) ? ext.http : undefined
-  const matchNum = (n: number): boolean =>
-    (want !== 'not_found' && TYPED_DENIAL_NUMS.has(n)) ||
-    (want !== 'denied' && TYPED_NOT_FOUND_NUMS.has(n))
-  const matchStr = (s: string): boolean =>
-    (want !== 'not_found' && Object.hasOwn(AUTH_DENIAL_CODE_KINDS, s)) ||
-    (want !== 'denied' && TYPED_NOT_FOUND_CODES.has(s))
-  const vals = [
-    ...[ext?.code, data?.code, err.code, err.type, data?.httpStatus],
-    ...[ext?.status, extHttp?.status, err.status, err.statusCode],
-  ]
-  return vals.some(raw => {
-    if (typeof raw === 'number' && Number.isFinite(raw)) return matchNum(raw)
-    if (typeof raw !== 'string') return false
-    const t = raw.trim()
-    return /^\d{3}$/.test(t)
-      ? matchNum(Number(t))
-      : matchStr(t.toUpperCase().replace(/[\s-]+/g, '_'))
-  })
+/**
+ * c60-2ad13e4832 / c60-2bed9d215f: the response JSON container of an exchange recorded without one, read through the
+ * sealed wire reading (`readBodyJson`): a repeated key, a broker cut mark or a malformed / cut document stays unread
+ * (`undefined`), never a last-wins `JSON.parse` fold. Only a container document within `MAX_JSON_PARSE_CHARS` reads.
+ */
+function sealedResponseJson(
+  body: string | null,
+  responseHeaders: Readonly<Record<string, string>>,
+): unknown {
+  if (body === null || body.trim().length > MAX_JSON_PARSE_CHARS) return undefined
+  const reading = readBodyJson({ body, responseHeaders })
+  return reading.kind === 'parsed' && reading.value !== null && typeof reading.value === 'object'
+    ? reading.value
+    : undefined
 }
 /** Return non-errored GraphQL root fields or null; polarity splits probe credit (substantive) from controls/vetoes (truncated). */
 export function gqlPartialSurvivingData(
@@ -475,7 +449,9 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   const requestWire = readRequestWireBody(requestBody, raw.requestJson)
   const requestJson = requestWireJson(requestWire, MAX_WIRE_BODY_CHARS)
   const responseJson =
-    raw.responseJson !== undefined ? raw.responseJson : parseJsonSafe(responseBody)
+    raw.responseJson !== undefined
+      ? raw.responseJson
+      : sealedResponseJson(responseBody, responseHeaders)
   const status = typeof raw.status === 'number' && Number.isFinite(raw.status) ? raw.status : null
   const reqIn = {
     origin,

@@ -22,6 +22,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { boundForkUniverse } from './helpers/fork-db-ports.ts'
 
 const LAB = { NODE_ENV: undefined, KOVO_LAB_ASSERT: '1' }
 const TEST = { NODE_ENV: 'test', KOVO_LAB_ASSERT: undefined }
@@ -139,7 +140,7 @@ describe('host seams', () => {
       }))
       const core = buildProveHostCore({
         ...proveHostTestPorts(evidence),
-        forkUniverse: { kind: 'bound', port },
+        forkUniverse: boundForkUniverse(port),
         runId: 'inv',
         targetOrigin: live,
         allowedOrigins: [live],

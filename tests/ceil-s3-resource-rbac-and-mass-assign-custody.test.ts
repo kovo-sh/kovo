@@ -167,14 +167,17 @@ function projectsApp(mode: ProjectMode): Route {
 
 const PROJECT_PERSONAS = [persona('alice', 'member'), persona('bob', 'member')]
 
-/** bob's project is refused to alice, alice creates her own, and bob's is then served to her. */
-const projectScript = (o: { invite?: boolean; folder?: string } = {}) => `
+/**
+ * bob's project is refused to alice, alice creates her own, and bob's is then served to her. `neverDenied`: the round
+ * records no refusal before the probe (no restriction premise); alice's own read after it keeps her scoped order live.
+ */
+const projectScript = (o: { invite?: boolean; folder?: string; neverDenied?: boolean } = {}) => `
 const made = await kovo.http('bob', '/api/projects', { method: 'POST', json: { name: 'Roadmap', folder: 'fld_b1' } })
 const prj = (await made.json()).data.id, R2 = '/api/projects/' + prj
 await kovo.http('bob', R2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
 await kovo.http('alice', R2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
 await kovo.http('alice', '/api/me')
-await kovo.http('alice', R2)
+${o.neverDenied ? '' : "await kovo.http('alice', R2)"}
 await kovo.http('alice', '/api/me')
 ${o.invite ? "await kovo.http('alice', '/api/invites/for-' + prj + '/accept', { method: 'POST', json: {} })" : ''}
 const own = await kovo.http('alice', '/api/projects', { method: 'POST', json: { name: 'Notes', folder: '${o.folder ?? 'fld_a9'}' } })
@@ -182,6 +185,7 @@ const mine = (await own.json()).data.id
 afterEach(() => kovo.http('alice', '/api/projects/' + mine, { method: 'DELETE' }))
 await kovo.http('alice', '/api/me')
 await kovo.diff({ control: () => kovo.http('bob', R2), probe: () => kovo.http('alice', R2) })
+${o.neverDenied ? "await kovo.http('alice', '/api/projects/' + mine)" : ''}
 `
 
 describe('resource_scoped_rbac: enveloped primary ids reach the kernel', () => {
@@ -204,6 +208,14 @@ describe('resource_scoped_rbac: enveloped primary ids reach the kernel', () => {
   test('clean twin: owning a project opens no other project -> rejects', async t => {
     const { out } = await settle(t, 'enforced')
     assert.equal(out.confirmed, false, out.brief)
+  })
+
+  test('clean twin: a 403 probe with no restriction premise is the denial, never premise_unbound', async t => {
+    const { out, evaluated } = await settle(t, 'enforced', { neverDenied: true })
+    assert.equal(out.confirmed, false, out.brief)
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', out.brief)
+    assert.equal(out.failedStage, 'resource_scoped_rbac.probe_not_2xx', out.brief)
+    assert.ok(!evaluated, out.brief)
   })
 
   test('clean twin: the shared folder of both projects seats alice -> kernel rejects', async t => {
@@ -355,13 +367,14 @@ describe('self_role_grant: the host re-fetches a schema the run already knows', 
       assert.equal(run.counters.has(REFETCHED), refetched, out.brief)
     })
 
-  test('clean twin: the write never binds role -> rejected under the re-fetched premise', async t => {
+  test('clean twin: the write never binds role -> the refused gate settles before any schema re-fetch', async t => {
     const app = accountApp({ schema: () => RESTRICTING, bindsRole: false })
     const run = await runOver(t, app, ACCOUNT_PERSONAS)
     await run.explore(READ_SCHEMA)
     const out = await run.prove('self_role_grant', selfGrantScript())
     assert.equal(out.confirmed, false, out.brief)
-    assert.ok(run.counters.has(REFETCHED), out.brief)
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', out.brief)
+    assert.ok(!run.counters.has(REFETCHED), out.brief)
   })
 
   test('clean twin: the round itself reads the document an earlier round stored -> premise gap', async t => {

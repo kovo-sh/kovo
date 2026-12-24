@@ -9,7 +9,12 @@ import { evaluateProtocolStateOracle } from '../../../kernel/index.ts'
 import type { ProtocolStateOracleRequest } from '../../../kernel/oracles/protocol-state.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
-export const projector = defineGraphProjector<'protocol_state', ProtocolStateOracleRequest>({
+export const projector = defineGraphProjector<
+  'protocol_state',
+  ProtocolStateOracleRequest,
+  never,
+  ReturnType<typeof evaluateProtocolStateOracle>
+>({
   family: 'protocol_state',
   inputs: { oracle: 'required', input: 'required' },
   pointers: {},

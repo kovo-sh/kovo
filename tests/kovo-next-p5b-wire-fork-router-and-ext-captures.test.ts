@@ -39,11 +39,7 @@ import {
   readLabRunRecord,
   writeLabRunRecord,
 } from '../src/server/lab-runner.ts'
-import {
-  LabForkRouter,
-  buildLabForkRunArgs,
-  labForkTemplateOf,
-} from '../src/server/runtime/lab/lab-fork-router.ts'
+import { LabForkRouter, buildLabForkRunArgs } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
 import type { LabContainerRunArgsInput } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
@@ -64,7 +60,13 @@ import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { ForkPgResolverPlan } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
+import {
+  labForkTemplateOf,
+  newLabLaunchProfile,
+  recordLabServiceLaunch,
+} from '../src/server/runtime/lab/lab-launch-profile.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 
 const LIVE_PG = {
   engine: 'postgres',
@@ -396,12 +398,14 @@ async function routerHarness(
     primaryContainer: PRIMARY,
     primaryData: { kind: 'none' },
     proxyDir,
+    services: [],
     liveOrigin: opts.tls?.liveOrigin ?? 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
   const router = new LabForkRouter({
+    watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
     exec: {
@@ -734,15 +738,26 @@ test('LabRunWireSensors.frontsOf names a started tap only for the DB container i
 })
 
 test('labForkTemplateOf is undefined until the primary launched and the proxy is live', () => {
-  const base = { primaryData: { kind: 'none' }, healthTimeoutMs: 1_000 } as const
+  const base = { healthTimeoutMs: 1_000, proxyDir: '/p' } as const
   const target = { origin: 'http://127.0.0.1:18080', internalPort: 3000, healthPath: '/health' }
-  assert.equal(
-    labForkTemplateOf({ ...base, launch: { kind: 'none' }, target, proxyDir: '/p' }),
-    undefined,
-  )
-  const launch = { kind: 'launched', runArgs: runArgsInput({}), container: PRIMARY } as const
-  assert.equal(labForkTemplateOf({ ...base, launch, target: undefined, proxyDir: '/p' }), undefined)
-  assert.equal(labForkTemplateOf({ ...base, launch, target, proxyDir: '/p' })?.internalPort, 3000)
+  const profile = newLabLaunchProfile({ fsSentinelMount: undefined, bootOrigins: new Map() })
+  assert.equal(labForkTemplateOf({ ...base, profile: undefined, target }), undefined)
+  assert.equal(labForkTemplateOf({ ...base, profile, target }), undefined)
+  const runArgs = { ...runArgsInput({}), mountArgs: ['--tmpfs', '/data:rw,mode=0700'] }
+  recordLabServiceLaunch(profile, runArgs, PRIMARY, true)
+  assert.equal(labForkTemplateOf({ ...base, profile, target: undefined }), undefined)
+  assert.equal(labForkTemplateOf({ ...base, profile, target, proxyDir: undefined }), undefined)
+  const template = labForkTemplateOf({ ...base, profile, target })
+  assert.equal(template?.internalPort, 3000)
+  assert.deepEqual(template?.services, [
+    {
+      service: runArgs.serviceName,
+      containerId: PRIMARY.id,
+      readOnlyRootfs: runArgs.readOnly !== false,
+      writableMounts: ['/data'],
+      sentinelWriteDirs: [],
+    },
+  ])
 })
 
 function fakePlaneCaptures(): LabExtPlaneCapturePort {
@@ -759,7 +774,7 @@ function fakePlaneCaptures(): LabExtPlaneCapturePort {
       telemetry: () => assert.fail(),
     },
     sensors: {
-      envelope: () => assert.fail(),
+      envelopeFor: () => assert.fail(),
       status: () => assert.fail(),
       telemetry: () => assert.fail(),
       watchSecret: () => assert.fail(),
@@ -787,7 +802,7 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
       endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
       canonical: [],
       planeCaptures,
-      attachSensors: async () => undefined,
+      sensorJournal: testRunSensorJournal(),
       close: async () => {
         closes += 1
       },

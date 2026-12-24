@@ -1,73 +1,70 @@
 /**
  * The session headers one browser sign-in keeps: its candidates per origin (`issued-session-headers.ts`), each proven by
- * replay (`issued-session-header-proof.ts`) against what the project's other accounts were issued.
+ * replay (`issued-session-header-proof.ts`) against this account's own earlier sign-in. That is the first half of a pair
+ * when there is one, else the stored session, which already knows the headers it qualified: a refresh whose values
+ * changed again takes one sign-in. No other persona's session is ever sent or written, and none is read here.
  */
-import { accountOf, sharedHeaderNames, type SignInPeers } from './issued-header-peers.ts'
-import { proveSessionHeaders, type UnprovenReason } from './issued-session-header-proof.ts'
+import type { MintedPersonaSession } from '../custody/vault.ts'
+import { heldHeaders } from '../custody/vault-header-custody.ts'
+import {
+  proveSessionHeaders,
+  type HeaderComparison,
+  type SessionHeaderProof,
+  type SessionHeaderProofInput,
+  type SignInGeneration,
+} from './issued-session-header-proof.ts'
 import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 
-type ProofInput = Parameters<typeof proveSessionHeaders>[0]
+/** Which sign-in of a login this is. There is no third: a second one always has what it needs to decide. */
+export type SignInPass =
+  | { readonly kind: 'first' }
+  | { readonly kind: 'second'; readonly first: SignInGeneration }
 
-interface SettledSessionHeaders {
-  /** The proven headers per origin; an origin that proved none is absent. */
-  readonly proven: ReadonlyMap<string, ReadonlyMap<string, string>>
-  /** Names per origin shown to be tenant context, for {@link SignInPeers.withdraw}. */
-  readonly context: ReadonlyMap<string, ReadonlySet<string>>
-  /** Why an origin proved none. */
-  readonly unproven: ReadonlyMap<string, UnprovenReason>
+export type ProvenOrigin = Exclude<SessionHeaderProof, { kind: 'needs_second_sign_in' }>
+
+export type IssuedHeaderProofs =
+  | { readonly kind: 'decided'; readonly byOrigin: ReadonlyMap<string, ProvenOrigin> }
+  | Extract<SessionHeaderProof, { kind: 'needs_second_sign_in' }>
+
+const lowerNames = (headers: Iterable<readonly [string, string]>): Map<string, string> =>
+  new Map([...headers].map(([name, value]) => [name.toLowerCase(), value]))
+
+function comparisonFor(
+  origin: string,
+  pass: SignInPass,
+  held: MintedPersonaSession | null,
+): HeaderComparison {
+  if (pass.kind === 'second')
+    return { kind: 'pair', values: lowerNames(pass.first.byOrigin.get(origin) ?? []) }
+  const companions = Object.entries(held?.headerCustody?.companions[origin] ?? {})
+  return {
+    kind: 'held',
+    values: lowerNames(held === null ? [] : (heldHeaders(held).get(origin) ?? [])),
+    companions: lowerNames(companions),
+  }
 }
 
-/**
- * Prove every origin's candidates. The returned `settle` reads the peers once more: call it with no `await` before the
- * session is written, so of two concurrent sign-ins the one that finishes last always sees the other's headers.
- */
+/** Prove every origin's candidates. One second sign-in serves all origins, so the first that needs it ends the pass. */
 export async function proveIssuedSessionHeaders(
-  input: Pick<ProofInput, 'deps' | 'identifier' | 'scope' | 'signal' | 'tenantId'> & {
-    readonly persona: string
+  input: Omit<SessionHeaderProofInput, 'candidates' | 'compared' | 'verifyUrl'> & {
     readonly candidates: ReadonlyMap<string, SessionHeaderCandidates>
-    readonly peers: SignInPeers
     readonly verifyUrl: URL | null
+    readonly pass: SignInPass
+    /** The persona's stored session, read only. */
+    readonly held: MintedPersonaSession | null
   },
-): Promise<() => SettledSessionHeaders> {
-  const { persona, candidates: byOrigin, peers, verifyUrl, ...shared } = input
-  const proofs: Array<
-    readonly [string, SessionHeaderCandidates, Awaited<ReturnType<typeof proveSessionHeaders>>]
-  > = []
+): Promise<IssuedHeaderProofs> {
+  const { candidates: byOrigin, verifyUrl, pass, held, ...shared } = input
+  const pages = [...(verifyUrl === null ? [] : [verifyUrl.href]), ...input.pages]
+  const proofs = new Map<string, ProvenOrigin>()
   for (const [origin, candidates] of byOrigin) {
     const proof = await proveSessionHeaders({
-      ...shared,
-      candidates,
-      peers: peers.issuedOn(origin),
+      ...{ ...shared, pages, candidates },
+      compared: comparisonFor(origin, pass, held),
       verifyUrl: verifyUrl?.origin === origin ? verifyUrl.href : null,
     })
-    proofs.push([origin, candidates, proof])
+    if (proof.kind === 'needs_second_sign_in') return proof
+    proofs.set(origin, proof)
   }
-  return () => {
-    const proven = new Map<string, ReadonlyMap<string, string>>()
-    const context = new Map<string, ReadonlySet<string>>()
-    const unproven = new Map<string, UnprovenReason>()
-    for (const [origin, candidates, proof] of proofs) {
-      const own = { account: accountOf(input.identifier), headers: candidates.headers }
-      const names = new Set([...proof.context, ...sharedHeaderNames(own, peers.issuedOn(origin))])
-      context.set(origin, names)
-      const kept = new Map(
-        proof.kind === 'proven' ? [...proof.headers].filter(([name]) => !names.has(name)) : [],
-      )
-      if (kept.size > 0) proven.set(origin, kept)
-      else unproven.set(origin, proof.kind === 'proven' ? 'tenant_context' : proof.reason)
-      const refused = [...candidates.headers.keys()].filter(name => !kept.has(name))
-      if (refused.length === 0) continue
-      console.info(
-        JSON.stringify({
-          type: 'auth.session_headers.unproven',
-          persona,
-          origin,
-          names: refused,
-          tenantContext: refused.filter(name => names.has(name)),
-          reason: proof.kind === 'proven' ? 'not_necessary' : proof.reason,
-        }),
-      )
-    }
-    return { proven, context, unproven }
-  }
+  return { kind: 'decided', byOrigin: proofs }
 }

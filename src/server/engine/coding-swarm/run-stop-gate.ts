@@ -196,10 +196,29 @@ export class RunStopGate {
   }
   /** Admission of new work: `false` from the first trip on, whether or not that trip aborted the running work. */
   open(): boolean {
-    if (this.first !== null || this.signal.aborted) return false
-    if (!this.withinBudget()) return this.stop('usd_budget')
+    const refusal = this.refusal()
+    switch (refusal) {
+      case null:
+        return true
+      case 'closed':
+        return false
+      case 'usd_budget':
+      case 'deadline':
+        return this.stop(refusal)
+      default:
+        return assertNever(refusal, 'AdmissionRefusal')
+    }
+  }
+  /** `open()` as a pure read: the same refusal, but it never trips the gate (a session's explore-row admission). */
+  admits(): boolean {
+    return this.refusal() === null
+  }
+  /** Why new work is refused now (`closed`: already tripped or aborted), `null` while admitted. Pure. */
+  private refusal(): 'closed' | 'usd_budget' | 'deadline' | null {
+    if (this.first !== null || this.signal.aborted) return 'closed'
+    if (!this.withinBudget()) return 'usd_budget'
     const deadline = this.deadlineMs()
-    return deadline !== null && this.runtime.wallNow() >= deadline ? this.stop('deadline') : true
+    return deadline !== null && this.runtime.wallNow() >= deadline ? 'deadline' : null
   }
   /** The live deadline (`cfg.deadlineMs` moves with every credited provider stall); `null` without one. */
   private deadlineMs(): number | null {

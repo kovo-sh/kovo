@@ -18,7 +18,6 @@ import { canonicalPersonaId } from './persona-aliases.ts'
 import { captureOn, liveOwnedRowsOf } from './prove-db-bracket-peer.ts'
 import {
   actorUnresolved,
-  boundSnapshotPort,
   hopRequestValues,
   hopSmallIntAddresses,
   norm,
@@ -26,6 +25,7 @@ import {
   requestCarriesCanary,
   signRoundDbRead,
 } from './prove-db-bracket-scope.ts'
+import { boundSnapshotPort } from './prove-db-universe-port.ts'
 import { grantClosureOf } from './prove-db-grant-closure.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { PreProbeHop } from './prove-pre-probe-arms.ts'
@@ -96,7 +96,7 @@ export async function preSeededTargetOf(
   scope: LiveScope,
   signal: AbortSignal,
 ): Promise<PreSeededTarget | null> {
-  const port = boundSnapshotPort(core)
+  const port = boundSnapshotPort(core, state)
   const values = hopRequestValues(hop)
   if (port === null || values === null) return null
   const addressed = hopAddressesOf(hop, values)

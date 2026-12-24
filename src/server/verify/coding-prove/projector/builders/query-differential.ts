@@ -1,0 +1,273 @@
+/**
+ * `query_differential` custody builder (`layer: verify`, synchronous, zero sends): the differential windows the host
+ * already recorded or replayed (`preparations/query-differential.ts`) -> the `query_differential` projector -> the
+ * untouched `observational_quotient` kernel adapter. The first six-arm window decides the round unless the kernel rejects
+ * it and confirms one of its fallbacks (an untried boolean style's window, or the host-randomized two-step
+ * `store -> trigger` schedule of a stored filter). The script's own return value is never consulted.
+ */
+import type { OrderEpochId } from '../../../../core/ports/kernel-host-ports.ts'
+import type {
+  FirstOrderQueryDiffRound,
+  QueryDiffExchange,
+  QueryDiffRound,
+  QueryDiffVulnClass,
+  StoredQueryDiffRound,
+} from '../../../../kernel/causal/adapters/observational-quotient-adapter.ts'
+import type {
+  QuotientArmName,
+  QuotientCanary,
+  RoundCanaries,
+  StoredSchedule,
+  StoredStep,
+} from '../../../../kernel/causal/effects/observational-quotient-effect.ts'
+import { assertNever } from '../../../../run-status.ts'
+import { queryDifferentialOutcomeOf } from '../../../inline/non-authz-dispatch.ts'
+import type { ProjectorSettle } from '../../oracle-module-contract.ts'
+import { toOutcomeOracleExchange } from '../../prove-exchange-views.ts'
+import type { ProveHostCore } from '../../prove-host-core.ts'
+import { roundHostOrder } from '../../prove-host-order.ts'
+import { settledKernelClass } from '../../prove-oracle-routing.ts'
+import {
+  pairCanaryWords,
+  type HostSixArmReplay,
+  type HostSixArmWindow,
+} from '../../prove-query-diff-replays.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
+import { inferPathTemplate, type RoundState } from '../../prove-round-state.ts'
+import { rejectedSettlement, relayCustodyOutcome } from '../../prove-terminal-evidence.ts'
+import { kernelClassUnresolved } from '../../support/kernel-class-unresolved.ts'
+import { projectLive } from '../live-settlement.ts'
+
+type Refusal = Extract<HostSixArmReplay, { readonly kind: 'refused' }>
+
+/** One window sent after the kernel rejected the first, named in the hint as `<label> -> <code>`. */
+export type QueryDiffFallback = { readonly label: string } & (
+  | Refusal
+  | { readonly kind: 'six_arm'; readonly window: HostSixArmWindow }
+  | { readonly kind: 'stored'; readonly schedule: StoredSchedule<RecordedRoundExchange> }
+)
+
+/** What the host holds of the round once every replay is recorded. */
+export type QueryDiffReplay =
+  /** The recorded arms never resolved to a base / true / false triple. */
+  | {
+      readonly kind: 'gap'
+      readonly path: string | undefined
+      readonly reasonCode: string
+      readonly hint: string
+      readonly failedStage: string
+    }
+  | (Refusal & { readonly path: string })
+  | {
+      readonly kind: 'windows'
+      readonly path: string
+      readonly first: HostSixArmWindow
+      readonly fallbacks: readonly QueryDiffFallback[]
+    }
+
+/** The kernel class domain of the query-differential settlement (exhaustive over the kernel type). */
+const QUERY_DIFF_CLASSES = {
+  sqli_boolean: true,
+  sqli_error: true,
+  nosqli: true,
+} as const satisfies Record<QueryDiffVulnClass, true>
+
+/** The kernel class the call names (`null`: none of this settlement's). */
+export const queryDiffClassOf = (
+  input: Parameters<typeof inferPathTemplate>[0],
+): QueryDiffVulnClass | null => settledKernelClass(input.oracle, input.mode, QUERY_DIFF_CLASSES)
+
+/**
+ * Entropy of one host `booleanPair` draw (`buildBooleanPairChallengeBase`: operands `lead x tail` / `lead y tail` over
+ * lead 1-9, x 0-9, y != x, a two-digit tail = 81,000 equiprobable draws).
+ */
+const BOOLEAN_PAIR_DRAW_BITS = Math.log2(9 * 10 * 9 * 100)
+const MODEL_SUPPLIED: QuotientCanary = Object.freeze({ kind: 'model_supplied' })
+
+/** The words whose position differs between a minted true / false operand (`a a b b` / `a b b a` -> `a b`). */
+function mintedCanary(trueText: string, falseText: string, entropyBits: number): QuotientCanary {
+  const words = pairCanaryWords(trueText, falseText)
+  return words.length > 0
+    ? { kind: 'host_minted', value: words.join(' '), entropyBits }
+    : MODEL_SUPPLIED
+}
+
+/**
+ * QA-C60-D6BF58B14D: a round's canary is the host record whose minted handles its true / false arms carry (the latest
+ * such mint: replays mint fresh records); arms carrying no host record are `model_supplied`, which the kernel rejects.
+ */
+function roundCanaryOf(
+  state: RoundState,
+  t: RecordedRoundExchange,
+  f: RecordedRoundExchange,
+): QuotientCanary {
+  const carries = (e: RecordedRoundExchange, ...hs: string[]) =>
+    hs.some(h => e.usedHandles.includes(h))
+  const bp = state.booleanPairs.findLast(r => carries(t, r.trueHandle) && carries(f, r.falseHandle))
+  if (bp) return mintedCanary(bp.pair.trueSuffix, bp.pair.falseSuffix, BOOLEAN_PAIR_DRAW_BITS)
+  const ops = state.booleanOperands.findLast(
+    r => carries(t, r.aHandle, r.bEqualHandle) && carries(f, r.aHandle, r.bUnequalHandle),
+  )
+  return ops ? mintedCanary(ops.bEqualValue, ops.bUnequalValue, ops.entropyBits) : MODEL_SUPPLIED
+}
+
+/** The host-minted canaries of the four ABBA arms' two rounds (`round_1` = `true_1 / false_1`). */
+const roundCanariesOf = (
+  state: RoundState,
+  arms: readonly RecordedRoundExchange[],
+): RoundCanaries => ({
+  round_1: roundCanaryOf(state, arms[0]!, arms[1]!),
+  round_2: roundCanaryOf(state, arms[2]!, arms[3]!),
+})
+
+const ARM_NAMES: readonly QuotientArmName[] = [
+  'base_1',
+  'base_2',
+  'true_1',
+  'false_1',
+  'true_2',
+  'false_2',
+]
+
+const REFUSED_HINT =
+  'the settled arms carry no host-minted operand record, so the host replays no fresh six-arm window: ' +
+  're-send the arms with booleanPair / booleanOperands handles'
+
+/**
+ * Seals one exchange for the kernel: its raw wire planes and its host order stamp on the round counter
+ * (`prove-host-order.ts`, one round epoch; never dispatched by this round = `unstamped`).
+ */
+function exchangeSealer(
+  core: ProveHostCore,
+  state: RoundState,
+): (ex: RecordedRoundExchange) => QueryDiffExchange {
+  const epoch = `round-host-order:${core.runId}:${state.round}` as OrderEpochId
+  return ex => {
+    const { sentOrder, doneOrder } = roundHostOrder(state, ex.exchangeId)
+    const { seq: _seq, ...wire } = toOutcomeOracleExchange(ex)
+    return {
+      ...wire,
+      stamp:
+        sentOrder === null || doneOrder === null
+          ? { kind: 'unstamped' }
+          : {
+              kind: 'stamped',
+              span: { orderEpochId: epoch, startOrder: sentOrder, endOrder: doneOrder },
+            },
+    }
+  }
+}
+
+/**
+ * Seals one six-arm window: each arm (`exchangeSealer`) and the arms' host-minted round canaries (`roundCanaryOf`).
+ * The kernel decodes, resolves the slot and judges every rule itself.
+ */
+export function sealSixArmRound(
+  core: ProveHostCore,
+  state: RoundState,
+  vulnClass: QueryDiffVulnClass,
+  w: HostSixArmWindow,
+): FirstOrderQueryDiffRound {
+  const seal = exchangeSealer(core, state)
+  return {
+    vulnClass,
+    arms: Object.fromEntries(
+      ARM_NAMES.map(n => [n, seal(w[n])]),
+    ) as FirstOrderQueryDiffRound['arms'],
+    roundCanaries: roundCanariesOf(state, [w.true_1, w.false_1, w.true_2, w.false_2]),
+  }
+}
+
+/**
+ * Seals one host-randomized stored schedule: every store and trigger (`exchangeSealer`), the host's
+ * `scheduleCustody`, and pair `k`'s canary from the mint record its adjacent stores `injected[2k]` /
+ * `injected[2k + 1]` carry (the true one first to `roundCanaryOf`).
+ */
+function sealStoredRound(
+  core: ProveHostCore,
+  state: RoundState,
+  vulnClass: QueryDiffVulnClass,
+  s: StoredSchedule<RecordedRoundExchange>,
+): StoredQueryDiffRound {
+  const seal = exchangeSealer(core, state)
+  const step = (x: StoredStep<RecordedRoundExchange>): StoredStep<QueryDiffExchange> => ({
+    store: seal(x.store),
+    trigger: seal(x.trigger),
+  })
+  const pairs = Array.from(
+    { length: Math.floor(s.injected.length / 2) },
+    (_, k) => [s.injected[2 * k]!, s.injected[2 * k + 1]!] as const,
+  )
+  return {
+    vulnClass,
+    order: 'store_then_trigger',
+    scheduleCustody: s.scheduleCustody,
+    baselines: [step(s.baselines[0]), step(s.baselines[1])],
+    injected: s.injected.map(x => ({ polarity: x.polarity, ...step(x) })),
+    pairCanaries: pairs.map(([a, b]) => {
+      if (a.polarity === b.polarity) return MODEL_SUPPLIED
+      const [t, f] = a.polarity === 'true' ? [a, b] : [b, a]
+      return roundCanaryOf(state, t.store, f.store)
+    }),
+  }
+}
+
+/** Every exchange a round cites, in window order (a stored round: each store, then its trigger; a containment: the probe). */
+const citedIdsOf = (round: QueryDiffRound): readonly string[] =>
+  'arms' in round
+    ? ARM_NAMES.map(n => round.arms[n].exchangeId)
+    : 'kind' in round
+      ? [round.probe.exchangeId]
+      : [...round.baselines, ...round.injected].flatMap(x => [
+          x.store.exchangeId,
+          x.trigger.exchangeId,
+        ])
+
+export const settle: ProjectorSettle = ({ core, state, input, prepared }) => {
+  const vulnClass = queryDiffClassOf(input)
+  if (vulnClass === null)
+    return kernelClassUnresolved(
+      input,
+      inferPathTemplate(input, state.exchanges),
+      QUERY_DIFF_CLASSES,
+    )
+  if (prepared.kind !== 'query_differential')
+    throw new Error(`query_differential settled without its host windows (${prepared.kind})`)
+  const { replay } = prepared
+  if (replay.kind === 'gap')
+    return rejectedSettlement(replay.path, replay.reasonCode, replay.hint, replay.failedStage)
+  if (replay.kind === 'refused') return rejectedSettlement(replay.path, replay.reason, REFUSED_HINT)
+
+  const judge = (round: QueryDiffRound) => ({
+    exchangeIds: citedIdsOf(round),
+    out: queryDifferentialOutcomeOf(projectLive(core, 'query_differential', { round })),
+  })
+  const judgeFallback = (f: Exclude<QueryDiffFallback, Refusal>) => {
+    switch (f.kind) {
+      case 'six_arm':
+        return judge(sealSixArmRound(core, state, vulnClass, f.window))
+      case 'stored':
+        return judge(sealStoredRound(core, state, vulnClass, f.schedule))
+      default:
+        return assertNever(f, 'query_differential fallback')
+    }
+  }
+  let settled = judge(sealSixArmRound(core, state, vulnClass, replay.first))
+  const notes: string[] = []
+  for (const f of replay.fallbacks) {
+    if (settled.out.confirmed) break
+    if (f.kind === 'refused') {
+      notes.push(`${f.label} -> ${f.reason}`)
+      continue
+    }
+    const judged = judgeFallback(f)
+    notes.push(`${f.label} -> ${judged.out.reasonCode}`)
+    if (judged.out.confirmed) settled = judged
+  }
+  const { exchangeIds, out } = settled
+  core.onCounter?.(`coding_prove.query_differential.observational_quotient.${out.reasonCode}`)
+  const replayNote =
+    notes.length > 0 ? `; host replayed untried boolean styles: ${notes.join(', ')}` : ''
+  const receipt = { vulnClass, witnessId: out.witnessId, exchangeIds }
+  return relayCustodyOutcome(out, replay.path, receipt, `${out.reason}${replayNote}`)
+}

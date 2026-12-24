@@ -39,6 +39,7 @@ import {
   type LabelPermutation,
 } from '../../src/server/verify/policy-corroboration/verdict.ts'
 import {
+  g4ObservedDenialsOf,
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
@@ -83,7 +84,7 @@ async function scenariosOf(cases: readonly G4Case[]): Promise<Scenario[]> {
         snapshot: snapshotOf.get(item.id)!,
         secrets: [],
         draw,
-        observedDenials: [], // fixture items record no broker exchanges
+        observedDenials: g4ObservedDenialsOf(item),
         personaLabelOf: () => null, // fixture items carry no operator persona labels
       })
       const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)

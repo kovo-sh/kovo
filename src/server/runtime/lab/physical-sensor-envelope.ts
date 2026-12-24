@@ -3,7 +3,8 @@
  * mock HTTP / webhook sink journals, and every watched exec / open / metadata connect the host eBPF collector
  * (`lab-ebpf-sensor-collector.ts`) observes becomes one {@link LabPhysicalSensorRecord} in ONE shared journal, so
  * `hostOrder` is a single strictly monotonic host order across every sensor (a blind command execution orders
- * against a webhook). A sensor that loses observations records a gap, which truncates the envelope like an eviction.
+ * against a webhook). A sensor that loses observations records a gap, which truncates its own kind like an eviction.
+ * Status is per kind (`envelopeFor(kind)`): one kind's truncation never poisons another kind's envelope or silence.
  *
  * Bounds: every sensor kind has its own {@link CaptureRing}, each charged with the operator capture budget (itself
  * validated against the registered `CAPTURED_WIRE_VAULT_MAX_BYTES` ceiling), so a flood of one kind never evicts
@@ -31,7 +32,7 @@ import {
   type LabSensorRecordBase,
   type OrderEpochId,
   type SensorCaptureStatus,
-  type SensorFactEnvelope,
+  type SensorKindEnvelope,
   type SensorSilenceControl,
   type SignedSensorFactEnvelope,
 } from '../../core/ports/kernel-host-ports.ts'
@@ -93,6 +94,19 @@ export function createHostOrderClock(runtime: HostRuntime): HostOrderClock {
 type SensorRings = {
   readonly [K in LabPhysicalSensorKind]: CaptureRing<LabPhysicalSensorRecord>
 }
+
+const SENSOR_KINDS: { readonly [K in LabPhysicalSensorKind]: K } = {
+  smtp_delivery: 'smtp_delivery',
+  webhook_delivery: 'webhook_delivery',
+  vfs_access: 'vfs_access',
+  db_wire_ast: 'db_wire_ast',
+  net_sinkhole: 'net_sinkhole',
+  host_exec_observer: 'host_exec_observer',
+}
+/** Every physical sensor kind, each with its own ring, status and envelope (compile-time exhaustive). */
+export const LAB_PHYSICAL_SENSOR_KINDS: readonly LabPhysicalSensorKind[] = Object.freeze(
+  Object.values(SENSOR_KINDS),
+)
 
 let processClock: HostOrderClock | null = null
 
@@ -224,42 +238,36 @@ export class LabPhysicalSensorJournal {
   }
 
   /**
-   * Capture status of one sensor kind, or of the whole journal (`any`: truncated once any kind is). Sticky: one
-   * eviction, tombstone collapse, oversize drop or sensor gap truncates that kind for good, and no other kind.
+   * Capture status of one sensor kind. Sticky: one eviction, tombstone collapse, oversize drop or sensor gap truncates
+   * that kind for good, and no other kind (a truncated DB wire tap never poisons the exec observer's silence).
    */
-  status(scope: LabPhysicalSensorKind | 'any' = 'any'): SensorCaptureStatus {
-    if (scope === 'any') {
-      const kinds = Object.keys(this.#rings) as LabPhysicalSensorKind[]
-      return kinds.some(kind => this.status(kind) === 'truncated') ? 'truncated' : 'complete'
-    }
-    const t = this.#rings[scope].telemetry()
+  status(kind: LabPhysicalSensorKind): SensorCaptureStatus {
+    const t = this.#rings[kind].telemetry()
     const lost = t.evictedEntries + t.tombstonesCollapsed + t.rejectedOversize
-    return lost > 0 || this.#gapped.has(scope) ? 'truncated' : 'complete'
+    return lost > 0 || this.#gapped.has(kind) ? 'truncated' : 'complete'
   }
 
-  /**
-   * Host-only: every retained record of every kind (host order) under the journal's epoch. Its one status covers all
-   * kinds, so it is `truncated` once any kind is; a single-kind reader asks {@link status} for that kind.
-   */
-  envelope(): SensorFactEnvelope {
-    const records = Object.values(this.#rings)
-      .flatMap(ring => ring.query(() => true, null))
-      .sort((a, b) => a.hostOrder - b.hostOrder)
-    return Object.freeze({ orderEpochId: this.orderEpochId, status: this.status(), records })
+  /** Host-only: one sensor kind's retained records (host order) under the journal's epoch, with that kind's status. */
+  envelopeFor<K extends LabPhysicalSensorKind>(kind: K): SensorKindEnvelope<K> {
+    const isKind = (
+      r: LabPhysicalSensorRecord,
+    ): r is Extract<LabPhysicalSensorRecord, { kind: K }> => r.kind === kind
+    const records = this.#rings[kind].query(() => true, null).filter(isKind)
+    return Object.freeze({
+      orderEpochId: this.orderEpochId,
+      sensor: kind,
+      status: this.status(kind),
+      records,
+    })
   }
 
-  /** Host-only: the digest-only envelope sealed with the host signing key. */
-  seal(signingKey: string): SignedSensorFactEnvelope {
-    return signSensorFactEnvelope(this.envelope(), signingKey)
+  /** Host-only: one kind's digest-only envelope sealed with the host signing key. */
+  seal(kind: LabPhysicalSensorKind, signingKey: string): SignedSensorFactEnvelope {
+    return signSensorFactEnvelope(this.envelopeFor(kind), signingKey)
   }
 
   /** Host-only: silence control over one sensor kind's own capture; truncated or unread is never `silent`. */
   silenceControl(sensor: LabPhysicalSensorKind, watchedSecretDigest: string): SensorSilenceControl {
-    const own: SensorFactEnvelope = {
-      orderEpochId: this.orderEpochId,
-      status: this.status(sensor),
-      records: this.#rings[sensor].query(() => true, null),
-    }
-    return sensorSilenceControl(own, sensor, watchedSecretDigest)
+    return sensorSilenceControl(this.envelopeFor(sensor), watchedSecretDigest)
   }
 }

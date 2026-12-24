@@ -4,8 +4,8 @@
  *   (a) `recordHop` sights a prove round's tapped hops (a `GET / -> 302 -> GET /signin -> 200` redirect chain
  *       included) as plain sightings: the anonymous redirect-followed `200` surfaces in `unprovedLive2xxOps`, while only
  *       the settled target operation is retired (never the incidental hops);
- *   (b) `inferDominantMountPrefix`: one strictly dominant prefix with >= 3 matches, `null` on a tie, on fewer than 3
- *       matches, and when a declared-spec route itself spells the prefix;
+ *   (b) `inferDominantMountPrefix`: one strictly dominant prefix with >= 2 matches, `null` on a tie, on a single
+ *       match, and when a declared-spec route itself spells the prefix;
  *   (c) unprobed declared-spec routes are listed under the inferred live mount, deduplicated against the mounted wire
  *       spelling of the same operation, in `unprobedRoutes` and `unprobedWriteRoutes`.
  */
@@ -125,16 +125,15 @@ const MAP = new Set([
 ])
 
 describe('inferDominantMountPrefix', () => {
-  test('a single prefix explaining >= 3 distinct mounted shapes wins', () => {
+  test('a single prefix explaining several distinct mounted shapes wins', () => {
     const mounted = ['GET /ctx/api/v1/items', 'GET /ctx/api/v1/items/{id}', 'GET /ctx/api/v1/users']
     assert.equal(inferDominantMountPrefix(mounted, MAP), '/ctx')
   })
 
-  test('fewer than 3 matches is null', () => {
-    assert.equal(
-      inferDominantMountPrefix(['GET /ctx/api/v1/items', 'GET /ctx/api/v1/users'], MAP),
-      null,
-    )
+  test('two corroborating matches are a mount; a single match is null', () => {
+    const two = ['GET /ctx/api/v1/items', 'GET /ctx/api/v1/users']
+    assert.equal(inferDominantMountPrefix(two, MAP), '/ctx')
+    assert.equal(inferDominantMountPrefix(two.slice(0, 1), MAP), null)
   })
 
   test('a tie between two prefixes is null', () => {
@@ -213,7 +212,9 @@ describe('declared-spec routes are projected onto the inferred live mount', () =
     assert.deepEqual(gap, {
       kind: 'no_write_sibling',
       op: 'GET /ctx/api/v1/items/:id',
+      liveExemplar: '/ctx/api/v1/items/9',
       unsentWriteSiblings: ['DELETE /ctx/api/v1/items/{id}'],
+      sentAs: [],
     })
   })
 })

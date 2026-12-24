@@ -9,9 +9,10 @@ import { shellQuote } from './user-command.mjs'
  *   the Stripe price and subscription status, their ids, and whether the app accepted the webhooks about it
  * @typedef {{ id: string, handle: string, roleLabel: string, tenantRef: string | null, privilege: string | null,
  *   entitlement: PersonaEntitlement | null, authKind: string, adapter: string | null, originAllowlist: string[],
- *   accountKey: string | null, verifyPath: string | null, signIn: PersonaSignIn }} PersonaView
+ *   signInWith: 'email' | 'username' | null, accountKey: string | null, verifyPath: string | null, signIn: PersonaSignIn }} PersonaView
  *   `adapter` is the stored login adapter (`browser_session`, `json`, `imported`), null for cookie/bearer/header;
- *   `accountKey` is a SHA-256 digest of the account the persona signs in as (its normalized sign-in email), null when the
+ *   `signInWith` is the name a login persona types into the sign-in field; `accountKey` is a SHA-256 digest of the account
+ *   it signs in as (its normalized sign-in email, or its exact username); both are null when the
  *   server holds no sign-in identity for it (cookie, bearer, header and captured-session personas); `verifyPath` is the
  *   path the server checks it on at its first origin, null for the app root
  * @typedef {{ state: 'untested' } | { state: 'working', path: string, accountKeys: string[] }
@@ -37,7 +38,7 @@ import { shellQuote } from './user-command.mjs'
  */
 
 /**
- * The secret-free view of one persona the server returned (`PublicPersona`): never credentials or login emails.
+ * The secret-free view of one persona the server returned (`PublicPersona`): never credentials, login emails or usernames.
  * @param {any} p @returns {PersonaView}
  */
 export function personaView(p) {
@@ -51,7 +52,7 @@ export function personaView(p) {
     authKind: String(p?.authKind ?? ''),
     adapter: typeof p?.loginConfig?.adapter === 'string' ? p.loginConfig.adapter : null,
     originAllowlist: Array.isArray(p?.originAllowlist) ? p.originAllowlist.map(String) : [],
-    accountKey: accountKey(p),
+    ...signInNameOf(p),
     verifyPath: verifyPathOf(p),
     signIn: signInOf(p?.signInCheck),
   }
@@ -76,14 +77,21 @@ function signInOf(check) {
 }
 
 /**
- * Digest of a login persona's sign-in email, else null. Compared without case or surrounding whitespace: apps sign
- * `ADA@x.test` in as `ada@x.test`, so the spelling never makes a second account.
- * @param {any} p
+ * What a login persona signs in with, and the digest of that name (nulls for a persona that types none). An email is
+ * compared without case or surrounding whitespace: apps sign `ADA@x.test` in as `ada@x.test`, so the spelling never makes
+ * a second account. A username is compared exactly: `Ada` and `ada` may be two users. A persona stored without the kind
+ * (a username once had to go in `--email`) signs in by email only when its name has an `@` (`personaSignsInWith` in
+ * `src/domain/persona.ts`).
+ * @param {any} p @returns {Pick<PersonaView, 'signInWith' | 'accountKey'>}
  */
-function accountKey(p) {
-  const email = p?.authKind === 'login' ? p?.loginConfig?.email : undefined
-  const identity = typeof email === 'string' ? email.trim().toLowerCase() : ''
-  return identity ? createHash('sha256').update(identity).digest('hex') : null
+function signInNameOf(p) {
+  const stored = p?.authKind === 'login' ? p?.loginConfig?.email : undefined
+  const name = typeof stored === 'string' ? stored.trim() : ''
+  if (name === '') return { signInWith: null, accountKey: null }
+  const saved = p.loginConfig.signInWith
+  const signInWith = saved === 'email' || saved === 'username' ? saved : name.includes('@') ? 'email' : 'username'
+  const identity = signInWith === 'email' ? name.toLowerCase() : name
+  return { signInWith, accountKey: createHash('sha256').update(identity).digest('hex') }
 }
 
 /** @param {any} detail `projectData()` result, or null for a project that does not exist yet @returns {PersonaView[]} */
@@ -275,7 +283,8 @@ function notWorkingOf(p, projectId) {
 /** What makes two personas one account, by the key they share. @param {string} key */
 export function sharedIdentity(key) {
   if (key.startsWith('credential:')) return 'the same credential'
-  return key.startsWith('user:') ? 'the same user id on the checked page' : 'one sign-in email'
+  if (key.startsWith('user:')) return 'the same user id on the checked page'
+  return key.startsWith('username:') ? 'one sign-in username' : 'one sign-in email'
 }
 
 /**
@@ -288,7 +297,7 @@ export function sharedIdentity(key) {
 /** @param {PersonaView} p @param {SentKeys} sent @returns {string[]} */
 function accountKeysOf(p, sent) {
   return [
-    ...(p.accountKey === null ? [] : [`email:${p.accountKey}`]),
+    ...(p.accountKey === null ? [] : [`${p.signInWith}:${p.accountKey}`]),
     ...(p.signIn.state === 'working' ? p.signIn.accountKeys : []),
     ...(sent[p.id] === undefined ? [] : [sent[p.id]]),
   ]
@@ -314,10 +323,10 @@ export function accountGroups(personas, sent = {}) {
 }
 
 /**
- * Which personas are one account: two that share an identity key (the normalized sign-in email, the credential Kovo sent or
- * the user id the checked page answered, never a name) are one account however many handles or tenants it is added
- * under; only one of them counts, a working one first. A persona with neither a sign-in email nor an attested user id
- * cannot be told apart, so a set holding one says so instead of claiming distinct accounts.
+ * Which personas are one account: two that share an identity key (the normalized sign-in email, the exact username, the
+ * credential Kovo sent or the user id the checked page answered, never a name) are one account however many handles or tenants it is added
+ * under; only one of them counts, a working one first. A persona with no sign-in name and no attested user id
+ * cannot be told apart (two tokens may be one user's), so a set holding one says so instead of claiming distinct accounts.
  * @param {PersonaView[]} personas @param {SentKeys} sent
  * @returns {{ duplicates: string[][], unconfirmed: string[], distinct: PersonaView[], repeated: string[],
  *   unconfirmedNote: string }} `repeated`: one clause per account with several handles
@@ -334,7 +343,8 @@ function distinctAccounts(personas, sent) {
   const unconfirmedNote = unconfirmed.length === 0
     ? ''
     : `Coverage could not confirm that ${unconfirmed.join(', ')} ${unconfirmed.length > 1 ? 'are' : 'is a'} `
-      + `distinct account${unconfirmed.length > 1 ? 's' : ''} (no sign-in email or user id): make sure each persona is a different user.`
+      + `distinct account${unconfirmed.length > 1 ? 's' : ''} (no sign-in email, username or user id): make sure each persona is a different user. A check on the page or API that `
+      + `answers the signed-in user's own JSON record confirms it (kovo persona test <handle> --verify-path <path>).`
   return {
     duplicates: repeats.map(handles), unconfirmed, distinct: personas.filter(p => counted.has(p.id)), repeated, unconfirmedNote,
   }

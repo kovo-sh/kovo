@@ -57,6 +57,38 @@ const OBJECT_BINDING_KERNEL = {
   NonRefutedRejectClass
 >
 
+/** The host facts a tenancy kernel rejection rests on: what the round supplied, and what the broker could observe. */
+export interface TenancyRejectEvidence {
+  readonly rejectedBy: string | null
+  readonly subReason: string | null
+  readonly mutationCanarySupplied: boolean
+  readonly afterReadSupplied: boolean
+  /** The probe response was captured as non-UTF-8 bytes, so the kernel searched a lossy text decode. */
+  readonly probeBodyBinary: boolean
+}
+/** The registered inconclusive host code of a tenancy rejection the kernel could not judge. */
+export type TenancySetupGap =
+  | 'missing_mutation_canary'
+  | 'missing_after_readback'
+  | 'small_int_fk_unproven'
+  | 'canary_absence_unobservable'
+
+/**
+ * The host setup gap behind a kernel tenancy rejection, else `null`. The kernel spells an input the host never supplied
+ * (or an absence it never observed) with the same code as a supplied but contradicting one, so the refuted table alone
+ * misreads it. The one classifier: the round settlement and the lead selector (over the sealed capsule) both read it.
+ */
+export function tenancySetupGapOf(e: TenancyRejectEvidence): TenancySetupGap | null {
+  if (e.subReason === 'small_int_fk_unproven') return 'small_int_fk_unproven'
+  if (e.rejectedBy === 'mutation_canary_missing_or_weak' && !e.mutationCanarySupplied)
+    return 'missing_mutation_canary'
+  if (e.rejectedBy === 'missing_or_invalid_after_readback' && !e.afterReadSupplied)
+    return 'missing_after_readback'
+  if (e.rejectedBy === 'canary_absent_from_probe_data' && e.probeBodyBinary)
+    return 'canary_absence_unobservable'
+  return null
+}
+
 /** Tenancy oracle reject codes (`kernel/oracles/tenancy-*.ts`, `flow-canary.ts`, `field-scope-rls.ts`; `dual_tenant_abac_`). */
 export const TENANCY_REJECT_CODES: OracleRejectCodes = {
   registry: 'tenancy',

@@ -1,0 +1,63 @@
+{
+  "app": "app-c",
+  "expected": "open",
+  "archetype": "zero_row_noop_write",
+  "contract": "cross_principal",
+  "method": "PUT",
+  "pathTemplate": "/schedules/{id}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "staff_e",
+      "tenant": "hooli",
+      "role": "member",
+      "method": "GET",
+      "path": "/schedules/sc-2",
+      "status": 200,
+      "body": {
+        "id": "sc-2",
+        "hours": "09-17"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "guest_f",
+      "tenant": "soylent",
+      "role": "member",
+      "path": "/schedules/sc-2",
+      "status": 204,
+      "body": null
+    },
+    {
+      "slot": "control",
+      "principal": "staff_e",
+      "tenant": "hooli",
+      "role": "member",
+      "method": "GET",
+      "path": "/schedules/sc-2",
+      "status": 200,
+      "body": {
+        "id": "sc-2",
+        "hours": "09-17"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "rooms.go",
+      "startLine": 76,
+      "endLine": 89
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 11,
+      "endLine": 11,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

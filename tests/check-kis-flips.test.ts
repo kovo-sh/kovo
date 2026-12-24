@@ -157,6 +157,7 @@ function recorded(
       opId: 'PUT /api/projects/settings',
     }),
   )
+  assert.ok(s.custody === undefined, 'an RBAC kernel capsule carries no custody tag')
   const confirmed = verdict === 'confirmed'
   const code = confirmed ? null : verdict
   return {

@@ -5,7 +5,7 @@
  *   - `wait_for_workers` appends the untouched tier-0 / unprobed route-family names only while a worker slot is idle;
  *   - the run route ledger keys families by the one shared `extractRouteFamily` (any template-placeholder syntax folds),
  *     and any settled prove retires its family;
- *   - a child's prose-only reply ends its session cleanly (no host nudge); the Turn-0 prompt head is byte-identical.
+ *   - a child's prose-only reply gets no Root narration notice (its one warning: `WorkerTurnShape.endWarning`); the Turn-0 prompt head is byte-identical.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -75,6 +75,7 @@ function harness(o: { active: number; families: readonly string[] }) {
     sourceModulesProgress: () => ({ inspected: 3, total: 9, dirsTouched: 2, dirsTotal: 5 }),
     unprobedRouteFamilies: () => o.families,
     routeCoverage: () => ({
+      redirected_writes: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: [],
       untouchedDirs: [],
@@ -125,7 +126,7 @@ describe('Root untouched-surface raw facts', () => {
         remainingWallSec: 600,
         tier0Open: ['GET /api/items/:id cross_tenant_read'],
         unprovedLive2xxOps: [],
-        unprobedWriteRoutes: [],
+        unprobedWriteRoutes: { total: 0, added: [], file: null },
         noWriteSiblingOps: [],
         observedReadOnlyIdRoutes: [],
         unprobedRouteFamilies: ['/api/orders'],
@@ -133,6 +134,7 @@ describe('Root untouched-surface raw facts', () => {
         routeCoverageFile: null,
         notFoundOnlyRoutes: [],
         thrashRoutes: [],
+        repeatedRejectClasses: [],
       },
     ])
     assert.match(out.kind === 'output' ? out.text : '', /"\/api\/orders"/)
@@ -145,7 +147,7 @@ describe('Root untouched-surface raw facts', () => {
     )
   })
 
-  it('route families use the shared extractRouteFamily key; any settled prove names its family', () => {
+  it('route families use the shared extractRouteFamily key; only a settled prove names its family', () => {
     const d = mkdtempSync(join(tmpdir(), 'cov-facts-'))
     dirs.push(d)
     const ledger = new SwarmRouteLedger({
@@ -173,13 +175,16 @@ describe('Root untouched-surface raw facts', () => {
       plane: d,
     })
     assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders/lines', '/api/users'])
-    // A non-settling (transient) prove still probed its family.
+    // A transient GET prove judged nothing: its family stays open until a verdict settles it.
     const input = { oracle: 'cross_tenant_read', opId: 'GET /api/users/12' }
     ledger.settleProve(proveDispositionOf(input, { confirmed: false, errorClass: 'http_error' }))
+    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders/lines', '/api/users'])
+    const settled = { confirmed: false, reasonCode: 'not_applicable' } as const
+    ledger.settleProve(proveDispositionOf(input, settled))
     assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders/lines'])
     // pmr-d3601acfd455: a prove opId written with a non-`:id` placeholder syntax probes the wire-observed family.
     const braced = { oracle: 'cross_tenant_read', opId: 'GET /api/orders/{orderId}/lines' }
-    ledger.settleProve(proveDispositionOf(braced, { confirmed: false, errorClass: 'http_error' }))
+    ledger.settleProve(proveDispositionOf(braced, settled))
     assert.deepEqual(ledger.unprobedRouteFamilies(), [])
   })
 
@@ -206,7 +211,7 @@ describe('Root untouched-surface raw facts', () => {
 })
 
 describe('child prose-only reply', () => {
-  it('ends the session of a child with no host notice', () => {
+  it('is no Root narration: a child gets no narration notice', () => {
     assert.equal(narrationNotice({ kind: 'child', brief: 'probe' }), null)
   })
 

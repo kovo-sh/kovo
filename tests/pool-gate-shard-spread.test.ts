@@ -5,7 +5,13 @@
  *  - the gate-lease rank penalty (pool-placement-spread `placementRankPenalty`) and the shard floor pick
  *    (pool-headroom `selectShardFloorNode`) rank a gate-holding node behind an idle sibling;
  *  - one gate never takes two shards on one machine through two pool rows aliasing the same host;
- *  - the gateDisabled kovo-worker-4 never takes a shard.
+ *  - the gateDisabled kovo-worker-4 never takes a shard;
+ *  - the shard floor skips a node whose load outside the pool's slices (`pressure.poolCpuShare`) leaves no core for a
+ *    shard while another node can take it, still floor-places the same load when it is pool-worker load (it yields to
+ *    kovo-gates.slice), and fails open (every node placed) when every node is saturated that way;
+ *  - the pre-enqueue floor pick (pre-enqueue-shard-run `placePreEnqueuePeers`) applies the same guard: with a fitting
+ *    held shard, an overloaded remaining candidate is skipped (a `foreign_load` wait) and logged, never kept;
+ *  - `selectShardFloorNode` refuses a call that omits a held-shard count (never a silent 0).
  * Real scheduler / headroom / ranking code; the lease ledger is an in-memory stand-in whose leases start 10 minutes
  * ago (past LAUNCH_CPU_DECAY_MS).
  */
@@ -15,7 +21,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
+import {
+  createBaseCheckClassifier,
+  makeRerunChecksOnBase,
+} from '../scripts/lib/merge-batch-main-red-checks.mts'
 import { placementRankPenalty } from '../scripts/lib/pool-placement-spread.mts'
+import { shardPickCapacity } from '../scripts/lib/pool-shard-floor-foreign.mts'
+import { placePreEnqueuePeers, preEnqueuePoolLibs } from '../scripts/lib/pre-enqueue-shard-run.mts'
 import {
   defaultShardedGateDeps,
   poolLibs,
@@ -46,6 +58,7 @@ after(() => {
 })
 
 const GB = 1024 * 1024
+const HELD_NONE = { lastPlacedAt: {}, cleanHeldShards: 0, fitHeldShards: 0 }
 const AGED_MS = 10 * 60_000
 const W = (i: number) => `kovo-worker-${i}`
 type Row = { readonly name: string; readonly host: string; readonly [k: string]: unknown }
@@ -193,10 +206,254 @@ describe('gate-lease-aware ranking', () => {
   it('the shard floor pick prefers a gate-free node over a freer node holding a decayed gate lease', () => {
     const rows = [node(W(0)), node(W(1), { load1: 6, load5: 6 })]
     const inflight = leaseInflight([agedGateLease(W(0))], Date.now())
-    const d = selectShardFloorNode(rows, inflight, {})
+    const d = selectShardFloorNode(rows, inflight, HELD_NONE)
     assert.equal(d.action, 'place')
     assert.equal(d.node, W(1))
     // Without live gate leases the freer node still wins.
-    assert.equal(selectShardFloorNode(rows, {}, {}).node, W(0))
+    assert.equal(selectShardFloorNode(rows, {}, HELD_NONE).node, W(0))
+  })
+})
+
+/** A fully busy 32-core node whose CPU time is `poolShare` pool-slice load (the rest runs outside `kovo.slice`). */
+const saturated = (name: string, poolShare: number): Row =>
+  node(name, {
+    load1: 57,
+    load5: 57,
+    pressure: {
+      cpu: null,
+      memory: null,
+      io: null,
+      procsRunning: null,
+      procsBlocked: null,
+      cpuBusyRatio: 1,
+      poolCpuShare: poolShare,
+      unreadable: [],
+    },
+  })
+/** Stderr lines written while `fn` runs (the placement log channel). */
+async function logged<T>(fn: () => Promise<T>): Promise<{ value: T; lines: string[] }> {
+  const lines: string[] = []
+  const write = process.stderr.write.bind(process.stderr)
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    lines.push(...String(chunk).split('\n').filter(Boolean))
+    return true
+  }) as typeof process.stderr.write
+  try {
+    return { value: await fn(), lines }
+  } finally {
+    process.stderr.write = write
+  }
+}
+const names = (picked: readonly ShardNode[]): string[] => picked.map(p => p.name).sort()
+
+describe('shard floor counts load that does not yield to kovo-gates.slice', () => {
+  it('skips a node saturated by load outside the pool slices while another node takes the shard', async () => {
+    // kovo-worker-3 idle (headroom pass); 1 and 2 busy with pool-worker load; 0 busy with a VM outside kovo.slice.
+    const rows = [saturated(W(0), 0.1), saturated(W(1), 0.95), saturated(W(2), 0.95), node(W(3))]
+    const { value, lines } = await logged(() => place(hermeticLib(rows, []), 4))
+    assert.deepEqual(names(value), [W(1), W(2), W(3)])
+    const skip = lines.filter(l => l.startsWith(`SHARD_FLOOR_FOREIGN_SKIP node=${W(0)} `))
+    assert.ok(skip.length > 0, lines.join('\n'))
+    assert.match(skip[0]!, /nonyielding_cores=28\.8 with_shard_per_core=1\.15 fit_held=\d/)
+  })
+
+  it('still floor-places the same saturation when it is pool-worker load (it yields to the gate slice)', async () => {
+    const rows = [saturated(W(0), 0.95), saturated(W(1), 0.95), saturated(W(2), 0.95), node(W(3))]
+    const { value, lines } = await logged(() => place(hermeticLib(rows, []), 4))
+    assert.deepEqual(names(value), [W(0), W(1), W(2), W(3)])
+    assert.deepEqual(
+      lines.filter(l => l.startsWith('SHARD_FLOOR_FOREIGN')),
+      [],
+    )
+  })
+
+  it('fails open when every node is saturated by non-yielding load: never fewer than one shard', async () => {
+    const rows = [0, 1, 2, 3].map(i => saturated(W(i), 0))
+    const { value, lines } = await logged(() => place(hermeticLib(rows, []), 4))
+    assert.ok(value.length >= 1, 'at least one shard')
+    assert.deepEqual(names(value), [W(0), W(1), W(2), W(3)])
+    assert.ok(value.every(n => n.capacity > 0))
+    assert.equal(lines.filter(l => l.startsWith('SHARD_FLOOR_FOREIGN_FAIL_OPEN')).length, 4)
+  })
+
+  it('an unsampled pool share (legacy probe, no cgroup v2) is never skipped', () => {
+    const rows = [node(W(0), { load1: 64, load5: 64 })]
+    const d = selectShardFloorNode(rows, {}, { ...HELD_NONE, fitHeldShards: 1 })
+    assert.equal(d.action, 'place')
+    assert.equal(d.node, W(0))
+  })
+
+  it('the floor-raised balancer weight stops at the cores non-yielding load leaves', () => {
+    const at = (foreignCores: number | null) =>
+      shardPickCapacity(
+        { effectiveFreeRatio: 0, headroom: { usableCores: 27.2 }, foreignLoad: { foreignCores } },
+        0.05,
+      )
+    assert.equal(at(null), 0.05 * 27.2)
+    assert.equal(at(4), 0.05 * 27.2)
+    assert.ok(Math.abs(at(26.7) - 0.5) < 1e-9, String(at(26.7)))
+    assert.equal(at(40), 0.05 * 27.2, 'a fail-open pick with no room keeps the plain floor weight')
+  })
+
+  it('refuses a call that omits a held-shard count (never a silent 0)', () => {
+    const rows = [node(W(0))]
+    assert.throws(
+      () => selectShardFloorNode(rows, {}, { lastPlacedAt: {}, cleanHeldShards: 0 }),
+      /fitHeldShards must be a held-shard count/,
+    )
+    assert.throws(
+      () => selectShardFloorNode(rows, {}, { lastPlacedAt: {}, fitHeldShards: 0 }),
+      /cleanHeldShards must be a held-shard count/,
+    )
+  })
+
+  it('pre-enqueue floor pick: a fitting held shard skips the only, overloaded candidate', async () => {
+    type PreLib = Awaited<ReturnType<typeof preEnqueuePoolLibs>>
+    const pre = await preEnqueuePoolLibs()
+    // kovo-worker-1 holds the run's shard (fits); kovo-worker-0 is saturated by load outside the pool slices.
+    const rows = [saturated(W(0), 0.1), node(W(1))]
+    const leases: Lease[] = []
+    let seq = 0
+    const transact = (select: (s: object) => { action: string; node?: string }) => {
+      const now = Date.now()
+      const decision = select({
+        leases,
+        inflightByNode: leaseInflight(leases, now),
+        lastPlacedAt: {},
+        gateDemand: null,
+      })
+      return { decision, lease: decision.action === 'place' ? { id: `P${++seq}` } : null }
+    }
+    const lib = {
+      ...pre,
+      probePool: async () => ({ nodes: rows }),
+      transactPlacement: ({ select }: { select: (s: object) => { action: string } }) =>
+        transact(select),
+      // Every peer is below shard headroom: placement falls through to the floor pick.
+      pickWithLeases: (nodes: Row[], o: { job: string }) =>
+        transact(() => pre.selectNode(nodes, o.job, {}, { minHeadroom: 2 }) as { action: string }),
+    } as unknown as PreLib
+    const lines: string[] = []
+    const { picks, unplaced } = await placePreEnqueuePeers(lib, [], [W(1)], 4, l => lines.push(l))
+    assert.deepEqual(picks, [], lines.join('\n'))
+    assert.equal(unplaced, 1)
+    const skip = lines.filter(l => l.startsWith(`SHARD_FLOOR_FOREIGN_SKIP node=${W(0)} `))
+    assert.equal(skip.length, 1, lines.join('\n'))
+    assert.match(skip[0]!, /nonyielding_cores=28\.8 with_shard_per_core=1\.15 fit_held=1$/)
+    assert.ok(
+      lines.some(l => l.includes('floor pick: none (foreign_load)')),
+      lines.join('\n'),
+    )
+    assert.deepEqual(
+      lines.filter(l => l.startsWith('SHARD_FLOOR_FOREIGN_FAIL_OPEN')),
+      [],
+    )
+  })
+})
+
+/**
+ * MAIN_RED base check re-run (merge-batch-main-red-checks `makeRerunChecksOnBase`, `local` parked): placed by the
+ * sharded gate's one-node rule (merge-batch-base-rerun-place), so a pool saturated by worker jobs still runs it and
+ * the batch gets a verdict; only a pool with no online node stays inconclusive. Real headroom / floor pick over the
+ * hermetic ledger; the fake scheduler answers only `remote-exec` / `release` (a `pick` would be the refused path).
+ */
+describe('MAIN_RED base check re-run takes a merge-gate slot on a worker-saturated pool', () => {
+  const BASE = 'c'.repeat(40)
+  const PHASE = 'static: base-ratchet'
+  const baseOut = (code: number) =>
+    [
+      'KOVO_BASE_CHECKS_LISTED=1',
+      `KOVO_BASE_CHECKS_EXIT=${code}`,
+      `KOVO_BASE_CHECK={"label":"base-ratchet","code":${code}}`,
+    ].join('\n')
+  const POOL_ENV = ['KOVO_COMPUTE_POOL', 'CI', 'KOVO_POOL_OFF'] as const
+
+  /** One classified base re-run over `rows` (registry parks `local`), the scheduler calls and the routing lines. */
+  async function classify(rows: Row[], baseCode: number, sleep?: (ms: number) => Promise<void>) {
+    const saved = POOL_ENV.map(k => [k, process.env[k]] as const)
+    process.env.KOVO_COMPUTE_POOL = JSON.stringify(rows.map(r => ({ name: r.name, host: r.host })))
+    delete process.env.CI
+    delete process.env.KOVO_POOL_OFF
+    const leases: Lease[] = []
+    const calls: string[] = []
+    const lines: string[] = []
+    const scheduler = (args: readonly string[]) => {
+      calls.push(String(args[0]))
+      if (args[0] === 'remote-exec') {
+        const json = JSON.stringify({
+          ok: true,
+          exitCode: 0,
+          host: args[args.indexOf('--host') + 1],
+        })
+        return { status: 0, stdout: `${json}\n`, stderr: baseOut(baseCode) }
+      }
+      if (args[0] === 'release') return { status: 0, stdout: '{"released":true}\n', stderr: '' }
+      throw new Error(`unexpected pool-scheduler ${args.join(' ')}`)
+    }
+    const gate = defaultShardedGateDeps(async () => hermeticLib(rows, leases))
+    try {
+      const rerun = makeRerunChecksOnBase({
+        git: () => ({ status: 0, signal: null, stdout: '', stderr: '' }),
+        scheduler: async () => scheduler,
+        gate: async () => (sleep ? { ...gate, sleep } : gate),
+        say: l => lines.push(l),
+      })
+      const verdict = await createBaseCheckClassifier({
+        repo: STATE,
+        rerunChecksOnBase: rerun,
+        say: l => lines.push(l),
+      })(BASE, [PHASE])
+      return { verdict, calls, lines, leases }
+    } finally {
+      for (const [k, v] of saved) v === undefined ? delete process.env[k] : (process.env[k] = v)
+    }
+  }
+  const busyFleet = () => [saturated(W(0), 0.95), saturated(W(1), 0.95)]
+
+  it('the worker-gate pick the re-run used to take refuses this pool (pool_saturated)', () => {
+    const d = selectNode(busyFleet(), 'worker-gate', {}, {}) as Picked & { reason?: string }
+    assert.equal(d.action, 'wait')
+    assert.equal(d.reason, 'pool_saturated')
+  })
+
+  it('a red base on a saturated pool is a conclusive red-main verdict', async () => {
+    const r = await classify(busyFleet(), 1)
+    assert.deepEqual(r.verdict, { kind: 'red', red: [PHASE], unmatched: [] }, r.lines.join('\n'))
+    assert.deepEqual(r.calls, ['remote-exec', 'release'])
+    assert.equal(r.leases.length, 1, 'one merge-gate lease taken for the re-run')
+    assert.equal(r.leases[0]?.jobKind, 'merge-gate')
+    assert.ok(
+      r.lines.some(l => /POST_JOB_OFFLOAD host=kovo-worker-[01] /.test(l)),
+      r.lines.join('\n'),
+    )
+  })
+
+  it('a green base on a saturated pool is a branch failure', async () => {
+    const r = await classify(busyFleet(), 0)
+    assert.deepEqual(r.verdict, { kind: 'branch', clean: [PHASE] }, r.lines.join('\n'))
+    assert.deepEqual(r.calls, ['remote-exec', 'release'])
+  })
+
+  it('a pool with no free gate RAM waits for a slot and runs once one frees', async () => {
+    const rows: Row[] = busyFleet().map(n => ({ ...n, memAvailKb: 2 * GB }))
+    const r = await classify(rows, 1, async () => {
+      rows.splice(0, rows.length, ...busyFleet())
+    })
+    assert.equal(r.verdict.kind, 'red', r.lines.join('\n'))
+    assert.equal(r.lines.filter(l => l.startsWith('BASE_RERUN_GATE_PLACEMENT ')).length, 1)
+    assert.deepEqual(r.calls, ['remote-exec', 'release'])
+  })
+
+  it('an all-offline pool stays inconclusive and runs nothing', async () => {
+    const r = await classify(
+      busyFleet().map(n => ({ ...n, online: false })),
+      1,
+    )
+    assert.equal(r.verdict.kind, 'inconclusive', JSON.stringify(r.verdict))
+    assert.match(
+      r.verdict.kind === 'inconclusive' ? r.verdict.detail : '',
+      /no online headless pool node/,
+    )
+    assert.deepEqual([r.calls, r.leases], [[], []])
   })
 })

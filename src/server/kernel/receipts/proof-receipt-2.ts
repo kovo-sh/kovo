@@ -17,6 +17,7 @@ import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.
 import { hostInstantOf, hostSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
 import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { readStepJson } from '../support/json-leaves.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import {
   type HostMintedExpressionChallenge,
@@ -452,8 +453,10 @@ export function webhookReadbackBound(
   const boundIds = (step: ImpactStep, sent: string): string[] => {
     const held = (v: unknown) => typeof v === 'string' && values.has(v) && !sent.includes(v)
     const hits: string[] = []
+    const reading = readStepJson(step) // c60-6de1f3a4fb: only the one sealed reading binds
+    if (reading.kind !== 'parsed') return hits
     walkJsonBounded(
-      parseStepJson(step),
+      reading.value,
       leafVisitor(() => undefined, {
         onObjectEnd: o => {
           const kv = Object.entries(o)
@@ -475,11 +478,13 @@ export function webhookReadbackBound(
    * non-JSON, empty or scalar 2xx holds no record plane) WITHOUT `id` in its raw text or its canonical JSON re-serialization.
    * c60-def5d72353: absence is universal over EVERY such pre-probe baseline: one that already served `id` (in any body
    * plane) vetoes the bind, so a stale baseline lacking the id never outvotes a later one that held it.
+   * P0 338977a7a1: a JSON-shaped baseline with no single host reading (repeated key, malformed or cut) may serve `id`
+   * in any reading, so it vetoes too (fail closed): an unread baseline is never evidence of absence.
    */
   const absentBefore = (readback: ImpactStep, sent: string, id: string): boolean => {
     const needles = [id, JSON.stringify(id).slice(1, -1)]
     const baselines = steps
-      .map(b => ({ b, parsed: parseStepJson(b) }))
+      .map(b => ({ b, reading: readStepJson(b) }))
       .filter(
         ({ b }, i) =>
           sameOriginGet(b, i) &&
@@ -488,13 +493,16 @@ export function webhookReadbackBound(
           (b.actor?.handle ?? null) === (readback.actor?.handle ?? null) &&
           stepSpanBefore(b, probe),
       )
-    const served = ({ b, parsed }: (typeof baselines)[number]): boolean =>
-      [b.body, parsed === undefined ? undefined : JSON.stringify(parsed)].some(
+    // c60-6de1f3a4fb: an unread baseline (repeated key) may hold the id JSON-escaped (`evt\/...`): never absent
+    if (baselines.some(({ reading }) => reading.kind === 'unread')) return false
+    const served = ({ b, reading }: (typeof baselines)[number]): boolean =>
+      [b.body, reading.kind === 'parsed' ? JSON.stringify(reading.value) : undefined].some(
         t => typeof t === 'string' && needles.some(n => t.includes(n)),
       )
     return (
-      baselines.some(({ parsed }) => typeof parsed === 'object' && parsed !== null) &&
-      !baselines.some(served)
+      baselines.some(
+        ({ reading: r }) => r.kind === 'parsed' && typeof r.value === 'object' && r.value !== null,
+      ) && !baselines.some(served)
     )
   }
   return (
@@ -556,17 +564,18 @@ export const SERIAL_MUTATION_ROLE_RE =
 export const isConservationConflictStatus = (status: number | null): boolean =>
   status !== null && (status === 409 || status === 410 || status === 422)
 
+/**
+ * QA c60-493357b3d5: the host decoder's single JSON reading (`readStepJson` `parsed`), or none. A body the sealed
+ * decoder refused (a repeated key, `json_duplicate_key`) carries no `step.json`; re-parsing `step.body` last-wins
+ * would resurrect one reading.
+ */
 export function parseStepJson(step: ImpactStep): unknown {
-  if (step.json !== undefined) return step.json
-  if (typeof step.body === 'string' && step.body.trim()) {
-    try {
-      return JSON.parse(step.body)
-    } catch {
-      return undefined
-    }
-  }
-  return undefined
+  const reading = readStepJson(step)
+  return reading.kind === 'parsed' ? reading.value : undefined
 }
+
+/** A JSON-shaped response body with no host reading (`readStepJson` `unread`): never one reading, fail closed. */
+export const stepJsonUnread = (step: ImpactStep): boolean => readStepJson(step).kind === 'unread'
 
 /** BH82: injective path segment, so a literal dotted key never spells the same path as nested members. */
 const numericPathSegment = (key: string): string => key.replace(/[\\.]/g, '\\$&')
@@ -726,7 +735,7 @@ function debitEntryValues(root: unknown): number[] | null {
  */
 export function hostRequestDebitOf(step: ImpactStep): number | null {
   const json = SC.stepBodyFields(step) // C60: a lost / repeated-key body records no debit
-  if (!json || typeof json !== 'object' || Array.isArray(json)) return null
+  if (!json || typeof json !== 'object' || Array.isArray(json) || stepJsonUnread(step)) return null
   const sent = debitEntryValues(json),
     served = debitEntryValues(parseStepJson(step)),
     unit = sent?.[0]

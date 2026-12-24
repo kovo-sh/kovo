@@ -170,6 +170,7 @@ async function beforeProbePageHop(
   if (query === null || hop.body.kind === 'bytes') return
   const signal = effectiveRoundSignal(state.signal)
   const body = hop.body.kind === 'text' ? hop.body.text : undefined
+  const { urlHandles, usedHandles } = maskedRequestOf(state, hop, body)
   const request = {
     persona,
     method: hop.method,
@@ -179,13 +180,13 @@ async function beforeProbePageHop(
     resolvedHeaders: hop.headers,
     resolvedBody: body,
     resolvedWireBody: undefined,
+    usedHandles,
   }
   // The probe phase's first claimable hop (binds the staged slots); any other hop brokers no arm, and an owner's fresh
   // plant write opens the round's create span last before its send tick.
   if (!claimDiffProbeHop()) {
-    const { urlHandles, usedHandles } = maskedRequestOf(state, hop, body)
     const plant = hopPlantOf(state.canaries, urlHandles, usedHandles)
-    return openPageCreateSpan(core, state, { ...request, role: undefined }, signal, plant)
+    return openPageCreateSpan(core, state, { ...request, role: undefined }, signal, plant, dial)
   }
   core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)
   const pre = { ...request, role: 'probe' }
@@ -204,7 +205,7 @@ async function beforeProbePageHop(
       hostControlFirstDispatch(core, state, inherit),
     )
   }
-  await bracketDbRowPreWindow(core, state, pre, signal, arms, control, UNPLANTED_HOP)
+  await bracketDbRowPreWindow(core, state, pre, signal, arms, control, UNPLANTED_HOP, dial)
 }
 
 /** The round tap every live page of `state` binds (`jar: 'round'`). */

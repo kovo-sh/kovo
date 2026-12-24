@@ -19,7 +19,6 @@ import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spe
 import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
-  settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -28,7 +27,11 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
+import {
+  browserExecTestHost,
+  sealedLoad,
+  settleBrowserExecRound,
+} from './helpers/browser-exec-causal-host.ts'
 
 const RUN_ID = 'run-browser-exec-recipe'
 const ORIGIN = 'http://127.0.0.1:9'

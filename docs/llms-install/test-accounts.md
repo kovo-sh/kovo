@@ -40,8 +40,8 @@ printf '%s' '<lab password>' | kovo persona add --handle ada --tenant org-a --pr
 ```
 
 Ask the user for accounts only when the lab cannot create them (for example sign-in through a real identity
-provider). If the app requires a verified email, mark the accounts verified in the seed: Kovo's mail fake does not
-exist at boot, so a verification email never arrives.
+provider). If the app requires a verified email, mark the accounts verified in the seed: Kovo's mail catcher keeps
+the verification email, but nobody opens its link.
 
 An app that signs in with Google, Microsoft or OpenID Connect gets its accounts from `signIn.accounts` in
 `.kovo/lab.json` (see https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md). Give each
@@ -53,9 +53,20 @@ printf '%s' 'lab-ada' | kovo persona add --handle ada --tenant org-a --privilege
   --email ada@app-a.test --login-url '<data.origin>/auth/google' --secret-stdin --json
 ```
 
-The URL may redirect to the provider, link to it, or show one button that does. A page that also has a password form
-does not work, because Kovo fills in that form; if the app has no other URL, use a cookie account (below). Kovo proves
+The URL may redirect to the provider or be a page with a control that leads there, also beside a password form: for an
+account `signIn.accounts` lists, Kovo follows that control, whatever its label, and never fills in the form. Kovo proves
 the password to the fake provider without sending it there.
+
+When the sign-in page offers more than one provider, Kovo takes the first control that leads to any of them. To choose,
+give the account a `provider`, one of those `signIn` turns on (`google`, `microsoft` or `oidc`):
+
+```json
+{ "email": "ada@app-a.test", "password": "lab-ada", "roles": ["admin"], "provider": "oidc" }
+```
+
+`kovo persona add` saves the choice with the account: after changing it, boot the lab again, then remove the persona and add
+it again. Google sends no roles or groups: `kovo lab boot` warns (`google_sends_no_roles`) about an account that lists some
+but can only sign in through Google. Set those in the app's own data instead.
 
 A lab that runs Clerk in test mode (see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md) creates its accounts in
@@ -118,6 +129,8 @@ interval. Then pick one mode:
   kovo persona subscribe ada --price price_pro --subscription-metadata orgId=org_a --trial-days 14 --json
   ```
 
+  For an account that signs in by username, also pass `--email <its email in the app>`.
+
 - **The app records the link itself during checkout** (`client_reference_id`, session metadata, or a customer id it saves
   before it redirects): **checkout mode.** Kovo signs in as the account, opens the path you give and pays in the fake
   Checkout page, so the app's own code makes the link:
@@ -149,8 +162,8 @@ Without `--project`, `kovo persona` commands use the lab booted for the current 
 `covered`, or `thin` with `data.coverage.missing` (`cross_tenant`, `privilege`) and a one-line `data.coverage.hint`.
 Two accounts with different roles in one tenant are `covered` with `data.coverage.notApplicable: ["cross_tenant"]`:
 right for an app with roles but no tenants; an app with tenants still needs a member in another tenant. Each account
-must be a different user: two handles that sign in with the same email (in any letter case) are listed in
-`data.coverage.accounts.duplicates` and count once. A subscribed account shows its plan in
+must be a different user: two handles that sign in with the same email (in any letter case) or the same username are
+listed in `data.coverage.accounts.duplicates` and count once. A subscribed account shows its plan in
 `data.personas[].entitlement`; a paid and a free account cover the `entitlement` pair, and when every account is paid
 that pair is in `data.coverage.missing`.
 
@@ -159,7 +172,7 @@ Only accounts that sign in count: one whose last `kovo persona test` is missing 
 Two accounts that sent the same credential, or whose `--verify-path` answered the same user id, are duplicates too.
 `kovo persona add` returns the same `data.coverage`, and both `add` and `test` list the accounts it repeats in
 `data.duplicateOf`: a fresh secret never fixes that, so replace the account with a different user. `test` never signs in an
-account whose sign-in email another one already has: its `data.check.outcome` is `duplicate`.
+account whose sign-in email or username another one already has: its `data.check.outcome` is `duplicate`.
 Kovo cannot tell other cookie, token or `--storage-state` accounts apart, so it lists them in
 `data.coverage.accounts.unconfirmed`: make sure each one is a different user. A thin set
 never blocks a scan: add the missing account if you can, else tell the user in one sentence what the scan cannot
@@ -171,6 +184,8 @@ A real secret (password, cookie, token) is never an argument, and never ask for 
 
 - Email and password: `kovo persona add --handle alice --tenant org-a --privilege member --kind login --email
   alice@example.com --json`
+- Username and password: when the app's sign-in form asks for a username, pass `--username alice` instead of `--email`
+  (exactly one of the two). Usernames are compared exactly, so `Alice` and `alice` count as two accounts.
 - Cookie header, bearer token, or an API key header: `--kind cookie`, `--kind bearer`, or
   `--kind header --header-name X-Api-Key` instead of `--kind login --email …`, each with `--verify-path /<path>`: a path
   only a signed-in user can open, which every later test of the account uses

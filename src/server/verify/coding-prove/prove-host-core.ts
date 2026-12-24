@@ -95,6 +95,10 @@ import type {
   ProveWebsocketPort,
   QuiesceLeaseEnd,
 } from './prove-host-port-seams.ts'
+import {
+  openDbMutationWitnessLedger,
+  type DbMutationWitnessLedger,
+} from '../../runtime/lab/lab-db-mutation-delta.ts'
 
 export interface CodingProvePersonaInfo {
   readonly id: string
@@ -272,6 +276,10 @@ export interface ProveHostCore {
   readonly forkUniverse: ProveForkUniversePort
   /** Each swarm worker's idle explore fork (bounded by live workers, emptied at run close). */
   readonly warmExploreForks: WarmExploreForks
+  /**
+   * Council 2 M6: seals the run's host-signed probe row deltas (one per bracketed probe) under a run-scoped host key.
+   */
+  readonly dbMutationWitnesses: DbMutationWitnessLedger
   /** Live round sentinel-lock holds: round session -> pending release (dropped at round end, bounded by live rounds). */
   readonly fsSentinelHolds: Map<string, Promise<() => void>>
   /** The process host oracle `verifyFinding` custody verifies against (never a private, unverifiable instance). */
@@ -352,6 +360,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     planeCaptures: opts.planeCaptures,
     forkUniverse: opts.forkUniverse,
     warmExploreForks: new WarmExploreForks(opts.onCounter),
+    dbMutationWitnesses: openDbMutationWitnessLedger(),
     fsSentinelHolds: new Map(),
     mintOracle: defaultHostMintedOracle,
     attestedCredentials: new Map(),

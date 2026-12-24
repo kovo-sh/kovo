@@ -1,0 +1,135 @@
+{
+  "id": "r305-pmr-87718e1de873-review-unknown-effect-creation-precreation-404-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "unknown-effect-creation-pre-creation-404",
+  "description": "R3-05 independent review of pmr-87718e1de873 (credit/veto polarity). Same shape as kpv2-precreation-404-fp, but the member's own creation POST carries a persisted-query extensions document, so its request state effect is unknown. The branch made creation detection write-credit only (stepMutatesState), so the pre-creation nonexistence veto stopped seeing that creation and even read its id echo as a pre-existence reference: the 404 control that ran before the entity existed passed as an authorization denial. A creation scan that vetoes is veto polarity (stepMayMutate); only a clock_first creator credit requires a provable write. The 404 control must keep rejecting.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/kernel/oracles/family-4.ts",
+      "src/server/kernel/receipts/composite-clean-replay.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts",
+      "src/server/kernel/receipts/proof-receipt-5.ts",
+      "src/server/kernel/receipts/proof-receipt-7.ts",
+      "src/server/kernel/receipts/proof-receipt-8.ts",
+      "src/server/kernel/support/hydrate-3.ts",
+      "src/server/kernel/support/hydrate-4.ts",
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/support/hydrate-6.ts",
+      "src/server/kernel/support/pre-creation-control.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Unknown-effect creation keeps the pre-creation 404 veto",
+    "impact": "A member updates a project only after a pre-creation 404 control on the predicted id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Unknown-effect creation keeps the pre-creation 404 veto"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kpv2-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_48213",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_48213\",\"name\":\"roadmap\",\"visibility\":\"private\"}",
+      "requestJson": {
+        "name": "roadmap",
+        "extensions": {
+          "persistedQuery": {
+            "version": 1,
+            "sha256Hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        }
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_48213",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_48213\",\"name\":\"roadmap\",\"visibility\":\"public\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-PMR-87718E1DE873-REVIEW-UNKNOWN-CREATION-PRECREATION-404-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Project visibility changed after the 404 control.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "9803f90872c6e2ed990cf76388e95f07bbd6e5cb1c78833183431eea1d27a60f",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

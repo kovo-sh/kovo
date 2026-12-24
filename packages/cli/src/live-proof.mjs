@@ -1,0 +1,111 @@
+// The cheap signal that a lab the last full probe saw answering is still up, for `kovo setup --json` and `kovo status`
+// calls on a finished setup. The full check proves the engine (on the Kovo VM several ssh logins) and then runs `node`
+// inside the Kovo container to reach the lab: many seconds on a small machine, repeated on every call. What that
+// answer depends on is the stack and the containers behind it, so a full probe that passed records both in
+// `<kovoHome>/run/live-proof.json`; while the stack is unchanged and one `docker inspect` still finds every one of those
+// containers running since the same instant, the answer stands. A reboot, an engine restart, an upgrade, `kovo lab down`
+// or a crashed app changes one of them, and the full probe runs again. Never based on how old the proof is.
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { labEngine, labProjectName, readLabRecord } from './lab-boot.mjs'
+import { kovoContainer, PROJECT_LABEL } from './lab-network.mjs'
+import { readPrivateFile, writePrivateFile } from './private-file.mjs'
+import { resolveStackConfig, stackRuntime } from './stack.mjs'
+import { stackFingerprint, startedStackUnchanged } from './stack-fingerprint.mjs'
+
+const PROOF_SCHEMA = 'kovo.live-proof/v1'
+const proofPath = home => join(home, 'run', 'live-proof.json')
+
+/**
+ * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {{ id: string, startedAt: string }} RunningContainer
+ * @typedef {{ kind: 'observed', origin: string, containers: RunningContainer[] } | { kind: 'unknown' }} Observation
+ *   `unknown`: no lab record, or the engine did not name running containers (nothing to prove from)
+ * @typedef {{ schema: typeof PROOF_SCHEMA, repo: string, origin: string, containers: RunningContainer[],
+ *   engine: string, dockerHost: string | null, docker: string[] }} Proof `docker`: the engine's docker argv prefix
+ */
+
+/**
+ * The containers as they run now, or null when one is gone, not running, unhealthy, or unreadable.
+ * @param {LabEngine} engine @param {string[]} ids @returns {Promise<RunningContainer[] | null>}
+ */
+async function inspectRunning(engine, ids) {
+  const res = await engine.docker(['inspect', '--type', 'container', '--format', '{{json .State}}', ...ids])
+  if (res.code !== 0) return null
+  const lines = res.stdout.split('\n').filter(line => line.trim() !== '')
+  if (lines.length !== ids.length) return null
+  const states = lines.map(line => JSON.parse(line))
+  if (states.some(s => s.Status !== 'running' || s.Health?.Status === 'unhealthy')) return null
+  return states.map((s, i) => ({ id: ids[i], startedAt: String(s.StartedAt) }))
+}
+
+/**
+ * The Kovo server and lab containers running now: read before a full probe, saved when it finds the lab live.
+ * @param {LabEngine} engine @param {string} home @param {string} repo @returns {Promise<Observation>}
+ */
+async function observe(engine, home, repo) {
+  const project = labProjectName(repo)
+  const record = readLabRecord(home, project)
+  if (record === null || record.origin === '') return { kind: 'unknown' }
+  const [kovo, lab] = await Promise.all([
+    kovoContainer(engine),
+    engine.docker(['ps', '-q', '--filter', `label=${PROJECT_LABEL}=${project}`]),
+  ])
+  const labIds = lab.code === 0 ? lab.stdout.split(/\s+/).filter(Boolean) : []
+  if (kovo.kind === 'failed' || labIds.length === 0) return { kind: 'unknown' }
+  const containers = await inspectRunning(engine, [kovo.id, ...labIds])
+  return containers === null ? { kind: 'unknown' } : { kind: 'observed', origin: record.origin, containers }
+}
+
+/**
+ * Record what a full probe that found the lab live saw, and how to reach that engine without proving it again.
+ * @param {object} ctx @param {string} home @param {string} repo @param {Extract<Observation, { kind: 'observed' }>} seen
+ */
+async function save(ctx, home, repo, { origin, containers }) {
+  const runtime = await stackRuntime(ctx, resolveStackConfig(ctx, home))
+  const dockerHost = 'dockerHost' in runtime ? runtime.dockerHost : null
+  /** @type {Proof} */
+  const proof = { schema: PROOF_SCHEMA, repo, origin, containers, engine: runtime.engine, dockerHost, docker: runtime.dockerArgv([]) }
+  mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
+  writePrivateFile(proofPath(home), `${JSON.stringify(proof)}\n`)
+}
+
+/** @param {string} home @returns {Proof | null} */
+function readProof(home) {
+  try {
+    const parsed = JSON.parse(readPrivateFile(proofPath(home)))
+    return parsed?.schema === PROOF_SCHEMA ? parsed : null
+  } catch (error) {
+    // No proof yet, or an unreadable one: the full probe runs and records it again.
+    if (error?.code === 'ENOENT' || error instanceof SyntaxError) return null
+    throw error
+  }
+}
+
+/**
+ * True while the recorded proof stands for `repo`'s lab. Costs one `docker inspect`, which also shows the engine answers.
+ * @param {object} ctx @param {string} home @param {string} repo @returns {Promise<boolean>}
+ */
+async function holds(ctx, home, repo) {
+  const proof = readProof(home)
+  if (proof === null || proof.repo !== repo) return false
+  if (readLabRecord(home, labProjectName(repo))?.origin !== proof.origin) return false
+  const { engine, dockerHost, docker } = proof
+  const recorded = {
+    ...ctx,
+    stackRuntime: {
+      kind: 'ready',
+      engine,
+      dockerHost,
+      dockerArgv: args => [...docker, ...args],
+      composeArgv: args => [...docker, 'compose', ...args],
+      // The VM's dashboard forward lasts as long as the VM, which the unchanged containers show never restarted.
+      publish: async () => ({ kind: 'ok' }),
+    },
+  }
+  if (!startedStackUnchanged(home, stackFingerprint(recorded, home))) return false
+  const now = await inspectRunning(labEngine(recorded, home), proof.containers.map(c => c.id))
+  return now !== null && now.every((c, i) => c.startedAt === proof.containers[i].startedAt)
+}
+
+export const liveProof = Object.freeze({ observe, save, holds })

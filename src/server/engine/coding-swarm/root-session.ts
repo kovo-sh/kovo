@@ -17,7 +17,7 @@
  *   - `kovo-run`: every session runs the full Script API; the Root's own rounds count
  *     `coding_swarm.root.direct_kovo_run`;
  *   - narration: a tool-less Root reply is NEVER terminal (one `[host notice]` fact line is appended); a child's
- *     prose-only reply ends its session;
+ *     first prose-only reply is warned once (`WorkerTurnShape.endWarning`), its next one ends its session;
  *   - host facts: every Root `[host progress]` line carries the raw `active_children` / `max_children` /
  *     `proves_run` facts (`coding_swarm.root.host_facts_injected`).
  */
@@ -193,6 +193,11 @@ export function acknowledgeRoleDeliveries(role: SwarmSessionRole): void {
   }
 }
 
+/** A checkpoint reset opened a fresh conversation: the Root's delta-rendered facts start over. */
+export function noteRoleFreshConversation(role: SwarmSessionRole): void {
+  if (role.kind === 'root') role.orchestrator.noteFreshConversation()
+}
+
 /**
  * Role facts appended to the `[host progress]` line (`''` for a child): the
  * Root's footer delta against its session baseline `footer` (`renderRootFooterDelta`), returned with the next baseline.
@@ -215,7 +220,7 @@ export function roleProgressFacts(
   }
 }
 
-/** The fact line a tool-less reply appends (the session keeps looping); `null` = a child's reply ends its session. */
+/** The fact line a tool-less reply appends (the session keeps looping); `null` = a child's reply (warned once, then final). */
 export function narrationNotice(role: SwarmSessionRole): string | null {
   switch (role.kind) {
     case 'root':

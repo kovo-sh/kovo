@@ -165,6 +165,7 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
       sessionPrefix: 'm3-test',
       signal: controller.signal,
       admitTurn: () => !controller.signal.aborted,
+      admitsWork: () => !controller.signal.aborted,
       budgetUsd: 1,
       deadlineMs: () => null,
       contextWindow: 200_000,
@@ -198,7 +199,9 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
     assert.equal(new Set(system).size, 1, 'byte-identical static head + Run facts across workers')
     assert.doesNotMatch(system[0] ?? '', /Your lane/)
     assert.match(system[0] ?? '', /Run facts:/)
-    const opening = reqs.map(r => r!.messages[1]!.content ?? '')
+    const shared = reqs.map(r => r!.messages[1]!.content)
+    assert.equal(new Set(shared).size, 1, 'byte-identical shared head across workers')
+    const opening = reqs.map(r => r!.messages[2]!.content ?? '')
     for (const [i, text] of opening.entries()) {
       assert.ok(text.includes(`verify w${i + 1}`))
       assert.doesNotMatch(text, /Your lane/)
@@ -238,7 +241,7 @@ describe('WorkerSession: the Root brief survives a checkpoint reset', () => {
       stats: () => ({ turns: 4, toolCalls: 2, spills: 0 }),
     })
     await s.open()
-    assert.match(s.snapshot()[1]!.content ?? '', /^verify owners$/m)
+    assert.match(s.snapshot()[2]!.content ?? '', /^verify owners$/m)
     s.noteResponse({
       usage: { inputTokens: 9_000, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 },
     })
@@ -246,7 +249,7 @@ describe('WorkerSession: the Root brief survives a checkpoint reset', () => {
     assert.equal(s.checkpointResets, 1)
     const fresh = s.snapshot()
     assert.equal(fresh[0]!.content, 'SYSTEM')
-    assert.match(fresh[1]!.content ?? '', /Resuming from checkpoint 1/)
-    assert.match(fresh[1]!.content ?? '', /^verify owners$/m)
+    assert.match(fresh[2]!.content ?? '', /Resuming from checkpoint 1/)
+    assert.match(fresh[2]!.content ?? '', /^verify owners$/m)
   })
 })

@@ -8,9 +8,9 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
-import { settleHeaderContract } from '../src/server/verify/coding-prove/oracles/header-contract.settle.ts'
 import { citedIdsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const ORIGIN = 'https://qa-host.invalid'
 const FORM = { 'content-type': 'text/plain', origin: 'null' }
@@ -75,7 +75,7 @@ function round(arms: (canary: string) => readonly Arm[]) {
 
 const settle = async (arms: (canary: string) => readonly Arm[]) => {
   const { core, state, exchanges } = round(arms)
-  const r = await settleHeaderContract(core, state, {
+  const r = await settlePrepared(core, state, {
     oracle: 'header_contract',
     mode: 'open_redirect',
     script: '',

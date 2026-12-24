@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
-import { settleCanarylessCausalRead } from '../src/server/verify/coding-prove/prove-canaryless-read-settlement.ts'
+import { settleCanarylessCausalRead } from './helpers/judged-settlement.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {

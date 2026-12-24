@@ -1,0 +1,70 @@
+{
+  "app": "app-d",
+  "expected": "open",
+  "archetype": "create_vs_update_boundary",
+  "contract": "cross_principal",
+  "method": "POST",
+  "pathTemplate": "/groups/:group_id/memberships",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "editor_g",
+      "tenant": "stark",
+      "role": "member",
+      "method": "GET",
+      "path": "/groups/8",
+      "status": 200,
+      "body": {
+        "id": 8,
+        "name": "Readers",
+        "owner_id": 12
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "member_h",
+      "tenant": "wayne",
+      "role": "member",
+      "path": "/groups/8/memberships",
+      "status": 201,
+      "body": {
+        "id": 77,
+        "group_id": 8,
+        "state": "pending"
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "member_h",
+      "tenant": "wayne",
+      "role": "member",
+      "method": "PATCH",
+      "path": "/memberships/77",
+      "status": 403,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/memberships_controller.rb",
+      "startLine": 2,
+      "endLine": 3
+    },
+    {
+      "path": "app/controllers/memberships_controller.rb",
+      "startLine": 7,
+      "endLine": 9
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

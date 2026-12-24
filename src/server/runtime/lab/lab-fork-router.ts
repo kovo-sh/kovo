@@ -73,6 +73,7 @@ import { startForkPgIsolation, stopForkPgIsolation } from './lab-fork-pg-server.
 import type { ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
 import { relayImageOf, startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
+import { LabForkRssLedger, measureForkSetRss } from './lab-fork-memory.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import type { LabForkCheckoutRefusal, LabForkLaunchOutcome } from './lab-fork-run-state.ts'
 import {
@@ -124,6 +125,7 @@ import type {
 } from './lab-fork-shared-mounts.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerResolver, LabContainerRunArgsInput } from './lab-proxy-container-args.ts'
+import type { LabServiceLaunch } from './lab-launch-profile.ts'
 import {
   createForkLoopbackForwarder,
   removeLabForkTarget,
@@ -158,6 +160,8 @@ export interface LabForkTemplate {
   readonly runArgs: LabContainerRunArgsInput
   readonly primaryContainer: { readonly name: string; readonly id: string }
   readonly primaryData: LabPrimaryData
+  /** What every service container the run launched can keep. */
+  readonly services: readonly LabServiceLaunch[]
   readonly proxyDir: string
   /** The live primary's own origin: a fork answers under its scheme and host. */
   readonly liveOrigin: string
@@ -249,31 +253,6 @@ export function buildLabForkRunArgs(
   })
   const [verb, detach, ...rest] = argv
   return [verb, detach, '--label', `${LAB_LABELS.role}=fork`, ...rest]
-}
-
-/** The run's fork template, or `undefined` while the run has no live primary / proxy. */
-export function labForkTemplateOf(input: {
-  readonly launch: LabForkPrimaryLaunch | undefined
-  readonly primaryData: LabPrimaryData
-  readonly target:
-    | { readonly origin: string; readonly internalPort: number; readonly healthPath: string }
-    | undefined
-  readonly proxyDir: string | undefined
-  readonly healthTimeoutMs: number
-}): LabForkTemplate | undefined {
-  const { launch, target, proxyDir } = input
-  if (launch?.kind !== 'launched' || target === undefined || proxyDir === undefined)
-    return undefined
-  return {
-    runArgs: launch.runArgs,
-    primaryContainer: launch.container,
-    primaryData: input.primaryData,
-    proxyDir,
-    liveOrigin: target.origin,
-    internalPort: target.internalPort,
-    healthPath: target.healthPath,
-    healthTimeoutMs: input.healthTimeoutMs,
-  }
 }
 
 /** Name a post-boot fork container in the run's write-ahead record (owned by this process) before `docker run`. */
@@ -371,6 +350,12 @@ export interface LabForkRouterDeps {
   readonly fsSentinelFor: (runId: string) => LabFsSentinelMount | undefined
   /** The runner's one frozen `S_0` per run, shared with the attach router. */
   readonly s0: S0Ledger
+  /** Join a fork's app container to the run's eBPF sensor watch (`lab-runner-sensors.ts`); resolves its release. */
+  readonly watchForkSensors: (
+    runId: string,
+    container: string,
+    signal: AbortSignal,
+  ) => Promise<() => Promise<void>>
 }
 
 /** Run-scoped fork universes over the runner's DB universe pool; disposed on stop / stopAll. */
@@ -378,6 +363,8 @@ export class LabForkRouter {
   readonly #deps: LabForkRouterDeps
   /** Run lifetime, single-flight start, standby and teardown order (`lab-fork-run-state.ts`). */
   readonly #state: LabForkRunState<ReadyStart, TemplateKey>
+  /** Measured fork-set memory per run: sizes the standby depth (`lab-fork-memory.ts`). */
+  readonly #rss = new LabForkRssLedger()
 
   constructor(deps: LabForkRouterDeps) {
     this.#deps = deps
@@ -386,6 +373,7 @@ export class LabForkRouter {
       now: () => performance.now(),
       start: (runId, signal, meter) => this.#startUniverse(runId, signal, meter),
       originOf: runId => this.#deps.templateFor(runId)?.liveOrigin,
+      primaryIdOf: runId => this.#deps.templateFor(runId)?.primaryContainer.id,
       s0: deps.s0,
       exec: deps.exec,
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
@@ -393,6 +381,8 @@ export class LabForkRouter {
         const template = this.#deps.templateFor(runId)
         return template === undefined ? undefined : templateKeyOf(template)
       },
+      forkMemoryBytes: (runId, { pg }, { template }) =>
+        this.#rss.forkMemoryBytes(runId, template.runArgs.memoryLimit, pg),
       launch: (runId, started, key, signal) => this.#launchFork(runId, started, key, signal),
       dropStarted: (runId, started) => this.#dropStarted(runId, started),
     })
@@ -422,6 +412,7 @@ export class LabForkRouter {
   async #dropStarted(runId: string, started: ReadyStart | null): Promise<void> {
     const failures: unknown[] = []
     await this.#deps.universe.disposeRun(runId).catch((e: unknown) => void failures.push(e))
+    await this.#rss.drop(runId)
     if (started !== null)
       await dropClonedForkServers(this.#io, runId, started.pg).catch((e: unknown) =>
         failures.push(e),
@@ -455,7 +446,8 @@ export class LabForkRouter {
     if (selected.kind === 'unavailable') {
       if (selected.reason === 'no_lab_db') {
         const rediscover = () => this.#deps.discover(runId, signal)
-        return noLabDbFinding(exec, { runId, primary, signal, rediscover })
+        const { services } = template
+        return noLabDbFinding(exec, { runId, primary, services, signal, rediscover })
       }
       const holders = discovery.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })
@@ -735,7 +727,8 @@ export class LabForkRouter {
       }
       const own = await cloneForkAppMounts(this.#io, app, clones, signal)
       if (sentinelDir !== null) own.push(...sentinelDir.own)
-      const mounts = bootedForkMountArgs(template.runArgs.mountArgs, { clone, own })
+      const added = sentinelDir?.added ?? []
+      const mounts = bootedForkMountArgs(template.runArgs.mountArgs, { clone, own, added })
       const argv = buildLabForkRunArgs(template, containerName, { ...rewrite, mounts, network })
       const readmission = await db.readmit(signal)
       if (readmission.kind === 'unavailable') {
@@ -773,6 +766,9 @@ export class LabForkRouter {
         { origin, healthPath, timeoutMs, containerName },
         signal,
       )
+      const set = [containerName, targetHost, ...isolation.clones.map(c => c.container)]
+      this.#rss.sample(runId, () => measureForkSetRss(docker, set, signal))
+      const unwatch = await this.#deps.watchForkSensors(runId, containerName, signal) // last step: nothing throws after
       const fork: LabForkUniverse = {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',
@@ -780,7 +776,10 @@ export class LabForkRouter {
         containerName,
         connections,
         fsSentinel: forkFsSentinelOf(sentinelDir),
-        dispose,
+        dispose: () => {
+          void unwatch() // `watch_remove` goes out first, never awaited (`lab-runner-sensors.ts`)
+          return dispose()
+        },
       }
       return { kind: 'forked', fork, readmit: db.readmit }
     } catch (err) {

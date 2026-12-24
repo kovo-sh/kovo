@@ -1,7 +1,15 @@
-import { isReadOnlyGraphqlPayload } from '../../protocol/graphql-document-ops.ts'
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import {
+  classifyRequestStateEffect,
+  type RequestStateEffect,
+} from '../../protocol/request-state-effect.ts'
+import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
-import { stepBodyJson, UNREAD_BODY as UNREAD, type StepBody } from './impact-step-custody.ts'
+import {
+  stepBodyJson,
+  stepBodyText,
+  UNREAD_BODY as UNREAD,
+  type StepBody,
+} from './impact-step-custody.ts'
 import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsOk } from '../support/typed-outcome.ts'
 import { isVolatileMetadataLeaf } from '../support/volatile-state-keys.ts'
 import { flattenJson } from '../../proof-kernel/reflection.ts'
@@ -372,25 +380,44 @@ export function isReadMethod(method: string | null | undefined): boolean {
   return isReplaySafeReadMethod(method)
 }
 
-/** Read-only GraphQL `POST` (token parser SL2-04) does not mutate state. */
+export type GraphqlStepView = Pick<ImpactStep, 'method' | 'pathAndQuery'> & StepBody
+export type StepStateEffect = RequestStateEffect
+
+/**
+ * c60-dcb4c49ebf: the step's one three-valued state effect (`classifyRequestStateEffect` over the recorded target,
+ * headers and the custody body reading). A step with no recorded target is `unknown`, never a read of `/`; a read verb
+ * whose URL carries a GraphQL write / persisted / repeated `?query=` carrier is `unknown`, never a `write` (a REST route
+ * ignoring `?query=` serves a read); a body with no single reading (`UNREAD_BODY`) never classifies a `POST`.
+ */
+export function stepStateEffect(step: GraphqlStepView): StepStateEffect {
+  return classifyRequestStateEffect({
+    method: step.method,
+    pathAndQuery: step.pathAndQuery,
+    headers: step.requestHeaders,
+    body:
+      stepBodyJson(step) === UNREAD
+        ? { kind: 'unread' }
+        : { kind: 'text', text: stepBodyText(step) ?? '' },
+  })
+}
+
+/** Credit polarity: the step provably reads state (a read only; `unknown` is no read). */
+export const stepReadsState = (step: GraphqlStepView): boolean => stepStateEffect(step) === 'read'
+/** Veto polarity: the step may read state (a read-triggered veto stands unless the step provably writes). */
+export const stepMayReadState = (step: GraphqlStepView): boolean =>
+  stepStateEffect(step) !== 'write'
+/** Credit polarity: the step provably changes target state (a write only; `unknown` is no write). */
+export const stepMutatesState = (step: GraphqlStepView): boolean =>
+  stepStateEffect(step) === 'write'
+/** Veto polarity: the step may change target state (a confounding write unless the step provably reads). */
+export const stepMayMutate = (step: GraphqlStepView): boolean => stepStateEffect(step) !== 'read'
+
+/**
+ * Read-only GraphQL `POST` (c60-79ae91156f): a `POST` the shared reducer reads (`isReadOnlyGraphqlPost` over path + URL
+ * carriers + headers + body). A read-only body beside a conflicting URL carrier, or with no recorded target, is no read.
+ */
 export function isReadOnlyGraphqlRequest(step: GraphqlStepView): boolean {
-  const body = stepBodyJson(step)
-  return (
-    (step.method ?? '').toUpperCase() === 'POST' &&
-    body !== UNREAD &&
-    isReadOnlyGraphqlPayload(body)
-  )
-}
-export type GraphqlStepView = Pick<ImpactStep, 'method'> & StepBody
-
-/** True when this step changes target state (method mutates and it is not a read-only GraphQL query). */
-export function stepMutatesState(step: GraphqlStepView): boolean {
-  return isMutatingMethod(step.method) && !isReadOnlyGraphqlRequest(step)
-}
-
-/** True when this step reads target state (an explicit read verb or a read-only GraphQL query). */
-export function stepReadsState(step: GraphqlStepView): boolean {
-  return isReadMethod(step.method) || isReadOnlyGraphqlRequest(step)
+  return canonicalMethod(step.method) === 'POST' && stepReadsState(step)
 }
 
 export const isSuccess = (status: number | null): boolean => outcomeIsOk(foldStatus(status))

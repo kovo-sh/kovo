@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { settleRbacAutoMatrix } from '../src/server/verify/coding-prove/oracles/intra-tenant-rbac/auto-matrix.obligation.ts'
+import { settleRbacAutoMatrix } from './helpers/judged-settlement.ts'
 import {
   type KovoUsers,
   kovoUserApi,

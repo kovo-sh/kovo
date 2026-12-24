@@ -5,7 +5,7 @@
  */
 import {
   detectMethodOverride,
-  isReadOnlyHttpMethod,
+  isReadOnlyEgressRequest,
   isVerifiedReadOnlyGraphqlQuery,
 } from '../../core/scope/policy.ts'
 import { validateStrictJson } from '../../core/scope/policy-strict-json.ts'
@@ -17,12 +17,11 @@ import type {
 } from './request-admission-types.ts'
 import type { MultipartBodyPart } from './approval-judge.ts'
 import { MAX_KEYWORD_SCAN_CHARS } from './approval-judge-request-shape.ts'
-import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
-import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { hasDestructiveActionToken } from '../../approval-pattern.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { jsonRpcCallMethods } from '../../protocol/codecs/jsonrpc-ws.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { requestRepresentationFacts } from '../../core/http/representation-facts.ts'
 
 /**
@@ -106,21 +105,23 @@ export function inspectJsonRpcPayloadWith(
 }
 
 /**
- * True when the body carries an executable GraphQL document per the single spec parser: a raw `application/graphql`
- * document, or a JSON `{ query }` envelope / batch. The URL path is never consulted (labels only; always state-changing).
+ * True when the protocol codec decodes the whole request (URL carriers + headers + body) as GraphQL. A label only: every
+ * caller is already state-changing, and an over-cap body is a structural mutation that is never decoded.
  */
-function carriesGraphqlDocument(body: string | null | undefined, mediaType: string): boolean {
-  const trimmed = (body ?? '').trim()
-  if (!trimmed || trimmed.length > MAX_KEYWORD_SCAN_CHARS) return false
-  if (mediaType === 'application/graphql') return parseGraphqlExecutableDocument(trimmed, null).ok
-  const parsed = safeJsonParse<unknown>(trimmed, null)
-  return (Array.isArray(parsed) ? parsed : [parsed]).some(
-    item =>
-      typeof item === 'object' &&
-      item !== null &&
-      typeof (item as { query?: unknown }).query === 'string' &&
-      parseGraphqlExecutableDocument((item as { query: string }).query, null).ok,
-  )
+function carriesGraphqlOperation(input: {
+  method: string
+  pathAndQuery: string
+  body?: string | null | undefined
+  headers?: HeaderBag
+}): boolean {
+  if ((input.body?.length ?? 0) > MAX_KEYWORD_SCAN_CHARS) return false
+  const { transport } = decodeProtocolRequest({
+    method: input.method,
+    path: input.pathAndQuery,
+    headers: input.headers ?? undefined,
+    body: input.body ?? undefined,
+  })
+  return transport === 'graphql'
 }
 
 export function classifyRequestMutationWith(
@@ -151,7 +152,7 @@ export function classifyRequestMutationWith(
   const overrideScanIncomplete = override.scanIncomplete
   const hasOverrideRisk = override.hasOverrideRisk || hasCompressedBody
   const isReadOnlyHttp =
-    !hasMultipart && !hasOverrideRisk && isReadOnlyHttpMethod(effectiveMethod, input.body ?? null)
+    !hasMultipart && !hasOverrideRisk && isReadOnlyEgressRequest({ ...input, method }, override)
   // R2-H-1 / R3-H-1(b): Treat override carriers, over-cap bodies (>64 KiB), unscannable bodies,
   // effective DELETE verbs, multipart uploads, and compressed bodies as structural mutations so
   // auto_review gates and durable route leases can never be bypassed.
@@ -244,7 +245,11 @@ export function classifyRequestMutationWith(
     }
   }
 
-  if (method === 'POST' && carriesGraphqlDocument(input.body, representation.mediaType)) {
+  // A read verb only reaches here when its URL may run a non-read document: label its GraphQL carrier like a POST's.
+  if (
+    (method === 'POST' || isBodilessReadMethod(method)) &&
+    carriesGraphqlOperation({ ...input, method })
+  ) {
     return {
       kind: 'graphql_mutation_or_unverified',
       ...overrideMeta,

@@ -9,8 +9,9 @@
  *     to a numeric `uid:gid` (`Config.User`, else `exec id -u` / `id -g`); a non-root uid in group 0
  *     keeps its uid with an unprivileged gid; a root (uid 0) primary forks as the unprivileged lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
  *   - DB: the attached stack's live DBs (each server expanded to its sibling databases; a discovery gap is
- *     `db_discovery_incomplete`, a listing gap `db_sibling_discovery_gap`) are selected ({@link selectForkDbConnections}: every server database, or the one
- *     SQLite file), with ONE `S_0` per engine. A server engine (never the pool): each live server is frozen once per run into
+ *     `db_discovery_incomplete`, and so is a stack no database is found in; a listing gap `db_sibling_discovery_gap`)
+ *     are selected ({@link selectForkDbConnections}: every server database, or the one SQLite file), with ONE `S_0`
+ *     per engine. A server engine (never the pool): each live server is frozen once per run into
  *     an `S_0` volume and every fork runs ONLY on its own `--internal` bridge with a clone of each server answering its
  *     names (`lab-fork-pg-route.ts`: env verbatim; a primary sharing a socket dir or mount source with a live server is
  *     `live_mount_shared`; the bridge carries only this run's host-stamped relays, so any live compose sibling the
@@ -49,6 +50,7 @@ import { originBootFactsOf } from '../../boundary/transport/origin-recovery-prob
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
+  attachForkResourceLimits,
   attachPrimaryData,
   buildAttachForkRunArgs,
   cloneAttachForkVolume,
@@ -87,12 +89,13 @@ import {
 import type { ForkSentinelWriteDir } from './lab-fork-shared-mounts.ts'
 import { relayImageOf, startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
+import { LabForkRssLedger, measureForkSetRss } from './lab-fork-memory.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import type { LabForkLaunchOutcome } from './lab-fork-run-state.ts'
 import {
   ambiguousDbFinding,
+  canonicalOrigin,
   checkoutFaultOf,
-  noLabDbFinding,
   standingOnPrimary,
   unsettled,
 } from './lab-s0-forkability.ts'
@@ -259,6 +262,12 @@ export interface LabAttachForkDeps {
   readonly env: NodeJS.ProcessEnv
   /** The runner's one frozen `S_0` per run, shared with the booted-lab router. */
   readonly s0: S0Ledger
+  /** Join a fork's app container to the run's eBPF sensor watch (`lab-runner-sensors.ts`); resolves its release. */
+  readonly watchForkSensors: (
+    runId: string,
+    container: string,
+    signal: AbortSignal,
+  ) => Promise<() => Promise<void>>
 }
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -272,6 +281,8 @@ export class LabAttachForkRouter {
   readonly #deps: LabAttachForkDeps
   /** Run lifetime, single-flight start, standby and teardown order (`lab-fork-run-state.ts`). */
   readonly #state: LabForkRunState<AttachReady, OriginKey>
+  /** Measured fork-set memory per run: sizes the standby depth (`lab-fork-memory.ts`). */
+  readonly #rss = new LabForkRssLedger()
   /** Each live run's attached origin (one per run); dropped with the run. */
   readonly #origins = new Map<string, string>()
   /** Each run's host-attested external bridge sidecar ids (`KOVO_LAB_SENSORS_FILE`); dropped with the run. */
@@ -284,6 +295,7 @@ export class LabAttachForkRouter {
       now: () => performance.now(),
       start: (runId, signal, meter) => this.#startRun(runId, signal, meter),
       originOf: runId => this.#origins.get(runId),
+      primaryIdOf: () => undefined, // Kovo launched no primary of an attached stack
       s0: deps.s0,
       exec: deps.exec,
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
@@ -291,6 +303,8 @@ export class LabAttachForkRouter {
         const origin = this.#origins.get(runId)
         return origin === undefined ? undefined : { id: origin }
       },
+      forkMemoryBytes: (runId, { pg }) =>
+        this.#rss.forkMemoryBytes(runId, attachForkResourceLimits(deps.env).memoryLimit, pg),
       launch: (runId, started, _key, signal) => this.#forkIn(runId, started, signal),
       dropStarted: (runId, started) => this.#dropStarted(runId, started),
     })
@@ -334,8 +348,11 @@ export class LabAttachForkRouter {
   /** Pin the run to `origin` (its first caller's): a live run attached to another origin throws. */
   #pin(runId: string, origin: string): string {
     const pinned = this.#origins.get(runId)
-    if (this.#state.isLive(runId) && pinned !== undefined && pinned !== origin)
-      throw new Error(`lab attach fork: run ${runId} is already attached to another origin`)
+    if (this.#state.isLive(runId) && pinned !== undefined) {
+      if (canonicalOrigin(pinned) !== canonicalOrigin(origin))
+        throw new Error(`lab attach fork: run ${runId} is already attached to another origin`)
+      return runId
+    }
     this.#origins.set(runId, origin)
     return runId
   }
@@ -344,6 +361,7 @@ export class LabAttachForkRouter {
   async #dropStarted(runId: string, started: AttachReady | null): Promise<void> {
     const failures: unknown[] = []
     await this.#deps.universe.disposeRun(runId).catch((e: unknown) => void failures.push(e))
+    await this.#rss.drop(runId)
     if (started !== null)
       await dropClonedForkServers(this.#io, runId, started.pg).catch((e: unknown) =>
         failures.push(e),
@@ -373,8 +391,7 @@ export class LabAttachForkRouter {
     if (resolved.kind === 'unresolved') return attachUnresolvedFinding(exec, origin, signal)
     const template = await readAttachForkTemplate(exec, resolved.server, origin, signal)
     const bridgePeerIds = this.#bridgePeers.get(runId) ?? new Set<string>()
-    const discover = () => this.#deps.discover(origin, signal, bridgePeerIds)
-    const discovery = await discover()
+    const discovery = await this.#deps.discover(origin, signal, bridgePeerIds)
     if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
     const { primaryContainer: primary } = template
     const standing = (reason: PrimaryRefusal['reason']): Promise<RefusedFinding> =>
@@ -382,7 +399,11 @@ export class LabAttachForkRouter {
     const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') {
       if (selected.reason === 'no_lab_db')
-        return noLabDbFinding(exec, { runId, primary, signal, rediscover: discover })
+        // A label the target's own files stamp never lists an attached stack whole: "none found" proves nothing.
+        return unsettled(
+          'db_discovery_incomplete',
+          'attached stack has no attested forkable database',
+        )
       const holders = discovery.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })
     }
@@ -677,6 +698,7 @@ export class LabAttachForkRouter {
         staged,
         volume,
         ownMounts,
+        addedMounts: sentinelDir?.added ?? [],
         forkNetwork: { kind: 'isolated', name: isolation.network },
         owner: supervisor.ownerExtraLabels(),
         env: this.#deps.env,
@@ -712,6 +734,9 @@ export class LabAttachForkRouter {
       const { healthPath } = started
       const health = { origin, healthPath, timeoutMs: this.#deps.healthTimeoutMs, containerName }
       await waitForForkHealthOrExit(this.#docker, health, signal)
+      const set = [containerName, published, ...isolation.clones.map(c => c.container)]
+      this.#rss.sample(runId, () => measureForkSetRss(this.#docker, set, signal))
+      const unwatch = await this.#deps.watchForkSensors(runId, containerName, signal) // last step: nothing throws after
       const fork: LabForkUniverse = {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',
@@ -719,7 +744,10 @@ export class LabAttachForkRouter {
         containerName,
         connections,
         fsSentinel: forkFsSentinelOf(sentinelDir),
-        dispose,
+        dispose: () => {
+          void unwatch() // `watch_remove` goes out first, never awaited (`lab-runner-sensors.ts`)
+          return dispose()
+        },
       }
       return { kind: 'forked', fork, readmit: db.readmit }
     } catch (err) {

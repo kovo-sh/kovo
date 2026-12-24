@@ -6,12 +6,30 @@ import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.
 import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
-import type { ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'
+import type {
+  ObservedReadOnlyIdRouteGap,
+  RedirectedWrite,
+  WriteFootholdJoin,
+} from './route-write-siblings.ts'
 
-/** One first-seen `(persona, status)` sighting of a route: who sent it and which worker round showed it. */
+/**
+ * How the run learned of a discovered operation: the repo's declared spec, a spec document served live, a browser frame,
+ * or a write form of a received HTML page (precedence order, `route-provenance.ts`).
+ */
+export type DiscoveredRouteOrigin = 'declared_spec' | 'served_spec' | 'wire_index' | 'html_form'
+
+/** One route named by its method and path template (a declared-spec row). */
+export interface NamedRoute {
+  readonly method: string
+  readonly pathTemplate: string
+}
+
+/** One first-seen `(persona, status, redirect target)` sighting of a route: who sent it and which worker round showed it. */
 export interface RouteSighting {
   readonly persona: string
   readonly status: number
+  /** The scrubbed route a `3xx` answer pointed at (`null`: no redirect, or no `Location`). */
+  readonly locationTemplate: string | null
   readonly workerId: string
   readonly roundId: string
   /** The host fact-log exchange id of the first such sighting (`''`: unbound, never folded into a wire lead). */
@@ -40,31 +58,31 @@ export interface UnprovedLive2xxOp {
 
 /**
  * One untested boundary on an observed operation: configured authenticated strata no sighting came from, a live-`2xx`
- * `GET` whose discovered state-changing siblings on its shape were never sent, one per method (`unsentWriteSiblingsOf`),
+ * `GET` whose discovered state-changing siblings on its shape were never sent, one per method (`writeFootholdJoinOf`),
  * or, with no write route discovered on its shape, a live-`2xx` id `GET` no write was sent on
  * (`observedReadOnlyIdRoutesOf`).
  */
 export type RouteStrataGap =
   | { readonly kind: 'missing_strata'; readonly op: string; readonly missing: readonly string[] }
-  | {
-      readonly kind: 'no_write_sibling'
-      readonly op: string
-      readonly unsentWriteSiblings: readonly string[]
-    }
+  | ({ readonly kind: 'no_write_sibling'; readonly op: string } & WriteFootholdJoin)
   | ObservedReadOnlyIdRouteGap
 
-/** Raw operation counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s`). */
+/** Raw counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s` and `verbs_sent`). */
 export interface RouteLedgerTally {
-  /** Distinct operations a declared spec, served spec or browser wire index named. */
+  /** Distinct operations any `DiscoveredRouteOrigin` named. */
   readonly discovered: number
   /** Distinct operations a brokered hop or folded explore round sent. */
   readonly wireSent: number
+  /** Answered sends per effective HTTP method (every send counted, not distinct operations; unsent methods absent). */
+  readonly verbsSent: Readonly<Record<string, number>>
 }
 
 /** The ledger's raw route-coverage queries (complete, unclipped; never a gate). */
 export interface RouteLedgerCoverage extends RouteLedgerProbeCoverage {
   readonly unprovedLive2xxOps: readonly UnprovedLive2xxOp[]
   readonly routeStrataGaps: readonly RouteStrataGap[]
+  /** Writes answered `3xx` and never `2xx`, no prove settled (`redirectedWritesOf`). */
+  readonly redirected_writes: readonly RedirectedWrite[]
 }
 
 export type WireAnomalyKind =

@@ -299,6 +299,8 @@ describe('c13 oracle purity (@kernel)', () => {
       [COMPUTE_EXPR_WIRE]: [],
       [QD_ADAPTER]: [
         '../effects/observational-quotient-effect.ts',
+        // C2 M2: the 1-request SQL Token-Containment Law settles the `sql_containment` round
+        '../effects/sql-containment.ts',
         // a form body binds its lossless decoded pairs (repeated key / malformed escape fail closed)
         '../../../core/http/decoded-param-plane.ts',
         // c60-a69af2433d: a header nonce never carries a token splitting the true arms from the false arms

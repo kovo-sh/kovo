@@ -6,7 +6,6 @@
 import { mixedOpRaceCausalVeto } from '../../prove-causal-veto.ts'
 import { shapeMixedOpRace } from '../../prove-protocol-race-settlement.ts'
 import {
-  NO_DIFF_HOOKS,
   type ProtocolVariant,
   raceOutcome,
   timedArmOf,
@@ -16,5 +15,4 @@ export const variant: ProtocolVariant = {
   shape: (core, state) =>
     raceOutcome(shapeMixedOpRace(core, state, ex => timedArmOf(core, state, ex))),
   vetoConfirmed: mixedOpRaceCausalVeto,
-  diffHooks: NO_DIFF_HOOKS,
 }

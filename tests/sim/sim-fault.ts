@@ -26,6 +26,7 @@ import {
   proveThenReport,
   type SimScan,
   type SimScanOptions,
+  type SimTargetRequest,
   simulateScan,
   type TargetHook,
 } from './sim-scan.ts'
@@ -101,34 +102,28 @@ type Unlisted =
 const everyMemberListed: [Unlisted] extends [never] ? true : Unlisted = true
 void everyMemberListed
 
-const never = new AbortController().signal
-
-/** Three stalled requests, each short of the broker's own wire deadline, leave the round this much of its budget. */
-const WATCHDOG_REMAINDER_MS = 30
-const STALLS = 3
-const STALL_MS = (DEFAULT_PROVE_ROUND_TIMEOUT_MS - WATCHDOG_REMAINDER_MS) / STALLS
+/** The throttle leaves the round this much of its budget (`Retry-After` is whole seconds). */
+const WATCHDOG_REMAINDER_MS = 1_000
+const THROTTLE_S = (DEFAULT_PROVE_ROUND_TIMEOUT_MS - WATCHDOG_REMAINDER_MS) / 1_000
 
 /**
- * A script that never yields: it spends its round's budget in virtual time on stalled requests, then spins on its own
- * microtasks, so only the realm watchdog can end it (the spin itself is real CPU time, hence the short remainder).
+ * A script that never yields: it spends its round's budget in virtual time, then spins on its own microtasks, so only
+ * the realm watchdog can end it (the spin itself is real CPU time, hence the short remainder). The budget goes on the
+ * throttle sleep before its second request: a wait for the target's answer would be credited back to the round.
  */
 const spinScript = (collection: string): string =>
   [
-    `for (let i = 0; i < ${STALLS}; i++) await kovo.http('member_a', '${collection}/stall')`,
+    `for (let i = 0; i < 2; i++) await kovo.http('member_a', '${collection}/throttled')`,
     'for (;;) await 0',
   ].join('\n')
 
-/** Holds the `n`-th stalled request until `n * STALL_MS` after the first one was sent. */
-function stallHook(): TargetHook {
-  let firstAtMs: number | null = null
-  let stalled = 0
-  return async (request, runtime) => {
-    if (!request.route.endsWith('/stall')) return undefined
-    firstAtMs ??= request.atMs
-    stalled += 1
-    const until = firstAtMs + stalled * STALL_MS
-    await runtime.sleep(Math.max(0, until - runtime.monotonicNow()), never)
-    return undefined
+/** Throttles the spinning worker's first request, on its own route: no other worker waits. */
+function throttleHook(): (request: SimTargetRequest) => EdgeReply | undefined {
+  let throttled = false
+  return request => {
+    if (throttled || !request.route.endsWith('/throttled')) return undefined
+    throttled = true
+    return { status: 429, headers: { 'retry-after': String(THROTTLE_S) } }
   }
 }
 
@@ -233,7 +228,7 @@ export async function simulateChaos(
   const fork = single(faults, 'fork')
   const watchdog = single(faults, 'realm_watchdog')
   const crash = single(faults, 'crash_restart')
-  const stall = stallHook()
+  const throttle = watchdog === null ? () => undefined : throttleHook()
   const options: SimScanOptions & { readonly onTargetRequest: TargetHook } = {
     ...base,
     profiles: profileIds.map(id => ({
@@ -244,7 +239,8 @@ export async function simulateChaos(
       },
     })),
     onTargetRequest: async (request, runtime, pick) => {
-      if (watchdog !== null) await stall(request, runtime, pick)
+      const throttled = throttle(request)
+      if (throttled !== undefined) return throttled
       const fault = target(pick)
       return fault === undefined ? undefined : applyTargetFault(fault, runtime)
     },

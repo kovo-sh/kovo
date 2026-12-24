@@ -86,6 +86,7 @@ const documentOf = (c: Ctr): Record<string, unknown> => ({
     Cmd: ['serve'],
     Labels: c.labels ?? null,
   },
+  HostConfig: { Tmpfs: null, IpcMode: 'private' },
   Mounts: [],
   NetworkSettings: {
     Networks: { 'app-a_default': { NetworkID: NET, Aliases: c.aliases, DNSNames: null } },
@@ -168,6 +169,49 @@ describe('dsnAliasAnchors', () => {
     assert.deepEqual((await anchorsOf([mailApp, stamped])).anchored, [RELAY])
   })
 
+  test('a value whose query names another host or socket anchors nothing, and is a typed gap', async () => {
+    for (const query of ['host=pg', 'Host=pg', 'socket=/run/mysqld/mysqld.sock', 'service=main']) {
+      const dsn = app(`DATABASE_URL=postgres://mail-relay/app?${query}`)
+      assert.deepEqual(
+        await anchorsOf([dsn, relay()]),
+        { anchored: [], gaps: ['dsn_unread'] },
+        query,
+      )
+    }
+    const plain = app('DATABASE_URL=postgres://mail-relay/app?sslmode=disable')
+    assert.deepEqual(await anchorsOf([plain, relay()]), { anchored: [RELAY], gaps: [] })
+  })
+
+  test('an unread value is a gap only when it may dial an outside container', async () => {
+    for (const value of [
+      'host=mail-relay port=5432 dbname=app',
+      'Server=mail-relay;Port=3306',
+      '-Dspring.datasource.url=jdbc:postgresql://mail-relay/app',
+      'http://localhost:1,http://mail-relay:2',
+      // No form is exempt: a client may read any of these as an address.
+      'app:pw@tcp(mail-relay:3306)/app',
+      '/srv/mail-relay',
+    ])
+      assert.deepEqual(
+        await anchorsOf([app(`X=${value}`), relay()]),
+        { anchored: [], gaps: ['dsn_unread'] },
+        value,
+      )
+    for (const value of [
+      '/usr/local/bin:/usr/bin',
+      '--max-old-space-size=4096',
+      'https://a.example https://b.example',
+    ])
+      assert.deepEqual(
+        await anchorsOf([app(`X=${value}`), relay()]),
+        { anchored: [], gaps: [] },
+        value,
+      )
+    const dsn = app('X=postgres://app/x?host=db')
+    assert.deepEqual(await anchorsOf([dsn]), { anchored: [], gaps: [] }, 'no outside container')
+    assert.deepEqual(await anchorsOf([dsn, relay()], attested), { anchored: [], gaps: [] })
+  })
+
   test('attested sidecars never count towards alias_ambiguous; labelled or genuine holders do', async () => {
     const front: Ctr = { id: RELAY, aliases: ['db'], labels: KOVO }
     assert.deepEqual(await anchorsOf([fullApp, front, pg], attested), { anchored: [PG], gaps: [] })
@@ -224,7 +268,7 @@ describe('discovery and startup plant', () => {
 })
 
 describe('attestation producers', () => {
-  async function forkReason(t: TestContext, peers: ReadonlySet<string>): Promise<string> {
+  async function unsettledDetail(t: TestContext, peers: ReadonlySet<string>): Promise<string> {
     const exec = engine(mailApp, relay())
     const runner = new LabRunner({
       docker: (args, s) => exec.run([...args], s ?? signal()),
@@ -233,14 +277,16 @@ describe('attestation producers', () => {
     t.after(() => runner.stopAll())
     runner.attestAttachBridgePeers('run-p33', peers)
     const port = runner.forkPortFor('run-p33', { kind: 'attach_origin', origin: ORIGIN })
-    const outcome = await port.fork(signal())
-    return outcome.kind === 'unavailable' ? outcome.reason : outcome.kind
+    const reading = await port.forkability(signal())
+    assert.ok(reading.kind === 'unsettled', JSON.stringify(reading))
+    assert.equal(reading.fault, 'db_discovery_incomplete')
+    return reading.detail
   }
 
-  test('LabRunner attach fork: the attested sidecar no longer refuses the fork', async t => {
-    assert.equal(await forkReason(t, new Set()), 'db_discovery_incomplete')
-    // This app has no database at all: the next gate is the DB selection itself.
-    assert.equal(await forkReason(t, attested), 'no_lab_db')
+  test('LabRunner attach fork: the attested sidecar is no discovery gap', async t => {
+    assert.match(await unsettledDetail(t, new Set()), /no_engine_env/)
+    // This app has no database at all: the next gate is the DB selection itself, which freezes nothing.
+    assert.match(await unsettledDetail(t, attested), /no attested forkable database/)
   })
 
   function descriptor(origin: string): string {

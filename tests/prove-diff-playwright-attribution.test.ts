@@ -31,7 +31,7 @@ import {
   kovoDiffApi,
   type DiffCallRecord,
 } from '../src/server/verify/coding-prove/prove-diff.ts'
-import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
@@ -178,6 +178,8 @@ function diffOf(state: RoundState) {
     view: recorded => `${recorded.method} ${recorded.path} ${recorded.status}`,
     isOwnerCanary: () => false,
     afterControl: async () => {},
+    observesBeforeProbe: () => true,
+    afterProbe: async () => {},
     record: c => void calls.push(c),
     crossSite: { kind: 'none' },
   })

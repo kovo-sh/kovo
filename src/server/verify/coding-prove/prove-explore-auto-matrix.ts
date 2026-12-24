@@ -9,7 +9,8 @@
  *   owner tenant + `<METHOD> <origin><path template>` against the SETTLED rows; rows past the round's request allowance
  *   stay `deferred`;
  * - seam (`settleExploreAutoMatrix`, settlement source `explore_auto_matrix`): one host-authored proof per pending
- *   row, a fixed script over its typed `ProveRequest` (`kovo.args.request`, counted `typed_request`): a `canary_bytes` row is the owner readback only (`tenancy_canary` read: the proof-round auto-matrix sweeps
+ *   row, a fixed script over its typed `ProveRequest` (`kovo.args.request`, counted `typed_request`): a `canary_bytes` row is the owner readback only,
+ *   under the credential-free framing its canary was observed on (`tenancy_canary` read: the proof-round auto-matrix sweeps
  *   every other persona plus the anonymous control and adopts only a same-endpoint representative the kernel
  *   confirmed). Both rounds must confirm; a settled row is marked in the run's `ExploreReplayLedger` (never at
  *   listing), and its typed `leakCells` carry every cross-principal `2xx` the kernel did not confirm.
@@ -61,7 +62,13 @@ export function withExploreAutoMatrixRows(
  * persona id is only ever a value here, never a part of a script's source.
  */
 type ProveRequest =
-  | { readonly kind: 'owner_readback'; readonly persona: string; readonly url: string }
+  | {
+      readonly kind: 'owner_readback'
+      readonly persona: string
+      readonly url: string
+      /** The credential-free framing the planted canary was observed under: the bare URL may answer without it. */
+      readonly headers: Readonly<Record<string, string>>
+    }
   | {
       readonly kind: 'canary_write'
       readonly persona: string
@@ -75,8 +82,8 @@ type ProveRequest =
 
 /** The fixed script of each request kind (run-constant: every value rides `kovo.args.request`). */
 const PROVE_REQUEST_SCRIPTS: Readonly<Record<ProveRequest['kind'], string>> = {
-  owner_readback: `const { persona, url } = kovo.args.request
-kovo.bind({ victimSetup: await kovo.http(persona, url) })`,
+  owner_readback: `const { persona, url, headers } = kovo.args.request
+kovo.bind({ victimSetup: await kovo.http(persona, { url, headers }) })`,
   canary_write: `const { persona, method, url, headers, before, after } = kovo.args.request
 const canary = kovo.mint.canary({ kind: 'mutation' })
 await kovo.diff({ probe: () => kovo.http(persona, { method, url, headers, body: before + canary + after }) })`,
@@ -86,7 +93,7 @@ await kovo.diff({ probe: () => kovo.http(persona, { method, url, headers, body: 
 function proveRequestOf({ replay, owner, url }: ExploreAutoMatrixRow): ProveRequest {
   switch (replay.trigger) {
     case 'canary_bytes':
-      return { kind: 'owner_readback', persona: owner, url }
+      return { kind: 'owner_readback', persona: owner, url, headers: replay.headers }
     case 'write_replay': {
       const { contentType, before, after } = replay.body
       const headers: Record<string, string> =
@@ -110,6 +117,9 @@ function proofInputOf(row: ExploreAutoMatrixRow): ProofScriptInput {
   return {
     ...(replay.trigger === 'canary_bytes' ? AUTO_MATRIX_PROOF : WRITE_REPLAY_PROOF),
     settlementSource: 'explore_auto_matrix',
+    ...(replay.trigger === 'write_replay' && replay.controlPeer !== null
+      ? { bracketPeer: replay.controlPeer }
+      : {}),
     script: PROVE_REQUEST_SCRIPTS[request.kind],
     args: { request },
     hypothesis:

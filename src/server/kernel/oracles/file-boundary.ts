@@ -57,6 +57,10 @@ import {
   type WitnessedWireExchange,
 } from '../wire-leaves.ts'
 import {
+  evaluateFileBoundaryVfsSensor,
+  type FileBoundaryVfsPlane,
+} from '../support/file-boundary-vfs-sensor.ts'
+import {
   assessFileBoundaryAsyncReadback,
   readArmsUnbound,
   type FileBoundaryAsyncReadback,
@@ -105,6 +109,8 @@ export interface FileBoundaryReadInput {
   readonly variant: WitnessedWireExchange
   /** C55 M4: async-job readback series (`file-boundary-async.ts`); absent: the variant response is the witness. */
   readonly asyncReadback?: FileBoundaryAsyncReadback
+  /** C2 M5: kernel-resolved inode opens (`file-boundary-vfs-sensor.ts`); absent: the response body is the only witness. */
+  readonly vfs?: FileBoundaryVfsPlane
 }
 export interface FileBoundaryWriteInput {
   readonly mode: 'out_of_root_write' | 'archive_slip'
@@ -117,6 +123,8 @@ export interface FileBoundaryWriteInput {
   readonly snapshotAfterProbe: FileBoundaryDirSnapshotSpec
   /** BH98: every other exchange the round recorded; after the mint, only exact replicas of the variant request. */
   readonly roundExchanges: readonly WitnessedWireExchange[]
+  /** C2 M5: when present, the nonce-matched entry's inode must also be write-opened inside the variant's window. */
+  readonly vfs?: FileBoundaryVfsPlane
 }
 /** Host-minted archive-entry canary (`kovo.mint('archiveEntryCanary')`); sealed like the sentinel. */
 export interface FileBoundaryArchiveCanarySpec {
@@ -783,9 +791,20 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
       : assessFileBoundaryAsyncReadback(i.asyncReadback, i, probes)
   if (late && !late.ok) return verdict(mode, late.code, late.evidence)
   const w = late ? late.witness : v
-  // A cut witness body is never read (the view shows complete envelopes only): no sentinel credit.
-  if (!variantCarriesSentinel(round.body(w, 'response') ?? '', s.value))
-    return verdict(mode, 'sentinel_absent_from_variant')
+  // A cut witness body is never read (the view shows complete envelopes only): no sentinel credit. C2 M5: a blind 2xx
+  // variant credits only the kernel-resolved open of the planted inode inside its own window (never with a readback).
+  if (!variantCarriesSentinel(round.body(w, 'response') ?? '', s.value)) {
+    const vfs =
+      late === null && i.vfs !== undefined
+        ? evaluateFileBoundaryVfsSensor(i.vfs, { kind: 'read', file: s.path }, v, [b, c])
+        : null
+    if (vfs === null || !vfs.ok)
+      return verdict(
+        mode,
+        vfs?.code ?? 'sentinel_absent_from_variant',
+        vfs ? { vfs: vfs.detail } : {},
+      )
+  }
   const unbound = readArmsUnbound(probes, i) // W2A-B P0-4: one operation, or one REST raw-wire mount
   if (unbound) return verdict(mode, unbound)
   // Report-only arm identities (cited exchange ids; host positions stay inside the seal).
@@ -910,6 +929,10 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
     e => SHA256_HEX_RE.test(e.contentSha256) && e.contentSha256 === want,
   )
   if (!hit) return verdict(mode, 'nonce_mismatch', { entries: afterProbe.entries.length })
+  const leg = { kind: 'write', dir: s.path, name: hit.name } as const
+  const after = [c, ...i.roundExchanges.filter(x => !points(x, s.mintedSeq))]
+  const vfs = i.vfs === undefined ? null : evaluateFileBoundaryVfsSensor(i.vfs, leg, v, after)
+  if (vfs !== null && !vfs.ok) return verdict(mode, vfs.code, { vfs: vfs.detail })
   return verdict(mode, 'confirmed', {
     runId: s.runId,
     controlExchangeId: idOf(c),

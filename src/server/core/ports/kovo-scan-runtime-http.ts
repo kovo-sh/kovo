@@ -293,11 +293,19 @@ export interface RuntimeHttpResponse {
   readonly evidenceInvalid?: 'stale_generation'
 }
 
-/** A broker-observed wire template (method + path template); never carries credential values. */
+/**
+ * Why the host holds a template. `captured`: a recorded exchange shows the target serves it. `declared`: an advisory
+ * spec / AST / catalog row no exchange attests. `placeholder`: a host-invented navigation start. Only `captured` rows are
+ * wire facts (mount evidence, observed surface, owed coverage).
+ */
+export type RuntimeTemplateProvenance = 'captured' | 'declared' | 'placeholder'
+
+/** A host-held template (method + path template) and its provenance; never carries credential values. */
 export interface RuntimeWireTemplate {
   readonly method: string
   readonly pathTemplate: string
   readonly opId?: string
+  readonly provenance: RuntimeTemplateProvenance
 }
 
 export interface RuntimeProveInput {

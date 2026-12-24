@@ -34,12 +34,14 @@ import {
   createV9BrokerWebSocketTransport,
   type V9EgressCtx,
 } from '../src/server/engine/live-egress.ts'
+import { ORIGIN_QUIESCE_HOLD_MAX_MS } from '../src/server/run-safety-budgets.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/index.ts'
 import { PROVE_SCRIPT_IO_BUDGETS } from '../src/server/verify/coding-prove/prove-io-budgets.ts'
+import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -403,8 +405,16 @@ test('errors carry the script line (wrapper offset adjusted) plus output recorde
 test('timeout returns partial output and always runs afterEach cleanups', async t => {
   const lb = await startHttpLoopback(t)
   try {
-    const host = hostFor(lb.origin)
-    const out = await host.runExploreScript({
+    const runtime = virtualHostRuntime()
+    const inFlight = Promise.withResolvers<void>()
+    const host = hostFor(lb.origin, {
+      runtime,
+      send: (persona, req, signal) => {
+        if (new URL(req.url).pathname === '/api/slow') inFlight.resolve()
+        return loopbackSend(persona, req, signal)
+      },
+    })
+    const round = host.runExploreScript({
       timeoutMs: 300,
       script: `
         afterEach(() => kovo.http('alice', { method: 'DELETE', url: '/api/items/cleanup-1' }))
@@ -414,6 +424,9 @@ test('timeout returns partial output and always runs afterEach cleanups', async 
         console.log('unreachable')
       `,
     })
+    await inFlight.promise
+    await runtime.advance(300 + ORIGIN_QUIESCE_HOLD_MAX_MS)
+    const out = await round
     assert.equal(out.ok, false)
     assert.equal(out.error?.errorClass, 'sandbox_timeout')
     assert.equal(out.error?.reasonCode, 'sandbox_timeout')

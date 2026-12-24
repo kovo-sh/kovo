@@ -56,10 +56,7 @@ describe('(b) the script position never re-classifies the settled kind', () => {
 describe('(c) the reject tally splits on kind alone', () => {
   it('counts a not_applicable verdict with a script position as not_applicable', () => {
     const tally = new ProveRejectTally()
-    tally.settle(verdict({ reasonCode: 'not_applicable', unsatDiagnostic: unsat() }), {
-      input: op,
-      workerId: 'w1',
-    })
+    tally.settle(op, verdict({ reasonCode: 'not_applicable', unsatDiagnostic: unsat() }))
     assert.deepEqual(tally.facts().split, {
       notApplicable: 1,
       noRound: 0,

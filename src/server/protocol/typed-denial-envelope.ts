@@ -6,6 +6,11 @@
  *   - GraphQL: top-level members are only `data` / `errors` / `extensions`, `errors` is a non-empty array, and `data`
  *     is `null` or absent (never `{}` or `{ field: null }`: partial surviving data reads `partial_data`);
  *   - tRPC: the single-procedure body is exactly `{ error }` (any `result` beside it reads `partial_data`);
+ *   - JSON-RPC 2.0: the single-call reply is exactly `{ jsonrpc: "2.0", id?, error }` whose `error` record carries a
+ *     structured denial code (the codec's own reading: an HTTP-status `code` such as `403`, or a `data.code` such as
+ *     `FORBIDDEN`); a `result` beside it reads `partial_data`. A bare implementation-defined server code (`-32003`
+ *     alone: "transaction rejected" on some servers), `error: false` / `null`, a validation or parse code and any other
+ *     member stay `untyped`;
  *   - EVERY error object carries a structured code / status slot ({@link classifyErrorObject} basis `code`) that folds
  *     `denied`; one message-phrased, unknown, not-found or invalid error leaves the envelope `untyped`.
  * Batches, other transports and any other member fail closed as `untyped`. Pure, synchronous, zero I/O.
@@ -24,6 +29,8 @@ const PARTIAL: TypedDenialEnvelope = Object.freeze({ kind: 'partial_data' })
 
 // @syntactic-regex: wire-grammar GraphQL spec §7.1 — GraphQL-over-HTTP response member names, not a semantic wordlist
 const GRAPHQL_MEMBERS: ReadonlySet<string> = new Set(['data', 'errors', 'extensions'])
+// @syntactic-regex: wire-grammar JSON-RPC 2.0 §5 — response object member names, not a semantic wordlist
+const JSONRPC_MEMBERS: ReadonlySet<string> = new Set(['jsonrpc', 'id', 'error'])
 
 /** Every error is a structured-code denial; `unauthenticated` wins over `forbidden` (a dead session never refuses). */
 function typedDenialOf(errors: readonly unknown[]): TypedDenialEnvelope {
@@ -37,7 +44,7 @@ function typedDenialOf(errors: readonly unknown[]): TypedDenialEnvelope {
   return Object.freeze({ kind: 'clean_denial', denial })
 }
 
-/** Classify one decoded `2xx` response body of a single GraphQL operation / tRPC procedure. */
+/** Classify one decoded `2xx` response body of a single GraphQL operation / tRPC procedure / JSON-RPC call. */
 export function classifyTypedDenialEnvelope(
   transport: ProtocolTransport,
   json: unknown,
@@ -53,6 +60,11 @@ export function classifyTypedDenialEnvelope(
     if (!keys.includes('error')) return UNTYPED
     if (keys.includes('result')) return PARTIAL
     return keys.length === 1 && isRecord(json.error) ? typedDenialOf([json.error]) : UNTYPED
+  }
+  if (transport === 'jsonrpc') {
+    if (keys.includes('result')) return PARTIAL
+    if (json.jsonrpc !== '2.0' || !keys.every(k => JSONRPC_MEMBERS.has(k))) return UNTYPED
+    return isRecord(json.error) ? typedDenialOf([json.error]) : UNTYPED
   }
   return UNTYPED
 }

@@ -64,17 +64,6 @@ const BATCH_ST_STR_KEYS = uwords('status state result outcome reason code error_
 const BATCH_DENIED_VALS = uwords(
   'denied forbidden unauthorized unauthorised rejected refused failed error not_found blocked disallowed skipped',
 )
-export const parseJsonOrBody = (json: unknown, body?: string): unknown => {
-  if (json !== undefined) return json
-  if (typeof body === 'string' && /^[\[{]/.test(body.trim())) {
-    try {
-      return JSON.parse(body)
-    } catch {
-      return undefined
-    }
-  }
-  return undefined
-}
 export function isErrorOrDeniedBatchObj(obj: Record<string, unknown>): boolean {
   const errs = ownVal(obj, 'errors')
   if (Array.isArray(errs) && errs.length > 0) return true

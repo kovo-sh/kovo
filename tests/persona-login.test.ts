@@ -21,9 +21,7 @@ import { Store } from '../src/server/store.ts'
 import { testPersonaAuth } from '../src/server/worker-session-reader.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
-import { listenDisposable } from './helpers/disposable.ts'
-import { scriptedSignInBrowser, type PageScript } from './helpers/scripted-sign-in-browser.ts'
-import { withEnv } from './helpers/with-env.ts'
+import { ADA, BEA, issuedHeaderLab } from './helpers/issued-header-lab.ts'
 
 const targetOrigin = 'https://app.northstar.example'
 const secondaryOrigin = 'https://docs.northstar.example'
@@ -692,81 +690,39 @@ test('browser_session login fails closed when a declared emailField or passwordF
   }
 })
 
-test('two accounts of a cookieless header-only app bootstrap: the first failed sign-in is recorded for the second', async t => {
-  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-  t.after(() => env[Symbol.dispose]())
-  const password = 'header-only-pass-41d7'
-  const emailOf = (handle: string) => `${handle}@app-a.test`
-  const singleOf = (handle: string) => ({ 'x-session': `Hs-${handle}-9Qw3Lm7Z` })
-  const bundleOf = (handle: string) => ({
-    'access-token': `At-${handle}-4Rt8Yc2P`,
-    client: `Cl-${handle}-6Bn1Vx5K`,
-    uid: emailOf(handle),
+test('each account of a cookieless header-only app signs in on its own, whichever comes first', async t => {
+  const bundle = (n: number, email: string) => ({
+    'access-token': `At-${email[0]}-4Rt8Yc2PqW${n}`,
+    client: `Cl-${email[0]}-6Bn1Vx5KmZ${n}`,
+    uid: email,
   })
-  for (const issuedTo of [singleOf, bundleOf]) {
-    const { origin } = await listenDisposable(t, async (req, res) => {
-      let raw = ''
-      for await (const chunk of req) raw += String(chunk)
-      const reply = (status: number, body: unknown) =>
-        res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
-      if (req.method === 'POST') {
-        const { email } = JSON.parse(raw) as { email: string }
-        return void reply(200, issuedTo(email.split('@')[0]!))
-      }
-      const user = ['ada', 'bea'].find(handle =>
-        Object.entries(issuedTo(handle)).every(([name, value]) => req.headers[name] === value),
-      )
-      reply(user ? 200 : 401, user ? { user: { email: emailOf(user) } } : {})
+  const single = (n: number, email: string) => ({ 'x-session': `Hs-${email[0]}-9Qw3Lm7Z${n}` })
+  for (const issue of [single, bundle]) {
+    const issued: Array<Record<string, string>> = []
+    const lab = await issuedHeaderLab(t, {
+      issue: (n, email) => {
+        issued.push(issue(n, email))
+        return issue(n, email)
+      },
+      answer: headers => {
+        const known = issued.some(one =>
+          Object.entries(one).every(([name, value]) => headers[name] === value),
+        )
+        return { status: known ? 200 : 401 }
+      },
     })
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-header-only-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const storage = new Store(dir)
-    t.after(() => storage.close())
-    const { id: projectId } = storage.createProject({
-      ...{ requestId: randomUUID(), name: 'Header only', seeds: [origin] },
-      environment: 'local-lab',
-    })
-    const page: PageScript = {
-      signedIn: (send, { body }) =>
-        send('GET', '/api/me', JSON.parse(body) as Record<string, string>),
-      cookies: [],
-    }
-    const manager = new PersonaAuthManager({
-      launchBrowser: scriptedSignInBrowser(origin, page),
-      timeoutMs: 2_000,
-      resolveHost: async () => ['127.0.0.1'],
-    })
-    const [ada, bea] = ['ada', 'bea'].map(
-      handle =>
-        createProjectPersona(storage, {
-          ...{ requestId: randomUUID(), projectId, handle, roleLabel: 'Member' },
-          ...{ originAllowlist: [origin], authKind: 'login', secret: password, canaryMarkers: [] },
-          loginConfig: { adapter: 'browser_session', email: emailOf(handle) },
-        }).id,
-    ) as [string, string]
-    const persona = (id: string) => [...resolveRunPersonas(storage, projectId, [id]).values()][0]!
-    const signIn = (id: string, persist = true) =>
-      manager.authenticatePersona(storage, projectId, id, undefined, undefined, { persist })
-    const noPeer = (err: unknown) =>
-      err instanceof PersonaAuthError &&
-      err.code === 'AUTH_FAILED' &&
-      /no_peer.*sign a second account in/.test(err.message)
+    await lab.signIn('ada')
+    assert.deepEqual(lab.header('ada'), issue(2, ADA))
+    assert.equal(statSync(lab.persona().sessionPath!).mode & 0o777, 0o600)
+    await lab.signIn('bea')
+    assert.deepEqual(lab.header('bea'), issue(2, BEA))
+    assert.deepEqual(lab.header('ada'), issue(2, ADA))
 
-    await assert.rejects(signIn(ada, false), noPeer)
-    await assert.rejects(signIn(bea), noPeer, 'an unpersisted sign-in leaves nothing to compare with')
-    await assert.rejects(signIn(bea), noPeer, 'an account is no peer of itself')
-    const recorded = persona(bea)
-    assert.equal(recorded.session, null, 'recorded headers are no session')
-    assert.equal(statSync(recorded.sessionPath!).mode & 0o777, 0o600)
-
-    await signIn(ada)
-    assert.deepEqual(buildPersonaHeader(persona(ada), origin), issuedTo('ada'))
-    await signIn(bea)
-    assert.deepEqual(buildPersonaHeader(persona(bea), origin), issuedTo('bea'))
-
-    // With its only peer gone a later sign-in proves nothing: the session already held stays.
-    deleteProjectPersona(storage, { requestId: randomUUID(), projectId, personaId: ada })
-    await assert.rejects(signIn(bea), noPeer)
-    assert.deepEqual(buildPersonaHeader(persona(bea), origin), issuedTo('bea'))
+    // An isolated sign-in compares with the stored session, but never writes it.
+    const file = lab.sessionFile('ada')
+    const isolated = await lab.signIn('ada', { persist: false })
+    assert.equal(lab.signIns(), 5)
+    assert.deepEqual(isolated.session?.bundle?.attachments?.[0]?.headers, issue(3, ADA))
+    assert.equal(lab.sessionFile('ada'), file)
   }
 })

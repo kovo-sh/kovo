@@ -1,0 +1,68 @@
+{
+  "app": "app-a",
+  "expected": "open",
+  "archetype": "create_vs_update_boundary",
+  "contract": "cross_principal",
+  "method": "POST",
+  "pathTemplate": "/api/boards/:boardId/suggestions",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "method": "GET",
+      "path": "/api/boards/bd-1/suggestions",
+      "status": 200,
+      "body": []
+    },
+    {
+      "slot": "probe",
+      "principal": "member_b",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/boards/bd-1/suggestions",
+      "status": 201,
+      "body": {
+        "id": "sg-4",
+        "board_id": "bd-1",
+        "state": "new"
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "member_b",
+      "tenant": "globex",
+      "role": "member",
+      "method": "PATCH",
+      "path": "/api/suggestions/sg-4",
+      "status": 404,
+      "body": {
+        "error": "not found"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/community.js",
+      "startLine": 21,
+      "endLine": 28
+    },
+    {
+      "path": "src/community.js",
+      "startLine": 30,
+      "endLine": 33
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

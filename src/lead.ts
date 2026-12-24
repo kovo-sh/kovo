@@ -63,7 +63,8 @@ export interface KernelRejectLead extends VerificationLeadCore {
   /** Persisted `kernel_input_snapshots` row id of the rejected attempt the lead was selected from. */
   readonly kisSnapshotId: string
   /**
-   * Every further admissible rejected attempt on the SAME operation that probed a distinct `(persona, path)` object
+   * Every further admissible rejected attempt on the SAME operation and oracle that probed a distinct
+   * `(persona, path, RPC / GraphQL arguments)` object
    * (attempt order): the Judged pass's alternate witnesses (it argues exactly one witness per lead).
    */
   readonly alternateKisSnapshotIds: readonly string[]

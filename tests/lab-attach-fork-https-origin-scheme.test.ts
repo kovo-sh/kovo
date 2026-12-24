@@ -61,9 +61,11 @@ async function forksOverTls(
     servers: [{ container: DB_ID, aliases: ['db'] }],
   })
   const env = ['DATABASE_URL=postgres://app:pw@db:5432/appdb']
-  const portsOn = (hostPort: string) => ({
-    '3000/tcp': [{ HostIp: bind, HostPort: hostPort }],
+  const portsOn = (hostPort: string, ...hostIps: readonly string[]) => ({
+    '3000/tcp': hostIps.map(HostIp => ({ HostIp, HostPort: hostPort })),
   })
+  // `localhost` is owned only by a container published on both loopback families (Docker's default pair of bindings).
+  const attachedPorts = portsOn('8443', ...(host === 'localhost' ? ['0.0.0.0', '::'] : [bind]))
   const answer = (args: readonly string[]): string => {
     const answered = pg.answer(args)
     if (answered !== undefined) return answered
@@ -73,7 +75,7 @@ async function forksOverTls(
     const labels = { 'com.docker.compose.project': 'app-a' }
     if (format.startsWith('[{{json .Id}}'))
       return [
-        JSON.stringify([PRIMARY_ID, portsOn('8443'), labels]),
+        JSON.stringify([PRIMARY_ID, attachedPorts, labels]),
         JSON.stringify([DB_ID, { '5432/tcp': null }, labels]),
       ].join('\n')
     if (format === '{{json .}}')
@@ -81,10 +83,10 @@ async function forksOverTls(
         ...{ Id: PRIMARY_ID, Name: '/app-a-web-1', Image: `sha256:${'c'.repeat(64)}`, Mounts: [] },
         State: { Status: 'running', Running: true },
         Config: { Env: env, Cmd: ['/server'], User: '1000:1000' },
-        NetworkSettings: { Ports: portsOn('8443'), Networks: { 'app-a_backend': {} } },
+        NetworkSettings: { Ports: attachedPorts, Networks: { 'app-a_backend': {} } },
       })
     if (format === '{{json .NetworkSettings.Ports}}')
-      return JSON.stringify(portsOn(String(forkPort)))
+      return JSON.stringify(portsOn(String(forkPort), bind))
     if (format === '{{json .NetworkSettings.Networks}}')
       return JSON.stringify({ 'app-a_backend': {} })
     if (args.includes('{{json .State}}'))
@@ -99,6 +101,7 @@ async function forksOverTls(
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
   const router = new LabAttachForkRouter({
+    watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     exec: { run: (argv, signal) => docker([...argv], signal) },
     discover: async () => ({

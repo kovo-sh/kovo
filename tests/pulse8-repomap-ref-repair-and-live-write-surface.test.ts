@@ -113,10 +113,20 @@ describe('idleSurface names the unprobed write routes, live-2xx siblings first',
     const surface = idle.at(-1)
     assert.ok(surface?.slots === 'idle')
     assert.deepEqual(surface.noWriteSiblingOps, [
-      { op: 'GET /api/items', unsentWriteSiblings: ['POST /api/items', 'DELETE /api/items/:id'] },
-      { op: 'GET /api/records', unsentWriteSiblings: ['PATCH /api/records/{recordId}'] },
+      {
+        op: 'GET /api/items',
+        liveExemplar: null,
+        unsentWriteSiblings: ['POST /api/items', 'DELETE /api/items/:id'],
+        sentAs: [],
+      },
+      {
+        op: 'GET /api/records',
+        liveExemplar: null,
+        unsentWriteSiblings: ['PATCH /api/records/{recordId}'],
+        sentAs: [],
+      },
     ])
-    assert.deepEqual(surface.unprobedWriteRoutes, [
+    assert.deepEqual(surface.unprobedWriteRoutes.added, [
       'PATCH /api/records/{recordId}',
       'POST /api/items',
       'DELETE /api/items/:id',
@@ -125,8 +135,8 @@ describe('idleSurface names the unprobed write routes, live-2xx siblings first',
     ])
     assert.equal(
       surface.unprobedRouteCount,
-      6,
-      'GET /api/records/{recordId}/history stays in the spill',
+      7,
+      'GET /api/records/{recordId}/history and the 404-only GET /api/zeta stay in the spill',
     )
     assert.equal('unprobedRoutes' in surface, false)
     assert.match(root.hostFacts(), / unprobed_write_routes=5(?: |$)/)

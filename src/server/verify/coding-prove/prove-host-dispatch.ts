@@ -101,6 +101,7 @@ import {
   type HopDialSource,
 } from './prove-fork-universe.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
+import { activeDialOf } from './prove-fork-round-ledger.ts'
 
 export async function dispatchExchange(
   core: ProveHostCore,
@@ -347,7 +348,8 @@ async function prepareHop(
   const role = rawReq.role ?? (claimDiffProbeHop() ? 'probe' : undefined)
   const hop = { persona, role, method, resolvedHref, resolvedUrl, resolvedHeaders }
   const query = queryRecordOf(resolvedUrl)
-  const pre = { ...hop, query, resolvedBody, resolvedWireBody: resolved.resolvedWireBody }
+  const { resolvedWireBody } = resolved
+  const pre = { ...hop, query, resolvedBody, resolvedWireBody, usedHandles }
   // C105 W0: the round's anonymous control jar is warmed before the round's first window opens on the origin.
   await acquireSurfaceCsrfPreWindow(core, state, { ...hop, dial })
   // Every pre-probe anonymous arm rides the round's isolated `control` jar (never the round jar: its replay would
@@ -356,9 +358,7 @@ async function prepareHop(
   const plant = hopPlantOf(state.canaries, urlHandles, usedHandles)
   const dbPreWindow = await brokerHopPreWindow(core, state, pre, signal, plant, dial)
   // C94 M1: `principal_b`'s clean twins render BEFORE a sink-nonce-carrying write reaches the wire.
-  await captureRenderSweepTwinsBeforeWrite(state, { ...pre, usedHandles }, () =>
-    roundRenderSweepOf(core, state),
-  )
+  await captureRenderSweepTwinsBeforeWrite(state, pre, () => roundRenderSweepOf(core, state))
   // C104a E3: a carrier-isolated (frozen) host ride never re-authenticates. A session-ending round's post-end hops
   // disable auto re-auth in its round send view (`prove-session-lifecycle-custody.ts` `sessionEndingAutoReauth`).
   const rideFrozen = hostRideAutoReauthOf(core, persona) === 'disabled'
@@ -682,7 +682,7 @@ async function sendHostControl(
 
 /** The universe whose CSRF warm-up a control reads: its probe hop's, else the round's current one. */
 const surfaceDialOf = (state: RoundState, source: HopDialSource): HopDial =>
-  source.kind === 'inherit' ? source.dial : state.fork.active
+  source.kind === 'inherit' ? source.dial : activeDialOf(state.fork)
 
 /**
  * The round's causal-arm send on `jar` (the round's own, or an ephemeral class: the credential-free `control` jar):

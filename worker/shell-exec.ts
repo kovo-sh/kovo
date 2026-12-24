@@ -5,7 +5,8 @@
  *   backgrounded subshells never outlive the turn.
  * - Sanitized env: only the allowlisted path/locale keys below ever reach the shell (zero host secrets).
  * - Write-time disk spill: once combined stdout+stderr exceeds `maxInlineBytes`, the full raw output streams to
- *   `<scratch>/outputs/turn-<seq>.txt` and the response carries head + tail + `outputPath` + `totalBytes`.
+ *   `<scratch>/outputs/turn-<seq>.txt` and the response carries head + tail (cut at line boundaries),
+ *   the exact `omitted` byte / line range, `outputPath` and `totalBytes`.
  *
  * Executables stay on the immutable rootfs (`/usr/local/bin`); `/tmp` is mounted `noexec`.
  * Runtime imports are `node:*` only and protocol imports are type-only (Node type stripping in the image).
@@ -13,7 +14,12 @@
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, statSync, writeSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import type { ShellExecRequest, ShellExecResult, ShellHostWait } from './protocol.ts'
+import type {
+  ShellExecRequest,
+  ShellExecResult,
+  ShellHostWait,
+  ShellOmittedRange,
+} from './protocol.ts'
 
 export type { ShellExecRequest, ShellExecResult } from './protocol.ts'
 
@@ -104,6 +110,28 @@ function killProcessGroup(pid: number | undefined): void {
   }
 }
 
+const NEWLINE = 0x0a
+
+function countNewlines(buf: Buffer): number {
+  let n = 0
+  for (const byte of buf) if (byte === NEWLINE) n += 1
+  return n
+}
+
+const isUtf8Continuation = (byte: number | undefined): boolean =>
+  byte !== undefined && (byte & 0xc0) === 0x80
+
+/**
+ * Move a cut (`buf[at]` = first byte after it) off the inside of a UTF-8 sequence, `step` bytes at a time. A sequence
+ * holds at most 3 continuation bytes; a longer run is not UTF-8 text, so the cut stays.
+ */
+function snapToCodePoint(buf: Buffer, at: number, step: 1 | -1): number {
+  for (let moved = 0; moved <= 3; moved += 1) {
+    if (!isUtf8Continuation(buf[at + moved * step])) return at + moved * step
+  }
+  return at
+}
+
 /** Interleaved stdout+stderr capture that switches to a disk spill once the inline budget is exceeded. */
 class OutputCapture {
   readonly chunks: Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> = []
@@ -112,9 +140,11 @@ class OutputCapture {
   private fd: number | null = null
   private spillBytes = 0
   spillTruncated = false
+  // Each window keeps one byte past its slice, so a cut can see the byte on its other side.
   private head: Buffer[] = []
   private headBytes = 0
   private tail: Buffer = Buffer.alloc(0)
+  private newlines = 0
   private readonly sliceBytes: number
   private readonly maxInlineBytes: number
   private readonly spillPath: () => string
@@ -141,14 +171,15 @@ class OutputCapture {
   }
 
   private spill(data: Buffer): void {
-    if (this.headBytes < this.sliceBytes) {
-      const part = data.subarray(0, this.sliceBytes - this.headBytes)
+    this.newlines += countNewlines(data)
+    const window = this.sliceBytes + 1
+    if (this.headBytes < window) {
+      const part = data.subarray(0, window - this.headBytes)
       this.head.push(part)
       this.headBytes += part.length
     }
     const joined = Buffer.concat([this.tail, data])
-    this.tail =
-      joined.length > this.sliceBytes ? joined.subarray(joined.length - this.sliceBytes) : joined
+    this.tail = joined.length > window ? joined.subarray(joined.length - window) : joined
     const room = LIMITS.maxSpillBytes - this.spillBytes
     if (room <= 0) {
       this.spillTruncated = true
@@ -172,12 +203,32 @@ class OutputCapture {
     )
   }
 
-  headText(): string {
-    return Buffer.concat(this.head).toString('utf8')
-  }
-
-  tailText(): string {
-    return this.tail.toString('utf8')
+  /**
+   * Head + tail of a spilled output and the exact gap between them. Each cut snaps inward to a line boundary when its
+   * slice holds one, else to a code point boundary. The output is longer than both slices, so the gap is never empty.
+   */
+  preview(): { head: string; tail: string; omitted: ShellOmittedRange } {
+    const head = Buffer.concat(this.head)
+    const headNl = head.lastIndexOf(NEWLINE, this.sliceBytes - 1)
+    const headEnd = headNl === -1 ? snapToCodePoint(head, this.sliceBytes, -1) : headNl + 1
+    // `tail[0]` is the byte before the tail slice: a newline there means the slice already starts a line.
+    const tailNl = this.tail.indexOf(NEWLINE)
+    const tailAt =
+      tailNl === -1 || tailNl + 1 >= this.tail.length
+        ? snapToCodePoint(this.tail, 1, 1)
+        : tailNl + 1
+    const firstLine = countNewlines(head.subarray(0, headEnd)) + 1
+    return {
+      head: head.subarray(0, headEnd).toString('utf8'),
+      tail: this.tail.subarray(tailAt).toString('utf8'),
+      omitted: {
+        firstByte: headEnd,
+        lastByte: this.totalBytes - this.tail.length + tailAt - 1,
+        firstLine,
+        // The line holding the last omitted byte (a newline there ends that line).
+        lastLine: this.newlines - countNewlines(this.tail.subarray(tailAt - 1)) + 1,
+      },
+    }
   }
 }
 
@@ -323,8 +374,7 @@ export function createShellExecRunner(options: ShellExecRunnerOptions = {}) {
           truncated: true,
           stdout: '',
           stderr: '',
-          head: capture.headText(),
-          tail: capture.tailText(),
+          ...capture.preview(),
           outputPath,
           spillTruncated: capture.spillTruncated,
         })

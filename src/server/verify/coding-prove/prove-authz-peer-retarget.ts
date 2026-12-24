@@ -17,7 +17,7 @@ import type {
   RbacPremiseQueryResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
-import { settleRbacSmallDomainK6, type CausalDeltaClaim } from './prove-causal-authz-settlement.ts'
+import { armRbacSmallDomainK6, type CausalDeltaClaim } from './prove-causal-authz-settlement.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog, type ProveRoleWitnessPort } from './prove-host-ports.ts'
@@ -32,6 +32,7 @@ import {
   type ProveRbacSettlementResult,
 } from './prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { sealJudgment, type SettlementPlan } from './projector/sealed-settlement.ts'
 import {
   inferPathTemplate,
   type PeerTenancyRetarget,
@@ -57,6 +58,7 @@ const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerC
 
 /** The tenant-wide RBAC round settlement (the dispatch's fallback below every named / scoped sub-oracle). */
 export async function settleTenantWideRbac(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -73,11 +75,12 @@ export async function settleTenantWideRbac(
     hostOrder: (id: string) => roundHostOrder(state, id),
     wireAuthCustodyOf: (id: string) => factLogWireAuthCustody(core, id),
     memberAlive: memberAliveProbeOf(core, state),
-    smallDomainK6: (claim: CausalDeltaClaim) => settleRbacSmallDomainK6(core, state, claim),
+    smallDomainK6: (claim: CausalDeltaClaim) => armRbacSmallDomainK6(core, state, claim),
   }
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const marker = settlementMarkerMintOf(state.canaries, state.exchanges)
-  const verdict = await settleProveIntraTenantRbac(
+  const judge = await settleProveIntraTenantRbac(
+    plan,
     deps,
     state.exchanges,
     input,
@@ -85,8 +88,11 @@ export async function settleTenantWideRbac(
     marker,
     state.canaries,
   )
+  const canaries = [...state.canaries]
   // C93 M4: a peer pivot on bound peer owner custody retargets to a FRESH tenancy proof (never re-judged in-round).
-  return rbacRoundResultOf(retargetPeerTenancy(verdict, state.canaries, n => core.onCounter?.(n)))
+  return sealJudgment(plan, port =>
+    rbacRoundResultOf(retargetPeerTenancy(judge(port), canaries, n => port.onCounter?.(n))),
+  )
 }
 
 /**

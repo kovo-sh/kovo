@@ -57,6 +57,9 @@ export interface JarIsolationScope {
  * promoted to the run-scoped key `${runId}\0persona_base`, so CSRF tokens and rotated cookies harvested in
  * one assignment (Phase-0 `threat_model`) stay live for later assignments (`investigation`, `-repl-*`) of
  * the SAME run. Different runs never share a jar.
+ *
+ * A hop inside a lab fork (`forkDial`) resolves a jar of that fork alone, under its own assignment key (so its own jar
+ * budget too) and never run-scoped: a session the fork issued never rides a live hop, nor another fork's.
  */
 export function resolveJarKey(
   req: JarKeyScope & JarIsolationScope,
@@ -77,12 +80,15 @@ export function resolveJarKey(
   const session = req.session
   const runScoped =
     persona !== undefined &&
+    req.forkDial === undefined &&
     role === 'default' &&
     session === undefined &&
     req.jarIsolation !== 'isolated'
   const assignmentKey = runScoped
     ? `${runId}\0${RUN_SCOPED_PERSONA_JAR}`
-    : `${runId}\0${assignmentId}`
+    : req.forkDial === undefined
+      ? `${runId}\0${assignmentId}`
+      : `${runId}\0${assignmentId}\0fork:${req.forkDial.forkId}`
   const jarKey = sessionJarKey(assignmentKey, role, persona, session)
   return { runId, assignmentId, role, persona, session, assignmentKey, jarKey, runScoped }
 }

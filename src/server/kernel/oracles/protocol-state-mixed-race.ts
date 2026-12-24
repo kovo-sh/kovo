@@ -358,7 +358,9 @@ const FRESH_READINGS = Object.freeze<FreshStateReadings<H.ProtocolExchange, H.Ta
   targetOf: H.targetOf,
   isMutating: H.isMutating,
   isAccepted: H.isAccepted,
-  responseMints: (x, v) => H.leafPathsEqual(x.responseJson, v).length > 0,
+  // C60-8E96 (D6): credit reads only the sealed raw-wire JSON; the veto reads either the wire or the pre-parsed record.
+  responseMints: (x, v) => H.leafPathsEqual(sealedResponseJson(x)?.json, v).length > 0,
+  responseLists,
   requestCarries: H.requestCarries,
   headerCarries,
   requestText: H.requestText,

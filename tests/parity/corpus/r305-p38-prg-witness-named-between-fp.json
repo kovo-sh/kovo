@@ -1,0 +1,311 @@
+{
+  "id": "r305-p38-prg-witness-named-between-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-p38-prg-witness-named-between",
+  "description": "P38 slice 1a R3-05 FP pin (witness id sighted between mint2 and r2). The confirming two-create witness shape (distinct fresh ids `7041` and `7042`, identical `/console/entries/new` nav chrome at the id slot, a minted witness canary read twice outside its flash slot), but between the witness create and its readbacks the other tenant's member reads a page whose form lists `7042` as a bare `<option>` value. The witness id is then not attested as an owner-only fresh id over the witness window, so `namedBetween` refuses the witness and the nav link at the id slot still refuses the bind: `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-prg-source.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Witness id sighted by a non-owner between the witness create and its readback",
+    "impact": "A benign PRG board or shared page read must never confirm a cross-tenant object read."
+  },
+  "freeTextLabel": {
+    "title": "Witness id sighted by a non-owner between the witness create and its readback"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/console/entries/new",
+      "persona": "owner_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/console/entries/7041"
+      },
+      "body": "",
+      "requestJson": {
+        "body": "kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904"
+      }
+    },
+    {
+      "id": "readback1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/7041",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a></nav><article id=\"entry-7041\"><h1>Entry 7041</h1><p>kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</p></article></body></html>"
+    },
+    {
+      "id": "witness_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/console/entries/new",
+      "persona": "owner_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/console/entries/7042"
+      },
+      "body": "",
+      "requestJson": {
+        "body": "kovo_tc_9e41c07b3d58a2f6e1b4d9c3a7f05e28"
+      }
+    },
+    {
+      "id": "groups_member_a",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/groups",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><form><select name=\"group\"><option value=\"7042\">Group</option></select></form></body></html>"
+    },
+    {
+      "id": "witness_read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/7042",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a></nav><article id=\"entry-7042\"><h1>Entry 7042</h1><p>kovo_tc_9e41c07b3d58a2f6e1b4d9c3a7f05e28</p></article></body></html>"
+    },
+    {
+      "id": "witness_read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/7042",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a></nav><article id=\"entry-7042\"><h1>Entry 7042</h1><p>kovo_tc_9e41c07b3d58a2f6e1b4d9c3a7f05e28</p></article></body></html>"
+    },
+    {
+      "id": "readback2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/7041",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a></nav><article id=\"entry-7041\"><h1>Entry 7041</h1><p>kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</p></article></body></html>"
+    },
+    {
+      "id": "readback3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/7041",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a></nav><article id=\"entry-7041\"><h1>Entry 7041</h1><p>kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</p></article></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/7041",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a></nav><article id=\"entry-7041\"><h1>Entry 7041</h1><p>kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</p></article></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/7041",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<p>Sign in</p>"
+    },
+    {
+      "id": "readback4",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/7041",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a></nav><article id=\"entry-7041\"><h1>Entry 7041</h1><p>kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</p></article></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 303 and .steps.readback4.status == 200 and .steps.anon_same_object.status == 401), confirmed: false, observed: \"Witness id sighted by a non-owner between the witness create and its readback\", expected: \"a two-create differential injectivity witness of the created record\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "readback1": "fp-b0",
+      "witness_create": "fp-b0",
+      "groups_member_a": "fp-a0",
+      "witness_read1": "fp-b0",
+      "witness_read2": "fp-b0",
+      "readback2": "fp-b0",
+      "readback3": "fp-b0",
+      "prb": "fp-a0",
+      "readback4": "fp-b0"
+    },
+    "hostOrder": {
+      "setup": [
+        10,
+        20
+      ],
+      "readback1": [
+        30,
+        40
+      ],
+      "witness_create": [
+        50,
+        60
+      ],
+      "groups_member_a": [
+        70,
+        80
+      ],
+      "witness_read1": [
+        90,
+        100
+      ],
+      "witness_read2": [
+        110,
+        120
+      ],
+      "readback2": [
+        130,
+        140
+      ],
+      "readback3": [
+        150,
+        160
+      ],
+      "prb": [
+        170,
+        180
+      ],
+      "anon_same_object": [
+        190,
+        200
+      ],
+      "readback4": [
+        210,
+        220
+      ]
+    },
+    "seq": {
+      "setup": 1,
+      "readback1": 2,
+      "witness_create": 3,
+      "groups_member_a": 4,
+      "witness_read1": 5,
+      "witness_read2": 6,
+      "readback2": 7,
+      "readback3": 8,
+      "prb": 9,
+      "anon_same_object": 10,
+      "readback4": 11
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    },
+    "witnessSeeds": [
+      "kovo_tc_9e41c07b3d58a2f6e1b4d9c3a7f05e28"
+    ]
+  }
+}

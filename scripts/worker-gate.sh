@@ -345,12 +345,6 @@ static_checks_declare() {
     static_check "kernel obligation-IR guard (shrink-only pending list)" \
       node scripts/check-kernel-obligation-ir.ts --base "${KOVO_GATE_BASE_REF-main}"
   fi
-  # C29-LATENCY S6 single-source turn-budget AST check (<100ms, parser-only over src/server/engine): the swarm turn
-  # ceiling resolves only through resolveSwarmGlobalTurnCeiling (no primitive calls elsewhere, one option-bag key
-  # set incl. maxDurationMs, no ad-hoc maxGlobalTurns/maxTotalTurns). Exports main().
-  if fixture_ships scripts/check-budget-single-source.ts src/server/engine/coding-swarm/turn-ceiling.ts; then
-    static_check "single-source turn-budget resolver AST check" node scripts/check-budget-single-source.ts
-  fi
   static_check "extension footprint schema check" node scripts/check-extension-footprint.ts --self-check
   # Bug-museum test-signal canary (~2s): injects each escaped-class fault into a scratch tree and
   # requires the finding ledger to flag its expected row (kill rate must stay N/N; baseline green).

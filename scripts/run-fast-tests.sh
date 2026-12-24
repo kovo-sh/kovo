@@ -337,9 +337,9 @@ if [[ "$FAST_TEST_COMPILE_CACHE_DIR" == 0 || "$FAST_TEST_COMPILE_CACHE_DIR" == o
   FAST_TEST_COMPILE_CACHE_DIR=""
 else
   export NODE_COMPILE_CACHE="$FAST_TEST_COMPILE_CACHE_DIR"
-  # --check-only / --print-* spawn no test child, so they skip the prune: a du + find|sort walk over ~10^5 cache entries plus one
-  # `rm` per evicted file took ~20s on a shared host and timed out every caller of a quarantine check. The walk runs at
-  # most once per 30 min per cache dir (the .kovo-prune.stamp sentinel's mtime), never on every run.
+  # --check-only / --print-* spawn no test child, so they skip the prune (a du + find|sort walk over ~10^5 cache entries). The
+  # walk runs at most once per 30 min per cache dir (the .kovo-prune.stamp sentinel's mtime), never on every run. Victims go to
+  # batched `xargs rm`: one `rm` fork per file held the runner ~50s on a 10^5-file backlog, past a nested runner's wall cap.
   (( CHECK_ONLY == 1 )) || (
     flock -n 9 || exit 0
     stamp="$NODE_COMPILE_CACHE/.kovo-prune.stamp"
@@ -351,13 +351,15 @@ else
     limit_kb=$(( (10#$limit_mb > 10#$floor_mb ? 10#$limit_mb : 10#$floor_mb) * 1024 ))
     used_kb=$(du -skH -- "$NODE_COMPILE_CACHE" | cut -f1) || exit 0
     (( used_kb > limit_kb )) || exit 0
-    remaining_kb=$used_kb
-    while IFS= read -r -d '' entry && (( remaining_kb > limit_kb )); do
-      entry=${entry#* }; size_kb=${entry%% *}; path=${entry#* }
-      if rm -f -- "$path"; then (( remaining_kb -= size_kb )); fi
-    done < <(find -H "$NODE_COMPILE_CACHE" -regextype posix-extended -type f -regex '.*/[[:xdigit:]]{8}' \
-      -printf '%A@ %k %p\0' | LC_ALL=C sort -zn)
-    echo "node-compile-cache: evicted $((used_kb - remaining_kb)) KiB at ${limit_kb}-KiB cap ($NODE_COMPILE_CACHE)" >&2
+    find -H "$NODE_COMPILE_CACHE" -regextype posix-extended -type f -regex '.*/[[:xdigit:]]{8}' \
+      -printf '%A@ %k %p\0' | LC_ALL=C sort -zn | {
+      remaining_kb=$used_kb
+      while (( remaining_kb > limit_kb )) && IFS= read -r -d '' entry; do
+        entry=${entry#* }; (( remaining_kb -= ${entry%% *} ))
+        printf '%s\0' "${entry#* }"
+      done
+      echo "node-compile-cache: evicting $((used_kb - remaining_kb)) KiB at ${limit_kb}-KiB cap ($NODE_COMPILE_CACHE)" >&2
+    } | xargs -0 -r rm -f --
   ) 9>>"$NODE_COMPILE_CACHE/.kovo-prune.lock"
 fi
 # Per-file wall-time history: the host-side live EMA overlay (scripts/lib/fast-test-timings-live.mts, default

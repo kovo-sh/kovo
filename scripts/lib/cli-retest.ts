@@ -28,7 +28,10 @@ import {
 } from '../../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
 import { sealRunEgress } from '../../src/server/orchestration/run-egress-seal.ts'
-import { runForkUniverseBinding } from '../../src/server/orchestration/run-fork-prewarm.ts'
+import {
+  labForkDbSnapshots,
+  runForkUniverseBinding,
+} from '../../src/server/orchestration/run-fork-prewarm.ts'
 import { labRunAttachScope } from '../../src/server/runtime/lab/lab-attach-fork.ts'
 import type { WorkerBackend } from '../../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../../src/server/store.ts'
@@ -203,7 +206,12 @@ async function retestInScratchStore(
       authority: 'grant',
       ...{ approvedOrigins: [opts.origin], personas: new Map() },
       forkUniverse: () =>
-        runForkUniverseBinding(null, runId, labRunAttachScope(false, opts.origin)),
+        runForkUniverseBinding(
+          null,
+          runId,
+          labRunAttachScope(false, opts.origin),
+          labForkDbSnapshots,
+        ),
     })
     const retest = await retestReplaySpec({
       spec: null,

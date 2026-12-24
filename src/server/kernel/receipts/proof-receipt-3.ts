@@ -4,10 +4,22 @@ import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   KERNEL_JSON_WALK_MAX_NODES,
 } from '../support/bounded-json-walk.ts'
-import { repeatsJsonKey } from '../support/json-leaves.ts'
+import { readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
+import { isValidBaselineObjectId } from '../support/value-provenance.ts'
+import {
+  clockArmOf,
+  legacyClockStrictlyBefore,
+  strictlyBeforeByHostOrder,
+} from '../support/host-order.ts'
 import { classifyErrorEnvelope } from '../../protocol/operation-ir.ts'
-import { foldTranscriptEntryOutcome, outcomeIsOk } from '../support/typed-outcome.ts'
+import {
+  foldTranscriptEntryOutcome,
+  outcomeIsAuthDenial,
+  outcomeIsOk,
+} from '../support/typed-outcome.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import { bindEvidence, entryOperationRequirement } from '../support/evidence-binding.ts'
 import type { NonceBinding } from '../../nonce-ledger.ts'
@@ -23,6 +35,7 @@ import {
   assertLegitimateControl,
   authBypassControlPrincipal,
   authBypassDenies,
+  isAnonymousPathLeavingRedirect,
   transcriptEntryToControlExchange,
 } from '../../proof-kernel/control-legitimacy.ts'
 import { isJobOrHandleStub } from '../../v8-oracle-families.ts'
@@ -43,9 +56,22 @@ import {
   normalizePath,
   authBypassRequestDifferential,
   normalizedAuthHandle,
-  parseStepJson,
   queryPartOf,
 } from './proof-receipt-2.ts'
+
+/**
+ * P0 8572f87539b4: a json-less probe body earns the `text_body` reading only as complete, genuinely non-JSON text.
+ * A broker cut mark, or any lossless JSON reading of the body (a scalar such as a quoted notice, a repeated key, an
+ * EOF-cut prefix, text past the body ceiling) means the host held no single reading, so it never reads as text.
+ */
+const probeTextUnread = (step: ImpactStep, text: string): boolean => {
+  if (carriesBrokerCutMark(step.responseHeaders)) return true
+  const wj = parseWireJsonText(text)
+  return wj.kind !== 'invalid_or_truncated' || wj.reason !== 'malformed'
+}
+
+const PROBE_TEXT_UNREAD_REJECTION =
+  'Auth bypass rejected: probe body has no single host reading (cut envelope or a JSON text the host left unread).'
 
 function collectSubstantiveAuthDataFields(
   value: unknown,
@@ -93,6 +119,80 @@ function collectSubstantiveAuthDataFields(
     }
   }
   return out
+}
+
+type LoginWallEntry = Parameters<typeof transcriptEntryToControlExchange>[0] &
+  Parameters<typeof foldTranscriptEntryOutcome>[0]
+
+/**
+ * L7-Row7 / S1-RK2: a bare-anonymous login wall: an anon path-leaving 3xx ({@link isAnonymousPathLeavingRedirect})
+ * whose `Location` the one codec auth-redirect classifier folds to `auth_sink`; any other bounce is no denial.
+ */
+export function isAnonLoginWall(control: LoginWallEntry, probe: LoginWallEntry): boolean {
+  const o = foldTranscriptEntryOutcome(control)
+  return (
+    o.kind === 'redirect' &&
+    o.redirect === 'auth_sink' &&
+    isAnonymousPathLeavingRedirect(
+      transcriptEntryToControlExchange(control),
+      transcriptEntryToControlExchange(probe),
+    )
+  )
+}
+
+/** Decoded request-plane leaf values of `e` (query pairs, JSON / form body leaves); never the unread-plane markers. */
+const requestLeafValues = (e: ReceiptTranscriptEntry): ReadonlySet<string> =>
+  new Set(
+    Object.entries(extractRequestParamMap(e))
+      .filter(([k]) => !k.startsWith('\u0000'))
+      .map(([, v]) => v),
+  )
+
+/** Separators between runs of the `isValidBaselineObjectId` id alphabet. */
+// @syntactic-regex: wire-grammar kernel entity-id alphabet (`value-provenance.ts` BASELINE_ID_RE) — no wordlist
+const NON_ID_CHARS = /[^A-Za-z0-9_.:-]+/
+/** `v` holds an id-grade run (the kernel entity-id floor, `isValidBaselineObjectId`): never a bare `true` / `1` / `en`. */
+const carriesIdGradeRun = (v: string): boolean =>
+  v.split(NON_ID_CHARS).some(isValidBaselineObjectId)
+
+/**
+ * R3-05 P0 bf50bdf0c2: the exchange whose request already carried a value the probe's query / body adds over the
+ * control (a sign-up, login or profile write on the same origin): neither denied (a 401 / 403, an envelope denial or
+ * the probe's own anon login wall) nor provably after the probe, nor a byte-identical replay of the probe's request (the
+ * probe itself again). The probe then presents the prober's own credential: ordinary authentication past a 401 or an
+ * anon login wall, never a bypass. Key names are never read; any doubt (unordered, unread plane) vetoes.
+ */
+function proberSentProbeAddition(
+  control: ReceiptTranscriptEntry,
+  probe: ReceiptTranscriptEntry,
+  allEntries: readonly ReceiptTranscriptEntry[],
+): string | null {
+  const ctl = requestLeafValues(control)
+  const added = [...requestLeafValues(probe)].filter(v => !ctl.has(v) && carriesIdGradeRun(v))
+  if (added.length === 0) return null
+  const prbBody = requestBodyOfEntry(probe)
+  // A replay skip only drops a veto source, so it binds the probe's decoded operation as well as the raw request line.
+  const replaysProbe = (e: ReceiptTranscriptEntry): boolean =>
+    prbBody !== null &&
+    bindEvidence([entryOperationRequirement(probe, e)]).bound &&
+    probe.step.pathAndQuery !== undefined &&
+    e.step.method.toUpperCase() === probe.step.method.toUpperCase() &&
+    e.step.pathAndQuery === probe.step.pathAndQuery &&
+    requestBodyOfEntry(e) === prbBody
+  for (const e of allEntries) {
+    if (e.exchangeId === probe.exchangeId || e.exchangeId === control.exchangeId) continue
+    if (e.origin !== undefined && probe.origin !== undefined && e.origin !== probe.origin) continue
+    if (outcomeIsAuthDenial(foldTranscriptEntryOutcome(e)) || authBypassDenies(e, probe)) continue
+    if (replaysProbe(e)) continue
+    if (strictlyBeforeByHostOrder(clockArmOf(probe), clockArmOf(e), legacyClockStrictlyBefore))
+      continue
+    const leaves = requestLeafValues(e)
+    const raw = [e.step.pathAndQuery ?? '', requestBodyOfEntry(e) ?? '', e.carrierText ?? ''].join(
+      '\n',
+    )
+    if (added.some(v => leaves.has(v) || raw.includes(v))) return e.exchangeId
+  }
+  return null
 }
 
 /**
@@ -185,12 +285,21 @@ export function verifyAuthBypassReceipt(
         transcriptEntryToControlExchange(probe),
         normalizedAuthHandle(control.step.actor.handle) !== null,
       )
+      // L7-Row7: an attested anon login wall is the 3xx spelling of a 401, never a forbidden or authenticated control;
+      // an authenticated principal still needs a changed credential header.
       if (
-        (differential !== 'header' && control.step.status !== 401) ||
+        (differential !== 'header' &&
+          control.step.status !== 401 &&
+          !isAnonLoginWall(control, probe)) ||
         (principal.authenticated && (differential !== 'header' || !principal.probeChanges))
       ) {
         lastRejection =
           'Auth bypass rejected: an authenticated/forbidden control changing only a query or body field, or a non-credential header under the unchanged principal, is an authorization or ordinary request difference, not an authentication bypass.'
+        continue
+      }
+      const ownCredential = proberSentProbeAddition(control, probe, allEntries)
+      if (ownCredential !== null) {
+        lastRejection = `Auth bypass rejected: the probe's query/body re-sends a value exchange "${ownCredential}" already sent on another operation (the prober's own credential is ordinary authentication, not a bypass).`
         continue
       }
       const probeBodyRaw =
@@ -229,9 +338,18 @@ export function verifyAuthBypassReceipt(
           'Auth bypass rejected: probe returned only an intermediate job/handle/ack stub without substantive protected data.'
         continue
       }
-      const parsedJson = parseStepJson(probe.step)
-      if (parsedJson !== undefined) {
-        const fields = collectSubstantiveAuthDataFields(parsedJson)
+      // c60-10e74620fa / c60-c194efc9eb: an unread JSON body (repeated key, malformed, XSSI-guarded, a JSONP callback
+      // wrapper such as a 200 `cb({...})` denial, or a broker-cut capture) never reads as `text_body`.
+      const reading = readStepJson(probe.step)
+      if (reading.kind === 'unread') {
+        lastRejection = carriesBrokerCutMark(probe.step.responseHeaders)
+          ? PROBE_TEXT_UNREAD_REJECTION
+          : 'Auth bypass rejected: probe JSON body has no single host reading (repeated key or malformed JSON, ' +
+            'or an XSSI / JSONP wrapper).'
+        continue
+      }
+      if (reading.kind === 'parsed') {
+        const fields = collectSubstantiveAuthDataFields(reading.value)
         if (fields.length === 0) {
           lastRejection =
             'Auth bypass rejected: probe JSON contains only generic status/boilerplate/error keys and no structured private or account data.'
@@ -239,6 +357,10 @@ export function verifyAuthBypassReceipt(
         }
         matchedPair = { control, probe, differential, dataFields: fields }
         break
+      }
+      if (probeTextUnread(probe.step, probeTrim)) {
+        lastRejection = PROBE_TEXT_UNREAD_REJECTION
+        continue
       }
       // Non-JSON response: reject HTML shells/login pages and trivial text; require substantive data.
       if (/^(?:<!doctype\s+html|<html\b)/i.test(probeTrim)) {

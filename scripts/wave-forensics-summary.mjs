@@ -162,7 +162,7 @@ const EVENT_KINDS = Object.freeze({
   stallCircuitOpen: 'swarm.stall_circuit_open',
   premisesAttested: 'swarm.verify_finding.host_premises_attested',
   kernelEvaluations: 'swarm.verify_finding.kernel_evaluations',
-  leadEvaluated: 'v9.lead.evaluated',
+  leadSettled: 'v9.lead.settled',
   verifyResult: 'v9.option7.verify_result',
 })
 
@@ -394,7 +394,7 @@ function summarizeRun(db, runId, app, dataDir, rejectedLimit) {
     evaluations: kernelEvaluations,
   }
 
-  // verification leads (rows vs v9.lead.evaluated events); unconverted leads are rejected attempts too.
+  // verification leads (rows vs the attempts `v9.lead.settled` evaluated); unconverted leads are rejected attempts too.
   let verificationLeadsRowCount = 0
   if (db.tables.has('verification_leads')) {
     for (const r of db.all(
@@ -501,7 +501,7 @@ function summarizeRun(db, runId, app, dataDir, rejectedLimit) {
     codeAuditor,
     sinkCompiler,
     verificationLeadsRowCount,
-    leadEvaluatedEvents: cnt(EVENT_KINDS.leadEvaluated),
+    leadsEvaluated: numOr(ev(EVENT_KINDS.leadSettled, ['evaluated'])?.evaluated),
     kernelSnapshots,
     hostPremisesAttested,
     topRejectedAttempts,
@@ -536,7 +536,7 @@ export function redFlags(s) {
     flags.push('SINK_COMPILER_INERT')
   else if (sc.hypothesesBound > 0 && sc.hypothesisUnitsScheduled === 0)
     flags.push('SINK_COMPILER_INERT')
-  if (s.leadEvaluatedEvents > 0 && s.verificationLeadsRowCount === 0)
+  if (s.leadsEvaluated > 0 && s.verificationLeadsRowCount === 0)
     flags.push('VERIFICATION_LEADS_EMPTY')
   const authzConfirmed = s.confirmedFindings.items.some(isAuthzFinding)
   if (s.hostPremisesAttested.unattested > 0 && authzConfirmed)
@@ -624,7 +624,7 @@ export function renderMarkdown(summaries) {
           s.sinkCompiler.entrypoints,
           yn(s.sinkCompiler.scoped),
           s.sinkCompiler.hypothesisUnitsScheduled,
-          `${s.verificationLeadsRowCount}/${s.leadEvaluatedEvents}`,
+          `${s.verificationLeadsRowCount}/${s.leadsEvaluated}`,
           `${s.kernelSnapshots.confirmed}/${s.kernelSnapshots.rejected}`,
           `${s.hostPremisesAttested.unattested}/${s.hostPremisesAttested.notKernelBindable}`,
           `${yn(s.runAborted)}/${s.unitsDropped}`,

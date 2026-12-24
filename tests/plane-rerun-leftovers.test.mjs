@@ -28,7 +28,7 @@ const { personaCoverage, personaView } = await load('src/persona-scan.mjs')
 const { entryOrigin } = await load('src/lab-entry.mjs')
 const { labProjectName, readLabRecord } = await load('src/lab-boot.mjs')
 const { wantedLabEntry } = await load('src/lab-state.mjs')
-const { cmdLabBoot } = await load('src/setup.mjs')
+const { cmdLabBoot } = await load('src/setup-lab-commands.mjs')
 const { createContext } = await load('src/util.mjs')
 const { diagnoseBuildBlocks, stopBuildGate } = await load('src/lab-egress.mjs')
 const { publicAddress, startGate } = await load('assets/lab-egress/gate.mjs')
@@ -179,7 +179,7 @@ async function buildGate(t, over = {}) {
     {
       ...{ phase: 'build', port: 0, relays: [], dns: [], tls: null, http: null, fakes: [] },
       ...{ allow: ['127.0.0.1'], resolve: [] },
-      redirects: { kind: 'follow', except: ['api.vendor.example'] },
+      beyond: { kind: 'follow', except: ['api.vendor.example'] },
       ...over,
     },
     line => lines.push(JSON.parse(line)),
@@ -268,7 +268,7 @@ test('a redirect never opens a faked vendor host, a private address or anything 
   assert.deepEqual(g.dialed, ['inside.example'], 'the vendor host is not even looked up')
   assert.deepEqual(g.events('redirected'), [])
 
-  const runtime = await buildGate(t, { phase: 'runtime', redirects: { kind: 'refuse' } })
+  const runtime = await buildGate(t, { phase: 'runtime', beyond: { kind: 'refuse' } })
   const url = `http://files.example:${up.port}/x`
   await viaProxy(runtime.port, up.to('127.0.0.1', url))
   assert.equal((await viaProxy(runtime.port, url))[0], 403)
@@ -283,7 +283,7 @@ test('only a public address is dialed for a redirect target', async () => {
     '169.254.169.254',
     '0.0.0.0',
   ])
-    assert.equal(await publicAddress(host), null, host)
+    assert.equal(await publicAddress(host, []), null, host)
   for (const host of [
     '::1',
     'fd00::1',
@@ -292,9 +292,9 @@ test('only a public address is dialed for a redirect target', async () => {
     '64:ff9b::a00:8',
     '2002:a00:8::1',
   ])
-    assert.equal(await publicAddress(host), null, host)
-  assert.equal(await publicAddress('151.101.0.223'), '151.101.0.223')
-  assert.equal(await publicAddress('2a04:4e42::223'), '2a04:4e42::223')
+    assert.equal(await publicAddress(host, []), null, host)
+  assert.equal(await publicAddress('151.101.0.223', []), '151.101.0.223')
+  assert.equal(await publicAddress('2a04:4e42::223', []), '2a04:4e42::223')
 })
 
 test('a followed build redirect is reported as a warning, never as a blocked host', async () => {

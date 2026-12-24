@@ -10,7 +10,8 @@
  *  2. A monotonic separating pair bound to the probe's own resource: `sepSuperiorServed` / `sepActorDenied` (one exact
  *     request; the actor's denial a wire `403` on the probe's own credential), then an `actorAliveRead` (a served safe
  *     read on that credential strictly between the denial and the probe: the session was alive), and no actor arm on a
- *     repeat of the separating request ever stands not forbidden. Scope:
+ *     repeat of the separating request ever stands not forbidden (`rpc_batch_item`: a repeat is the refused call's
+ *     `(method, params)` under any JSON-RPC `id`). Scope:
  *       - `same_object`: the separating request and the probe address the EXACT same wire-minted object `objectId`
  *         (one mint; minted by neither the actor nor the superior, so the pair separates by role, never ownership)
  *         through one resource router (the address with the object's slots blanked, method dropped), and the
@@ -22,10 +23,22 @@
  *         target (a singleton resource). A singleton read probe never discharges, and a target that addresses a wire
  *         object (a bound subject, or any path value a recorded response shows at an exact slot: an echoed or
  *         pre-existing id) is never a singleton (its minter, an ownership split, would go unchecked).
+ *       - `rpc_batch_item`: the actor's denied request is ONE JSON-RPC 2.0 call and the probe a JSON-RPC batch on the
+ *         same origin, method and endpoint whose EVERY call has that byte-identical `(method, params)` identity (the
+ *         JSON-RPC `id` is correlation, never identity), and the batch reply serves EVERY call (no mixed, partial or
+ *         extra reply). A sibling call is never admitted: its opaque method may change the actor's role inside the
+ *         batch, ahead of the refused call (JSON-RPC orders batch work freely), where no quiet window can see it.
+ *         The superior's separating arm is the probe's own batch operation, every call served, sent
+ *         BEFORE the actor's refusal (the privileged control precedes the lower-role refusal: whatever it changed, the
+ *         actor was still refused afterwards). The same credential is refused the call alone yet served it inside a
+ *         batch: the batch path skips the call's authorization. Same-rank by construction; no effect order applies.
  *  3. Causal quiet window and anonymous control: no write lands in `[min(dominance pair, separating pair, object
  *     mint), probe]` other than the object's mint, the probe, and auth-denied witness arms (a per-object grant or a
- *     role change inside separates by grant, never by role); a credential-free arm is auth-denied (`401` / `403`) on
- *     both the separating request and the probe's exact target.
+ *     role change inside separates by grant, never by role); for `rpc_batch_item` the window opens at the host-first
+ *     of the dominance pair and the actor's refusal (the superior's earlier served batch is observed through that
+ *     refusal). A credential-free arm is auth-denied (`401` / `403`, or a `2xx` reply refusing every JSON-RPC call
+ *     with a clean typed denial: a structured denial code, never a bare server code) on both the separating request
+ *     (`rpc_batch_item`: the actor's refused call) and the probe's exact target.
  * Every arm is resolved from host custody by transcript id; an unresolved, unsealed or unordered reading fails closed.
  */
 import { canonicalMethod, isSafeMethod } from '../../core/http/method-semantics.ts'
@@ -45,6 +58,7 @@ import {
 export type WireRoleDominanceScope =
   | { readonly kind: 'same_object'; readonly objectId: string }
   | { readonly kind: 'same_singleton_write' }
+  | { readonly kind: 'rpc_batch_item' }
 export type WireRoleDominancePremise = {
   readonly kind: 'wire_role_dominance'
   readonly hostVerified: boolean
@@ -159,8 +173,47 @@ function personasHold(a: Arms, ctx: WireRoleDominanceContext): boolean {
   )
 }
 
+/**
+ * The superior arm separates the actor's denial: one exact request (bytes included), or for `rpc_batch_item` the
+ * probe's own batch operation, every call served, sent before the actor's refusal.
+ */
+function separates(
+  scope: WireRoleDominanceScope,
+  served: FactExchange,
+  denied: FactExchange,
+  pf: FactExchange,
+  s: SealedWireDominance,
+  key: string,
+): boolean {
+  if (scope.kind !== 'rpc_batch_item') return s.requestBytes(served.exchangeId) === key
+  return (
+    sameTarget(served, pf) &&
+    s.rpcBatchServed(served.exchangeId) !== null &&
+    s.before(served.exchangeId, denied.exchangeId)
+  )
+}
+
+/**
+ * The repeat identity of a separating request: its exact bytes, or for `rpc_batch_item` a single call's
+ * `(method, params)` identity from the shared JSON-RPC codec (the JSON-RPC `id` is correlation, never identity: the
+ * refused call re-sent under a new `id` is the same call). A batch or a non-JSON-RPC body keeps its exact bytes, in a
+ * namespace no call identity shares; an unreadable request or JSON-RPC reading is `null` (it counts as a repeat).
+ */
+function repeatKey(
+  scope: WireRoleDominanceScope,
+  s: SealedWireDominance,
+  id: string,
+): string | null {
+  const bytes = s.requestBytes(id)
+  if (scope.kind !== 'rpc_batch_item' || bytes === null) return bytes
+  const r = s.rpcCalls(id)
+  if (r.kind === 'unreadable') return null
+  return JSON.stringify(r.kind === 'call' ? ['call', r.identity] : ['bytes', bytes])
+}
+
 /** The separating pair, the alive read and the never-flipping actor denial (all on the probe's own credential). */
 function separatingPairHolds(
+  p: WireRoleDominancePremise,
   a: Arms,
   ctx: WireRoleDominanceContext,
   s: SealedWireDominance,
@@ -168,7 +221,7 @@ function separatingPairHolds(
   const [served, denied, alive] = [a.sepServed.fact, a.sepDenied.fact, a.alive.fact]
   const key = s.requestBytes(denied.exchangeId)
   if (!s.served(served.exchangeId) || !s.forbidden(denied.exchangeId)) return false
-  if (key === null || s.requestBytes(served.exchangeId) !== key) return false
+  if (key === null || !separates(p.scope, served, denied, ctx.pf, s, key)) return false
   if (!sameCred(a.sepDenied, ctx.probe, ctx.pf) || !sameCred(a.alive, ctx.probe, ctx.pf))
     return false
   if (effectCeiling(alive) !== 0 || !s.served(alive.exchangeId)) return false
@@ -177,10 +230,11 @@ function separatingPairHolds(
     return false
   if (!s.before(alive.exchangeId, pid)) return false
   // No actor arm repeating the separating request (an unreadable one counts) ever stands not forbidden.
+  const repeat = repeatKey(p.scope, s, denied.exchangeId)
   return ctx.graph.exchanges.every(f => {
     if (f.isAnonymous || f.canonicalActor !== s.actor || !sameTarget(f, denied)) return true
-    const k = s.requestBytes(f.exchangeId)
-    return (k !== null && k !== key) || s.forbidden(f.exchangeId)
+    const k = repeatKey(p.scope, s, f.exchangeId)
+    return (k !== null && repeat !== null && k !== repeat) || s.forbidden(f.exchangeId)
   })
 }
 
@@ -220,6 +274,26 @@ function scopeHolds(
         return miss('wire_dominance_non_monotonic_effect', 'separating effect not below the probe')
       return { ok: true, mint: o.mint }
     }
+    case 'rpc_batch_item': {
+      const one = s.rpcCalls(sep.exchangeId)
+      if (one.kind !== 'call')
+        return miss('wire_dominance_object_mismatch', 'denied request is not one JSON-RPC call')
+      const served = s.rpcBatchServed(pf.exchangeId)
+      const carried =
+        canonicalMethod(sep.method) === canonicalMethod(pf.method) &&
+        samePathOn(sep, pf) &&
+        served !== null &&
+        served.includes(one.identity)
+      if (!carried)
+        return miss('wire_dominance_object_mismatch', 'probe batch does not serve the refused call')
+      // A sibling call is an in-batch effect the quiet window cannot order (it may grant the actor the role first).
+      return served.every(id => id === one.identity)
+        ? { ok: true, mint: null }
+        : miss(
+            'wire_dominance_object_mismatch',
+            'probe batch carries a call besides the refused one',
+          )
+    }
     case 'same_singleton_write':
       // A target addressing a wire object (a bound subject, or a path value some response showed at an exact slot) is
       // never a singleton: its minter (an ownership split) is unchecked here, so it binds only through `same_object`.
@@ -253,29 +327,49 @@ function quietWindow(
   a: Arms,
   ctx: WireRoleDominanceContext,
   s: SealedWireDominance,
+  scope: WireRoleDominanceScope,
   mint: string | null,
 ): boolean {
   const pid = ctx.pf.exchangeId
-  const starts = [a.domServed, a.domDenied, a.sepServed, a.sepDenied].map(e => e.fact.exchangeId)
-  if (!starts.every(id => s.before(id, pid))) return false
+  const ids = (es: readonly TxEntry[]) => es.map(e => e.fact.exchangeId)
+  if (!ids([a.domServed, a.domDenied, a.sepServed, a.sepDenied]).every(id => s.before(id, pid)))
+    return false
+  // `rpc_batch_item`: the superior's served batch (itself a write) precedes the actor's refusal, which observes it.
+  const starts = ids(
+    scope.kind === 'rpc_batch_item'
+      ? [a.domServed, a.domDenied, a.sepDenied]
+      : [a.domServed, a.domDenied, a.sepServed, a.sepDenied],
+  )
   const marks = [...new Set(mint === null ? starts : [...starts, mint])]
   const lo = marks.find(m => marks.every(o => o === m || s.before(m, o)))
   if (lo === undefined) return false
   const denied = [a.domDenied, a.sepDenied, a.anonSep, a.anonProbe]
-    .filter(e => isHttpAuthDenied(e.fact.status))
+    .filter(e => authRefused(e, s))
     .map(e => e.fact.exchangeId)
   const exempt = new Set([pid, ...denied, ...(mint === null ? [] : [mint])])
   return s.writes.every(w => exempt.has(w) || s.before(w, lo) || s.before(pid, w))
 }
 
-/** A credential-free arm auth-denied on the separating request and on the probe's exact target. */
-function anonControlHolds(a: Arms, ctx: WireRoleDominanceContext): boolean {
+/** A wire `401` / `403`, a sealed typed `forbidden` envelope, or a `2xx` reply refusing every JSON-RPC call. */
+const authRefused = (e: TxEntry, s: SealedWireDominance): boolean =>
+  isHttpAuthDenied(e.fact.status) ||
+  s.forbidden(e.fact.exchangeId) ||
+  s.rpcBodyRefused(e.fact.exchangeId)
+
+/**
+ * A credential-free arm auth-denied on the separating request (`rpc_batch_item`: the actor's refused call) and on the
+ * probe's exact target.
+ */
+function anonControlHolds(
+  p: WireRoleDominancePremise,
+  a: Arms,
+  ctx: WireRoleDominanceContext,
+  s: SealedWireDominance,
+): boolean {
   const ok = (e: TxEntry, target: FactExchange) =>
-    e.fact.isAnonymous &&
-    !e.fact.hasAuthHeaders &&
-    isHttpAuthDenied(e.fact.status) &&
-    sameTarget(e.fact, target)
-  return ok(a.anonSep, a.sepServed.fact) && ok(a.anonProbe, ctx.pf)
+    e.fact.isAnonymous && !e.fact.hasAuthHeaders && authRefused(e, s) && sameTarget(e.fact, target)
+  const sep = p.scope.kind === 'rpc_batch_item' ? a.sepDenied.fact : a.sepServed.fact
+  return ok(a.anonSep, sep) && ok(a.anonProbe, ctx.pf)
 }
 
 /** Judges the four conjuncts in order; the first unmet one is the typed miss. */
@@ -296,18 +390,18 @@ export function evaluateWireRoleDominancePremise(
       'wire_dominance_role_order_unproven',
       'no global wire dominance of superior over actor',
     )
-  if (!separatingPairHolds(a, ctx, s))
+  if (!separatingPairHolds(p, a, ctx, s))
     return no('wire_dominance_separating_pair_unproven', 'separating pair / alive read unproven')
   const scope = scopeHolds(p, a, ctx, s)
   if (!scope.ok) return scope
-  if (!quietWindow(a, ctx, s, scope.mint))
+  if (!quietWindow(a, ctx, s, p.scope, scope.mint))
     return Object.freeze({
       ok: false,
       code: 'wire_dominance_window_mutated',
       reason: 'write inside the dominance window',
       windowMutation: true,
     })
-  if (!anonControlHolds(a, ctx))
+  if (!anonControlHolds(p, a, ctx, s))
     return no('wire_dominance_anon_control_missing', 'anonymous control not denied')
   return OK
 }
@@ -339,6 +433,12 @@ export function verifyWireRoleDominanceReadback(
       return samePathOn(before, pf) && samePathOn(after, pf)
         ? OK
         : no('wire_dominance_readback_unbound', 'readback does not read the singleton target')
+    case 'rpc_batch_item':
+      // The opaque call endpoint is never a read: one exact readback target on the probe's origin, read before and after
+      // (the settlement's enum-role readback binds the call's subject and role).
+      return sameOrigin(before, pf) && samePathOn(before, after)
+        ? OK
+        : no('wire_dominance_readback_unbound', 'readback does not read one target twice')
     default:
       return assertNeverScope(scope)
   }

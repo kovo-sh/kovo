@@ -53,6 +53,7 @@ import {
   UNREAD_BODY,
 } from '../invariants/impact-step-custody.ts'
 import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
+import { literalWireValues, readBodyJson, readStepJson } from '../support/json-leaves.ts'
 import { isCredentialIssuanceSegments } from '../support/conversion-guards.ts'
 import {
   carriesSession,
@@ -159,14 +160,10 @@ export interface MissingAuthenticationInput {
 const originKey = (origin: string | undefined): string =>
   (origin ?? '').trim().replace(/\/+$/, '').toLowerCase()
 
+/** c60-e869c5d418: the host decoder's one reading (`parsed`), never a last-wins re-parse of a refused body. */
 function parsedJson(step: ImpactStep): unknown {
-  if (step.json !== undefined) return step.json
-  if (typeof step.body !== 'string' || !step.body.trim()) return undefined
-  try {
-    return JSON.parse(step.body) as unknown
-  } catch {
-    return undefined
-  }
+  const reading = readStepJson(step)
+  return reading.kind === 'parsed' ? reading.value : undefined
 }
 const isAnonymousHandle = (handle: string | null | undefined): boolean =>
   !handle?.trim() || ANON_HANDLE_RE.test(handle.trim())
@@ -182,7 +179,8 @@ const {
   // ABN R8: a custody cookie atom (live seam, `Cookie` stripped) is credential-free only as a proven anonymous session.
   credentialless: e => isCredentiallessEntry(e as CredentiallessEntry) && !sendsCustodyCookie(e),
   transportHeaderName: name => TRANSPORT_HEADERS.has(name),
-  responseJson: parsedJson,
+  responseJson: readBodyJson, // c60-62375a63a5: a json-less body decodes once; a refused one stays unread
+  literalValues: literalWireValues,
   bodyFields: stepBodyFields,
   bodyText: stepBodyText,
   bodyUnread: step => stepBodyJson(step) === UNREAD_BODY,
@@ -230,8 +228,15 @@ function mintedIds(step: ImpactStep): Map<string, string> {
   return out
 }
 
-function stepText(step: ImpactStep): string {
-  const json = parsedJson(step)
+/**
+ * c60-62375a63a5: a prior response's text planes (raw, the decoded reading: a `\/`-escaped id reads unescaped), or
+ * `null` when the body has no single reading and its raw text is not whole literal text (a cut, an escape: it may list
+ * any id). recall-ae3e5c1feb: an `unread` literal body (`literalWireValues`) spells every id verbatim in its raw text.
+ */
+function stepText(step: ImpactStep): string | null {
+  const reading = readBodyJson(step)
+  if (reading.kind === 'unread' && literalWireValues(step) === null) return null
+  const json = reading.kind === 'parsed' ? reading.value : undefined
   return [
     step.body ?? '',
     json !== undefined ? JSON.stringify(json) : '',
@@ -268,15 +273,25 @@ const carriesError = (v: unknown): boolean => Boolean(v) && !(Array.isArray(v) &
  * `errors: []` list beside accepted data reports no error (GraphQL / REST envelopes always emit it); any non-empty
  * list, object or string still denies.
  */
-function isSoftDenied(step: ImpactStep): boolean {
-  if (/<input\b[^>]*type\s*=\s*["']?password/i.test(step.body ?? '')) return true
-  const json = parsedJson(step)
-  if (!json || typeof json !== 'object' || Array.isArray(json)) return false
+function softDenialOf(step: ImpactStep): SoftDenial {
+  if (/<input\b[^>]*type\s*=\s*["']?password/i.test(step.body ?? '')) return 'denied'
+  const reading = readStepJson(step)
+  if (reading.kind === 'unread') return 'unread' // c60-e869c5d418: a repeated `errors` key may hide the denial
+  const json = reading.kind === 'parsed' ? reading.value : undefined
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return 'clear'
   const keys = Object.keys(json as Record<string, unknown>)
   return keys.some(
     k => ERROR_ENVELOPE_KEY_RE.test(k) && carriesError((json as Record<string, unknown>)[k]),
   )
+    ? 'denied'
+    : 'clear'
 }
+/**
+ * pmr-5c4bd2690fb1: each caller maps `unread` to its own fail-closed polarity. A premise (probe, control, guard
+ * witness) reads it as denied; the publicness VETO reads it as not denied, so an ambiguous read keeps the veto.
+ */
+type SoftDenial = 'denied' | 'unread' | 'clear'
+const isSoftDenied = (step: ImpactStep): boolean => softDenialOf(step) !== 'clear'
 const foldsOk = (e: AnonCreateEntry): boolean => outcomeIsOk(foldTranscriptEntryOutcome(e))
 /** Decoded response structure (`null` = empty body or past a registered walk ceiling: never contains anything). */
 const skeletonOf = (step: ImpactStep): DecodedResponse | null =>
@@ -284,6 +299,9 @@ const skeletonOf = (step: ImpactStep): DecodedResponse | null =>
 /** A 2xx served to an authenticated reader: wire success, fold success and not soft-denied. */
 const isServed2xx = (e: AnonCreateEntry): boolean =>
   isHttp2xx(e.step.status) && foldsOk(e) && !isSoftDenied(e.step)
+/** Veto polarity of `isServed2xx`: an `unread` body still counts as served (a veto never lifts on ambiguity). */
+const isServed2xxForVeto = (e: AnonCreateEntry): boolean =>
+  isHttp2xx(e.step.status) && foldsOk(e) && softDenialOf(e.step) !== 'denied'
 const wireAuthed = (a: AnonCreateEntry): boolean =>
   !!a.wireCredentialProvenance?.authenticated && !a.wireCredentialProvenance.authMutated
 const authed2xx =
@@ -687,7 +705,7 @@ export function assessMissingAuthenticationDifferential(
   const owned = typeof mintedKey === 'string' ? (mintedIds(control.step).get(mintedKey) ?? '') : ''
   const entitled = anonReadEntitlement(input.entries, probe, owned, {
     credentialFree: e => isVetoCredentialFree(e, anon),
-    served: isServed2xx,
+    served: isServed2xxForVeto,
     sameTarget: (read, at) =>
       bindEvidence([
         { dimension: 'origin', claim: originOfEntry(at), citation: originOfEntry(read) },
@@ -761,8 +779,9 @@ function mintedResourceKey(
       (probeBody.kind === 'observed' ||
         (probeBody.kind === 'hashed' &&
           !binaryUploadMayCarry(probe.binaryUploadCanariesCarried, value))) &&
+      controlText !== null &&
       !containsToken(controlText, value) &&
-      !prior.some(text => containsToken(text, value))
+      !prior.some(text => text === null || containsToken(text, value))
     )
   })?.[0]
 }

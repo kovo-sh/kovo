@@ -1,6 +1,6 @@
 /**
  * Single-pass Tree-sitter extractor for the code graph: definitions (with decorators and heritage), call sites (with
- * classified receivers and member-reference callback args), typed bindings and relative imports — read only from
+ * classified receivers and callback-reference args), typed bindings and relative imports — read only from
  * universal grammar fields, so every shipped grammar works with zero per-language rules.
  */
 import { createHash } from 'node:crypto'
@@ -295,11 +295,24 @@ export function extractFile(
         nodeType: node.type,
       })
     }
-    // Member-reference callback args (`mux.Handle("/x", h.Export)`) are recorded as `arg_ref` call sites.
+    // Callback args, by member (`mux.Handle("/x", h.Export)`) or bare name (`router.post('/x', save)`), are recorded as
+    // `arg_ref` call sites; the builder keeps a bare name only when the repository defines a callable of that name.
     for (let i = 0; i < argsNode.childCount; i++) {
       const arg = argsNode.child(i)
       if (!arg?.isNamed) continue
       const inner = arg.type === 'argument' && arg.namedChildCount === 1 ? arg.namedChild(0)! : arg
+      const line = inner.startPosition.row + 1
+      if (isNameLeaf(inner, src)) {
+        const callee = textOf(inner, src)
+        calls.push({
+          callerLocalId,
+          line,
+          callee,
+          ...classifyReceiver(null, cur),
+          nodeType: 'arg_ref',
+        })
+        continue
+      }
       if (inner.childForFieldName('arguments')) continue
       const aMem =
         inner.childForFieldName('property') ??
@@ -308,7 +321,6 @@ export function extractFile(
       const aObj = inner.childForFieldName('object') ?? inner.childForFieldName('operand')
       const refCallee = aMem && aObj ? headName(aMem, src) : null
       if (!refCallee) continue
-      const line = inner.startPosition.row + 1
       const receiver = classifyReceiver(aObj, cur)
       calls.push({ callerLocalId, line, callee: refCallee, ...receiver, nodeType: 'arg_ref' })
     }

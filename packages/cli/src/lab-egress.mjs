@@ -1,21 +1,24 @@
 // A lab reaches only hosts someone allowed (no deny list). Allowed without listing: the lab's own services, Kovo's fakes
-// (the `kovo-ext` sidecar names and Emulate, which is a lab service), and package registries while images build. Real
+// (the `kovo-ext` names and Emulate, which is a lab service), and package registries while images build. Real
 // outside hosts must be listed in `.kovo/lab.json` `externalServices` (build and runtime) or `buildHosts` (build only).
 // Anything else is blocked and reported by name. Base images never pass the build gate: the engine pulls them first,
 // on its normal network (`lab-base-images.mjs`).
 //
 //   runtime  every lab network is `internal: true` (no route out) on a fixed /24 (`lab-dns.mjs`). Kovo adds its egress
 //            gate (`assets/lab-egress/`, a pinned Node image) on those networks at a fixed address plus one ordinary
-//            network: the gate is the only way out. It has two entrances. App services get the usual proxy variables
-//            and the gate forwards a proxy request only to an allowed host. App services also get compose `dns:` set
-//            to the gate: Docker's resolver still answers lab names and asks the gate for the rest, the gate resolves
-//            an allowed outside name to itself and forwards the connection by TLS SNI (443) or Host header (80), and
-//            answers NXDOMAIN, recorded, for every other name. So an SDK with its own HTTP agent can use a listed host,
-//            and its blocked lookups are reported. Ports the lab publishes move to the gate, which relays them to the
-//            service, because Docker maps no port for a container that is only on internal networks.
+//            network: the gate is the only way out. App services get compose `dns:` set to the gate: Docker's resolver
+//            still answers lab names and asks the gate for the rest, the gate resolves an allowed outside name to
+//            itself and forwards the connection by TLS SNI (443) or Host header (80), and answers NXDOMAIN, recorded,
+//            for every other name. So any client can use a listed host, and its blocked lookups are reported. App
+//            services get no proxy variables (null ones, which compose removes, so none of the engine client leaks in): clients
+//            such as BusyBox `wget` ignore NO_PROXY and would send a healthcheck of 127.0.0.1 to the gate. The gate's
+//            proxy entrance serves Kovo's own browsers and the image builds. Ports the lab publishes move to the gate,
+//            which relays them to the service, because Docker maps no port for a container that is only on internal
+//            networks.
 //   build    images build with a buildx builder (docker-container driver, `lab-build.mjs`) on a sealed build network,
 //            where a build gate (same script) is the only way out: its name lookups and its proxy settings go through
-//            that gate, which allows package registries, `buildHosts` and listed hosts only.
+//            that gate, which allows package registries, `buildHosts` and listed hosts only. A lab with no `buildHosts`
+//            yet gets one learning build that may reach any public host (`lab-build-hosts.mjs`).
 //
 //   fakes    transparent mode: for a vendor the lab fakes (`lab-vendors.mjs`), the gate resolves the vendor's API host
 //            names to itself and sends their TLS (by SNI, or a proxy CONNECT to 443) to the Emulate sidecar's HTTPS
@@ -35,6 +38,8 @@
 // names in that lab's browser contexts (`lab-vendor-routes.mjs`); every other name keeps Kovo's normal lookups.
 // Blocks never fail a boot: the boot result lists them (`blockedHosts`, one entry per host) and the agent decides.
 import { readFileSync } from 'node:fs'
+import { LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { LAB_EXT_VOLUME } from './lab-ext-state.mjs'
 import { isPublicDnsShape, labDnsNames, labNetworkModeAllowed, locateLine } from './lab-compose-policy.mjs'
 import { lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
 import { isHostName } from './lab-repo-config.mjs'
@@ -60,9 +65,12 @@ import { isHostName } from './lab-repo-config.mjs'
  *   `build_redirect_followed`: the build gate let a build follow a plain HTTP redirect from an allowed host to another one
  * @typedef {{ attempts: BlockedAttempt[], warnings: EgressWarning[] }} EgressReport `attempts` in the order the gate
  *   recorded them
+ * @typedef {EgressReport & { reached: import('./lab-build-hosts.mjs').ReachedHosts }} BuildEgressReport
+ * @typedef {import('./lab-build-hosts.mjs').BuildReach} BuildReach
  * @typedef {import('./lab-dns.mjs').LabNet} LabNet
- * @typedef {{ kind: 'started', id: string, proxy: string, buildArgs: string[] } | { kind: 'failed', reason: string }}
- *   BuildGate `proxy`: the gate's proxy URL on the build network
+ * @typedef {{ kind: 'started', id: string, proxy: string, allow: string[], buildArgs: string[] }
+ *   | { kind: 'failed', reason: string }} BuildGate `proxy`: the gate's proxy URL on the build network; `allow`: the hosts
+ *   it lets out by name
  * @typedef {{ kind: 'sealed' } | { kind: 'open', reason: string }} NetworkSeal
  * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
  * @typedef {(args: string[], options?: object) => Promise<RunResult>} LabCompose compose bound to the lab project
@@ -71,8 +79,6 @@ import { isHostName } from './lab-repo-config.mjs'
 /** Compose service and network Kovo adds to every lab; a lab file may not use either name. */
 const EGRESS_SERVICE = 'kovo-egress'
 const EGRESS_OUT_NETWORK = 'kovo-egress-out'
-/** Kovo's fake sign-in provider, in labs whose file has `signIn` (`lab-idp.mjs`); reserved like the gate's name. */
-export const IDP_SERVICE = 'kovo-idp'
 /** The gate's proxy port inside its container, and the first port its relays listen on. */
 export const GATE_PORT = 3128
 const RELAY_BASE_PORT = 20000
@@ -128,9 +134,7 @@ const LOW_PORTS_SYSCTL = 'net.ipv4.ip_unprivileged_port_start'
 export const GATE_IMAGE = 'node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e'
 const GATE_SOURCE = readFileSync(new URL('../assets/lab-egress/gate.mjs', import.meta.url), 'utf8')
 const GATE_CONFIG_ENV = 'KOVO_EGRESS_GATE'
-/** Network aliases of Kovo's own fakes on a lab network (`kovo-ext` sidecar: sign-in, mail, out-of-band relay). */
-const KOVO_FAKE_NAMES = Object.freeze(['kovo-ext', 'mock-idp', 'mock-smtp', 'oob-relay'])
-/** Loopback names an app reaches without any proxy. */
+/** Loopback names a build step reaches without any proxy. */
 const LOOPBACK_NAMES = Object.freeze(['localhost', '127.0.0.1', '::1'])
 /** Published lab ports stay on loopback (`lab-compose-policy.mjs` refuses any other bind). */
 const LOOPBACK_BIND = '127.0.0.1'
@@ -183,6 +187,11 @@ const BUILD_REGISTRY_HOSTS = Object.freeze([
 const GATE_ENTRANCES = Object.freeze(['proxy', 'dns', 'tls', 'http'])
 const PROXY_VARS = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
 const NO_PROXY_VARS = Object.freeze(['NO_PROXY', 'no_proxy'])
+/**
+ * Null in every running service's override, which compose removes from the container: merely left out, compose
+ * would copy the proxy settings of the engine client's config in.
+ */
+const RUNTIME_PROXY_VARS = Object.freeze([...PROXY_VARS, 'ALL_PROXY', 'all_proxy'])
 /** Placeholders for compose's `!reset` and `!override` tags, which JSON cannot spell. */
 const RESET = '\u0000kovo-reset'
 const OVERRIDE = '\u0000kovo-override:'
@@ -204,7 +213,7 @@ const sortedUnique = names => [...new Set(names)].sort()
  */
 function labInternalHosts(model) {
   const names = Object.entries(services(model)).flatMap(([name, svc]) => labDnsNames(name, svc ?? {}).map(n => n.dns))
-  return sortedUnique([...names, ...KOVO_FAKE_NAMES].map(n => n.toLowerCase().replace(/\.+$/, '')))
+  return sortedUnique([...names, ...LAB_EXT_ALIASES].map(n => n.toLowerCase().replace(/\.+$/, '')))
 }
 
 /**
@@ -217,7 +226,6 @@ export function egressViolations(model, text) {
   for (const [name, what] of [
     [EGRESS_SERVICE, 'its egress gate'],
     [TRUST_SERVICE, 'the service that hands lab services its CA'],
-    [IDP_SERVICE, 'its fake sign-in provider'],
   ]) {
     if (!Object.hasOwn(services(model), name)) continue
     out.push({
@@ -228,6 +236,25 @@ export function egressViolations(model, text) {
       line: locateLine(text, ['services', name], [name]),
     })
   }
+  for (const [name, svc] of Object.entries(services(model))) {
+    const taken = labDnsNames(name, svc ?? {}).find(n => LAB_EXT_ALIASES.includes(n.dns.toLowerCase()))
+    if (taken === undefined) continue
+    out.push({
+      service: name,
+      path: `services.${name}`,
+      problem: `answers as ${taken.dns}, a name of the mail catcher and sign-in provider Kovo runs in every lab`,
+      fix: "Remove the service if it fakes mail or sign-in (the lab already has Kovo's own), or rename it.",
+      line: locateLine(text, ['services', name], [taken.dns]),
+    })
+  }
+  if (Object.hasOwn(model?.volumes ?? {}, LAB_EXT_VOLUME))
+    out.push({
+      service: null,
+      path: `volumes.${LAB_EXT_VOLUME}`,
+      problem: `uses the volume name ${LAB_EXT_VOLUME}, which Kovo gives the records of its mail catcher and sign-in provider`,
+      fix: 'Rename the volume.',
+      line: locateLine(text, ['volumes'], [LAB_EXT_VOLUME]),
+    })
   for (const key of Object.keys(model?.volumes ?? {}).filter(k => k === TRUST_SERVICE || k.startsWith(`${TRUST_SERVICE}-`)))
     out.push({
       service: null,
@@ -262,15 +289,16 @@ export function egressViolations(model, text) {
 /**
  * The gate's config (`GateConfig` in `assets/lab-egress/gate.mjs`) for a phase: it forwards to `allow` and its name
  * servers on `addresses` resolve the outside names (registries while building, listed hosts) to the gate.
- * @param {{ kind: 'build', buildHosts: string[], fakedHosts: string[] } | { kind: 'runtime' }} phase `buildHosts`:
- *   `.kovo/lab.json` hosts only the build may reach; `fakedHosts`: hosts no redirect opens either @param {ExternalService[]} external @param {string[]} internal lab names (runtime)
+ * @param {{ kind: 'build', reach: BuildReach, fakedHosts: string[] } | { kind: 'runtime' }} phase `reach`: what only the
+ *   build may reach; `fakedHosts`: hosts neither a redirect nor a learning build opens
+ * @param {ExternalService[]} external @param {string[]} internal lab names (runtime)
  * @param {string[]} addresses the gate's fixed addresses @param {{ listen: number, host: string, port: number }[]} relays
  * @param {{ name: string, host: string, port: number }[]} fakes faked vendor hosts and their sidecar's HTTPS front: they
  *   resolve to the gate and are never forwarded to the real host
  */
 function gateConfig(phase, external, internal, addresses, relays, fakes) {
   const faked = new Set(fakes.map(f => f.name))
-  const buildOnly = phase.kind === 'build' ? [...BUILD_REGISTRY_HOSTS, ...phase.buildHosts] : []
+  const buildOnly = phase.kind === 'build' ? [...BUILD_REGISTRY_HOSTS, ...phase.reach.hosts] : []
   const outside = sortedUnique([...buildOnly, ...external.map(s => s.host)])
   return {
     phase: phase.kind,
@@ -281,7 +309,19 @@ function gateConfig(phase, external, internal, addresses, relays, fakes) {
     ...GATE_FORWARDS,
     relays,
     fakes,
-    redirects: phase.kind === 'build' ? { kind: 'follow', except: phase.fakedHosts } : { kind: 'refuse' },
+    beyond: phase.kind === 'build' ? beyondAllowed(phase.reach, phase.fakedHosts) : { kind: 'refuse' },
+  }
+}
+
+/** What a build gate opens beyond its allow list (`GateBeyond`). @param {BuildReach} reach @param {string[]} except */
+function beyondAllowed(reach, except) {
+  switch (reach.kind) {
+    case 'locked':
+      return { kind: 'follow', except }
+    case 'learn':
+      return { kind: 'learn', except, hostAddresses: reach.hostAddresses }
+    default:
+      throw new Error(`unexpected build reach ${JSON.stringify(reach)}`)
   }
 }
 
@@ -290,31 +330,22 @@ const dnsOverride = servers => `${OVERRIDE}${servers}`
 
 /**
  * The `compose up` override: the entry aliases (`lab-entry.mjs`) plus the egress gate. Every lab network becomes
- * internal on its fixed subnet, every app service gets the proxy variables and the gate as its name server and waits
- * for the gate, and every published TCP port moves to the gate, which relays it. Returned as YAML (JSON plus `!reset`
+ * internal on its fixed subnet, every app service gets the gate as its name server (and no proxy) and waits for the
+ * gate, and every published TCP port moves to the gate, which relays it. Returned as YAML (JSON plus `!reset`
  * and `!override`), fed on stdin like the alias override.
  * @param {string} aliases `aliasesOverride` JSON @param {any} model normalized compose model
  * @param {ExternalService[]} externalServices @param {Record<string, LabNet>} nets per lab network key
  *   (`planLabSubnets`) @param {TransparentPlan} transparent faked vendor hosts, the lab CA and the sidecars' leaves
  *   (`planTransparentMode`) @returns {string}
  *
- * A service in `aliases` that the lab file does not define is one Kovo added (`withLabIdp`): it joins every lab network
- * and gets its certificate, and has no proxy, no name server of Kovo's and no published port.
+ * `kovo-ext`, which Kovo added to `aliases` (`withLabExt`), joins every lab network under its names and gets its
+ * certificate when it serves faked hosts; it has no proxy, no name server of Kovo's and no published port.
  */
 export function egressOverride(aliases, model, externalServices, nets, transparent) {
   const parsed = JSON.parse(aliases)
   /** @type {Record<string, any>} */
   const out = parsed.services ?? {}
   const internal = labInternalHosts(model)
-  const proxy = `http://${EGRESS_SERVICE}:${GATE_PORT}`
-  const noProxy = sortedUnique([...LOOPBACK_NAMES, ...internal]).join(',')
-  const environment = {
-    ...Object.fromEntries(PROXY_VARS.map(v => [v, proxy])),
-    ...Object.fromEntries(NO_PROXY_VARS.map(v => [v, noProxy])),
-    // Node's built-in http, https and fetch honour the proxy variables only with this set (Node 22.21+, 24.5+).
-    NODE_USE_ENV_PROXY: '1',
-    ...(transparent.kind === 'on' ? CA_ENV : {}),
-  }
   const leaves = transparent.kind === 'on' ? transparent.leaves : []
   const labNetworks = Object.keys(model?.networks ?? {}).sort()
   const missing = labNetworks.filter(key => !Object.hasOwn(nets, key))
@@ -331,7 +362,9 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
   for (const name of Object.keys(services(model)).sort()) {
     const svc = services(model)[name] ?? {}
     const own = (out[name] ??= {})
-    own.environment = environment
+    // A proxy the lab file itself sets is the app's own business.
+    const unset = RUNTIME_PROXY_VARS.filter(v => !Object.hasOwn(svc.environment ?? {}, v))
+    own.environment = { ...Object.fromEntries(unset.map(v => [v, null])), ...(transparent.kind === 'on' ? CA_ENV : {}) }
     own.depends_on = { ...own.depends_on, [EGRESS_SERVICE]: { condition: 'service_healthy' } }
     if (transparent.kind === 'on') mountTrust(own, name, leaves)
     // A service sharing another's network namespace (`network_mode: service:x`) takes that service's name server.
@@ -352,9 +385,10 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
       ports.push({ target: listen, host_ip: LOOPBACK_BIND, protocol: 'tcp', ...published })
     }
   }
-  for (const name of Object.keys(out).filter(n => !Object.hasOwn(services(model), n)).sort()) {
-    out[name].networks = Object.fromEntries(labNetworks.map(key => [key, {}]))
-    mountTrust(out[name], name, leaves)
+  const ext = out[LAB_EXT_SERVICE]
+  if (ext !== undefined) {
+    ext.networks = Object.fromEntries(labNetworks.map(key => [key, { aliases: [...LAB_EXT_ALIASES] }]))
+    if (leaves.some(l => l.composeService === LAB_EXT_SERVICE)) mountTrust(ext, LAB_EXT_SERVICE, leaves)
   }
   const addresses = labNetworks.map(key => nets[key].gate)
   const fakes = (transparent.kind === 'on' ? transparent.routes : []).map(r => ({
@@ -384,8 +418,9 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
     ...Object.fromEntries(labNetworks.map(key => [key, { internal: true, ipam: ipam(nets[key]) }])),
     [EGRESS_OUT_NETWORK]: {},
   }
-  const trust = transparent.kind === 'on' ? trustDelivery(transparent, out) : {}
-  const doc = { ...parsed, services: out, networks, ...trust }
+  const trust = transparent.kind === 'on' ? trustDelivery(transparent, out) : { volumes: {} }
+  const volumes = { ...parsed.volumes, ...trust.volumes }
+  const doc = { ...parsed, services: out, networks, ...trust, ...(Object.keys(volumes).length === 0 ? {} : { volumes }) }
   const text = JSON.stringify(doc).replaceAll(JSON.stringify(RESET), '!reset []')
   // Each `dns` placeholder becomes `!override [...]`: the gate replaces any `dns` the lab file set.
   let yaml = text
@@ -401,7 +436,8 @@ function mountTrust(own, name, leaves) {
   const serves = leaves.some(l => l.composeService === name)
   if (serves) own.environment = { ...own.environment, [FAKE_TLS_ENV]: FAKE_TLS_PATH }
   // A read-only bind of a volume works in a `read_only: true` service, where compose cannot copy `configs`.
-  own.volumes = [{ type: 'volume', source: trustVolume(serves ? name : null), target: TRUST_DIR, read_only: true }]
+  const trust = { type: 'volume', source: trustVolume(serves ? name : null), target: TRUST_DIR, read_only: true }
+  own.volumes = [...(own.volumes ?? []), trust]
   own.depends_on = { ...own.depends_on, [TRUST_SERVICE]: { condition: 'service_completed_successfully' } }
 }
 
@@ -473,18 +509,18 @@ export const BUILD_LABEL = 'sh.kovo.lab-build'
  * bridge, and wait until it listens. `proxy` is its proxy URL on the build network; `buildArgs` are the `compose build`
  * flags pointing the predefined proxy build args at it (the builder's name lookups go to the gate as well).
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
- * @param {{ project: string, externalServices: ExternalService[], buildHosts: string[], fakedHosts: string[],
+ * @param {{ project: string, externalServices: ExternalService[], reach: BuildReach, fakedHosts: string[],
  *   network: string, net: LabNet, deadline: number }} where `network`: the build network's name, on `net`;
- *   `buildHosts`: `.kovo/lab.json` hosts only the build may reach; `fakedHosts`: every host of a vendor the lab fakes
- *   (`fakedVendorHosts`)
+ *   `reach`: what only the build may reach; `fakedHosts`: every host of a vendor the lab fakes (`fakedVendorHosts`)
  * @returns {Promise<BuildGate>}
  */
-export async function startBuildGate(ctx, engine, { project, externalServices, buildHosts, fakedHosts, network, net, deadline }) {
+export async function startBuildGate(ctx, engine, { project, externalServices, reach, fakedHosts, network, net, deadline }) {
   const name = buildGateName(project)
   // Builds never reach the fakes: Emulate is not running while images build, so a faked host is never allowed out
   // (even if listed) and every call to it is blocked and reported.
   const outside = externalServices.filter(s => !fakedHosts.includes(s.host))
-  const phase = { kind: /** @type {const} */ ('build'), buildHosts: buildHosts.filter(h => !fakedHosts.includes(h)), fakedHosts }
+  const open = { ...reach, hosts: reach.hosts.filter(h => !fakedHosts.includes(h)) }
+  const phase = { kind: /** @type {const} */ ('build'), reach: open, fakedHosts }
   const config = gateConfig(phase, outside, [], [net.gate], [], [])
   await engine.docker(['rm', '-f', name])
   const started = await engine.docker([
@@ -518,17 +554,19 @@ export async function startBuildGate(ctx, engine, { project, externalServices, b
     // Node's built-in http, https and fetch honour the proxy variables only with this set (Node 22.21+, 24.5+).
     'NODE_USE_ENV_PROXY=1',
   ]
-  return { kind: 'started', id, proxy, buildArgs: vars.flatMap(v => ['--build-arg', v]) }
+  return { kind: 'started', id, proxy, allow: config.allow, buildArgs: vars.flatMap(v => ['--build-arg', v]) }
 }
 
 /**
- * Read what the build gate blocked, then remove it.
- * @param {LabEngine} engine @param {Extract<BuildGate, { kind: 'started' }>} gate @returns {Promise<EgressReport>}
+ * Read what the build gate blocked and which hosts a learning build reached, then remove it.
+ * @param {LabEngine} engine @param {Extract<BuildGate, { kind: 'started' }>} gate @returns {Promise<BuildEgressReport>}
  */
 export async function stopBuildGate(engine, gate) {
   const logs = await engine.docker(['logs', gate.id])
   await engine.docker(['rm', '-f', gate.id])
-  return egressReport(logs, 'build')
+  const reached = gateEvents(logs.stdout).filter(e => e.kovoEgress === 'reached' && typeof e.host === 'string')
+  const hosts = sortedUnique(reached.map(e => e.host))
+  return { ...egressReport(logs, 'build'), reached: logs.code === 0 ? { kind: 'read', hosts } : { kind: 'unread' } }
 }
 
 /**

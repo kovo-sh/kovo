@@ -515,7 +515,8 @@ async function replayRun(run: RecordedRun, judge: JudgeConfig, m: ReplayMetrics)
     }
     const credentialOf = run.brokerCredential
     const after = evaluateSnapshot(s, credentialOf ? f => credentialOf(f.exchangeId) : undefined)
-    if (after === null) {
+    // A host-gap row has no kernel verdict: `evaluateSnapshot` answers `null` for it.
+    if (after === null || s.custody !== undefined) {
       m.unsupportedSnapshots++
       continue
     }

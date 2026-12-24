@@ -9,6 +9,13 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
+import { asJson, repeatsJsonKey } from '../src/server/kernel/support/json-leaves.ts'
+
+/** Mirrors the host projection: a JSON response body decodes to `json` unless a key repeats (no single reading). */
+const hostJson = (body: string): { json?: unknown } => {
+  const json = repeatsJsonKey(body) ? undefined : asJson(body)
+  return json === undefined ? {} : { json }
+}
 
 const ORIGIN = 'https://app.example.invalid'
 const ROUTE = '/api/files/upload-pdf'
@@ -37,6 +44,7 @@ const entry = (
     pathAndQuery: ROUTE,
     status,
     body,
+    ...hostJson(body),
     actor: actor(null, 'unknown'),
     requestHeaders: { 'content-type': 'application/json' },
     ...extra,

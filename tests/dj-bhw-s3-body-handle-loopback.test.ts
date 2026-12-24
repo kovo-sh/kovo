@@ -43,7 +43,7 @@ import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
 import { uniqueFormProbeFieldPath } from '../src/server/verify/coding-prove/prove-causal-small-domain-producer.ts'
 import { bracketDbRowPreWindow } from '../src/server/verify/coding-prove/prove-db-row-bracket.ts'
 import { UNPLANTED_HOP } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
@@ -685,6 +685,7 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
       throw new Error('no arm is dispatched before a complete s0')
     }) as never,
     UNPLANTED_HOP,
+    { kind: 'canonical' },
   )
   assert.equal(ran, 1, 'the round own arms always run')
   return state.dbRowSnapshots.scope?.target.pk ?? null
@@ -711,6 +712,7 @@ describe('DJ-BHW S3 DB row-diff bracket targeting (kernel probeAddressSlot parit
       resolvedHeaders: ex.requestHeaders,
       resolvedBody: ex.requestBody,
       resolvedWireBody: undefined,
+      usedHandles: new Set(),
     }
   }
 

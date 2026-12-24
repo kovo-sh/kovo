@@ -1,8 +1,8 @@
 /**
  * R13 hop-3 Rung-1 guard (<5s): multiplexed RPC wire templates reach the host coverage ledger and the parallel
  * claim wave.
- *   (a) `seedFromProjection` seeds every multiplexed (`#next-action:` / `#gql:` / `#trpc:`) projected wire template, so
- *       those families have open obligations (advisory declared-spec routes are never seeded);
+ *   (a) `seedFromProjection` seeds every projected wire template, REST and multiplexed (`#next-action:` / `#gql:` /
+ *       `#trpc:`), so those families have open obligations (advisory declared-spec routes are never seeded);
  *   (b) concrete ids (25-char CUIDs, ULIDs) collapse through the canonical route normalizer into one family, and the
  *       route-IR static Server Action symbol (`#action:<export>`) is a `next-action` operation, not a REST page POST.
  */
@@ -38,10 +38,25 @@ after(() => {
 })
 
 const TEMPLATES: readonly RuntimeWireTemplate[] = [
-  { method: 'GET', pathTemplate: '/api/v1/a' },
-  { method: 'POST', pathTemplate: TEAMS, opId: `POST ${TEAMS}#next-action:${ACTION_ID}` },
-  { method: 'POST', pathTemplate: '/graphql', opId: 'gql:mutation:deleteItem' },
-  { method: 'POST', pathTemplate: '/api/trpc/team.delete', opId: 'trpc:team.delete' },
+  { method: 'GET', pathTemplate: '/api/v1/a', provenance: 'captured' },
+  {
+    method: 'POST',
+    pathTemplate: TEAMS,
+    opId: `POST ${TEAMS}#next-action:${ACTION_ID}`,
+    provenance: 'captured',
+  },
+  {
+    method: 'POST',
+    pathTemplate: '/graphql',
+    opId: 'gql:mutation:deleteItem',
+    provenance: 'captured',
+  },
+  {
+    method: 'POST',
+    pathTemplate: '/api/trpc/team.delete',
+    opId: 'trpc:team.delete',
+    provenance: 'captured',
+  },
 ]
 
 function seededBinding() {
@@ -49,7 +64,6 @@ function seededBinding() {
   dirs.push(dir)
   const counters: Record<string, number> = {}
   const binding = createRuntimeCoverageBinding({
-    origin: ORIGIN,
     personas: [
       { id: 'alice', authenticated: true },
       { id: 'anonymous', authenticated: false },
@@ -62,7 +76,12 @@ function seededBinding() {
   binding.seedFromProjection(
     { dir, sourceModules: null },
     {
-      templates: TEMPLATES.map(t => ({ ...t, sources: ['captured' as const], personas2xx: [] })),
+      templates: TEMPLATES.map(t => ({
+        ...t,
+        origin: ORIGIN,
+        sources: ['captured' as const],
+        personas2xx: [],
+      })),
     },
   )
   return { binding, counters, dir }
@@ -87,7 +106,11 @@ describe('multiplexed wire templates seed the host coverage ledger', () => {
     assert.equal(detectOperationProtocol('/api#graphql:query:items'), 'graphql')
     assert.equal(detectOperationProtocol('/page#section'), 'rest')
     assert.equal(
-      ledgerTemplatePath({ method: 'GET', pathTemplate: `/api/v1/a/${CUID}` }),
+      ledgerTemplatePath({
+        method: 'GET',
+        pathTemplate: `/api/v1/a/${CUID}`,
+        provenance: 'captured',
+      }),
       '/api/v1/a/:id',
     )
     assert.equal(
@@ -98,9 +121,10 @@ describe('multiplexed wire templates seed the host coverage ledger', () => {
 
   test('every multiplexed family has open obligations classified under its RPC protocol', () => {
     const { binding, counters } = seededBinding()
-    assert.equal(counters['coverage.seeded.wire_templates'], 3, 'REST templates are not re-seeded')
+    assert.equal(counters['coverage.seeded.wire_templates'], TEMPLATES.length)
     const { pending } = binding.port.frontier()
     const open = (family: string) => pending.filter(o => familyOf(o) === family).length
+    assert.ok(open('/api/v1/a') > 0, 'captured REST operation is open')
     assert.ok(open(ACTION_FAMILY) > 0, 'CUID-keyed Server Action family is open')
     assert.ok(open('/graphql#graphql') > 0)
     assert.ok(open('/api/trpc/team.delete') > 0)

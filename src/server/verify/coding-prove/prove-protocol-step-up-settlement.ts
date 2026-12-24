@@ -20,7 +20,7 @@ import type {
 import { assertNever } from '../../run-status.ts'
 import {
   stepUpContractCustodyRequest,
-  type NonAuthzCustodyRequest,
+  type ProtocolCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
 import {
   STEP_UP_FACTOR_TWIN_GAP,
@@ -74,7 +74,7 @@ export interface StepUpSettlementParams {
 /** A shaped kernel request, a host-named choreography gap, or `null` (no recording fact log or arm). */
 export type StepUpShape =
   | {
-      readonly request: NonAuthzCustodyRequest
+      readonly request: ProtocolCustodyRequest
       readonly cited: readonly (RecordedRoundExchange | undefined)[]
       readonly vulnClass: string
     }

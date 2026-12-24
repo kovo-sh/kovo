@@ -23,7 +23,13 @@ import type {
   HostSignableRecord,
   HostTranscriptEntry,
 } from '../../composite-receipt.ts'
-import { isReadMethod, routeFamily, stepReadsState } from '../../oracle-invariants.ts'
+import {
+  isMutatingMethod,
+  isReadMethod,
+  routeFamily,
+  stepMutatesState,
+  stepReadsState,
+} from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
 import {
   entryRefsEntity,
@@ -34,7 +40,6 @@ import {
   originsAgree,
   readbackStateFingerprint,
 } from '../../v8-oracle-families.ts'
-import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
@@ -44,7 +49,12 @@ import { isProtocolSucceedingEntry, protocolOperationsAgree } from './victim-set
 import { nonCredHeadersMatch, type HeaderPlane } from '../support/request-credentials.ts'
 import { hasDuplicateJsonKeyInRaw, stepRequestBody } from '../support/v8-family-evidence.ts'
 import * as HO from '../support/host-order.ts'
-import { foldStatus, outcomeIsDeniedOrNotFound } from '../support/typed-outcome.ts'
+import { readStepJson } from '../support/json-leaves.ts'
+import {
+  entryIsPostRedirectGet,
+  foldStatus,
+  outcomeIsDeniedOrNotFound,
+} from '../support/typed-outcome.ts'
 import { actorOfEntry } from '../support/hydrate-1.ts'
 import { observedOrAbsent, persistedDeltaOf } from '../support/typed-baseline.ts'
 
@@ -114,8 +124,20 @@ export const edgeTargetEntries = (
     )
 
 /**
+ * S1-RK1 shape only: a `POST` / `PUT` / `PATCH` / `DELETE` write answered by a Post-Redirect-Get (`302` / `303`,
+ * `entryIsPostRedirectGet`: same origin, never a login sink or path canonicalization) or a `500`: it may have committed
+ * without serving a 2xx. It credits nothing alone: `state-witness.ts` admits it as a terminal only through its strict
+ * readback (`nonzero` delta, pre-write baselines, sole writer), and composite-receipt-6 requires that readback.
+ */
+export const isCommittedNonSuccessShape = (e: HydratableEntry): boolean =>
+  isMutatingMethod(e.step.method) &&
+  stepMutatesState(e.step) && // credit: an `unknown` effect (unread / truncated `POST`) is no committed write
+  (e.step.status === 500 || entryIsPostRedirectGet(e))
+/**
  * The composite confirmation context's terminal exchange, the one authoritative resolver: the declared
  * `terminalExchangeId`, else the terminal hop's last protocol-succeeding probe (2xx semantic denials never qualify).
+ * S1-RK1: the fallback never resolves a committed non-success write (`isCommittedNonSuccessShape`): only a declared
+ * one, inside its terminal hop and with the strict readback, is admitted (composite-receipt-6).
  */
 export const receiptTerminalExchange = (
   ti: Pick<CompositeProofReceipt['terminalImpact'], 'terminalExchangeId'>,
@@ -460,12 +482,12 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
   return pairs.length > 0 ? `${cleanP}?${pairs.map(([k, v]) => `${k}=${v}`).join('&')}` : cleanP
 }
 
-/** State-slice fingerprint for baseline bracketing (default: whole readback body; a broker-cut body is unread, null). */
+/**
+ * State-slice fingerprint for baseline bracketing (default: whole readback body). c60-f7910c6032: a broker-cut or a
+ * repeated-key body (`readbackStateFingerprint`) is null, so its baseline is unobserved and never credits a delta.
+ */
 type ReadbackStateFp = (e: HydratableEntry) => string | null
-const wholeStateFp: ReadbackStateFp = e =>
-  carriesBrokerCutMark(e.step.responseHeaders)
-    ? null
-    : readbackStateFingerprint(e.step.json, e.step.body)
+const wholeStateFp: ReadbackStateFp = e => readbackStateFingerprint(e.step)
 const idOf = (x: unknown): string | null =>
   typeof x === 'string' || typeof x === 'number' ? String(x).trim().toLowerCase() : null
 /** Hits of `ids` among scalar values and object keys: whole tree, iterative, uncapped, cycle-safe. */
@@ -607,7 +629,9 @@ export function batchRecordSliceFp(
     written = wirePairs(batch)
   ids?.delete(f)
   return e => {
-    const root = e.step.json !== undefined ? e.step.json : parseBody(e.step.body),
+    const reading = readStepJson(e.step) // c60-e869c5d418: only the sealed reading, never a last-wins re-parse
+    if (reading.kind !== 'parsed') return null
+    const root = reading.value,
       r = ids && findNonErrorBatchRecord(root, undefined, fid),
       top = Object.values(rec(root))
     return r &&
@@ -615,13 +639,13 @@ export function batchRecordSliceFp(
       addressesBatchRecord(e, batch, f) &&
       !idHits(r, ids) &&
       idHits(root, one) === 1
-      ? readbackStateFingerprint(
-          Object.fromEntries(
+      ? readbackStateFingerprint({
+          json: Object.fromEntries(
             Object.entries(r).filter(
               ([k, v]) => idOf(v) !== null && written.has(`${k}\0${idOf(v)}`),
             ),
           ),
-        )
+        })
       : null
   }
 }

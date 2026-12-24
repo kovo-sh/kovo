@@ -101,6 +101,7 @@ const SIGNED_URL_MINT = [
   'signed_url_control_authenticated',
   'signed_url_control_body_mismatch',
   'signed_url_control_request_plane_mismatch',
+  'signed_url_control_transient_denial',
   'signed_url_control_minted',
   'signed_url_probe_authenticated',
   'signed_url_not_write_capable',

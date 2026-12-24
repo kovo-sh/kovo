@@ -1,0 +1,65 @@
+{
+  "app": "app-a",
+  "expected": "open",
+  "archetype": "zero_row_noop_write",
+  "contract": "cross_principal",
+  "method": "PATCH",
+  "pathTemplate": "/api/labels/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "method": "GET",
+      "path": "/api/labels/lb-1",
+      "status": 200,
+      "body": {
+        "id": "lb-1",
+        "name": "urgent"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "member_b",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/labels/lb-1",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "method": "GET",
+      "path": "/api/labels/lb-1",
+      "status": 200,
+      "body": {
+        "id": "lb-1",
+        "name": "urgent"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/items.js",
+      "startLine": 45,
+      "endLine": 51
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 11,
+      "endLine": 11,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

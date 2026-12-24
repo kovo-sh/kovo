@@ -52,7 +52,6 @@ const primary = { kind: 'primary', primary: service('web', 'a') } as const
 const besidePeer = { ...primary, kind: 'primary_with_peers', peers: [service('api', 'b')] } as const
 const TOPOLOGY: StandingTopologyByReason = {
   run_has_no_lab: { kind: 'no_lab_bound' },
-  attach_target_unresolvable: { kind: 'host_native_loopback', publishingContainers: 0 },
   engine_unforkable: primary,
   no_lab_db: primary,
   db_connections_ambiguous: primary,

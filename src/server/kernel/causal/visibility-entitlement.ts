@@ -21,7 +21,7 @@
  *    fails closed (`projection_custody_elsewhere`) and never circumvents that positional guard.
  */
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
-import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
+import type { CodesOf, ObligationUnsat, SameAxis } from '../primitives/obligation-types.ts'
 import {
   type CustodyArm,
   type FactEvidenceProjection,
@@ -210,10 +210,46 @@ export function scopeTwinSupersededMiss(
     if (p.view.order(x.ref, twin.ref) === 'before' || p.view.order(probe.ref, x.ref) === 'before')
       return false
     if (!outcomeAdmits(foldSealedOutcome(p.view, x.ref), 'ok', 'veto')) return false
-    const arms = { twin: twin.fact.exchangeId, read: x.fact.exchangeId }
-    return evaluateObligationTree(TWIN_RE_SERVED, p.view, { arms, groups: {} }).ok
+    return mayReServe(p, twin, x)
   })
   return reServed ? miss({ kind: 'actor_scope_twin_superseded' }) : null
+}
+
+/**
+ * Veto polarity of `TWIN_RE_SERVED`: `x` may re-serve `twin`'s request unless the wire rules it out. Only a
+ * contradiction on one twin axis, or another exact target (an unbound `object` on a decided origin and operation:
+ * `bind()` spells that `object_unobserved`), clears `x`; an unsealed arm or an unobserved principal or plane vetoes.
+ */
+function mayReServe(p: FactEvidenceProjection, twin: CustodyArm, x: CustodyArm): boolean {
+  const arms = { twin: twin.fact.exchangeId, read: x.fact.exchangeId }
+  const r = evaluateObligationTree(TWIN_RE_SERVED, p.view, { arms, groups: {} })
+  if (r.ok) return true
+  const c = r.cause
+  switch (c.kind) {
+    case 'arm_unsealed':
+      return true
+    case 'unbound': {
+      if (c.miss.fact.kind === 'contradicted') return false
+      const on = (d: SameAxis) => p.view.bind(twin.ref, x.ref, [d], { baseline: null })
+      const contradicts = (d: SameAxis): boolean => {
+        const one = on(d)
+        return 'kind' in one && one.fact.kind === 'contradicted'
+      }
+      const decided = (d: SameAxis): boolean => !('kind' in on(d)) || contradicts(d)
+      const otherTarget = 'kind' in on('object') && decided('origin') && decided('operation')
+      // One contradicted twin axis (`origin`, `principal`, `object`) rules `x` out (`bind()` names unobserved first).
+      return (
+        !otherTarget &&
+        !contradicts('origin') &&
+        !contradicts('principal') &&
+        !contradicts('object')
+      )
+    }
+    default: {
+      const unreachable: never = c
+      throw new TypeError(`unknown twin relation ${JSON.stringify(unreachable)}`)
+    }
+  }
 }
 
 /**

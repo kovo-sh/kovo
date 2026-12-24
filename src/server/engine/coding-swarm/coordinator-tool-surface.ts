@@ -87,11 +87,14 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'confirmations so far). openLeadCount counts every kovo-board lead note posted so far (the host ' +
     'never marks a lead covered: judge that from reports and confirmations); openLeads lists only the leads posted ' +
     'since your previous call that no board update has shown you yet. idleSurface ' +
-    '(slots idle) names the untouched surface: idleWorkerSlots, remainingWallSec, tier0Open, unprovedLive2xxOps, ' +
-    'unprobedWriteRoutes (unprobed METHOD /template writes, live-2xx siblings first), noWriteSiblingOps ' +
-    '(live-2xx GETs with their unsentWriteSiblings), unprobedRouteFamilies, unprobedRouteCount, routeCoverageFile, ' +
-    'notFoundOnlyRoutes and thrashRoutes (with unsentWriteSiblings); while every slot is busy only noWriteSiblingOps ' +
-    'and observedReadOnlyIdRoutes (slots busy; null when both are empty). ' +
+    '(slots idle, or solo when max_children is 0) names the untouched surface: idleWorkerSlots, remainingWallSec, tier0Open, unprovedLive2xxOps, ' +
+    'unprobedWriteRoutes (unprobed METHOD /template writes: total, added = the ones new since your previous idle ' +
+    'result, live-2xx siblings first, file = route-coverage.json with every unprobed route), noWriteSiblingOps ' +
+    '(live-2xx GETs with their unsentWriteSiblings, liveExemplar = a concrete path that answered 2xx, sentAs = ' +
+    'concrete writes sent on a matching path), unprobedRouteFamilies, unprobedRouteCount, routeCoverageFile, ' +
+    'notFoundOnlyRoutes, thrashRoutes (with unsentWriteSiblings) and repeatedRejectClasses (reject codes 2+ proves ' +
+    'ended on, {code, count}); while every slot is busy only noWriteSiblingOps, observedReadOnlyIdRoutes and ' +
+    'repeatedRejectClasses (slots busy; null when all are empty). ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',

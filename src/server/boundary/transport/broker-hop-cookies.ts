@@ -4,10 +4,8 @@
  * value a first-wins server reads from a browser's `Cookie` header: the longest path that reaches the request.
  * `broker-session-isolation.ts` re-exports the jar half.
  */
-import {
-  orderCookiesByPathSpecificity,
-  isTrustworthyCookieOrigin,
-} from '../custody/vault-bundle.ts'
+import { secureCookieRidesTo } from '../custody/lab-cookie-origin.ts'
+import { orderCookiesByPathSpecificity } from '../custody/vault-bundle.ts'
 import {
   cookiePathMatches,
   type StoredCookieHostScope,
@@ -99,12 +97,15 @@ export function mergeJarAndVaultCookieMaps<T extends { value: string }>(params: 
 }
 
 /**
- * `Secure` rule of a jarred cookie: it rides only to a potentially trustworthy origin (`isTrustworthyCookieOrigin`:
- * `https:` or plain-HTTP loopback). The ONE predicate every broker jar reader (hop selection, CSRF token binding,
+ * `Secure` rule of a jarred cookie: it rides only to a potentially trustworthy origin (`https:` or plain-HTTP loopback)
+ * or a plain-HTTP lab origin (`secureCookieRidesTo`, the rule lab sign-in custody follows). The ONE predicate every broker jar reader (hop selection, CSRF token binding,
  * browser mirror) shares with vault replay and browser seeding, so HTTP and browser modes attach the same cookies.
  */
-export function jarCookieRidesToOrigin(entry: { readonly secure: boolean }, url: URL): boolean {
-  return !entry.secure || isTrustworthyCookieOrigin(url)
+export function jarCookieRidesToOrigin(
+  entry: { readonly name: string; readonly secure: boolean },
+  url: URL,
+): boolean {
+  return secureCookieRidesTo(entry, url)
 }
 
 /**

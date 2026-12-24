@@ -1,7 +1,8 @@
 /**
  * KU-3 live producer (`layer: verify`): the host's DB row-insert bracket around a credential-free create whose wire
  * carries no plaintext canary (an opaque binary / multipart upload), settled through the untouched kernel's
- * `missing_authentication` `create` arm (`kernel/causal/db-row-insert-stage.ts`) on `evaluateCausalProofWithKis`.
+ * `missing_authentication` `create` arm (`kernel/causal/db-row-insert-stage.ts`): {@link armDbInsertBracket} is the host's
+ * preparation (every send and read), {@link judgeDbInsertBracket} the synchronous kernel evaluation.
  *
  * The round's own recorded exchanges name the operation (never a route, table or column name):
  *  - the probe: the round's credential-free accepted write (`missing_authentication` settlement's probe);
@@ -33,13 +34,15 @@ import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich } from './prove-arm-sandwich.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
-import { evaluateCausalProofWithKis } from './prove-causal-authz-settlement.ts'
+import { GENERATED_ORACLE_PROJECTORS } from './oracles/generated-oracle-projectors.ts'
+import { evaluateIdSlotRequest } from './projector/live-settlement.ts'
+import { citedLedgerFactsOf } from './projector/live-slot-facts.ts'
 import {
-  boundSnapshotPort,
   openDbBracketCursor,
   signRoundDbRead,
   sealedRoundLedgerOf,
 } from './prove-db-bracket-scope.ts'
+import { snapshotPortOfRound } from './prove-db-universe-port.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ROUND_DIAL } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
@@ -54,13 +57,13 @@ export type DbRowInsertRejectReason = Extract<
   { readonly confirmed: false }
 >['reasonCode']
 
-/** The insert bracket's outcome: not applicable to the round, a named host producer miss, or the kernel's verdict. */
+/** The insert bracket's outcome: not applicable to the round, a named host producer miss, or the armed kernel request. */
 export type DbInsertBracketArming =
   | { readonly kind: 'not_applicable'; readonly reason: string }
   | { readonly kind: 'unarmed'; readonly reason: string }
   | {
-      readonly kind: 'settled'
-      readonly verdict: CausalProofFacadeResult
+      readonly kind: 'armed'
+      readonly request: MissingAuthnCausalRequest
       readonly exchangeIds: readonly string[]
     }
 
@@ -129,19 +132,19 @@ function outsiderOf(core: ProveHostCore, owner: string): string | null {
 }
 
 /**
- * Settle the round's credential-free create on the host's DB row-insert bracket (module doc). `not_applicable`: no
- * bound lab DB port or a probe that is no credential-free accepted write; `unarmed`: the round or a bracket member is
- * missing; `settled`: the kernel's verdict over the sealed request.
+ * Arm the host's DB row-insert bracket around the round's credential-free create (module doc). `not_applicable`: no
+ * lab DB port on the round's universe (`snapshotPortOfRound`) or a probe that is no credential-free accepted write;
+ * `unarmed`: the round or a bracket member is missing; `armed`: the sealed request {@link judgeDbInsertBracket} evaluates.
  */
-export async function settleDbInsertBracket(
+export async function armDbInsertBracket(
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedProveExchange,
 ): Promise<DbInsertBracketArming> {
-  const port = boundSnapshotPort(core)
-  if (port === null) return { kind: 'not_applicable', reason: 'db_snapshot_port_unbound' }
   if (!isAnon(probe) || verb(probe) === 'GET' || !accepted(probe))
     return { kind: 'not_applicable', reason: 'db_insert_probe_not_anonymous_write' }
+  const port = snapshotPortOfRound(core, state)
+  if (port === null) return { kind: 'not_applicable', reason: 'db_snapshot_port_unbound' }
   const roles = roundRolesOf(state, probe)
   if (roles.kind === 'none') return { kind: 'unarmed', reason: roles.reason }
   const owner = roles.readback.actorPersona
@@ -258,10 +261,6 @@ export async function settleDbInsertBracket(
       siblingGuardServed: served,
     },
   }
-  const verdict = evaluateCausalProofWithKis(core, request)
-  onCounter(
-    `coding_prove.db_row_insert.${verdict.ok ? 'confirmed' : `vetoed.${vetoReasonOf(verdict)}`}`,
-  )
   const exchangeIds = [
     served,
     ownerBefore,
@@ -273,7 +272,21 @@ export async function settleDbInsertBracket(
     anonRead,
     outsiderRead,
   ]
-  return { kind: 'settled', verdict, exchangeIds }
+  return { kind: 'armed', request, exchangeIds }
+}
+
+/** The kernel's verdict over an armed bracket, through the `missing_authentication` projector (synchronous, KIS-tapped). */
+export function judgeDbInsertBracket(
+  core: ProveHostCore,
+  { ledger, ...custody }: MissingAuthnCausalRequest,
+): CausalProofFacadeResult {
+  const { missing_authentication: projector } = GENERATED_ORACLE_PROJECTORS
+  const facts = citedLedgerFactsOf(projector.intentKeys, custody, ledger)
+  const { result } = evaluateIdSlotRequest(core, projector, facts, custody)
+  core.onCounter?.(
+    `coding_prove.db_row_insert.${result.ok ? 'confirmed' : `vetoed.${vetoReasonOf(result)}`}`,
+  )
+  return result
 }
 
 /** The KU-3 stage's reject code of a vetoed verdict (a primitive miss's `reason`), else the causal reject code. */

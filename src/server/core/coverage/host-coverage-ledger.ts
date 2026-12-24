@@ -5,12 +5,15 @@
  * paramOrBodyShapeHash)` keyed by `coverageObligationKey`. A terminal outcome is a `$0` witness only for its own key:
  * an `enforced_control` on a naive `GET` never retires a `PUT` body-field or another actor role on the same route.
  *
- * Seeds: the `$0` source-module frontier (white-box), black-box response discovery edges, and host-registered exact
- * signatures (`register`: multiplexed wire templates, worker prove attempts). Static Route-IR / declared-spec
- * (OpenAPI) rows are never seeded: they carry no live parameter shape, so their obligations could never settle against
- * a probe. Impact tiers are a fixed lattice over structural / attested facts only (HTTP method safety, sink binding,
- * guard-chain presence, caller-controlled input slots, attested actor credentials) — never name or word matching:
- *   Tier 0  state-changing method, sink-bound, or an unauthenticated actor against a guarded surface;
+ * Seeds: the `$0` source-module frontier (white-box), black-box response discovery edges, and the wire operations the
+ * host captured or discovered (`seedWireOperation`, REST and multiplexed). Advisory declared-spec (OpenAPI) rows are
+ * never seeded: no exchange shows the target serves them. A seed knows its operation but not its parameters, so it is
+ * keyed on the empty shape (`paramShapeHash([])`): a parameterless attempt settles that exact key, and the first attempt
+ * that carries parameters retires the still-unattempted seed (`retireShapelessSeed`), its own exact row then holding the
+ * outcome.
+ * Impact tiers are a fixed lattice over structural / attested facts only (HTTP method safety, guard-chain presence,
+ * caller-controlled input slots, attested actor credentials) — never name or word matching:
+ *   Tier 0  state-changing method, or an unauthenticated actor against a guarded surface;
  *   Tier 1  guarded surface (role / RBAC check) or any caller-controlled path / query / body slot;
  *   Tier 2  everything else (read-only, parameterless, unguarded).
  *
@@ -68,7 +71,6 @@ import type {
 } from './coverage-summary.ts'
 import { hasStaticAssetExtension } from '../discovery/harvest-route-class.ts'
 import { orderObligationsByDiversity } from './obligation-priority.ts'
-import type { FamilyPriorityRanks } from './obligation-priority.ts'
 import { classifyProveSettlement, coverageObligationKey } from './prove-outcome-classifier.ts'
 import type { ProveOutcomeEvidence } from './prove-outcome-classifier.ts'
 import type { SourceModuleRank } from './source-map-frontier.ts'
@@ -90,6 +92,17 @@ export interface HostCoverageLedgerOptions extends HostCoverageLedgerPorts {
 
 export { paramShapeHash }
 
+/** Shape of a seed whose parameters are unknown, and of an exchange that carried none. */
+const EMPTY_SHAPE = paramShapeHash([])
+/** Reason code of a seed retired because a parameterized attempt exercised its operation. */
+const SHAPE_BOUND_REASON = 'operation_shape_bound_by_attempt'
+/** A seed retired without any attempt of its own: bookkeeping, not a witness, so its first real outcome replaces it. */
+const isRetiredSeed = (o: LedgerObligation): boolean =>
+  o.outcome === 'not_applicable' && o.lastReasonCode === SHAPE_BOUND_REASON && o.attempts === 0
+/** Exact key of the shapeless seed of a signature's operation (same origin, method, path, actor and family). */
+const shapelessKey = (sig: CoverageObligationSignature): string | null =>
+  coverageObligationKey({ ...sig, paramOrBodyShapeHash: EMPTY_SHAPE })
+
 export type CoverageWorkItem =
   | { readonly kind: 'obligation'; readonly obligation: LedgerObligation }
   | { readonly kind: 'source_module'; readonly module: CoverageSourceModule }
@@ -106,8 +119,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   private seedsRejected = 0
   private staticAssetSeedsSkipped = 0
   private progressEpoch = 0
-  /** Run-scoped model route-family ranking (`setFamilyPriorityRanks`); empty = structural ordering only. */
-  private familyRanks: FamilyPriorityRanks = new Map()
+  /** `shapelessKey` of every operation attempted under any parameter shape: such an operation is never re-seeded. */
+  private readonly attemptedOperations = new Set<string>()
   private readonly ports: HostCoverageLedgerPorts
   readonly whiteBox: boolean
   readonly dynamicDiscovery: boolean
@@ -172,21 +185,37 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
         origin: o,
         method,
         pathTemplate: e.pathTemplate,
-        paramOrBodyShapeHash: paramShapeHash([]),
+        paramOrBodyShapeHash: EMPTY_SHAPE,
         handlerRef: null,
         guarded: false,
         callerControlledInput: false,
       }
       this.addSurface(surface)
       changed = true
-      added += this.seedSurface(
-        surface,
-        this.ports.oracleFamiliesFor(surface),
-        'blackbox_frontier',
-        false,
-      )
+      added += this.seedSurface(surface)
     }
     if (changed) this.progress()
+    return added
+  }
+
+  /**
+   * Seed one captured or discovered wire operation (REST or multiplexed) on the empty shape; idempotent, so every surface
+   * refresh may replay it. Returns the obligations added (`0` when known, already attempted, or a static asset).
+   */
+  seedWireOperation(
+    op: Pick<CoverageObligationSignature, 'origin' | 'method' | 'pathTemplate'>,
+  ): number {
+    if (this.skipStaticAsset(op.pathTemplate)) return 0
+    const added = this.seedSurface({
+      origin: op.origin,
+      method: op.method.trim().toUpperCase(),
+      pathTemplate: op.pathTemplate,
+      paramOrBodyShapeHash: EMPTY_SHAPE,
+      handlerRef: null,
+      guarded: false,
+      callerControlledInput: false,
+    })
+    if (added > 0) this.progress()
     return added
   }
 
@@ -203,24 +232,22 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     )
   }
 
-  private seedSurface(
-    surface: CoverageSurface,
-    families: readonly string[],
-    kind: ObligationKind,
-    sinkBound: boolean,
-  ): number {
+  /** One obligation per (structural oracle family, actor) the surface's operation has not been attempted under yet. */
+  private seedSurface(surface: CoverageSurface): number {
     let added = 0
-    for (const oracleFamily of families) {
+    for (const oracleFamily of this.ports.oracleFamiliesFor(surface)) {
       for (const actor of this.ports.actors) {
         const tier = impactTier({
           stateChanging: isStateChangingMethod(surface.method),
-          sinkBound,
           guarded: surface.guarded,
           callerControlledInput: surface.callerControlledInput,
           actorAuthenticated: actor.authenticated,
         })
         const sig = { ...surfaceSignature(surface), actorRole: actor.role, oracleFamily }
-        if (this.mint(sig, tier, kind, surface.handlerRef, null) === 'added') added += 1
+        const operation = shapelessKey(sig)
+        if (operation !== null && this.attemptedOperations.has(operation)) continue
+        if (this.mint(sig, tier, 'blackbox_frontier', surface.handlerRef, null) === 'added')
+          added += 1
       }
     }
     return added
@@ -290,6 +317,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
         }
       : minted
     this.obligations.set(key, obligation)
+    this.noteAttempted(obligation)
     if (obligation.outcome === 'blocked_missing_prereq') this.parkedAt.set(key, -1)
     this.progress()
     return obligation
@@ -297,7 +325,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
 
   /**
    * Settle one classified attempt against exactly one key. Terminal outcomes are sticky witnesses (only an upgrade to
-   * `confirmed` replaces one); `confirmed` requires a host receipt id and triggers post-confirm expansion (progress).
+   * `confirmed` replaces one; a retired, never-attempted seed is no witness); `confirmed` requires a host receipt id and
+   * triggers post-confirm expansion (progress).
    * A non-terminal settle parks the key at the current epoch: it is not re-dispatched until the ledger progresses.
    */
   settle(
@@ -311,7 +340,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     if (outcome === 'confirmed' && (receiptId === null || receiptId.length === 0)) {
       throw new Error('confirmed coverage outcome requires a host-minted receipt id')
     }
-    const keepCurrent = isTerminalOutcome(current.outcome) && outcome !== 'confirmed'
+    const keepCurrent =
+      isTerminalOutcome(current.outcome) && !isRetiredSeed(current) && outcome !== 'confirmed'
     const nextOutcome = current.outcome === 'confirmed' || keepCurrent ? current.outcome : outcome
     const next: LedgerObligation = {
       ...current,
@@ -321,6 +351,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
       receiptId: nextOutcome === 'confirmed' ? (current.receiptId ?? receiptId) : null,
     }
     this.obligations.set(key, next)
+    this.noteAttempted(next)
+    this.retireShapelessSeed(next)
     if (nextOutcome === 'confirmed' && current.outcome !== 'confirmed') {
       this.expandConfirmed(next)
       this.progress()
@@ -330,13 +362,30 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     return next
   }
 
-  frontier(): LedgerFrontier {
-    return openFrontierOf(this.obligations.values(), this.familyRanks)
+  private noteAttempted(o: LedgerObligation): void {
+    const operation = o.attempts > 0 ? shapelessKey(o) : null
+    if (operation !== null) this.attemptedOperations.add(operation)
   }
 
-  /** Install the run's model route-family ranking (copied; within-tier primary key after anti-pileup tallies). */
-  setFamilyPriorityRanks(ranks: FamilyPriorityRanks): void {
-    this.familyRanks = new Map(ranks)
+  /**
+   * An attempt with parameters shows the real shape of an operation seeded shapeless: the seed, if never attempted
+   * itself, stops being owed (`not_applicable`, zero attempts) and the attempt's own row, open or settled, carries the
+   * work. Same actor and oracle family only; an attempted parameterless row keeps its own outcome,
+   * and a later parameterless attempt settles the retired seed with its real outcome.
+   */
+  private retireShapelessSeed(attempted: LedgerObligation): void {
+    const key = shapelessKey(attempted)
+    const seed = key === null || key === attempted.key ? undefined : this.obligations.get(key)
+    if (!seed || seed.attempts > 0 || seed.outcome !== 'open') return
+    this.obligations.set(seed.key, {
+      ...seed,
+      outcome: 'not_applicable',
+      lastReasonCode: SHAPE_BOUND_REASON,
+    })
+  }
+
+  frontier(): LedgerFrontier {
+    return openFrontierOf(this.obligations.values())
   }
 
   /** Gate-agnostic view (as if every worker were quiescent and nothing were stalled). */
@@ -350,14 +399,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     return this.saturation.getStats()
   }
 
-  // ---- attempts, witness cache, passive inspection -----------------------------------------------------------
-
-  /** Exact-signature `$0` witness: the terminal obligation for THIS key only, else `null` (no short-circuit). */
-  witnessFor(signature: CoverageObligationSignature): LedgerObligation | null {
-    const key = coverageObligationKey(signature)
-    const o = key === null ? undefined : this.obligations.get(key)
-    return o && isTerminalOutcome(o.outcome) ? o : null
-  }
+  // ---- attempts, passive inspection -----------------------------------------------------------
 
   /**
    * Classify a host prove verdict (`classifyProveSettlement`) and settle it on the attempt's exact signature, minting an
@@ -386,7 +428,6 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     const actor = this.ports.actors.find(a => a.role === sig.actorRole)
     return impactTier({
       stateChanging: isStateChangingMethod(method),
-      sinkBound: false,
       guarded: surface?.guarded ?? this.isGuardedRoute(origin, method, sig.pathTemplate),
       // An attempt that exercised a shape the host never seeded is caller-controlled input by construction.
       callerControlledInput: surface?.callerControlledInput ?? true,
@@ -433,11 +474,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     const f = this.frontier()
     const owed = [...f.pending, ...f.blocked]
     const unparked = owed.filter(o => (this.parkedAt.get(o.key) ?? -1) < this.progressEpoch)
-    const obligations = orderObligationsByDiversity(
-      unparked,
-      this.obligations.values(),
-      this.familyRanks,
-    )
+    const obligations = orderObligationsByDiversity(unparked, this.obligations.values())
     const modules = this.gatingModules().sort((a, b) => a.tier - b.tier || byString(a.rel, b.rel))
     const items: CoverageWorkItem[] = []
     let m = 0
@@ -507,6 +544,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     for (const m of s.sourceModules) ledger.modules.set(m.rel, m)
     for (const o of s.obligations) {
       ledger.obligations.set(o.key, o)
+      ledger.noteAttempted(o)
       if (o.outcome === 'blocked_missing_prereq') ledger.parkedAt.set(o.key, -1)
     }
     return ledger
@@ -519,7 +557,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     this.routes.clear()
     this.modules.clear()
     this.parkedAt.clear()
-    this.familyRanks = new Map()
+    this.attemptedOperations.clear()
     this.saturation.dispose()
   }
 }

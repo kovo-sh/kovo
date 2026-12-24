@@ -57,7 +57,6 @@ export interface HostRunFactsSummary {
 export interface HostRunTerminalFacts {
   readonly provesAuthz: number
   readonly provesNonAuthz: number
-  readonly unprobedSinkLeads: number
   readonly tier0Open: number
   readonly personaAuthDegradedActive: number
   /** Frames in the run-shared wire index at settlement (after every scout round; never a Turn-0 count). */
@@ -73,7 +72,6 @@ export interface HostRunStopFacts {
 const TERMINAL_COUNTERS = [
   ['provesAuthz', 'proves.authz'],
   ['provesNonAuthz', 'proves.non_authz'],
-  ['unprobedSinkLeads', 'frontier.unprobed_sink_leads'],
   ['tier0Open', 'frontier.tier0_open'],
   ['personaAuthDegradedActive', 'persona_auth.degraded_active'],
   ['wireIndexFrames', 'wire_index_frames'],

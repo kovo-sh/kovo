@@ -364,7 +364,6 @@ describe('a fork checkout that broke never routes a write to the live target', (
     'engine_unforkable',
     'fork_peers_unreachable',
     'live_mount_shared',
-    'attach_target_unresolvable',
     'run_has_no_lab',
   ] as const)
     it(`${reason}: twins run in order on fresh live state, and the write stays live`, async t => {

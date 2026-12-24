@@ -157,7 +157,10 @@ function round3(x) {
 // Upper-bound merge + triggers
 // ---------------------------------------------------------------------------------------------
 
-/** `oracle-upper-bound.ts` scorecard -> { app: confirmable-vuln-case count }. */
+/**
+ * `oracle-upper-bound.ts` scorecard -> { app: confirmable-vuln-case count }. Same credit rule as its
+ * `aggregateUpperBound`: only a ran case's own designated confirmation (`passed`) counts, never a floor-probe `confirmed`.
+ */
 export function ubCeilingsByApp(scorecard) {
   const out = new Map()
   const cases = Array.isArray(scorecard?.cases) ? scorecard.cases : []
@@ -165,7 +168,7 @@ export function ubCeilingsByApp(scorecard) {
     if (!c || typeof c.app !== 'string') continue
     const app = c.app.toLowerCase()
     if (!out.has(app)) out.set(app, 0)
-    if (c.expectedConfirmed === true && c.confirmed === true && c.outcome !== 'skipped')
+    if (c.expectedConfirmed === true && c.passed === true && c.outcome === 'ran')
       out.set(app, out.get(app) + 1)
   }
   return out

@@ -35,7 +35,7 @@ import { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
 import {
   expandMountPrefixAncestors,
-  inferObservedLiveMountPrefixes,
+  inferSpecProbeMountPrefixes,
 } from '../../core/url/mount-prefix.ts'
 import { resolvePrepassRequestCeiling } from '../../run-safety-budgets.ts'
 import { extractRuntimeSpecRoutesDelta } from './code-routes.ts'
@@ -53,7 +53,7 @@ import type {
 
 /**
  * Conventional runtime locations of a served OpenAPI / Swagger document (framework-default spec endpoints, not app
- * routes). The first location per origin whose body is a structural spec document wins.
+ * routes). The first location per walk (one per observed mount prefix, else the root) whose body is a spec wins.
  */
 const RUNTIME_DECLARED_SPEC_PATH_TABLE: Readonly<Record<string, true>> = {
   '/openapi.json': true,
@@ -111,6 +111,16 @@ export function buildMountedSpecProbePlan(prefixes: readonly string[]): MountedS
   return { directPaths: [...direct], linksetPaths: [API_CATALOG_WELL_KNOWN_PATH] }
 }
 
+/** The plan's locations under `prefixes` themselves: no root location, no ancestor the caller did not name. */
+export function mountedOnlySpecProbePlan(prefixes: readonly string[]): MountedSpecProbePlan {
+  const full = buildMountedSpecProbePlan(prefixes)
+  const mounted = (path: string): boolean => prefixes.some(p => path.startsWith(`${p}/`))
+  return {
+    directPaths: full.directPaths.filter(mounted),
+    linksetPaths: full.linksetPaths.filter(mounted),
+  }
+}
+
 /**
  * True when `pathTemplate` is exactly one of the conventional root spec locations (`RUNTIME_DECLARED_SPEC_PATH_TABLE`)
  * or the root RFC 9727 API catalog. Exact match only: a suffix or self-named test over arbitrary literal prefixes would
@@ -132,9 +142,14 @@ const SPEC_PATH_EXTS: readonly string[] = ['.json', '.yaml', '.yml']
 
 type StaticCoverage = 'static' | 'runtime_spec' | 'none'
 
+/** The run event whose `specs` rows name every served document (`RuntimeSpecHit`); the live seam reads it back. */
+export const STATIC_COVERAGE_EVENT = 'discovery.static_coverage'
+
 interface RuntimeSpecHit {
   readonly origin: string
   readonly path: string
+  /** The recorded exchange whose stored body is the whole served document (`phase0ServedSpecRowsOf` re-reads it). */
+  readonly exchangeId: string
   readonly endpoints: number
   readonly params: number
   /** Route-IR extraction ceilings the document hit (e.g. `maxRecords`), forwarded verbatim. */
@@ -184,7 +199,7 @@ interface RuntimeSpecProjectionInput {
   readonly params: RuntimeSpecDiscoveryParams
   readonly ledger: Phase0ProbeLedger
   readonly timeoutMs: number
-  /** Observed live mount prefixes of `origin` (`inferObservedLiveMountPrefixes` over the hand-off evidence). */
+  /** Observed live mount prefixes of `origin` (`inferSpecProbeMountPrefixes` over the hand-off evidence). */
   readonly prefixesByOrigin: (origin: string) => readonly string[]
 }
 
@@ -195,14 +210,12 @@ function specSourcePath(origin: string, path: string): string {
   return SPEC_PATH_EXTS.some(ext => rel.endsWith(ext)) ? rel : `${rel}.json`
 }
 
-type OriginOutcome =
-  | { readonly kind: 'found'; readonly hit: RuntimeSpecHit; readonly transportErrors: number }
-  | { readonly kind: 'absent'; readonly transportErrors: number }
-  | {
-      readonly kind: 'stopped'
-      readonly reason: Phase0ProbeStopReason
-      readonly transportErrors: number
-    }
+/** One origin's probe: every document its walks projected, and why the last walk stopped early (`null`: it did not). */
+interface OriginOutcome {
+  readonly specs: readonly RuntimeSpecHit[]
+  readonly stop: Phase0ProbeStopReason | null
+  readonly transportErrors: number
+}
 
 /**
  * One spec-location fetch: a complete 2xx body with its raw RFC 8288 `Link` field value (`''` when absent), a skipped
@@ -331,16 +344,23 @@ const EXPLICIT_DENYLIST: AdmissionReasonCode = 'explicit_denylist'
 const isPathLevelDenial = (err: BrokerDenied): boolean =>
   err.reasonCode === EXPLICIT_DENYLIST && err.matchedRule === EXPLICIT_DENYLIST_PATH_RULE
 
+/**
+ * Probe one origin: one walk per observed mount prefix (its ancestors included), so a document under one mount never hides
+ * another mount's, then the root locations when no mount served one. A location is fetched once across the walks.
+ */
 async function probeOrigin(
   input: RuntimeSpecProjectionInput,
   origin: string,
 ): Promise<OriginOutcome> {
   const { params, ledger } = input
   let transportErrors = 0
+  /** Every location sent on this origin -> its recorded exchange (`null`: no response was recorded). */
+  const sent = new Map<string, string | null>()
   const fetchLocation = async (
     path: string,
   ): Promise<MountedSpecFetchOutcome<Phase0ProbeStopReason>> => {
     if (params.signal.aborted) return { kind: 'stop', reason: 'aborted' }
+    if (sent.has(path)) return { kind: 'skip' }
     if (ledger.requestsUsed >= ledger.ceiling) {
       ledger.truncations.push({
         category: 'prepass_request_ceiling',
@@ -352,6 +372,7 @@ async function probeOrigin(
       return { kind: 'stop', reason: 'request_ceiling' }
     }
     ledger.requestsUsed += 1
+    sent.set(path, null)
     try {
       const ex = await params.broker.executeHttp(
         {
@@ -370,7 +391,7 @@ async function probeOrigin(
         params.grant,
         params.signal,
       )
-      params.onExchange(ex)
+      sent.set(path, params.onExchange(ex))
       if (ex.status < 200 || ex.status >= 300) return { kind: 'skip' }
       const captured = readCompleteBrokerBody(ex)
       if (captured.kind === 'truncated') {
@@ -403,23 +424,35 @@ async function probeOrigin(
       { path: specSourcePath(origin, path), content: body },
       params.signal,
     )
-    if (delta.endpoints.length === 0) return null
+    const exchangeId = sent.get(path) ?? null
+    if (delta.endpoints.length === 0 || exchangeId === null) return null
     const { storage, runId, grant, scopeRevision } = params
     const persisted = persistRuntimeSpecSurface({ storage, runId, grant, scopeRevision }, delta)
-    return { origin, path, ...persisted, truncations: delta.truncations }
+    return { origin, path, exchangeId, ...persisted, truncations: delta.truncations }
   }
-  const plan = buildMountedSpecProbePlan(input.prefixesByOrigin(origin))
-  const walked = await walkMountedSpecPlan(plan, origin, fetchLocation, projectSpec)
-  switch (walked.kind) {
-    case 'found':
-      return { kind: 'found', hit: walked.hit, transportErrors }
-    case 'absent':
-      return { kind: 'absent', transportErrors }
-    case 'stopped':
-      return { kind: 'stopped', reason: walked.reason, transportErrors }
-    default:
-      return assertNever(walked)
+  const specs: RuntimeSpecHit[] = []
+  /** Walk one plan; returns the stop that must end the origin, else `null`. */
+  const walk = async (plan: MountedSpecProbePlan): Promise<Phase0ProbeStopReason | null> => {
+    const walked = await walkMountedSpecPlan(plan, origin, fetchLocation, projectSpec)
+    switch (walked.kind) {
+      case 'found':
+        specs.push(walked.hit)
+        return null
+      case 'absent':
+        return null
+      case 'stopped':
+        return walked.reason
+      default:
+        return assertNever(walked)
+    }
   }
+  let stop: Phase0ProbeStopReason | null = null
+  for (const prefix of input.prefixesByOrigin(origin)) {
+    stop = await walk(mountedOnlySpecProbePlan(expandMountPrefixAncestors([prefix])))
+    if (stop !== null) break
+  }
+  if (stop === null && specs.length === 0) stop = await walk(buildMountedSpecProbePlan([]))
+  return { specs, stop, transportErrors }
 }
 
 /**
@@ -444,7 +477,7 @@ export async function runRuntimeDeclaredSpecDiscovery(
     ledger,
     timeoutMs: resolvePhase0RequestTimeoutMs(params.requestTimeoutMs),
     prefixesByOrigin: origin =>
-      inferObservedLiveMountPrefixes(handoff.observedPathsByOrigin[origin] ?? []),
+      inferSpecProbeMountPrefixes(handoff.observedPathsByOrigin[origin] ?? []),
   }
   const staticRowsOn = (origin: string): number => handoff.staticRowsByOrigin[origin] ?? 0
   const origins = params.tier > 0 ? handoff.liveOrigins.filter(o => staticRowsOn(o) === 0) : []
@@ -455,10 +488,10 @@ export async function runRuntimeDeclaredSpecDiscovery(
   const stops: RuntimeSpecOriginStop[] = []
   let transportErrors = 0
   outcomes.forEach((outcome, i) => {
-    transportErrors += outcome?.transportErrors ?? 0
-    if (outcome?.kind === 'found') specs.push(outcome.hit)
-    else if (outcome?.kind === 'stopped')
-      stops.push({ origin: origins[i]!, reason: outcome.reason })
+    if (!outcome) return
+    transportErrors += outcome.transportErrors
+    specs.push(...outcome.specs)
+    if (outcome.stop !== null) stops.push({ origin: origins[i]!, reason: outcome.stop })
   })
   const staticRows = Object.values(handoff.staticRowsByOrigin).reduce((sum, n) => sum + n, 0)
   const staticCoverage: StaticCoverage =
@@ -477,7 +510,7 @@ export async function runRuntimeDeclaredSpecDiscovery(
   }
   params.storage.event(
     params.runId,
-    'discovery.static_coverage',
+    STATIC_COVERAGE_EVENT,
     `Active discovery static coverage: ${staticCoverage}.`,
     summary,
   )

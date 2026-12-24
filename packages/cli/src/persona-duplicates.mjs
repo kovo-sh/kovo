@@ -48,12 +48,13 @@ export function duplicateOf(personas, id, sent = {}) {
 }
 
 /**
- * Whether a persona repeats another one by its sign-in email alone, which is known before any sign-in.
+ * Whether a persona repeats another one by its sign-in email or username alone, which is known before any sign-in.
  * @param {PersonaView[]} personas @param {PersonaView} persona
  */
-export function repeatsSignInEmail(personas, persona) {
+export function repeatsSignInName(personas, persona) {
   if (persona.accountKey === null) return false
-  return duplicateOf(personas.filter(p => p.accountKey === persona.accountKey), persona.id).kind === 'repeat'
+  const sameName = personas.filter(p => p.signInWith === persona.signInWith && p.accountKey === persona.accountKey)
+  return duplicateOf(sameName, persona.id).kind === 'repeat'
 }
 
 /** The handles a persona shares its account with, for `data.duplicateOf`. @param {Duplicate} dup */

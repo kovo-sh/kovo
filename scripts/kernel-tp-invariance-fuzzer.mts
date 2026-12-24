@@ -6,22 +6,23 @@
  *
  * Every replayable confirmed TP of `tests/parity/corpus/*.json` and every rejecting clean twin sharing its archetype
  * (auto-discovered) replays through the untouched kernel under ~40 semantic-preserving wire / framework transforms over
- * 6 axes (`scripts/lib/tp-invariance-transforms.mts`) + the 22 empirical real-world transforms `T01`-`T22`
+ * 6 axes (`scripts/lib/tp-invariance-transforms.mts`) + the 26 empirical real-world transforms `T01`-`T26`
  * (`scripts/lib/tp-invariance-transforms-empirical.mts`), a deterministic 400-pair cross-axis matrix and the top-10
  * empirical multi-transform stacks (`scripts/lib/tp-invariance-stacks.mts`). Every transformed case keeps host order and
  * gets its rewritten bodies' `Content-Length` recomputed (`scripts/lib/tp-invariance-conservation.mts`).
  *   - Mirror-decoy FP: any transformed clean twin that confirms fails the run immediately (strict 0.0% FP).
+ *   - FP identity miss: an untransformed clean twin (corpus or cassette) that confirms fails the run the same way.
  *   - FN death-map: every TP drop ranked by transform, oracle family and reject reason.
  *   - Shrink-only baseline (`scripts/tp-invariance-baseline.json`): a TP cell the baseline records as surviving that now
  *     drops fails closed; recorded FNs never block; `--update-baseline` refuses to record a regression.
- *   - Clean twins are never baselined: `--fail-on-fp=false` only downgrades a confirming decoy to a report.
+ *   - Clean twins are never baselined: `--fail-on-fp=false` only downgrades a confirming decoy (transformed or not) to a report.
  *   - `--exhaustive`: every single transform on every applicable fixture (off the merge train; never writes a baseline).
  *   - `--cassettes <path>`: fuzz real recorded Proof-GT cassettes (confirmed TPs + clean-twin decoys) instead of the
  *     corpus (`scripts/lib/tp-invariance-cassettes.mts`), same strict mirror-decoy gate; local data, never baselined.
  *
  *   node scripts/kernel-tp-invariance-fuzzer.mts [--json <path>] [--death-map <md>] [--no-combos]
  *       [--baseline <path>] [--update-baseline] [--fail-on-fp[=true|false]] [--exhaustive] [--cassettes <path>]
- * Exit 0 ok, 1 mirror-decoy FP or baseline regression, 2 usage / unreadable baseline or cassettes / vacuous run.
+ * Exit 0 ok, 1 mirror-decoy FP, FP identity miss or baseline regression, 2 usage / unreadable baseline or cassettes / vacuous run.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -119,7 +120,7 @@ function summaryLine(r: TpInvarianceReport, ms: number): string {
     `combo_survival=${r.combo.tpSurvived}/${r.combo.tpEvaluated} stack_survival=${r.stack.tpSurvived}/${r.stack.tpEvaluated} ` +
     `decoys=${r.single.fpEvaluated + r.combo.fpEvaluated + r.stack.fpEvaluated} mirrorDecoyFp=${r.mirrorDecoyFp} ` +
     `regressions=${r.baseline.regressions.length} healed=${r.baseline.healed.length} ` +
-    `unbaselined=${r.baseline.unbaselined.length} elapsedMs=${ms}`
+    `unbaselined=${r.baseline.unbaselined.length} fpIdentityMisses=${r.fpIdentityMisses} elapsedMs=${ms}`
   )
 }
 
@@ -152,12 +153,11 @@ function main(): number {
     process.stderr.write(`${TAG}: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
   }
-  const run = runFuzz(source.fixtures, source.evaluate, {
+  const fuzzed = runFuzz(source.fixtures, source.evaluate, {
     combos: args.combos,
     exhaustive: args.exhaustive,
   })
-  for (const m of source.skipped)
-    process.stderr.write(`${TAG}: cassette ${m.id} (${m.side}) not fuzzed: ${m.reason}\n`)
+  const run = { ...fuzzed, identityMisses: [...source.skipped, ...fuzzed.identityMisses] }
   const diff = diffBaseline(run, baseline)
   const report = buildReport(run, diff)
   const ms = Math.round(performance.now() - started)
@@ -172,20 +172,29 @@ function main(): number {
   process.stdout.write(`${deathMap}\n`)
   for (const m of run.identityMisses)
     process.stderr.write(`${TAG}: identity miss ${m.side} ${m.id} (${m.reason}); not fuzzed\n`)
+  let failed = false
+  if (report.fpIdentityMisses > 0) {
+    for (const m of report.identityMisses)
+      if (m.side === 'fp' && m.confirmed)
+        process.stderr.write(`FP_IDENTITY_MISS ${JSON.stringify(m)}\n`)
+    process.stderr.write(
+      `${TAG}: FAIL ${report.fpIdentityMisses} untransformed clean twin(s) confirmed (0.0% FP contract broken)\n`,
+    )
+    failed = args.failOnFp
+  }
   if (report.fixtures.tp === 0 || report.fixtures.fp === 0 || run.cells.length === 0) {
     process.stderr.write(
       `${TAG}: VACUOUS run (tp=${report.fixtures.tp} fp=${report.fixtures.fp} cells=${run.cells.length})\n`,
     )
-    return 2
+    return failed ? 1 : 2
   }
-  let failed = false
   if (report.mirrorDecoyFp > 0) {
     for (const c of report.mirrorDecoyCounterexamples)
       process.stderr.write(`MIRROR_DECOY_FP ${JSON.stringify(c)}\n`)
     process.stderr.write(
       `${TAG}: FAIL ${report.mirrorDecoyFp} transformed clean twin(s) confirmed (0.0% FP contract broken)\n`,
     )
-    failed = args.failOnFp
+    failed ||= args.failOnFp
   }
   if (diff.regressions.length > 0) {
     for (const c of diff.regressions)

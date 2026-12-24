@@ -12,7 +12,8 @@ import { repeatedFacts } from './helpers/envelope-repeats.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = name => import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', name)).href)
-const { cmdSetup, cmdSetupStatus } = await load('setup.mjs')
+const { cmdSetup } = await load('setup.mjs')
+const { cmdSetupStatus } = await load('setup-status.mjs')
 const { withInstallBehind } = await load('install-behind.mjs')
 const { createContext } = await load('util.mjs')
 

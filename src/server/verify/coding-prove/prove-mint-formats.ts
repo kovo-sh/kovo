@@ -19,6 +19,8 @@ import {
   admitsSeedCanary,
   formattedCanaryFormatOf,
   formattedDrawRandomBits,
+  formattedMintTokenOf,
+  isPrefixedSeedCanary,
   MINT_DOMAIN,
   type HostCanaryDraw,
 } from '../../kernel/support/formatted-canary-custody.ts'
@@ -129,6 +131,30 @@ export function canaryDeltaMintOf(
     alphabet: HEX_ALPHABET,
     length: points.length,
     value: plaintext,
+  }
+}
+
+/**
+ * The uniform hex draw one host canary mint lays out, as a string delta mint whose `value` is the draw ALONE: the
+ * `kovo_tc_` prefix and the email / URL punctuation are host constants, so they stay out of the credited value instead of
+ * being overstated as entropy. A wire that carries the mint carries the draw verbatim. `null` for a `uuid` layout (its
+ * dashes and fixed nibbles interrupt the draw).
+ */
+export function canaryHexDrawOf(
+  c: CanaryMintDrawFields & { readonly handle: string },
+): Extract<HostDeltaMint, { readonly kind: 'string' }> | null {
+  const token = formattedMintTokenOf(c.plaintext)
+  if (token?.format === 'uuid') return null
+  const value = isPrefixedSeedCanary(c.plaintext)
+    ? c.plaintext.slice(c.plaintext.lastIndexOf('_') + 1)
+    : token?.hexBody
+  if (value === undefined) return null
+  return {
+    kind: 'string',
+    mintId: c.handle,
+    alphabet: HEX_ALPHABET,
+    length: value.length,
+    value,
   }
 }
 

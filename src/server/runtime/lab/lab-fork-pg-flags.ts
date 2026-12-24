@@ -6,6 +6,10 @@
  *   - the clone ({@link clonePgServerArgs}) never preloads a library whose worker runs jobs or sends requests by itself;
  *   - the `S_0` restore server ({@link restorePgServerArgs}) preloads them all, for a dump's `CREATE EXTENSION` of one
  *     fails without its library; it has no network, and `pg_cron` starts no job there.
+ * Only the clone keeps a statement journal ({@link pgStatementJournalArgs}): the server's own `csvlog` with source
+ * locations (`lab-fork-statement-journal.ts`), every logging setting clone-owned so the live arguments never reach it,
+ * and {@link pgJournalRoleFenceSql} (the `S_0` restore epilogue) clears every per-role / per-database override of a
+ * session-settable journal setting, so the clone's own argv value is the one every session of every role runs under.
  */
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -39,7 +43,41 @@ const CLONE_OWNED_SETTINGS = new Set([
   'logging_collector',
   'log_directory',
   'synchronous_standby_names',
+  // The clone's statement journal (`STATEMENT_JOURNAL_SETTINGS`): never the live server's logging.
+  'log_destination',
+  'log_filename',
+  'log_rotation_age',
+  'log_rotation_size',
+  'log_truncate_on_rotation',
+  'log_statement',
+  'log_error_verbosity',
+  'log_min_messages',
 ])
+
+/**
+ * The clone's statement journal: `csvlog` under its data directory (`kovo-journal/kovo-statements.csv`, one file, never
+ * rotated) with every statement logged and the server's own source location on each row.
+ */
+const STATEMENT_JOURNAL_SETTINGS = [
+  'logging_collector=on',
+  'log_destination=csvlog',
+  'log_directory=kovo-journal',
+  'log_filename=kovo-statements.log',
+  'log_rotation_age=0',
+  'log_rotation_size=0',
+  'log_truncate_on_rotation=off',
+  'log_statement=all',
+  'log_error_verbosity=verbose',
+  'log_min_messages=warning',
+] as const
+
+/** Journal settings a superuser may override per role or per database (`ALTER ROLE ... SET`): the fence clears them. */
+// @syntactic-regex: wire-grammar PostgreSQL server setting names — `pg_db_role_setting.setconfig` entry names
+const JOURNAL_SESSION_SETTINGS = [
+  'log_statement',
+  'log_error_verbosity',
+  'log_min_messages',
+] as const
 
 /**
  * WAL archive and replication settings, each with the value that turns it off. An override, never an omission: the
@@ -166,3 +204,40 @@ export function restorePgServerArgs(args: readonly string[]): readonly string[] 
 /** `args` as one `pg_ctl --options` string: `pg_ctl` hands it to a shell, so every argument is single-quoted. */
 export const pgCtlOptions = (args: readonly string[]): string =>
   args.map(arg => `'${arg.replaceAll("'", "'\\''")}'`).join(' ')
+
+/** The clone's statement-journal arguments, after the live passthrough (the last `-c` of a setting wins). */
+export const pgStatementJournalArgs = (): readonly string[] =>
+  STATEMENT_JOURNAL_SETTINGS.flatMap(setting => ['-c', setting])
+
+/**
+ * The role-override fence the `S_0` restore runs after the dump: every `pg_db_role_setting` override of a journal
+ * session setting (per role, per database, or both) is reset, then any one left aborts the restore (`ON_ERROR_STOP`).
+ * Static SQL: every name it executes is quoted by `format('%I')` from the catalog itself.
+ */
+export function pgJournalRoleFenceSql(): string {
+  const names = `ARRAY[${JOURNAL_SESSION_SETTINGS.map(name => `'${name}'`).join(', ')}]`
+  const overrides = [
+    "SELECT d.datname, a.rolname, split_part(c, '=', 1) AS setting",
+    'FROM pg_db_role_setting s CROSS JOIN LATERAL unnest(s.setconfig) AS c',
+    'LEFT JOIN pg_database d ON d.oid = s.setdatabase LEFT JOIN pg_roles a ON a.oid = s.setrole',
+    `WHERE split_part(c, '=', 1) = ANY (${names})`,
+  ].join(' ')
+  return [
+    'DO $kovo_journal_fence$ DECLARE r record; BEGIN',
+    `  FOR r IN ${overrides} LOOP`,
+    '    IF r.rolname IS NULL AND r.datname IS NULL THEN',
+    "      EXECUTE format('ALTER ROLE ALL RESET %I', r.setting);",
+    '    ELSIF r.rolname IS NULL THEN',
+    "      EXECUTE format('ALTER DATABASE %I RESET %I', r.datname, r.setting);",
+    '    ELSIF r.datname IS NULL THEN',
+    "      EXECUTE format('ALTER ROLE %I RESET %I', r.rolname, r.setting);",
+    '    ELSE',
+    "      EXECUTE format('ALTER ROLE %I IN DATABASE %I RESET %I', r.rolname, r.datname, r.setting);",
+    '    END IF;',
+    '  END LOOP;',
+    `  IF EXISTS (${overrides}) THEN`,
+    "    RAISE EXCEPTION 'kovo statement journal: a role override of a journal setting survived the fence';",
+    '  END IF;',
+    'END $kovo_journal_fence$;',
+  ].join('\n')
+}

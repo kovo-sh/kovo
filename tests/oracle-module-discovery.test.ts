@@ -81,6 +81,7 @@ const ROUTE_ROW_DEPS = [
   // protocol decoder (the probe's read / write semantics) and the kernel's tenant / peer-tier leaves.
   'prove-sealed-round-facts.ts',
   'prove-probe-owners.ts',
+  'prove-exported-artifact-ledger-arms.ts',
   '../../protocol',
   '../../core',
   '../../kernel/support',
@@ -152,15 +153,17 @@ function tempRoot(t: TestContext, extra: readonly string[] = []): string {
  * modules (a real route settlement's runtime closure lives outside the copied oracles tree).
  */
 function stripRouteSettlements(root: string): void {
+  const builders = readdirSync(join(root, BUILDERS_REL)).map(name => name.replace(/\.ts$/, ''))
   for (const rel of [BUILDERS_REL, PREPARATIONS_REL])
     rmSync(join(root, rel), { recursive: true, force: true })
   const dir = join(root, ORACLES_REL)
   const flat = (name: string) => name.endsWith('.settle.ts') || name.endsWith('.variant.ts')
-  const companions = new Set(
-    readdirSync(dir)
+  const companions = new Set([
+    ...builders,
+    ...readdirSync(dir)
       .filter(flat)
       .map(name => name.replace(/\.(?:settle|variant)\.ts$/, '')),
-  )
+  ])
   for (const name of readdirSync(dir))
     if (flat(name) || companions.has(name))
       rmSync(join(dir, name), { recursive: true, force: true })

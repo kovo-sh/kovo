@@ -13,17 +13,16 @@ import {
   type CanonicalRouteTemplate,
   normalizeRouteTemplate,
 } from '../../core/url/route-template.ts'
-import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type {
   ExplorePriorRow,
   ExplorePriorSighting,
   RuntimeHttpRequest,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import {
-  type DisposableEgressUniverse,
-  disposableEgressUniverseOf,
-} from '../live-egress-disposable.ts'
+import { type EgressUniverse, egressUniverseOf } from '../live-egress-disposable.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
+import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
+import type { HeaderBag } from '../../core/http/header-read.ts'
+import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
 import { assertNever } from './seam-contracts.ts'
 import { countHostMarkers } from './shared-plane-surface.ts'
 
@@ -32,20 +31,23 @@ type RouteHopLane =
   | { readonly kind: 'settled'; readonly workerId: string; readonly roundId: string }
   | { readonly kind: 'explore_round' }
 
-/** One answered, scrubbed wire hop (raw host facts; never a query, header, body, mint or marker). */
+/** One answered, scrubbed wire hop (raw host facts; never a header, body, mint, marker or REST query). */
 export interface RouteHop {
   readonly lane: RouteHopLane
   readonly origin: string
   /** The universe the socket reached: the live target, or a host-checked-out lab fork of it. */
-  readonly fork: DisposableEgressUniverse
+  readonly fork: EgressUniverse
+  /** The effective method: the verb a `POST`'s override carrier names (`effectiveMethodOf`). */
   readonly method: string
   /** The scrubbed sent pathname (the route ledger's own normalizer keys it like every explored path). */
   readonly wireRoute: string
   readonly routeTemplate: CanonicalRouteTemplate
-  /** `METHOD template[#protocol-op]`: the host-stamped operation, so multiplexed operations never collapse. */
+  /** `METHOD template[?dispatch][#protocol-op]`: the host-stamped operation, so multiplexed operations never collapse. */
   readonly opId: string
   readonly persona: string
   readonly status: number
+  /** The scrubbed route a `3xx` answer's `Location` names (`null`: no redirect, or no `Location`). */
+  readonly redirectLocationTemplate: string | null
   readonly exchangeId: string
 }
 
@@ -137,6 +139,7 @@ export interface AnsweredHop {
   readonly req: RuntimeHttpRequest
   readonly proveHop: boolean
   readonly status: number
+  readonly responseHeaders: HeaderBag
   readonly exchangeId: string
   readonly operationKeyOf: (exchangeId: string) => string | null
 }
@@ -152,6 +155,14 @@ export function routeHopOf(h: AnsweredHop, bump: (name: string) => void): RouteH
     bump('route_ledger.hop_tap_failed')
     return null
   }
+}
+
+/** The body text an override carrier may ride in: a multipart `_method` part as its form pair, else the raw body. */
+function overrideBodyOf(req: RuntimeHttpRequest): string | null {
+  const part = req.multipartParts?.find(p => p.name.toLowerCase() === '_method')
+  return part?.value === undefined
+    ? (req.body ?? null)
+    : `_method=${encodeURIComponent(part.value)}`
 }
 
 function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | null {
@@ -171,20 +182,32 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     if (lane.kind !== 'explore_round') return null
   }
   const wireRoute = scrubbed ?? UNROUTABLE_EXPLORE_ROUTE
-  const method = canonicalMethod(req.method)
+  const method = effectiveMethodOf({
+    method: req.method,
+    url: req.url,
+    headers: req.headers ?? {},
+    body: overrideBodyOf(req),
+  })
+  const dispatch = dispatchQueryOf(method, url)
+  const query = carriesHostValue(dispatch, mints) ? '' : dispatch
   const routeTemplate = normalizeRouteTemplate(wireRoute)
   const { opId: protocolOp } = splitOperationSuffix(h.operationKeyOf(exchangeId))
   const op = carriesHostValue(protocolOp, mints) ? null : protocolOp
   return {
     lane,
     origin: url.origin,
-    fork: disposableEgressUniverseOf(req.forkDial),
+    fork: egressUniverseOf(req.forkDial),
     method,
     wireRoute,
     routeTemplate,
-    opId: `${method} ${withOperationSuffix(routeTemplate, op)}`,
+    opId: `${method} ${withOperationSuffix(`${routeTemplate}${query}`, op)}`,
     persona,
     status,
+    // A value no single segment holds folds the whole path (the redirect itself stays a fact).
+    redirectLocationTemplate: redirectLocationTemplateOf(
+      { status, headers: h.responseHeaders, requestUrl: req.url },
+      part => scrubWireRoute(part, mints) ?? UNROUTABLE_EXPLORE_ROUTE,
+    ),
     exchangeId,
   }
 }
@@ -196,7 +219,7 @@ export const hopFactsOf = (hop: RouteHop | undefined) => ({
   opId: hop?.opId ?? null,
 })
 
-export type RouteUniverse = DisposableEgressUniverse['kind']
+export type RouteUniverse = EgressUniverse['kind']
 
 /** What one explore round's claimed hops say: each exchange's hop, and what the run drew on those operations before. */
 export interface RoundHops {

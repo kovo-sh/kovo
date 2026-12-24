@@ -346,7 +346,7 @@ function caseOf(
       bindingLedger === null ? { kind: 'absent' } : { kind: 'sealed', ledger: bindingLedger },
     refOf: id => (arms.some(a => a.id === id) ? s.ref(id) : null),
     priorRun: { kind: 'none' },
-    prg: { kind: 'read', baseline: null },
+    prg: { kind: 'read', baseline: null, witnessCanaries: [] },
   }
 }
 

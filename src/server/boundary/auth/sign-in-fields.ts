@@ -1,0 +1,62 @@
+/**
+ * How a browser sign-in finds its inputs and waits for its next step: structural selectors only, never visible text.
+ */
+import type { PlaywrightFormLocator, PlaywrightFormPage } from './persona-auth-types.ts'
+
+/** One-time-code input by its HTML autofill token / OTP field name (never by label copy). */
+export const OTP_INPUT = 'input[autocomplete="one-time-code"], input[name*="otp" i]'
+/** OAuth authorization-request link (RFC 6749 §4.1.1 required parameters) or an explicit operator marker. */
+export const SSO_HANDOFF_LINK = '[data-kovo-sso], a[href*="client_id="][href*="response_type="]'
+
+/** Present in the DOM and, when the driver can tell, visible (a hidden autofill decoy is not the next step). */
+export async function isRenderedInput(locator: PlaywrightFormLocator): Promise<boolean> {
+  if ((await locator.count()) === 0) return false
+  return locator.isVisible ? await locator.isVisible() : true
+}
+
+/** One state a sign-in step waits for: Playwright `locator.waitFor` on the selector's first match. */
+export interface StepWait {
+  readonly selector: string
+  readonly state: 'visible' | 'hidden'
+}
+
+/**
+ * Wait until the first of `waits` holds (Playwright `locator.waitFor`), within `timeoutMs`; null when none does.
+ * Not reaching any of them is no error here: the step's own structural check right after names the failure.
+ */
+export async function firstReached(
+  page: PlaywrightFormPage,
+  waits: readonly StepWait[],
+  timeoutMs: number,
+): Promise<StepWait | null> {
+  return await Promise.any(
+    waits.map(async w => {
+      await page.locator(w.selector).first().waitFor({ state: w.state, timeout: timeoutMs })
+      return w
+    }),
+  ).catch(() => null)
+}
+
+/**
+ * Exact `name` attribute match for an operator-declared login field (`config.emailField` / `passwordField`).
+ * The value is a CSS double-quoted string, so only `\` and `"` need escaping; bracketed form names such as
+ * `person[login_identity]` match verbatim.
+ */
+function declaredFieldSelector(name: string): string {
+  const escaped = name.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
+  return `input[name="${escaped}"]`
+}
+
+/** A declared field resolves to its exact selector (no affordance fallback); an undeclared one to the catalog. */
+export type LoginFieldSelector =
+  | { readonly kind: 'declared'; readonly name: string; readonly selector: string }
+  | { readonly kind: 'affordance'; readonly selector: string }
+
+export function loginFieldSelector(
+  declared: string | undefined,
+  affordance: string,
+): LoginFieldSelector {
+  return declared
+    ? { kind: 'declared', name: declared, selector: declaredFieldSelector(declared) }
+    : { kind: 'affordance', selector: affordance }
+}

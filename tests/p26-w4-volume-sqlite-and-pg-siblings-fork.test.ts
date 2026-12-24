@@ -315,6 +315,7 @@ async function routerHarness(
     checkout: () => ({ kind: 'forked', handle, checkoutMs: 0, backend: handle.backend }),
   }
   const router = new LabForkRouter({
+    watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
     exec: { run: async argv => engine.answer(argv) ?? assert.fail(argv.join(' ')) },
@@ -343,6 +344,7 @@ const templateOf =
     primaryContainer: PRIMARY,
     primaryData,
     proxyDir,
+    services: [],
     liveOrigin: 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',

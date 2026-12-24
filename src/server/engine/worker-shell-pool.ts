@@ -4,10 +4,13 @@
  * run-shared read-only `/kovo-shared` plane. No session ever mounts `/kovo-rpc` or boots a host RPC server: workers
  * reach the target exclusively through the run's `kovo-run` / `CodingProveHost` spine.
  *
- *   - `acquire(signal)`         -> a warm shared session (capacity-bounded, returned to the pool on release);
- *   - `acquire(signal, mounts)` -> a dedicated session (its own container) disposed on release; the caller's registered
- *                                  lane width bounds these, so lanes parked on a barrier never starve a sibling;
- *   - `close()`                 -> disposes every idle and dedicated session and wakes every waiter (run-scoped).
+ *   - `acquire(signal)`               -> a warm shared session (capacity-bounded, returned to the pool on release);
+ *   - `acquire(signal, shared_plane)` -> the same capacity-bounded shared session, with `/kovo-shared` mounted read-only.
+ *                                        It outlives the lane that opened it: `signal` bounds only the wait and the open;
+ *   - `acquire(signal, sticky)`       -> a dedicated session (its own container) disposed on release; the caller's
+ *                                        registered lane width bounds these, so lanes parked on a barrier never starve
+ *                                        a sibling;
+ *   - `close()`                       -> disposes every idle and dedicated session and wakes every waiter (run-scoped).
  *
  * A backend session that cannot `shell_exec` fails the open (fail closed; never a silent no-shell lease).
  */
@@ -32,13 +35,15 @@ export interface WorkerShellBackendPort {
   ): Promise<{ shellExec?: WorkerShellSession['shellExec']; close(): Promise<void> }>
 }
 
-/** Private mounts of a dedicated (sticky) lease, DooD-translated by the worker backend (`resolveScratchMountArgs`). */
-export interface WorkerShellMounts {
-  /** Mounted read/write at `/kovo-scratch` (`KOVO_SCRATCH`). */
-  readonly scratchDir: string
-  /** Run-shared host-written plane mounted read-only at `/kovo-shared` (`KOVO_SHARED`). */
-  readonly sharedDir: string
-}
+/**
+ * Mounts of a lease beyond `/repos`, DooD-translated by the worker backend (`resolveScratchMountArgs`). `sharedDir` is
+ * the run-shared host-written plane, read-only at `/kovo-shared` (`KOVO_SHARED`).
+ */
+export type WorkerShellMounts =
+  /** A pooled session many workers multiplex: read-only mounts alone, so it counts against `capacity`. */
+  | { readonly kind: 'shared_plane'; readonly sharedDir: string }
+  /** A dedicated session with one worker's private `scratchDir` read/write at `/kovo-scratch` (`KOVO_SCRATCH`). */
+  | { readonly kind: 'sticky'; readonly scratchDir: string; readonly sharedDir: string }
 
 export interface WorkerShellLease {
   readonly session: WorkerShellSession
@@ -63,10 +68,26 @@ export interface WorkerShellPool {
   close(): Promise<void>
 }
 
+/** A pooled session and the plane it mounts (`null`: `/repos` only). */
+interface SharedSession {
+  readonly session: WorkerShellSession
+  readonly plane: string | null
+}
+
+interface SharedWaiter {
+  readonly plane: string | null
+  /** A session to lease, or `null`: a capacity slot may be free, acquire again. */
+  readonly wake: (handed: SharedSession | null) => void
+}
+
+/** A session serves a lease that needs no plane, or exactly the plane it mounts. */
+const serves = (s: SharedSession, plane: string | null): boolean =>
+  plane === null || s.plane === plane
+
 export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerShellPool {
   const capacity = Math.max(1, Math.floor(options.capacity))
-  const idle: WorkerShellSession[] = []
-  const waiters: Array<(session: WorkerShellSession | null) => void> = []
+  const idle: SharedSession[] = []
+  const waiters: SharedWaiter[] = []
   const dedicated = new Set<WorkerShellLease>()
   const closing = new AbortController()
   let live = 0
@@ -86,7 +107,8 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
       {
         runId: options.runId,
         ...(options.reposDir ? { reposDir: options.reposDir } : {}),
-        ...(mounts ? { scratchDir: mounts.scratchDir, sharedDir: mounts.sharedDir } : {}),
+        ...(mounts?.kind === 'sticky' ? { scratchDir: mounts.scratchDir } : {}),
+        ...(mounts ? { sharedDir: mounts.sharedDir } : {}),
       },
     )
     const shellExec = session.shellExec?.bind(session)
@@ -98,22 +120,41 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
     }
     return { shellExec, close: () => session.close() }
   }
-  const sharedLease = (session: WorkerShellSession): WorkerShellLease => {
+  // A backend session dies with the signal it was opened under, and a pooled one is reused by later lanes: the
+  // acquiring lane (or `close()`) aborts the open, never the opened session.
+  const openShared = async (signal: AbortSignal, plane: string | null): Promise<SharedSession> => {
+    const opening = new AbortController()
+    const abandon = AbortSignal.any([signal, closing.signal])
+    const onAbort = () => opening.abort(abandon.reason)
+    abandon.addEventListener('abort', onAbort, { once: true })
+    if (abandon.aborted) onAbort() // aborted already: its event never fires again
+    try {
+      const mounts =
+        plane === null ? undefined : { kind: 'shared_plane' as const, sharedDir: plane }
+      return { session: await open(opening.signal, mounts), plane }
+    } finally {
+      abandon.removeEventListener('abort', onAbort)
+    }
+  }
+  /** Free one capacity slot whose session is gone and let the next waiter open its own. */
+  const freeSlot = (): void => {
+    live -= 1
+    waiters.shift()?.wake(null)
+  }
+  const sharedLease = (held: SharedSession): WorkerShellLease => {
     let released = false
     return {
-      session,
+      session: held.session,
       async release(broken = false) {
         if (released) return
         released = true
-        if (broken || closed) {
-          live -= 1
-          await dispose(session)
-          waiters.shift()?.(null)
-          return
-        }
-        const next = waiters.shift()
-        if (next) next(session)
-        else idle.push(session)
+        const next = waiters.findIndex(w => serves(held, w.plane))
+        // A session no parked waiter can use gives its slot up, or those waiters would starve beside an idle one.
+        if (broken || closed || (next < 0 && waiters.length > 0)) {
+          await dispose(held.session)
+          freeSlot()
+        } else if (next >= 0) waiters.splice(next, 1)[0]!.wake(held)
+        else idle.push(held)
       },
     }
   }
@@ -126,19 +167,25 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
     dedicated.add(lease)
     return lease
   }
-  const waitForSession = (signal: AbortSignal): Promise<WorkerShellSession | null> =>
+  const waitForSession = (
+    signal: AbortSignal,
+    plane: string | null,
+  ): Promise<SharedSession | null> =>
     new Promise((resolve, reject) => {
       const onAbort = () => {
-        const i = waiters.indexOf(wake)
+        const i = waiters.indexOf(waiter)
         if (i >= 0) waiters.splice(i, 1)
         reject(new Error('Worker shell acquire aborted.'))
       }
-      const wake = (session: WorkerShellSession | null) => {
-        signal.removeEventListener('abort', onAbort)
-        resolve(session)
+      const waiter: SharedWaiter = {
+        plane,
+        wake: handed => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(handed)
+        },
       }
       signal.addEventListener('abort', onAbort, { once: true })
-      waiters.push(wake)
+      waiters.push(waiter)
     })
 
   const pool: WorkerShellPool = {
@@ -146,25 +193,29 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
       if (closed) throw new Error('Worker shell pool is closed.')
       // A pre-aborted signal never fires 'abort' again: refuse up front instead of parking a waiter forever.
       if (signal.aborted) throw new Error('Worker shell acquire aborted.')
-      if (mounts) {
+      if (mounts?.kind === 'sticky') {
         const session = await open(AbortSignal.any([signal, closing.signal]), mounts)
         if (!closed) return dedicatedLease(session)
         await dispose(session)
         throw new Error('Worker shell pool is closed.')
       }
-      const warm = idle.pop()
-      if (warm) return sharedLease(warm)
-      if (live < capacity) {
-        live += 1
+      const plane = mounts?.sharedDir ?? null
+      const warm = idle.findLastIndex(s => serves(s, plane))
+      if (warm >= 0) return sharedLease(idle.splice(warm, 1)[0]!)
+      // At capacity, an idle session without this plane is replaced in its own slot.
+      const evicted = live < capacity ? undefined : idle.pop()
+      if (live < capacity || evicted) {
+        if (evicted) await dispose(evicted.session)
+        else live += 1
         try {
-          return sharedLease(await open(signal))
+          return sharedLease(await openShared(signal, plane))
         } catch (error) {
-          live -= 1
+          freeSlot()
           throw error
         }
       }
-      const handed = await waitForSession(signal)
-      return handed ? sharedLease(handed) : pool.acquire(signal)
+      const handed = await waitForSession(signal, plane)
+      return handed ? sharedLease(handed) : pool.acquire(signal, mounts)
     },
     stats: () => ({
       live,
@@ -176,10 +227,13 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
     async close() {
       closed = true
       closing.abort(new Error('Worker shell pool is closed.'))
-      for (const wake of waiters.splice(0)) wake(null)
+      for (const waiter of waiters.splice(0)) waiter.wake(null)
       const sessions = idle.splice(0)
       live -= sessions.length
-      await Promise.allSettled([...sessions.map(dispose), ...[...dedicated].map(l => l.release())])
+      await Promise.allSettled([
+        ...sessions.map(s => dispose(s.session)),
+        ...[...dedicated].map(l => l.release()),
+      ])
     },
   }
   return pool

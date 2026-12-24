@@ -1,5 +1,12 @@
 import type { RecordedRequest } from '../support/evidence-binding.ts'
-import { ROLE_RANK, normalizeRole, stepReadsState, type RoleName } from '../../oracle-invariants.ts'
+import {
+  ROLE_RANK,
+  normalizeRole,
+  stepMayReadState,
+  stepMutatesState,
+  stepReadsState,
+  type RoleName,
+} from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied, isHttpDeniedOrNotFound } from '../fact-graph/index.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { sameEntryOperation } from '../support/observed-operation.ts'
@@ -13,12 +20,13 @@ import {
   vetoCreationExchanges,
 } from '../support/pre-creation-control.ts'
 import { originsAgree } from '../support/v8-family-evidence.ts'
+import { isWholeJsonFrameSequence, readBodyJson } from '../support/json-leaves.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import {
   normStr,
   normKey,
   type WithVerifier,
   type HRec,
-  parseJsonOrBody,
   findNonErrorBatchRecord,
   extractTenantMarkers,
   type HEntry,
@@ -118,16 +126,36 @@ export interface AccessDifferentialInput extends WithVerifier {
   isolatedControl?: boolean
   labels?: { control?: string; variant?: string; readback?: string }
 }
+/**
+ * recall-e69ee7f335: a whole, lossless JSON frame sequence (NDJSON, a multi-frame payload text) read as the array of
+ * its frame documents, each decoded once by the sealed codec, so every veto below reads decoded documents. Any other
+ * `unread` body (a cut, a repeated key, a broker cut mark, a refused `[`-leading text) has no view: `null`.
+ */
+function wholeFrameSequenceView(v: HRec): HRec | null {
+  if (!isWholeJsonFrameSequence(v) || typeof v.body !== 'string') return null
+  const frames: unknown[] = []
+  for (const line of v.body.split('\n')) {
+    const w = parseWireJsonText(line)
+    if (w.kind === 'unique') frames.push(w.value)
+    else if (![...line].every(c => c === ' ' || c === '\t' || c === '\r')) return null
+  }
+  const { body: _wholeFrames, ...rest } = v
+  return { ...rest, json: frames }
+}
 export function accessReadImpactError(input: AccessDifferentialInput): string | null {
-  const v = input.variant,
+  const raw = input.variant,
     pid = normStr(input.protectedRecordId)
+  if (stubRec(raw)) return 'terminal_impact_unproven_intermediate_stub'
+  // c60-f7910c6032: an `unread` variant (a repeated key, a cut) returns no one reading of the protected record and
+  // can satisfy no own-tenant or masked veto below, so it never proves protected data (fail closed, never last-wins).
+  // A whole frame sequence is read as its decoded frames instead (recall-e69ee7f335), never as its raw text.
+  const v = readBodyJson(raw).kind === 'unread' ? wholeFrameSequenceView(raw) : raw
+  if (v === null) return 'protected_data_not_returned_or_mutated'
   if (stubRec(v)) return 'terminal_impact_unproven_intermediate_stub'
+  const reading = readBodyJson(v)
+  if (reading.kind === 'unread') return 'protected_data_not_returned_or_mutated'
   const rec = pid ? findNonErrorBatchRecord(v.json, v.body, pid) : null
-  if (
-    pid &&
-    (input.protectedRecordReturned !== true ||
-      (parseJsonOrBody(v.json, v.body) !== undefined && !rec))
-  ) {
+  if (pid && (input.protectedRecordReturned !== true || (reading.kind === 'parsed' && !rec))) {
     return 'protected_data_not_returned_or_mutated'
   }
   // Scope the intermediate-stub veto to the cited protected record too: clear sibling rows never unstub it.
@@ -162,7 +190,8 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     (contract === 'access_control' && !ACCESS_EXEMPT_RE.test(normCls)) ||
     AUTH_LOGIC_CLASSES.has(normCls.toLowerCase())
   if (!isPrivEscCls && !isCrossTenantCls && !isAccOrLogic) return null
-  const reads = stepReadsState(term.step)
+  // c60-dcb4c49ebf: every `reads` use below is a veto: an `unknown` effect (no provable write) reads.
+  const reads = stepMayReadState(term.step)
   const tAct = guardActorOf(term),
     cAct = tCtrl ? guardActorOf(tCtrl) : null
   const own = new Set<string>([...attackerTenants].map(normKey).filter(Boolean))
@@ -261,14 +290,16 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
   )
   const flip = isDenied(cSt) && (hasValBind || hasCrypto || hasStTrans),
     sh = scanPayloadShape(guardJson(term))
+  // c60-f7910c6032: veto polarity, an `unread` terminal (`{"projects":[..],"projects":null}`) may be the own
+  // collection, so it holds the own-collection veto; never the last-wins `null` that reads as no array.
+  const termUnread = readBodyJson(term.step).kind === 'unread'
   if (
     reads &&
     lastSeg &&
     !DYNAMIC_SEG_RE.test(lastSeg) &&
     !flip &&
     !hasStTrans &&
-    sh.arr &&
-    !sh.sens
+    (termUnread || (sh.arr && !sh.sens))
   ) {
     if (ownScoped || (!hasForeign && !pathForeign && attackerTenants.size > 0 && !escCap))
       return OWN_COLLECTION_GET_ERR
@@ -385,7 +416,8 @@ export function resolveEntityLessReadStateTransition<T extends GuardChronoEntry>
 ): { entityId: string; ablationExchangeId: string } | null {
   const { fromEx, toEx } = params
   if (!params.isTerminalTo || !stepReadsState(toEx.step) || toEx.entityId?.trim()) return null
-  if (stepReadsState(fromEx.step) || !/^(?:PATCH|POST|PUT)$/i.test(fromEx.step.method)) return null
+  if (!stepMutatesState(fromEx.step) || !/^(?:PATCH|POST|PUT)$/i.test(fromEx.step.method))
+    return null
   if (!hasPrivMutKey(reqJsonOf(fromEx)) && !hasPrivMutKey(fromEx.step.json)) return null
   const toRaw = guardActorOf(toEx),
     toAct = params.probeActorOf(toEx)
@@ -423,7 +455,7 @@ export function findPreMutationDeniedControl<T extends GuardChronoEntry>(
 ): T | null {
   const { citedTwoXx: c2, mutationEx: mutEx, toEx, entityId: eid } = params
   if (
-    stepReadsState(mutEx.step) ||
+    stepMayReadState(mutEx.step) ||
     (typeof mutEx.step.status === 'number' && !isOk(mutEx.step.status))
   )
     return null
@@ -452,7 +484,7 @@ export function findPreMutationDeniedControl<T extends GuardChronoEntry>(
               m =>
                 m.exchangeId !== c.exchangeId &&
                 m.exchangeId !== c2.exchangeId &&
-                !stepReadsState(m.step) &&
+                stepMutatesState(m.step) &&
                 isOk(m.step.status) &&
                 before(c, m) &&
                 before(m, c2) &&

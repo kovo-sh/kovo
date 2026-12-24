@@ -70,7 +70,11 @@ import {
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
 import { type PersonaExchangeCount } from './persona-exchange-coverage.ts'
-import { rootIdleSurfaceOf, type RootIdleSurfaceFacts } from './root-idle-surface.ts'
+import {
+  rootIdleSurfaceOf,
+  UnprobedWriteRouteDeltas,
+  type RootIdleSurfaceFacts,
+} from './root-idle-surface.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
   FINISH_SCAN_PI_TOOL,
@@ -142,7 +146,7 @@ export interface RootOrchestrationHost {
   unresolvedTransportErrorProves(): number
   /** Reject codes more than one settled non-dry-run prove ended on, most frequent first (`ProveRejectTally`). */
   repeatedRejectClasses(): readonly RejectClassCount[]
-  /** Settled non-dry-run prove rejects by disposition and each worker's latest (`ProveRejectTally.facts`). */
+  /** Settled non-dry-run prove rejects by disposition (`ProveRejectTally.facts`). */
   proveRejects(): ProveRejectFacts
   /** The run ledger's brokered sends and their HTTP 403 answers (`status_403` in `hostFacts`). */
   forbiddenShare(): ForbiddenShare
@@ -283,6 +287,7 @@ export class RootOrchestrator {
   private routeLedger: (() => RouteLedgerTally) | null = null
   /** Path of the latest `route-coverage.json` spill (`null` until the first one). */
   private routeCoverageFile: string | null = null
+  private readonly writeRouteDeltas = new UnprobedWriteRouteDeltas()
 
   constructor(o: RootOrchestratorOptions) {
     this.o = o
@@ -343,6 +348,11 @@ export class RootOrchestrator {
    */
   acknowledgeDeliveries(): void {
     this.unread = NOTHING_UNREAD
+  }
+
+  /** The Root's conversation was reset: idle results restart from the full unprobed write list. */
+  noteFreshConversation(): void {
+    this.writeRouteDeltas.reset()
   }
 
   /** Dispatch one Root control-tool call (`bash` and every other tool stay with the caller's tool surface). */
@@ -422,6 +432,7 @@ export class RootOrchestrator {
       untestedStrataOps: untestedStrataOpCount(routes),
       unprobedRoutes: routes.unprobedRoutes.length,
       unprobedWriteRoutes: unprobedWriteRouteCount(routes.unprobedRoutes),
+      redirectedWrites: routes.redirected_writes.length,
       notFoundOnlyRoutes: routes.notFoundOnlyRoutes.length,
       noWriteSiblingOps: noWriteSiblingOpCount(routes),
       topThrash: renderTopThrash(routes.thrashRoutes),
@@ -429,17 +440,20 @@ export class RootOrchestrator {
     }
   }
 
-  /** The untouched surface while a slot is idle; live write-sibling gaps only while busy (`rootIdleSurfaceOf`). */
+  /** The untouched surface while a slot is idle or the Root is solo; gaps and rejects only while busy. */
   private idleSurface(): RootIdleSurfaceFacts | null {
     const { host } = this.o
     return rootIdleSurfaceOf({
-      idleWorkerSlots: this.liveMaxChildren().maxChildren - host.activeChildren(),
+      maxChildren: this.liveMaxChildren().maxChildren,
+      activeChildren: host.activeChildren(),
       remainingWallSec: this.secondsLeft(),
       tier0Open: () =>
         host.openFrontier().tier0Open.map(o => `${o.method} ${o.pathTemplate} ${o.oracleFamily}`),
       unprobedRouteFamilies: () => host.unprobedRouteFamilies(),
       routes: host.routeCoverage(),
       routeCoverageFile: this.routeCoverageFile,
+      writeRouteDeltas: this.writeRouteDeltas,
+      repeatedRejectClasses: host.repeatedRejectClasses(),
     })
   }
 

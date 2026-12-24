@@ -46,7 +46,7 @@ import {
   brokerBodyFieldsOf, browserForwardedHeaders, isImmutableCacheControl, isStaticResourceType, tappedBodyOf, tappedBodyText,
   variesOnCredentials, type TappedBody, type TappedBodySource,
 } from './wire-tap-resource-types.ts'
-import { alignSeedCookieDomain, toPlaywrightSeedCookie } from './session-seed.ts'
+import { toPlaywrightSeedCookie } from './session-seed.ts'
 import {
   admitCutResponse, admitVisitSecrets, BrowserResponseTruncated, pageResponseOf, type PageResponse, type RawUpstreamResponse,
 } from './wire-tap-page-response.ts'
@@ -349,7 +349,7 @@ async function mirrorJarCookies(
     if (cookies.length === 0 || !context.addCookies) return
     const mirrored = cookies.filter(c => c.value && c.value.length >= 6)
     admitVisitSecrets(site.secrets, mirrored.map(c => ({ value: c.value, placeholder: `[redacted:cookie:${c.name}]` })))
-    const seeded = cookies.flatMap(cookie => toPlaywrightSeedCookie({ ...alignSeedCookieDomain(cookie, origin), httpOnly: false }, origin) ?? [])
+    const seeded = cookies.flatMap(cookie => toPlaywrightSeedCookie({ ...cookie, httpOnly: false }, origin) ?? [])
     if (seeded.length) await context.addCookies(seeded)
   } catch {
     // Best-effort mirroring: a cookie that Playwright rejects must never fail a visit.
@@ -555,11 +555,10 @@ function openLedgerTap(site: WireTapSite, req: TappedRequest): LedgerTap | null 
 }
 
 /**
- * The broker scope of one hop. A `guarded` visit (the render sweep's fence) binds NO broker session jar: the broker
- * stores a response's `Set-Cookie` into the dispatch's jar before the WireTap can consult the guard, so a refusal after
- * the fact would leave the persona's run-scoped jar already rotated. `jarIsolation: 'isolated'` with no session label
+ * The broker scope of one hop. A `guarded` visit (the render sweep's fence) binds NO broker session jar, so a response's
+ * `Set-Cookie` never rotates the persona's run-scoped jar and the sweep renders on. `jarIsolation: 'isolated'` with no session label
  * and no CSRF bind resolves to the broker's `unbound` jar policy (`resolveJarPolicy`): the hop carries the persona's
- * vault custody only, and a refused jar-rotating response has rotated nothing. Fields are picked explicitly so a
+ * vault custody only. Fields are picked explicitly so a
  * future jar-binding scope field never silently rides a guarded hop.
  */
 function brokerScopeOf(site: WireTapSite): DefinedBrokerScope {
@@ -624,7 +623,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
         // The admission's round, never the jar's: a page on its own fork of the round's jar is still a hop of that round.
         roundId: brokerRoundIdOf(admission.round),
         admitRepeatedWrite: async repeated => {
-          if (await wireGuardRefuses(site.requestGuard, { ...repeated, setCookie: false }))
+          if (await wireGuardRefuses(site.requestGuard, repeated))
             throw new Error('request_guard_refused: the visit guard refused a repeated write')
         },
       },
@@ -636,15 +635,11 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       // Fail closed: raw bytes without their redaction set could never be re-redacted at DOM egress.
       onRawResponse: raw => { capture.raw = Array.isArray(raw.redactionSecrets) ? raw : null },
     }, assetHydration ? assetScopedGrant(site.grant, url.origin) : site.grant, site.signal)
-    // A guarded visit refuses a jar-rotating response before the page sees it (its hops bound no jar: `brokerScopeOf`).
-    if (rotatesJar(exchange) && await wireGuardRefuses(site.requestGuard, { method, url: url.href, setCookie: true })) {
-      tap?.('denied_policy', persona, 'request_guard_set_cookie')
-      site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'request_guard', code: 'request_guard_set_cookie' }))
-      await route.abort('blockedbyclient').catch(() => undefined)
-      return
+    // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror; a guarded
+    // visit's hop bound no jar (`brokerScopeOf`), so there is none to mirror (never the persona's live jar).
+    if (!assetHydration && site.requestGuard.kind !== 'guarded' && rotatesJar(exchange)) {
+      await mirrorJarCookies(context, site, persona, url.origin, exchange, lease)
     }
-    // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror.
-    if (!assetHydration && rotatesJar(exchange)) await mirrorJarCookies(context, site, persona, url.origin, exchange, lease)
     if (responseBodyCeilingCut(exchange)) admitCutResponse(req.resourceType, req.url.origin, exchange, capture.raw)
     tap?.('sent', persona)
     const page = pageResponseOf(exchange, capture.raw)
@@ -761,7 +756,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
     return
   }
   // Pre-send: a guarded visit's refused request never reaches the broker (nor the target).
-  if (await wireGuardRefuses(site.requestGuard, { method: req.method, url: url.href, setCookie: false })) {
+  if (await wireGuardRefuses(site.requestGuard, { method: req.method, url: url.href })) {
     tap?.('denied_policy', persona ?? site.persona, 'request_guard_refused')
     deny({ kind: 'request_guard', code: 'request_guard_refused' })
     await route.abort('blockedbyclient').catch(() => undefined)

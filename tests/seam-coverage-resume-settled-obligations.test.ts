@@ -28,8 +28,18 @@ import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
 const ORIGIN = 'http://app.test'
 const RUN_ID = 'run-resume-settled'
 const TEMPLATES: readonly RuntimeWireTemplate[] = [
-  { method: 'POST', pathTemplate: '/graphql', opId: 'gql:mutation:deleteItem' },
-  { method: 'POST', pathTemplate: '/api/trpc/team.delete', opId: 'trpc:team.delete' },
+  {
+    method: 'POST',
+    pathTemplate: '/graphql',
+    opId: 'gql:mutation:deleteItem',
+    provenance: 'captured',
+  },
+  {
+    method: 'POST',
+    pathTemplate: '/api/trpc/team.delete',
+    opId: 'trpc:team.delete',
+    provenance: 'captured',
+  },
 ]
 
 const dirs: string[] = []
@@ -39,7 +49,6 @@ after(() => {
 
 function newBinding() {
   const binding = createRuntimeCoverageBinding({
-    origin: ORIGIN,
     personas: [{ id: 'alice', authenticated: true }],
     whiteBox: true,
     factLog: { getExchange: () => undefined, orderedExchanges: () => [] } as unknown as HostFactLog,
@@ -54,7 +63,14 @@ function seed(binding: ReturnType<typeof newBinding>): void {
   dirs.push(dir)
   binding.seedFromProjection(
     { dir, sourceModules: null },
-    { templates: TEMPLATES.map(t => ({ ...t, sources: ['captured' as const], personas2xx: [] })) },
+    {
+      templates: TEMPLATES.map(t => ({
+        ...t,
+        origin: ORIGIN,
+        sources: ['captured' as const],
+        personas2xx: [],
+      })),
+    },
   )
 }
 

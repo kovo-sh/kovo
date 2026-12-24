@@ -6,6 +6,7 @@
  */
 import { GENERATED_ORACLE_PROJECTORS } from './oracles/generated-oracle-projectors.ts'
 import { liveInputOf, slotFactsOf } from './projector/live-slot-facts.ts'
+import type { JudgePort } from './projector/sealed-settlement.ts'
 import type { HostCanaryMintRecord, TenancyCanaryInput } from '../../kernel/index.ts'
 import type { HostTenancySettlementInput } from '../../kernel/oracles/tenancy-canary.ts'
 import type { HostTenantProvisioning } from '../../kernel/support/tenancy-grant-provenance.ts'
@@ -232,12 +233,17 @@ function withPlantedRowCarrier(
   return row ? { ...m, plantedRow: row } : m
 }
 
-/**
- * Every host tenancy kernel evaluation, confirmed AND rejected, hands its exact input + verdict to the run's KIS tap
- * (the same contract as the RBAC settlement), so a confirmed finding's probe exchange always has a replayable capsule;
- * the input's own sealed binding ledger rides into the capsule beside it.
- */
-export function evaluateTenancyCanaryWithKis(core: ProveHostCore, settled: LedgeredTenancyInput) {
+/** A tenancy kernel evaluation whose whole input is sealed ({@link judgeTenancyCanary} reads nothing else). */
+export interface SealedTenancyCanary {
+  readonly input: HostTenancySettlementInput
+  readonly bindingLedger: SealedHostBindingLedger
+}
+
+/** Seal a settled round's kernel input through the `tenancy_canary` projector, with the host's own attestations. */
+export function sealTenancyCanary(
+  core: ProveHostCore,
+  settled: LedgeredTenancyInput,
+): SealedTenancyCanary {
   // PGI seam edges E1 / E2 (telemetry) and E5 (the capsule), W1.11-C1: the probe persona's run-wide `pre_run_vault`
   // custody and identity attestation, read off the run fact log once per evaluation BEFORE the verdict (secondary-FK
   // plans included), so the kernel input, its KIS capsule and the telemetry carry the exact same host-attested pair.
@@ -289,16 +295,26 @@ export function evaluateTenancyCanaryWithKis(core: ProveHostCore, settled: Ledge
     ...liveInputOf(projector.family, assembled),
     ...attested,
   }
-  core.onCounter?.('coding_prove.projector.pure_settled.tenancy_canary')
-  const verdict = core.kernel.evaluateTenancyCanary(input)
-  if (core.kernelSnapshots.kind === 'bound')
-    core.kernelSnapshots.onTenancyCanaryEvaluated(
+  return { input, bindingLedger: settled.bindingLedger }
+}
+
+/**
+ * Every host tenancy kernel evaluation, confirmed AND rejected, hands its exact input + verdict to the run's KIS tap
+ * (the same contract as the RBAC settlement), so a confirmed finding's probe exchange always has a replayable capsule;
+ * the input's own sealed binding ledger rides into the capsule beside it.
+ */
+export function judgeTenancyCanary(port: JudgePort, sealed: SealedTenancyCanary) {
+  const { input, bindingLedger } = sealed
+  port.onCounter?.('coding_prove.projector.pure_settled.tenancy_canary')
+  const verdict = port.kernel.evaluateTenancyCanary(input)
+  if (port.kernelSnapshots.kind === 'bound')
+    port.kernelSnapshots.onTenancyCanaryEvaluated(
       input,
       verdict,
-      settled.bindingLedger,
+      bindingLedger,
       input.runGrantCustody,
     )
-  else core.onCounter?.(`coding_prove.kis_unavailable.${core.kernelSnapshots.reason}`)
+  else port.onCounter?.(`coding_prove.kis_unavailable.${port.kernelSnapshots.reason}`)
   return verdict
 }
 

@@ -9,6 +9,9 @@
 //   ca     the lab CA certificate (public; its key never leaves `<kovoHome>/labs/<project>.ca/`). The server trusts it
 //          only for those host names and only in that lab project's browser contexts.
 //
+// The lab's own OpenID Connect issuer (`http://mock-idp:8080`, `labIssuerHosts`) is listed too when an app signs in there:
+// the gate reaches it by its lab name, without TLS, so a lab with nothing else to route has no CA here.
+//
 // A lab with no faked vendor registers an empty route list, so routes a previous boot registered never outlive it.
 import { randomUUID } from 'node:crypto'
 import { GATE_PORT } from './lab-egress.mjs'
@@ -24,15 +27,18 @@ import { GATE_PORT } from './lab-egress.mjs'
  * gate's proxy on the entry network plus the lab CA certificate.
  * @param {string} projectId @param {TransparentPlan} transparent @param {string} gateAddress the gate's fixed IPv4
  *   address on the entry network (`planLabSubnets` `subnets.lab[key].gate`)
+ * @param {{ host: string, vendor: string, label: string }[]} issuers `labIssuerHosts`
  */
-export function vendorRoutesRequest(projectId, transparent, gateAddress) {
-  if (transparent.kind === 'off') return { requestId: randomUUID(), projectId, routes: { kind: 'none' } }
-  const byHost = new Map(transparent.routes.map(r => [r.host, { host: r.host, vendor: r.vendor, label: r.label }]))
+export function vendorRoutesRequest(projectId, transparent, gateAddress, issuers) {
+  const faked = transparent.kind === 'on' ? transparent.routes : []
+  if (faked.length + issuers.length === 0) return { requestId: randomUUID(), projectId, routes: { kind: 'none' } }
+  const byHost = new Map([...faked, ...issuers].map(r => [r.host, { host: r.host, vendor: r.vendor, label: r.label }]))
   const hosts = [...byHost.values()].sort((a, b) => a.host.localeCompare(b.host))
+  const caPem = transparent.kind === 'on' ? transparent.caPem : null
   return {
     requestId: randomUUID(),
     projectId,
-    routes: { kind: 'gate', proxy: { host: gateAddress, port: GATE_PORT }, caPem: transparent.caPem, hosts },
+    routes: { kind: 'gate', proxy: { host: gateAddress, port: GATE_PORT }, caPem, hosts },
   }
 }
 

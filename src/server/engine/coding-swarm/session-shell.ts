@@ -7,11 +7,14 @@
  *     Every settled call feeds the run ledger's shell tally (`shell-health.ts`): a sandbox that cannot start
  *     (`WorkerSandboxStartupError`) or a shell dead mid-run (`SandboxDeadShellError`) throws; one transient fault is a
  *     structured tool error (exit 1). A fault of the run's own stop is no infra fault (never tallied).
+ *     The sandbox answers inline up to `toolOutputMaxBytes` (at most `MAX_SHELL_INLINE_BYTES`), else spills itself.
  *   - `shape`: a result past `toolOutputMaxBytes` is spilled to `<scratch>/outputs/call-<seq>.txt` first; the inline
- *     result is a head + tail preview naming that path (`spill-output.ts`).
+ *     result is a head + tail preview naming that path (`spill-output.ts`). A result the sandbox already spilled is
+ *     such a preview, so it is never spilled a second time.
  */
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { MAX_SHELL_INLINE_BYTES } from '../../core/budgets/run-safety-budgets-shell.ts'
 import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
 import type { RuntimeSandboxPort } from '../../core/ports/kovo-scan-runtime.ts'
 import { errorSummary, type WorkerScratch } from './run-artifacts.ts'
@@ -55,6 +58,8 @@ export class SessionShell {
   /** Host-side spills written (a failed spill still previews inline; counted `spill_failed`). */
   spills = 0
   private readonly o: SessionShellOptions
+  /** Outputs whose head + tail the sandbox already bounded: a second spill would cut the marker naming the full output. */
+  private readonly sandboxSpilled = new WeakSet<CodingSwarmToolOutput>()
 
   constructor(o: SessionShellOptions) {
     this.o = o
@@ -83,13 +88,16 @@ export class SessionShell {
         command,
         env,
         timeoutMs,
+        maxInlineBytes: Math.min(this.o.toolOutputMaxBytes, MAX_SHELL_INLINE_BYTES),
         ...(hostWaitMs > 0 ? { hostWaitMs } : {}),
       })
     } catch (err) {
       return { kind: 'sandbox_fault', output: this.sandboxError(err, begun) }
     }
     this.o.health.succeeded() // the shell answered: any command exit status (`rg` no-match = 1) is healthy
-    return { kind: 'answered', output: { exitCode: r.exitCode, text: renderSandboxResult(r) } }
+    const output = { exitCode: r.exitCode, text: renderSandboxResult(r) }
+    if (r.truncated) this.sandboxSpilled.add(output)
+    return { kind: 'answered', output }
   }
 
   private sandboxError(err: unknown, begun: number): CodingSwarmToolOutput {
@@ -112,7 +120,7 @@ export class SessionShell {
     const header = `exit=${out.exitCode}`
     const buf = Buffer.from(out.text, 'utf8')
     const inlineMax = this.o.toolOutputMaxBytes
-    if (buf.byteLength <= inlineMax) return `${header}\n${out.text}`
+    if (buf.byteLength <= inlineMax || this.sandboxSpilled.has(out)) return `${header}\n${out.text}`
     await mkdir(this.o.outputsDir, { recursive: true })
     const spill = await spillOversizedOutput({
       buf,

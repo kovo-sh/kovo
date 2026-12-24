@@ -31,12 +31,13 @@ import type {
   PlaywrightBrowserLike,
   PlaywrightStorageState,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
-import { browserLoginStrategy } from '../src/server/boundary/auth/persona-auth-login.ts'
+import { runSignInPair } from '../src/server/boundary/auth/sign-in-pair.ts'
 import type {
   PersonaAuthStrategyDeps,
   PlaywrightFormBrowserLike,
   PlaywrightFormPage,
 } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { CLOSE_AFTER_SIGN_IN } from '../src/server/boundary/auth/persona-auth-types.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway.ts'
 import type { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
@@ -840,25 +841,26 @@ test('browser login on a single-page identifier+password form sends exactly one 
   } as unknown as ResolvedPersona
 
   const started = performance.now()
-  const result = await browserLoginStrategy(
-    deps,
+  const result = await runSignInPair(deps, {
+    kind: 'credential',
     persona,
-    { adapter: 'browser_session', email: 'alice@corp.local', loginUrl: `${origin}/login` },
-    'alice@corp.local',
-    'correct-horse-canary',
-    origin,
-    'https_only',
-    {
+    config: { adapter: 'browser_session', email: 'alice@corp.local', loginUrl: `${origin}/login` },
+    email: 'alice@corp.local',
+    password: 'correct-horse-canary',
+    targetOrigin: origin,
+    plaintext: 'https_only',
+    signIn: {
       idpOrigins: [],
       assetOrigins: [],
       emailCode: { kind: 'none' },
       vendorRoutes: { kind: 'none' },
     },
-    { issuedOn: () => [], withdraw: () => {} },
-    undefined,
-    null,
-    false,
-  )
+    afterSignIn: CLOSE_AFTER_SIGN_IN,
+    signal: undefined,
+    tenantId: null,
+    persist: false,
+    peerCredentials: () => new Set(),
+  })
   checkPerfBudget({
     file: import.meta.filename,
     name: 'browser-login',

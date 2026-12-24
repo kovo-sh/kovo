@@ -147,7 +147,11 @@ function objectAddress(e: Entry, verbs: number): string | null {
   if (pq.includes('#')) return null
   const path = q >= 0 ? pq.slice(0, q) : pq
   const raw = (path.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/').split('/')
-  const fam = routeFamily(path).split('/'),
+  // S1-RK3: `routeFamily`'s 4-char id floor (a short literal stays a segment there) does not bind an object address:
+  // an all-digit segment (`/orders/1`) is an `:id` slot here too, so the address stays the literal path through it.
+  const fam = routeFamily(path)
+      .split('/')
+      .map(g => (g !== '' && [...g].every(ch => ch >= '0' && ch <= '9') ? ':id' : g)),
     last = fam.lastIndexOf(':id')
   if (!raw.slice(1).every(g => /^[\w~-][\w.~-]*$/.test(g))) return null
   const tail = raw.slice(last + 1)

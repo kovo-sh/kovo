@@ -1,11 +1,11 @@
 /**
  * Per-request WireTap guard of one browser visit (`layer: boundary`).
  *
- * A `guarded` visit consults its caller BEFORE every subrequest (document, script, XHR, asset) is handed to the broker,
- * and again after a response that rotates the persona jar (`Set-Cookie`, incl. a followed redirect hop) before that
- * response is mirrored into the page or fulfilled. An `abort` decision fails the request closed (`blockedbyclient`): a
- * refused request never reaches the target, a refused response never reaches Chromium. The caller owns the visit-level
- * abort (it cancels the visit signal); the WireTap only refuses the request it was asked about.
+ * A `guarded` visit consults its caller BEFORE every subrequest (document, script, XHR, asset) is handed to the broker.
+ * An `abort` decision fails the request closed (`blockedbyclient`): a refused request never reaches the target. The
+ * caller owns the visit-level abort (it cancels the visit signal); the WireTap only refuses the request it was asked
+ * about. A response is never judged: a guarded visit binds no session jar (`brokerScopeOf`), so its `Set-Cookie`
+ * rotates nothing.
  *
  * An `admitted` visit awaits its caller's host admission before every request, and keeps the persona's broker jar: its
  * responses are the page's own.
@@ -23,11 +23,10 @@ import {
 } from '../../protocol/ws-client-message-proof.ts'
 import type { WsConnectPermits } from './ws-connect-permits.ts'
 
-/** One request a guarded visit issued (pre-send: `setCookie: false`), or its jar-rotating response (`setCookie: true`). */
+/** One request a guarded visit issued, before it is sent. */
 export interface BrowserWireGuardEvent {
   readonly method: string
   readonly url: string
-  readonly setCookie: boolean
 }
 
 export type BrowserWireGuardDecision = 'proceed' | 'abort'
@@ -45,7 +44,7 @@ export type BrowserRequestGuard =
     }
   | {
       readonly kind: 'admitted'
-      readonly admit: (hop: Pick<BrowserWireGuardEvent, 'method' | 'url'>) => Promise<void>
+      readonly admit: (hop: BrowserWireGuardEvent) => Promise<void>
       readonly admitTunnel: (url: URL) => Promise<void>
       readonly admitClientMessage: (message: PageClientMessage) => Promise<void>
     }
@@ -59,7 +58,7 @@ const WS_MESSAGE_METHOD = 'WS'
 /** The guard of a visit no caller fenced (every non-sweep visit). */
 export const UNGUARDED_REQUESTS: BrowserRequestGuard = Object.freeze({ kind: 'unguarded' })
 
-/** `true` when the guard refuses the request (or its jar-rotating response); a throwing guard refuses too. */
+/** `true` when the guard refuses the request; a throwing guard refuses too. */
 export async function wireGuardRefuses(
   guard: BrowserRequestGuard,
   event: BrowserWireGuardEvent,
@@ -75,8 +74,6 @@ export async function wireGuardRefuses(
         return true
       }
     case 'admitted':
-      // The request was admitted before it was sent; its response is the page's.
-      if (event.setCookie) return false
       return guard.admit(event).then(
         () => false,
         () => true, // the admission's owner keeps the reason
@@ -115,11 +112,7 @@ async function admitClientMessage(
     case 'guarded':
       if (isProvenReadOnlyClientMessage(message)) return
       // Told to the caller, whose answer cannot admit it.
-      await wireGuardRefuses(guard, {
-        method: WS_MESSAGE_METHOD,
-        url: message.upgradeUrl.href,
-        setCookie: false,
-      })
+      await wireGuardRefuses(guard, { method: WS_MESSAGE_METHOD, url: message.upgradeUrl.href })
       return refuse('a WebSocket message it cannot prove read-only')
     case 'admitted':
       return guard.admitClientMessage(message)
@@ -138,7 +131,7 @@ export async function admitVisitHop(
     case 'request':
     case 'ws_upgrade': {
       const method = hop.kind === 'request' ? hop.method : 'GET'
-      if (await wireGuardRefuses(guard, { method, url: hop.url.href, setCookie: false }))
+      if (await wireGuardRefuses(guard, { method, url: hop.url.href }))
         refuse('a request')
       return
     }
@@ -163,5 +156,5 @@ export async function redirectedWriteRefused(
   target: URL | null | undefined,
 ): Promise<boolean> {
   if (!target || (status !== 307 && status !== 308)) return false
-  return wireGuardRefuses(guard, { method, url: target.href, setCookie: false })
+  return wireGuardRefuses(guard, { method, url: target.href })
 }

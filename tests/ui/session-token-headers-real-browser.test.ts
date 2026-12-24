@@ -1,8 +1,8 @@
 /**
  * UI tier (real Chromium): a persona signs in, through the production launcher and egress proxy, to an app whose script
  * keeps the token headers its sign-in answered with and sends them on every API call. The API ignores cookies, so the
- * persona tests ok only when Kovo's session carries the one that names the account (a second account signed in before); the second test reuses that session. Nobody names a
- * check page and every page is public, so the check finds the page's own API request and saves it.
+ * persona tests ok only when Kovo's session carries the one that signs the account in; the second test reuses that
+ * session. Nobody names a check page and every page is public, so the check finds the page's own API request and saves it.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
@@ -27,22 +27,19 @@ import {
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { Store } from '../../src/server/store.ts'
 import { listenDisposable } from '../helpers/disposable.ts'
-import { PEER_EMAIL, signInPeer } from '../helpers/peer-sign-in.ts'
 import { withEnv } from '../helpers/with-env.ts'
 
 const EMAIL = 'ada@app-a.test'
 const PASSWORD = 'real-token-header-pass-2b7e'
-const TOKENS = {
-  'access-token': 'Rk7vQ2sLw9Xn4Tb6Yc1ZpA',
-  client: 'Hs8Pd3Kf6Gj1QaVx5Lm2Rz',
+/** What the `n`th sign-in issues; the API reads `access-token` alone. */
+const tokens = (n: number) => ({
+  'access-token': `Rk7vQ2sLw9Xn4Tb6Yc1ZpA${n}`,
+  client: `Hs8Pd3Kf6Gj1QaVx5Lm2Rz${n}`,
   uid: EMAIL,
-}
-const PEER_TOKEN = 'Pq3nHs8Pd3Kf6Gj1QaVx5L'
-/** The API reads `access-token` alone. */
-const ACCOUNTS = new Map([
-  [TOKENS['access-token'], { id: 4, name: 'Ada', email: EMAIL }],
-  [PEER_TOKEN, { id: 5, name: 'Bea', email: PEER_EMAIL }],
-])
+})
+const ACCOUNTS = new Map(
+  [1, 2].map(n => [tokens(n)['access-token'], { id: 4, name: 'Ada', email: EMAIL }]),
+)
 
 /** Returned by the sign-in and sent on every call, but the API answers without it: a selector, not a credential. */
 const PROJECT = 'proj-9f8e7d6c5b4a3210'
@@ -84,7 +81,7 @@ const APP_PAGE = `<!doctype html><p id="who"></p><script>
     .then(res => res.json()).then(user => { document.getElementById('who').textContent = user.name })
 </script>`
 
-test('a persona of an app that reads only its own token headers tests ok, twice, with one sign-in', async t => {
+test('a persona of an app that reads only its own token headers tests ok, twice, with one pair of sign-ins', async t => {
   if (chromiumGap !== null) return t.skip(chromiumGap)
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
@@ -98,13 +95,12 @@ test('a persona of an app that reads only its own token headers tests ok, twice,
         .end(JSON.stringify(body))
     if (req.method === 'POST' && req.url === '/auth/sign_in') {
       const body = JSON.parse(raw) as Record<string, string>
-      if (body.email === PEER_EMAIL) return json(200, {}, { 'access-token': PEER_TOKEN })
       signIns += 1
       return body.email === EMAIL && body.password === PASSWORD
         ? json(
             200,
             { data: { id: 4 }, projectId: PROJECT },
-            { ...TOKENS, 'set-cookie': 'theme=dark; Path=/' },
+            { ...tokens(signIns), 'set-cookie': 'theme=dark; Path=/' },
           )
         : json(401, {})
     }
@@ -137,22 +133,18 @@ test('a persona of an app that reads only its own token headers tests ok, twice,
     secret: PASSWORD,
     canaryMarkers: [],
   })
-  await signInPeer({
-    ...{ storage, projectId, origin, password: PASSWORD },
-    signedIn: send => send('GET', '/api/profile', { 'access-token': PEER_TOKEN }),
-  })
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const manager = new PersonaAuthManager()
   for (const attempt of [1, 2]) {
     const check = await testPersonaAuth(storage, broker, { projectId, personaId }, manager)
     assert.equal(check.outcome, 'ok', `test ${attempt}: ${check.authHint}`)
     assert.equal(check.path, '/api/profile')
-    assert.equal(signIns, 1)
+    assert.equal(signIns, 2, 'the pair of the first test')
   }
   const persona = resolveRunPersonas(storage, projectId, [personaId]).get('ada')!
   // The headers the page also sent, and the API answers without, are not part of the session.
   assert.deepEqual(buildPersonaHeader(persona, origin), {
-    'access-token': TOKENS['access-token'],
+    'access-token': tokens(2)['access-token'],
     Cookie: 'theme=dark',
   })
 })

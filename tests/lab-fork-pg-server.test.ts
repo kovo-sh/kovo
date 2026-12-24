@@ -58,6 +58,10 @@ import {
 import { releaseLabNetworkSubnet } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
+  pgJournalRoleFenceSql,
+  pgStatementJournalArgs,
+} from '../src/server/runtime/lab/lab-fork-pg-flags.ts'
+import {
   PG_FORK_ENGINE_DATA_DIR,
   PG_FORK_ENGINE_DUMP,
   PG_FORK_ENGINE_HBA,
@@ -283,7 +287,9 @@ test('freezePgServerS0 keeps role password hashes, installs the live pg_hba.conf
   assert.ok(staged)
   assert.equal(staged.hba, PG_FORK_ENGINE_HBA)
   const expected = PG_FORK_ENGINE_DUMP.replace('CREATE ROLE postgres;\n', '')
-  assert.equal(staged.dump, `${expected}\nSET standard_conforming_strings = on;\n`)
+  // The statement journal's role-override fence runs right after the dump (`lab-fork-pg-flags.ts`).
+  const fence = pgJournalRoleFenceSql()
+  assert.equal(staged.dump, `${expected}\nSET standard_conforming_strings = on;\n${fence}\n`)
   assert.doesNotMatch(staged.dump, /PASSWORD 'pw'/)
   // The S_0 volume stays named for the run; the init container and the host staging files are gone.
   const record = readLabRunRecord(h.stateDir, 'run-s0')
@@ -326,6 +332,7 @@ test('freezePgServerS0 without pg_authid sets each attested identity password; a
       [
         '',
         'SET standard_conforming_strings = on;',
+        pgJournalRoleFenceSql(),
         `ALTER ROLE "app" PASSWORD 'pw';`,
         `ALTER ROLE "o'brien ""ro""" PASSWORD 'it''s';`,
         '',
@@ -444,6 +451,7 @@ test('startForkPgIsolation runs a hardened clone only on a fresh --internal brid
   assert.deepEqual(flagValues(clone, '--network-alias'), s0.spec.aliases)
   assert.deepEqual(clone.slice(clone.indexOf('--') + 1), [
     PG_FORK_ENGINE_IMAGE,
+    ...pgStatementJournalArgs(),
     '-D',
     PG_FORK_ENGINE_DATA_DIR,
     '-p',

@@ -5,13 +5,15 @@ import type { Grant } from '../transport/broker.ts'
 import type { WireTapDeps } from './wire-tap.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   detectMethodOverride,
   evaluateBrowserScopeRequest,
+  isReadOnlyEgressRequest,
   originRoleFor,
 } from '../../core/scope/policy.ts'
-import { isReadOnlyGraphqlPayload } from '../../protocol/graphql-document-ops.ts'
+import { isReadOnlyGraphqlPost } from '../../protocol/graphql-document-ops.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import {
@@ -244,11 +246,6 @@ function effectiveAssetPort(url: URL): number {
   return url.protocol === 'https:' ? 443 : 80
 }
 
-/** Read-only GraphQL body via the token parser shared with the oracle plane (`isReadOnlyGraphqlPayload`). */
-export function isReadOnlyGraphqlOperation(body: string | null | undefined): boolean {
-  return typeof body === 'string' && isReadOnlyGraphqlPayload(body)
-}
-
 /**
  * Operation IR verdict for a body-carrying request: decoded by the ONE protocol codec stack
  * (`decodeProtocolRequest`: next-action / tRPC / GraphQL / JSON-RPC / REST). Framework RPC shapes and their
@@ -270,9 +267,11 @@ function decodeBrowserProtocolRequest(input: {
 }
 
 /**
- * Read-only POST verdict. GraphQL (and REST-decoded raw documents) stay on the token parser shared with the oracle
- * plane (`isReadOnlyGraphqlPayload`, strictly fail-closed on unbalanced / oversized / ambiguous documents); every
- * other protocol (JSON-RPC, tRPC, server actions) takes the Operation IR codec verdict. No method-name wordlists.
+ * Read-only POST verdict, always over the whole request (path + URL carriers + headers + body). GraphQL (and
+ * REST-decoded raw documents) take the shared protocol verdict (`isReadOnlyGraphqlPost`: codec `isReadOperation` AND
+ * the strict token parser), so a read-only body beside a conflicting URL `?query=` / `?extensions=` carrier is never a
+ * read (c60-79ae91156f); every other protocol (JSON-RPC, tRPC, server actions) takes the Operation IR codec verdict.
+ * No method-name wordlists.
  */
 export function isReadOnlyProtocolPost(input: {
   url: URL
@@ -281,7 +280,12 @@ export function isReadOnlyProtocolPost(input: {
 }): boolean {
   const decoded = decodeBrowserProtocolRequest({ ...input, method: 'POST' })
   if (decoded.transport === 'graphql' || decoded.transport === 'rest') {
-    return isReadOnlyGraphqlOperation(input.body)
+    return isReadOnlyGraphqlPost({
+      origin: input.url.origin,
+      path: `${input.url.pathname}${input.url.search}`,
+      ...(input.headers ? { headers: input.headers } : {}),
+      body: input.body,
+    })
   }
   return isProtocolReadOperation(decoded)
 }
@@ -400,6 +404,7 @@ export function classifyBrowserHttpRequest(input: {
       method,
       pathAndQuery: `${parsed.pathname}${parsed.search}`,
       body: input.body ?? null,
+      ...(input.headers ? { headers: input.headers } : {}),
       redirectHop: true,
     })
     return {
@@ -413,14 +418,20 @@ export function classifyBrowserHttpRequest(input: {
   const protocolOk =
     parsed.protocol === 'https:' ||
     (parsed.protocol === 'http:' && (input.allowLocalLab || grantedLoopback))
+  const pathAndQuery = `${parsed.pathname}${parsed.search}`
+  const headers = input.headers ?? {}
+  const body = input.body ?? null
+  const override = detectMethodOverride({ method, pathAndQuery, headers, body })
+  const readOnlyHttp = isReadOnlyEgressRequest({ method, pathAndQuery, headers, body }, override)
   const readOnlyGraphql =
     method === 'POST' &&
-    isReadOnlyProtocolPost({ url: parsed, headers: input.headers, body: input.body ?? null })
+    !override.hasOverride &&
+    isReadOnlyProtocolPost({ url: parsed, headers: input.headers, body })
 
   if (!inScope) {
     // Passive hydration only: GET/HEAD from an explicit asset origin. Everything else fails closed.
     if (protocolOk && isAssetOriginAllowed(parsed.origin, input.assetScope)) {
-      if (method === 'GET' || method === 'HEAD') {
+      if ((method === 'GET' || method === 'HEAD') && readOnlyHttp) {
         return { allowed: true, assetHydration: true, readOnlyGraphql: false, reason: null }
       }
       return {
@@ -448,10 +459,12 @@ export function classifyBrowserHttpRequest(input: {
       reason: 'method_not_allowed',
     }
 
-  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+  if (readOnlyHttp)
     return { allowed: true, assetHydration: false, readOnlyGraphql: false, reason: null }
-  }
-  if (method === 'POST') {
+  // A read verb that may still mutate (URL GraphQL write / persisted / repeated carrier, method override) needs the
+  // tier of the write it may run: its override verb, else a POST.
+  const writeVerb = isReplaySafeReadMethod(method) ? (override.overriddenVerb ?? 'POST') : method
+  if (writeVerb === 'POST') {
     if (readOnlyGraphql)
       return { allowed: true, assetHydration: false, readOnlyGraphql: true, reason: null }
     if (input.tier >= 2)
@@ -459,7 +472,7 @@ export function classifyBrowserHttpRequest(input: {
     return { allowed: false, assetHydration: false, readOnlyGraphql: false, reason: 'tier_too_low' }
   }
   // `safe_interactive`: benign create/draft PUT/PATCH at Tier 2 (destructive shapes were aborted above).
-  if (harvestMode === 'safe_interactive' && (method === 'PUT' || method === 'PATCH'))
+  if (harvestMode === 'safe_interactive' && (writeVerb === 'PUT' || writeVerb === 'PATCH'))
     return { allowed: true, assetHydration: false, readOnlyGraphql: false, reason: null }
   if (input.tier >= 3)
     return { allowed: true, assetHydration: false, readOnlyGraphql: false, reason: null }

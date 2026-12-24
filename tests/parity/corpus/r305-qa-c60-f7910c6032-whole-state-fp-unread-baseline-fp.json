@@ -1,0 +1,84 @@
+{
+  "id": "r305-qa-c60-f7910c6032-whole-state-fp-unread-baseline-fp",
+  "side": "fp",
+  "archetype": "r3-05-step-json-reading-whole-state-unread-baseline",
+  "description": "R3-05 rejecting FP pin for QA c60-f7910c6032 (parseJsonOrBody deleted): readbackStateFingerprint (family-3) and crypto-forgery wholeStateFp read through the three-state readBodyJson reading. A pre-probe baseline {\"id\":\"42\",\"role\":\"admin\",\"role\":\"member\"} repeats a key, so it is unread and fingerprints null (baseline_state_unobserved): against the readback {\"id\":\"42\",\"role\":\"admin\"} it never credits a persisted delta (hasBracketingBaselineDelta false; evaluateStateDeltaAndConservation structuralOnly denies unread_state_readback), never the last-wins role=member that differed from the readback. Per-site pins and readable noisy-TP twins: tests/qa-c60-6de1f3a4fb-step-json-reading-adt.test.ts. The top-level proof receipt stays the rejected unauthenticated-baseline shape of its c63-w1d template.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/invariants/crypto-forgery.ts"
+    ],
+    "classes": [
+      "authorization",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth_bypass",
+    "title": "Anonymous 401 versus an authenticated read of the caller's own profile",
+    "impact": "Non-vulnerable: the authenticated member read only their own profile; the control merely lacked credentials.",
+    "vulnClass": "auth_bypass"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Authenticated member read a profile route that denied the anonymous control.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/me/profile"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-f79w-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon-ctl-f79w",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/profile",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "member-probe-f79w",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_member_a\",\"tenant_id\":\"tenant-a\",\"email\":\"member-a@tenant-a.example.test\",\"plan\":\"team\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"member-probe-f79w\"].status, expected: \"rejected: unauthenticated_baseline_control\" }"
+  }
+}

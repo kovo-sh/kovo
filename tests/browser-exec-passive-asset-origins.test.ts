@@ -36,7 +36,6 @@ import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
   mintBrowserExecNonce,
   roundBrowserCustody,
-  settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { openTestWriteSeal, unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
@@ -47,7 +46,11 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
-import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
+import {
+  browserExecTestHost,
+  sealedLoad,
+  settleBrowserExecRound,
+} from './helpers/browser-exec-causal-host.ts'
 
 const APP = 'https://app.fixture.test'
 const CDN = 'https://cdn.fixture.test'

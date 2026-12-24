@@ -13,7 +13,7 @@ import type { LabRunner } from '../lab-runner.ts'
 import { labRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
 import type { Run } from '../store.ts'
 import type { ProveForkUniversePort } from '../verify/coding-prove/prove-host-ports.ts'
-import { runForkUniverseBinding } from './run-fork-prewarm.ts'
+import { labForkDbSnapshots, runForkUniverseBinding } from './run-fork-prewarm.ts'
 
 type SealingBroker = Pick<RequestBroker, 'bindRunEgressSeal'>
 
@@ -104,7 +104,8 @@ export function sealGrantEgress(
     personas,
     forkUniverse: () => {
       const booted = labRunner.oobPeerTopologyFor(run.id) !== undefined
-      return runForkUniverseBinding(labRunner, run.id, labRunAttachScope(booted, primaryOrigin))
+      const scope = labRunAttachScope(booted, primaryOrigin)
+      return runForkUniverseBinding(labRunner, run.id, scope, labForkDbSnapshots)
     },
   })
 }

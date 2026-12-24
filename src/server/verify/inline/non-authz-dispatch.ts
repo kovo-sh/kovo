@@ -1,10 +1,10 @@
 /**
- * C13 S5: the single authoritative non-authz custody dispatcher (defensive QA differential verification).
+ * C13 S5: the non-authz custody relay (defensive QA differential verification).
  *
- * Every live non-authz verification seam (`prove.injection`, `prove.boolean_or_timing_diff`,
- * `prove.race`, ...) builds a typed custody request from HOST-recorded exchanges and relays the pure
- * synchronous kernel verdict unchanged. This module never decides a verdict itself: it only shapes inputs
- * (transcript record -> oracle exchange) and normalizes the six oracle verdict shapes into one outcome record.
+ * Every live non-authz settlement builds a typed custody request from HOST-recorded exchanges, judges it through its
+ * family projector (`coding-prove/projector/live-settlement.ts`) and relays the pure synchronous kernel verdict
+ * unchanged. This module never decides a verdict and never calls the kernel: it only shapes inputs (transcript record
+ * -> oracle exchange) and normalizes each oracle's verdict shape into one outcome record.
  *
  *   compute_expr        ssti / cmdi / code_eval           (sealed `algebraic_eval` round: control, >= 2 host-minted
  *                                                         challenges, each with its separator + malformed-eval twin)
@@ -15,10 +15,8 @@
  */
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
-import { type AlgebraicEvalRound } from '../../kernel/causal/adapters/algebraic-eval-adapter.ts'
 import { type ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
-import { type QueryDiffRound } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
-import { type TimingDoseInput, type TimingDoseUnsat } from '../../kernel/oracles/timing-dose.ts'
+import { type TimingDoseUnsat } from '../../kernel/oracles/timing-dose.ts'
 import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'
 import {
   raceArmRequestIdentity,
@@ -32,11 +30,10 @@ import {
   UNTAGGED_STEP_UP_ARM,
   type StepUpFactorTag,
 } from './step-up-factor-twin.ts'
-import {
+import type {
+  AlgebraicEvalFacadeResult,
   evaluateProtocolStateOracle,
-  settleAlgebraicEvalRound,
   settleQueryDifferentialRound,
-  evaluateTimingDose,
 } from '../../kernel/index.ts'
 
 export type NonAuthzOracleFamily =
@@ -45,11 +42,11 @@ export type NonAuthzOracleFamily =
   | 'protocol_state'
   | 'timing_dose'
 
-export type NonAuthzCustodyRequest =
-  | { readonly family: 'compute_expr'; readonly input: AlgebraicEvalRound }
-  | { readonly family: 'query_differential'; readonly input: QueryDiffRound }
-  | { readonly family: 'protocol_state'; readonly input: ProtocolStateOracleRequest }
-  | { readonly family: 'timing_dose'; readonly input: TimingDoseInput }
+/** One host-built `protocol_state` custody request: the sub-oracle request the projector hands the kernel. */
+export type ProtocolCustodyRequest = {
+  readonly family: 'protocol_state'
+  readonly input: ProtocolStateOracleRequest
+}
 
 /** The kernel's frozen typed UNSAT diff of the proof obligation a custody reject rests on. */
 export type NonAuthzObligationUnsat = TimingDoseUnsat
@@ -105,37 +102,36 @@ const outcome = (
     ...(v.unsat === undefined ? {} : { obligationUnsat: v.unsat }),
   })
 
-/** Route one host-built custody request to its pure kernel oracle and relay the verdict. */
-export function dispatchNonAuthzCustody(req: NonAuthzCustodyRequest): NonAuthzCustodyOutcome {
-  const f = req.family
-  switch (req.family) {
-    case 'compute_expr': {
-      // The adapter's typed miss: its stage code is the reason code, its reason the relayed text (`<code>[:<id>]`),
-      // and its next move the one missing piece of evidence; a confirmation relays its minted kernel witness and
-      // witnesses the round's probe.
-      const v = settleAlgebraicEvalRound(req.input)
-      if (v.ok) return outcome(f, 'algebraic_eval', v.verdict, 'confirmed', req.input.probe)
-      const miss = { confirmed: false, reason: v.unsat.reason } as const
-      return outcome(f, 'algebraic_eval', miss, v.rejectCode, null, [v.unsat.nextMove])
-    }
-    case 'query_differential': {
-      const v = settleQueryDifferentialRound(req.input)
-      return outcome(f, v.oracleId, v, v.reasonCode, v.witnessExchangeId)
-    }
-    case 'protocol_state': {
-      const v = evaluateProtocolStateOracle(req.input)
-      return outcome(f, v.oracleId, v, v.rejectedBy ?? 'confirmed', null, v.missingEvidence)
-    }
-    case 'timing_dose': {
-      const v = evaluateTimingDose(req.input)
-      return outcome(f, v.oracle, v, v.reasonCode, null, v.needs)
-    }
-    default: {
-      const unknown = { confirmed: false, reason: 'Unknown custody family.' } as const
-      return outcome(f, 'unknown', unknown, 'unknown_family', null, ['declared_custody_family'])
-    }
-  }
+/** The `algebraic_eval` adapter's result as the host relays it: its minted verdict, or its typed miss. */
+export type AlgebraicEvalRelay =
+  | Extract<AlgebraicEvalFacadeResult, { readonly ok: true }>['verdict']
+  | (Extract<AlgebraicEvalFacadeResult, { readonly ok: false }> & { readonly confirmed: false })
+
+/**
+ * The `algebraic_eval` relay: the adapter's typed miss gives its stage code as the reason code, its reason as the relayed
+ * text (`<code>[:<id>]`) and its next move as the one missing piece of evidence; a confirmation relays its minted kernel
+ * witness and witnesses the round's probe.
+ */
+export function algebraicEvalOutcomeOf(
+  v: AlgebraicEvalRelay,
+  probe: string,
+): NonAuthzCustodyOutcome {
+  if (v.confirmed) return outcome('compute_expr', 'algebraic_eval', v, 'confirmed', probe)
+  const miss = { confirmed: false, reason: v.unsat.reason } as const
+  return outcome('compute_expr', 'algebraic_eval', miss, v.rejectCode, null, [v.unsat.nextMove])
 }
+
+/** The `query_differential` relay: the adapter's own reason code and offending (or probe) exchange. */
+export const queryDifferentialOutcomeOf = (
+  v: ReturnType<typeof settleQueryDifferentialRound>,
+): NonAuthzCustodyOutcome =>
+  outcome('query_differential', v.oracleId, v, v.reasonCode, v.witnessExchangeId)
+
+/** The `protocol_state` relay: the sub-oracle's own id, reject code and missing evidence. */
+export const protocolStateOutcomeOf = (
+  v: ReturnType<typeof evaluateProtocolStateOracle>,
+): NonAuthzCustodyOutcome =>
+  outcome('protocol_state', v.oracleId, v, v.rejectedBy ?? 'confirmed', null, v.missingEvidence)
 
 // ===== Shadow custody adapters (live seams whose host evidence is still incomplete) =====
 // These seams relay the kernel verdict as non-gating `kernelCustody` evidence: every field is the host-observed
@@ -187,7 +183,7 @@ export function serialTwinRaceCustodyRequest(args: {
   readonly burst: readonly CustodyRaceArm[]
   readonly serial: readonly CustodyRaceArm[]
   readonly state: RaceStateCustody
-}): NonAuthzCustodyRequest {
+}): ProtocolCustodyRequest {
   const shared = `${args.batchId}:shared`
   const batch = (id: string, side: 'parallel' | 'serial', views: readonly CustodyRaceArm[]) => ({
     batchId: id,
@@ -271,7 +267,7 @@ function stepUpArmOf(
  * Shape the 5-arm `step_up_bypass` request (protocol-state family) from host-recorded exchanges; `null` = the factor
  * tags are unattested (the wrong-factor control is not the probe's factor twin), so nothing reaches the kernel.
  */
-export function stepUpContractCustodyRequest(a: StepUpCustodyArms): NonAuthzCustodyRequest | null {
+export function stepUpContractCustodyRequest(a: StepUpCustodyArms): ProtocolCustodyRequest | null {
   const twin = stepUpFactorTwinOf(a.wrongFactorControl, a.factorlessProbe)
   if (twin.kind === 'unattested') return null
   const fp = a.credentialFingerprintOf

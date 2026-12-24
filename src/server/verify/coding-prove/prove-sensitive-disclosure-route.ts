@@ -32,10 +32,8 @@ import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { contractRoleSlotGap } from './prove-role-arity.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 import {
-  evaluateBoundDisclosure,
   SENSITIVE_DISCLOSURE_ORACLE,
   type PreparedDisclosure,
-  type SensitiveDisclosureCausalSettlement,
 } from './projector/disclosure-settlement.ts'
 
 const ORACLE = SENSITIVE_DISCLOSURE_ORACLE
@@ -211,18 +209,4 @@ export async function prepareSensitiveDisclosure({
     exposurePath: claim.exposures[0]!.path,
     bound: await bindSensitiveDisclosureSpec(core, state, claim.spec),
   }
-}
-
-/**
- * PGT-E2: settle an authorized-read `sensitive_disclosure` (`secret_mint` / `projection_differential` across an
- * `outranked_peer_denied` or, C101 M2, a 2-role `role_withheld_projection` boundary; or, canary-less custody W2, a
- * cross-tenant `secret_mint` under a third-tenant `peer_denied` control) on `kernel.evaluateCausalProof`. The host only binds the citation to its custody
- * and cites the round's raw ledger (`prove-causal-disclosure-producer.ts`); the kernel seals, mints every arm, decides.
- */
-export async function settleSensitiveDisclosureCausal(
-  core: ProveHostCore,
-  state: RoundState,
-  spec: SensitiveDisclosureCausalSpec,
-): Promise<SensitiveDisclosureCausalSettlement> {
-  return evaluateBoundDisclosure(core, state, await bindSensitiveDisclosureSpec(core, state, spec))
 }

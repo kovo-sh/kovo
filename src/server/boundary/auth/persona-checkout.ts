@@ -10,7 +10,7 @@
  */
 import type { z } from 'zod'
 import type { LabVendorRoutes, payPersonaCheckoutSchema } from '../../../domain.ts'
-import { canonicalPersonaLoginAdapter } from '../../../domain.ts'
+import { canonicalPersonaLoginAdapter, personaSignsInWith } from '../../../domain.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { redact } from '../../redact.ts'
@@ -92,7 +92,12 @@ const firstLine = (error: unknown): string =>
  */
 export async function payLabCheckout(
   page: PlaywrightFormPage,
-  input: { readonly startUrl: string; readonly routes: LabVendorRoutes; readonly email: string },
+  input: {
+    readonly startUrl: string
+    readonly routes: LabVendorRoutes
+    /** The account's address, null when it signs in by username: the page's optional field then stays empty. */
+    readonly email: string | null
+  },
 ): Promise<LabCheckoutOutcome> {
   const statuses = recordStatuses(page)
   const status = (): number | null => statuses.get(withoutHash(page.url())) ?? null
@@ -120,7 +125,8 @@ export async function payLabCheckout(
   }
   try {
     const email = page.locator(EMPTY_EMAIL_FIELD).first()
-    if ((await email.count()) > 0) await email.fill(input.email, { timeout: STEP_TIMEOUT_MS })
+    if (input.email !== null && (await email.count()) > 0)
+      await email.fill(input.email, { timeout: STEP_TIMEOUT_MS })
     await card.fill(TEST_CARD, { timeout: STEP_TIMEOUT_MS })
     await page.locator(PAY_BUTTON).first().click({ timeout: STEP_TIMEOUT_MS })
     await card.waitFor({ state: 'hidden', timeout: STEP_TIMEOUT_MS })
@@ -160,21 +166,22 @@ export async function payPersonaCheckout(
   const persona = [...resolved.values()][0]
   if (!persona) throw new Error('Persona not found.')
   const config = persona.loginConfig ?? null
-  const email = config?.email
+  const signInName = config?.email
   const origin = persona.originAllowlist[0]
   const signsInByForm =
     persona.authKind === 'login' &&
     config !== null &&
     canonicalPersonaLoginAdapter(config.adapter) === 'browser_session' &&
     !isBrowserSessionConfig(config)
-  if (!signsInByForm || !email || !origin) {
+  if (!signsInByForm || !signInName || !origin) {
     return {
       kind: 'refused',
       reason:
-        `Persona ${persona.handle} has no email and password sign-in form, and Checkout runs in the browser that ` +
+        `Persona ${persona.handle} has no email (or username) and password sign-in form, and Checkout runs in the browser that ` +
         'signs in through one.',
     }
   }
+  const email = personaSignsInWith(config) === 'email' ? signInName : null
   const startUrl = new URL(input.path, origin)
   if (startUrl.origin !== origin) {
     return {

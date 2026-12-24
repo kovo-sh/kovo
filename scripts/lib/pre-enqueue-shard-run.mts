@@ -56,6 +56,11 @@ import {
   type InfraVerdict,
 } from './merge-infra-verdict.mts'
 import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
+import {
+  countFitHeldShards,
+  logForeignLoadChecks,
+  shardPickCapacity,
+} from './pool-shard-floor-foreign.mts'
 import { holdLeaseForWork } from './pool-lease-hold.mts'
 import { releasePlacementLease } from './pool-leases.mjs'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
@@ -90,7 +95,7 @@ interface ShardNodeRef {
 }
 interface PeerPick extends ShardNodeRef {
   readonly leaseId: string
-  /** Free core-equivalents at the pick: effective free ratio (floor picks raised to the shard floor) x usable cores. */
+  /** Free core-equivalents at the pick (`shardPickCapacity`: floor picks raised toward the shard floor, within room). */
   readonly capacity: number
 }
 
@@ -185,18 +190,10 @@ export function headroomRetryPick(lib: PreEnqueuePoolLibs, nodes: PoolRow[]): Re
   throw new Error(`pre-enqueue retry pick: unleased decision ${JSON.stringify(d.action)}`)
 }
 
-/** A place decision as a peer pick; throws when it carries no probed capacity (the caller drops its lease). */
+/** A place decision as a peer pick (shared `shardPickCapacity` weight); throws when it carries no probed capacity. */
 function peerPick(decision: Decision, leaseId: string, minRatio: number): PeerPick {
-  const d = decision as {
-    node?: unknown
-    host?: unknown
-    effectiveFreeRatio?: unknown
-    headroom?: { usableCores?: unknown }
-  }
-  const ratio = d.effectiveFreeRatio
-  const cores = d.headroom?.usableCores
-  const capacity =
-    typeof ratio === 'number' && typeof cores === 'number' ? Math.max(ratio, minRatio) * cores : NaN
+  const d = decision as { node?: unknown; host?: unknown }
+  const capacity = shardPickCapacity(decision, minRatio)
   if (typeof d.node !== 'string' || !Number.isFinite(capacity) || capacity <= 0)
     throw new Error(`pre-enqueue pick ${String(d.node)} carries no probed free capacity`)
   return { node: d.node, host: typeof d.host === 'string' ? d.host : d.node, leaseId, capacity }
@@ -216,6 +213,7 @@ function floorPick(
 ): PeerPick | null {
   const now = Date.now()
   const clean = countCleanHeldShards(rows, holding, n => lib.shardFloorStragglerCheck(n))
+  const fitHeld = countFitHeldShards(rows, holding, n => lib.shardForeignLoadCheck(n))
   const prof = lib.JOB_PROFILES[JOB]
   const { decision, lease } = lib.transactPlacement({
     jobKind: JOB,
@@ -233,7 +231,7 @@ function floorPick(
       return lib.selectShardFloorNode(
         lib.withContainerReservations(free, state.leases, now),
         state.inflightByNode,
-        { lastPlacedAt: state.lastPlacedAt, cleanHeldShards: clean },
+        { lastPlacedAt: state.lastPlacedAt, cleanHeldShards: clean, fitHeldShards: fitHeld },
       )
     },
     lease: () => ({
@@ -248,6 +246,7 @@ function floorPick(
   })
   if (lease) leased.push(lease.id)
   logFloorStragglerChecks(decision, clean, say)
+  logForeignLoadChecks(decision, fitHeld, say)
   const d = lib.parsePickDecision(
     JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
   )

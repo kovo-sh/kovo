@@ -10,7 +10,6 @@ import {
 } from '../packages/cli/src/model-credit.mjs'
 import { OPENROUTER_CREDITS_URL } from '../packages/cli/src/openrouter-auth.mjs'
 import { localConnection } from '../packages/cli/src/setup-recovery.mjs'
-import { readyCreditWarnings } from '../packages/cli/src/setup-ready.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 
 const lower = usd => `kovo scan --budget-usd ${usd}`
@@ -39,7 +38,7 @@ test('a known balance below the scan cap names both amounts, the credits page an
   assert.equal(result.warning.code, 'model_credit_below_cap')
   assert.equal(
     result.warning.message,
-    "Your OpenRouter balance ($4.69) is below this scan's cap ($25.00); the scan stops when credit runs out. " +
+    "Your OpenRouter balance ($4.69) is below the scan's cap ($25.00); the scan stops when credit runs out. " +
       `Add credit at ${OPENROUTER_CREDITS_URL} or lower the cap with \`kovo scan --budget-usd 4.69\`.`,
   )
 })
@@ -76,35 +75,34 @@ test('an unknown balance, enough credit, an open low warning or no saved key say
   assert.equal(creditBelowCap(initialSetupState(0), 25, lower).kind, 'none')
 })
 
-test('setup ready warns once against the default lab scan cap ($25)', () => {
-  const warnings = readyCreditWarnings(stateWithCredit({ kind: 'ok', balanceUsd: 4.69 }))
-  assert.equal(warnings.length, 1)
-  assert.match(warnings[0].message, /\(\$4\.69\) is below this scan's cap \(\$25\.00\)/)
-  assert.deepEqual(readyCreditWarnings(stateWithCredit({ kind: 'ok', balanceUsd: 30 })), [])
-  assert.deepEqual(readyCreditWarnings(stateWithCredit({ kind: 'ok', balanceUsd: null })), [])
-})
-
-test('the ready warning sits beside, not instead of, an open low-credit warning without repeating it', () => {
-  withHome(home => {
-    saveSetupState(home, stateWithCredit({ kind: 'low', cause: 'balance', amountUsd: 0.2 }))
+/** The warnings of one setup/status envelope emitted while `credit` is the saved key's credit. */
+function envelopeWarnings(credit) {
+  return withHome(home => {
+    saveSetupState(home, stateWithCredit(credit))
     const calls = []
     const emit = withCreditWarning(
       (...args) => calls.push(args),
       home,
       () => 0,
     )
-    emit(
-      'ok',
-      'Kovo is ready.',
-      {},
-      [],
-      readyCreditWarnings(stateWithCredit({ kind: 'low', cause: 'balance', amountUsd: 0.2 })),
-    )
-    assert.deepEqual(
-      calls[0][4].map(w => w.code),
-      ['model_credit_low'],
-    )
+    emit('ok', 'Kovo is ready.')
+    return calls[0][4]
   })
+}
+
+test('a setup envelope warns once against the default lab scan cap ($25)', () => {
+  const warnings = envelopeWarnings({ kind: 'ok', balanceUsd: 4.69 })
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0].message, /\(\$4\.69\) is below the scan's cap \(\$25\.00\)/)
+  assert.deepEqual(envelopeWarnings({ kind: 'ok', balanceUsd: 30 }), [])
+  assert.deepEqual(envelopeWarnings({ kind: 'ok', balanceUsd: null }), [])
+})
+
+test('an open low-credit warning is not repeated as a below-cap warning', () => {
+  assert.deepEqual(
+    envelopeWarnings({ kind: 'low', cause: 'balance', amountUsd: 0.2 }).map(w => w.code),
+    ['model_credit_low'],
+  )
 })
 
 test('a scan of the local Kovo reads the saved balance; a scan of another Kovo says nothing', () => {

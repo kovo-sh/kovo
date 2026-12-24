@@ -129,13 +129,14 @@ describe('P1-A: source reads are not live-probe progress', () => {
       scratchDir: join(scratch, 'w1'),
       signal: new AbortController().signal,
       admitTurn: () => true,
+      admitsWork: () => true,
       contextWindow: 64_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 0.35,
       deadlineMs: () => NOW + 160_000,
     })
-    // Turn 4: a child's prose reply ends its session (no host nudge).
-    assert.equal(r.turns, 4)
+    // Turn 4: a child's prose reply is warned once; turn 5's ends its session.
+    assert.equal(r.turns, 5)
     assert.equal(r.summary, 'done')
     const progress = seen.slice(1).map(m => m.at(-1)!.content!)
     assert.match(progress[0]!, / explores_since_prove 0$/)
@@ -169,6 +170,7 @@ function rootHarness(activeChildren: () => number) {
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
     unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
+      redirected_writes: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: [],
       untouchedDirs: [],

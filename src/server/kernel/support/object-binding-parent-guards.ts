@@ -10,7 +10,12 @@ import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
 import { requestTextPlanes } from './body-presence.ts'
-import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import {
+  KERNEL_JSON_WALK_MAX_DEPTH,
+  KERNEL_JSON_WALK_MAX_NODES,
+  leafVisitor,
+  walkJsonBounded,
+} from './bounded-json-walk.ts'
 import { carriesToken, isDecimalIntKey } from './carries-token.ts'
 import { foldIdentityText } from './entity-handle.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
@@ -164,33 +169,56 @@ function jsonPairs(text: string): ReadonlySet<string> | null {
 }
 
 /**
- * The `(key, scalar)` pairs `x` attests for `v` itself: its JSON request body when `x` is the parent mint or its request
- * addresses `v`, and the direct pairs of its JSON response records holding `v`. A pair `x` sent or was served for some
- * other object (an unrelated owner read serving a `visibility: public` profile, say) never attests `v`'s audience.
+ * What `x` attests for `v` itself: the `(key, scalar)` pairs it sent, the direct `(key, scalar)` pairs of its records
+ * of `v`, and the path-qualified pairs of their whole subtrees.
+ */
+interface OwnerAttestation {
+  readonly sent: readonly string[]
+  readonly direct: readonly string[]
+  readonly pathed: readonly string[]
+}
+
+/**
+ * The pairs `x` attests for `v` itself: its JSON request body (by nearest key) when `x` is the parent mint or its
+ * request addresses `v`, and the pairs of its JSON response records holding `v` (`recordPairs`, a cut record attests
+ * nothing): a direct pair by its key, a nested one only at its own JSON path. A pair `x` sent or was served for some
+ * other object (an unrelated owner read serving a `visibility: public` profile, say, or a sub-object nested in a record
+ * holding `v`) never attests `v`'s audience.
  */
 function objectPairs(
   c: ParentGuardCase,
   x: BindingExchange,
   v: string,
   mint: BindingExchange,
-): string[] {
+): OwnerAttestation {
   const addresses = x.ref === mint.ref || requestCarries(x.request, v) === 'present'
   const sent = addresses && typeof x.request.body === 'string' ? jsonPairs(x.request.body) : null
-  return [...(sent ?? []), ...(jsonRecordsHolding(c.view, x.ref, v) ?? []).flatMap(directPairs)]
+  const seen = (jsonRecordsHolding(c.view, x.ref, v) ?? []).flatMap(r => recordPairs(r) ?? [])
+  return {
+    sent: [...(sent ?? [])],
+    direct: seen.filter(p => p.direct).map(p => p.nearest),
+    pathed: seen.map(p => p.pathed),
+  }
 }
 
 /**
- * Every `(key, scalar)` pair of every record holding `v` that the probe, or any owner 2xx exchange surely after the
- * probe, served was attested FOR `v` (`objectPairs`) by a current owner exchange surely before the probe (the
- * `ownCreatedRecord` doctrine on the probe side and past it): a record that declares an attribute the owner never wrote or saw before the probe (a
- * server-defaulted visibility, say, first shown by a post-probe owner readback) is an audience the kernel cannot read,
- * so it never promotes. `cleanParentCustody` already vetoes any exchange not surely after the probe that carries `v`,
- * and the selector's `foreign_held` veto any non-owner exchange holding it; this closes the owner window past the
- * probe. A bodiless response declares nothing; any other response carrying `v` without a complete lossless JSON
- * reading vetoes.
+ * Every pair of every record holding `v` that the probe, or any owner 2xx exchange surely after the probe, served was
+ * attested FOR `v` (`objectPairs`) by a current owner exchange surely before the probe (the `ownCreatedRecord`
+ * doctrine on the probe side and past it): a record that declares an attribute the owner never wrote or saw before the
+ * probe (a server-defaulted visibility, say, first shown by a post-probe owner readback) is an audience the kernel
+ * cannot read, so it never promotes. `cleanParentCustody` already vetoes any exchange not surely after the probe that
+ * carries `v`, and the selector's `foreign_held` veto any non-owner exchange holding it; this closes the owner window
+ * past the probe. A bodiless response declares nothing; any other response carrying `v` without a complete lossless
+ * JSON reading vetoes. QA `c60-dec6be3e92`: every scalar leaf of the record's whole subtree counts (`recordPairs`), so
+ * an audience nested in an object or array (`sharing: { visibility }`) is a declaration too; a cut walk vetoes. A
+ * served leaf is attested by a pair the owner sent or a direct pair of an owner record of `v` (by key), or by a leaf an
+ * owner record of `v` was served at the SAME JSON path (P0 `1a07b2575c8f`: a pair the owner saw only nested in a
+ * sub-object never attests a declaration anywhere else).
  */
 function servedRecordsAttested(c: ParentGuardCase, v: string, mint: BindingExchange): boolean {
-  const attested = new Set(ownerIssuers(c).flatMap(x => objectPairs(c, x, v, mint)))
+  const owner = ownerIssuers(c).map(x => objectPairs(c, x, v, mint))
+  const byKey = new Set(owner.flatMap(a => [...a.sent, ...a.direct]))
+  const atPath = new Set(owner.flatMap(a => a.pathed))
   const later = c.ledger.filter(
     x =>
       x.principal === c.owner &&
@@ -201,17 +229,60 @@ function servedRecordsAttested(c: ParentGuardCase, v: string, mint: BindingExcha
   return [c.probe, ...later].every(x => {
     if (responseTextOf(c.view, x).kind === 'absent') return true
     const holders = jsonRecordsHolding(c.view, x.ref, v)
-    return holders !== null && holders.every(r => directPairs(r).every(p => attested.has(p)))
+    return (
+      holders !== null &&
+      holders.every(
+        r => recordPairs(r)?.every(p => byKey.has(p.nearest) || atPath.has(p.pathed)) === true,
+      )
+    )
   })
 }
 
-/** The direct scalar `(key, value)` pairs of one record. */
-const directPairs = (r: JsonRecord): string[] =>
-  Object.entries(r).flatMap(([k, s]) =>
-    s === null || typeof s === 'string' || typeof s === 'number' || typeof s === 'boolean'
-      ? [pairKey(k, s)]
-      : [],
-  )
+/** One leaf of a record: its `(nearest key, scalar)` pair, its `[JSON path, scalar]` pair, and whether it is direct. */
+interface RecordPair {
+  readonly nearest: string
+  readonly pathed: string
+  readonly direct: boolean
+}
+
+/**
+ * Every scalar leaf (and `null`) of one record's whole subtree (nested objects and arrays walked, array indices kept in
+ * the path); `null` on a walk past the registered node / depth budget (same accounting as `walkJsonBounded`).
+ */
+function recordPairs(r: JsonRecord): RecordPair[] | null {
+  const pairs: RecordPair[] = []
+  let nodes = 0
+  let cut = false
+  const spend = (): boolean => {
+    nodes += 1
+    if (nodes > KERNEL_JSON_WALK_MAX_NODES) cut = true
+    return !cut
+  }
+  const visit = (
+    n: unknown,
+    depth: number,
+    path: readonly (string | number)[],
+    key: string,
+  ): void => {
+    if (cut || n === undefined) return
+    if (n === null || typeof n !== 'object') {
+      const pathed = JSON.stringify([path, typeof n, String(n)])
+      pairs.push({ nearest: pairKey(key, n), pathed, direct: path.length === 1 })
+      return
+    }
+    if (depth >= KERNEL_JSON_WALK_MAX_DEPTH) {
+      cut = true
+      return
+    }
+    if (Array.isArray(n)) {
+      for (const [i, x] of n.entries()) if (spend()) visit(x, depth + 1, [...path, i], key)
+      return
+    }
+    for (const [k, x] of Object.entries(n)) if (spend()) visit(x, depth + 1, [...path, k], k)
+  }
+  if (spend()) visit(r, 0, [], '')
+  return cut ? null : pairs
+}
 
 /** The raw request planes of `req` carry the decimal `token` bounded as a whole token (`false`: unreadable). */
 function requestCarriesToken(req: AddressRequest, token: string): boolean {

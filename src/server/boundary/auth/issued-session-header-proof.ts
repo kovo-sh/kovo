@@ -1,23 +1,25 @@
 /**
  * Behavioral proof that a sign-in-issued request header is a session credential, never a tenant or project selector the
  * sign-in happened to return. `issued-session-headers.ts` only nominates candidates by value flow; each origin then
- * answers for itself, on safe `GET`s replayed with no cookie and no other header of the page. A witness URL decides when:
- *   1. solo gate: the candidates alone are answered `2xx`, else something else (a cookie, a bearer) signs the persona in;
- *   2. necessity: leaving a candidate out turns that answer into an authentication refusal (`401` or a login redirect).
- *      Still `2xx`, a `400` for a missing selector or a `403` admits nothing;
- *   3. solo-sufficiency: the necessary ones without the other candidates are not refused as signed out;
- *   4. tenant context: a value two accounts were both issued identifies neither (`issued-header-peers.ts`), so its header
- *      is never admitted, even when the app answers `401` without it;
- *   5. identity switch: each header left, even a lone one, is admitted only when another account's value in its place
- *      signs that account in (`signed-in-identity.ts`) and the answer does not repeat that value, as the record of a
- *      selected tenant does. A project selector is refused under another account's value just as a token is, so with
- *      every swap refused nothing is admitted, except
- *   6. a bundle: headers the app refuses in every mix of the two accounts, one of which is the account's own sign-in
- *      identifier, are admitted together when the other account's whole bundle signs that account in.
- * Without another account that was issued one of the headers nothing can be admitted, so nothing is replayed. A witness
- * that fails, does not name the account, or decides nothing hands over to the next one. Without a deciding witness
- * nothing is admitted.
+ * answers for itself, on safe `GET`s the signed-in page sent, by status alone (no response body is ever read):
+ *   1. private: the candidates alone are answered `2xx` and nothing at all is refused as signed out (`401` or a login
+ *      redirect, never a `403`). When the cookie jar alone is answered `2xx` too, the cookies are the session;
+ *   2. minted: a credential's value changes from one sign-in to the next. A value that repeats is a selector or a static
+ *      key and is never admitted, except in `Authorization` (RFC 9110 §11.6.2), the one field that is a credential by
+ *      definition; the session is then stored only when no other persona holds the same value
+ *      (`assertPersonalCredentials`). Only a second sign-in, or a stored session that knows the header, can tell;
+ *   3. necessary: headers are left out one by one, a repeated `Authorization` before any minted header, and stay out
+ *      while the answer is `2xx`; a credential is one whose absence is then refused;
+ *   4. verified: a made-up value in its place is refused, so the app checks the value and not just its presence;
+ *   5. bound: several credentials are one session only if each one's earlier value is refused among the later others;
+ *   6. alive: a closing replay of exactly what is kept is `2xx`, and the same without the credentials is refused.
+ * The other required headers that repeated are companions: reported by a proven session alone, sent beside it, redacted
+ * like every issued value. A static key the app requires beside the session token answers exactly like a selector, so it
+ * is one too. A throttled replay stops the proof at once: nothing was learned, and the typed error carries the wait. A
+ * witness that decides nothing hands over to the next one.
  */
+import { randomInt, randomUUID } from 'node:crypto'
+import { credentialRemainder } from '../../core/http/auth-credentials.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import {
   authSinkPathKind,
@@ -25,34 +27,74 @@ import {
   isHttp2xxStatus,
 } from '../../core/http/next-flight.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
-import { accountOf, sharedHeaderNames, type PeerIssuedHeaders } from './issued-header-peers.ts'
-import { secretForms, type SessionHeaderCandidates } from './issued-session-headers.ts'
-import type { CredentialTargetScope, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
+import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 import {
-  namesCaller,
-  readAnswerBody,
-  reflects,
-  signedInAs,
-  type AnswerBody,
-} from './signed-in-identity.ts'
+  PersonaRateLimitedError,
+  type CredentialTargetScope,
+  type PersonaAuthStrategyDeps,
+} from './persona-auth-types.ts'
+import { sanitizedOriginPath } from './session-liveness-refusal.ts'
+import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
 
 export type UnprovenReason =
-  /** No other account was issued any of these headers yet. */
-  | 'no_peer'
-  | 'no_witness'
+  /** Every header the app insists on repeated its value on the second sign-in. */
+  | 'repeated_value'
+  /** Several headers changed, but the app accepts one sign-in's value among another's. */
+  | 'independent_parts'
+  /** The app accepts a made-up value. */
+  | 'not_verified'
+  /** No replayed `GET` was answered with the headers alone and refused without them. */
+  | 'no_private_witness'
+  /** The headers stopped working while they were being proven (a token that rotates on use). */
+  | 'unstable'
   | 'replay_failed'
-  | 'not_sufficient_alone'
-  | 'not_necessary'
-  | 'tenant_context'
-  | 'identity_unread'
+  /** The second sign-in did not complete (a CAPTCHA, a lockout, a one-time link), so there is nothing to compare. */
+  | 'second_sign_in_failed'
+  /** Another persona's session holds the same value: a key of the whole organization, not this account's session. */
+  | 'shared_across_personas'
 
-export type SessionHeaderProof = {
-  /** Candidate names shown to be tenant context: no persona's credential on this origin. */
-  readonly context: ReadonlySet<string>
-} & (
-  | { readonly kind: 'proven'; readonly headers: ReadonlyMap<string, string> }
+declare const sessionHeaderBrand: unique symbol
+
+/** A header that may be a credential: built only from {@link classify}, which compared it with an earlier sign-in. */
+export interface SessionHeader {
+  readonly name: string
+  readonly value: string
+  readonly basis: 'minted_per_sign_in' | 'authorization_field'
+  readonly [sessionHeaderBrand]: true
+}
+
+export type SessionHeaderProof =
+  | {
+      readonly kind: 'proven'
+      readonly credential: readonly [SessionHeader, ...SessionHeader[]]
+      /** A required header repeating the account's own sign-in identifier that the app verifies. */
+      readonly identifier: ReadonlyMap<string, string>
+      /** Required headers that repeated (a tenant selector): never owned by the vault, redacted all the same. */
+      readonly companions: ReadonlyMap<string, string>
+    }
+  | { readonly kind: 'cookie_session' }
+  /** A required header no earlier sign-in says anything about. `cookieStands`: the cookies are a session regardless. */
+  | { readonly kind: 'needs_second_sign_in'; readonly cookieStands: boolean }
   | { readonly kind: 'unproven'; readonly reason: UnprovenReason }
-)
+
+/** What one sign-in was issued, in memory only: the first half of a pair. */
+export interface SignInGeneration {
+  /** Candidate header name to value, per origin. */
+  readonly byOrigin: ReadonlyMap<string, ReadonlyMap<string, string>>
+  /** RFC 6238 time step of the code this sign-in submitted; null when it submitted none from a seed. */
+  readonly usedTotpStep: number | null
+}
+
+/** The earlier values a sign-in's headers are compared with; every name is lower-case. */
+export type HeaderComparison =
+  /** The sign-in right before this one: it says something about every header. */
+  | { readonly kind: 'pair'; readonly values: ReadonlyMap<string, string> }
+  /** The stored session: it knows only the headers it qualified and the companions it recorded. */
+  | {
+      readonly kind: 'held'
+      readonly values: ReadonlyMap<string, string>
+      readonly companions: ReadonlyMap<string, string>
+    }
 
 /** `401`, or a redirect to a login challenge (never a step-up, denial or picker page). */
 export function isAuthRefusal(status: number, headers: HeaderBag, url: string): boolean {
@@ -67,187 +109,286 @@ export function isAuthRefusal(status: number, headers: HeaderBag, url: string): 
 }
 
 type Entry = readonly [name: string, value: string]
+type HeaderClass =
+  | SessionHeader['basis']
+  | 'repeated'
+  /** Only one sign-in of the pair issued it: neither a credential nor known to repeat. */
+  | 'unpaired'
+  /** The stored session says nothing about this value: a second sign-in has to. */
+  | 'unknown'
+
+/** The order headers are left out in: a shared key in `Authorization` never outlives a token that signs in alone. */
+const ABLATION_ORDER = [
+  'unknown',
+  'unpaired',
+  'repeated',
+  'authorization_field',
+  'minted_per_sign_in',
+] as const satisfies readonly HeaderClass[]
+
+const accountOf = (identifier: string): string => identifier.trim().toLowerCase()
+
+function classify(
+  [name, value]: Entry,
+  { compared, identifier }: Pick<SessionHeaderProofInput, 'compared' | 'identifier'>,
+): HeaderClass {
+  const lower = name.toLowerCase()
+  // The identifier Kovo typed is not something the sign-in minted.
+  if (accountOf(value) === accountOf(identifier)) return 'repeated'
+  const earlier = compared.values.get(lower)
+  if (earlier !== undefined && earlier !== value) return 'minted_per_sign_in'
+  if (lower === 'authorization' && earlier === value) return 'authorization_field'
+  if (compared.kind === 'pair') return earlier === value ? 'repeated' : 'unpaired'
+  return compared.companions.get(lower) === value ? 'repeated' : 'unknown'
+}
+
+/** Below this many bytes a random value of the same shape could be somebody's real one. */
+const MIN_SAME_SHAPE_FORGERY_BYTES = 16
+/** Characters a format check tells apart: digits, hex letters and the other letters, in both cases. */
+const CHARACTER_RANGES: ReadonlyArray<readonly [first: string, last: string]> = [
+  ['0', '9'],
+  ['a', 'f'],
+  ['g', 'z'],
+  ['A', 'F'],
+  ['G', 'Z'],
+]
+
+/** A value nobody issued, in the shape of `value`, so an app that only checks the format still accepts it. */
+function forge([name, value]: Entry): Entry {
+  const secret =
+    (name.toLowerCase() === 'authorization' ? credentialRemainder(value) : null) ?? value
+  const scheme = value.slice(0, value.length - secret.length)
+  if (secret.length < MIN_SAME_SHAPE_FORGERY_BYTES)
+    return [name, `${scheme}kovo-forge-${randomUUID()}`]
+  const forged = [...secret].map(char => {
+    const range = CHARACTER_RANGES.find(([first, last]) => char >= first && char <= last)
+    if (range === undefined) return char
+    const [first, last] = range
+    return String.fromCharCode(randomInt(first.charCodeAt(0), last.charCodeAt(0) + 1))
+  })
+  return [name, scheme + forged.join('')]
+}
 
 interface Answer {
   readonly status: number
+  readonly ok: boolean
   readonly refused: boolean
-  readonly body: AnswerBody
 }
 
-/** One account's request on one witness, and how to replay it with other headers. */
-interface Witness {
-  readonly entries: readonly Entry[]
-  readonly account: string
-  readonly peers: readonly PeerIssuedHeaders[]
-  readonly own: Answer
-  readonly replay: (sent: readonly Entry[]) => Promise<Answer>
-}
+/** Replays one URL with exactly these headers; an answer is remembered unless `fresh` asks again. */
+type Ask = (
+  url: string,
+  sent: readonly Entry[],
+  options?: { readonly cookie?: string; readonly fresh?: true },
+) => Promise<Answer>
 
-/** Replay the request with `peer`'s values of `names`; null when the peer was not issued all of them. */
-async function swap(
-  { entries, replay }: Witness,
-  peer: PeerIssuedHeaders,
-  names: ReadonlySet<string>,
-): Promise<Answer | null> {
-  if ([...names].some(name => !peer.headers.has(name))) return null
-  return await replay(
-    entries.map(([name, value]) => [name, names.has(name) ? peer.headers.get(name)! : value]),
-  )
-}
-
-/**
- * Who a swapped request was signed in as; `peer` only when the answer repeats none of the `sent` peer values, nor what
- * one of them wraps: a selector behind a scheme is still a selector.
- */
-function callerOf(
-  { account, own }: Witness,
-  swapped: Answer,
-  peer: PeerIssuedHeaders,
-  sent: readonly string[],
-): 'own' | 'peer' | 'unread' {
-  if (!isHttp2xxStatus(swapped.status)) return 'unread'
-  const caller = signedInAs(own.body, swapped.body, account, peer.account)
-  return caller === 'peer' && sent.flatMap(secretForms).some(form => reflects(swapped.body, form))
-    ? 'unread'
-    : caller
-}
-
-/**
- * What another account's value of `name` does to this account's request. `credential`: it signs the other account in.
- * `context`: this account stays signed in. `refused`: the app takes no other account's value here. `unread`: no answer
- * says who is signed in, or no other account was issued the header.
- */
-async function switchesIdentity(
-  witness: Witness,
-  name: string,
-): Promise<'credential' | 'context' | 'refused' | 'unread'> {
-  let verdict: 'refused' | 'unread' | null = null
-  for (const peer of witness.peers) {
-    const swapped = await swap(witness, peer, new Set([name]))
-    if (swapped === null) continue
-    if (swapped.refused) {
-      verdict ??= 'refused'
-      continue
-    }
-    const caller = callerOf(witness, swapped, peer, [peer.headers.get(name)!])
-    if (caller === 'own') return 'context'
-    if (caller === 'peer') return 'credential'
-    verdict = 'unread'
-  }
-  return verdict ?? 'unread'
-}
-
-/**
- * Whether `bundle`, headers whose single swaps are all refused, is one credential (rule 6 of the module doc). A session
- * token bound to a project id is refused in every mix too, so without the account's own identifier in it a bundle stays
- * unproven. Every part must matter: with any one of them left behind, the other account's bundle is refused.
- */
-async function isBoundCredential(witness: Witness, bundle: readonly Entry[]): Promise<boolean> {
-  const names = new Set(bundle.map(([name]) => name))
-  const identifiers = bundle.filter(([, value]) => accountOf(value) === witness.account)
-  if (names.size < 2 || identifiers.length === 0) return false
-  for (const peer of witness.peers) {
-    if (identifiers.some(([name]) => accountOf(peer.headers.get(name) ?? '') !== peer.account))
-      continue
-    const swapped = await swap(witness, peer, names)
-    if (swapped === null) continue
-    // The account's own record names its identifier: only the other parts may not be repeated.
-    const sent = [...names].map(name => peer.headers.get(name)!)
-    const opaque = sent.filter(value => accountOf(value) !== peer.account)
-    if (callerOf(witness, swapped, peer, opaque) !== 'peer') continue
-    let bound = true
-    for (const name of names) {
-      const rest = await swap(witness, peer, new Set([...names].filter(other => other !== name)))
-      bound &&= rest?.refused === true
-    }
-    if (bound) return true
-  }
-  return false
-}
-
-/** Prove one origin's candidates (see the module doc). The first witness that admits a header decides. */
-export async function proveSessionHeaders(input: {
-  readonly deps: Pick<PersonaAuthStrategyDeps, 'assertCredentialTarget' | 'credentialFetch'>
+export interface SessionHeaderProofInput {
+  readonly deps: Pick<
+    PersonaAuthStrategyDeps,
+    'assertCredentialTarget' | 'credentialFetch' | 'timeoutMs'
+  >
   readonly candidates: SessionHeaderCandidates
+  readonly compared: HeaderComparison
   /** The identifier the persona signed in with. */
   readonly identifier: string
-  /** What this origin issued to the project's other accounts. */
-  readonly peers: readonly PeerIssuedHeaders[]
-  /** The operator's verify URL when it is on this origin: a witness after the ones the page itself sent. */
+  /** The operator's verify URL when it is on this origin: asked first. */
   readonly verifyUrl: string | null
+  /** Every `GET` the signed-in page was answered `2xx` on that may tell whether the cookies are a session. */
+  readonly pages: readonly string[]
+  /** The `Cookie` header the signed-in browser would send to a URL; null when it holds none for it. */
+  readonly cookieFor: (url: string) => string | null
   readonly scope: CredentialTargetScope
   readonly signal: AbortSignal | undefined
   readonly tenantId: string | null
-}): Promise<SessionHeaderProof> {
-  const { deps, candidates, verifyUrl, signal, tenantId } = input
+}
+
+function asker(input: SessionHeaderProofInput, signal: AbortSignal): Ask {
+  const { deps, scope, tenantId } = input
+  const known = new Map<string, Answer>()
+  return async (url, sent, { cookie, fresh } = {}) => {
+    const key = JSON.stringify([
+      url,
+      cookie ?? null,
+      [...sent].sort(([a], [b]) => (a < b ? -1 : 1)),
+    ])
+    const answered = fresh ? undefined : known.get(key)
+    if (answered !== undefined) return answered
+    const target = await deps.assertCredentialTarget(url, scope, 'Session header replay URL')
+    const headers = Object.fromEntries(cookie === undefined ? sent : [...sent, ['Cookie', cookie]])
+    const response = await deps.credentialFetch(
+      url,
+      { method: 'GET', headers, redirect: 'manual' },
+      target,
+      signal,
+      undefined,
+      tenantId,
+    )
+    await response.body?.cancel()
+    const { status } = response
+    const limit = rateLimitAnswer(status, response.headers, Date.now())
+    if (limit !== null)
+      throw new PersonaRateLimitedError(
+        describeRateLimit('The app', `GET ${sanitizedOriginPath(url) ?? 'a page'}`, limit),
+        limit.retryAfterSec,
+      )
+    const answer = {
+      status,
+      ok: isHttp2xxStatus(status),
+      refused: isAuthRefusal(status, Object.fromEntries(response.headers), url),
+    }
+    known.set(key, answer)
+    return answer
+  }
+}
+
+/**
+ * Whether the cookies sign the persona in at `url`: alone, or beside the candidates where those alone are refused. An
+ * app may answer a missing cookie session with a `403`; it proves the cookie matters here, never a header.
+ */
+async function cookieDecides(
+  ask: Ask,
+  url: string,
+  entries: readonly Entry[],
+  cookie: string,
+): Promise<boolean> {
+  if ((await ask(url, [], { cookie })).ok) {
+    const signedOut = await ask(url, [])
+    return signedOut.refused || signedOut.status === 403
+  }
+  if (entries.length === 0 || !(await ask(url, entries, { cookie })).ok) return false
+  return (await ask(url, entries)).refused
+}
+
+type Decision =
+  | Exclude<SessionHeaderProof, { kind: 'needs_second_sign_in' }>
+  | { readonly kind: 'compare' }
+
+/** What one witness URL proves (rules 1 to 6 of the module doc). */
+async function decide(ask: Ask, url: string, input: SessionHeaderProofInput): Promise<Decision> {
+  const { candidates, compared, cookieFor } = input
+  const undecided = (reason: UnprovenReason): Decision => ({ kind: 'unproven', reason })
+  const classes = new Map([...candidates.headers].map(e => [e[0], classify(e, input)] as const))
+  const classOf = ([name]: Entry): HeaderClass => classes.get(name) ?? 'unknown'
+  const entries: readonly Entry[] = ABLATION_ORDER.flatMap(wanted =>
+    [...candidates.headers].filter(entry => classOf(entry) === wanted),
+  )
+  if (!(await ask(url, entries)).ok) return undecided('no_private_witness')
+  const cookie = cookieFor(url)
+  const nothingKnown = entries.every(entry => classOf(entry) === 'unknown')
+  if ((cookie !== null || nothingKnown) && !(await ask(url, [])).refused)
+    return undecided('no_private_witness')
+  if (cookie !== null && (await ask(url, [], { cookie })).ok) return { kind: 'cookie_session' }
+  if (nothingKnown) return { kind: 'compare' }
+
+  let kept = entries
+  const gates = new Set<string>()
+  for (const entry of entries) {
+    const rest = kept.filter(other => other !== entry)
+    const without = await ask(url, rest)
+    if (without.ok) kept = rest
+    else if (without.refused) gates.add(entry[0])
+  }
+  const required = kept.filter(([name]) => gates.has(name))
+  if (required.some(entry => classOf(entry) === 'unknown')) return { kind: 'compare' }
+  const credential = required.flatMap((entry): SessionHeader[] => {
+    const basis = classOf(entry)
+    if (basis !== 'minted_per_sign_in' && basis !== 'authorization_field') return []
+    return [{ name: entry[0], value: entry[1], basis } as SessionHeader]
+  })
+  const [head, ...tail] = credential
+  if (head === undefined)
+    return undecided(required.length > 0 ? 'repeated_value' : 'no_private_witness')
+  // The session is proven only with this header beside it, and nothing says yet what it is.
+  if (kept.some(entry => classOf(entry) === 'unknown')) return { kind: 'compare' }
+
+  /** The kept headers with one of them replaced. */
+  const keptWith = ([name, value]: Entry) =>
+    ask(
+      url,
+      kept.map(entry => (entry[0] === name ? [name, value] : entry)),
+    )
+  for (const { name, value } of credential)
+    if (!(await keptWith(forge([name, value]))).refused) return undecided('not_verified')
+
+  // A stored session qualified its headers together once already.
+  if (credential.length > 1 && compared.kind === 'pair')
+    for (const { name, value } of credential) {
+      const before = compared.values.get(name.toLowerCase())
+      if (before === undefined || before === value) continue
+      if (!(await keptWith([name, before])).refused) return undecided('independent_parts')
+    }
+
+  const isCredential = ([name]: Entry) => credential.some(header => header.name === name)
   const account = accountOf(input.identifier)
-  const peers = input.peers.filter(peer => peer.account !== account)
-  const context = sharedHeaderNames({ account, headers: candidates.headers }, peers)
-  const witnesses = new Set([...candidates.witnesses, ...(verifyUrl === null ? [] : [verifyUrl])])
-  const entries: readonly Entry[] = [...candidates.headers]
-  if (!peers.some(({ headers }) => entries.some(([name]) => headers.has(name))))
-    return { kind: 'unproven', reason: 'no_peer', context }
-  const replayOn =
-    (url: string) =>
-    async (sent: readonly Entry[]): Promise<Answer> => {
-      const target = await deps.assertCredentialTarget(
-        url,
-        input.scope,
-        'Session header replay URL',
-      )
-      const response = await deps.credentialFetch(
-        url,
-        { method: 'GET', headers: Object.fromEntries(sent), redirect: 'manual' },
-        target,
-        signal,
-        undefined,
-        tenantId,
-      )
-      const { status } = response
-      return {
-        status,
-        refused: isAuthRefusal(status, Object.fromEntries(response.headers), url),
-        body: readAnswerBody(await response.text()),
-      }
-    }
-  const decide = async (url: string): Promise<ReadonlyMap<string, string> | UnprovenReason> => {
-    const replay = replayOn(url)
-    const own = await replay(entries)
-    if (!isHttp2xxStatus(own.status)) return 'not_sufficient_alone'
-    if (!namesCaller(own.body, account)) return 'identity_unread'
-    const necessary: Entry[] = []
-    for (const entry of entries)
-      if ((await replay(entries.filter(other => other !== entry))).refused) necessary.push(entry)
-    if (necessary.length === 0) return 'not_necessary'
-    if (necessary.length < entries.length && (await replay(necessary)).refused)
-      return 'not_sufficient_alone'
-    const left = necessary.filter(([name]) => !context.has(name))
-    if (left.length === 0) return 'tenant_context'
-    const witness: Witness = { entries, account, peers, own, replay }
-    const verdicts = { credential: [], context: [], refused: [], unread: [] } as Record<
-      Awaited<ReturnType<typeof switchesIdentity>>,
-      Entry[]
-    >
-    for (const entry of left) verdicts[await switchesIdentity(witness, entry[0])].push(entry)
-    const { credential, refused } = verdicts
-    const admitted =
-      credential.length === 0 && (await isBoundCredential(witness, refused)) ? refused : credential
-    // A token leaves the answer unchanged too where the page describes the selected tenant: a header is context only
-    // on a page that follows who is signed in.
-    if (admitted.length > 0) for (const [name] of verdicts.context) context.add(name)
-    return admitted.length > 0 ? new Map(admitted) : 'identity_unread'
+  const identifier: Entry[] = []
+  for (const entry of required)
+    if (classOf(entry) === 'repeated' && accountOf(entry[1]) === account)
+      if ((await keptWith(forge(entry))).refused) identifier.push(entry)
+  const others = kept.filter(entry => !isCredential(entry))
+
+  const alive = await ask(url, kept, { fresh: true })
+  if (!alive.ok || !(await ask(url, others)).refused) return undecided('unstable')
+  return {
+    kind: 'proven',
+    credential: [head, ...tail],
+    identifier: new Map(identifier),
+    companions: new Map(
+      others.filter(entry => classOf(entry) === 'repeated' && !identifier.includes(entry)),
+    ),
   }
-  let reason: UnprovenReason = 'no_witness'
-  for (const url of witnesses) {
+}
+
+type PairProof = Exclude<SessionHeaderProof, { kind: 'needs_second_sign_in' }>
+
+/**
+ * Prove one origin's candidates (see the module doc) within one step budget (`deps.timeoutMs`). The first witness that
+ * decides wins. With both halves of a pair at hand it never asks for another sign-in.
+ */
+export function proveSessionHeaders(
+  input: SessionHeaderProofInput & { readonly compared: { readonly kind: 'pair' } },
+): Promise<PairProof>
+export function proveSessionHeaders(input: SessionHeaderProofInput): Promise<SessionHeaderProof>
+export async function proveSessionHeaders(
+  input: SessionHeaderProofInput,
+): Promise<SessionHeaderProof> {
+  const { deps, candidates, verifyUrl, signal } = input
+  const deadline = AbortSignal.timeout(deps.timeoutMs)
+  const ask = asker(input, signal ? AbortSignal.any([signal, deadline]) : deadline)
+  const entries = [...candidates.headers]
+  const witnesses = new Set([...(verifyUrl === null ? [] : [verifyUrl]), ...candidates.witnesses])
+  let unproven: Extract<Decision, { kind: 'unproven' }> = {
+    ...{ kind: 'unproven', reason: 'no_private_witness' },
+  }
+  /** `step`'s outcome; null when its replays failed. A stopped or throttled sign-in stays stopped. */
+  const attempt = async <T>(step: () => Promise<T>): Promise<T | null> => {
+    if (deadline.aborted) return null
     try {
-      const decided = await decide(url)
-      if (typeof decided !== 'string') return { kind: 'proven', headers: decided, context }
-      reason = decided
+      return await step()
     } catch (error) {
-      // A stopped sign-in stays stopped; any other failed replay proves nothing (the caller logs the reason).
-      if (error instanceof KillSwitchTrippedError || signal?.aborted) throw error
-      reason = 'replay_failed'
+      if (error instanceof KillSwitchTrippedError || error instanceof PersonaRateLimitedError)
+        throw error
+      if (signal?.aborted) throw error
+      if (unproven.reason === 'no_private_witness')
+        unproven = { ...unproven, reason: 'replay_failed' }
+      return null
     }
   }
-  return { kind: 'unproven', reason, context }
+  const cookieStands = async (): Promise<boolean> => {
+    for (const url of new Set([...witnesses, ...input.pages])) {
+      const cookie = input.cookieFor(url)
+      if (cookie === null) continue
+      const own = witnesses.has(url) ? entries : []
+      if (await attempt(() => cookieDecides(ask, url, own, cookie))) return true
+    }
+    return false
+  }
+  for (const url of witnesses) {
+    const decided = await attempt(() => decide(ask, url, input))
+    if (decided === null) continue
+    if (decided.kind === 'compare')
+      return { kind: 'needs_second_sign_in', cookieStands: await cookieStands() }
+    if (decided.kind !== 'unproven') return decided
+    if (decided.reason !== 'no_private_witness') unproven = decided
+  }
+  return (await cookieStands()) ? { kind: 'cookie_session' } : unproven
 }

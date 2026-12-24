@@ -35,6 +35,7 @@ function step(overrides: Partial<ImpactStep> & Pick<ImpactStep, 'id'>): ImpactSt
     arm: 'probe',
     method: 'GET',
     route: '/api/orders/ord-1',
+    pathAndQuery: overrides.route ?? '/api/orders/ord-1', // c60-dcb4c49ebf: production steps always carry their recorded target (`HostFactLog.toImpactStep`).
     status: 200,
     actor: viewerA,
     ...overrides,

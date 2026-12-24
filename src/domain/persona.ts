@@ -80,6 +80,13 @@ const personaVerifyPathSchema = z
   )
   .optional()
 
+/** A provider the lab's sign-in fake plays (`signIn` in `.kovo/lab.json`; `SignInKind` in `packages/cli/src/lab-idp.mjs`). */
+const labIdpKinds = ['google', 'microsoft', 'oidc'] as const
+export type LabIdpKind = (typeof labIdpKinds)[number]
+
+/** The name a login persona types into the sign-in field. */
+const personaSignInNames = ['email', 'username'] as const
+
 const personaLoginConfigFields = z.object({
   adapter: z.preprocess(
     raw => canonicalPersonaLoginAdapter(raw) ?? raw,
@@ -91,6 +98,12 @@ const personaLoginConfigFields = z.object({
     .max(320)
     .transform(v => v || undefined)
     .optional(),
+  // What `email` holds: some apps sign in by username (absent on a persona stored before: see `personaSignsInWith`).
+  signInWith: z.enum(personaSignInNames).optional(),
+  // `sso`: the account signs in through the lab's sign-in provider, so Kovo follows the sign-in page's control that leads
+  // there and never fills in a password form the page also has. A provider's name: only the control that leads to that one.
+  // Absent: Kovo uses what the sign-in page offers.
+  signInVia: z.enum(['sso', ...labIdpKinds]).optional(),
   loginUrl: personaLoginUrl.optional(),
   emailField: z.string().trim().min(1).max(64).optional(),
   passwordField: z.string().trim().min(1).max(64).optional(),
@@ -128,8 +141,26 @@ export const personaLoginConfigSchema = personaLoginConfigFields.superRefine((va
       message: 'Email is required for password-based login adapters.',
     })
   }
+  if (val.signInVia !== undefined && val.adapter !== 'browser_session') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['signInVia'],
+      message: 'Only a browser sign-in can go through the lab sign-in provider.',
+    })
+  }
 })
 export type PersonaLoginConfig = z.output<typeof personaLoginConfigSchema>
+
+/**
+ * Whether `email` holds an email address or a username. A persona stored without the kind (added with a username in
+ * `--email`, or in the dashboard) signs in by email only when the name has the `@` every email address has. The CLI
+ * reads stored personas the same way (`packages/cli/src/persona-scan.mjs`).
+ */
+export function personaSignsInWith(
+  config: Pick<PersonaLoginConfig, 'email' | 'signInWith'>,
+): (typeof personaSignInNames)[number] {
+  return config.signInWith ?? (config.email?.includes('@') ? 'email' : 'username')
+}
 
 /**
  * Persona edit payload: an omitted key keeps the stored value, an explicit `null` (or an empty email) clears it.

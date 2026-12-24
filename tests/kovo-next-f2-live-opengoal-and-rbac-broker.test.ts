@@ -43,7 +43,7 @@ import {
   settlementTacticTableOf,
 } from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
 import type { CausalArm } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
-import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
 import { brokerControlFirstWriteArms } from '../src/server/verify/coding-prove/prove-control-first-arms.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { PreProbeHop } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'
@@ -678,6 +678,7 @@ describe('(6) CONTROL_FIRST on an owner-canary round', () => {
       resolvedHeaders: { 'content-type': 'application/json' },
       resolvedBody: '{"archived":true}',
       resolvedWireBody: undefined,
+      usedHandles: new Set(),
     }
     await brokerControlFirstWriteArms(core, state, hop, { round: dispatch, control: dispatch })
     return { codes: sent.map(a => a.code), counters }
@@ -897,6 +898,7 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
         resolvedHeaders: req.headers ?? {},
         resolvedBody: req.body,
         resolvedWireBody: undefined,
+        usedHandles: new Set(),
       }
       await brokerControlFirstWriteArms(core, state, hop, { round: armSend, control: armSend })
       return send(persona, hop.method, url.pathname, json, req.role)

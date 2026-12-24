@@ -43,11 +43,8 @@ import {
 import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
 import { ExploreReplayLedger } from '../src/server/verify/coding-prove/wire-replay-matrix.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import {
-  selectUnprovedExploreLeads,
-  selectWireLeads,
-  type SealedKisRow,
-} from '../src/server/verify/leads/lead-admission.ts'
+import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
+import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import {
   captureCausalProofSnapshot,
   captureHeaderContractSnapshot,
@@ -524,7 +521,7 @@ const settle = (ledger: SwarmRouteLedger, oracle: string, opId: string, confirme
   )
 const matrixRow = (verdict: ExploreAutoMatrixRow['verdict']): ExploreAutoMatrixRow => ({
   owner: 'principal_a',
-  replay: { trigger: 'canary_bytes' },
+  replay: { trigger: 'canary_bytes', headers: {} },
   url: `${ORIGIN}/api/docs/5`,
   endpoint: `GET ${ORIGIN}/api/docs/:id`,
   verdict,

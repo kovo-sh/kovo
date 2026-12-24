@@ -27,6 +27,7 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
+import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const SIGNAL = (): AbortSignal => AbortSignal.timeout(4_000)
@@ -62,6 +63,7 @@ function exploreLab(forkable: boolean) {
             forkId: 'fork-1',
             origin: 'http://127.0.0.1:41001',
             fsSentinel: { kind: 'not_mounted' },
+            dbSnapshots: NO_FORK_DB,
             dispose: async () => {},
           },
         }
@@ -224,6 +226,7 @@ describe('lab fork run state: a claimed standby launch that fails is retried col
     const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
       s0: new S0Ledger(),
       originOf: () => 'http://127.0.0.1:3000',
+      primaryIdOf: () => undefined,
       label: 'lab fork',
       now: () => performance.now(),
       start: async (runId, signal) => {
@@ -233,6 +236,7 @@ describe('lab fork run state: a claimed standby launch that fails is retried col
       exec,
       survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: 'template' }),
+      forkMemoryBytes: () => 1024 ** 3,
       launch: async runId => {
         const at = ++count.launches
         if (at === 1) await gate.promise
@@ -317,7 +321,9 @@ describe('fork checkout failure: the whole cause chain is persisted, redacted', 
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
     })
     await host.runExploreScript({ script: `await kovo.http('alice', '/a')` })
-    assert.equal(persisted.length, 1)
+    // The checkout is re-issued once: each attempt persists its own cause.
+    assert.equal(persisted.length, 2)
+    assert.equal(persisted[1], persisted[0])
     assert.match(
       persisted[0]!,
       /^checkout failed: standby refill failed \(cause: connect .*@db:5432\/x refused\)$/,

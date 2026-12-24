@@ -260,7 +260,7 @@ export interface SwarmWaitResult {
   readonly openLeadCount: number
   /** Only the lead notes posted since the previous `wait()` that no Root turn has read (`boardLeadRows`, board order). */
   readonly openLeads: readonly OpenBoardLead[]
-  /** Untouched-surface names (`slots: 'idle'`) or busy-slot live write-sibling gaps; `null`: nothing to name. */
+  /** Untouched-surface names (`slots: 'idle' | 'solo'`) or busy-slot gaps and rejects; `null`: nothing to name. */
   readonly idleSurface: RootIdleSurfaceFacts | null
 }
 
@@ -278,6 +278,8 @@ export interface SwarmWorkerPoolOptions {
   readonly signal: AbortSignal
   /** Shared run turn admission (abort + USD budget + deadline + operator turn budget). */
   readonly admitTurn: () => boolean
+  /** The run stop gate's pure admission read (`RunStopGate.admits()`); never trips. */
+  readonly admitsWork: () => boolean
   readonly budgetUsd: number
   /** The run's live deadline (`null`: none): re-read per heartbeat / launch, it moves with credited provider stalls. */
   readonly deadlineMs: () => number | null
@@ -434,9 +436,9 @@ export class SwarmWorkerPool {
     }
     if (result.idleSurface !== null)
       this.o.counter(
-        result.idleSurface.slots === 'idle'
-          ? 'root.wait_idle_surface_facts'
-          : 'root.wait_busy_write_sibling_facts',
+        result.idleSurface.slots === 'busy'
+          ? 'root.wait_busy_write_sibling_facts'
+          : 'root.wait_idle_surface_facts',
       )
     const text = JSON.stringify(result, null, 1)
     return { text, reports: result.reports.length, openLeads: result.openLeads.length }
@@ -596,6 +598,7 @@ export class SwarmWorkerPool {
         ...(workspace ? { workspace } : { hostPlane: hostOnlyPlaneOf(o.scratchRoot) }),
         signal: w.signal,
         admitTurn: o.admitTurn,
+        admitsWork: o.admitsWork,
         budgetUsd: o.budgetUsd,
         deadlineMs: o.deadlineMs,
         contextWindow: o.contextWindow,

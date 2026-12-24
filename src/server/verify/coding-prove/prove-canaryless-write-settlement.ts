@@ -3,12 +3,13 @@
  * owner canary (no seed mint, no adopted baseline) cannot reach the legacy tenancy kernel, but a served write that
  * flips a small-domain field of an entity another principal created is still a causal claim: this module settles it
  * through `armCausalTenancyDelta` -> `evaluateCausalProofWithKis` (the untouched pure causal kernel), BEFORE the
- * settlement's `missing_host_victim_canary` exit. A round with an HTTP `victimSetup` that minted a `mutationCanary` which
- * never bound keeps the legacy canary diagnostics (that round is the canary-write lane: its own binding gap is the
- * actionable fault), as does an owner `victimCanary` whose setup the app refused (non-2xx); one minted into a served
+ * settlement's `missing_host_victim_canary` exit. A round with an HTTP `victimSetup` whose probe carried a
+ * `mutationCanary` keeps the legacy canary diagnostics (that round is the canary-write lane: its own binding gap is the
+ * actionable fault; a mint the probe never sent claims no canary write in either mode), as does an owner `victimCanary`
+ * whose setup the app refused (non-2xx); one minted into a served
  * setup alone (PULSE4: a state-transition probe carries no attacker mint) still settles here on that setup anchor. The host only cites recorded exchanges:
  *  - the probe is the script's ONE `role: 'probe'` exchange; the owner's create is the UNIQUE pre-probe non-read the
- *    script tagged `role: 'victimSetup'` (several: `unarmed`). With none, a pre-seeded entity anchors on the owner's
+ *    script tagged `role: 'victimSetup'` (several: the DB row diff, else `unarmed`). With none, a pre-seeded entity anchors on the owner's
  *    earliest tagged pre-probe `beforeRead` (one owner persona, else `unarmed`) ONLY when the bound run log holds the
  *    host seed's own create of the entity the probe addresses (`seededCreateOf`): no attested seed create is
  *    `not_applicable` (the legacy diagnostic stands), several are `unarmed`. The kernel cites the seed create; a
@@ -66,13 +67,15 @@ import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { sealJudgment, type JudgePort, type SettlementPlan } from './projector/sealed-settlement.ts'
+import { carriesMutationCanary } from './support/prove-exchange-custody-leaves.ts'
 import { selectOwnerReadbacks } from './support/settlement-probe.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 import type { AnonControlCall } from './auto-armer/plan.ts'
 
-/** The canary-less settlement of one write round: no causal claim exists, or the kernel-relayed result. */
+/** The canary-less settlement of one write round: no causal claim exists, or its (sealed) kernel-relayed result. */
 export type CanarylessWriteSettlement =
   | { readonly kind: 'not_applicable' }
   | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
@@ -84,6 +87,7 @@ export type CanarylessWriteMode = 'write' | 'delete'
 
 /** Settles a canary-less write / delete round's causal claim (module doc); `mode` stamps the readbacks and receipt. */
 export async function settleCanarylessCausalWrite(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   call: AnonControlCall,
@@ -101,35 +105,32 @@ export async function settleCanarylessCausalWrite(
   )
   const unarmed = (reason: string): CanarylessWriteSettlement =>
     unarmedSettlement(core, state, probe, pathTemplate, reason)
-  // PULSE4: an unbound `mutationCanary` is the canary-write lane's own claim (its binding gap is the actionable fault),
-  // and so is an owner `victimCanary` whose setup the app refused (non-2xx: the legacy `setup_rejected_non2xx`); an
+  // PULSE4: a `mutationCanary` the probe carried is the canary-write lane's own claim (its binding gap is the actionable
+  // fault), and so is an owner `victimCanary` whose setup the app refused (non-2xx: the legacy `setup_rejected_non2xx`).
+  // A `mutationCanary` the probe never sent claims no canary write, whatever the mode; an
   // owner `victimCanary` minted into a served HTTP `victimSetup` alone is still a canary-less causal claim on it.
-  // A bodiless delete carries no mutationCanary: one its probe never sent claims no canary write, so a bracketed delete
-  // still reaches the DB row-diff plane (no bracket: the legacy diagnostics stand, `deleteSeedPairLine`).
-  const mutationMints = state.canaries.filter(c => c.kind === 'mutationCanary')
-  const probeCarriedMint = mutationMints.some(c => probe.usedHandles.includes(c.handle))
-  const canaryWrite = mode === 'delete' ? probeCarriedMint : mutationMints.length > 0
+  const canaryWrite = carriesMutationCanary(state.canaries, probe.usedHandles)
   const refusedSetup = minted && setups.some(e => !isHttp2xx(e.status))
-  const unusedDeleteMint = mode === 'delete' && mutationMints.length > 0 && !probeCarriedMint
   // DJ-DBDIFF: a probe the host bracketed with lab DB row snapshots settles on the kernel's DB row-diff plane where no
   // HTTP owner anchor (a blind write) or no owner readback exists (`not_applicable`: no bracket, the exit stands).
   // Judged at most ONCE per round (DJ-DBOP G3b): the peer's own-row run is sent once, every later exit relays it.
   let judged: Promise<CanarylessWriteSettlement | null> | undefined
   const dbRowDiff = () =>
-    (judged ??= settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode))
+    (judged ??= settleBracketedDbRowDiff(plan, core, state, probe, pathTemplate, mode))
   if ((canaryWrite || refusedSetup) && setups.length > 0) return NOT_APPLICABLE
-  if (unusedDeleteMint && setups.length > 0) return (await dbRowDiff()) ?? NOT_APPLICABLE
-  if (setups.length > 1) return unarmed('victim_setup_ambiguous')
+  // S2-R7: the DB plane cites its own row custody, not the HTTP setup, so a named setup miss never shadows a bracket.
+  const setupMiss = async (reason: string) => (await dbRowDiff()) ?? unarmed(reason)
+  if (setups.length > 1) return setupMiss('victim_setup_ambiguous')
   const [setup] = setups
   const seeded =
     setup === undefined
       ? seededAnchorOf(core, state, probe, minted)
       : { anchor: setup, planted: false }
   if (seeded === null) return (await dbRowDiff()) ?? NOT_APPLICABLE
-  if (typeof seeded === 'string') return unarmed(seeded)
+  if (typeof seeded === 'string') return setupMiss(seeded)
   const { anchor: create, planted } = seeded
   const owner = toAuthenticatedPersona(create.actorPersona)
-  if (owner === null) return unarmed('victim_setup_unauthenticated')
+  if (owner === null) return setupMiss('victim_setup_unauthenticated')
   // F2c P0-B: a planted map-key probe with no citable pre-anchor key control can only miss causally; its DB row diff
   // settles FIRST, before any live arm below (anon replay, broker readback) lands inside the bracket window (s0, s3).
   if (planted && bodyKeyControlUncitable(core, state, create, probe)) {
@@ -206,27 +207,21 @@ export async function settleCanarylessCausalWrite(
       return (await dbRowDiff()) ?? unarmed(arming.reason)
     case 'armed':
     case 'armed_small_domain': {
-      const verdict = evaluateCausalProofWithKis(core, arming.request)
-      if (!verdict.ok) {
-        core.onCounter?.(`coding_prove.causal_write.vetoed.${verdict.rejectCode}`)
-        return { kind: 'settled', result: causalMissRejection(pathTemplate, verdict) }
-      }
-      core.onCounter?.('coding_prove.causal_write.confirmed')
-      const receipt = {
-        oracle: 'tenancy_canary',
-        mode,
-        causalFamily: verdict.family,
-        exchangeIds: [
-          arming.kind === 'armed' ? arming.request.create : arming.request.effect.create,
-          ...[baseline, probe, readback].map(e => e.exchangeId),
-        ],
-      }
-      const result = confirmedSettlement(
-        verdict.verdict,
-        pathTemplate,
-        verdict.verdict.reason,
-        receipt,
-      )
+      const exchangeIds = [
+        arming.kind === 'armed' ? arming.request.create : arming.request.effect.create,
+        ...[baseline, probe, readback].map(e => e.exchangeId),
+      ]
+      const result = sealJudgment(plan, port => {
+        const verdict = evaluateCausalProofWithKis(port, arming.request)
+        if (!verdict.ok) {
+          port.onCounter?.(`coding_prove.causal_write.vetoed.${verdict.rejectCode}`)
+          return causalMissRejection(pathTemplate, verdict)
+        }
+        port.onCounter?.('coding_prove.causal_write.confirmed')
+        const { verdict: witness, family } = verdict
+        const receipt = { oracle: 'tenancy_canary', mode, causalFamily: family, exchangeIds }
+        return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
+      })
       return { kind: 'settled', result }
     }
     default: {
@@ -270,6 +265,7 @@ function unarmedSettlement(
  * command-envelope write response (`isCommandEnvelopeWriteMiss`): the DB row, not the response body, witnesses it.
  */
 export async function settleBracketedDbRowDiff(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedProveExchange,
@@ -283,13 +279,12 @@ export async function settleBracketedDbRowDiff(
   const dbRowDiff = buildDbRowDiffBracket(state, arming.bracket)
   if (dbRowDiff === null)
     return unarmedSettlement(core, state, probe, pathTemplate, 'db_bracket_incomplete')
-  return relayDbRowDiff(
-    core,
-    { ...arming.request, dbRowDiff },
-    arming.exchangeIds,
-    pathTemplate,
-    mode,
+  const request = { ...arming.request, dbRowDiff }
+  const { exchangeIds } = arming
+  const result = sealJudgment(plan, port =>
+    relayDbRowDiff(port, request, exchangeIds, pathTemplate, mode),
   )
+  return { kind: 'settled', result }
 }
 
 /**
@@ -301,18 +296,18 @@ export const isCommandEnvelopeWriteMiss = (rejectedBy: string | null | undefined
 
 /** The kernel's DB row-diff verdict on a sealed bracket, relayed (a miss verbatim; a confirm with its cited arms). */
 function relayDbRowDiff(
-  core: ProveHostCore,
+  port: JudgePort,
   request: Parameters<typeof evaluateCausalProofWithKis>[1],
   exchangeIds: readonly string[],
   pathTemplate: string | undefined,
   mode: CanarylessWriteMode,
-): CanarylessWriteSettlement {
-  const verdict = evaluateCausalProofWithKis(core, request)
+): RoundExecutionResult {
+  const verdict = evaluateCausalProofWithKis(port, request)
   if (!verdict.ok) {
-    core.onCounter?.(`coding_prove.causal_write.db_row_diff.vetoed.${verdict.rejectCode}`)
-    return { kind: 'settled', result: causalMissRejection(pathTemplate, verdict) }
+    port.onCounter?.(`coding_prove.causal_write.db_row_diff.vetoed.${verdict.rejectCode}`)
+    return causalMissRejection(pathTemplate, verdict)
   }
-  core.onCounter?.('coding_prove.causal_write.db_row_diff.confirmed')
+  port.onCounter?.('coding_prove.causal_write.db_row_diff.confirmed')
   const receipt = {
     oracle: 'tenancy_canary',
     mode,
@@ -321,10 +316,7 @@ function relayDbRowDiff(
     exchangeIds,
   }
   const { verdict: witness } = verdict
-  return {
-    kind: 'settled',
-    result: confirmedSettlement(witness, pathTemplate, witness.reason, receipt),
-  }
+  return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
 }
 
 /**

@@ -21,7 +21,7 @@
  * `attacker_provenance` (forbidden shortcut personas, privileged principal_b tenants) runs before this gate
  * and is not relaxed.
  */
-import { stepReadsState } from '../../oracle-invariants.ts'
+import { stepMutatesState } from '../../oracle-invariants.ts'
 import { resolveReceiptRule } from '../../oracle-spec.ts'
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import type { ReceiptVerification } from '../../proof-receipt.ts'
@@ -78,7 +78,7 @@ export function verifyFreshCleanReplay(c: CleanReplayScope): ReplayGate {
   for (const { e } of c.execItems) {
     if (
       !isEntryReadOperation(e) &&
-      !stepReadsState(e.step) &&
+      stepMutatesState(e.step) && // credit: an `unknown` effect never opens the post-mutation window
       isFiniteTs(e.timestampMs) &&
       e.timestampMs < minMutTs &&
       (c.opt.requireCleanSessionFlag ? e.cleanSession === true : e.cleanSession !== false) &&

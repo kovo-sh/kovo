@@ -144,12 +144,14 @@ async function bootedRun(
     primaryContainer: PRIMARY,
     primaryData: { kind: 'none' },
     proxyDir,
+    services: [],
     liveOrigin: 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
   const router = new LabForkRouter({
+    watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
     exec,

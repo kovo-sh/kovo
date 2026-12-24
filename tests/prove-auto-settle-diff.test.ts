@@ -248,6 +248,8 @@ describe('kovo.diff setup: the owner canary planting write maps onto victimSetup
       view: recorded => recorded.exchangeId,
       isOwnerCanary: handle => owned.has(handle),
       afterControl: async () => {},
+      observesBeforeProbe: () => true,
+      afterProbe: async () => {},
       record: call => void records.push(call),
       crossSite: { kind: 'none' },
     })
@@ -386,6 +388,7 @@ describe('worker: every kovo.diff reading renders raw facts; the host never runs
       scratchDir,
       signal: new AbortController().signal,
       admitTurn: () => true,
+      admitsWork: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,

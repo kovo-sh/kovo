@@ -7,10 +7,12 @@
  * or `--without` answer from a partial graph names the graph's gaps (`coverage.ts`).
  */
 import { existsSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { constants, DatabaseSync } from 'node:sqlite'
-import { resolveCodeGraphSqlBudgets } from '../../core/budgets/run-safety-budgets-code-graph.ts'
+import {
+  type CodeGraphSqlBudgets,
+  resolveCodeGraphSqlBudgets,
+} from '../../core/budgets/run-safety-budgets-code-graph.ts'
 import { codeGraphGaps, codeGraphSkipOf } from './coverage.ts'
 import { tierToRank } from './grammar-fields.ts'
 import { renderOverview } from './overview.ts'
@@ -25,7 +27,7 @@ import {
   type DefRow,
 } from './query-session.ts'
 import { CODE_GRAPH_SCHEMA_HINT, rowOf, rowsOf } from './schema.ts'
-import type { QueryOptions, QueryOutput } from './types.ts'
+import type { QueryOptions, QueryOutput, SpawnSqlChild } from './types.ts'
 
 const symbols: Cmd = (s, [target]) => {
   if (!target) return usage(s, 'symbols requires <name|Owner.name|dir/prefix|path:line|->')
@@ -61,12 +63,13 @@ const symbols: Cmd = (s, [target]) => {
   return 1
 }
 
-const file: Cmd = (s, [rel]) => {
-  if (!rel) return usage(s, 'file requires <relPath>')
+const file: Cmd = (s, [target]) => {
+  if (!target) return usage(s, 'file requires <relPath>')
+  const rel = s.graphPath(target)
   const fRow = s.db.prepare('SELECT id, path, parse_errors FROM files WHERE path = ?').get(rel)
   if (!fRow) {
     const skip = codeGraphSkipOf(s.db, rel)
-    s.err.push(`kovo-graph: file not indexed: ${rel}${skip === null ? '' : ` (${skip})`}`)
+    s.err.push(`kovo-graph: file not indexed: ${target}${skip === null ? '' : ` (${skip})`}`)
     return 1
   }
   const f = rowOf(fRow, { id: 'int', path: 'str', parse_errors: 'int' })
@@ -254,29 +257,43 @@ function moduleScopeCallers(s: QuerySession, targetIds: readonly number[], rank:
   })
 }
 
+/**
+ * Name every same-name call site the closure could not follow: ambiguous names (several defs), and unique names whose
+ * receiver or import did not resolve. The latter carry one sample site, since stdout may hold nothing else.
+ */
 function reportFrontier(s: QuerySession, up: boolean, seedJson: string): void {
   const stmt = up
     ? s.db.prepare(
-        `SELECT d.name AS callee, u.cnt AS n, count(*) AS cnt
+        `SELECT d.name AS callee, u.cnt AS n, count(*) AS cnt, min(f.path || ':' || c.line) AS site
            FROM defs d JOIN name_counts u ON u.name = d.name
-             AND u.owned = CASE WHEN d.owner IS NULL THEN 0 ELSE 1 END AND u.cnt > 1
-           JOIN calls c ON c.callee = d.name AND c.receiver_kind <> 'expr'
+             AND u.owned = CASE WHEN d.owner IS NULL THEN 0 ELSE 1 END
+             AND (u.cnt > 1 OR u.target_id = d.id)
+           JOIN calls c ON c.callee = d.name AND (c.receiver_kind <> 'expr' OR u.cnt = 1)
+           JOIN files f ON f.id = c.file_id
            WHERE d.id IN (SELECT value FROM json_each(?))
              AND NOT EXISTS (SELECT 1 FROM call_edges e WHERE e.call_id = c.id)
            GROUP BY d.name, u.cnt`,
       )
     : s.db.prepare(
-        `SELECT c.callee, u.cnt AS n, count(*) AS cnt
+        `SELECT c.callee, u.cnt AS n, count(*) AS cnt, min(f.path || ':' || c.line) AS site
            FROM calls c JOIN name_counts u ON u.name = c.callee
-             AND u.owned = CASE WHEN c.receiver_kind = 'none' THEN 0 ELSE 1 END AND u.cnt > 1
+             AND u.owned = CASE WHEN c.receiver_kind = 'none' THEN 0 ELSE 1 END
+           JOIN files f ON f.id = c.file_id
            WHERE c.caller_id IN (SELECT value FROM json_each(?)) AND c.receiver_kind <> 'expr'
              AND NOT EXISTS (SELECT 1 FROM call_edges e WHERE e.call_id = c.id)
            GROUP BY c.callee, u.cnt`,
       )
-  const skipped = rowsOf(stmt.all(seedJson), { callee: 'str', n: 'int', cnt: 'int' })
+  const skipped = rowsOf(stmt.all(seedJson), {
+    callee: 'str',
+    n: 'int',
+    cnt: 'int',
+    site: 'str',
+  })
   for (const x of skipped) {
     s.err.push(
-      `kovo-graph: not followed: ${x.cnt} unresolved ambiguous call(s) to '${x.callee}' (${x.n} defs)`,
+      x.n === 1
+        ? `kovo-graph: not followed: ${x.cnt} unresolved unique-name call(s) to '${x.callee}' (1 def; e.g. ${x.site})`
+        : `kovo-graph: not followed: ${x.cnt} unresolved ambiguous call(s) to '${x.callee}' (${x.n} defs)`,
     )
   }
 }
@@ -417,27 +434,74 @@ const path: Cmd = (s, [fromT, toT]) => {
 
 const SQL_CHILD = fileURLToPath(new URL('./sql-child.ts', import.meta.url))
 
+type SqlChildEnd =
+  | { readonly kind: 'time_ceiling' | 'output_ceiling' }
+  | {
+      readonly kind: 'exited'
+      readonly status: number | null
+      readonly signal: NodeJS.Signals | null
+      readonly stdout: string
+      readonly stderr: string
+    }
+
+/** Run one `sql-child.ts` query to its end or to the first ceiling it crosses (SIGKILL); rejects if it cannot run. */
+async function runSqlChild(
+  spawnChild: SpawnSqlChild,
+  input: string,
+  budgets: CodeGraphSqlBudgets,
+): Promise<SqlChildEnd> {
+  await using teardown = new AsyncDisposableStack()
+  const { child } = spawnChild(teardown, process.execPath, [SQL_CHILD], { stdio: 'pipe' })
+  let crossed: 'time_ceiling' | 'output_ceiling' | null = null
+  const kill = (ceiling: 'time_ceiling' | 'output_ceiling'): void => {
+    crossed ??= ceiling
+    child.kill('SIGKILL')
+  }
+  const timer = setTimeout(() => kill('time_ceiling'), budgets.timeoutMs)
+  teardown.defer(() => clearTimeout(timer))
+  const collect = (stream: NodeJS.ReadableStream | null): Buffer[] => {
+    const chunks: Buffer[] = []
+    let bytes = 0
+    stream?.on('data', (chunk: Buffer) => {
+      if (crossed) return
+      bytes += chunk.length
+      if (bytes > budgets.maxOutputBytes) return kill('output_ceiling')
+      chunks.push(chunk)
+    })
+    return chunks
+  }
+  const stdout = collect(child.stdout)
+  const stderr = collect(child.stderr)
+  return await new Promise<SqlChildEnd>((resolve, reject) => {
+    child.once('error', reject)
+    // EPIPE: the child ended before it read the request; its exit status and stderr say why.
+    child.stdin?.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code !== 'EPIPE') reject(err)
+    })
+    child.once('close', (status, signal) => {
+      if (crossed) return resolve({ kind: crossed })
+      const text = (chunks: Buffer[]): string => Buffer.concat(chunks).toString('utf8')
+      resolve({ kind: 'exited', status, signal, stdout: text(stdout), stderr: text(stderr) })
+    })
+    child.stdin?.end(input)
+  })
+}
+
 /**
- * `sql` is a raw passthrough a sandboxed worker can steer, so it never runs on the host event loop: one child process
- * per query, SIGKILLed past the registered time / byte ceilings (`run-safety-budgets-code-graph.ts`), fails closed.
+ * `sql` is a raw passthrough a sandboxed worker can steer, so it never runs on (or blocks) the host event loop: one
+ * child process per query, awaited, SIGKILLed past the registered time / byte ceilings
+ * (`run-safety-budgets-code-graph.ts`), fails closed.
  */
 const sqlAt =
   (dbPath: string): Cmd =>
-  (s, [q]) => {
+  async (s, [q]) => {
     if (!q) return usage(s, 'sql requires "<SELECT...>"')
     const budgets = resolveCodeGraphSqlBudgets()
-    const r = spawnSync(process.execPath, [SQL_CHILD], {
-      input: JSON.stringify({ dbPath, query: q, json: s.opts.json }),
-      encoding: 'utf8',
-      timeout: budgets.timeoutMs,
-      maxBuffer: budgets.maxOutputBytes,
-      killSignal: 'SIGKILL',
-      stdio: 'pipe',
-    })
-    const code = (r.error as NodeJS.ErrnoException | undefined)?.code
-    if (code === 'ETIMEDOUT' || code === 'ENOBUFS') {
+    const { json, spawnChild } = s.opts
+    const r = await runSqlChild(spawnChild, JSON.stringify({ dbPath, query: q, json }), budgets)
+    if (r.kind !== 'exited') {
       const ceiling =
-        code === 'ETIMEDOUT'
+        r.kind === 'time_ceiling'
           ? `time ceiling ${budgets.timeoutMs} ms`
           : `output ceiling ${budgets.maxOutputBytes} bytes`
       s.err.push(
@@ -445,7 +509,6 @@ const sqlAt =
       )
       return 1
     }
-    if (r.error) throw r.error
     if (r.status !== 0) {
       const detail = r.stderr.trimEnd() || `kovo-graph sql child exit ${r.status ?? r.signal}`
       s.err.push(detail, CODE_GRAPH_SCHEMA_HINT)
@@ -505,11 +568,11 @@ function reportGaps(s: QuerySession): void {
 }
 
 /** Run one read-only `kovo-graph` subcommand (`argv[0]`) against the graph at `dbPath`. */
-export function runCodeGraphQuery(
+export async function runCodeGraphQuery(
   dbPath: string,
   argv: readonly string[],
   opts: QueryOptions,
-): QueryOutput {
+): Promise<QueryOutput> {
   const [name = '', ...args] = argv
   const cmd = commandFor(name, dbPath)
   if (!cmd)
@@ -525,7 +588,7 @@ export function runCodeGraphQuery(
       action === constants.SQLITE_ATTACH ? constants.SQLITE_DENY : constants.SQLITE_OK,
     )
     const s = new QuerySession(db, opts)
-    const code = cmd(s, args)
+    const code = await cmd(s, args)
     if (restsOnAbsence(name, s, code)) reportGaps(s)
     return { code, stdout: s.out, stderr: s.err }
   } finally {

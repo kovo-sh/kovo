@@ -8,6 +8,7 @@
  * caching; large tool results spill before append; context overflow starts a fresh session from a checkpoint
  * (`worker-checkpoint.ts`: the conversation, its opening turn and the proactive + reactive overflow checkpoint).
  */
+import { SWARM_ROOT_EMPTY_RESPONSE_RESETS } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import { settleDeadlineMs } from '../../core/budgets/run-safety-budgets-deadline.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { settledOracleOf } from './prove-rejection-disposition.ts'
@@ -177,6 +178,8 @@ export interface MinimalWorkerOptions {
   readonly signal: AbortSignal
   /** Shared turn admission: `false` once the run's USD / turn budget refuses another LLM turn. */
   readonly admitTurn: () => boolean
+  /** The run stop gate's pure admission read (`RunStopGate.admits()`): `false` from its first trip on; never trips. */
+  readonly admitsWork: () => boolean
   /** Resolved model-profile context window in tokens (`resolveProfileContextWindow`); drives the overflow guard. */
   readonly contextWindow: number
   /** Registered window-scaled in-context bound for one tool result (`resolveToolOutputMaxBytes`). */
@@ -223,6 +226,7 @@ class MinimalCodingWorker {
   private proveSeq = 0
   /** Host progress meter; `null` when the engine bound no budget / deadline into this worker. */
   private readonly progress: TurnProgress | null
+  private emptyResets = 0 // fresh sessions the Root's spent empty-response retries opened
   private seenResets = 0 // the checkpoint reset whose resume facts were appended
   private rootFooter: RootFooterDeltaState = FRESH_ROOT_FOOTER // the Root's per-session footer baseline
   private readonly turnShape = new WorkerTurnShape()
@@ -236,7 +240,8 @@ class MinimalCodingWorker {
       this.scratch.stageKovoRun(await this.kovoRun(argv, stdin, origin), n => this.counter(n)),
     kovoBoard: (argv, stdin) => this.refuseAfterStop('kovo-board') ?? this.kovoBoard(argv, stdin),
     kovoGraph: (argv, stdin) =>
-      this.refuseAfterStop('kovo-graph') ?? runKovoGraphBuiltin(this.scratch.shared, argv, stdin),
+      this.refuseAfterStop('kovo-graph') ??
+      runKovoGraphBuiltin(this.scratch.shared, argv, stdin, this.swarmCounter),
     shell: async (...call) => this.refuseAfterStop('bash') ?? this.shell(...call),
     counter: name => this.counter(name),
   }
@@ -381,7 +386,8 @@ class MinimalCodingWorker {
           await session.append({ role: 'user', content: textOnly.notice }, { metadata })
           continue
         }
-        // A Root reply never ends the scan; a child's reply ends its session.
+        if (textOnly.kind === 'exhausted' && (await this.emptyResponseReset())) continue
+        // A Root reply never ends the scan; a child's second text-only reply ends its session.
         const notice = textOnly.kind === 'reply' ? role.narrationNotice(this.o.role) : null
         if (notice !== null) {
           await session.append({ role: 'user', content: notice }, { metadata: { narration: true } })
@@ -391,8 +397,15 @@ class MinimalCodingWorker {
           this.leads.finalReply(res.text) // persisted before the session ends
           // A note or confirmation landed while this reply was generated: the child reads it before it may exit.
           const late = await this.deliverBoardDelta()
-          if (late.some(e => e.kind !== 'lifecycle')) {
-            this.counter('board.read_before_finish')
+          const unread = late.some(e => e.kind !== 'lifecycle')
+          if (unread) this.counter('board.read_before_finish')
+          const warning = this.turnShape.endWarning()
+          if (warning !== null) {
+            this.counter('llm.text_only_warning')
+            const metadata = { textOnlyWarning: true }
+            await session.append({ role: 'user', content: warning }, { metadata })
+          }
+          if (unread || warning !== null) {
             this.turnShape.holdReply()
             continue
           }
@@ -408,6 +421,20 @@ class MinimalCodingWorker {
     const counts = { turns, toolCalls, spills, checkpointResets: session.checkpointResets }
     const summary = this.turnShape.exitSummary()
     return { workerId, area: o.area, ...counts, confirmed, stopReason, summary }
+  }
+
+  /**
+   * The Root's empty-glitch retries are spent: continue in a fresh checkpointed session instead of ending the scan, at
+   * most `SWARM_ROOT_EMPTY_RESPONSE_RESETS` times per run (`false`: settle as `empty_response`, as a child always does).
+   */
+  private async emptyResponseReset(): Promise<boolean> {
+    const { session } = this
+    if (this.o.role.kind !== 'root' || session.sessionTurns === 0) return false
+    if (this.emptyResets >= SWARM_ROOT_EMPTY_RESPONSE_RESETS) return false
+    this.emptyResets += 1
+    this.counter('checkpoint_reset.root_empty_response')
+    await session.checkpointAndReset()
+    return true
   }
 
   /** Append the role's unseen board events (one `user` message) and advance the session's board cursor. */
@@ -458,6 +485,7 @@ class MinimalCodingWorker {
     this.seenResets = this.session.checkpointResets
     const latestRound = this.exploreSeq > 0 ? `r${this.exploreSeq}` : null
     this.rootFooter = FRESH_ROOT_FOOTER
+    role.noteRoleFreshConversation(this.o.role)
     const content = renderCheckpointResumeFacts({ reset: this.seenResets, latestRound })
     await this.session.append(
       { role: 'user', content },
@@ -597,7 +625,7 @@ class MinimalCodingWorker {
         script,
         archive,
         ...(a.args ? { args: a.args } : {}),
-        autoMatrix: workerExploreAdmission(this.o), // each auto-matrix proof row: abort + deadline + USD
+        autoMatrix: workerExploreAdmission(this.o), // each auto-matrix proof row: session abort + run stop gate
       })
     } catch (err) {
       this.counter('kovo_run.error')

@@ -29,6 +29,8 @@ import type { PlantedRowRef } from '../prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo } from '../prove-host-core.ts'
 import { formattedDrawOf, type ProveCanaryFormat } from '../prove-mint-formats.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import { assertNever } from '../../../run-status.ts'
+import { isRedirectStatus } from '../../../boundary/egress/gateway-headers.ts'
 import { decodedRequestOf, isHttp2xx } from '../prove-request-targets.ts'
 
 /**
@@ -38,10 +40,13 @@ import { decodedRequestOf, isHttp2xx } from '../prove-request-targets.ts'
 export const proveOperationKeyOf = (ex: RecordedProveExchange): string =>
   decodedRequestOf(ex).operationKey
 
-/** A host canary mint (`kovo.mint('victimCanary' | 'mutationCanary')`) and its host-attributed owner. */
+/**
+ * A host canary mint and its host-attributed owner: `kovo.mint('victimCanary' | 'mutationCanary')`, or the host-only
+ * `prg_witness` canary of a P38 second owner create (`prove-prg-disjoint-witness.ts`; never a primary owner seed).
+ */
 export interface ProveCanaryMint {
   readonly handle: string
-  readonly kind: 'victimCanary' | 'mutationCanary'
+  readonly kind: 'victimCanary' | 'mutationCanary' | 'prg_witness'
   readonly plaintext: string
   /** `kovo.mint('victimCanary', { format })`: self-substituting strict-field secret (no kernel seed prefix). */
   readonly format?: ProveCanaryFormat
@@ -51,13 +56,33 @@ export interface ProveCanaryMint {
   ownerRole?: string | null
   mintedInExchangeId?: string
   mintedSeq?: number
+  /**
+   * `redirect`: {@link attributeCanaryMints} bound the mint provisionally to a 3xx (PRG) send, which a later accepted
+   * (2xx) send of the same owner canary supersedes; absent once an accepted send or an explicit `kovo.bind` owns it.
+   */
+  mintSettle?: 'redirect'
   /** A grant seed's host-attested DB-plant row (`PlantedSeedMarker.origin` custody); the kernel's last-resort object id. */
   plantedRow?: PlantedRowRef
 }
 
 /**
- * Provisionally bind owner canaries to authenticated non-probe senders whose exchange the target accepted (2xx): a
- * rejected setup write never owns a mint. Mutation mints wait for settlement's selected cross-tenant probe, so an
+ * The canary-write lane's one premise, in every mutating mode: a minted `mutationCanary` whose handle the probe's
+ * request carries (`usedHandles`). A mint the probe never sent claims no canary write.
+ */
+export const carriesMutationCanary = (
+  canaries: readonly ProveCanaryMint[],
+  usedHandles: Iterable<string>,
+): boolean => {
+  const used = new Set(usedHandles)
+  return canaries.some(c => c.kind === 'mutationCanary' && used.has(c.handle))
+}
+
+/**
+ * Provisionally bind owner canaries to authenticated non-probe senders whose exchange the target accepted (2xx) or
+ * settled by a redirect (a server-rendered Post-Redirect-Get create answers `302` / `303`): a rejected (4xx / 5xx)
+ * setup write never owns a mint. A redirect-settled binding stays provisional (`mintSettle: 'redirect'`): a later
+ * accepted send of the canary supersedes it, so a bounced first attempt never anchors a retried create. The kernel
+ * still judges every bound mint on the wire. Mutation mints wait for settlement's selected cross-tenant probe, so an
  * earlier setup send cannot claim them.
  */
 export function attributeCanaryMints(
@@ -76,15 +101,19 @@ export function attributeCanaryMints(
 ): void {
   const owner = toAuthenticatedPersona(sender.persona)
   if (!sender.authenticated || owner === null || !isNamedTenant(sender.tenant)) return
-  if (sender.status !== undefined && !isHttp2xx(sender.status)) return
+  const accepted = sender.status === undefined || isHttp2xx(sender.status)
+  if (!accepted && !isRedirectStatus(sender.status!)) return
   const used = new Set(usedHandles)
   for (const canary of canaries) {
-    if (!used.has(canary.handle) || canary.mintedInExchangeId) continue
+    const supersedes = accepted && canary.mintSettle === 'redirect'
+    if (!used.has(canary.handle) || (canary.mintedInExchangeId && !supersedes)) continue
     if (canary.kind === 'mutationCanary' || sender.roleTag === 'probe') continue
     canary.ownerPersona = owner
     canary.ownerTenant = sender.tenant
     canary.mintedInExchangeId = sender.exchangeId
     canary.mintedSeq = sender.seq
+    if (accepted) delete canary.mintSettle
+    else canary.mintSettle = 'redirect'
   }
 }
 
@@ -99,6 +128,22 @@ export interface OwnerBaselineBinding<E> {
   readonly ownerTenant: string
   /** CFVC: the host draw, exactly when the bound id IS a formatted mint's secret (an adopted id attests none). */
   readonly draw: MintRecordDraw
+}
+
+/**
+ * The kernel purpose of a round mint. A `prg_witness` is a second host-minted seed of the same owner: the kernel reads
+ * every owner `victim_seed` other than the claim's victim canary as a second-create witness token.
+ */
+function ledgerPurposeOf(kind: ProveCanaryMint['kind']): HostCanaryMintRecord['purpose'] {
+  switch (kind) {
+    case 'victimCanary':
+    case 'prg_witness':
+      return 'victim_seed'
+    case 'mutationCanary':
+      return 'attacker_mutation'
+    default:
+      return assertNever(kind, 'ProveCanaryMint.kind')
+  }
 }
 
 /**
@@ -118,7 +163,7 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
         canary: c.plaintext,
         ownerPersona: c.ownerPersona!,
         ownerTenant: c.ownerTenant!,
-        purpose: c.kind === 'victimCanary' ? 'victim_seed' : 'attacker_mutation',
+        purpose: ledgerPurposeOf(c.kind),
         ...(c.mintedInExchangeId ? { mintedInExchangeId: c.mintedInExchangeId } : {}),
         ...(c.mintedSeq !== undefined ? { mintedSeq: c.mintedSeq } : {}),
         ...(c.plantedRow ? { plantedRow: c.plantedRow } : {}),

@@ -4,6 +4,7 @@
  * and the host policy context: all sealed host custody (the fact log is the host's own signed record). Settled by
  * the untouched kernel and returned verbatim (no KIS codec captures this family yet). Data only.
  */
+import type { BoundKernel } from '../../../kernel/index.ts'
 import type { HostFactLog } from '../../../host-fact-log.ts'
 import type {
   TerminalOraclePointerRef,
@@ -18,7 +19,12 @@ interface TerminalInput {
   readonly policyContext: TerminalOraclePolicyContext
 }
 
-export const projector = defineGraphProjector<'terminal', TerminalInput>({
+export const projector = defineGraphProjector<
+  'terminal',
+  TerminalInput,
+  never,
+  ReturnType<BoundKernel['evaluateTerminalOracle']>
+>({
   family: 'terminal',
   inputs: { factLog: 'required', pointerRef: 'required', policyContext: 'required' },
   pointers: {},

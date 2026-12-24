@@ -83,7 +83,8 @@ export async function formPostIdp(t: TestContext, handBack: (appOrigin: string) 
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => (server.closeAllConnections(), server.close()))
-  const proxy = await connectGate(t, [IDP_HOST], (server.address() as AddressInfo).port)
+  const port = (server.address() as AddressInfo).port
+  const proxy = await connectGate(t, new Map([[`${IDP_HOST}:443`, port]]))
   const routes: LabVendorRoutes = {
     ...{ kind: 'gate', proxy, caPem: ca.cert as string },
     hosts: [{ host: IDP_HOST, vendor: LAB_IDP_VENDOR, label: 'IdP' }],

@@ -21,7 +21,9 @@ import {
   type BmcVerdict,
   type BoundedTrace,
   type BrowserCsrfWireFacts,
+  type KnownLiveBmcPin,
   type MissingAuthWireFacts,
+  runBmcFamily,
   runBmcSuite,
 } from '../scripts/lib/clean-twin-bmc.mts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -219,4 +221,56 @@ describe('seeded regressions are caught, shrunk and pinned', () => {
       assertPinned(c.shrunk, real, c.positiveTwin)
     }
   })
+})
+
+test('a known-live pin hides only its own refusal shape, never another shape of the same guard', () => {
+  const guard = 'browser_csrf_request_refused'
+  const lfFolded =
+    'the redirect target is absent or repeated, so nothing says where the browser was sent'
+  // A seeded regression: the kernel confirms every refused round, whatever its refusal shape.
+  const regressed: AnyBmcFamily = {
+    ...(browserCsrfBmcFamily as AnyBmcFamily),
+    evaluate: t => {
+      const v = browserCsrfBmcFamily.evaluate(t as CsrfTrace)
+      return !v.confirmed && v.rejectCode === guard
+        ? { confirmed: true, family: 'browser_csrf', proofSummary: 'regressed' }
+        : v
+    },
+  }
+  const pin: KnownLiveBmcPin = {
+    id: 'browser-csrf-lf-folded-location',
+    family: 'browser_csrf',
+    guard,
+    why: lfFolded,
+    summary: 'an absent or repeated Location reads as one redirect target',
+  }
+  const report = runBmcFamily({ ...regressed, knownLivePins: [pin] }, { tier: 'fast' })
+  const [known] = report.knownLive
+  assert.ok(known !== undefined && known.cells > 0)
+  assert.deepEqual([known.pin.id, report.staleKnownLivePins], [pin.id, []])
+  const shapes = new Set(report.counterexamples.map(c => c.shrunk.expectedCleanTwin.why))
+  assert.ok(report.counterexamples.length > 0, 'every other refusal shape still fails the run')
+  assert.ok(
+    !shapes.has(lfFolded),
+    'the pinned shape is reported as live, never as a counterexample',
+  )
+  for (const c of report.counterexamples) assert.equal(c.shrunk.expectedCleanTwin.guard, guard)
+  // A pin naming a shape no cell confirms in is stale, even though its guard lets clean twins through.
+  const stale = runBmcFamily(
+    { ...regressed, knownLivePins: [{ ...pin, why: 'a shape no clean twin has' }] },
+    { tier: 'fast' },
+  )
+  assert.deepEqual([stale.knownLive, stale.staleKnownLivePins], [[], [pin.id]])
+  for (const bad of [
+    { ...pin, why: '' },
+    { ...pin, id: 'twin' },
+  ])
+    assert.throws(
+      () =>
+        runBmcFamily(
+          { ...regressed, knownLivePins: bad.id === pin.id ? [bad] : [pin, bad] },
+          { tier: 'fast' },
+        ),
+      /malformed or repeated known-live pin/,
+    )
 })

@@ -81,6 +81,7 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     assert.deepEqual(out.decisive, {
       probe: {
         probeMethod: 'GET',
+        dispatch: '',
         wireRoute: '/api/notes/:id/items/7',
         probeAnchor: 'tagged',
         persona: 'bob',
@@ -129,6 +130,7 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
       wireRoute: '/api/x/9',
       persona: 'bob',
       protocolOp: null,
+      dispatch: '',
     } as const
     assert.equal(keyOf({ ...probe, probeAnchor: 'adjudicated' }), `DELETE /api/x/:id ${ORACLE}`)
     assert.equal(keyOf({ ...probe, probeAnchor: 'none' }), null)
@@ -206,6 +208,7 @@ describe('(c) uncollected_reports footer fact', () => {
     sourceModules: { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 },
     routeLedger: null,
     unprobedRouteFamilies: 0,
+    redirectedWrites: 0,
     unproved2xxOps: 0,
     untestedStrataOps: 0,
     unprobedRoutes: 0,

@@ -42,8 +42,15 @@ export interface ShimContainer {
   readonly state: 'running' | 'created' | 'exited' | 'restarting'
   readonly lifecycle: ShimLifecycle
   readonly env: readonly string[]
+  /** Its command line (none configured when omitted). */
+  readonly entrypoint?: readonly string[]
+  readonly cmd?: readonly string[]
   readonly mounts: readonly ShimMount[]
-  /** `hostIp`: the host address it is published on (`127.0.0.1` when omitted). */
+  /** Its `--tmpfs` targets and options (none when omitted). */
+  readonly tmpfs?: Readonly<Record<string, string>>
+  /** Whether it runs `--read-only` (it does not when omitted). */
+  readonly readonlyRootfs?: boolean
+  /** `hostIp`: the host address it is published on (`127.0.0.1` when omitted); one entry per address. */
   readonly ports: readonly {
     readonly container: number
     readonly host: number
@@ -53,6 +60,10 @@ export interface ShimContainer {
   readonly ownNetwork?: string
   /** When its current start began; another value is another start. */
   readonly startedAt?: string
+  /** What it exited with (0 when omitted). */
+  readonly exitCode?: number
+  /** How often its restart policy started it again (0 when omitted). */
+  readonly restartCount?: number
 }
 
 /** The engine's containers, joined to `network` unless one names its `ownNetwork`; each of `moreNetworks` holds the containers it names by id. */
@@ -114,9 +125,11 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
   const { network } = topology
   const aliases = c.lifecycle.kind === 'one_off' ? [c.name] : [c.name, c.service]
   const bindings = Object.fromEntries(
-    c.ports.map(p => [
-      `${p.container}/tcp`,
-      [{ HostIp: p.hostIp ?? '127.0.0.1', HostPort: String(p.host) }],
+    c.ports.map(({ container }) => [
+      `${container}/tcp`,
+      c.ports
+        .filter(p => p.container === container)
+        .map(p => ({ HostIp: p.hostIp ?? '127.0.0.1', HostPort: String(p.host) })),
     ]),
   )
   const joined = [
@@ -127,15 +140,22 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
     Id: c.id,
     Name: `/${c.name}`,
     Image: `sha256:${c.id}`,
+    RestartCount: c.restartCount ?? 0,
     State: {
       ...{ Status: c.state, Running: running || restarting, Restarting: restarting },
-      ...{ ExitCode: 0, Pid: 0, StartedAt: c.startedAt ?? '2026-01-01T00:00:00Z' },
+      ...{ ExitCode: c.exitCode ?? 0, Pid: 0, StartedAt: c.startedAt ?? '2026-01-01T00:00:00Z' },
     },
-    Config: { Image: c.image, Env: c.env, Labels: labelsOf(c), User: '1000:1000' },
+    Config: {
+      ...{ Image: c.image, Env: c.env, Labels: labelsOf(c), User: '1000:1000' },
+      ...{ Entrypoint: c.entrypoint ?? null, Cmd: c.cmd ?? null, WorkingDir: '/app' },
+    },
     HostConfig: {
       NetworkMode: network,
       AutoRemove: c.lifecycle.kind === 'one_off',
       PortBindings: bindings,
+      IpcMode: 'private',
+      Tmpfs: c.tmpfs ?? null,
+      ReadonlyRootfs: c.readonlyRootfs ?? false,
     },
     Mounts: c.mounts.map(m =>
       m.kind === 'volume'

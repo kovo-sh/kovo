@@ -1402,6 +1402,8 @@ export function victimIssuedHandle(
   // victim-issued data (opaque grant, not an exploratory leak). A blind response redeems. `isEmptyCollectionRead` / `isAnonRefusedRead`
   // hops redeem victim write-issued handles only (`replaySafe`: `empty` takes no token a query read issued, `credless` does).
   const okOrRedirect = (o: TypedOutcome) => outcomeIsOk(o) || outcomeIsRedirect(o)
+  // FIX-P0 FL-GQL-NULL-READ (R3-05): a GraphQL `query` keyword is the client's spelling, never wire proof of no side effect;
+  // a 2xx hop whose roots all resolved `null` may still have redeemed a handle (`r305-fl-gql-null-query-redeem-d11f6337cf0e-fp`).
   const ok = (f: FactExchange) =>
     f.method.toUpperCase() !== 'DELETE' &&
     (f.status == null || okOrRedirect(foldStatus(Math.trunc(f.status)))) &&

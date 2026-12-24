@@ -1,0 +1,155 @@
+/**
+ * A run's physical sensor custody (`layer: runtime`; Seam Edge `E2` producer, `E5` consumer): the run's ONE
+ * {@link LabPhysicalSensorJournal} (the bound ext host's, where its SMTP inbox / HTTP sink already record) gains the
+ * lab's DB taps and the host `kovo-sensor-bpf` collector HERE, owned by the LabRunner's run registry
+ * (`lab-run-ext-services.ts`) instead of the ext host: the ext host only supplies the journal, so the collector's
+ * lifetime, its live watched set and its final status belong to the run.
+ *
+ *   - {@link openRunSensorJournal}: attach the DB taps' SQL commands and the eBPF collector over the run's target
+ *     containers. An absent daemon, a non-Linux host or an unmapped container leaves the collector `unavailable`
+ *     (reported, never thrown).
+ *   - {@link LabRunSensors.watchFork} (Edge `E5`): a fork router joins a fork's app container to the live collector by
+ *     `watch_add` (its events follow the daemon's ack) and leaves it by a `watch_remove` sent as the fork's teardown
+ *     starts (never awaited there: a wedged daemon never holds a teardown; the run's collector close settles it).
+ *     A run with no attached collector, an unmapped fork container or a disconnected daemon watches nothing and
+ *     counts the refusal: the fork still serves its round, its proofs simply find no sensor record (fail closed).
+ *   - {@link LabRunSensors.close}: detach the DB taps, close the collector, and return the final status.
+ */
+import { resolveLabContainerCgroup } from './lab-cgroup-resolver.ts'
+import type { LabCgroupV2Id } from './lab-cgroup-resolver.ts'
+import { attachLabEbpfSensors } from './lab-ebpf-sensor-collector.ts'
+import type { LabEbpfAttachment, LabEbpfSensorStatus } from './lab-ebpf-sensor-collector.ts'
+import type { DbWireAstJournal } from './lab-db-wire-ast.ts'
+import type { DockerRunner } from './lab-proxy-spec.ts'
+import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
+import { untilAborted } from './until-aborted.ts'
+
+/** The journal a run's sensors record into, as its ext host hands it over. */
+export interface LabRunSensorJournalSource {
+  readonly journal: LabPhysicalSensorJournal
+  /** Operator capture budget: one daemon frame larger than this can never be journaled and fails closed. */
+  readonly frameBudgetBytes: number
+  /** The host `kovo-sensor-bpf` control socket. */
+  readonly socketPath: string
+  /** Bounds the collector's attach (the ext host binding's own lifetime). */
+  readonly signal: AbortSignal
+}
+
+/** The run's live target containers (app + worker sidecars; never Kovo's proxy / runner / browser) and their engine. */
+export interface LabRunSensorContainers {
+  readonly containers: readonly string[]
+  readonly docker: DockerRunner
+  /** Host directories of the run's fs sentinels (kernel-inode file-open witnesses); empty when none is mounted. */
+  readonly fsSentinelRoots: readonly string[]
+  /** Record the SQL commands of the lab's DB taps on `journal` until the returned detach runs. */
+  readonly attachDbWireJournal: (journal: DbWireAstJournal) => () => void
+}
+
+/** What the run's fork cgroup watches did, over the run's life. */
+export interface LabForkSensorWatchTelemetry {
+  /** Fork app containers the daemon acked into the watched set. */
+  watched: number
+  /** Fork app containers the daemon acked out of the watched set. */
+  unwatched: number
+  /** Fork app containers left unwatched (no collector, unmapped cgroup, disconnected daemon). */
+  refused: number
+  lastRefusal: string | null
+}
+
+/** A run's final sensor report: the collector's last status and its fork watches. */
+export interface LabRunSensorReport {
+  readonly ebpf: LabEbpfSensorStatus
+  readonly forkCgroups: Readonly<LabForkSensorWatchTelemetry>
+}
+
+/** Leaves a watched fork container (idempotent; never rejects: a failed `watch_remove` is counted). */
+export type LabForkSensorRelease = () => Promise<void>
+
+const NOTHING_WATCHED: LabForkSensorRelease = () => Promise.resolve()
+
+/** One run's attached sensors. */
+export class LabRunSensors {
+  readonly #ebpf: LabEbpfAttachment
+  readonly #detachDb: () => void
+  readonly #docker: DockerRunner
+  readonly #forks: LabForkSensorWatchTelemetry = {
+    watched: 0,
+    unwatched: 0,
+    refused: 0,
+    lastRefusal: null,
+  }
+  #closed: Promise<LabRunSensorReport> | null = null
+
+  constructor(ebpf: LabEbpfAttachment, detachDb: () => void, docker: DockerRunner) {
+    this.#ebpf = ebpf
+    this.#detachDb = detachDb
+    this.#docker = docker
+  }
+
+  /** The collector's live status (`unavailable` when the attach found no daemon / cgroup). */
+  status(): LabEbpfSensorStatus {
+    return this.#ebpf.kind === 'attached' ? this.#ebpf.collector.status() : this.#ebpf
+  }
+
+  /** Join `container` (a fork's app container) to the run's watched cgroups until the returned release runs. */
+  async watchFork(container: string, signal: AbortSignal): Promise<LabForkSensorRelease> {
+    if (this.#ebpf.kind !== 'attached' || this.#closed !== null)
+      return this.#refuse(`${container}: run collector ${this.status().kind}`)
+    const { collector } = this.#ebpf
+    const resolved = await resolveLabContainerCgroup(this.#docker, container, signal)
+    if (resolved.kind === 'unmapped')
+      return this.#refuse(`${container}: ${resolved.reason}: ${resolved.detail}`)
+    const ids: readonly LabCgroupV2Id[] = [resolved.cgroupId]
+    const pending = collector.watch(ids)
+    const added = await untilAborted(pending, signal).catch((err: unknown) => {
+      // The launch was aborted mid-watch: leave the cgroup again once the daemon answers, then fail the launch.
+      void pending.then(late => (late.kind === 'acked' ? collector.unwatch(ids) : undefined))
+      throw err
+    })
+    if (added.kind !== 'acked') return this.#refuse(`${container}: ${added.detail}`)
+    this.#forks.watched += 1
+    let released: Promise<void> | null = null
+    return () =>
+      (released ??= collector.unwatch(ids).then(removed => {
+        if (removed.kind === 'acked') this.#forks.unwatched += 1
+        else this.#refuse(`${container}: watch_remove ${removed.detail}`)
+      }))
+  }
+
+  /** Detach the DB taps and close the collector; every later call returns the same final report. */
+  close(): Promise<LabRunSensorReport> {
+    return (this.#closed ??= (async () => {
+      this.#detachDb()
+      if (this.#ebpf.kind === 'attached') await this.#ebpf.collector.close()
+      return { ebpf: this.status(), forkCgroups: { ...this.#forks } }
+    })())
+  }
+
+  #refuse(detail: string): LabForkSensorRelease {
+    this.#forks.refused += 1
+    this.#forks.lastRefusal = detail
+    return NOTHING_WATCHED
+  }
+}
+
+/** Attach the lab's DB taps and the host eBPF collector over `targets` to the run's journal (`source`). */
+export async function openRunSensorJournal(
+  source: LabRunSensorJournalSource,
+  targets: LabRunSensorContainers,
+): Promise<LabRunSensors> {
+  const detachDb = targets.attachDbWireJournal(source.journal)
+  try {
+    const ebpf = await attachLabEbpfSensors(source.journal, {
+      containers: targets.containers,
+      docker: targets.docker,
+      fsSentinelRoots: targets.fsSentinelRoots,
+      socketPath: source.socketPath,
+      frameBudgetBytes: source.frameBudgetBytes,
+      signal: source.signal,
+    })
+    return new LabRunSensors(ebpf, detachDb, targets.docker)
+  } catch (err) {
+    detachDb()
+    throw err
+  }
+}

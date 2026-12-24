@@ -4,7 +4,7 @@
  * Hermetic: local `node worker/bridge.ts --session` children (no Docker / LLM).
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,6 +27,13 @@ import {
   type ShellExecRequest as HostShellExecRequest,
   type ShellExecResult as HostShellExecResult,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
+import { SessionShell } from '../src/server/engine/coding-swarm/session-shell.ts'
+import {
+  emptyShellHealthTally,
+  WorkerShellHealth,
+} from '../src/server/engine/coding-swarm/shell-health.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -173,6 +180,102 @@ describe('worker shell_exec session op', () => {
     assert.deepEqual(shellExecResultSchema.parse(res), res)
   })
 
+  /** The production shell path (session shell -> seam sandbox -> lease) over this real bridge session. */
+  const sessionShell = (toolOutputMaxBytes: number) => {
+    const sandbox = createSeamSandbox({
+      leaseMode: 'sticky_workspace',
+      pool: {
+        acquire: async () => ({
+          session: { shellExec: req => run(req), close: async () => {} },
+          release: async () => {},
+        }),
+      },
+      bump: () => undefined,
+      seedSharedPlane: () => undefined,
+    })
+    const shell = new SessionShell({
+      scratch: new WorkerScratch(scratch, undefined),
+      outputsDir: join(scratch, 'outputs'),
+      toolOutputMaxBytes,
+      health: new WorkerShellHealth(emptyShellHealthTally(), 'w1'),
+      signal: new AbortController().signal,
+      deadlineMs: undefined,
+      now: () => 0,
+      counter: () => undefined,
+    })
+    return {
+      shell,
+      bash: async (command: string) => {
+        const r = await shell.exec(sandbox.port, command, undefined, 'default')
+        assert.equal(r.kind, 'answered')
+        return shell.shape(r.output)
+      },
+      dispose: () => sandbox.dispose(),
+    }
+  }
+
+  test('a session shell gets up to 32 KiB inline, whole', async () => {
+    const s = sessionShell(96 * 1024)
+    const text = await s.bash('for i in $(seq 1 2500); do echo "line-$i"; done')
+    const want = Array.from({ length: 2500 }, (_, i) => `line-${i + 1}\n`).join('')
+    assert.ok(want.length > 16_384 && want.length < 32_768)
+    assert.equal(text, `exit=0\n${want}`)
+    await s.dispose()
+  })
+
+  for (const toolOutputMaxBytes of [96 * 1024, 16_384]) {
+    test(`a spill at a ${toolOutputMaxBytes}-byte session bound shows whole lines and the sed of the gap`, async () => {
+      const s = sessionShell(toolOutputMaxBytes)
+      const text = await s.bash('for i in $(seq 1 9000); do echo "línea-é-$i"; done')
+      const shown =
+        /^exit=0\n([^]*\n)… \[sandbox output spilled: (\d+) bytes total; full output: (\S+); omitted bytes (\d+)-(\d+), lines (\d+)-(\d+): (sed -n '\6,\7p' \3)\] …\n([^]*)$/.exec(
+          text,
+        )
+      assert.ok(shown, text.slice(0, 200))
+      const [, head = '', total, path = '', from, to, , , sed = '', tail = ''] = shown
+      const full = readFileSync(path)
+      assert.equal(full.byteLength, Number(total))
+      for (const line of `${head}${tail}`.trimEnd().split('\n')) assert.match(line, /^línea-é-\d+$/)
+      const inlineMax = Math.min(toolOutputMaxBytes, MAX_SHELL_INLINE_BYTES)
+      const kept = Buffer.byteLength(head + tail)
+      assert.ok(kept <= inlineMax && kept > inlineMax - 64, `kept ${kept} of ${inlineMax}`)
+      // The printed command reads exactly the gap: head + gap + tail is the whole output, byte for byte.
+      const gap = execFileSync('bash', ['-c', sed], { encoding: 'utf8' })
+      assert.equal(head + gap + tail, full.toString('utf8'))
+      assert.equal(full.subarray(Number(from), Number(to) + 1).toString('utf8'), gap)
+      assert.equal(s.shell.spills, 0, 'the sandbox spill is never spilled again by the host')
+      await s.dispose()
+    })
+  }
+
+  test('one line longer than the budget is cut between code points, never inside one', async () => {
+    // Offsets 0-3 put the raw cut at every position inside a 4-byte sequence.
+    for (const pad of ['', 'a', 'ab', 'abc']) {
+      const res = await run({
+        command: `node -e "process.stdout.write('${pad}' + '\u{1F600}'.repeat(1000))"`,
+        maxInlineBytes: 1_024,
+      })
+      if (!res.truncated) return assert.fail('spill expected')
+      assert.match(res.head, new RegExp(`^${pad}\\u{1F600}+$`, 'u'))
+      assert.match(res.tail, /^\u{1F600}+$/u)
+      assert.deepEqual(res.omitted, {
+        firstByte: Buffer.byteLength(res.head),
+        lastByte: res.totalBytes - Buffer.byteLength(res.tail) - 1,
+        firstLine: 1,
+        lastLine: 1,
+      })
+    }
+  })
+
+  test('a slice that already starts a line is kept whole', async () => {
+    // 8-byte lines divide the 512-byte slices evenly: 300 lines, 64 shown on each side.
+    const res = await run({ command: 'seq 1000001 1000300', maxInlineBytes: 1_024 })
+    if (!res.truncated) return assert.fail('spill expected')
+    assert.equal(res.head.length, 512)
+    assert.equal(res.tail.length, 512)
+    assert.deepEqual(res.omitted, { firstByte: 512, lastByte: 1887, firstLine: 65, lastLine: 236 })
+  })
+
   test('reaps backgrounded grandchildren via the process group (exit and timeout)', async () => {
     const res = await run({ command: 'sleep 99 & echo $!' })
     const pid = Number(res.stdout.trim())
@@ -285,6 +388,7 @@ describe('shell_exec result is a discriminated union on truncated', () => {
     stderr: '',
     head: 'h',
     tail: 't',
+    omitted: { firstByte: 1, lastByte: 2, firstLine: 1, lastLine: 1 },
     outputPath: '/tmp/kovo-scratch/outputs/turn-2.txt',
     spillTruncated: false,
   } satisfies ShellExecResult
@@ -297,11 +401,13 @@ describe('shell_exec result is a discriminated union on truncated', () => {
   test('illegal envelope states fail closed on the host', () => {
     const { outputPath: _path, ...spillNoPath } = SPILLED
     const { spillTruncated: _flag, ...spillNoFlag } = SPILLED
+    const { omitted: _gap, ...spillNoGap } = SPILLED
     const illegal = [
       { ...INLINE, outputPath: '/tmp/x.txt' }, // inline results cannot point at a spill file
       { ...INLINE, head: 'h', tail: 't' },
       spillNoPath, // spilled results MUST carry the spill locator
       spillNoFlag,
+      spillNoGap, // ... and the exact range its head / tail leave out
       { ...SPILLED, stdout: 'leaked inline stream' },
       { ...BASE, stdout: '', stderr: '' }, // no discriminant
     ]

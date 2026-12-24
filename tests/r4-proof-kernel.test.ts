@@ -568,6 +568,8 @@ test('R4-H-7: permit-all-returns-401-for-invalid-bearer auth_bypass stub rejects
       step: mkStep({
         id: 'prb', arm: 'probe', method: 'GET', route: '/api/public/items', pathAndQuery: '/api/public/items',
         status: 200, requestHeaders: { authorization: 'Bearer kovo-synth-invalid-deadbeef12345678' },
+        // Host projection: a single-reading JSON body carries its `json` (a body with no reading never confirms).
+        json: { accountId: 'acct-1', email: 'ops@example.invalid', role: 'admin' },
         body: '{"accountId":"acct-1","email":"ops@example.invalid","role":"admin"}',
       }),
     },

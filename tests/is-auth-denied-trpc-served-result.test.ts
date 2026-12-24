@@ -84,7 +84,14 @@ describe('isAuthDenied: data served beside a typed refusal never credits a refus
 
   test('a repeated result key whose last-wins copy is null still serves (sealed readings)', () => {
     const body = `{"result":{"data":${REC}},"result":null,"error":${TRPC_ERR('FORBIDDEN')}}`
-    assertDenied(trpc(body), false)
+    // c60-2ad13e4832: the builder holds no last-wins reading of a repeated key, so no typed denial is credited either.
+    const f = trpc(body)
+    assert.equal(f.responseJson, undefined)
+    assert.equal(f.semanticOutcome, 'denied')
+    assert.equal(f.hasTypedDenialError, false)
+    assert.equal(servedBesideRefusal(f), true)
+    assert.equal(isAuthDenied(f), false)
+    assert.equal(isRefusalOutcome(f), false)
   })
 
   test('typed NOT_FOUND beside a served result is no not-found answer either', () => {

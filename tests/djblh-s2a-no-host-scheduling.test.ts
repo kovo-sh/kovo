@@ -66,7 +66,7 @@ const tempDir = (tag: string): string => {
 
 /** Every Turn-0 fan-out / lens / lane-split cue the cutover deleted. */
 // Unconditional host-style fan-out cues. The model-decided, condition-gated spawn opening (multiple disjoint areas
-// AND idle_worker_slots > 0, else solo) is asserted separately below: the model still decides, the host schedules nothing.
+// AND idle_worker_slots > 0) is asserted separately below: the model still decides, the host schedules nothing.
 const SCHEDULING_CUES = [
   /fan (them|it) out/i,
   /balance the first spawn_worker lanes/,
@@ -127,13 +127,13 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
     assert.match(brief, /spawn_worker delegates an independent source area/)
     assert.ok(brief.includes('Personas (planted record markers): owner=2'), 'the card is inlined')
     assert.match(head, /you own the full loop/)
-    // The spawn opening is ONE model decision gated on raw facts (the opening tail only), with an explicit solo branch.
+    // The spawn opening is ONE model decision gated on raw facts (the opening tail only), with no stay-solo cue.
     assert.doesNotMatch(head, /spawn_worker sub-workers/)
     assert.equal(brief.includes('Action for this turn:'), false)
     assert.match(SESSION_OPENING_TAIL.root, /multiple disjoint areas/)
     assert.match(SESSION_OPENING_TAIL.root, /idle_worker_slots > 0/)
     assert.match(SESSION_OPENING_TAIL.root, /one disjoint area each/)
-    assert.match(SESSION_OPENING_TAIL.root, /on a single-area target, read and probe solo/)
+    assert.doesNotMatch(SESSION_OPENING_TAIL.root, /solo|single-area/)
   })
 })
 
@@ -166,6 +166,7 @@ function orchestrator() {
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
     unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
+      redirected_writes: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: [],
       untouchedDirs: [],
@@ -289,7 +290,7 @@ const ROUND: ExploreScriptOutcome = {
   autoMatrix: [
     {
       owner: 'a',
-      replay: { trigger: 'canary_bytes' },
+      replay: { trigger: 'canary_bytes', headers: {} },
       url: `${TARGET}/api/docs/5`,
       endpoint: `GET ${TARGET}/api/docs/:id`,
       verdict: { kind: 'pending' },
@@ -322,12 +323,11 @@ function scriptedLlm(): SwarmLlmPort {
 }
 
 describe('(d) worker-explore auto_matrix is gated on the session stop facts', () => {
-  it('admits a row only while the session is live, before its deadline and under its USD budget', async () => {
+  it('admits a row only while the session is live and the run stop gate admits new work', async () => {
     const explores: KernelExploreInput[] = []
     const llm = scriptedLlm()
     const ac = new AbortController()
-    let spendUsd = 0
-    let deadlineMs: number | null = null
+    let gateAdmits = true // the run stop gate's pure `admits()` read (any trip, spent USD, passed deadline)
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
       allowedOrigins: [TARGET],
@@ -352,7 +352,7 @@ describe('(d) worker-explore auto_matrix is gated on the session stop facts', ()
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: () => {},
-        spendUsd: () => spendUsd,
+        spendUsd: () => 0,
         elapsedSec: () => 1,
       },
       surface: { read: () => null },
@@ -371,24 +371,20 @@ describe('(d) worker-explore auto_matrix is gated on the session stop facts', ()
       scratchDir: join(tempDir('worker'), 'w1'),
       signal: ac.signal,
       admitTurn: () => true,
+      admitsWork: () => gateAdmits,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,
-      deadlineMs: () => deadlineMs,
+      deadlineMs: () => null,
     })
     assert.equal(explores.length, 1)
     const admission = explores[0]!.autoMatrix
     assert.ok(admission.kind === 'gated')
-    assert.equal(admission.admit(), true, 'live session, no deadline, budget left')
-    deadlineMs = Date.now() + 60_000
-    assert.equal(admission.admit(), true, 'before the deadline')
-    deadlineMs = Date.now() - 1
-    assert.equal(admission.admit(), false, 'past the deadline')
-    deadlineMs = null
-    spendUsd = 50
-    assert.equal(admission.admit(), false, 'USD budget spent')
-    spendUsd = 0
-    assert.equal(admission.admit(), true, 'the facts are re-read per row')
+    assert.equal(admission.admit(), true, 'live session, the run gate admits')
+    gateAdmits = false
+    assert.equal(admission.admit(), false, 'the run stop gate refuses new work')
+    gateAdmits = true
+    assert.equal(admission.admit(), true, 'the gate is re-read per row')
     ac.abort()
     assert.equal(admission.admit(), false, 'aborted')
     assert.equal(board.confirmedCount, 0)

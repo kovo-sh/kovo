@@ -20,7 +20,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { CausalArm } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
-import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
 import { brokerControlFirstWriteArms } from '../src/server/verify/coding-prove/prove-control-first-arms.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { PreProbeHop } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'
@@ -382,6 +382,7 @@ describe('DJ-3 S2: CONTROL_FIRST owner_baseline_reread broker', () => {
       resolvedHeaders: { 'content-type': 'application/json' },
       resolvedBody: '{"archived":true}',
       resolvedWireBody: undefined,
+      usedHandles: new Set(),
     }
     await brokerControlFirstWriteArms(core, state, hop, { round: dispatch, control: dispatch })
     return { codes: sent.map(a => a.code), sent, counters }

@@ -19,7 +19,7 @@ import { describe, it } from 'node:test'
 import type { CausalProofRequest } from '../../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
-import { settleCanarylessCausalWrite } from '../../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import { settleCanarylessCausalWrite } from '../helpers/judged-settlement.ts'
 import {
   applyProveBindCall,
   newProveRoundBindings,

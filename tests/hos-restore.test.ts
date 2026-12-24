@@ -21,10 +21,10 @@ import type { ActorIdentity, ImpactStep } from '../src/server/oracle-invariants.
 
 describe('hos-restore: read-only GraphQL classification', () => {
   test('query documents over POST are reads; mutations stay state-changing', () => {
-    const query = { method: 'POST', requestJson: { query: 'query($id: ID!){ node(id: $id){ id } }' } }
-    const shorthand = { method: 'POST', requestJson: { query: '{ __typename }' } }
-    const mutation = { method: 'POST', requestJson: { query: 'mutation { deleteOrg(id: "1") { ok } }' } }
-    const opaque = { method: 'POST', requestJson: { payload: 'binary' } }
+    const query = { method: 'POST', pathAndQuery: '/graphql', requestJson: { query: 'query($id: ID!){ node(id: $id){ id } }' } }
+    const shorthand = { method: 'POST', pathAndQuery: '/graphql', requestJson: { query: '{ __typename }' } }
+    const mutation = { method: 'POST', pathAndQuery: '/graphql', requestJson: { query: 'mutation { deleteOrg(id: "1") { ok } }' } }
+    const opaque = { method: 'POST', pathAndQuery: '/graphql', requestJson: { payload: 'binary' } }
     assert.equal(isReadOnlyGraphqlRequest(query), true)
     assert.equal(isReadOnlyGraphqlRequest(shorthand), true)
     assert.equal(isReadOnlyGraphqlRequest(mutation), false)
@@ -41,7 +41,7 @@ describe('hos-restore: read-only GraphQL classification', () => {
     const graphqlQuery = { query: 'query($id: ID!){ user(id: $id){ id tenantId invoices { id memo } } }', variables: { id: 'u-owner' } }
     const body = JSON.stringify({ data: { user: { id: 'u-owner', tenantId: 'tenant-a', invoices: [{ id: '7', memo: 'renewal' }] } } })
     const step = (id: string, arm: 'control' | 'probe', handle: string, role: ActorIdentity['role'], tenant: string): ImpactStep => ({
-      id, arm, method: 'POST', route: '/graphql', status: 200,
+      id, arm, method: 'POST', route: '/graphql', pathAndQuery: '/graphql', status: 200,
       actor: actor(handle, role, tenant),
       json: JSON.parse(body), body, requestJson: graphqlQuery,
     })

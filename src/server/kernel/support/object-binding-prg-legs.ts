@@ -73,8 +73,10 @@ import {
   idAddressedPage,
   nonJsonCreate,
   nonJsonText,
+  prgDisjointCreateWitness,
   prgSource,
   rendersCanary,
+  siblingSlotValues,
   siteId,
 } from './object-binding-prg-source.ts'
 import type { CustodiedPrg } from './object-binding-prg-source.ts'
@@ -484,14 +486,22 @@ function prgCreated(c: PrgLegCase, mint: BindingExchange): CustodiedPrg | PrgRef
   )
     return 'unattested_create'
   const id = siteId(page)
+  // FL-ANCHOR-ID: a readback referencing values at the node's id slot anchors only with the P38 two-create witness.
+  const own = (x: BindingExchange): boolean => {
+    const s = siblingSlotValues(c.view, x, page, id)
+    return s !== null && (s.size === 0 || prgDisjointCreateWitness(c, src, mint, x, s))
+  }
   const at =
-    src.at ??
-    reads.find(x => idAddressedPage(pathOf(x) ?? [], page, id)) ??
-    reads.find(x => {
-      const segs = pathOf(x)
-      const route = segs !== null && sameSegments(segs, page.segments.slice(0, page.index))
-      return route && selectorKey(pkFact(x), pkFact(x), id, planes) !== null
-    })
+    src.at !== null
+      ? own(src.at)
+        ? src.at
+        : undefined
+      : (reads.find(x => idAddressedPage(pathOf(x) ?? [], page, id) && own(x)) ??
+        reads.find(x => {
+          const segs = pathOf(x)
+          const route = segs !== null && sameSegments(segs, page.segments.slice(0, page.index))
+          return route && selectorKey(pkFact(x), pkFact(x), id, planes) !== null && own(x)
+        }))
   if (at === undefined) return 'no_owner_readback'
   const foreign = c.ledger.some(
     e =>
@@ -564,10 +574,10 @@ function deleteArm(
     bf === null ||
     bfSegs === null ||
     k < 0 ||
-    flashSlot(c, [o.mint, ...o.lineage], k + 1) ||
+    flashSlot(c, [o.mint, ...o.lineage], k + 1, c.canary) ||
     !surelyBefore(c.view, bf, c.probe) ||
     bf.origin !== o.mint.origin ||
-    !rendersCanary(c, bf) ||
+    !rendersCanary(c, bf, c.canary) ||
     !idAddressedPage(bfSegs, o.page, o.id)
   )
     return refuse('no_owner_readback')

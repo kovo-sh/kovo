@@ -1,7 +1,7 @@
 /**
  * DJ-CBR-1a G3: a kernel-confirmed Mode-2 `postMessage` -> DOM execution persists as a finding. Unmocked chain: the real
  * seam kernel port -> `CodingProveHost` -> `kovo.crossSite` on the run's real `ScopedBrowser` (real Chromium, bound by
- * the production `bindLiveSeam*` ports) -> `settleCrossSiteMessageDelivery` -> the untouched `browser_exec` kernel ->
+ * the production `bindLiveSeam*` ports) -> `sealCrossSiteMessageDelivery` -> the untouched `browser_exec` kernel ->
  * `bindHostReceiptPersistence` -> the real `FindingSink` -> a real `Store`. The round sends no HTTP exchange, so the
  * finding rests on the receipt's host-attested executing page alone; a receipt without one is refused as
  * `host_receipt_target_unrecorded`. A node without Playwright Chromium skips (never a silent pass).

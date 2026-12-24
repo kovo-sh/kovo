@@ -169,3 +169,19 @@ test('R3-05 R11: a live-seam listing whose guest cookie rides only on a custody 
   assert.equal(v.evidence?.rejectedBy, 'publicness')
   assert.equal(v.evidence?.anonReadEntitledExchangeId, 'ex-anon-list')
 })
+
+/**
+ * pmr-5c4bd2690fb1 (R6): an `unread` body (a repeated key, so the host decoder refuses one reading) is a premise
+ * failure for the probe / control / guard, but the publicness VETO keeps its own polarity: an unread credential-free
+ * same-path 2xx read carrying the owner's minted handle still counts as served, so the veto fires (never confirms on
+ * ambiguous evidence). c60-62375a63a5 / recall-ae3e5c1feb: an unread transcript response vetoes probe anonymity only
+ * when it may hide a credential the probe carries; this listing is whole literal text the probe echoes none of, so the
+ * publicness veto rejects it (still never confirms).
+ */
+test('pmr-5c4bd2690fb1: an unread (repeated-key) anonymous listing of the owner object still vetoes', () => {
+  const dup =
+    '[{"id":"cm_7f3a91","id":"cm_7f3a91","text":"nice post"},{"id":"cm_c02e44","text":"nice post"}]'
+  const v = verdict(anonRead({ body: dup }))
+  assert.equal(v.confirmed, false, v.reason)
+  assert.equal(v.evidence?.rejectedBy, 'publicness')
+})

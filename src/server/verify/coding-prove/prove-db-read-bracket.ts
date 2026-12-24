@@ -27,6 +27,7 @@ import {
   verifyHostDbRowSnapshotFact,
   type HostDbRowSnapshotFact,
 } from '../../host-db-snapshot-log.ts'
+import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import type { DbRowReadBracket, HostCanary } from '../../kernel/causal/db-row-diff-types.ts'
 import { probeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
 import type { CrossTenantDbBracketRequest } from '../../kernel/causal/adapters/authz-causal-bridge-helpers.ts'
@@ -43,7 +44,6 @@ import { causalMissRejection } from './prove-causal-veto.ts'
 import { peerControlArm } from './prove-control-first-arms.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
-  boundSnapshotPort,
   buildLiveDbBracketScope,
   dbBracketRequestOf,
   exchangesBetween,
@@ -64,9 +64,10 @@ import {
   type LocatedTarget,
   type SignedBracketRead,
 } from './prove-db-bracket-scope.ts'
+import { boundSnapshotPort, snapshotPortOfRound, snapshotPortOn } from './prove-db-universe-port.ts'
 import { isWireAttestedGraphqlRead } from './graphql-read-wire-attestation.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
-import { ROUND_DIAL } from './prove-fork-universe.ts'
+import { ROUND_DIAL, type HopDial } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
@@ -75,6 +76,12 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import {
+  planned,
+  sealExpected,
+  type JudgePort,
+  type SettlementPlan,
+} from './projector/sealed-settlement.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
 import { confirmedSettlement } from './prove-terminal-evidence.ts'
 import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
@@ -127,6 +134,8 @@ export type DbRowReadSettleOutcome =
 /** The round whose read bracket settles, its ONE bound `role: 'probe'` exchange, and the route template its result names. */
 export interface DbReadBracketSettleInput {
   readonly core: ProveHostCore
+  /** The settlement pass the kernel's verdict is sealed on. */
+  readonly plan: SettlementPlan
   readonly state: RoundState
   readonly pathTemplate: string | undefined
   /** The round's one `role: 'probe'` exchange (a `kovo.bind` / `kovo.diff` slot; `null`: none or several). */
@@ -213,7 +222,7 @@ async function captureRead(
   phase: ReadPhase,
   signal: AbortSignal,
 ): Promise<HostDbRowSnapshotFact | null> {
-  const port = boundSnapshotPort(core)
+  const port = boundSnapshotPort(core, state)
   if (port === null || b.reads.has(phase) || (phase === 'sPost' && !b.reads.has('sPre')))
     return null
   const signed = await signRoundDbRead(core, state, { kind: 'phase', phase }, 'round_tick', () =>
@@ -260,13 +269,15 @@ function preWindowTargetOf(found: PreWindowLocated, hop: PreProbeHop): LocatedTa
   }
 }
 
-/** The pre-window's legs: the hop's abort signal, the round's own pre-probe arms, the bracket's dispatch and plant. */
+/** The pre-window's legs: the hop's abort signal and dial, the round's own pre-probe arms, the bracket's dispatch and plant. */
 export interface ReadPreWindowLegs {
   readonly signal: AbortSignal
   readonly arms: () => Promise<void>
   readonly dispatch: ArmDispatch<CausalArm>
   /** The probe hop's host plant provenance (its lease admission's isolation witness input). */
   readonly plant: HopPlantProvenance
+  /** Where the probe hop's socket dials: a fork-dialed probe opens no bracket (`snapshotPortOn`). */
+  readonly dial: HopDial
 }
 
 /**
@@ -286,10 +297,10 @@ export async function bracketDbRowReadPreWindow(
   const eligible =
     hop.role === 'probe' &&
     !state.explore &&
-    boundSnapshotPort(core) !== null &&
     state.dbRowSnapshots.read === null &&
     intent.kind === 'tenancy' &&
-    intent.mode === 'read'
+    intent.mode === 'read' &&
+    snapshotPortOn(core, state, legs.dial) !== null
   const found: PreWindowLocated = eligible
     ? await preWindowLocated(core, state, hop, signal)
     : { kind: 'fresh', located: [] }
@@ -430,7 +441,7 @@ async function settleOnce(
   input: DbReadBracketSettleInput,
   b: ReadBracketState,
 ): Promise<DbRowReadSettleOutcome> {
-  const { core, state, pathTemplate } = input
+  const { core, plan, state, pathTemplate } = input
   const unarmed = (reason: string): DbRowReadSettleOutcome => {
     core.onCounter?.(`coding_prove.db_row_read.unarmed.${reason}`)
     return { kind: 'unarmed', reason }
@@ -491,31 +502,39 @@ async function settleOnce(
     }),
     dbRowDiff,
   }
-  const verdict = evaluateCausalProofWithKis(core, request)
-  if (!verdict.ok) {
-    const u = verdict.unsat
-    // The stage's own closed reject (`db_row_diff_*`) names the veto; an obligation miss names its family code.
-    const code = 'cause' in u ? verdict.rejectCode : u.reason
-    core.onCounter?.(`coding_prove.db_row_read.vetoed.${code}`)
-    // E10: a seq span a foreign writer (or a yielded hold) raced marks the round for its quiet-window replay.
-    noteQuietWindowRace(core, state.session, sealed.raced ? code : null)
-    return { kind: 'refuted', result: causalMissRejection(pathTemplate, verdict) }
-  }
-  core.onCounter?.('coding_prove.db_row_read.confirmed')
   const exchangeIds = [...dbRowDiff.controlsInPreWindow, probe.exchangeId]
-  const receipt = {
-    oracle: 'tenancy_canary',
-    mode: 'read',
-    causalFamily: verdict.family,
-    plane: 'db_row_read',
-    exchangeIds,
+  const relay = (
+    port: JudgePort,
+    verdict: ReturnType<typeof evaluateCausalProofWithKis>,
+  ): RoundExecutionResult => {
+    if (!verdict.ok) {
+      port.onCounter?.(`coding_prove.db_row_read.vetoed.${vetoCodeOf(verdict)}`)
+      return causalMissRejection(pathTemplate, verdict)
+    }
+    port.onCounter?.('coding_prove.db_row_read.confirmed')
+    const { verdict: witness, family } = verdict
+    const receipt = {
+      ...{ oracle: 'tenancy_canary', mode: 'read', causalFamily: family, plane: 'db_row_read' },
+      exchangeIds,
+    }
+    return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
   }
-  const { verdict: witness } = verdict
-  return {
-    kind: 'confirmed',
-    result: confirmedSettlement(witness, pathTemplate, witness.reason, receipt),
-  }
+  const expected = planned(plan, muted => {
+    const verdict = evaluateCausalProofWithKis(muted, request)
+    return { verdict, result: relay(muted, verdict) }
+  })
+  // E10: a seq span a foreign writer (or a yielded hold) raced marks the round for its quiet-window replay.
+  if (!expected.verdict.ok)
+    noteQuietWindowRace(core, state.session, sealed.raced ? vetoCodeOf(expected.verdict) : null)
+  const result = sealExpected(plan, expected.result, port =>
+    relay(port, evaluateCausalProofWithKis(port, request)),
+  )
+  return { kind: result.confirmed ? 'confirmed' : 'refuted', result }
 }
+
+/** The stage's own closed reject (`db_row_diff_*`) names the veto; an obligation miss names its family code. */
+const vetoCodeOf = (miss: Extract<CausalProofFacadeResult, { readonly ok: false }>): string =>
+  'cause' in miss.unsat ? miss.rejectCode : miss.unsat.reason
 
 /**
  * The served probe's wire read class: a bodiless replay-safe read, a wire-attested GraphQL query (`POST` carrying its
@@ -552,12 +571,12 @@ export async function replayBracketedDbRowRead(
   const read = replayableReadOf(probe)
   const replayable =
     !state.explore &&
-    boundSnapshotPort(core) !== null &&
     intent.kind === 'tenancy' &&
     intent.mode === 'read' &&
     probe.status >= 200 &&
     probe.status < 300 &&
-    read !== null
+    read !== null &&
+    snapshotPortOfRound(core, state) !== null
   if (!replayable || intent.kind !== 'tenancy') return { kind: 'not_applicable' }
   core.onCounter?.(`coding_prove.db_row_read.replay.${read}`)
   const headers = probeAnonReplayHeaders(core, probe).headers
@@ -573,6 +592,7 @@ export async function replayBracketedDbRowRead(
     resolvedHeaders: headers,
     resolvedBody: body,
     resolvedWireBody: undefined,
+    usedHandles: new Set(probe.usedHandles),
   }
   // Nothing is re-sent unless the probe addresses exactly one located row of another principal (the bracket's own bar)
   // among the rows whose canary the served probe disclosed (the kernel judges the replay's response for that canary):

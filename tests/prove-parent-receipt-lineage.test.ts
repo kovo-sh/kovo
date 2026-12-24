@@ -151,7 +151,7 @@ test('seam preflight: host-side confirmations (explore auto-matrix, auto refused
     autoMatrix: [
       {
         owner: 'alice',
-        replay: { trigger: 'canary_bytes' },
+        replay: { trigger: 'canary_bytes', headers: {} },
         url: `${ORIGIN}/v1/items/1`,
         endpoint: `GET ${ORIGIN}/v1/items/{id}`,
         verdict: { kind: 'confirmed', oracle: 'tenancy_canary', receiptId: 'finding-auto' },

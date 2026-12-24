@@ -8,7 +8,7 @@ import { attachTmpfsMounts } from './lab-attach-fork-launch.ts'
 import type { AttachForkTemplate, AttachMount, PrimaryUser } from './lab-attach-fork-launch.ts'
 import { forkOriginBase } from './lab-fork-origin.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-import { attachOriginPort } from './target-log-reader.ts'
+import { attachOriginPort, originPublicationOf } from './target-log-reader.ts'
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -50,17 +50,10 @@ export async function readAttachForkTemplate(
   const doc = asRecord(JSON.parse(raw.trim()) as unknown)
   const config = asRecord(doc.Config)
   const settings = asRecord(doc.NetworkSettings)
-  const hostPort = attachOriginPort(origin)
-  let internalPort: number | undefined
-  for (const [key, bindings] of Object.entries(asRecord(settings.Ports))) {
-    if (!Array.isArray(bindings)) continue
-    if (!bindings.some(b => asString(asRecord(b).HostPort) === hostPort)) continue
-    const [port, proto] = key.split('/')
-    if (proto === 'tcp' && port !== undefined) internalPort = Number(port)
-  }
-  if (internalPort === undefined || !Number.isInteger(internalPort) || internalPort <= 0)
+  const publication = originPublicationOf(settings.Ports, origin)
+  if (publication.kind !== 'owns')
     throw new Error(
-      `lab attach fork: ${id} publishes no tcp container port behind host port ${hostPort}`,
+      `lab attach fork: ${id} publishes no tcp container port behind every address of host port ${attachOriginPort(origin)}`,
     )
   const envEntries = new Map<string, string>()
   for (const entry of asStrings(config.Env)) {
@@ -92,7 +85,7 @@ export async function readAttachForkTemplate(
     mounts,
     tmpfs,
     networks: Object.keys(asRecord(settings.Networks)),
-    internalPort,
+    internalPort: publication.containerPort,
     originBase: forkOriginBase(origin),
   }
 }

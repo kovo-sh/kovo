@@ -4,9 +4,9 @@
  *      missing an arm / `params.identityPath` / the `kovo.jar()` transition gets a typed diagnostic naming each exact
  *      missing piece. A bound in-session arm with no sealed fact-log row is named, never collapsed. Nothing is
  *      ever a kernel request.
- *   2. A bracketed `DELETE` round whose script minted a `mutationCanary` the probe never carried still reaches the DB
- *      row-diff plane (`dbRowDiff()`); an unbracketed one, a probe that carried the mint, and a write keep the legacy
- *      exit. No branch confirms on its own (0 FP: the kernel's db_row_diff controls are untouched).
+ *   2. A bracketed `DELETE` or write round whose script minted a `mutationCanary` the probe never carried still reaches
+ *      the DB row-diff plane (`dbRowDiff()`); an unbracketed one names its missing causal arm, and a probe that carried
+ *      the mint keeps the legacy exit. No branch confirms on its own (0 FP: the kernel's db_row_diff controls are untouched).
  *   3. `deleteSeedPairLine` never demands a mutationCanary for a bodiless DELETE.
  */
 import assert from 'node:assert/strict'
@@ -17,9 +17,9 @@ import {
   STEP_UP_IN_SESSION_ARMS,
   STEP_UP_SESSION_ELEVATION_CONTRACT,
 } from '../src/server/verify/coding-prove/oracle-spec-authz-rows.ts'
-import { settleProtocolState } from '../src/server/verify/coding-prove/oracles/protocol-state.settle.ts'
+import { settleProtocolState } from '../src/server/verify/coding-prove/projector/builders/protocol-state.ts'
 import { variant as stepUpVariant } from '../src/server/verify/coding-prove/oracles/protocol-state/step-up-contract.variant.ts'
-import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { contractOf } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
@@ -289,9 +289,12 @@ describe('PULSE7 bracketed DELETE: an unused mutationCanary never pre-empts dbRo
     assert.equal(evaluated.length, 0, 'an unbracketed probe never reaches a kernel credit')
   })
 
-  it('no bracket: the legacy not_applicable exit stands (legacy seed-pair diagnostics)', async () => {
-    const { settled } = await settleDelete({ mode: 'delete', bracket: false })
-    assert.equal(settled.kind, 'not_applicable')
+  it('no bracket: the causal settlement names its own missing arm, never a confirm', async () => {
+    const { settled, evaluated } = await settleDelete({ mode: 'delete', bracket: false })
+    assert.ok(settled.kind === 'settled', settled.kind)
+    assert.equal(settled.result.confirmed, false)
+    assert.equal(settled.result.reasonCode, 'causal_write_unarmed')
+    assert.equal(evaluated.length, 0)
   })
 
   it('a delete probe that carried the mutationCanary keeps the canary-write lane', async () => {
@@ -303,9 +306,16 @@ describe('PULSE7 bracketed DELETE: an unused mutationCanary never pre-empts dbRo
     assert.equal(settled.kind, 'not_applicable')
   })
 
-  it('a write round with a minted mutationCanary keeps the canary-write lane (unchanged)', async () => {
-    const { settled } = await settleDelete({ mode: 'write', bracket: true })
-    assert.equal(settled.kind, 'not_applicable')
+  it('a write round settles exactly as a delete: unsent mint reaches the bracket, a carried one never does', async () => {
+    const unsent = await settleDelete({ mode: 'write', bracket: true })
+    assert.ok(unsent.settled.kind === 'settled', unsent.settled.kind)
+    assert.equal(unsent.settled.result.confirmed, false)
+    assert.ok(
+      unsent.counters.includes('coding_prove.causal_write.unarmed.db_bracket_probe_unbracketed'),
+      String(unsent.counters),
+    )
+    const carried = await settleDelete({ mode: 'write', bracket: true, probeCarriesMint: true })
+    assert.equal(carried.settled.kind, 'not_applicable')
   })
 })
 

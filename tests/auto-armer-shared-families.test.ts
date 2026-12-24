@@ -20,6 +20,7 @@ import {
   type FreshReanchorIneligible,
   type FreshReanchorOutcome,
 } from '../src/server/verify/coding-prove/prove-fresh-object-reanchor.ts'
+import type { PrgWitnessOutcome } from '../src/server/verify/coding-prove/prove-prg-disjoint-witness.ts'
 import type {
   CodingProvePersonaInfo,
   ProveHostCore,
@@ -127,10 +128,11 @@ function fakePorts(opts: {
   readonly reanchor?: FreshReanchorOutcome
   readonly resettled?: RoundExecutionResult
   readonly personas?: ReadonlyMap<string, CodingProvePersonaInfo>
+  readonly witness?: PrgWitnessOutcome
 }) {
   const counters: string[] = []
   const replays: string[] = []
-  const calls = { reanchor: 0, resettle: 0 }
+  const calls = { reanchor: 0, resettle: 0, witness: 0 }
   const recorded = [CREATE, PROBE, ...(opts.recorded ?? [])]
   const ports: TenancyAutoArmPorts = {
     onCounter: name => counters.push(name),
@@ -157,6 +159,10 @@ function fakePorts(opts: {
     reanchor: async () => {
       calls.reanchor += 1
       return opts.reanchor ?? { kind: 'ineligible', reason: 'unsupported_mode' }
+    },
+    recordPrgWitness: async () => {
+      calls.witness += 1
+      return opts.witness ?? { kind: 'ineligible', reason: 'create_not_prg' }
     },
     resettle: async () => {
       calls.resettle += 1
@@ -392,7 +398,30 @@ describe('tenancy family: rejection routing', () => {
         kind: 'kept',
         note: '',
       })
-      assert.deepEqual([counters, replays, calls.reanchor], [[], [], 0])
+      assert.deepEqual([counters, replays, calls.reanchor, calls.witness], [[], [], 0, 0])
+    }
+  })
+
+  test('a missing object binding records the PRG witness once; only a confirmed re-settle replaces the verdict', async () => {
+    const unbound = claim({ rejectedBy: 'victim_object_binding_missing' })
+    const kept = { kind: 'kept', note: '' }
+    const recorded = { kind: 'recorded' } as const
+    const still = result(false, 'victim_object_binding_missing')
+    const cases = [
+      [
+        { witness: recorded },
+        { kind: 'settled', result: result(true, 'confirmed') },
+        1,
+        'recovered',
+      ],
+      [{ witness: recorded, resettled: still }, kept, 1, 'still_unbound'],
+      [{}, kept, 0, 'ineligible.create_not_prg'],
+    ] as const
+    for (const [opts, armed, resettles, suffix] of cases) {
+      const { ports, counters, calls } = fakePorts(opts)
+      assert.deepEqual(await autoArmTenancyRejection(unbound, ENABLED, ports), armed)
+      assert.deepEqual([calls.witness, calls.resettle], [1, resettles])
+      assert.deepEqual(counters, [`coding_prove.tenancy.prg_witness.${suffix}`])
     }
   })
 })

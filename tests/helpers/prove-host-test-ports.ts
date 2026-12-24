@@ -157,7 +157,7 @@ export function boundKernelSnapshotTestPort(
     kind: 'bound',
     onRbacKernel: () => undefined,
     onTenancyCanaryEvaluated: () => undefined,
-    onHeaderContractEvaluated: () => undefined,
+    onProjectorSettled: () => undefined,
     onCausalProofEvaluated: () => undefined,
     onScenarioOracleEvaluated: () => undefined,
     ...taps,

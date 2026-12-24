@@ -47,7 +47,11 @@ import test, { after, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runInContext } from 'node:vm'
 import ts from 'typescript-v6'
-import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
+import {
+  browserExecTestHost,
+  sealedLoad,
+  settleBrowserExecRound,
+} from './helpers/browser-exec-causal-host.ts'
 
 import { coordinatorInstructions } from '../src/server/runtime/agent/agent-prompts.ts'
 import {
@@ -156,7 +160,6 @@ import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../src/server/boundary/brows
 import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
-  settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { adoptRecordedValue, newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -271,6 +274,25 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
   assert.deepEqual((MESSAGE_WORKER_PI_TOOL.parameters as ToolSchema).required, ['workerId', 'message'])
 })
 
+test('the Root brief times initial spawns ahead of the first kovo-run, outside every static prompt head', () => {
+  const overlap =
+    /when you delegate, spawn your initial workers on Turn 0, ahead of or in the same turn as your first kovo-run/
+  const modes = [
+    { kind: 'blackbox', liveBaseUrl: promptOrigin },
+    { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: promptOrigin },
+  ] as const
+  for (const targetMode of modes) {
+    const brief = renderRootBrief({
+      ...{ target: promptOrigin, targetMode, orientationCard: 'card', maxChildren: 4 },
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+    })
+    assert.match(brief, overlap)
+    // Conditional timing only: the model still decides whether to delegate.
+    assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
+  }
+  for (const kind of sessionKinds) assert.doesNotMatch(workerPrompt(kind), overlap)
+})
+
 test('rendered prompts, docs and tool schemas only reference mounted paths and valid CLI syntax', () => {
   const rootBrief = renderRootBrief({
     target: promptOrigin,
@@ -383,6 +405,8 @@ test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A
     view: recorded => recorded.exchangeId,
     isOwnerCanary: () => false,
     afterControl: async () => {},
+    observesBeforeProbe: () => true,
+    afterProbe: async () => {},
     record: call => void calls.push(call),
     crossSite: { kind: 'none' },
   })
@@ -416,7 +440,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '54f8928da1bdb47683c855e82df79dc47b0a47b90d9eaedd4ce232333136e4fc',
+    root: '6d5bd31eab5587e75a26fe0dd5e55a4099e70eb6ce7b6ec2192fa7329e029223',
     child_verify: 'd30cc7a6f9e1f08d8b86698c72638a24be77bdd874679ce9fef73d78f565afcd',
   }
   const split = (prompt: string) => {

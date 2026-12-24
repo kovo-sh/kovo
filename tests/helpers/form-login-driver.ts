@@ -1,7 +1,7 @@
 /** One browser sign-in by the production driver on a loopback app, and the page scripts its tests are written in. */
 import type { LabVendorRoutes } from '../../src/domain.ts'
-import type { SignInPeers } from '../../src/server/boundary/auth/issued-header-peers.ts'
-import { browserLoginStrategy } from '../../src/server/boundary/auth/persona-auth-login.ts'
+import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
+import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import {
   PersonaAuthManager,
   type PersonaAuthManagerOptions,
@@ -24,7 +24,6 @@ export interface DriveOptions {
   readonly vendorRoutes?: LabVendorRoutes
   readonly timeoutMs?: number
   readonly verifyPath?: string
-  readonly peers?: SignInPeers
   readonly launchBrowser?: PersonaAuthManagerOptions['launchBrowser']
 }
 
@@ -42,21 +41,19 @@ export async function signInAt(
     ...{ resolveHost: async () => ['127.0.0.1'], timeoutMs },
     ...(launchBrowser ? { launchBrowser } : {}),
   })
-  return await browserLoginStrategy(
-    manager.deps(),
-    persona,
-    {
+  return await runSignInPair(manager.deps(), {
+    ...{ kind: 'credential', persona, email: ACCOUNT.email, password: ACCOUNT.password },
+    config: {
       ...{ adapter: 'browser_session', email: ACCOUNT.email, loginUrl: `${origin}/login` },
       ...(verifyPath ? { verifyPath } : {}),
     },
-    ...([ACCOUNT.email, ACCOUNT.password, origin, 'local_lab'] as const),
-    {
+    ...{ targetOrigin: origin, plaintext: 'local_lab', afterSignIn: CLOSE_AFTER_SIGN_IN },
+    signIn: {
       ...{ idpOrigins: [], assetOrigins: [], vendorRoutes },
       emailCode: { kind: 'vendor_test_code', code: '424242' },
     },
-    options.peers ?? { issuedOn: () => [], withdraw: () => {} },
-    ...([undefined, null, false] as const),
-  ).then(
+    ...{ tenantId: null, persist: false, peerCredentials: () => new Set<string>() },
+  }).then(
     result => result.session ?? new Error('no session'),
     (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
   )

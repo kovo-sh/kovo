@@ -1,6 +1,6 @@
 /**
  * Flash scaling W2 worker depth (`<5s`, `$0`, the real worker loop over a scripted LLM):
- *   1. a child's prose-only reply ends its session (no host nudge); its text is the report summary;
+ *   1. a child's first prose-only reply is warned once, its next one ends its session; the text is the report summary;
  *   2. the `[host progress]` line carries the run's spend / elapsed / turns / `explores_since_prove` facts only (the
  *      per-worker activity tail was retired);
  *   3. a checkpoint reset appends the latest `r<N>` to the fresh session and the worker posts no host-authored leads;
@@ -114,6 +114,7 @@ async function runWorker(
     scratchDir: join(root, 'w1'),
     signal: new AbortController().signal,
     admitTurn: () => true,
+    admitsWork: () => true,
     contextWindow: 64_000,
     toolOutputMaxBytes: 16_384,
     ...extra,
@@ -128,12 +129,13 @@ const progressTailOf = (m: SwarmLlmMessage | undefined): string => {
 }
 
 describe('child prose-only reply', () => {
-  test('the first prose reply ends the session; its text is the summary', async () => {
+  test('the second prose reply ends the session; a repeated text is one summary and one lead', async () => {
     const h = await runWorker(() => reply('I think GET /api/docs/7 leaks.'))
     assert.equal(h.result.stopReason, 'finished')
-    assert.equal(h.result.turns, 1)
+    assert.equal(h.result.turns, 2)
     assert.equal(h.result.summary, 'I think GET /api/docs/7 leaks.')
-    assert.equal(h.requests.length, 1)
+    assert.equal(h.requests.length, 2)
+    assert.equal(h.sourceLeads.filter(l => l.source === 'final_reply').length, 1)
   })
 })
 
@@ -142,7 +144,7 @@ describe('[host progress] line', () => {
     const h = await runWorker(n => (n <= 2 ? reply('', [bash(`c${n}`, 'ls')]) : reply('done')), {
       budgetUsd: 1,
     })
-    assert.equal(h.result.turns, 3)
+    assert.equal(h.result.turns, 4)
     for (const n of [1, 2]) {
       const line = progressTailOf(h.requests[n]!.at(-1))
       assert.match(line, / · explores_since_prove 0$/)
@@ -179,6 +181,7 @@ describe('shared admitTurn is the only turn gate', () => {
     let admitted = 0
     const h = await runWorker(n => reply('', [bash(`c${n}`, 'ls')], 0.01), {
       admitTurn: () => admitted++ < 5,
+      admitsWork: () => true,
       // @ts-expect-error pmr-0e39027e3c9f: no per-worker USD slice seam option (it had no production caller)
       budgetUsdSlice: 0.025,
     })

@@ -349,7 +349,7 @@ function adoptOn(
 }
 
 /** The create's replay body: its structured wire body (multipart / base64 bytes) text-mapped, else its text body. */
-function replayBodyOf(
+export function replayBodyOf(
   create: RecordedRoundExchange,
   swap: (t: string) => string,
 ): ProveWireBody & { readonly body?: string } {
