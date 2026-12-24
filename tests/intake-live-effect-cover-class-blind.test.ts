@@ -17,7 +17,9 @@ import {
 
 /** The premise fixture's rejected rotation with a peer readback: the host seals a live effect on it. */
 function liveEffectSnapshot(): KernelInputSnapshotV1 {
-  const base = JSON.parse(strippedSnapshotRow('without_peer_refusal').snapshotJson) as KernelInputSnapshotV1
+  const base = JSON.parse(
+    strippedSnapshotRow('without_peer_refusal').snapshotJson,
+  ) as KernelInputSnapshotV1
   return {
     ...base,
     reasonCode: 'destructive_payload',
@@ -88,5 +90,9 @@ test('a board lead of another contract on a live-effect operation is still sourc
 
 test('an access-control board lead on the operation is the sealed review, and stays excluded', () => {
   for (const oracle of ['bola', 'intra_tenant_rbac', 'bfla', null])
-    assert.deepEqual(intakeKinds(postOf(oracle)), ['review', 'covered_by_live_effect'], String(oracle))
+    assert.deepEqual(
+      intakeKinds(postOf(oracle)),
+      ['review', 'covered_by_live_effect'],
+      String(oracle),
+    )
 })
