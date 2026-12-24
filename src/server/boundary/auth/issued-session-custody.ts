@@ -11,8 +11,6 @@ type ProofInput = Parameters<typeof proveSessionHeaders>[0]
 interface SettledSessionHeaders {
   /** The proven headers per origin; an origin that proved none is absent. */
   readonly proven: ReadonlyMap<string, ReadonlyMap<string, string>>
-  /** Names per origin shown to be tenant context, for {@link SignInPeers.withdraw}. */
-  readonly context: ReadonlyMap<string, ReadonlySet<string>>
   /** Why an origin proved none. */
   readonly unproven: ReadonlyMap<string, UnprovenReason>
 }
@@ -44,12 +42,10 @@ export async function proveIssuedSessionHeaders(
   }
   return () => {
     const proven = new Map<string, ReadonlyMap<string, string>>()
-    const context = new Map<string, ReadonlySet<string>>()
     const unproven = new Map<string, UnprovenReason>()
     for (const [origin, candidates, proof] of proofs) {
       const own = { account: accountOf(input.identifier), headers: candidates.headers }
-      const names = new Set([...proof.context, ...sharedHeaderNames(own, peers.issuedOn(origin))])
-      context.set(origin, names)
+      const names = sharedHeaderNames(own, peers.issuedOn(origin))
       const kept = new Map(
         proof.kind === 'proven' ? [...proof.headers].filter(([name]) => !names.has(name)) : [],
       )
@@ -68,6 +64,6 @@ export async function proveIssuedSessionHeaders(
         }),
       )
     }
-    return { proven, context, unproven }
+    return { proven, unproven }
   }
 }

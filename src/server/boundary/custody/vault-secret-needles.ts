@@ -16,7 +16,12 @@ import {
   type PersonaCredentialBundle,
   type PersonaStorageSnapshot,
 } from './vault-bundle.ts'
-import { refreshPersonaSecret, refreshPersonaSession } from './vault-credential-files.ts'
+import {
+  readLegacyIssuedHeaderNeedles,
+  refreshPersonaSecret,
+  refreshPersonaSession,
+} from './vault-credential-files.ts'
+import { headerCredentialValues, undecidedIssuedValues } from './vault-header-custody.ts'
 import { personaVaultSlotValue } from './vault-persona-slots.ts'
 import { personaExtraHeaderSecrets, registerLoginHeaderNeedles } from './vault-login-headers.ts'
 
@@ -213,6 +218,8 @@ function basicCredentialSecretParts(value: string): string[] {
 export function looksLikeCookieHeaderString(raw: string): boolean {
   const trimmed = raw.trim()
   if (!trimmed || !trimmed.includes('=')) return false
+  // `=` only as trailing padding is a base64 / token68 value (`Q2xh==`), not a cookie pair with an empty value.
+  if (!stripBase64Padding(trimmed).includes('=')) return false
   if (isSingleCookiePair(trimmed)) return true
   if (!trimmed.includes(';')) return false
   const parts = trimmed
@@ -562,6 +569,16 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
       }
     }
     addBundle(placeholder, persona.session?.bundle, 'heuristic_derived')
+    // 4b. Session headers a browser sign-in qualified, current and retired: primary whatever their name, length or
+    // padding, also beside a cookie. Issued headers it never qualified stay heuristic: one may be a tenant selector.
+    for (const value of persona.session ? headerCredentialValues(persona.session) : [])
+      addRaw(placeholder, value, 'primary_credential')
+    const issued = persona.session
+      ? undecidedIssuedValues(persona.session)
+      : persona.authKind === 'login' && persona.sessionPath
+        ? readLegacyIssuedHeaderNeedles(persona.sessionPath)
+        : []
+    for (const value of issued) addRaw(placeholder, value, 'heuristic_derived')
     // 5. Operator extra headers (static sidecar values, or login templates bound to the current session): every value
     // is primary (fail closed; neither the header name nor the value shape decides). A routing / tenant selector value
     // is non-secret only when the operator declares it as persona identity (`tenantRef`), which `finalize` excludes, or

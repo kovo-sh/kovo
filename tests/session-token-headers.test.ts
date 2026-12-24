@@ -6,7 +6,8 @@
  *   - a header the app does not need to know who is signed in (a project or team selector beside a cookie or a token) is
  *     never captured, and neither is one no replayed `GET` could prove;
  *   - an RFC framing header, or one a signed-out request already sent, is never captured;
- *   - a value two accounts were issued is tenant context: no persona keeps it, even when the app answers 401 without it;
+ *   - a value two accounts were issued is tenant context: a sign-in never keeps it, even when the app answers 401
+ *     without it, and never changes the session another persona already holds;
  *   - without another account to compare with, or when the app refuses every swap, no header is captured at all;
  *   - a throttled sign-in is `rate_limited` with its wait even when the manager is another module copy (production loads
  *     the runtime natively and the RPC handlers from the SSR bundle);
@@ -14,7 +15,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -323,7 +324,8 @@ test('a project id the sign-in returned beside a cookie session is never a perso
     const { header, attested, needles } = await app.custody()
     assert.deepEqual(header, { Cookie: cookie })
     assert.ok(!attested.some(name => name.toLowerCase() === 'x-project-id'))
-    assert.ok(!needles.includes(PROJECT))
+    // Never proven to be a selector either: redacted by value shape, as a token in its place would have to be.
+    assert.ok(needles.includes(PROJECT))
     assert.equal(app.replays[1]?.cookie, undefined, 'the replay carries the candidate alone')
     assert.equal(app.replays[1]?.['x-project-id'], PROJECT)
   }
@@ -396,7 +398,7 @@ test('a lone issued header is not captured without another account to compare wi
     const { header, attested, needles } = await beside.custody()
     assert.deepEqual(header, { Cookie: 'locale=en' })
     assert.ok(!attested.includes(name))
-    assert.ok(!needles.includes(value))
+    assert.ok(needles.includes(value), 'it may be a session token, so it is redacted')
     assert.deepEqual(personaVaultHeaderNames(beside.persona(), beside.origin), ['cookie'])
   }
 })
@@ -514,14 +516,13 @@ async function jointApp(
     ]),
   )
   const manager = new PersonaAuthManager(made.options(origin, page))
+  const persona = (handle: string) =>
+    resolveRunPersonas(made.storage, made.projectId, [ids.get(handle)!]).get(handle)!
   return {
     signIn: (handle: string) =>
       manager.authenticatePersona(made.storage, made.projectId, ids.get(handle)!),
-    header: (handle: string) =>
-      buildPersonaHeader(
-        resolveRunPersonas(made.storage, made.projectId, [ids.get(handle)!]).get(handle)!,
-        origin,
-      ),
+    header: (handle: string) => buildPersonaHeader(persona(handle), origin),
+    sessionFile: (handle: string) => readFileSync(persona(handle).sessionPath!, 'utf8'),
   }
 }
 
@@ -552,13 +553,16 @@ test('a project id two accounts share is no credential, though the app answers 4
   }
 })
 
-test('a captured header is withdrawn once a later account is issued the same value', async t => {
+test('a later account issued the same value keeps none of it and leaves the other session file untouched', async t => {
   const guest = { handle: 'dee', token: BEA.token, project: PROJECT }
   const app = await jointApp(t, [BEA, CAL, guest], signedInAs)
   for (const handle of ['cal', 'bea']) await app.signIn(handle)
   assert.deepEqual(app.header('bea'), { ...NONE, 'x-session': BEA.token })
+  const held = ['bea', 'cal'].map(app.sessionFile)
   await app.signIn('dee')
-  for (const handle of ['bea', 'dee']) assert.deepEqual(app.header(handle), NONE)
+  assert.deepEqual(app.header('dee'), NONE)
+  assert.deepEqual(['bea', 'cal'].map(app.sessionFile), held, 'byte-identical')
+  assert.deepEqual(app.header('bea'), { ...NONE, 'x-session': BEA.token })
 })
 
 test('of joint headers that differ between accounts, only the one that switches who is signed in is captured', async t => {

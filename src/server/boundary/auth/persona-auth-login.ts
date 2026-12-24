@@ -485,7 +485,7 @@ export async function browserLoginStrategy(
     // Value-flow sign-in custody: the capture exchange that carried the vault password into a consumed credential.
     const capture = await observer.settleCustody()
     // No `await` from here to `finishSession` on the way to a session (`proveIssuedSessionHeaders`).
-    const { proven: issuedHeaders, context: contextHeaders, unproven } = settleHeaders()
+    const { proven: issuedHeaders, unproven } = settleHeaders()
     const observedHeaders = Object.fromEntries(
       [...candidateHeaders].map(([origin, { headers }]) => [origin, Object.fromEntries(headers)]),
     )
@@ -505,8 +505,14 @@ export async function browserLoginStrategy(
     }
     // An operator-declared header keeps its declared value.
     const declared = new Set(Object.keys(ext.headers ?? {}).map(name => name.toLowerCase()))
+    const minted = new Map<string, readonly string[]>()
     for (const [origin, headers] of issuedHeaders) {
       const added = [...headers].filter(([name]) => !declared.has(name.toLowerCase()))
+      if (added.length > 0)
+        minted.set(
+          origin,
+          added.map(([name]) => name),
+        )
       headersByOrigin.set(origin, {
         ...headersByOrigin.get(origin),
         ...Object.fromEntries(added),
@@ -599,8 +605,13 @@ export async function browserLoginStrategy(
     )
     session.custodyManifest = captureCustodyManifest(capture)
     if (candidateHeaders.size > 0) session.issuedHeaders = observedHeaders
+    if (minted.size > 0)
+      session.headerCustody = {
+        minted: Object.fromEntries(minted),
+        companions: {},
+        retired: [],
+      }
     deps.finishSession(persona.sessionPath, session, persist)
-    if (persist && contextHeaders.size > 0) peers.withdraw(contextHeaders)
     if (afterSignIn.kind === 'use_page') {
       deps.killSwitch.assertAllowed(tenantId ?? null)
       await afterSignIn.run(page)
