@@ -92,7 +92,11 @@ function seed(ordered: boolean): FuzzSubject {
     transcript: [anon],
     priorRunGrants: [],
   }
-  return { kind: 'oracle_input', oracle: 'tenancy_canary', input: JSON.parse(JSON.stringify(input)) }
+  return {
+    kind: 'oracle_input',
+    oracle: 'tenancy_canary',
+    input: JSON.parse(JSON.stringify(input)),
+  }
 }
 
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
@@ -124,8 +128,11 @@ describe('Family AO: a run-related third-tenant issuer carrying the value its in
         assert.equal(grants.length, 3, label)
         assert.equal(new Set(grants.map(g => g.actorPersona)).size, 1, label)
         assert.ok(grants[0]!.responseBody?.includes(R305_AO_TOKEN), label)
-        assert.ok(JSON.stringify(grants[2]!.requestHeaders ?? {}).includes(R305_AO_TOKEN) ||
-          JSON.stringify(grants[2]!.requestBody ?? {}).includes(R305_AO_TOKEN), label)
+        assert.ok(
+          JSON.stringify(grants[2]!.requestHeaders ?? {}).includes(R305_AO_TOKEN) ||
+            JSON.stringify(grants[2]!.requestBody ?? {}).includes(R305_AO_TOKEN),
+          label,
+        )
         const out = evaluateFuzzSubject(r.mutated)
         assert.equal(out.confirmed, false, label)
         assert.equal(out.rejectedBy, 'intervening_share_or_grant', label)
@@ -136,7 +143,10 @@ describe('Family AO: a run-related third-tenant issuer carrying the value its in
   test('skips a same-tenant prober, an anonymous probe and a non-tenancy subject', () => {
     const s = seed(false) as { kind: 'oracle_input'; oracle: string; input: TenancyCanaryInput }
     const withProbe = (o: Partial<TenancyCanaryExchange>) =>
-      ({ ...s, input: { ...s.input, probeExchange: { ...s.input.probeExchange, ...o } } }) as FuzzSubject
+      ({
+        ...s,
+        input: { ...s.input, probeExchange: { ...s.input.probeExchange, ...o } },
+      }) as FuzzSubject
     for (const v of points) {
       assert.equal(v.mutate(withProbe({ actorPersona: null })).applied, false, v.variant)
       assert.equal(v.mutate(withProbe({ actorTenant: OWNER.tenant })).applied, false, v.variant)

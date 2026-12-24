@@ -149,7 +149,10 @@ describe('P0 fix-forward: a run-related third-tenant issuer carrying the display
 
 describe('P0 fix-forward noisy TPs beside the boundary still confirm', () => {
   it('the related issuer sending no displayed value confirms', () => {
-    confirms('no carry', verdict([roleRead('admin_d'), namesProbed('admin_d'), laterHop('admin_d')]))
+    confirms(
+      'no carry',
+      verdict([roleRead('admin_d'), namesProbed('admin_d'), laterHop('admin_d')]),
+    )
   })
   it('an unrelated issuer sending the displayed value on its own hop confirms', () => {
     const carry = laterHop('admin_c', { requestHeaders: { 'x-share-token': TOKEN } })
