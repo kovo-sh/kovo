@@ -25,6 +25,7 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types
 import { BrokerThrottled } from '../src/server/boundary/transport/broker-types.ts'
 import { Store } from '../src/server/store.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { activeDialOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   dispatchExchange,
@@ -325,7 +326,7 @@ test('a throttled step-up keeps its unsent code in the same step and draws a new
 test('a pre-probe anonymous arm sends the step-up code and leaves the probe its own', async t => {
   t.after(() => disposeRunFactorSteps('run-inherit'))
   const { core, state, wire, request } = proofRound('run-inherit', LONG_STEP)
-  const inherit = { kind: 'inherit', dial: state.fork.active } as const
+  const inherit = { kind: 'inherit', dial: activeDialOf(state.fork) } as const
   const arm = {
     ...{ code: 'anon_control', placement: 'pre_probe', persona: 'anonymous', role: null },
     ...{ request, demandKey: 'step-up' },
