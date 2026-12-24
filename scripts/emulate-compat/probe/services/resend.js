@@ -1,4 +1,7 @@
-// Resend, driven by the official `resend` client (base URL from `RESEND_BASE_URL`, the variable the SDK reads).
+// Resend, driven by the official `resend` client (base URL from `RESEND_BASE_URL`, the variable the SDK reads). Behind the
+// Kovo layer, sent mail goes by SMTP to `mock-smtp:2525`, which is this container (`../run.mts`): a minimal catcher takes
+// it, and the send rows also check that each message arrived.
+import net from 'node:net'
 import { bogus, differs, emulateUrl, expectOk, expectRefused, probe, works } from '../lib.js'
 
 export const service = 'resend'
@@ -13,8 +16,47 @@ const unwrap = async promise => {
   return data
 }
 
+/** Every message the catcher took, as sent. */
+const caught = []
+
+/** The lab's mail catcher as far as a send needs it. @returns {Promise<net.Server>} */
+function startCatcher() {
+  const server = net.createServer(socket => {
+    let data = null
+    let rest = ''
+    socket.on('error', () => socket.destroy())
+    socket.write('220 mock-smtp\r\n')
+    socket.on('data', chunk => {
+      const lines = (rest + chunk).split('\r\n')
+      rest = lines.pop()
+      for (const line of lines) {
+        if (data === null) {
+          if (line === 'DATA') data = []
+          socket.write(line === 'DATA' ? '354 go on\r\n' : '250 ok\r\n')
+        } else if (line === '.') {
+          caught.push(data.join('\r\n'))
+          data = null
+          socket.write('250 ok\r\n')
+        } else data.push(line)
+      }
+    })
+  })
+  return new Promise(resolve => server.listen(2525, '0.0.0.0', () => resolve(server)))
+}
+
+/** `works` when every id came back and, behind the layer, every subject reached the catcher. */
+const sent = (ids, subjects) => {
+  if (!ids.every(id => typeof id === 'string')) return differs('no id', 'yes')
+  const behindLayer = process.env.KOVO_RESEND_API_KEY !== undefined
+  const lost = subjects.filter(s => !caught.some(mail => mail.includes(`Subject: ${s}\r\n`)))
+  return behindLayer && lost.length > 0
+    ? differs(`not delivered: ${lost.join(', ')}`, 'yes')
+    : works()
+}
+
 /** @param {{ seed: any, tokens: Record<string, any> }} ctx */
 export async function run({ seed, tokens }) {
+  const catcher = await startCatcher()
   process.env.RESEND_BASE_URL = emulateUrl(seed.port)
   const { Resend } = await import('resend')
   const key = Object.keys(tokens).find(t => t.startsWith('re_'))
@@ -23,7 +65,10 @@ export async function run({ seed, tokens }) {
   const out = []
   out.push(
     await p('auth: made-up API key refused', () =>
-      expectRefused('GET /domains', () => unwrap(new Resend(bogus('re_')).domains.list())),
+      // Resend documents 400 for an unknown key on every endpoint but the sending ones, which answer 401.
+      expectRefused('GET /domains', () => unwrap(new Resend(bogus('re_')).domains.list()), {
+        statuses: [400],
+      }),
     ),
   )
   let id
@@ -42,8 +87,27 @@ export async function run({ seed, tokens }) {
           ),
         d => {
           id = d.id
-          return typeof d.id === 'string' ? works() : differs('no id', 'yes')
+          return sent([d.id], ['hi'])
         },
+      ),
+    ),
+  )
+  out.push(
+    await p('batch.send', () =>
+      expectOk(
+        'POST /emails/batch',
+        () =>
+          unwrap(
+            resend.batch.send(
+              ['one', 'two'].map(subject => ({
+                from: 'app@example.com',
+                to: ['user@example.com'],
+                subject,
+                text: subject,
+              })),
+            ),
+          ),
+        d => sent([d.data[0]?.id, d.data[1]?.id], ['one', 'two']),
       ),
     ),
   )
@@ -108,5 +172,6 @@ export async function run({ seed, tokens }) {
       ),
     ),
   )
+  catcher.close()
   return out
 }

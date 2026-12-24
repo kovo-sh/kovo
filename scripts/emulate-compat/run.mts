@@ -57,12 +57,14 @@ const TLS_MOUNT = '/opt/kovo-tls'
 const FRONT_PORT = 443
 const IMAGE_REPO = 'kovo-emulate-compat'
 
-/** The layer's S3 access key in this run (made up), given to both containers as a lab gives it to the app and the fake. */
-const S3_KEY_ENV = [
+/** The layer's keys in this run (made up), given to both containers as a lab gives them to the app and the fake. */
+const FAKE_KEY_ENV = [
   '--env',
   'KOVO_S3_ACCESS_KEY_ID=KOVOFAKEPROBE',
   '--env',
   'KOVO_S3_SECRET_ACCESS_KEY=kovofakeprobe',
+  '--env',
+  'KOVO_RESEND_API_KEY=re_kovoprobe',
 ]
 
 /** Exit codes: 0 ok, 1 probe/run failure, 4 Docker missing, 8 usage. */
@@ -209,7 +211,7 @@ function serverCommand(
           `${LAYER_DIR}:${LAYER_MOUNT}:ro`,
           '--env',
           `PATH=${LAYER_PATH}`,
-          ...S3_KEY_ENV,
+          ...FAKE_KEY_ENV,
           ...(front === null
             ? []
             : [
@@ -230,7 +232,7 @@ function serverCommand(
         probeEnv: [
           '--env',
           `PROBE_SERVICES=${services}`,
-          ...S3_KEY_ENV,
+          ...FAKE_KEY_ENV,
           ...(front === null
             ? []
             : [
@@ -357,6 +359,9 @@ async function fullRun(args: Extract<Args, { mode: 'run' }>): Promise<number> {
         network,
         '--network-alias',
         'probe',
+        // The Resend probe takes the mail the layer's Resend fake sends to the lab's mail catcher.
+        '--network-alias',
+        'mock-smtp',
         ...HARDENING,
         ...server.probeEnv,
         image,

@@ -452,6 +452,72 @@
       }
     },
     {
+      "service": "resend",
+      "call": "auth: made-up API key refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "emails.send",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "batch.send",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "emails.get",
+      "result": {
+        "kind": "missing",
+        "route": "GET /emails/:id",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "emails.send from an unverified domain refused",
+      "result": {
+        "kind": "differs",
+        "detail": "sent from a domain that is not seeded or verified (vendor answers 403 validation_error)",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "domains.list",
+      "result": {
+        "kind": "missing",
+        "route": "GET /domains",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "emails.list pagination (limit + after)",
+      "result": {
+        "kind": "missing",
+        "route": "GET /emails?limit=1",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "webhooks.create",
+      "result": {
+        "kind": "missing",
+        "route": "POST /webhooks",
+        "fixable": "no"
+      }
+    },
+    {
       "service": "slack",
       "call": "auth: made-up bot token refused (strict_scopes)",
       "result": {
