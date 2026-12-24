@@ -233,7 +233,7 @@ const verdict = (label: string, unguarded: ReturnType<typeof lines>): MockReply 
 /** Convicts everything but the guarded listing; its case against the audit webhook cites only a comment. */
 function reviewer(ctx: MockRequestContext): MockReply | undefined {
   if (ctx.toolNames.includes('report_span_check'))
-    return call('report_span_check', { contradictions: '', verdict: 'consistent' })
+    return call('report_span_check', { contradictions: [], verdict: 'consistent' })
   if (!ctx.toolNames.includes('submit_verdict')) return undefined
   const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
   if (!ctx.systemPrompt.includes('WITHOUT A PROVEN EFFECT'))
