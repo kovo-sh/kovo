@@ -235,7 +235,9 @@ function lastJson(stdout: string): Record<string, unknown> | null {
 
 type Placed = { readonly node: string; readonly host: string; readonly leaseId: string | null }
 type Unpicked = { readonly unplaced: string; readonly cause: UnplacedCause }
-function pickRemote(o: PoolCommandAtRef): Placed | Unpicked {
+/** One placement of a pool command: a leased node (its lease is held for the run, then released), or why none. */
+export type PoolPlacement = Placed | Unpicked
+function pickRemote(o: PoolCommandAtRef): PoolPlacement {
   const args = [
     'pick',
     '--job',
@@ -416,19 +418,42 @@ export async function runOffloadedPostJobCommandAsync<T>(
  */
 export function runOnPoolNodeAtRef(o: PoolCommandAtRef): PoolOutcome {
   const log = offloadLog(o)
-  if (realSchedulerUnderTest(o)) {
-    log('none', 'local_disabled_unplaced (test_context)')
-    return {
-      where: 'unplaced',
-      cause: 'routing',
-      reason: 'test_context: the real pool scheduler never runs under node --test',
-    }
+  return underTest(o, log) ?? runPlaced(o, pickRemote(o), log)
+}
+
+/** The test-runner refusal of a real-scheduler pool run (before any pick or lease), else null. */
+function underTest(o: PoolCommandAtRef, log: ReturnType<typeof offloadLog>): PoolOutcome | null {
+  if (!realSchedulerUnderTest(o)) return null
+  log('none', 'local_disabled_unplaced (test_context)')
+  return {
+    where: 'unplaced',
+    cause: 'routing',
+    reason: 'test_context: the real pool scheduler never runs under node --test',
   }
-  const p = pickRemote(o)
+}
+
+function runPlaced(
+  o: PoolCommandAtRef,
+  p: PoolPlacement,
+  log: ReturnType<typeof offloadLog>,
+): PoolOutcome {
   if ('unplaced' in p) {
     log('none', `local_disabled_unplaced (${p.unplaced})`)
     return { where: 'unplaced', cause: p.cause, reason: p.unplaced }
   }
   log(p.node, 'local_disabled')
   return runRemote(o, p)
+}
+
+/**
+ * `runOnPoolNodeAtRef` placed by the caller's own lease-taking `place()` (a merge-gate-class placement,
+ * merge-batch-base-rerun-place.mts) instead of the `pick` subcommand; the same remote-exec, lease hold and log line.
+ * The real scheduler is never spawned under `node --test` (`unplaced` before `place()` leases anything).
+ */
+export async function runOnPlacedPoolNodeAtRef(
+  o: PoolCommandAtRef,
+  place: () => Promise<PoolPlacement>,
+): Promise<PoolOutcome> {
+  const log = offloadLog(o)
+  return underTest(o, log) ?? runPlaced(o, await place(), log)
 }
