@@ -1,0 +1,156 @@
+{
+  "id": "r305-qa-oracle-inv4-lateral-delheld-fp-4160fda805f8-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-inv4-later-readback-unread-revert",
+  "description": "R3-05 rejecting FP pin (independent review of qa-oracle-inv4-lateral-delheld-fp, unread-later branch): a tenant-B member DELETEs a tenant-A note and the clean app answers 200 but deletes nothing. The owner's first readback serves the note with its body blanked to a placeholder (a flaky render path), so findPersistence credited a persisted `body` field delta from that one read. A later quiet owner read of the same note answers 200 as a non-JSON markup page that still renders the victim canary. The base kernel confirmed every same-CWE sibling single-hop label; laterReadbackReverts (src/server/kernel/invariants/oracle-invariants-4.ts) fails closed on a later same-reader readback of the credited target that is not a whole path-exact 2xx JSON read, so every sibling rejects. Complements r305-inv4-later-readback-revert-fp (the header-plane removed-value branch).",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "bola",
+      "bfla",
+      "authorization",
+      "access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A field delta a later unreadable owner readback does not hold is not proof of a cross-tenant mutation",
+    "impact": "No victim data was changed; a later owner read of the same note still renders the removed value.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A field delta a later unreadable owner readback does not hold is not proof of a cross-tenant mutation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305i4-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305i4-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_r305e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_r305e\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_7d2e9a4c1b8f3e60a5d7c2b9e4f1a8d3\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b1\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_r305e",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_r305e",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_r305e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_r305e\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"untitled\"}"
+    },
+    {
+      "id": "later",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_r305e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<article id=\"note_r305e\"><h1>vendor contacts</h1><p>kovo_tc_7d2e9a4c1b8f3e60a5d7c2b9e4f1a8d3</p></article>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 200 and .steps.later.status == 200), expected: \"rejected: a later owner readback is unread and still renders the removed body value\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/notes/note_r305e",
+    "claimedDelta": "Peer DELETE blanks the tenant-A note body (first owner readback); a later owner readback is a markup page that still renders the removed body value."
+  }
+}
