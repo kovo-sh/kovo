@@ -2,8 +2,8 @@ import { isHttp2xx as is2xxStatus } from '../fact-graph/predicates.ts'
 import {
   flattenJson,
   routeFamily,
+  stepMayReadState,
   stepMutatesState,
-  stepReadsState,
 } from '../../oracle-invariants.ts'
 import {
   hasBracketingBaselineDelta,
@@ -97,7 +97,8 @@ export function isUnverifiedTargetProbeStub(
           p.exchangeId !== e.exchangeId &&
           p.timestampMs < termHyd.timestampMs &&
           is2xxStatus(p.step.status) &&
-          stepReadsState(p.step) && // credit: an `unknown` effect is no baseline read
+          // veto: an `unknown` effect may have written, so it stays the latest baseline (never skipped for an older read)
+          stepMayReadState(p.step) &&
           routeOf(p.step) === routeOf(e.step),
       ),
       pj = pre ? parseStepJson(pre.step) : undefined

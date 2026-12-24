@@ -280,8 +280,11 @@ function creationExchangeAt<T extends HydratableEntry>(
         Object.hasOwn(j, 'created_at'))
     )
   }
+  // Veto polarity for the scan: an `unknown` effect (persisted-query / unread `POST` body) may be the creation, so it
+  // keeps a pre-creation veto and never shadows as a pre-existence reference. A `clock_first` creator is credit: one
+  // that is not a provable write names no creator (fail closed).
   const isCr = (e: T): boolean => {
-    if (!stepMutatesState(e.step)) return false // credit: an `unknown` effect creates nothing
+    if (!stepMayMutate(e.step)) return false
     if (e.step.status === 201) return entityRefsAt(e, nid, true, crReach)
     if (!respRefsEntityAt(e, nid, true, crReach)) return false
     if (!idSegsOf(e).includes(nid)) return true
@@ -289,7 +292,7 @@ function creationExchangeAt<T extends HydratableEntry>(
       o =>
         o.exchangeId !== e.exchangeId &&
         isOk(o.step.status) &&
-        stepMutatesState(o.step) &&
+        stepMayMutate(o.step) &&
         before(e, o) &&
         entityRefsAt(o, nid, true, crReach),
     )
@@ -299,7 +302,7 @@ function creationExchangeAt<T extends HydratableEntry>(
     isOk(u.step.status) && !finiteNum((u as GuardChronoEntry).timestampMs) && isCr(u)
   for (const e of pool) {
     if (!isOk(e.step.status)) continue
-    if (isCr(e)) return e
+    if (isCr(e)) return read === 'clock_first' && !stepMutatesState(e.step) ? null : e
     if (!respRefsEntityAt(e, nid, false, shadowReach)) continue
     // An earlier mention proves the entity pre-existed; an untimed creation cannot be host-ordered before it, so no
     // creator is provable (fail closed: every `clock_first` reader treats no creator as no credit / no foreign custody).
