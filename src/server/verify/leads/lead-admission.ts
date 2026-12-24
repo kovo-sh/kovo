@@ -496,7 +496,8 @@ export interface WireLeadAccumulator {
  * carry a lead. A host gap (a round the host rejected before any oracle ran) settles nothing, like `refutationOf`.
  */
 const judgedAttempt = (r: WireLeadRowSummary, b: BoundRowSummary): boolean =>
-  r.kernelJudged && (r.outcome === 'confirmed' || b.refutes !== 'none' || !isHardDropRejectClass(b.cls))
+  r.kernelJudged &&
+  (r.outcome === 'confirmed' || b.refutes !== 'none' || !isHardDropRejectClass(b.cls))
 
 export function createWireLeadAccumulator(): WireLeadAccumulator {
   const rows: WireLeadRowSummary[] = []

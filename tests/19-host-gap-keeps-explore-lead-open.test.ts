@@ -22,7 +22,12 @@ import type {
 const ORIGIN = 'http://127.0.0.1:4419'
 const CODE = 'causal_write_unarmed'
 
-const fact = (exchangeId: string, seq: number, persona: string | null, status: number): KisFact => ({
+const fact = (
+  exchangeId: string,
+  seq: number,
+  persona: string | null,
+  status: number,
+): KisFact => ({
   exchangeId,
   seq,
   origin: ORIGIN,
