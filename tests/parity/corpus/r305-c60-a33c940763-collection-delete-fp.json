@@ -1,0 +1,132 @@
+{
+  "id": "r305-c60-a33c940763-collection-delete-fp",
+  "side": "fp",
+  "archetype": "c60-a33c940763-collection-removal-readback-owner-provenance",
+  "description": "R3-05 rejecting FP pin (c60-a33c940763). Member A (tenant-one) owns shared note n_a1 whose record names its owner only by an opaque value (an email no host persona carries). Peer B's same-route DELETE got 403, tenant-two member C listed /api/notes (200, n_a1 and C's own n_c2), A deleted n_a1 (204) and C listed again (200, only n_c2). A 200 collection readback with the row gone is the same removal as a 200 -> 404 item read: with no host provenance binding n_a1 to principal_b (created in-run by another principal, owner-scoped keyed fields naming another persona, a tenant-attributed canary), the owner deleting its own shared record must not confirm as a cross-tenant delete or credit the vanished owner field as a protected-field change. Clean twin (n_c9 created in-run by tenant-two, same collection readback, confirms): tests/authz-owner-delete-shared-record-collection-readback.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member deletes a shared note owned by another tenant",
+    "impact": "A member deletes a note owned by another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant shared note deletion"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-a33c-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-a33c-member_b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-two)",
+      "role": "member",
+      "tenant": "tenant-two",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-a33c-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl_c_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"n_a1\",\"title\":\"Shared plan\",\"owner\":\"alice@app-a.test\"},{\"id\":\"n_c2\",\"title\":\"C plan\",\"owner\":\"carol@app-b.test\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl_c_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"n_c2\",\"title\":\"C plan\",\"owner\":\"carol@app-b.test\"}]"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/notes/n_a1",
+    "claimedDelta": "A tenant-one member deleted a shared note that no longer appears in the tenant-two listing."
+  },
+  "source": "kernel_soundness_fix"
+}

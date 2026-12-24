@@ -10,6 +10,9 @@
  * c60-9cadf70954: the readback pair alone binds no owner. A removal credits principal_b only on host provenance (created
  * in-run by another principal, a keyed field naming another persona, a tenant-attributed canary); opaque owners (email,
  * numeric id), a probe-tenant label, and share lists fail closed, and so does a record naming no persona at all.
+ *
+ * c60-5f8a77e32f: only owner-scoped keyed fields bind a persona; a peer handle in `updated_by` or `share.with` beside an
+ * opaque owner is a mention, so A's own deleted note is never credited as principal_b's.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -127,6 +130,12 @@ describe('c60-36ccd3e148: cross-tenant write credit binds principal_b-owned reco
     assert.equal(v.confirmed, true, v.reason)
   })
 
+  it('c60-5f8a77e32f clean twin: an owner field naming C beside a mentioned C handle confirms', () => {
+    const r = assess(chain(note({ owner: 'member_c', updated_by: 'member_c' }), true))
+    assert.equal(r.satisfied, true, r.reason)
+    assert.equal(r.evidence?.crossTenant, true)
+  })
+
   it('clean twin: a record naming both personas is not the probe-owned record', () => {
     const r = assess(chain(note({ owner: 'member_c', shared_with: ['member_a'] }), false))
     assert.equal(r.satisfied, true, r.reason)
@@ -155,6 +164,17 @@ describe('c60-9cadf70954: a removal readback credits principal_b only on host pr
       false,
     ],
     ['V5 created in-run by A (email owner)', shared({ owner: 'alice@app-a.test' }), true],
+    // c60-5f8a77e32f: a peer handle merely mentioned beside an opaque owner is not principal_b ownership.
+    [
+      'F1 opaque owner + keyed updated_by C',
+      shared({ owner: 'alice@app-a.test', updated_by: 'member_c' }),
+      false,
+    ],
+    [
+      'F3 opaque owner + nested share.with C',
+      shared({ owner: 'alice@app-a.test', share: { with: 'member_c' } }),
+      false,
+    ],
   ]
   for (const [name, record, mint] of variants)
     it(`rejects ${name}`, () => {
