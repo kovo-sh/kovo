@@ -358,7 +358,7 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
             1,
             'one jar key per round',
           )
-          assert.match(rut.sent.at(-1)!.session ?? '', /^explore:\d+$/)
+          assert.match(rut.sent.at(-1)!.session ?? '', /^explore:\d+@[0-9a-f]{12}$/)
         }
         // Recorded transcripts carry a digest, never the raw upload bytes.
         const recorded = out.exchanges.find(e => e.path === '/upload/raw')
@@ -409,8 +409,8 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
         }
         if (rut.sent) {
           const keys = new Set(rut.sent.slice(-10).map(r => r.session))
-          assert.ok([...keys].some(k => /^r1:\d+$/.test(k ?? '')))
-          assert.ok([...keys].some(k => /^r2:\d+$/.test(k ?? '')))
+          assert.ok([...keys].some(k => /^r1:\d+@[0-9a-f]{12}$/.test(k ?? '')))
+          assert.ok([...keys].some(k => /^r2:\d+@[0-9a-f]{12}$/.test(k ?? '')))
         }
 
         const runJar = await rut.runtime.broker.send('victim', {
