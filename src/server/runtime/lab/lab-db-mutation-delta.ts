@@ -1,6 +1,6 @@
 /**
  * Council 2 M6 (Seam Edge `E12` producer, `layer: runtime`): the host-signed row delta one probe exchange left in the
- * database it was bracketed in, exported read-only for Council 1's Tier-2 judge through `ProveDbMutationWitnessPort`.
+ * database it was bracketed in.
  *
  * `captureDbMutationDelta` diffs two host-signed snapshot facts the prove host read around the probe (`sPre` /
  * `sPost`, each already HMAC-verified by its reader) into a `HostDbMutationWitness`: every keyed row the probe inserted,
@@ -13,10 +13,11 @@
  * ride `omittedTables`, and the reader fails closed on any of them. A delta alone never confirms anything: it carries no
  * ownership or control premise of its own.
  *
- * `openDbMutationWitnessLedger` is the run's witness store: each witness is HMAC-signed under a run-scoped host key no
- * reader holds, and `witnessOf` hands out only a witness that still verifies. No I/O: `node:crypto` only.
+ * `openDbMutationWitnessLedger` is the run's witness sealer: each witness is HMAC-signed under a run-scoped host key no
+ * caller holds. It keeps no store and exposes no read port: a store and a read-only view land together with their first
+ * production reader, never ahead of it. No I/O: `node:crypto` only.
  */
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import type {
   DbMutatedCell,
   DbMutatedRow,
@@ -26,7 +27,6 @@ import type {
   DbRowObservation,
   HostDbMutationWitness,
   HostDbRowSnapshotFact,
-  ProveDbMutationWitnessPort,
 } from '../../host-db-snapshot-log.ts'
 
 /** Everything the host knows about one bracketed probe beyond its two snapshot reads. */
@@ -204,47 +204,13 @@ export function captureDbMutationDelta(
   return { ...unsigned, hostSignature: hmacOf(unsigned, signingKey) }
 }
 
-/** The witness's host signature verifies under `signingKey` (constant time; a malformed signature always fails). */
-export function verifyHostDbMutationWitness(
-  witness: HostDbMutationWitness,
-  signingKey: string,
-): boolean {
-  const sig = witness.hostSignature
-  if (typeof sig !== 'string') return false
-  // Lowercase 64-hex only: the decoded digest must be 32 bytes AND re-encode to exactly the signature string.
-  const got = Buffer.from(sig, 'hex')
-  if (got.length !== 32 || got.toString('hex') !== sig) return false
-  const expected = Buffer.from(hmacOf(unsignedOf(witness), signingKey), 'hex')
-  return timingSafeEqual(expected, got)
-}
-
-/** The run's witness store: `seal` signs and keeps one probe's delta, `port` is the read-only view Council 1 reads. */
+/** The run's witness sealer: `seal` signs one probe's delta under the run's host key and returns the witness. */
 export interface DbMutationWitnessLedger {
   seal(input: DbMutationDeltaInput): HostDbMutationWitness
-  readonly port: ProveDbMutationWitnessPort
 }
 
-/**
- * One run's witness ledger (bounded by the run's bracketed probes: one witness per probe exchange, a re-seal of the
- * same probe replaces its earlier witness). Its HMAC key is minted here and never leaves the ledger.
- */
+/** One run's witness sealer. Its HMAC key is minted here and never leaves the ledger. */
 export function openDbMutationWitnessLedger(): DbMutationWitnessLedger {
   const signingKey = randomBytes(32).toString('hex')
-  const byProbe = new Map<string, HostDbMutationWitness>()
-  return {
-    seal: input => {
-      const witness = captureDbMutationDelta(input, signingKey)
-      byProbe.set(witness.probeExchangeId, witness)
-      return witness
-    },
-    port: {
-      kind: 'bound',
-      witnessOf: probeExchangeId => {
-        const witness = byProbe.get(probeExchangeId)
-        return witness !== undefined && verifyHostDbMutationWitness(witness, signingKey)
-          ? witness
-          : null
-      },
-    },
-  }
+  return { seal: input => captureDbMutationDelta(input, signingKey) }
 }

@@ -274,8 +274,7 @@ export interface ProveHostCore {
   /** Each swarm worker's idle explore fork (bounded by live workers, emptied at run close). */
   readonly warmExploreForks: WarmExploreForks
   /**
-   * Council 2 M6: the run's host-signed probe row deltas (one per bracketed probe, released with the host); Council 1's
-   * Tier-2 judge reads them through `dbMutationWitnesses.port`.
+   * Council 2 M6: seals the run's host-signed probe row deltas (one per bracketed probe) under a run-scoped host key.
    */
   readonly dbMutationWitnesses: DbMutationWitnessLedger
   /** Live round sentinel-lock holds: round session -> pending release (dropped at round end, bounded by live rounds). */

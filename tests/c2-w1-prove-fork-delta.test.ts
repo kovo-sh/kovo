@@ -23,7 +23,6 @@ import {
   captureDbMutationDelta,
   changedTablesOf,
   openDbMutationWitnessLedger,
-  verifyHostDbMutationWitness,
 } from '../src/server/runtime/lab/lab-db-mutation-delta.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import {
@@ -197,7 +196,8 @@ describe('a probe fork brackets its OWN database, never the live one (CF-01)', (
     assert.equal(r.count('db_bracket.fork_unbracketed'), 0, r.dump)
     assert.deepEqual(r.live.hops, [], r.dump)
     // The probe's row delta is sealed in the fork's universe (Seam Edge `E12`).
-    assert.equal(r.count('db_mutation_witness.sealed'), 1, r.dump)
+    // The counter reads the sealed witness itself: a whole delta, not a truncated or refused one.
+    assert.equal(r.count('db_mutation_witness.sealed.complete'), 1, r.dump)
   })
 
   it('a fork with no port of its own still opens no bracket and reads no live DB', async t => {
@@ -266,10 +266,20 @@ describe('HostDbMutationWitness: the host-signed row delta of one probe', () => 
       before: { kind: 'text', spelling: '0' },
       after: { kind: 'text', spelling: '1' },
     })
-    assert.equal(verifyHostDbMutationWitness(w, key), true)
-    assert.equal(verifyHostDbMutationWitness(w, 'x'.repeat(64)), false)
-    const forged = { ...w, universe: { kind: 'canonical' } } as const
-    assert.equal(verifyHostDbMutationWitness(forged, key), false)
+    assert.match(w.hostSignature, /^[0-9a-f]{64}$/)
+    assert.equal(
+      captureDbMutationDelta({ ...DELTA, pre, post }, key).hostSignature,
+      w.hostSignature,
+    )
+    assert.notEqual(
+      captureDbMutationDelta({ ...DELTA, pre, post }, 'x'.repeat(64)).hostSignature,
+      w.hostSignature,
+    )
+    const moved = captureDbMutationDelta(
+      { ...DELTA, universe: { kind: 'canonical' }, pre, post },
+      key,
+    )
+    assert.notEqual(moved.hostSignature, w.hostSignature)
   })
 
   it('a partial read, a moved catalog or a reversed window carries no rows at all', () => {
@@ -293,15 +303,18 @@ describe('HostDbMutationWitness: the host-signed row delta of one probe', () => 
     assert.deepEqual(changedTablesOf(pre, pre), [])
   })
 
-  it('the ledger port hands out only the witness of a bracketed probe, signed under its own key', () => {
-    const ledger = openDbMutationWitnessLedger()
-    assert.equal(ledger.port.kind, 'bound')
-    const witnessOf = ledger.port.kind === 'bound' ? ledger.port.witnessOf : () => null
-    assert.equal(witnessOf('ex-probe'), null)
-    const pre = fact('s1', [row('r1', '0')], 3)
-    const sealed = ledger.seal({ ...DELTA, pre, post: fact('s2', [row('r1', '1')], 6) })
-    assert.deepEqual(witnessOf('ex-probe'), sealed)
-    assert.equal(witnessOf('ex-other'), null)
+  it('the ledger only seals: no unread store or read port (pmr-f7782008730b), one private key per run', () => {
+    const [a, b] = [openDbMutationWitnessLedger(), openDbMutationWitnessLedger()]
+    assert.deepEqual(Object.keys(a), ['seal'])
+    const input = {
+      ...DELTA,
+      pre: fact('s1', [row('r1', '0')], 3),
+      post: fact('s2', [row('r1', '1')], 6),
+    }
+    const [wa, wb] = [a.seal(input), b.seal(input)]
+    assert.equal(wa.witnessId, wb.witnessId)
+    assert.notEqual(wa.hostSignature, wb.hostSignature)
+    assert.equal(wa.capture.kind, 'complete')
   })
 })
 
