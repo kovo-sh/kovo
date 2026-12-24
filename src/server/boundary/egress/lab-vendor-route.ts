@@ -4,9 +4,9 @@
  * Emulate fake, served over HTTPS with a per-lab CA certificate, and the lab's egress gate is the one routing source.
  * Kovo's browsers follow the same route the app's containers take:
  *
- *   match    only an exact registered host, `https:` on port 443, of the project's own registered routes. Anything
- *            else is not a vendor hop and keeps its ordinary scope verdict (a non-declared host stays refused).
- *   dial     a proxy `CONNECT <host>:443` to the lab gate on the lab network the Kovo server joined; the gate sends it
+ *   match    only an exact registered host of the project's own registered routes, `https:` on port 443; for the lab's
+ *            own OpenID Connect provider, plain `http:` on its own port (`labVendorEndpoint`). Anything else is not a vendor hop and keeps its ordinary scope verdict (a non-declared host stays refused).
+ *   dial     a proxy `CONNECT <host>:<port>` to the lab gate on the lab network the Kovo server joined; the gate sends it
  *            to the Emulate sidecar's HTTPS front, never out. A refused CONNECT (any non-200) fails closed: the name is
  *            never resolved through ordinary DNS, so real vendor hosts are never reached from a lab context.
  *   trust    TLS verifies the vendor host name against the lab CA alone (`ca` replaces the public roots for this one
@@ -22,7 +22,8 @@
 import http from 'node:http'
 import net from 'node:net'
 import tls from 'node:tls'
-import type { LabVendorRoutes } from '../../../domain.ts'
+import { labVendorEndpoint } from '../../../domain.ts'
+import type { LabVendorEndpoint, LabVendorRoutes } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { CREDENTIAL_HEADERS, RFC_CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { CONNECTION_SPECIFIC, HOP_BY_HOP_HEADERS } from '../../core/http/hop-by-hop.ts'
@@ -34,13 +35,17 @@ import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts
 export type LabGateRoutes = Extract<LabVendorRoutes, { kind: 'gate' }>
 
 export type LabVendorMatch =
-  | { readonly kind: 'vendor'; readonly host: string; readonly routes: LabGateRoutes }
+  | {
+      readonly kind: 'vendor'
+      readonly host: string
+      readonly endpoint: LabVendorEndpoint
+      readonly routes: LabGateRoutes
+    }
   | { readonly kind: 'not_vendor' }
 
 const NOT_VENDOR: LabVendorMatch = Object.freeze({ kind: 'not_vendor' })
 /** A grant or sign-in with no lab routes. */
 export const NO_LAB_VENDOR_ROUTES: LabVendorRoutes = Object.freeze({ kind: 'none' })
-const HTTPS_PORT = 443
 
 /** A host as the gate holds it: lowercase, no trailing dot. */
 function bareHost(hostname: string): string {
@@ -49,21 +54,21 @@ function bareHost(hostname: string): string {
   return host
 }
 
-/** Whether `url` is a vendor hop of `routes`: an exact registered host over `https:` on port 443. */
+/** Whether `url` is a vendor hop of `routes`: an exact registered host at the scheme and port it answers on. */
 export function matchLabVendorHost(routes: LabVendorRoutes, url: URL): LabVendorMatch {
   switch (routes.kind) {
     case 'none':
       return NOT_VENDOR
     case 'gate': {
-      if (
-        url.protocol !== 'https:' ||
-        url.port !== '' ||
-        url.username !== '' ||
-        url.password !== ''
-      )
-        return NOT_VENDOR
+      if (url.username !== '' || url.password !== '') return NOT_VENDOR
       const host = bareHost(url.hostname)
-      return routes.hosts.some(h => h.host === host) ? { kind: 'vendor', host, routes } : NOT_VENDOR
+      const endpoint = labVendorEndpoint(host)
+      const port = url.port === '' ? { 'http:': 80, 'https:': 443 }[url.protocol] : Number(url.port)
+      return url.protocol === `${endpoint.scheme}:` &&
+        port === endpoint.port &&
+        routes.hosts.some(h => h.host === host)
+        ? { kind: 'vendor', host, endpoint, routes }
+        : NOT_VENDOR
     }
     default:
       return assertNever(routes, 'LabVendorRoutes')
@@ -169,7 +174,7 @@ export class LabVendorSession {
     if (cookies !== undefined && cookies.size > 0)
       forwarded.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '))
     if (req.body !== null) forwarded.set('content-length', String(req.body.length))
-    forwarded.set('host', match.host)
+    forwarded.set('host', req.url.host)
     const outcome = await exchangeThroughGate(match, req, forwarded, signal)
     if (outcome.kind === 'answered') this.#remember(match.host, outcome.setCookies)
     return outcome.kind === 'answered' ? { kind: 'answered', response: outcome.response } : outcome
@@ -263,8 +268,7 @@ const refused = (
 
 /** Open the CONNECT tunnel through the lab gate: the raw socket once the gate answered 200, else a refusal. */
 function connectThroughGate(
-  routes: LabGateRoutes,
-  host: string,
+  { routes, host, endpoint }: Extract<LabVendorMatch, { kind: 'vendor' }>,
   signal: AbortSignal,
 ): Promise<
   { kind: 'tunnel'; socket: net.Socket } | Extract<LabVendorOutcome, { kind: 'refused' }>
@@ -289,7 +293,7 @@ function connectThroughGate(
       if (end < 0) return
       const statusLine = head.subarray(0, head.indexOf('\r\n')).toString('latin1')
       const status = statusLine.split(' ')[1]
-      // The tunnel carries TLS next; a gate never sends bytes after its 200 before the client speaks.
+      // The client speaks first in the tunnel; a gate never sends bytes after its 200 before the client speaks.
       if (status === '200' && end + 4 === head.length) return done({ kind: 'tunnel', socket })
       done(refused('gate_refused', `The lab egress gate refused ${host}: ${statusLine}.`))
     }
@@ -305,7 +309,9 @@ function connectThroughGate(
       ),
     )
     socket.once('connect', () =>
-      socket.write(`CONNECT ${host}:${HTTPS_PORT} HTTP/1.1\r\nhost: ${host}:${HTTPS_PORT}\r\n\r\n`),
+      socket.write(
+        `CONNECT ${host}:${endpoint.port} HTTP/1.1\r\nhost: ${host}:${endpoint.port}\r\n\r\n`,
+      ),
     )
   })
 }
@@ -321,7 +327,11 @@ async function exchangeThroughGate(
   headers: ReadonlyMap<string, string>,
   signal: AbortSignal,
 ): Promise<GateExchange> {
-  const tunnel = await connectThroughGate(match.routes, match.host, signal)
+  const { caPem } = match.routes
+  const secured = match.endpoint.scheme === 'https'
+  if (secured && caPem === null)
+    return refused('tls_untrusted', `The lab has no CA certificate to check ${match.host} against.`)
+  const tunnel = await connectThroughGate(match, signal)
   if (tunnel.kind !== 'tunnel') return tunnel
   return new Promise<GateExchange>(resolve => {
     let settled = false
@@ -329,21 +339,24 @@ async function exchangeThroughGate(
       if (settled) return
       settled = true
       signal.removeEventListener('abort', onAbort)
-      if (value.kind !== 'answered') secure.destroy()
+      if (value.kind !== 'answered') stream.destroy()
       resolve(value)
     }
-    const secure = tls.connect({
-      socket: tunnel.socket,
-      servername: match.host,
-      ca: [match.routes.caPem],
-      rejectUnauthorized: true,
-      ALPNProtocols: ['http/1.1'],
-    })
+    const stream: net.Socket =
+      secured && caPem !== null
+        ? tls.connect({
+            socket: tunnel.socket,
+            servername: match.host,
+            ca: [caPem],
+            rejectUnauthorized: true,
+            ALPNProtocols: ['http/1.1'],
+          })
+        : tunnel.socket
     const onAbort = () => finish(refused('aborted', `The request to ${match.host} was cancelled.`))
     signal.addEventListener('abort', onAbort, { once: true })
     // Inside the gate's tunnel, an error before the handshake completed is the handshake refusing the certificate.
-    let handshaken = false
-    secure.once('error', error => {
+    let handshaken = !secured
+    stream.once('error', error => {
       const code = errorCode(error)
       finish(
         handshaken
@@ -357,10 +370,10 @@ async function exchangeThroughGate(
             ),
       )
     })
-    secure.once('secureConnect', () => {
+    const send = (): void => {
       handshaken = true
       const request = http.request({
-        createConnection: () => secure,
+        createConnection: () => stream,
         method: req.method,
         path: req.url.pathname + req.url.search,
         headers: Object.fromEntries(headers),
@@ -415,12 +428,14 @@ async function exchangeThroughGate(
             },
             setCookies: raw === undefined ? [] : raw,
           })
-          secure.end()
+          stream.end()
         })
       })
       if (req.body !== null) request.end(req.body)
       else request.end()
-    })
+    }
+    if (secured) stream.once('secureConnect', send)
+    else send()
   })
 }
 

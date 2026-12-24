@@ -10,6 +10,7 @@
 //   start     `docker compose up -d --wait` in the lab's own project networks, made internal on fixed subnets
 //             (`lab-dns.mjs`): Kovo's egress gate is the only way out and the lab's name server, to hosts listed in
 //             `.kovo/lab.json`; the result reports every blocked host
+//             every lab also gets `kovo-ext`, Kovo's mail catcher and sign-in provider (`lab-ext.mjs`)
 //   consent   the running Kovo server must carry KOVO_ALLOW_LOCAL_LAB=1 (else enable it once via the CLI overlay)
 //   health    attach the Kovo server to the entry service's network (no alias), give the entry service a lab-unique
 //             alias through a compose override on stdin, and probe the origin from inside the Kovo server
@@ -49,7 +50,6 @@ import {
   diagnoseBuildBlocks,
   egressOverride,
   groupBlockedHosts,
-  IDP_SERVICE,
   mergeEgressReports,
   runtimeEgressReport,
 } from './lab-egress.mjs'
@@ -60,6 +60,8 @@ import { clerkSignIn, KOVO_CLERK_KEYS, labClerkWiring, prepareLabClerk, register
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { buildLabel, buildSubject, labModelValues, valueMask, withBuildHeartbeat } from './lab-build-progress.mjs'
+import { LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { linkLabExt, prepareLabExt, removeLabExt, withLabExt } from './lab-ext-state.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
 import {
@@ -96,7 +98,7 @@ import {
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
-  mintSignInClients, planLabIdp, probeLabIdp, readLabSignIn, signInReports, signInRoutes, withLabIdp,
+  labIssuerHosts, mintSignInClients, planLabIdp, probeLabIdp, readLabSignIn, signInReports, signInRoutes,
 } from './lab-idp.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
@@ -621,11 +623,12 @@ async function bootLab(ctx, input, secrets, egress) {
 
   stage('starting the lab')
   // Transparent mode: faked vendor hosts resolve inside the lab to the sidecar faking them, over lab-CA HTTPS.
-  const idp = await planLabIdp(engine, repoDir, signInFile, targets.map(t => t.origin))
-  if (idp.kind === 'failed') return failed('start', 'kovo', [], idp.reason)
+  const idp = signInFile.kind === 'on' ? planLabIdp(repoDir, signInFile, targets.map(t => t.origin)) : null
+  const ext = await prepareLabExt(engine, project)
+  if (ext.kind === 'failed') return failed('start', 'kovo', [], ext.reason)
   const routes = [...(await fakeVendorRoutes(repoDir, vendors.vendors, emulate.probes)), ...idpRoutes]
   const transparent = planTransparentMode(input.home, project, routes, ctx.now())
-  const aliases = withLabIdp(withSeedHash(aliasesOverride(targets), repoDir, sidecars), model, idp)
+  const aliases = withLabExt(withSeedHash(aliasesOverride(targets), repoDir, sidecars), model, ext.place, idp)
   const override = egressOverride(aliases, model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
@@ -644,13 +647,14 @@ async function bootLab(ctx, input, secrets, egress) {
   if (up.code !== 0) {
     const states = await serviceStates(lab)
     const services = await failedServices(lab, model, states, up, oneShots)
-    if (idp.kind === 'on' && states.some(s => s.service === IDP_SERVICE && !(s.state === 'running' && s.health === 'healthy'))) {
-      const logs = await lab(['-f', '-', 'logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', IDP_SERVICE], {
+    if (states.some(s => s.service === LAB_EXT_SERVICE && !(s.state === 'running' && s.health === 'healthy'))) {
+      const logs = await lab(['-f', '-', 'logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', LAB_EXT_SERVICE], {
         input: Buffer.from(override),
       })
-      const hint = "Kovo's fake sign-in provider did not start. If its log tail names a value of `signIn` in .kovo/lab.json, " +
-        'fix that, then retry; if not, update Kovo with `kovo setup --json`.'
-      return failed('start', 'compose_file', [{ name: IDP_SERVICE, healthy: false, logTail: boundedLogTail(output(logs)) }], hint)
+      const hint = "Kovo's mail catcher and sign-in provider did not start. If its log tail names a value of `signIn` in " +
+        '.kovo/lab.json, fix that, then retry; if not, update Kovo with `kovo setup --json`.'
+      const down = [{ name: LAB_EXT_SERVICE, healthy: false, logTail: boundedLogTail(output(logs)) }]
+      return failed('start', idp === null ? 'kovo' : 'compose_file', down, hint)
     }
     const unhealthy = states.some(s => s.health === 'unhealthy')
     const oom = await outOfMemory('The lab', [output(up), ...services.map(s => s.logTail.join('\n'))], true)
@@ -740,10 +744,11 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 
   const entryGate = plan.subnets.lab[network.key].gate
-  if (transparent.kind === 'on' && idp.kind === 'on') {
+  if (idp !== null) {
     stage('checking that the fake sign-in provider refuses bogus credentials')
     const proof = await probeLabIdp(engine, {
-      kovoId: kovo.id, plan: idp, gateAddress: entryGate, caPem: transparent.caPem, timeoutMs: LAB_PROBE_ATTEMPT_TIMEOUT_MS,
+      kovoId: kovo.id, config: idp, gateAddress: entryGate, caPem: transparent.kind === 'on' ? transparent.caPem : null,
+      timeoutMs: LAB_PROBE_ATTEMPT_TIMEOUT_MS,
     })
     if (proof.kind === 'failed') return failed('health', 'kovo', [], redactText(proof.reason))
   }
@@ -761,8 +766,11 @@ async function bootLab(ctx, input, secrets, egress) {
     if (provider.kind === 'failed') return failed('register', 'kovo', [], redactText(provider.reason))
   }
   // Kovo's browsers reach the faked vendor hosts through this gate, as the app does (`lab-vendor-routes.mjs`).
-  const routed = await registerLabVendorRoutes(input.rpc, vendorRoutesRequest(registered.projectId, transparent, entryGate))
+  const visited = vendorRoutesRequest(registered.projectId, transparent, entryGate, labIssuerHosts(signInFile))
+  const routed = await registerLabVendorRoutes(input.rpc, visited)
   if (routed.kind === 'failed') return failed('register', 'kovo', [], redactText(routed.reason))
+  const linked = await linkLabExt(engine, kovo.id, project, registered.projectId)
+  if (linked.kind === 'failed') return failed('register', 'kovo', [], linked.reason)
   const restore = { args: base, override, service, network: network.name, alias, root: input.labRoot, composeFile: shown }
   writeLabRecord(input.home, project, { projectId: registered.projectId, origin, restore, hostPorts: [] })
   const copied = await copyRepo(ctx, engine, kovo.id, repoDir, registered.projectId)
@@ -861,7 +869,8 @@ async function copyRepo(ctx, engine, id, repoDir, projectId) {
 
 /**
  * Remove one lab: detach the Kovo server from its networks, then delete every container, network and volume
- * labelled with the lab's compose project, the anonymous volumes its containers mounted, and the lab's CA. Works from engine labels alone, so it never re-reads a compose file.
+ * labelled with the lab's compose project, the anonymous volumes its containers mounted, the records of its fakes, and
+ * the lab's CA. Works from engine labels alone, so it never re-reads a compose file.
  * @param {LabEngine} engine @param {string} home @param {string} project a `kovo-lab-*` compose project
  * @returns {Promise<LabDownResult>}
  */
@@ -911,6 +920,10 @@ export async function labDown(engine, home, project) {
         reason: `Could not remove the lab's ${what}s: ${lastLine(res)}`,
       }
     removed.push(`${ids.length} ${what}(s)`)
+  }
+  if (kovo.kind === 'found') {
+    const records = await removeLabExt(engine, kovo.id, project, readLabRecord(home, project)?.projectId ?? null)
+    if (records.kind === 'failed') return { kind: 'failed', project, reason: records.reason }
   }
   rmSync(recordPath(home, project), { force: true })
   removeLabCa(home, project)

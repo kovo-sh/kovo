@@ -36,8 +36,7 @@ import {
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { LAB_BOOT_SPEC_MAX_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
-import { KOVO_SENSOR_BPF_SOCKET_PATH } from './lab-ebpf-sensor-collector.ts'
-import { idpIssuanceLedgerPlane } from './ext-oidc-issuance-ledger.ts'
+import { labExtServicesBinding } from './lab-ext-binding.ts'
 import { LabExternalServicesHost } from './lab-external-host.ts'
 import type { LabRunExtServicesBinding } from './lab-run-ext-services.ts'
 
@@ -251,26 +250,8 @@ export async function openLabSensorsHandoff(input: {
     })
     const opened = host
     const endpoints = await opened.start()
-    const binding: LabRunExtServicesBinding = {
-      endpoints,
-      canonical: [{ service: 'oidc', origin: opened.oidc.issuer }],
-      planeCaptures: {
-        smtp: opened.smtp,
-        http: opened.http,
-        sensors: opened.sensors,
-        oidc: idpIssuanceLedgerPlane(opened.oidc),
-      },
-      attachSensors: ({ containers, docker, attachDbWireJournal }) => {
-        attachDbWireJournal(opened.sensors)
-        return opened.attachEbpfSensors({
-          containers,
-          docker,
-          socketPath: KOVO_SENSOR_BPF_SOCKET_PATH,
-          signal: input.signal,
-        })
-      },
-      close,
-    }
+    const { signal } = input
+    const binding = labExtServicesBinding({ host: opened, endpoints, signal, close })
     return { kind: 'opened', origin, extHost: { kind: 'bound', binding }, bridgePeers, close }
   } catch (err) {
     await close()

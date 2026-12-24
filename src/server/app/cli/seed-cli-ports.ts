@@ -12,10 +12,8 @@
  *     origin's port ({@link observeSeedOriginBootGeneration}: container id + start time), the SAME reader the scan
  *     uses to admit a `--seed-manifest` against an external origin, so a restarted / recreated lab fails closed.
  *
- * `--compose-network` on `attach` bridges the ext host onto the operator's running stack: the real `kovo-ext` sidecar
- * joins the operator network (detached on dispose, never removed) and the ext host's `0666` sockets (its
- * `foreign_uid_peer` dir) are hard-linked into the sidecar's own read-only-mounted socket dir, so the sidecar dials the
- * SAME in-process listeners with no host relay. A fresh boot refuses `--compose-network`
+ * `--compose-network` on `attach` starts the lab's `kovo-ext` container on the operator's running stack
+ * (`seed-lab-ext.ts`), serving this process's own ext host. A fresh boot refuses `--compose-network`
  * (`SEED_COMPOSE_NETWORK_FRESH_BOOT`): its target containers live on the run's own lab network, where mocks on an
  * operator network would be unreachable. The lab port boots no browser (`unavailable`); {@link createSeedCliDeps} binds
  * every booted / attached stack to the sandboxed Chromium seed browser port over its origins (`seed-browser-port.ts`).
@@ -27,10 +25,11 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { link, lstat, readFile, readlink } from 'node:fs/promises'
+import { lstat, readFile, readlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
+import { LAB_OIDC_ISSUER } from '../../../domain/lab-vendor-routes.ts'
 import { parseSeedRecipe } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
@@ -41,9 +40,6 @@ import { isTextOnlySettle, readAssistantOutput } from '../../engine/live-transcr
 import type { V9LiveMetrics } from '../../engine/live-bootstrap.ts'
 import { createV9TurnDriver } from '../../engine/live-turn-driver.ts'
 import type { InvestigatorAction } from '../../engine/tools/index.ts'
-import { LAB_PROXY_IMAGE_DEFAULT } from '../../lab-proxy.ts'
-import type { LabExternalEndpoints } from '../../runtime/lab/lab-external-host.ts'
-import { startLabExternalSidecar } from '../../runtime/lab/lab-external-sidecar.ts'
 import {
   composeLabDbPlantPort,
   type LabDbPlantStartupPort,
@@ -72,7 +68,6 @@ import {
 } from '../../runtime/llm/model-settings.ts'
 import { type Store, store as operatorStore } from '../../store.ts'
 import { spawnDisposable } from '../../runtime/disposable-handles.ts'
-import type { ContainerSupervisor } from '../../runtime/sandbox/container-supervisor.ts'
 import { dockerEnv } from '../../runtime/sandbox/worker-backend.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type {
@@ -84,6 +79,7 @@ import type {
 } from './seed-cli.ts'
 import { type SeedComposeTarget, SeedCliUsageError } from './seed-cli-args.ts'
 import { resolveSeedBrowserPort, SEED_BROWSER_HOST } from './seed-browser-port.ts'
+import { startSeedLabExt, type SeedLabExtSupervisor } from './seed-lab-ext.ts'
 
 /** The Docker CLI the seed lab port drives (production: the lab supervisor's runner + an exit-status spawn). */
 export interface SeedDockerCli {
@@ -96,16 +92,10 @@ export interface SeedDockerCli {
   status(args: readonly string[], signal: AbortSignal): Promise<number>
 }
 
-/** The container-supervisor surface the `--compose-network` `kovo-ext` sidecar needs (argv runner, owner labels, teardown). */
-export type SeedSidecarSupervisor = Pick<
-  ContainerSupervisor,
-  'docker' | 'ownerExtraLabels' | 'teardownExternalSidecar'
->
-
 /** The `LabRunner` surface the seed lab port needs: fresh boots and the shared container supervisor. */
 export interface SeedLabRunner {
   startLabTarget(params: StartLabTargetParams): Promise<LabTargetHandle>
-  readonly supervisor: SeedSidecarSupervisor
+  readonly supervisor: SeedLabExtSupervisor
 }
 
 /** Lifetime of the tokens the lab's mock IdP issues during a `kovo seed` apply (fixture token clock, not a run cap). */
@@ -386,62 +376,6 @@ function refuseFreshBootNetwork(target: SeedComposeTarget): void {
     )
 }
 
-/** Runs every step in order (all of them); `prior` failures lead. Throws the one failure, else an AggregateError. */
-async function runSteps(
-  steps: ReadonlyArray<() => Promise<void>>,
-  prior: readonly unknown[],
-): Promise<void> {
-  const errors = [...prior]
-  for (const step of steps) {
-    try {
-      await step()
-    } catch (err) {
-      errors.push(err)
-    }
-  }
-  if (errors.length === 1) throw errors[0]
-  if (errors.length > 1) throw new AggregateError(errors, 'seed lab: teardown failed')
-}
-
-/**
- * Bridge the ext host onto an operator network: start the real `kovo-ext` sidecar there (`owned: false`: detached on
- * teardown, never removed) under the supervisor's owner labels, then hard-link the ext host's sockets into the
- * sidecar's own socket dir (same DooD-shared base, so same filesystem). A link names the SAME `0666` socket inode, so
- * the sidecar's uid dials the in-process listeners directly. Returns the teardown: detach + remove the sidecar and its
- * dir (links included); the ext host keeps, and later removes, its own socket paths.
- */
-async function bridgeExtOntoNetwork(
-  supervisor: SeedSidecarSupervisor,
-  input: { network: string; ext: LabExternalEndpoints; runId: string; signal: AbortSignal },
-): Promise<() => Promise<void>> {
-  const sockets = [input.ext.oidc, input.ext.smtp, input.ext.http].map(e => e.socketPath)
-  const extDir = dirname(input.ext.oidc.socketPath)
-  if (sockets.some(path => dirname(path) !== extDir))
-    throw new Error('seed lab: the ext host sockets must share one socket dir to bridge them')
-  const sidecar = await startLabExternalSidecar(supervisor.docker, {
-    runId: input.runId,
-    network: { name: input.network, owned: false },
-    socketBaseDir: dirname(extDir),
-    image: LAB_PROXY_IMAGE_DEFAULT,
-    ownerLabels: supervisor.ownerExtraLabels(),
-    signal: input.signal,
-  })
-  const teardown = async (): Promise<void> => {
-    const out = await supervisor.teardownExternalSidecar(input.runId, sidecar, undefined)
-    if (out.container === 'retained' || out.socketDirLeft)
-      throw new Error(
-        `seed lab: kovo-ext sidecar ${sidecar.containerName} teardown left ` +
-          (out.container === 'retained' ? 'its container' : `socket dir ${sidecar.socketDir}`),
-      )
-  }
-  try {
-    for (const path of sockets) await link(path, join(sidecar.socketDir, basename(path)))
-  } catch (err) {
-    await runSteps([teardown], [err])
-  }
-  return teardown
-}
-
 function recipeBootEnv(recipeText: string): Record<string, string> {
   let raw: unknown
   try {
@@ -543,11 +477,11 @@ export function createSeedLabPort(input: {
       const boot = await observeSeedOriginBootGeneration(docker, origin, signal)
       const baseOrigin = new URL(origin).origin
       const bridgePeers = attestedBridgePeersOf(sensorsFile, baseOrigin)
-      // Attached: the operator's lab keeps running; dispose only removes the sidecar this port started.
+      // Attached: the operator's lab keeps running; dispose only removes the container this port started.
       const dispose =
         target.composeNetwork === null
           ? async (): Promise<void> => undefined
-          : await bridgeExtOntoNetwork(runner.supervisor, {
+          : await startSeedLabExt(runner.supervisor, {
               network: target.composeNetwork,
               ext,
               runId: boot.bootGenerationId,
@@ -773,7 +707,7 @@ export function createSeedCliDeps(input: {
     }),
     ext: {
       seed: {
-        issuer: 'http://mock-idp:8080/',
+        issuer: LAB_OIDC_ISSUER,
         tokenLifetimeSec: SEED_LAB_MOCK_IDP_TOKEN_LIFETIME_MS / 1000,
         captureBudgetBytes: CAPTURED_WIRE_VAULT_MAX_BYTES,
       },

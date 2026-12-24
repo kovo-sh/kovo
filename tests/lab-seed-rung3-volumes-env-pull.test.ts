@@ -310,7 +310,7 @@ describe('kovo seed pin image pull', () => {
       supervisor: {
         docker: () => Promise.reject(new Error('observePin never drives the supervisor')),
         ownerExtraLabels: () => ({}),
-        teardownExternalSidecar: () => Promise.reject(new Error('no sidecar')),
+        removeContainerOutcome: () => Promise.reject(new Error('no container')),
       },
     }
     const signal = AbortSignal.timeout(4000)

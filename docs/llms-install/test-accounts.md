@@ -40,8 +40,8 @@ printf '%s' '<lab password>' | kovo persona add --handle ada --tenant org-a --pr
 ```
 
 Ask the user for accounts only when the lab cannot create them (for example sign-in through a real identity
-provider). If the app requires a verified email, mark the accounts verified in the seed: Kovo's mail fake does not
-exist at boot, so a verification email never arrives.
+provider). If the app requires a verified email, mark the accounts verified in the seed: Kovo's mail catcher keeps
+the verification email, but nobody opens its link.
 
 An app that signs in with Google, Microsoft or OpenID Connect gets its accounts from `signIn.accounts` in
 `.kovo/lab.json` (see https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md). Give each

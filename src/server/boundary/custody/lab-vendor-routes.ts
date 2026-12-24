@@ -37,7 +37,7 @@ export function registerLabVendorRoutes(
       )
     }
     const routes: LabVendorRoutes = input.routes
-    if (routes.kind === 'gate') assertLabCa(routes.caPem)
+    if (routes.kind === 'gate' && routes.caPem !== null) assertLabCa(routes.caPem)
     storage.boundaryRows.setProjectLabVendorRoutes(project.id, routes)
     const hosts = routes.kind === 'gate' ? routes.hosts.map(h => h.host) : []
     storage.event(
