@@ -532,8 +532,9 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       )
     }
     // c60-9cadf70954: a 2xx -> 404/410 readback shows only that a record its reader could see is gone. It binds an owner
-    // only by host provenance: created in-run by another principal, a keyed field naming one (or, cross-tenant, a foreign
-    // tenant label / tenant-attributed host canary), and never beside a keyed probe identity. Opaque owners fail closed.
+    // only by host provenance: created in-run by another principal or, cross-tenant, a keyed field naming a foreign
+    // persona / foreign tenant label / tenant-attributed host canary, never beside a keyed probe identity. Opaque owners
+    // fail closed. p0-0898b97ffd: same-tenant, a keyed persona leaf may be a share/assignee/viewer grant, not ownership.
     const removedRecordOwnedByPeer = (b: ImpactStep | null, cross: boolean): boolean => {
       if (!b) return false
       const keyed = new Set(leafValues(b, true))
@@ -542,9 +543,11 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         !isUnknownDerivedPrincipal(a) &&
         a.handle!.trim().toLowerCase() !== mutatingProbe.actor.handle?.trim().toLowerCase() &&
         (!cross || actorsAreCrossTenant(a, mutatingProbe.actor))
-      const named = allSteps
-        .map(s => s.actor)
-        .filter(a => peer(a) && keyed.has(a.handle!.trim().toLowerCase()))
+      const named = cross
+        ? allSteps
+            .map(s => s.actor)
+            .filter(a => peer(a) && keyed.has(a.handle!.trim().toLowerCase()))
+        : []
       const foreignTenant =
         cross &&
         allSteps.some(s => [...actorTenants(s.actor)].some(t => keyed.has(t) && !mine.has(t)))
