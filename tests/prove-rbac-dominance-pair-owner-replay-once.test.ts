@@ -237,7 +237,8 @@ test('a served listing is refreshed once per item it omits; a carried item and a
   }
   const runScope = {}
   const replay = async (purpose: ReplayPurpose) => {
-    const base = { runScope, port, origin: ORIGIN, owner: 'owner', pathAndQuery: COLLECTION }
+    const read = { pathAndQuery: COLLECTION, framingHeaders: [] }
+    const base = { runScope, port, origin: ORIGIN, owner: 'owner', read }
     return (await replayReadAsOwner({ ...base, purpose })).kind
   }
   const lists = (itemId: string): ReplayPurpose => ({ kind: 'lists_item', itemId })

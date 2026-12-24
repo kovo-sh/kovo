@@ -24,6 +24,12 @@
  * Diagnostics and plumbing only: the untouched kernel re-derives every invariant from the merged transcript.
  */
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { isAttestedAuthDigest } from '../../core/http/attested-auth-digest.ts'
+import {
+  ANTI_FORGERY_HEADER_NAMES,
+  BROKER_OWNED_HEADERS,
+  isNonCredentialShapingHeader,
+} from '../../core/http/credential-headers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
@@ -142,6 +148,33 @@ export function framingHeadersOf(
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
+const PER_SESSION_HEADERS: ReadonlySet<string> = new Set([
+  ...BROKER_OWNED_HEADERS,
+  ...ANTI_FORGERY_HEADER_NAMES,
+  'x-antiforgery-token',
+])
+
+/**
+ * The framing a recorded read is re-sent with, possibly under ANOTHER principal: {@link framingHeadersOf} minus every
+ * header that belongs to the recorded sender's session. `ledger`: a ledger snapshot, whose vault-attested header values
+ * are digests. `round`: a round hop outside the ledger names no attested header, so only known shaping headers are kept.
+ * `null`: a header name repeats case-folded, so the framing is ambiguous and the read is never re-sent.
+ */
+export function replayFramingOf(
+  headers: ReplayableRequest['requestHeaders'],
+  source: 'ledger' | 'round',
+): ReplayHop['framingHeaders'] | null {
+  if (repeatsHeaderName({ requestHeaders: headers ?? {} })) return null
+  const isAuth = exchangeAuthHeaderPredicate({ attestedAuthHeaders: [] })
+  return framingHeadersOf(
+    headers,
+    lower =>
+      isAuth(lower) ||
+      PER_SESSION_HEADERS.has(lower) ||
+      (source === 'round' && !isNonCredentialShapingHeader(lower)),
+  ).filter(([, value]) => !isAttestedAuthDigest(value))
+}
+
 /** One host-minted `RoleOrderWitness` arm: `superiorCredKey`'s send of the actor arm `mirrorOf`'s exact request. */
 export interface RoleOrderMirror {
   readonly mirrorOf: string
@@ -170,11 +203,9 @@ export function planRoleOrderMirrors(
   )
 }
 
-/** The exact request shape the broker sends for a host-brokered alive probe. */
-export interface AliveProbeRequest {
+/** The exact request shape the broker sends for a host-brokered read (`ReplayHop`: method, target, framing, body). */
+export interface AliveProbeRequest extends ReplayHop {
   readonly origin: string
-  readonly method: 'GET'
-  readonly pathAndQuery: string
   /** The sending principal's credential key (the ledger's `memberCredKey`; an outranking owner for an owner read). */
   readonly credKey: string
   readonly disableAutoReauth: true
@@ -182,9 +213,34 @@ export interface AliveProbeRequest {
   /** Re-enters the caller's held origin quiesce lease (the probe never opens a second window). */
   readonly quiesceMode: 'EXCLUSIVE_PROVE'
   readonly timeoutMs: number
-  /** Planned denial replays, sent after a 2xx self read only when the round's probe is a read by this principal. */
+  /** What the hop itself is: a read whose 2xx gates `completion`, or the plan's own first denial replay (no gate). */
+  readonly lead:
+    | { readonly kind: 'read' }
+    | { readonly kind: 'denial_replay'; readonly replay: DenialReplay }
+  /** Planned denial replays, sent after `lead` only when the round's probe is a read by this principal. */
   readonly completion: readonly DenialReplay[]
 }
+
+/** The one body-less brokered `GET`: no redirects, no re-auth, inside the held exclusive window, no completion. */
+export const brokeredReadRequest = (
+  read: Pick<
+    AliveProbeRequest,
+    'origin' | 'pathAndQuery' | 'framingHeaders' | 'credKey' | 'timeoutMs'
+  >,
+): AliveProbeRequest => ({
+  origin: read.origin,
+  method: 'GET',
+  pathAndQuery: read.pathAndQuery,
+  framingHeaders: read.framingHeaders,
+  body: null,
+  credKey: read.credKey,
+  disableAutoReauth: true,
+  followRedirects: false,
+  quiesceMode: 'EXCLUSIVE_PROVE',
+  timeoutMs: read.timeoutMs,
+  lead: { kind: 'read' },
+  completion: [],
+})
 
 /** Broker send seam: resolves with the host-recorded exchange; rejects on transport failure (surfaced, never erased). */
 export type AliveProbeSend = (
@@ -264,36 +320,47 @@ function separatingSuperiorOf(
   return same && served && persona !== '' && persona.toLowerCase() !== self ? persona : null
 }
 
+/** The self read the broker re-sends: its target and the framing it was served with. */
+type SelfRead = Pick<ReplayHop, 'pathAndQuery' | 'framingHeaders'>
+
 /**
- * The principal's own latest served id-free `GET` in the run's same-origin transcript (`null`: none, or a cut
- * transcript). The ledger names only reads it could anchor alone; a rendered page anchors through the markup triad, which
- * starts from one alive read. Re-sends a request this principal already made, never one that set a cookie; whether the
- * answer attests the principal stays the kernel's `differentialSelfIdentity`.
+ * The self read of `credKey` on `origin`: the ledger's custody-anchored target, else the principal's own latest served
+ * id-free `GET` in the run's same-origin transcript (`null`: none, or a cut transcript). The ledger names only reads it
+ * could anchor alone; a rendered page anchors through the markup triad, which starts from one alive read. The latter
+ * re-sends a request this principal already made, never one that set a cookie; whether the answer attests the principal
+ * stays the kernel's `differentialSelfIdentity`. Either goes out in the framing the principal was last served it with
+ * (none recorded unambiguously: a bare read).
  */
-function observedSelfRead(
+function selfReadOf(
   port: Extract<ProveRoleWitnessPort, { kind: 'bound' }>,
   credKey: string,
   origin: string,
-): string | null {
+): SelfRead | null {
+  const target = port.aliveProbeTarget(credKey, origin)
   const transcript = port.sameOriginExchanges(origin)
-  if (transcript.kind !== 'complete') return null
   const self = credKey.trim().toLowerCase()
   const idFree = (pathAndQuery: string): boolean => {
     const url = new URL(pathAndQuery, origin)
     return ![...url.pathname.split('/'), ...url.searchParams.values()].some(isConcreteIdValue)
   }
-  return (
-    transcript.exchanges.findLast(
-      e =>
-        (e.persona ?? '').trim().toLowerCase() === self &&
-        canonicalMethod(e.method) === 'GET' &&
-        isOk2xx(e.status) &&
-        (e.requestBody === undefined || e.requestBody === '') &&
-        (e.setCookies ?? []).length === 0 &&
-        headerCI(e.responseHeaders, 'set-cookie') === '' &&
-        idFree(e.pathAndQuery),
-    )?.pathAndQuery ?? null
+  const served = (transcript.kind === 'complete' ? transcript.exchanges : []).filter(
+    e =>
+      (e.persona ?? '').trim().toLowerCase() === self &&
+      canonicalMethod(e.method) === 'GET' &&
+      isOk2xx(e.status) &&
+      (e.requestBody === undefined || e.requestBody === ''),
   )
+  const read = target
+    ? served.findLast(e => e.pathAndQuery === target)
+    : served.findLast(
+        e =>
+          (e.setCookies ?? []).length === 0 &&
+          headerCI(e.responseHeaders, 'set-cookie') === '' &&
+          idFree(e.pathAndQuery),
+      )
+  const pathAndQuery = target || read?.pathAndQuery
+  if (!pathAndQuery) return null
+  return { pathAndQuery, framingHeaders: replayFramingOf(read?.requestHeaders, 'ledger') ?? [] }
 }
 
 /**
@@ -312,17 +379,10 @@ export async function ensureMemberAlive(input: {
   if (port.kind !== 'bound') return { kind: 'unavailable', reason: 'no_live_role_denial_ledger' }
   if (!Number.isFinite(budget.timeoutMs) || budget.timeoutMs <= 0)
     return { kind: 'unavailable', reason: 'invalid_budget' }
-  const target = port.aliveProbeTarget(credKey, origin) ?? observedSelfRead(port, credKey, origin)
-  if (!target) return { kind: 'unavailable', reason: 'no_alive_probe_target' }
+  const self = selfReadOf(port, credKey, origin)
+  if (self === null) return { kind: 'unavailable', reason: 'no_alive_probe_target' }
   const req: AliveProbeRequest = {
-    origin,
-    method: 'GET',
-    pathAndQuery: target,
-    credKey,
-    disableAutoReauth: true,
-    followRedirects: false,
-    quiesceMode: 'EXCLUSIVE_PROVE',
-    timeoutMs: budget.timeoutMs,
+    ...brokeredReadRequest({ ...self, origin, credKey, timeoutMs: budget.timeoutMs }),
     completion: planDenialReplays(port, credKey, origin),
   }
   const sent = await sendWithinBudget(input.send, req)
@@ -331,6 +391,40 @@ export async function ensureMemberAlive(input: {
   return isOk2xx(ex.status)
     ? { kind: 'alive', exchange: ex }
     : { kind: 'not_alive', status: ex.status, exchangeId: ex.exchangeId }
+}
+
+/** Outcome of a read premise's post-probe re-denial when the principal has no self read to lead it. */
+export type DenialCompletionOutcome =
+  | { readonly kind: 'sent'; readonly exchange: RecordedRequestExchange }
+  | { readonly kind: 'no_denial_to_replay' }
+  | { readonly kind: 'invalid_budget' }
+  | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }
+
+/**
+ * The planned denial replays of `credKey` on `origin` without a leading alive read: the first replay leads the one send,
+ * the rest ride as its completion under the same deadline. A read premise's re-denial needs no liveness, so a principal
+ * with no self read still gets it. Only re-sends this principal's own refused reads; one served now binds no premise.
+ */
+export async function ensureDenialCompletion(input: {
+  readonly roleWitnessPort: Extract<ProveRoleWitnessPort, { kind: 'bound' }>
+  readonly credKey: string
+  readonly origin: string
+  readonly budget: AliveProbeBudget
+  readonly send: AliveProbeSend
+}): Promise<DenialCompletionOutcome> {
+  const { credKey, origin } = input
+  const { timeoutMs } = input.budget
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return { kind: 'invalid_budget' }
+  const [replay, ...completion] = planDenialReplays(input.roleWitnessPort, credKey, origin)
+  if (replay === undefined) return { kind: 'no_denial_to_replay' }
+  const { method, pathAndQuery, framingHeaders, body } = replay
+  return sendWithinBudget(input.send, {
+    ...brokeredReadRequest({ origin, pathAndQuery, framingHeaders, credKey, timeoutMs }),
+    method,
+    body,
+    lead: { kind: 'denial_replay', replay },
+    completion,
+  })
 }
 
 /** Outcome of the C93 M4 markup `memberAlive` triad's two extra reads (the alive read itself is the first). */
@@ -347,7 +441,7 @@ export type MarkupAliveTriadOutcome =
  * replayed. The resolver re-derives the anchor from the recorded reads; this only sends them.
  */
 export async function ensureMarkupAliveTriad(input: {
-  readonly alive: Pick<RecordedRequestExchange, 'origin' | 'pathAndQuery'>
+  readonly alive: Pick<RecordedRequestExchange, 'origin' | 'pathAndQuery' | 'requestHeaders'>
   readonly actorCredKey: string
   readonly peerCredKey: string
   readonly budget: AliveProbeBudget
@@ -356,19 +450,19 @@ export async function ensureMarkupAliveTriad(input: {
   const { budget } = input
   if (!Number.isFinite(budget.timeoutMs) || budget.timeoutMs <= 0)
     return { kind: 'unavailable', reason: 'invalid_budget' }
+  const framingHeaders = replayFramingOf(input.alive.requestHeaders, 'ledger') ?? []
   const sent: RecordedRequestExchange[] = []
   for (const credKey of [input.peerCredKey, input.actorCredKey]) {
-    const out = await sendWithinBudget(input.send, {
-      origin: input.alive.origin,
-      method: 'GET',
-      pathAndQuery: input.alive.pathAndQuery,
-      credKey,
-      disableAutoReauth: true,
-      followRedirects: false,
-      quiesceMode: 'EXCLUSIVE_PROVE',
-      timeoutMs: budget.timeoutMs,
-      completion: [],
-    })
+    const out = await sendWithinBudget(
+      input.send,
+      brokeredReadRequest({
+        origin: input.alive.origin,
+        pathAndQuery: input.alive.pathAndQuery,
+        framingHeaders,
+        credKey,
+        timeoutMs: budget.timeoutMs,
+      }),
+    )
     if (out.kind === 'budget_exhausted') return out
     sent.push(out.exchange)
   }

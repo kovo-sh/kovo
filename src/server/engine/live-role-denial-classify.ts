@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
 import { BROKER_OWNED_HEADERS, CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
 import { isStrictSafeMethod } from '../core/http/crud-methods.ts'
+import { isVolatileTransportHeader } from '../core/http/header-read.ts'
 import { HOP_BY_HOP_HEADERS } from '../core/http/hop-by-hop.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import {
@@ -123,6 +124,7 @@ function canonicalBody(body: string | null | undefined): string {
   const parsed = parseJsonSafe(body)
   return (parsed.ok ? stable(parsed.value, 0) : null) ?? body.trim()
 }
+/** Request-header parity hash: volatile transport names (trace ids, `date`, user agent) are no request identity. */
 function parityOf(
   headers: Readonly<Record<string, string>> | undefined,
   attested: ReadonlySet<string>,
@@ -132,7 +134,10 @@ function parityOf(
   )
   return sha(
     rows
-      .filter(([k]) => !hasHeaderName(PARITY_EXCLUDED, k) && !attested.has(k))
+      .filter(
+        ([k]) =>
+          !hasHeaderName(PARITY_EXCLUDED, k) && !isVolatileTransportHeader(k) && !attested.has(k),
+      )
       .map(([k, v]) => `${k}:${v}`)
       .sort()
       .join('\n'),

@@ -31,7 +31,7 @@ import type { RbacArmBrokerDeps } from './tactics/role-dominance.tactic.ts'
 import { probeMemberAlive } from './prove-rbac-cutover-wiring.ts'
 import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import { dominanceReplayPeersOf } from './prove-rbac-replay-peers.ts'
-import { sendWithinBudget } from './prove-rbac-witness-plumbing.ts'
+import { brokeredReadRequest, sendWithinBudget } from './prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from './prove-request-targets.ts'
 import { tryParseJson } from './prove-sandbox-api.ts'
@@ -59,17 +59,16 @@ async function readAs(
   if (port.kind !== 'bound') return null
   const timeoutMs = port.budgetMs()
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return null
-  const out = await sendWithinBudget(port.send, {
-    origin: target.origin,
-    method: 'GET',
-    pathAndQuery: target.pathAndQuery,
-    credKey,
-    disableAutoReauth: true,
-    followRedirects: false,
-    quiesceMode: 'EXCLUSIVE_PROVE',
-    timeoutMs,
-    completion: [],
-  })
+  const out = await sendWithinBudget(
+    port.send,
+    brokeredReadRequest({
+      origin: target.origin,
+      pathAndQuery: target.pathAndQuery,
+      framingHeaders: [],
+      credKey,
+      timeoutMs,
+    }),
+  )
   return out.kind === 'sent' ? out.exchange : null
 }
 
