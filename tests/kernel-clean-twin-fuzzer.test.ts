@@ -923,7 +923,11 @@ await import(${JSON.stringify(REAL_TP_FUZZER)})
   })
   test('a TP-invariance fuzzer that reaches no verdict fails closed without a rejection', () => {
     for (const [name, body, why] of [
-      ['wt-tp-usage', `process.argv.push('--bogus')\nawait import(${JSON.stringify(REAL_TP_FUZZER)})\n`, /exit=2/],
+      [
+        'wt-tp-usage',
+        `process.argv.push('--bogus')\nawait import(${JSON.stringify(REAL_TP_FUZZER)})\n`,
+        /exit=2/,
+      ],
       ['wt-tp-throw', "throw new TypeError('boom')\n", /exit=1 without MIRROR_DECOY_FP/],
     ] as const) {
       const { out } = run(tpWorktree(name, body), join(scratch, `state-${name}`))
