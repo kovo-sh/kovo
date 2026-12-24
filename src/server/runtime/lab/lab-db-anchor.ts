@@ -160,6 +160,7 @@ export type DsnReading =
  * Query parameters that say where a client connects instead of the authority: libpq's host, address and service name,
  * and the socket path of the MySQL clients.
  */
+// @syntactic-regex: wire-grammar libpq connection-URI and MySQL client DSN parameter keywords — not a semantic wordlist
 const DIAL_PARAMS = ['host', 'hostaddr', 'service', 'socket', 'unix_socket'] as const
 
 const isSpace = (ch: string): boolean => ch.trim() === ''

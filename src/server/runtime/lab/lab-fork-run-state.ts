@@ -533,7 +533,10 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     run.arm = { kind: 'unarmed' }
   }
 
-  /** The prewarm signal aborted, or the run has another target: stop refilling, cancel unclaimed warming launches, dispose idle ready forks. */
+  /**
+   * The prewarm signal aborted, or the run has another target: stop refilling, cancel unclaimed warming launches,
+   * dispose idle ready forks.
+   */
   #releaseStandbys(run: LiveRun<S, K>): void {
     this.#disarm(run)
     for (const slot of [...run.standbys]) this.#release(run, slot, 'lab fork standby released')

@@ -338,7 +338,9 @@ async function originPublishers(
     const bindings = Object.values((ports ?? {}) as Record<string, unknown>).flatMap(b =>
       Array.isArray(b) ? (b as { HostIp?: unknown; HostPort?: unknown }[]) : [],
     )
-    if (bindings.some(b => b.HostPort === port && bindReachesOrigin(String(b.HostIp ?? ''), origin)))
+    if (
+      bindings.some(b => b.HostPort === port && bindReachesOrigin(String(b.HostIp ?? ''), origin))
+    )
       holders.push({ id, labels: (labels ?? {}) as Record<string, unknown> })
   }
   return holders

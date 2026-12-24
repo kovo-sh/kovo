@@ -149,8 +149,9 @@ function unheldBy(
  * Whether the stack of container `primaryId` is up with every host it dials answered. No env value or argument is
  * presumed harmless: each host one names must be answered by a running container on a network of the dialer whose DNS
  * answers names (an `--add-host` entry says where a name points, never that anything is up there); a path must be the
- * container's own (a mount can hold another container's socket); and a value that cannot be read whole (`readDsn`) is a gap. So a plain word (`production`) or an external
- * host leaves the stack `unheld` too: nothing tells it from the name of a database container that was removed.
+ * container's own (a mount can hold another container's socket); and a value that cannot be read whole (`readDsn`) is a
+ * gap. So a plain word (`production`) or an external host leaves the stack `unheld` too: nothing tells it from the name
+ * of a database container that was removed.
  */
 export async function surveyDsnHosts(
   exec: Pick<DbPlantExecutor, 'run'>,
