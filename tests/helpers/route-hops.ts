@@ -23,6 +23,8 @@ export interface HopSpec {
   readonly round?: 0 | 1 | 2
   /** The host-stamped route (default: the URL's own pathname, i.e. nothing was substituted). */
   readonly wireRoute?: string | null
+  /** The answer's `Location` header (default: none). */
+  readonly location?: string
   readonly req?: Partial<RuntimeHttpRequest>
   /** The fact log's stamped operation key (default: none recorded). */
   readonly operationKey?: string
@@ -45,6 +47,7 @@ export function tapHop(h: HopSpec, bump: (name: string) => void = () => {}): Rou
       req,
       proveHop: true,
       status,
+      responseHeaders: h.location === undefined ? {} : { location: h.location },
       exchangeId,
       operationKeyOf: () => h.operationKey ?? null,
     },

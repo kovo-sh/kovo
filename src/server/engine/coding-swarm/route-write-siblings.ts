@@ -63,6 +63,61 @@ export const wireRetiresRoute = (e: ObservedRouteEntry): boolean => {
   )
 }
 
+/** One persona's redirect answer on a write (raw: a sign-in bounce and a post-redirect-get success look alike). */
+interface RedirectSighting {
+  readonly persona: string
+  readonly status: number
+  readonly locationTemplate: string | null
+}
+
+/** One state-changing operation answered `3xx` and never `2xx`, no prove settled: where each answer pointed. */
+export interface RedirectedWrite {
+  readonly op: string
+  readonly sightings: readonly RedirectSighting[]
+}
+
+const isRedirect = ({ status }: { readonly status: number }): boolean =>
+  status >= 300 && status < 400
+
+/** Every {@link RedirectedWrite} of the ledger's routes, first-seen order; a `2xx` or a settled prove retires one. */
+export function redirectedWritesOf(
+  routes: Iterable<
+    readonly [
+      string,
+      { readonly method: string; readonly sightings: ReadonlyMap<string, RedirectSighting> },
+    ]
+  >,
+  settled: (op: string) => boolean,
+): RedirectedWrite[] {
+  const out: RedirectedWrite[] = []
+  for (const [op, e] of routes) {
+    if (!isStateChangingMethod(e.method) || settled(op)) continue
+    const all = [...e.sightings.values()]
+    if (all.some(s => s.status >= 200 && s.status < 300)) continue
+    const sightings = all.filter(isRedirect).map(({ persona, status, locationTemplate }) => ({
+      persona,
+      status,
+      locationTemplate,
+    }))
+    if (sightings.length > 0) out.push({ op, sightings })
+  }
+  return out
+}
+
+/** The first sighting per redirect destination of a write that sent two or more personas to different ones, else `[]`. */
+export function redirectDestinationSplitOf<S extends RedirectSighting>(
+  method: string,
+  sightings: Iterable<S>,
+): S[] {
+  if (!isStateChangingMethod(method)) return []
+  const first = new Map<string, S>()
+  for (const s of sightings)
+    if (isRedirect(s) && s.locationTemplate !== null && !first.has(s.locationTemplate))
+      first.set(s.locationTemplate, s)
+  const split = [...first.values()]
+  return new Set(split.map(s => s.persona)).size >= 2 ? split : []
+}
+
 /** One wire-observed `GET` id route with no state-changing method sent on its shape (a `RouteStrataGap` row). */
 export interface ObservedReadOnlyIdRouteGap {
   readonly kind: 'observed_read_only_id_route'

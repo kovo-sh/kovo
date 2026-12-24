@@ -21,6 +21,8 @@ import type {
 import { type EgressUniverse, egressUniverseOf } from '../live-egress-disposable.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
+import type { HeaderBag } from '../../core/http/header-read.ts'
+import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
 import { assertNever } from './seam-contracts.ts'
 import { countHostMarkers } from './shared-plane-surface.ts'
 
@@ -44,6 +46,8 @@ export interface RouteHop {
   readonly opId: string
   readonly persona: string
   readonly status: number
+  /** The scrubbed route a `3xx` answer's `Location` names (`null`: no redirect, or no `Location`). */
+  readonly redirectLocationTemplate: string | null
   readonly exchangeId: string
 }
 
@@ -135,6 +139,7 @@ export interface AnsweredHop {
   readonly req: RuntimeHttpRequest
   readonly proveHop: boolean
   readonly status: number
+  readonly responseHeaders: HeaderBag
   readonly exchangeId: string
   readonly operationKeyOf: (exchangeId: string) => string | null
 }
@@ -198,6 +203,11 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     opId: `${method} ${withOperationSuffix(`${routeTemplate}${query}`, op)}`,
     persona,
     status,
+    // A value no single segment holds folds the whole path (the redirect itself stays a fact).
+    redirectLocationTemplate: redirectLocationTemplateOf(
+      { status, headers: h.responseHeaders, requestUrl: req.url },
+      part => scrubWireRoute(part, mints) ?? UNROUTABLE_EXPLORE_ROUTE,
+    ),
     exchangeId,
   }
 }

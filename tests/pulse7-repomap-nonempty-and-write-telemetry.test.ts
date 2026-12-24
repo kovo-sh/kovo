@@ -45,6 +45,7 @@ function rootOver(ledger: SwarmRouteLedger | null): RootOrchestrator {
     unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
       ...(ledger?.coverage() ?? {
+        redirected_writes: [],
         unprovedLive2xxOps: [],
         routeStrataGaps: [],
         unprobedRoutes: [],

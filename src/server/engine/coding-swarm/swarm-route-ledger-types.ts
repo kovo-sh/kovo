@@ -6,12 +6,14 @@ import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.
 import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
-import type { ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'
+import type { ObservedReadOnlyIdRouteGap, RedirectedWrite } from './route-write-siblings.ts'
 
-/** One first-seen `(persona, status)` sighting of a route: who sent it and which worker round showed it. */
+/** One first-seen `(persona, status, redirect target)` sighting of a route: who sent it and which worker round showed it. */
 export interface RouteSighting {
   readonly persona: string
   readonly status: number
+  /** The scrubbed route a `3xx` answer pointed at (`null`: no redirect, or no `Location`). */
+  readonly locationTemplate: string | null
   readonly workerId: string
   readonly roundId: string
   /** The host fact-log exchange id of the first such sighting (`''`: unbound, never folded into a wire lead). */
@@ -55,7 +57,7 @@ export type RouteStrataGap =
 
 /** Raw operation counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s`). */
 export interface RouteLedgerTally {
-  /** Distinct operations a declared spec, served spec or browser wire index named. */
+  /** Distinct operations a declared spec, served spec, browser wire index or received HTML form named. */
   readonly discovered: number
   /** Distinct operations a brokered hop or folded explore round sent. */
   readonly wireSent: number
@@ -65,6 +67,8 @@ export interface RouteLedgerTally {
 export interface RouteLedgerCoverage extends RouteLedgerProbeCoverage {
   readonly unprovedLive2xxOps: readonly UnprovedLive2xxOp[]
   readonly routeStrataGaps: readonly RouteStrataGap[]
+  /** Writes answered `3xx` and never `2xx`, no prove settled (`redirectedWritesOf`). */
+  readonly redirected_writes: readonly RedirectedWrite[]
 }
 
 export type WireAnomalyKind =

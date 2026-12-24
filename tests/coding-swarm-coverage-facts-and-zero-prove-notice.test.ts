@@ -75,6 +75,7 @@ function harness(o: { active: number; families: readonly string[] }) {
     sourceModulesProgress: () => ({ inspected: 3, total: 9, dirsTouched: 2, dirsTotal: 5 }),
     unprobedRouteFamilies: () => o.families,
     routeCoverage: () => ({
+      redirected_writes: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: [],
       untouchedDirs: [],
@@ -124,6 +125,7 @@ describe('Root untouched-surface raw facts', () => {
         idleWorkerSlots: 1,
         remainingWallSec: 600,
         tier0Open: ['GET /api/items/:id cross_tenant_read'],
+        redirected_writes: [],
         unprovedLive2xxOps: [],
         unprobedWriteRoutes: { total: 0, added: [], file: null },
         noWriteSiblingOps: [],

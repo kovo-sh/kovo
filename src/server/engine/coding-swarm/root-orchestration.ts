@@ -432,6 +432,7 @@ export class RootOrchestrator {
       untestedStrataOps: untestedStrataOpCount(routes),
       unprobedRoutes: routes.unprobedRoutes.length,
       unprobedWriteRoutes: unprobedWriteRouteCount(routes.unprobedRoutes),
+      redirectedWrites: routes.redirected_writes.length,
       notFoundOnlyRoutes: routes.notFoundOnlyRoutes.length,
       noWriteSiblingOps: noWriteSiblingOpCount(routes),
       topThrash: renderTopThrash(routes.thrashRoutes),

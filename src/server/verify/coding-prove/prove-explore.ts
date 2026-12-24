@@ -86,6 +86,7 @@ import type { ProveBrowserBinding } from './prove-host-core.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import { assertNever } from '../../run-status.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
+import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
 import { redirectCanaryOriginOf } from './prove-explore-redirect-canary.ts'
 import {
   foreignCanaryHitsOf,
@@ -417,6 +418,11 @@ export function summarizeExploreExchange(
   const preview = clipUtf8(body, PROVE_SCRIPT_IO_BUDGETS.previewBytes)
   if (preview.clippedBytes > 0) onClipped?.()
   const canaryOrigin = redirectCanaryOriginOf(ex, redirectCanaryOrigins)
+  const requestUrl = `${ex.origin ?? 'http://target.invalid'}${ex.pathAndQuery}`
+  const location = redirectLocationTemplateOf(
+    { status: ex.status, headers: ex.responseHeaders, requestUrl },
+    part => exploreWirePathOf(part, x.text),
+  )
   const foreignCanaryHits = foreignCanaryHitsOf(ex, body, personaCanaries)
   let archived: Pick<ProveExploreExchange, 'archive' | 'archiveError'> = {}
   if (target) {
@@ -439,6 +445,7 @@ export function summarizeExploreExchange(
       preview.clippedBytes > 0 ? `${preview.text}… [+${preview.clippedBytes} bytes]` : preview.text,
     ...(ex.requestBody !== undefined ? { requestBody: bodyDigestOf(ex.requestBody) } : {}),
     ...(canaryOrigin ? { redirectCanaryOrigin: canaryOrigin } : {}),
+    ...(location === null ? {} : { redirectLocationTemplate: location }),
     bodyDigest: `sha256:${createHash('sha256').update(body, 'utf8').digest('hex')}`,
     foreignCanaryHits,
     ...archived,

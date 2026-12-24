@@ -6,6 +6,7 @@
  */
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { HTML_AFFORDANCES_FILE } from './html-affordance-indexer.ts'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
 import { REPO_FILES_DOC, REPO_TREE_DOC } from '../../discovery/repo-topology.ts'
@@ -129,8 +130,18 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     path: S('route-ledger.jsonl'),
     writer: 'every explore round of every worker, one appended line per exchange',
     schema:
-      '{workerId, roundId, method, pathTemplate, persona, status, bytes, bodyDigest, origin, fork, opId}',
+      '{workerId, roundId, method, pathTemplate, persona, status, bytes, bodyDigest, redirectLocationTemplate, ' +
+      'origin, fork, opId}',
     oneLiner: `jq -r '[.method, .pathTemplate, .persona, .status] | @tsv' ${S('route-ledger.jsonl')} | sort -u`,
+  },
+  {
+    path: S(HTML_AFFORDANCES_FILE),
+    writer:
+      'every explore round, from the HTML it received (kovo.browser pages included): one line per distinct same-origin ' +
+      'form submission or link; names only, never a field value',
+    schema:
+      "{kind: 'form'|'link', method, pathTemplate, url, queryNames, page, persona, fields? (form)}",
+    oneLiner: `jq -c 'select(.kind == "form") | [.method, .url, .fields]' ${S(HTML_AFFORDANCES_FILE)}`,
   },
   {
     path: S('route-coverage.json'),
@@ -138,7 +149,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'the host at boot, after every explore round and at finish_scan (rewritten whole; raw facts, never a gate)',
     schema:
       '{unprobedRoutes, notFoundOnlyRoutes, observedLivePrefixes, unprefixedNotFoundOnly, unprovedLive2xxOps, ' +
-      'routeStrataGaps, untouchedDirs, thrashRoutes: [{op, nonConfirming}]}',
+      'redirected_writes: [{op, sightings: [{persona, status, locationTemplate}]}], routeStrataGaps, untouchedDirs, thrashRoutes: [{op, nonConfirming}]}',
     oneLiner: `jq -r '.unprobedRoutes[]' ${S('route-coverage.json')}`,
   },
   {

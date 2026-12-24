@@ -123,7 +123,7 @@ export class RunRoundLedger {
     // The round ran: its outcome is always delivered; each failed projection below is a host note on it.
     const projections = new RoundProjections('explore', counter)
     const personas = srt.personas ?? []
-    const folded = projections.run('route_ledger', outcome, () =>
+    let folded = projections.run('route_ledger', outcome, () =>
       foldExploreRound({ ledger: routeLedger, input, outcome, personas, sessionWorkerId, counter }),
     )
     const workerId = callerWorkerIdOf(input.caller, sessionWorkerId)
@@ -140,6 +140,10 @@ export class RunRoundLedger {
         const exchangesDir = exploreExchangesHostDir(scratchDir)
         routeLedger.foldServedSpecs({ exchanges, exchangesDir, plane: shared.dir })
       })
+      const html = projections.run('html_affordances', null, () =>
+        routeLedger.foldHtmlAffordances({ exchanges: outcome.exchanges, scratchDir, shared }),
+      )
+      if (html !== null) folded = { ...folded, htmlAffordances: html }
       // Live traffic revealed a mount prefix no spec probe covered yet: probe its spec locations once. A worker's
       // own stop (`stop_worker`) cancels the walk like the run's, so a stopped round never sends trailing GETs.
       const probeSignal = roundCancelOf(signal, input.caller) ?? signal

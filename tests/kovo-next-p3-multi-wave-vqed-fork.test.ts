@@ -21,6 +21,7 @@ import {
 const NOW = 1_000_000
 
 const EMPTY_ROUTES: RouteCoverageFacts = {
+  redirected_writes: [],
   unprovedLive2xxOps: [],
   routeStrataGaps: [],
   untouchedDirs: [],
@@ -34,6 +35,7 @@ const EMPTY_ROUTES: RouteCoverageFacts = {
 const ROUTES: RouteCoverageFacts = {
   ...EMPTY_ROUTES,
   thrashRoutes: [{ op: 'GET /api/a/:id', nonConfirming: 6 }],
+  redirected_writes: [],
   unprovedLive2xxOps: [
     {
       op: 'GET /api/b/:id',

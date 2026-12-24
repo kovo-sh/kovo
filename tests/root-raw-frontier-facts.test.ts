@@ -88,6 +88,7 @@ function orchestrator(f: Facts) {
     openFrontier: () => ({ tier0Open: f.tier0Open ?? leads(3) }),
     unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
+      redirected_writes: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: [],
       untouchedDirs: [],
