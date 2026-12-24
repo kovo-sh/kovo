@@ -48,6 +48,7 @@ interface BackgroundJobModule {
       deadline: number
       yieldOn: () => boolean
       keep: () => boolean
+      onRunning: 'report' | 'wait'
     },
   ): Promise<JobPoll>
 }
@@ -90,6 +91,7 @@ function jobCaller(mod: BackgroundJobModule, home: string, spawns: { count: numb
         deadline: ctx.now(),
         yieldOn: () => false,
         keep: () => true,
+        onRunning: 'wait',
       },
     )
   }

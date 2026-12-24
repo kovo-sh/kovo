@@ -4,8 +4,6 @@
 // `data.forwardCommand`.
 import { readFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
-import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET } from './live-target.mjs'
-import { creditBelowCap } from './model-credit.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { agentDriven } from './setup-state.mjs'
@@ -153,15 +151,4 @@ export function readyReport(ctx, ready, reader, user) {
     default:
       throw new CliError(`Unexpected ready reader: ${String(reader)}`)
   }
-}
-
-/**
- * The ready envelope's warning when the saved key's known credit is below the first (lab) scan's default cap, so the
- * user hears it before that scan rather than when credit runs out. An unknown balance says nothing.
- * @param {import('./setup-state.mjs').SetupState} state
- * @returns {{ code: 'model_credit_below_cap', message: string }[]}
- */
-export function readyCreditWarnings(state) {
-  const capCredit = creditBelowCap(state, BUDGET_PRESETS[LAB_DEFAULT_BUDGET_PRESET], usd => `kovo scan --budget-usd ${usd}`)
-  return capCredit.kind === 'below_cap' ? [capCredit.warning] : []
 }

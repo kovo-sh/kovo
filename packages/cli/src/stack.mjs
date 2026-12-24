@@ -272,7 +272,7 @@ const vmPublished = new WeakMap()
  * The engine a stack command drives. On the Kovo VM the dashboard port is also forwarded from host 127.0.0.1 into
  * the guest (idempotent), so `http://127.0.0.1:<port>` works after every VM (re)start, as with a native engine.
  */
-async function stackRuntime(ctx, config) {
+export async function stackRuntime(ctx, config) {
   const runtime = await engineRuntime(ctx, config)
   if (runtime.engine !== VM_ENGINE) return runtime
   let published = vmPublished.get(config)

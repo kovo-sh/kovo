@@ -52,6 +52,12 @@ export function harness(t: TestContext, platform = 'linux') {
         return process.pid
       },
     labLive: async (): Promise<Record<string, unknown>> => ({ kind: 'live' }),
+    // No recorded live proof: every call probes in full (`setup-fast-and-credit.test.mjs` runs the real one).
+    liveProof: {
+      observe: async () => ({ kind: 'unknown' }),
+      save: async () => assert.fail('nothing was observed'),
+      holds: async () => false,
+    },
     // Linux Kovo VM ports: KVM is usable unless a test says otherwise; the guest copy and engine switches are recorded.
     probeKvm: async (): Promise<Record<string, unknown>> => ({ kind: 'kvm' }),
     stopSandbox: async (_ctx: unknown, _home: string, engine: string) => {
