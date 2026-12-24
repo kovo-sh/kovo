@@ -1,6 +1,6 @@
 /**
  * The control of an app's sign-in page that leads to the lab's sign-in provider, for an account that signs in there
- * (`signInVia: 'sso'`) while the page also has a password form, and to say so when the password form refused one.
+ * (`signInVia`) while the page also has a password form, and to say so when the password form refused one.
  *
  * What a control says or looks like decides nothing: Kovo follows the page's visible controls one by one, each from a
  * freshly opened sign-in page, and the right one is the one whose navigation (a link, a form, a script's `location`, any
@@ -22,6 +22,7 @@ const POLL_MS = 50
 
 export interface ProviderSearch {
   readonly loginUrl: string
+  /** The providers that count as reached (`signInThrough`). */
   readonly signIn: PersonaSignIn
   readonly timeoutMs: number
   readonly blocks: SignInBlockRecorder
@@ -181,8 +182,8 @@ export async function reachSignInProvider(
   if (names.length === 0)
     throw new PersonaAuthError(
       'AUTH_FAILED',
-      "This account signs in through the lab's sign-in provider, but the project's lab has none: set `signIn` in " +
-        '.kovo/lab.json and boot the lab again.',
+      "This account signs in through the lab's sign-in provider, but the project's lab does not run it: turn the " +
+        'provider on under `signIn` in .kovo/lab.json and boot the lab again.',
     )
   const provider = `the lab's sign-in provider (${names.join(', ')})`
   const there = (): boolean => signInProviderOrigin(signIn, page.url()) !== null

@@ -79,7 +79,13 @@ import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
-import { answerLabIdp, hasLabIdp, LAB_IDP_FORM, labIdpRequest } from './lab-idp-sign-in.ts'
+import {
+  answerLabIdp,
+  hasLabIdp,
+  LAB_IDP_FORM,
+  labIdpRequest,
+  signInThrough,
+} from './lab-idp-sign-in.ts'
 import { otherWayIn, reachSignInProvider } from './provider-control.ts'
 
 /**
@@ -241,11 +247,11 @@ export async function browserLoginStrategy(
   // One vendor session per sign-in context: routed vendor requests and the relay's redirect hops share its cookies.
   const vendorCustody = { session: new LabVendorSession(), secrets: () => vendorSecrets }
   // The account belongs to the lab's sign-in provider: a password form on the same page is never filled in.
-  const viaProvider = config.signInVia === 'sso'
+  const viaProvider = config.signInVia !== undefined
   const refusedCode = viaProvider ? 'AUTH_FAILED' : 'INVALID_CREDENTIALS'
   const providerSearch = {
     loginUrl: validatedLoginUrl,
-    signIn: labSignIn,
+    signIn: signInThrough(labSignIn, config.signInVia),
     timeoutMs: deps.timeoutMs,
     blocks,
     assertLive: () => {

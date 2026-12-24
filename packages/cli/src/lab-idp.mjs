@@ -28,7 +28,9 @@ import { readManifestObject, saveLabSecret } from './lab-vendors.mjs'
  * @typedef {import('./lab-vendors.mjs').FakeRoute} FakeRoute
  * @typedef {'google' | 'microsoft' | 'oidc'} SignInKind
  * @typedef {{ email: string, password: string, name: string, roles: string[], groups: string[], hd: string | null }}
- *   SignInAccount
+ *   IdpAccount what the fake serves
+ * @typedef {IdpAccount & { provider: SignInKind | null }} SignInAccount `provider`: the one it signs in through; null:
+ *   whichever the sign-in page's first control leads to
  * @typedef {{ kind: SignInKind, redirectUris: string[] }} SignInProvider `redirectUris`: as the lab file gives them,
  *   absolute or a path on the lab app's origin
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string }
@@ -37,8 +39,9 @@ import { readManifestObject, saveLabSecret } from './lab-vendors.mjs'
  * @typedef {{ clientId: string, clientSecret: string, redirectUris: string[] }} SignInClient
  * @typedef {{ kind: 'google' | 'oidc', client: SignInClient }
  *   | { kind: 'microsoft', client: SignInClient, tenantId: string }} IdpProvider
- * @typedef {{ providers: IdpProvider[], accounts: SignInAccount[], claimNames: { roles: string, groups: string } }}
+ * @typedef {{ providers: IdpProvider[], accounts: IdpAccount[], claimNames: { roles: string, groups: string } }}
  *   LabIdpConfig `labIdpConfigSchema` on the server side
+ * @typedef {{ code: 'google_sends_no_roles', message: string }} SignInWarning accounts whose roles or groups the app never sees
  * @typedef {{ name: string, scheme: 'http' | 'https', host: string, port: number, method: 'GET' | 'POST', path: string,
  *   headers: Record<string, string>, body: string | null }} IdpCheck one request the fake must refuse
  */
@@ -97,7 +100,7 @@ const SIGN_IN_PROVIDERS = Object.freeze({
 })
 const KINDS = /** @type {SignInKind[]} */ (Object.keys(SIGN_IN_PROVIDERS))
 const SIGN_IN_KEYS = [...KINDS, 'accounts', 'claimNames']
-const ACCOUNT_KEYS = ['email', 'password', 'name', 'roles', 'groups', 'hd']
+const ACCOUNT_KEYS = ['email', 'password', 'name', 'roles', 'groups', 'hd', 'provider']
 
 const isText = v => typeof v === 'string' && v.trim() !== ''
 const isTextList = v => Array.isArray(v) && v.every(isText)
@@ -137,11 +140,14 @@ export function readLabSignIn(repo) {
       return invalid(`${at} needs an \`email\` and a made-up lab \`password\``)
     const unknown = Object.keys(a).find(k => !ACCOUNT_KEYS.includes(k))
     if (unknown !== undefined) return invalid(`${at} has "${unknown}"; an account takes ${ACCOUNT_KEYS.join(', ')}`)
-    const { email, password, name = email.split('@')[0], roles = [], groups = [], hd = null } = a
+    const { email, password, name = email.split('@')[0], roles = [], groups = [], hd = null, provider = null } = a
     if (!isTextList(roles) || !isTextList(groups)) return invalid(`${at} needs \`roles\` and \`groups\` to be lists of names`)
     if (!isText(name) || (hd !== null && !isText(hd))) return invalid(`${at} needs \`name\` and \`hd\` to be text`)
+    const kinds = providers.map(p => p.kind)
+    if (provider !== null && !kinds.includes(provider))
+      return invalid(`${at}.provider must be one signIn turns on (${kinds.join(', ')})`)
     if (accounts.some(b => b.email === email)) return invalid(`.accounts lists ${email} twice`)
-    accounts.push({ email, password, name, roles, groups, hd })
+    accounts.push({ email, password, name, roles, groups, hd, provider })
   }
   const claimNames = { roles: 'roles', groups: 'groups', ...(isObject(signIn.claimNames) ? signIn.claimNames : {}) }
   const named = Object.keys(claimNames).length === 2 && isText(claimNames.roles) && isText(claimNames.groups)
@@ -199,8 +205,8 @@ export function planLabIdp(repo, signIn, origins) {
     }
     return kind === 'microsoft' ? { kind, client, tenantId: read(names.tenantId) } : { kind, client }
   })
-  const { accounts, claimNames } = signIn
-  return { providers, accounts, claimNames }
+  const accounts = signIn.accounts.map(({ provider: _browserOnly, ...account }) => account)
+  return { providers, accounts, claimNames: signIn.claimNames }
 }
 
 /** The routed sign-in hosts, served by the lab's `kovo-ext`. @param {LabSignIn} signIn @returns {FakeRoute[]} */
@@ -242,6 +248,22 @@ export function signInReports(signIn) {
   })
 }
 
+/**
+ * Accounts that can only sign in through Google although they list roles or groups: Google's ID token and userinfo carry
+ * neither, so the app would silently see an account without them. @param {LabSignIn} signIn @returns {SignInWarning[]}
+ */
+export function signInWarnings(signIn) {
+  if (signIn.kind !== 'on') return []
+  const googleOnly = signIn.providers.every(p => p.kind === 'google')
+  const unseen = signIn.accounts.filter(a =>
+    (googleOnly || a.provider === 'google') && a.roles.length + a.groups.length > 0)
+  if (unseen.length === 0) return []
+  const message = `Google sends no roles or groups, so the app never sees the ones .kovo/lab.json signIn.accounts gives `
+    + `${unseen.map(a => a.email).join(', ')}. Set them in the app's own data (the lab seed), or sign these accounts in `
+    + 'through microsoft or oidc if the app offers it.'
+  return [{ code: 'google_sends_no_roles', message }]
+}
+
 /** A token shaped like the provider's own, signed by nobody. @param {string} issuer @param {string} clientId */
 function forgedToken(issuer, clientId) {
   const part = value => Buffer.from(JSON.stringify(value)).toString('base64url')
@@ -280,7 +302,7 @@ export function idpChecks(provider) {
   return [
     ...spec.userinfo.map(u => get('a forged token', at(u), { authorization: `Bearer ${token}` })),
     ...spec.tokeninfo.flatMap(u => ['id_token', 'access_token'].map(name =>
-      get('a forged token', new URL(`?${new URLSearchParams({ [name]: token })}`, u), {}))),
+      get(`a forged ${name}`, new URL(`?${new URLSearchParams({ [name]: token })}`, u), {}))),
     ...spec.token.flatMap(u => [
       redeem('a forged code', u, clientId, clientSecret),
       redeem('a wrong client secret', u, clientId, bogus),

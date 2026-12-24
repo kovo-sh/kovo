@@ -17,6 +17,7 @@ import { labIdpCli, postForm, signInAt, startIdpLab } from './helpers/lab-idp-la
 const APP = 'http://app-a-web:3000'
 const CALLBACK = '/auth/callback'
 const ADA = { email: 'ada@app-a.test', password: 'lab-ada-1' }
+const CYD = { email: 'cyd@app-a.test', password: 'lab-cyd-1', provider: 'oidc' }
 const PROJECT = '11111111-1111-4111-8111-111111111111'
 const cli = (rel: string): Promise<any> =>
   import(
@@ -142,7 +143,7 @@ async function personaLab(t: TestContext) {
   const [home, repo] = [join(root, 'home'), join(root, 'app-a')]
   mkdirSync(join(repo, '.kovo'), { recursive: true })
   mkdirSync(join(home, 'labs'), { recursive: true })
-  const signIn = { oidc: { redirectUris: [CALLBACK] }, accounts: [ADA] }
+  const signIn = { oidc: { redirectUris: [CALLBACK] }, accounts: [ADA, CYD] }
   writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify({ signIn }))
   const record = { projectId: PROJECT, origin: APP, hostPorts: [] }
   writeFileSync(join(home, 'labs', `${labProjectName(repo)}.json`), JSON.stringify(record))
@@ -201,6 +202,12 @@ test('an account the lab provider signs in is stored as one, unless --sign-in-vi
   assert.equal('signInVia' in other.loginConfig, false)
   const asked = await add({ handle: 'eve', email: 'eve@app-a.test', 'sign-in-via': 'sso' })
   assert.equal(asked.loginConfig.signInVia, 'sso')
+
+  const chosen = await add({ handle: 'cyd', email: CYD.email })
+  assert.equal(chosen.loginConfig.signInVia, 'oidc')
+  assert.match(chosen.message, /through the lab's oidc sign-in provider, because/)
+  const both = await add({ handle: 'cyd-sso', email: CYD.email, 'sign-in-via': 'sso' })
+  assert.equal(both.loginConfig.signInVia, 'oidc')
 
   for (const wrong of [
     { 'sign-in-via': 'google' },

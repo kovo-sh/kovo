@@ -343,16 +343,20 @@ async function labClerk(ctx, home, project) {
 
 /**
  * Whether a login account signs in through the lab's sign-in provider: as `--sign-in-via` says, else when
- * `signIn.accounts` of the lab file lists its email (what that provider signs in).
+ * `signIn.accounts` of the lab file lists its email (what that provider signs in). `signInVia` is what the server stores:
+ * the account's own `provider` there, else `sso` for whichever the sign-in page leads to.
  * @param {Parameters<typeof personaLab>[0]} ctx @param {Record<string, any>} flags @param {string} home
- * @param {PersonaProject} project @returns {Promise<'asked' | 'listed' | 'no'>}
+ * @param {PersonaProject} project @returns {Promise<{ kind: 'no' }
+ *   | { kind: 'asked' | 'listed', signInVia: 'sso' | import('./lab-idp.mjs').SignInKind }>}
  */
 async function viaSignInProvider(ctx, flags, home, project) {
-  if (flags['sign-in-via'] !== undefined) return flags['sign-in-via'] === 'sso' ? 'asked' : 'no'
-  if (flags.email === undefined || flags.adapter === 'json') return 'no'
+  const asked = flags['sign-in-via']
+  if (asked === 'form' || flags.adapter === 'json') return { kind: 'no' }
   const lab = await personaLab(ctx, home, project)
   const signIn = lab === null ? null : readLabSignIn(lab.repo)
-  return signIn?.kind === 'on' && signIn.accounts.some(a => a.email === flags.email) ? 'listed' : 'no'
+  const account = signIn?.kind === 'on' ? signIn.accounts.find(a => a.email === flags.email) : undefined
+  if (asked === undefined && account === undefined) return { kind: 'no' }
+  return { kind: asked === undefined ? 'listed' : 'asked', signInVia: account?.provider ?? 'sso' }
 }
 
 /** A Playwright `storageState.json` export, sent as-is; its contents never reach an error message. */
@@ -451,7 +455,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     let created
     /** @type {string | null} */
     let sentKey = null
-    const viaProvider = kind === 'login' ? await viaSignInProvider(ctx, flags, resolveHome(ctx, flags.dir), project) : 'no'
+    const viaProvider = kind === 'login' ? await viaSignInProvider(ctx, flags, resolveHome(ctx, flags.dir), project) : { kind: /** @type {const} */ ('no') }
     if (kind === 'storage_state') {
       const storageState = readStorageState(ctx, flags['storage-state'])
       created = await rpcCall(ctx, conn, 'registerBrowserSessionPersona', { ...base, storageState, ...verifyPath })
@@ -470,7 +474,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       }
       const loginConfig = {
         adapter: flags.adapter ?? 'browser_session', ...signInName,
-        ...(viaProvider === 'no' ? {} : { signInVia: 'sso' }),
+        ...(viaProvider.kind === 'no' ? {} : { signInVia: viaProvider.signInVia }),
         ...(flags['login-url'] === undefined ? {} : { loginUrl: flags['login-url'] }), ...verifyPath,
       }
       const input = {
@@ -503,8 +507,9 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const test = `kovo persona test ${persona.handle} --project ${project.projectId}`
     const clerkUser = clerk.kind === 'clerk' && flags['create-in-clerk'] ? clerkUserNote(clerk, email) : ''
     const noRole = roleLabel.trim() === '' ? ' It has no role label: --privilege or --role sets one.' : ''
-    const provider = viaProvider === 'listed'
-      ? " Kovo signs it in through the lab's sign-in provider, because `signIn.accounts` in .kovo/lab.json lists it." : ''
+    const provider = viaProvider.kind === 'listed'
+      ? ` Kovo signs it in through the lab's ${viaProvider.signInVia === 'sso' ? '' : `${viaProvider.signInVia} `}sign-in provider, `
+        + 'because `signIn.accounts` in .kovo/lab.json lists it.' : ''
     const message = `Added persona ${describe(persona)} to project ${project.projectId}.${duplicateSentence(persona.handle, duplicate)}`
       + `${noRole}${clerkUser}${provider} Check that it signs in: ${test}`
     return emit('ok', message, data,
