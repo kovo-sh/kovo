@@ -8,11 +8,17 @@ import { windowsExe } from './windows-exe.mjs'
 
 /** An expected, user-facing failure with an explicit exit code and an optional 1-line fix hint. */
 export class CliError extends Error {
-  constructor(message, { exitCode = 1, hint } = {}) {
+  /**
+   * @param {string} message
+   * @param {{ exitCode?: number, hint?: string, remediation?: { code: string, message: string, command: string }[] }} [options]
+   *   `remediation`: the exact commands that resolve it
+   */
+  constructor(message, { exitCode = 1, hint, remediation = [] } = {}) {
     super(message)
     this.name = 'CliError'
     this.exitCode = exitCode
     this.hint = hint
+    this.remediation = remediation
   }
 }
 

@@ -129,19 +129,21 @@ export class ServerMismatchError extends CliError {
     const cause = named.length
       ? ` ${named.join(' and ')} ${named.length > 1 ? 'override' : 'overrides'} the pin: drop it (unset KOVO_IMAGE / omit --tag), then run \`${command}\`.`
       : ` Run \`${command}\` to pull the pinned image and recreate the server.`
-    super(`${describeSubject(subject, check.running)}, but this CLI pins ${describePin(check.pin)}.${cause}`)
+    super(`${describeSubject(subject, check.running)}, but this CLI pins ${describePin(check.pin)}.${cause}`, {
+      remediation: [{ code: 'server_image_mismatch', message: 'Run the server image this CLI pins', command }],
+    })
     this.check = check
     this.subject = subject
-    this.remediation = [{ code: 'server_image_mismatch', message: 'Run the server image this CLI pins', command }]
   }
 }
 
 /**
- * The commands that resolve `error`, as onboarding remediation: a refused server names its own; any other error none.
+ * The commands that resolve `error`, as onboarding remediation: a refused server or an engine that is not ready names
+ * its own; any other error none.
  * @param {unknown} error @returns {{ text: string, command: string }[]}
  */
-export const serverMismatchFixes = error =>
-  error instanceof ServerMismatchError ? error.remediation.map(({ message, command }) => ({ text: message, command })) : []
+export const errorFixes = error =>
+  error instanceof CliError ? error.remediation.map(({ message, command }) => ({ text: message, command })) : []
 
 /** @param {CheckedSubject} subject @param {RunningServer} running */
 function describeSubject(subject, running) {
@@ -209,6 +211,18 @@ export function serverStatus(ctx, home) {
   const recorded = readState(home).server
   const samePin = recorded && JSON.stringify(recorded.pinned) === JSON.stringify(pinned)
   return { pinned, running: samePin ? recorded.running : null }
+}
+
+/**
+ * True when the server the last start left running is not the image this CLI pins, e.g. after a reinstall: setup and a
+ * lab boot then move it before they use it. Reads only the saved state, no Docker. A start that saved a tag but no
+ * verified server (an older CLI, or a start that failed half way) counts as outdated.
+ * @param {object} ctx @param {string} home @returns {boolean}
+ */
+export function serverOutdated(ctx, home) {
+  const { tag, server } = readState(home)
+  if (!server?.running) return Boolean(tag)
+  return checkServer(serverPin((ctx.installSource ?? installSource)()), server.running).kind === 'mismatch'
 }
 
 /** The `kovo.agent/v1` error envelope for a refused server, naming the pinned and running versions. */
