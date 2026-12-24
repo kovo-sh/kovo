@@ -24,6 +24,7 @@ import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { errorObjMatchesTypedCode } from '../fact-graph/builder.ts'
 import {
+  decodesRefusal,
   isAuthDenied,
   isHttp2xx,
   isHttpAuthDenied,
@@ -116,18 +117,29 @@ const fail = (rejectedBy: string, failedStage: string): FactPredicateOutcome => 
   failedStage,
 })
 
+/** A GraphQL `data` the `denied` reading admits: absent, `null`, or an object whose every root is `null`. */
+const isNullRootsData = (data: unknown): boolean =>
+  data === undefined || data === null || (isRec(data) && Object.values(data).every(v => v === null))
+
 function isGraphqlAuthzDenial(json: unknown): boolean {
   if (!isRec(json)) return false
   const errs = json.errors
   if (!Array.isArray(errs) || errs.length === 0 || errs.length > MAX_GQL_ERRORS) return false
-  const data = json.data
-  if (
-    data !== undefined &&
-    data !== null &&
-    !(isRec(data) && Object.values(data).every(v => v === null))
-  )
-    return false
+  if (!isNullRootsData(json.data)) return false
   return errs.every(e => errorObjMatchesTypedCode(e, 'denied'))
+}
+
+/**
+ * P0 92b97e6fbf (VETO polarity): a 2xx GraphQL typed refusal (a decoded refusal or a typed denial error) beside a `data`
+ * the `denied` reading does not admit ({@link isNullRootsData}) in ANY batch member. A non-null root may be a resolver
+ * that ran past its own refusal even when no leaf is served (a nested `null` shell `{ project: { record: null } }`), so
+ * it may be a denial or a served capability: `unstable`, never a not-denied `neutral` fall-through. This reading is the
+ * lattice's own; it does not ask whether the shell serves a record ({@link servedBesideRefusal}).
+ */
+function gqlRefusalBesideNonNullRoot(f: CapabilityFact, json: unknown): boolean {
+  if (!(decodesRefusal(f) || f.hasTypedDenialError)) return false
+  const members: readonly unknown[] = Array.isArray(json) ? json : [json]
+  return members.some(m => isRec(m) && !isNullRootsData(m.data))
 }
 
 /**
@@ -169,6 +181,7 @@ export function classifyCapabilityOutcome(f: CapabilityFact): CapabilityOutcome 
     if (sole.kind === 'ambiguous') return 'unstable'
     // A typed refusal envelope is `denied` only when the fact's typed denial reading agrees; otherwise it may be either.
     if (isGraphqlAuthzDenial(sole.json)) return isAuthDenied(f) ? 'denied' : 'unstable'
+    if (gqlRefusalBesideNonNullRoot(f, sole.json)) return 'unstable'
   }
   // QA-CF0E-A: data served beside a refusal (any transport, sealed reading or batch member) may be a served capability.
   if (servedBesideRefusal(f)) return 'unstable'
