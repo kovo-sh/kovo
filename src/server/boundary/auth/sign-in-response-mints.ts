@@ -6,6 +6,7 @@
  * `unreadable`, never "nothing given".
  */
 import { CREDENTIAL_PROVENANCE_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
 import { credentialShape, exchangeCredentialMints } from './credential-provenance.ts'
 import { readsBody } from './observed-custody-manifest.ts'
 
@@ -19,8 +20,7 @@ export interface HostReadResponse {
   readonly url: string
   readonly status: number
   readonly resourceType: string | undefined
-  /** Several `Set-Cookie` lines are joined by `\n`. */
-  readonly headers: Readonly<Record<string, string>>
+  readonly headers: LosslessHeaderList
   readonly body: Buffer
 }
 
@@ -43,9 +43,12 @@ export function readApiResponseMints(response: HostReadResponse): ResponseMints 
     return { kind: 'unreadable' }
   // Decoded as the page's `response.json()` decodes it, a leading BOM dropped.
   const text = read ? new TextDecoder().decode(body) : undefined
+  const responseHeaders = Object.fromEntries(
+    headers.map(([name]) => [name, headers.filter(([n]) => n === name).map(([, value]) => value)]),
+  )
   const { mints, truncated } = exchangeCredentialMints({
     ...{ method, url, status, resourceType, requestHeaders: {} },
-    ...{ responseHeaders: headers, responseBody: text },
+    ...{ responseHeaders, responseBody: text },
   })
   if (truncated) return { kind: 'unreadable' }
   const bare = text === undefined ? [] : bareCredential(text)

@@ -14,6 +14,7 @@ import type {
   PlaywrightFormContext,
   PlaywrightFormPage,
 } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { toLosslessHeaderList } from '../src/server/core/http/header-planes.ts'
 import { readApiResponseMints } from '../src/server/boundary/auth/sign-in-response-mints.ts'
 
 const APP = 'https://app-a.example'
@@ -110,7 +111,7 @@ interface Answer {
 const mintsOf = ({ headers = {}, body = '' }: Answer) =>
   readApiResponseMints({
     ...{ method: 'POST', url: `${APP}/login`, status: 200, resourceType: 'fetch' },
-    ...{ headers, body: Buffer.from(body) },
+    ...{ headers: toLosslessHeaderList(headers), body: Buffer.from(body) },
   })
 
 /** The host sends `request` for the page: call the result with what the app answers. */

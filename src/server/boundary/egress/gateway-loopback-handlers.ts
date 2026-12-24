@@ -60,11 +60,6 @@ export function parseConnectAuthority(
   return { hostname, port, hostHeader: `${hostname}:${port}` }
 }
 
-/** The authority a client names in its `CONNECT` for `target`, as `parseConnectAuthority` spells it. */
-export function connectAuthorityOf(target: URL): string {
-  return `${target.hostname}:${target.port || (target.protocol === 'https:' ? 443 : 80)}`
-}
-
 export function writeProxyErrorResponse(
   res: ServerResponse,
   status: number,

@@ -8,6 +8,7 @@ import { connect } from 'node:net'
 import { describe, test, type TestContext } from 'node:test'
 import { createSignInHostFetch } from '../src/server/boundary/auth/sign-in-host-fetch.ts'
 import type { LoopbackConnectTicket } from '../src/server/boundary/egress/gateway-types.ts'
+import { asRawCallerHeaders, type LosslessHeaderList } from '../src/server/core/http/header-planes.ts'
 import { authProxy, formPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { serveWriteLedger } from './helpers/chatty-login-app.ts'
 
@@ -108,21 +109,24 @@ describe("a CONNECT to the sign-in's own app", () => {
 
 describe('a request the host sends for the sign-in page', () => {
   const post = { method: 'POST', body: Buffer.from('{}') }
+  const none = asRawCallerHeaders({})
+  const valuesOf = (headers: LosslessHeaderList, name: string) =>
+    headers.filter(([n]) => n === name).map(([, value]) => value)
 
   test('carries the headers it is given alone, call after call, and follows no redirect', async t => {
     const { app, origin, policy, proxy } = await signInProxy(t, ['127.0.0.1'])
     const send = createSignInHostFetch({ policy, proxy, timeoutMs: 5_000 })
     for (const cookie of ['sid=1', null]) {
-      const headers: Record<string, string> = cookie === null ? {} : { cookie }
+      const headers = asRawCallerHeaders(cookie === null ? {} : { cookie })
       const answer = await send({ ...post, url: new URL('/write', origin), headers })
       assert.deepEqual(JSON.parse(answer.body.toString()), { cookie })
       // The lab's `Secure` cookies are kept as the proxy keeps them on plaintext answers.
-      assert.equal(answer.headers['set-cookie'], 'a=1; Path=/\nb=2; Path=/')
-      assert.equal(answer.headers['x-many'], 'one, two')
-      assert.equal(answer.headers['transfer-encoding'], undefined)
+      assert.deepEqual(valuesOf(answer.headers, 'set-cookie'), ['a=1; Path=/', 'b=2; Path=/'])
+      assert.deepEqual(valuesOf(answer.headers, 'x-many'), ['one', 'two'])
+      assert.deepEqual(valuesOf(answer.headers, 'transfer-encoding'), [])
     }
-    const moved = await send({ ...post, url: new URL('/moved', origin), headers: {} })
-    assert.deepEqual([moved.status, moved.headers.location], [307, '/write'])
+    const moved = await send({ ...post, url: new URL('/moved', origin), headers: none })
+    assert.deepEqual([moved.status, valuesOf(moved.headers, 'location')], [307, ['/write']])
     assert.deepEqual(app.writes, ['POST /write', 'POST /write', 'POST /moved'])
   })
 
@@ -134,7 +138,7 @@ describe('a request the host sends for the sign-in page', () => {
     const elsewhere = { ...ticket.proxyConfig, server: closed.url }
     const mintConnectTicket = () => ({ ...ticket, proxyConfig: elsewhere })
     const send = createSignInHostFetch({ policy, proxy: { mintConnectTicket }, timeoutMs: 5_000 })
-    await assert.rejects(send({ ...post, url: new URL('/write', origin), headers: {} }))
+    await assert.rejects(send({ ...post, url: new URL('/write', origin), headers: none }))
     assert.equal((await tunnel(proxy.url, ticket.proxyConfig, authority)).status, 407)
     assert.deepEqual(app.writes, [])
   })

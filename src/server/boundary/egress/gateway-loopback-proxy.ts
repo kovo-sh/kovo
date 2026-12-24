@@ -8,11 +8,7 @@ import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node
 import type { AddressInfo, Socket as NetSocket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { parseRawHeadersNullProto } from './gateway-headers.ts'
-import {
-  connectAuthorityOf,
-  handleLoopbackConnect,
-  handleLoopbackHttpRequest,
-} from './gateway-loopback-handlers.ts'
+import { handleLoopbackConnect, handleLoopbackHttpRequest } from './gateway-loopback-handlers.ts'
 import type { LoopbackProxyRuntime } from './gateway-loopback-handlers.ts'
 import type {
   EgressGatewayHost,
@@ -35,6 +31,11 @@ function mintLoopbackProxyCredentials(): {
   const password = randomBytes(24).toString('base64url')
   const authorizationHeader = `Basic ${Buffer.from(`${username}:${password}`, 'utf8').toString('base64')}`
   return { credentials: { username, password }, authorizationHeader }
+}
+
+/** The authority a client names in its `CONNECT` for `target`, as `parseConnectAuthority` spells it. */
+function connectAuthorityOf(target: URL): string {
+  return `${target.hostname}:${target.port || (target.protocol === 'https:' ? 443 : 80)}`
 }
 
 function parseBasicProxyAuthorization(

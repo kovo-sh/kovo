@@ -35,7 +35,7 @@ import {
 import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
 import { answerLabVendorHop, matchLabVendorHost } from '../egress/lab-vendor-route.ts'
-import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
+import { asRawCallerHeaders, type LosslessHeaderList } from '../../core/http/header-planes.ts'
 import type { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
@@ -156,6 +156,17 @@ export interface FormLoginRouteGuard {
   readonly onRefusedWrite: SignInBlockRecorder['onDenied']
 }
 
+/** As `route.fulfill` takes them: one line per name, except that it sets a cookie for each line of `Set-Cookie`. */
+function fulfillHeaders(lines: LosslessHeaderList): Record<string, string> {
+  const joined = new Map<string, string>()
+  for (const [name, value] of lines) {
+    const before = joined.get(name)
+    const separator = name === 'set-cookie' ? '\n' : ', '
+    joined.set(name, before === undefined ? value : `${before}${separator}${value}`)
+  }
+  return Object.fromEntries(joined)
+}
+
 /** Send the page's request for it and hand it the answer, once `answer` knows what that gives; a failure fails it. */
 async function answerFromHost(
   route: PlaywrightFormRoute,
@@ -167,14 +178,18 @@ async function answerFromHost(
   try {
     if (!route.fulfill || !request.allHeaders || !request.postDataBuffer)
       throw new Error('The sign-in browser cannot be answered by the host.')
-    const sent = { headers: await request.allHeaders(), body: request.postDataBuffer() }
+    const sent = {
+      headers: asRawCallerHeaders(await request.allHeaders()),
+      body: request.postDataBuffer(),
+    }
     const { status, headers, body } = await hostFetch({ url, method, ...sent })
     const resourceType = request.resourceType?.()
     answer.gave(
       readApiResponseMints({ method, url: url.href, status, resourceType, headers, body }),
     )
-    observer.observeHostAnswer(request, headers)
-    await route.fulfill({ status, headers, body })
+    const handed = fulfillHeaders(headers)
+    observer.observeHostAnswer(request, handed)
+    await route.fulfill({ status, headers: handed, body })
   } catch {
     // The error text of a request holds its headers, so only the request is named.
     console.info(
