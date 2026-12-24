@@ -245,7 +245,17 @@ interface UnprovedLead {
   readonly unproved: string
 }
 
-type LeadDecision = Exclude<ReviewIntake, { kind: 'source_review' | 'excluded' }> | UnprovedLead
+/** A lead whose live effect is argued, and the contract its sealed review argues (the case's own oracle). */
+interface ArguedLead {
+  readonly kind: 'argued'
+  readonly intake: Extract<ReviewIntake, { kind: 'review' }>
+  readonly contract: string
+}
+
+type LeadDecision =
+  | Exclude<ReviewIntake, { kind: 'review' | 'source_review' | 'excluded' }>
+  | ArguedLead
+  | UnprovedLead
 
 function decideLead(
   input: UnifiedIntakeInput,
@@ -280,8 +290,9 @@ function decideLead(
       return unproved(
         `The probe was answered ${thinWire.witness.status} with no disclosed data and no observed state change.`,
       )
-    case 'live_effect':
-      return {
+    case 'live_effect': {
+      const oracle = kisOracleIdentityOf(snapshot)
+      const intake: ArguedLead['intake'] = {
         kind: 'review',
         lead,
         case: {
@@ -297,11 +308,13 @@ function decideLead(
           effect: thinWire.effect,
           bearing: thinWire.bearing,
           premise: {
-            scope: factScopeOf(kisOracleIdentityOf(snapshot)),
+            scope: factScopeOf(oracle),
             operation: reviewedOperationOf(snapshot),
           },
         },
       }
+      return { kind: 'argued', intake, contract: reviewedContractOf(oracle) }
+    }
     default:
       return assertNever(thinWire, 'ThinWireSettlement')
   }
@@ -472,19 +485,20 @@ export function selectUnifiedReviewCandidates(
   const { source } = input
   const decided = input.leads.map(lead => decideLead(input, lead, draw))
   const liveEffects = decided.flatMap((d): LiveEffectRef[] =>
-    d.kind === 'review'
-      ? [
-          {
-            origin: d.lead.origin,
-            operationKey: d.lead.operationKey,
-            contract: reviewedContractOf(d.lead.vulnClass),
-          },
-        ]
+    d.kind === 'argued'
+      ? [{ origin: d.intake.lead.origin, operationKey: d.intake.lead.operationKey, contract: d.contract }]
       : [],
   )
-  const leads = decided.map((d): ReviewIntake =>
-    d.kind === 'unproved' ? sourceCaseOfLead(source, d) : d,
-  )
+  const leads = decided.map((d): ReviewIntake => {
+    switch (d.kind) {
+      case 'unproved':
+        return sourceCaseOfLead(source, d)
+      case 'argued':
+        return d.intake
+      default:
+        return d
+    }
+  })
   const sealedKeys = new Set(
     leads.flatMap(d => (d.kind === 'source_review' ? [reviewKeyOf(d.case)] : [])),
   )
