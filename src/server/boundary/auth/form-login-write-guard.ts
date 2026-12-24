@@ -13,8 +13,9 @@
  * - Any other write may be a sign-in the gate cannot recognise, so a step lets ONE of them leave. It is refused as well
  *   when an earlier step's answer gave a value it carries, in a header, a cookie, its URL or its body. A commit is never
  *   refused for such a value in its URL or body, nor for the write before it: a nonce fetched first is part of a login.
- * - A header made for a credential signs a write on sight. The app's own (`loginConfig.headers`) and the typed account as
- *   RFC 7617 `Basic` are the exceptions.
+ * - A header made for a credential signs a write on sight. The exceptions are exact values the host knows beforehand: the
+ *   app's own (`loginConfig.headers`), the public client headers Kovo minted for the lab's gateway, on that origin alone
+ *   (`domain/lab-gateway.ts`), and the typed account as RFC 7617 `Basic`. `readSignInRequest` leaves the first two out.
  *
  * What still passes:
  * 1. After a login the gate cannot recognise (SRP, a client-side hash) in one step, which upgrades a cookie the browser
@@ -355,6 +356,14 @@ export class SignInCustodyGate {
   #pass(request: SignInRequest): SignInRequestRuling {
     for (const value of [...headerCarriedValues(request), ...request.carried]) this.#sent.add(value)
     return CONTINUE
+  }
+
+  /** Whether `request` hands over the password or code the host typed in the step under way. */
+  carriesSecret(request: SignInRequest): boolean {
+    const step = this.#phase
+    if (step.kind !== 'submitting') return false
+    const { kind } = step.intent
+    return (kind === 'secret' || kind === 'mfa') && this.#carriesTyped(request, step)
   }
 
   #carriesTyped(request: SignInRequest, step: HostStep): boolean {

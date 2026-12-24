@@ -195,6 +195,7 @@ export async function browserLoginStrategy(
     exactOriginHeadersOnly: false,
     recordCustody: true,
     onNavigationOrigin: undefined,
+    publicHeaders: labSignIn.publicHeaders,
   })
   const blocks = createSignInBlockRecorder()
   const activity = new SignInPageActivity(deps.signInTimers)
@@ -331,8 +332,12 @@ export async function browserLoginStrategy(
         session: vendorCustody.session,
         secrets: vendorSecrets,
       },
-      declaredHeaders: asRawCallerHeaders(ext.headers ?? {}),
+      declaredHeaders: {
+        operator: asRawCallerHeaders(ext.headers ?? {}),
+        lab: labSignIn.publicHeaders,
+      },
       onRefusedWrite: blocks.onDenied,
+      onRefusedHop: blocks.onRefusedHop,
     })
 
     page = await context.newPage()
@@ -650,10 +655,15 @@ export async function browserLoginStrategy(
       secrets,
     })
     const blockedRequests = blocks.blockedRequests(secrets)
+    // A request Kovo itself refused is said first, and never reads as a refusal of the credentials.
+    const blocked = blockedSignInReason(blockedRequests, errorResponses)
     const failedPage = page
     // The app refused what Kovo typed into its password form: the account may be one of the lab's sign-in provider.
     const formRefused =
-      typed.length > 0 && error instanceof PersonaAuthError && error.code === 'INVALID_CREDENTIALS'
+      blocked === null &&
+      typed.length > 0 &&
+      error instanceof PersonaAuthError &&
+      error.code === 'INVALID_CREDENTIALS'
     const observation = await observeSignInPage(
       page,
       step,
@@ -668,8 +678,6 @@ export async function browserLoginStrategy(
       blockedRequests,
       async () => (formRefused ? await otherWayIn(failedPage, providerSearch) : null),
     )
-    // A request Kovo itself refused is said first, and never reads as a refusal of the credentials.
-    const blocked = blockedSignInReason(blockedRequests, errorResponses)
     const lead = blocked === null ? '' : `${blocked} `
     // The throttled sign-in request itself stays rate limiting, whatever else was refused beside it.
     if (error instanceof PersonaRateLimitedError)
@@ -689,9 +697,10 @@ export async function browserLoginStrategy(
     if (error instanceof UnprovenSessionHeadersError)
       throw new UnprovenSessionHeadersError(`${lead}${error.message}`, observation)
     if (error instanceof PersonaAuthError) {
-      const code =
-        blocked !== null && error.code === 'INVALID_CREDENTIALS' ? 'AUTH_FAILED' : error.code
-      throw new PersonaAuthError(code, `${lead}${error.message}`, observation)
+      // The page stayed on its form because Kovo stopped the sign-in: what a refused form may mean is no second cause.
+      if (blocked !== null && error.code === 'INVALID_CREDENTIALS')
+        throw new PersonaAuthError('AUTH_FAILED', blocked, observation)
+      throw new PersonaAuthError(error.code, `${lead}${error.message}`, observation)
     }
     const reason = error instanceof Error ? error.message : String(error)
     throw new PersonaAuthError(

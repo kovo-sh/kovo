@@ -103,7 +103,8 @@ function signInWith(kinds: string[]): PersonaSignIn {
     caPem: null,
     hosts,
   }
-  return { idpOrigins: [], assetOrigins: [], emailCode: { kind: 'none' }, vendorRoutes }
+  const none = { idpOrigins: [], assetOrigins: [], publicHeaders: [] }
+  return { ...none, emailCode: { kind: 'none' }, vendorRoutes }
 }
 
 /** A sign-in page whose buttons each send the browser to one of `targets`, in that order. */

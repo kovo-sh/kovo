@@ -1,5 +1,5 @@
 /** One browser sign-in by the production driver on a loopback app, and the page scripts its tests are written in. */
-import type { LabVendorRoutes } from '../../src/domain.ts'
+import type { LabPublicHeader, LabVendorRoutes } from '../../src/domain.ts'
 import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import {
@@ -25,6 +25,8 @@ export interface DriveOptions {
   readonly timeoutMs?: number
   readonly verifyPath?: string
   readonly launchBrowser?: PersonaAuthManagerOptions['launchBrowser']
+  /** The lab's gateway, one more origin of the account, and its public client headers. */
+  readonly gateway?: { readonly origin: string; readonly publicHeaders: readonly LabPublicHeader[] }
 }
 
 /** Sign in at `<origin>/login`: the session, or the error it ended with. */
@@ -33,9 +35,11 @@ export async function signInAt(
   options: DriveOptions = {},
 ): Promise<MintedPersonaSession | Error> {
   const { vendorRoutes = { kind: 'none' }, timeoutMs = 5_000, verifyPath, launchBrowser } = options
+  const { gateway } = options
+  const originAllowlist = gateway === undefined ? [origin] : [origin, gateway.origin]
   const persona = {
     ...{ id: 'persona-code', handle: 'ada', roleLabel: 'User A', authKind: 'login' },
-    ...{ originAllowlist: [origin], headerName: null, canaryMarkers: [], secret: ACCOUNT.password },
+    ...{ originAllowlist, headerName: null, canaryMarkers: [], secret: ACCOUNT.password },
   } as unknown as ResolvedPersona
   const manager = new LabManager({
     ...{ resolveHost: async () => ['127.0.0.1'], timeoutMs },
@@ -52,6 +56,7 @@ export async function signInAt(
       ...{ targetOrigin: origin, plaintext: 'local_lab', afterSignIn: CLOSE_AFTER_SIGN_IN },
       signIn: {
         ...{ idpOrigins: [], assetOrigins: [], vendorRoutes },
+        publicHeaders: gateway?.publicHeaders ?? [],
         emailCode: { kind: 'vendor_test_code', code: '424242' },
       },
       ...{ tenantId: null, persist: false, peerCredentials: () => new Set<string>() },

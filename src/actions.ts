@@ -26,6 +26,7 @@ import {
   providerRotateKeyInput,
   providerSaveInput,
   recordPersonaEntitlementSchema,
+  registerLabGatewaySchema,
   registerLabSignInProviderSchema,
   registerLabVendorRoutesSchema,
   runCommand,
@@ -250,6 +251,10 @@ export const registerLabSignInProvider = createServerFn({ method: 'POST' }).vali
 /** `kovo lab boot`: the lab's faked vendor routes (gate proxy, lab CA, hosts) for Kovo's browsers. */
 export const registerLabVendorRoutes = createServerFn({ method: 'POST' }).validator(registerLabVendorRoutesSchema)
   .handler(({ data }) => personasRpc.registerLabVendorRoutes(actionContext(), data))
+
+/** `kovo lab boot`: the lab's API gateway and the public client headers Kovo minted for it. */
+export const registerLabGateway = createServerFn({ method: 'POST' }).validator(registerLabGatewaySchema)
+  .handler(({ data }) => personasRpc.registerLabGateway(actionContext(), data))
 
 /** `kovo persona subscribe`: the billing state of a lab account it subscribed in the lab's fake Stripe. */
 export const recordPersonaEntitlement = createServerFn({ method: 'POST' }).validator(recordPersonaEntitlementSchema)

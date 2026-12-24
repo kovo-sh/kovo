@@ -23,7 +23,6 @@ import {
   singleHeaderValue,
   toLosslessHeaderList,
   type LosslessHeaderList,
-  type RawCallerHeaders,
 } from '../../core/http/header-planes.ts'
 import { hasMediaType } from '../../core/http/header-read.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
@@ -40,6 +39,7 @@ import {
   deliveredValues,
   readSignInRequest,
   redirectTargetOf,
+  type DeclaredSignInHeaders,
   type SignInDestination,
   type SignInRequest,
   type SignInRequestBody,
@@ -74,8 +74,7 @@ export interface SignInCdpGateConfig {
     method: string
     document: boolean
   }) => Promise<string | null>
-  /** `loginConfig.headers`: the operator's, not a session the page came by. */
-  readonly declaredHeaders: RawCallerHeaders
+  readonly declaredHeaders: DeclaredSignInHeaders
   readonly timeoutMs: number
   /** A refused write the page sent after a secret left: its headers may hold the session. */
   readonly observeRefusedWrite: (

@@ -104,8 +104,9 @@ import {
 } from './lab-idp.mjs'
 import {
   diagnoseSupabaseStart, mintLabSupabase, pullSupabaseImages, supabaseProbe, supabaseReports, SUPABASE_NAME, withLabSupabase,
-  withSupabaseCallback,
+  supabaseGateway, withSupabaseCallback,
 } from './lab-supabase.mjs'
+import { skippedMigrations } from './lab-supabase-migrations.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
@@ -716,7 +717,7 @@ async function bootLab(ctx, input, secrets, egress) {
     const unhealthy = states.some(s => s.health === 'unhealthy')
     const oom = await outOfMemory('The lab', [output(up), ...services.map(s => s.logTail.join('\n'))], true)
     if (oom.kind === 'out_of_memory') return failed(unhealthy ? 'health' : 'start', oom.fixBy, services, oom.hint)
-    const stack = await diagnoseSupabaseStart(states, ownLogTail)
+    const stack = await diagnoseSupabaseStart(states, ownLogTail, () => (supabase.kind === 'on' ? skippedMigrations(repoDir, supabase) : []))
     if (stack.kind === 'failed')
       return failed('start', stack.fixBy, [{ name: stack.service, healthy: false, logTail: stack.logTail }], stack.hint, stack.fixes)
     // Images without a `build:` are pulled by `compose up` itself.
@@ -826,7 +827,7 @@ async function bootLab(ctx, input, secrets, egress) {
   // The lab record, else the project setup registered (the record is gone after `kovo lab down` or a lost write), else
   // the server's project already seeded with this origin.
   const knownId = readLabRecord(input.home, project)?.projectId ?? input.knownProjectId
-  const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), supabase.kind === 'on' ? [supabase.url] : [])
+  const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), supabaseGateway(repoDir, supabase))
   if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
   // The lab's Clerk Frontend API is the project's sign-in provider: personas sign in there, Kovo never scans it.
   const signIn = clerkSignIn(clerk)

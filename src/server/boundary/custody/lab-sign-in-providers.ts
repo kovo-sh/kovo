@@ -12,6 +12,7 @@
  *   documented development email code when it applies.
  */
 import type {
+  LabPublicHeader,
   LabSignInProvider,
   LabVendorRoutes,
   PersonaLoginConfig,
@@ -21,6 +22,7 @@ import type { z } from 'zod'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
+import { projectLabPublicHeaders } from './lab-gateway.ts'
 import { projectLabVendorRoutes } from './lab-vendor-routes.ts'
 
 /** Clerk development publishable keys: `pk_test_` + base64 of `<frontend-api-host>$`. */
@@ -49,6 +51,8 @@ export interface PersonaSignIn {
    * lab's egress gate, credentialless; never a credential origin.
    */
   readonly vendorRoutes: LabVendorRoutes
+  /** The public client headers of the lab's own API gateway (`domain/lab-gateway.ts`): no visitor's credential. */
+  readonly publicHeaders: readonly LabPublicHeader[]
 }
 
 const NO_PERSONA_SIGN_IN: PersonaSignIn = Object.freeze({
@@ -56,6 +60,7 @@ const NO_PERSONA_SIGN_IN: PersonaSignIn = Object.freeze({
   assetOrigins: Object.freeze([]),
   emailCode: Object.freeze({ kind: 'none' }),
   vendorRoutes: Object.freeze({ kind: 'none' }),
+  publicHeaders: Object.freeze([]),
 })
 
 /**
@@ -217,5 +222,6 @@ export function personaSignIn(
       ? { kind: 'vendor_test_code', code: CLERK_TEST_EMAIL_CODE }
       : { kind: 'none' },
     vendorRoutes: projectLabVendorRoutes(storage, projectId),
+    publicHeaders: projectLabPublicHeaders(storage, projectId),
   }
 }

@@ -207,6 +207,7 @@ export async function refreshBrowserSessionWith(
     exactOriginHeadersOnly: true,
     recordCustody: true,
     onNavigationOrigin: undefined,
+    publicHeaders: [],
   })
 
   let proxy: EgressLoopbackProxy | undefined

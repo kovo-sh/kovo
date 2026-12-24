@@ -484,10 +484,12 @@ test("the sign-in browser's route guard answers faked vendor pages through the g
         exactOriginHeadersOnly: false,
         recordCustody: true,
         onNavigationOrigin: undefined,
+        publicHeaders: [],
       }),
-      declaredHeaders: asRawCallerHeaders({}),
+      declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
       vendor: { routes: lab.routes, session: new LabVendorSession(), secrets: [PERSONA_PASSWORD] },
       onRefusedWrite: () => assert.fail('no write is refused'),
+      onRefusedHop: () => assert.fail('no hop is refused'),
     },
   )
   const out: { fulfilled: { status?: number; body?: unknown } | null; aborted: string | null } = {

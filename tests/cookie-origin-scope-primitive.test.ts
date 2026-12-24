@@ -137,6 +137,7 @@ test('n6: the refresh observer never captures credentials of a sibling port or s
     exactOriginHeadersOnly: true,
     recordCustody: false,
     onNavigationOrigin: undefined,
+    publicHeaders: [],
   })
   observer.observeRouted(
     fakeRequest('http://app.scope.example:9999/api', {

@@ -862,6 +862,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
         assetOrigins: [],
         emailCode: { kind: 'none' },
         vendorRoutes: { kind: 'none' },
+        publicHeaders: [],
       },
       afterSignIn: CLOSE_AFTER_SIGN_IN,
       signal: undefined,

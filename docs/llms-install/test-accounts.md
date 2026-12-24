@@ -77,6 +77,9 @@ printf '%s' 'lab-ada' | kovo persona add --handle ada --tenant org-a --privilege
   --email ada@app-a.test --login-url '<data.origin>/login' --secret-stdin --json
 ```
 
+Leave `--origin` out: Kovo then adds the app's origin first and the Supabase gateway second, and the page needs both. Kovo
+signs in and checks the account at the app, never at the gateway.
+
 A tenant or role comes from the app's own data: its seed (give the account a fixed `id` there), or the account's
 `appMetadata`. An app that offers only an emailed link or code cannot sign an account in this way yet: use its Google or
 Microsoft sign-in if it has one, else a cookie account (below).
@@ -226,7 +229,8 @@ that was `ok`), else `/`.
 `inconclusive` (exit 7) asks for a page only signed-in users can open (`--verify-path /<path>`); ask the user for one
 if the app's code does not tell you. If the app's API does not read the browser session at all, use a token account: see
 "Token accounts for an API that ignores cookies" above. When `message` says Kovo blocked a request the sign-in page needs, the problem is
-in Kovo: do not change `--login-url` or the secret. When it says the account signed in but the page refused the session,
+in Kovo: do not change `--login-url` or the secret. When it says Kovo did not let the page send the credentials to an origin, the account
+was added without that origin: remove it and add it again without `--origin`. When it says the account signed in but the page refused the session,
 the API may read only a token: see "Token accounts for an API that ignores cookies" above. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
 to that address, so the secret is fine: do not remove the account. `rate_limited` means the app is throttling sign-ins,
 so the secret is fine too: wait `data.check.retryAfterSec` seconds, then test again. To test several accounts, name them all

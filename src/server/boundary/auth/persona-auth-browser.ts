@@ -12,6 +12,7 @@ import type {
   PlaywrightFormBrowserLike,
   PlaywrightFormContext,
   PlaywrightFormPage,
+  PlaywrightFormRoute,
 } from './persona-auth-types.ts'
 import {
   BrowserRefreshAbortedError,
@@ -36,7 +37,6 @@ import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
 import { answerLabVendorHop, matchLabVendorHost } from '../egress/lab-vendor-route.ts'
 import { asRawCallerHeaders, toLosslessHeaderList } from '../../core/http/header-planes.ts'
-import type { RawCallerHeaders } from '../../core/http/header-planes.ts'
 import type { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
@@ -50,13 +50,14 @@ import {
   deliveredValues,
   readSignInRequest,
   redirectTargetOf,
+  type DeclaredSignInHeaders,
   type SignInDestination,
   type SignInRequest,
 } from './sign-in-write-surface.ts'
 import { isCredentialAddressAdmitted, isLabCredentialOrigin } from './auth-origin-policy.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
-import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import type { RefusedHop, SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import {
   joinRunRefreshFlight,
@@ -141,6 +142,8 @@ export async function installFormContextEgressGuards(
   })
 }
 
+type PlaywrightRequest = ReturnType<PlaywrightFormRoute['request']>
+
 /** `form_login` policy, DNS pins, and the wire observer shared by the form/OIDC login request router. */
 export interface FormLoginRouteGuard {
   readonly policy: AuthOriginPolicy
@@ -152,10 +155,11 @@ export interface FormLoginRouteGuard {
     readonly session: LabVendorSession
     readonly secrets: readonly string[]
   }
-  /** The operator's own `loginConfig.headers`. */
-  readonly declaredHeaders: RawCallerHeaders
+  readonly declaredHeaders: DeclaredSignInHeaders
   /** A refused write that may have been the sign-in itself, or a redirect that would have repeated one. */
   readonly onRefusedWrite: SignInBlockRecorder['onDenied']
+  /** A request the policy or the DNS pins stopped here, before the proxy could report it. */
+  readonly onRefusedHop: SignInBlockRecorder['onRefusedHop']
 }
 
 export interface InstalledFormLoginGuard {
@@ -189,37 +193,60 @@ export async function installFormLoginRouteGuard(
     readonly method: string
     readonly document: boolean
     readonly redirected: boolean
-  }): Promise<string | null> => {
+  }): Promise<Pick<RefusedHop, 'reason' | 'refusedBy'> | null> => {
     const { url, method, document, redirected } = hop
+    const refused = (refusedBy: RefusedHop['refusedBy'], reason: string) => ({ refusedBy, reason })
     const { origin } = url
     // The policy admits exact origins (any method; plaintext only exactly) and read-only in-scope origins; a routed
     // in-scope (non-exact) request must additionally be a subresource, never a document navigation. The app itself may
     // redirect to an identity provider.
     const verdict = guard.policy.evaluateEgress({ origin, method, url })
-    if (!verdict.allowed) return verdict.reason
+    if (!verdict.allowed) return refused('origin_limit', verdict.reason)
     const redirectedToIdp = redirected && guard.policy.idpOrigins.has(origin)
     if (document && !guard.policy.isExactAllowlisted(origin) && !redirectedToIdp)
-      return `"${origin}" is no origin the sign-in may navigate to`
+      return refused('origin_limit', `"${origin}" is no origin the sign-in may navigate to`)
     // Re-check DNS immediately before connect: empty/unknown resolution is refused, and a
     // host pinned at launch must still resolve to the pinned address set.
     const safety = await deps.browserHostSafety(origin, guard.policy)
-    if (!safety.safe) return `"${origin}" does not resolve to an address the sign-in may reach`
+    if (!safety.safe)
+      return refused('kovo', `"${origin}" does not resolve to an address the sign-in may reach`)
     const pinned = guard.pinnedHosts.get(normalizeHostname(url.hostname))
     return pinned && !safety.addresses.some(address => pinned.includes(address))
-      ? `"${origin}" no longer resolves to its pinned address`
+      ? refused('kovo', `"${origin}" no longer resolves to its pinned address`)
       : null
   }
   const gate = await attachSignInCdpGate(context, {
     ...{ writes, destinationOf, timeoutMs: deps.timeoutMs },
     // The lab vendor relay answers a vendor host's hops, not that host.
     refusesHop: async hop =>
-      isVendor(hop.url) ? null : await refusesHop({ ...hop, redirected: true }),
+      isVendor(hop.url) ? null : ((await refusesHop({ ...hop, redirected: true }))?.reason ?? null),
     declaredHeaders: guard.declaredHeaders,
     observeRefusedWrite: guard.observer.observeRefusedWrite,
     onRefusedWrite: guard.onRefusedWrite,
   })
-  let vendorHops = 0
+  let routedHops = 0
   let signInPage: PlaywrightFormPage | null = null
+  /** A request Playwright routed here, as the CDP gate reads the ones that get past this router. */
+  const readRouted = async (
+    request: PlaywrightRequest,
+    method: string,
+    url: URL,
+    destination: SignInDestination,
+  ): Promise<SignInRequest> => {
+    const body = request.postDataBuffer?.() ?? null
+    return await readSignInRequest({
+      ...{ id: `routed-${++routedHops}`, method, url, destination },
+      target:
+        request.isNavigationRequest?.() !== true
+          ? 'subresource'
+          : signInPage !== null && navigatedPage(request)?.page === signInPage
+            ? 'page_navigation'
+            : 'foreign_navigation',
+      headers: asRawCallerHeaders(request.headers?.() ?? {}),
+      body: body === null ? { kind: 'none' } : { kind: 'bytes', bytes: body },
+      declaredHeaders: guard.declaredHeaders,
+    })
+  }
   await context.route('**/*', async route => {
     const reqUrl = route.request().url()
     guard.observer.observeRouted(route.request())
@@ -270,16 +297,7 @@ export async function installFormLoginRouteGuard(
       // Answered here, this hop never comes to the CDP gate: the write gate rules on it, and is told what the provider
       // gives the page, from here.
       try {
-        asked = await readSignInRequest({
-          ...{ id: `vendor-${++vendorHops}`, method, url: parsed, headers, destination: 'idp' },
-          target: !navigates
-            ? 'subresource'
-            : signInPage !== null && navigatedPage(request)?.page === signInPage
-              ? 'page_navigation'
-              : 'foreign_navigation',
-          body: body === null ? { kind: 'none' } : { kind: 'bytes', bytes: body },
-          declaredHeaders: guard.declaredHeaders,
-        })
+        asked = await readRouted(request, method, parsed, 'idp')
         const asking = await writes.onBeforeRequest(asked)
         if (asking.kind === 'refuse') {
           if (asking.lostSignIn !== null)
@@ -326,7 +344,8 @@ export async function installFormLoginRouteGuard(
       return
     }
     try {
-      const document = (route.request().resourceType?.() ?? 'document') === 'document'
+      const resourceType = route.request().resourceType?.() ?? 'document'
+      const document = resourceType === 'document'
       const unjudged =
         gate.kind === 'unavailable' &&
         guard.policy.isExactAllowlisted(parsed.origin) &&
@@ -337,6 +356,11 @@ export async function installFormLoginRouteGuard(
           ...{ url: reqUrl, origin: parsed.origin, code: 'scope_denied' },
           reason: `this browser lets nobody judge its writes, so the ${method} was not sent`,
         })
+      if (why !== null) {
+        const asked = await readRouted(route.request(), method, parsed, destinationOf(parsed))
+        const carriesSecret = writes.carriesSecret(asked)
+        guard.onRefusedHop({ ...why, url: parsed, resourceType, carriesSecret })
+      }
       if (unjudged || why !== null) {
         await route.abort('blockedbyclient')
         return
