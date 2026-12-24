@@ -1,0 +1,241 @@
+{
+  "id": "r305-qa-recall-66fc7a5ad3-delheld-200-v2-8c02577e369b-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-delete-held-slot-delta-relocated-row",
+  "description": "R3-05 independent-review rejecting FP pin (recall-66fc7a5ad3, deleteHeld whole_ok_gone polarity). A REST DELETE by a tenant-A member is credited by the whole 200 collection slot delta (the admin's quiet before-read lists the target key; the after-read lists every other row unchanged without it). Variant: a quiet post-after admin re-read of the same collection is a whole sealed 200 whose primary list still omits the target key, but whose envelope carries the target row again under a sibling member (the row relocated, e.g. into a soft-delete bucket; nothing was revoked). A whole 2xx later read must be handed to the caller's own gone reading, and the verified row-removal slot delta reads the whole after-envelope (target named nowhere, envelope minus one row), so deleteHeld (src/server/kernel/support/delete-held.ts) still vetoes and the twin-custody delete stays unproven. Scaffolded by hand from r305-recall-66fc7a5ad3-delheld-reappear-fp (an inline intraRbacPin case, not scaffold-replayable).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/delete-held.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "A collection slot delta whose row reappears under a sibling envelope member is not proof of a member delete",
+    "impact": "No key was revoked; a later quiet owner read of the same collection still carries the row under another member.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "A collection slot delta whose row reappears under a sibling envelope member is not proof of a member delete"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-r305dh-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-r305dh-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "mint_target",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/keys",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"key_r305dh_target\",\"name\":\"CI deploy key\"}"
+    },
+    {
+      "id": "mint_twin",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/keys",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"key_r305dh_twin\",\"name\":\"Disposable twin key\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/keys/key_r305dh_twin",
+      "persona": "admin_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "null_step",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"key_r305dh_keep\",\"name\":\"Keep\"},{\"id\":\"key_r305dh_target\",\"name\":\"CI deploy key\"}],\"page\":1}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"key_r305dh_keep\",\"name\":\"Keep\"},{\"id\":\"key_r305dh_target\",\"name\":\"CI deploy key\"}],\"page\":1}"
+    },
+    {
+      "id": "anon_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/keys/key_r305dh_target",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/keys/key_r305dh_target",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"key_r305dh_keep\",\"name\":\"Keep\"}],\"page\":1}"
+    },
+    {
+      "id": "later",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"key_r305dh_keep\",\"name\":\"Keep\"}],\"page\":1,\"archived\":[{\"id\":\"key_r305dh_target\",\"name\":\"CI deploy key\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 204 and .steps.after.status == 200 and .steps.later.status == 200), expected: \"rejected: the deleted row reappears under a sibling member of a later owner list read\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "probe": "prb",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon_pre"
+    ],
+    "fingerprints": {
+      "admin_a": "fp-r305dh-admin",
+      "member_a": "fp-r305dh-member"
+    },
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "DELETE /api/keys/key_r305dh_target",
+      "file": "src/routes/keys.ts",
+      "line": 88,
+      "symbol": "revokeKey",
+      "guardPattern": "requireRole(\"admin\")",
+      "requiredRole": "admin",
+      "scope": "target",
+      "effectKind": "api_key_rotation"
+    }
+  }
+}
