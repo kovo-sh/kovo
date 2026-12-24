@@ -19,7 +19,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { LoopbackForwardHop } from '../egress/gateway-types.ts'
 import {
   isProvenReadOnlyClientMessage,
-  type WsClientMessage,
+  type WsSocketMessage,
 } from '../../protocol/ws-client-message-proof.ts'
 import type { WsConnectPermits } from './ws-connect-permits.ts'
 
@@ -50,10 +50,8 @@ export type BrowserRequestGuard =
       readonly admitClientMessage: (message: PageClientMessage) => Promise<void>
     }
 
-/** One whole message a page sent on the WebSocket opened at `upgradeUrl` (an `http(s):` URL). */
-export interface PageClientMessage extends WsClientMessage {
-  readonly upgradeUrl: URL
-}
+/** One whole message a page sent, with the socket it sent it on. */
+export type PageClientMessage = WsSocketMessage
 
 /** The method a `guarded` visit's `consult` sees for a WebSocket message: no read, so its caller records a refusal. */
 const WS_MESSAGE_METHOD = 'WS'

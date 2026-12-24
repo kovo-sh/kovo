@@ -3,12 +3,15 @@
  *
  * The answer is never "this message names nobody": a form submit on a joined LiveView names no subject and still writes
  * the row of the socket's own session. So a message is read-only only when a published protocol grammar says so, and
- * every other message (binary, not JSON, a repeated key, an extra member, an unknown event) is unproven:
+ * every other message (binary, not JSON, a repeated key, an extra member, an unknown event) is unproven.
+ *
+ * A grammar speaks only for a socket that is KNOWN to use it: `{"type":"stop","id":"vm-7"}` ends a subscription on a
+ * GraphQL socket and may stop a machine on any other. So each grammar is keyed by the socket's own wire facts:
  *
  * - keepalive: `ping` / `pong` as the whole text, or as the lone `type` / `event` of a record;
- * - GraphQL over WebSocket: connection chatter, and an operation whose whole document parses with no mutation in it
+ * - GraphQL over WebSocket, on a socket whose handshake negotiated one of its subprotocols: connection chatter, and an operation whose whole document parses with no mutation in it
  *   (a persisted query that omits its document is unproven);
- * - Phoenix channel protocol v2 `[join_ref, ref, topic, event, payload]`: the heartbeat, and the join or leave of a
+ * - Phoenix channel protocol v2, on a socket whose upgrade URL asks for `vsn=2.0.0`: `[join_ref, ref, topic, event, payload]`: the heartbeat, and the join or leave of a
  *   LiveView or of the development live-reload topic. A LiveView join mounts the view, as the page's own `GET` did.
  *
  * Pure, synchronous, zero I/O.
@@ -22,6 +25,29 @@ export interface WsClientMessage {
   readonly opcode: 'text' | 'binary'
   readonly payload: Buffer
 }
+
+/** What the handshake of the socket a message is sent on says about the protocol it speaks. */
+export interface WsSocketProtocol {
+  /** The upgrade's `http(s):` URL. */
+  readonly upgradeUrl: URL
+  /** The one `Sec-WebSocket-Protocol` the server selected; `null` when it selected none, or the host cannot tell. */
+  readonly negotiatedSubprotocol: string | null
+}
+
+/** One client message together with the socket it is sent on. */
+export type WsSocketMessage = WsClientMessage & WsSocketProtocol
+
+/** GraphQL over WebSocket is negotiated as `graphql-transport-ws`, or as the legacy `graphql-ws`. */
+const isGraphqlSubprotocol = (token: string): boolean =>
+  token === 'graphql-transport-ws' || token === 'graphql-ws'
+
+/**
+ * The subprotocol a socket that offered `offered` is sure to speak once it is open, for a host that sees the offer and
+ * not the answer: a WebSocket client fails a handshake that selects none of its offers. With offers of different
+ * grammars the answer stays unknown (`null`); the two GraphQL subprotocols share the one grammar below.
+ */
+export const assuredSubprotocolOf = (offered: readonly string[]): string | null =>
+  offered.length === 1 || offered.every(isGraphqlSubprotocol) ? (offered[0] ?? null) : null
 
 const hasOnly = (record: Record<string, unknown>, ...keys: readonly string[]): boolean =>
   Object.keys(record).every(key => keys.includes(key))
@@ -41,12 +67,15 @@ function isReadOnlyOperation(payload: unknown): boolean {
   return parsed.ok && !parsed.anyMutation && parsed.selected.kind !== 'ambiguous'
 }
 
-function isReadOnlyRecord(message: Record<string, unknown>): boolean {
-  if (hasOnly(message, 'type') && isKeepalive(message.type)) return true
-  if (hasOnly(message, 'event') && isKeepalive(message.event)) return true
+const isKeepaliveRecord = (message: Record<string, unknown>): boolean =>
+  (hasOnly(message, 'type') && isKeepalive(message.type)) ||
+  (hasOnly(message, 'event') && isKeepalive(message.event))
+
+function isReadOnlyGraphqlMessage(message: Record<string, unknown>): boolean {
   switch (message.type) {
     case 'connection_init':
-      return hasOnly(message, 'type', 'payload')
+      // Its payload is an object of connection parameters, or absent.
+      return hasOnly(message, 'type', 'payload') && isRecord(message.payload ?? {})
     case 'complete':
     case 'stop':
       return hasOnly(message, 'type', 'id')
@@ -77,11 +106,25 @@ function isReadOnlyChannelMessage(message: readonly unknown[]): boolean {
   return (event === 'phx_join' && (isView || empty)) || (event === 'phx_leave' && empty)
 }
 
-export function isProvenReadOnlyClientMessage({ opcode, payload }: WsClientMessage): boolean {
+/** The one `vsn` a Phoenix client asks its serializer by; a repeated one is ambiguous. */
+function speaksPhoenixV2(upgradeUrl: URL): boolean {
+  const [vsn, ...more] = upgradeUrl.searchParams.getAll('vsn')
+  return vsn === '2.0.0' && more.length === 0
+}
+
+export function isProvenReadOnlyClientMessage(socketMessage: WsSocketMessage): boolean {
+  const { opcode, payload, upgradeUrl, negotiatedSubprotocol } = socketMessage
   if (opcode !== 'text') return false
   const text = payload.toString('utf8')
   if (isKeepalive(text)) return true
   const message = creditReading(parseWireJsonText(text))?.value
-  if (Array.isArray(message)) return isReadOnlyChannelMessage(message)
-  return isRecord(message) && isReadOnlyRecord(message)
+  if (Array.isArray(message))
+    return speaksPhoenixV2(upgradeUrl) && isReadOnlyChannelMessage(message)
+  if (!isRecord(message)) return false
+  if (isKeepaliveRecord(message)) return true
+  return (
+    negotiatedSubprotocol !== null &&
+    isGraphqlSubprotocol(negotiatedSubprotocol) &&
+    isReadOnlyGraphqlMessage(message)
+  )
 }

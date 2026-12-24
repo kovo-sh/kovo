@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
+import { createServer as createTlsServer } from 'node:https'
 import { connect, type AddressInfo, type Socket } from 'node:net'
 import { describe, test, type TestContext } from 'node:test'
 import {
@@ -28,11 +29,13 @@ import {
   createCrossSiteLoopbackProxy,
   createExactOriginLoopbackProxy,
 } from '../src/server/boundary/egress/exact-origin-proxy.ts'
+import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { isReplaySafeReadMethod } from '../src/server/core/http/method-semantics.ts'
 import { isProvenReadOnlyClientMessage } from '../src/server/protocol/ws-client-message-proof.ts'
+import { acceptWsUpgrade, onWsText, wsFrame } from './helpers/quirk-kit/quirks-wire.ts'
 import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
 import {
   GRAPHQL_PATH,
@@ -45,12 +48,12 @@ import {
   startHmrApp,
   startLiveApp,
   startWorkerSocketApp,
-  WORKER_SOCKET_PATH,
   type LabScheme,
 } from './helpers/sealed-egress-lab.ts'
 
 const HTTP: LabScheme = { kind: 'http' }
 const SUBMIT = liveViewSubmit('Renamed')
+const LIVEVIEW_V2 = `${LIVEVIEW_PATH}?vsn=2.0.0`
 
 /** The seal of a target that can fork, as a page guard: `refused` is what voids the round. */
 function forkableSeal() {
@@ -135,21 +138,31 @@ async function gatedLiveApp(t: TestContext) {
   const proxy = await createExactOriginLoopbackProxy(new URL(app.origin), seal(guard).admit)
   t.after(() => proxy.close())
   const authority = new URL(app.origin).host
-  const open = async (...lines: string[]) => {
+  const openAt = async (path: string, ...lines: string[]) => {
     const tunnel = await rawTunnel(t, proxy, authority)
     await tunnel.until('200 Connection Established')
     tunnel.socket.write(
-      upgradeRequest(authority, LIVEVIEW_PATH, `Cookie: ${app.users.bob.cookie}`, ...lines),
+      upgradeRequest(authority, path, `Cookie: ${app.users.bob.cookie}`, ...lines),
     )
     await tunnel.until('101 ')
     return tunnel
   }
-  return { app, refused, proxy, authority, open }
+  const open = (...lines: string[]) => openAt(LIVEVIEW_V2, ...lines)
+  return { app, refused, proxy, authority, open, openAt }
 }
 
 describe('client message proof', () => {
-  const proven = (value: unknown): boolean =>
+  const socketOf = (path: string, negotiatedSubprotocol: string | null) => ({
+    upgradeUrl: new URL(path, 'http://app-b.test'),
+    negotiatedSubprotocol,
+  })
+  const GENERIC = socketOf('/socket', null)
+  const PHOENIX = socketOf('/live/websocket?vsn=2.0.0', null)
+  const GRAPHQL = socketOf('/graphql', GRAPHQL_SUBPROTOCOL)
+  const LEGACY_GRAPHQL = socketOf('/graphql', 'graphql-ws')
+  const proven = (value: unknown, socket: typeof GENERIC): boolean =>
     isProvenReadOnlyClientMessage({
+      ...socket,
       opcode: 'text',
       payload: Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)),
     })
@@ -159,22 +172,47 @@ describe('client message proof', () => {
     payload: { query, ...rest },
   })
 
-  test('keepalive, LiveView mount and GraphQL reads are proven', () => {
-    for (const message of [
-      'ping',
-      { type: 'ping' },
-      { event: 'pong' },
-      LIVEVIEW_JOIN,
-      ['4', '4', 'lv:phx-F1', 'phx_join', { url: 'http://app-b/', params: { _mounts: 0 } }],
-      ['4', '9', 'lv:phx-F1', 'phx_leave', {}],
-      [null, '5', 'phoenix', 'heartbeat', {}],
-      ['1', '1', 'phoenix:live_reload', 'phx_join', {}],
-      { type: 'connection_init', payload: { token: 'x' } },
-      { type: 'complete', id: '1' },
-      operation(GRAPHQL_SUBSCRIPTION),
-      operation('query A { me { id } } query B { me { id } }', { operationName: 'A' }),
-    ])
-      assert.equal(proven(message), true, JSON.stringify(message))
+  const phoenixReads = [
+    LIVEVIEW_JOIN,
+    ['4', '4', 'lv:phx-F1', 'phx_join', { url: 'http://app-b/', params: { _mounts: 0 } }],
+    ['4', '9', 'lv:phx-F1', 'phx_leave', {}],
+    [null, '5', 'phoenix', 'heartbeat', {}],
+    ['1', '1', 'phoenix:live_reload', 'phx_join', {}],
+  ]
+  const graphqlReads = [
+    { type: 'connection_init' },
+    { type: 'connection_init', payload: { token: 'x' } },
+    { type: 'complete', id: '1' },
+    operation(GRAPHQL_SUBSCRIPTION),
+    operation('query A { me { id } } query B { me { id } }', { operationName: 'A' }),
+  ]
+
+  test('keepalive, LiveView mount and GraphQL reads are proven on the socket that speaks them', () => {
+    for (const message of ['ping', { type: 'ping' }, { event: 'pong' }])
+      for (const socket of [GENERIC, PHOENIX, GRAPHQL])
+        assert.equal(proven(message, socket), true, JSON.stringify(message))
+    for (const message of phoenixReads)
+      assert.equal(proven(message, PHOENIX), true, JSON.stringify(message))
+    for (const message of graphqlReads)
+      for (const socket of [GRAPHQL, LEGACY_GRAPHQL])
+        assert.equal(proven(message, socket), true, JSON.stringify(message))
+  })
+
+  test('the same message proves nothing on a socket that never said it speaks the protocol', () => {
+    const stop = { type: 'stop', id: 'vm-7' }
+    assert.equal(proven(stop, LEGACY_GRAPHQL), true)
+    for (const message of [stop, ...graphqlReads])
+      for (const socket of [GENERIC, PHOENIX, socketOf('/graphql', 'app.v1')])
+        assert.equal(proven(message, socket), false, JSON.stringify(message))
+    for (const message of phoenixReads)
+      for (const socket of [
+        GENERIC,
+        GRAPHQL,
+        socketOf('/live/websocket?vsn=1.0.0', null),
+        socketOf('/live/websocket?vsn=2.0.0&vsn=1.0.0', null),
+      ])
+        assert.equal(proven(message, socket), false, JSON.stringify(message))
+    assert.equal(proven({ type: 'connection_init', payload: 'promote' }, GRAPHQL), false)
   })
 
   test('a message is never proven by naming no subject', () => {
@@ -199,8 +237,9 @@ describe('client message proof', () => {
       operation('query {'),
       { id: '1', type: 'subscribe', payload: { extensions: { persistedQuery: { version: 1 } } } },
     ])
-      assert.equal(proven(message), false, JSON.stringify(message))
-    const binary = { opcode: 'binary', payload: Buffer.from('ping') } as const
+      for (const socket of [GENERIC, PHOENIX, GRAPHQL])
+        assert.equal(proven(message, socket), false, JSON.stringify(message))
+    const binary = { ...GENERIC, opcode: 'binary', payload: Buffer.from('ping') } as const
     assert.equal(isProvenReadOnlyClientMessage(binary), false)
   })
 })
@@ -220,6 +259,63 @@ describe('plaintext tunnel gate', () => {
     assert.deepEqual(app.upgrades[0]?.c2s, [LIVEVIEW_JOIN])
     assert.equal(app.upgrades[0]?.c2sBytes, join.length + ping.length)
     assert.deepEqual(refused, [`message ${SUBMIT}`])
+  })
+
+  test('a GraphQL or Phoenix message passes only where the handshake names its protocol', async t => {
+    const { app, refused, openAt } = await gatedLiveApp(t)
+    const bare = await openAt(LIVEVIEW_PATH)
+    bare.socket.write(clientFrame(1, LIVEVIEW_JOIN))
+    await bare.closed
+    const stop = '{"type":"stop","id":"vm-7"}'
+    const generic = await openAt(LIVEVIEW_V2, `Sec-WebSocket-Protocol: ${GRAPHQL_SUBPROTOCOL}`)
+    generic.socket.write(clientFrame(1, stop)) // offered, and the server selected nothing
+    await generic.closed
+    assert.deepEqual(refused, [`message ${LIVEVIEW_JOIN}`, `message ${stop}`])
+    assert.deepEqual(
+      app.upgrades.map(u => u.c2sBytes),
+      [0, 0],
+    )
+    const graphql = await openAt(GRAPHQL_PATH, `Sec-WebSocket-Protocol: ${GRAPHQL_SUBPROTOCOL}`)
+    graphql.socket.write(clientFrame(1, '{"type":"connection_init"}'))
+    await graphql.until('connection_ack')
+    const payload = { query: GRAPHQL_SUBSCRIPTION }
+    graphql.socket.write(clientFrame(1, JSON.stringify({ id: 'a', type: 'subscribe', payload })))
+    await graphql.until('"ticks":1')
+    assert.equal(refused.length, 2)
+  })
+
+  test('a ws:// tunnel stays gated when the https: twin is granted too; TLS bytes are judged as a tunnel', async t => {
+    const app = await startLiveApp(t, HTTP)
+    const { host: authority, origin } = new URL(app.origin)
+    const { guard, refused } = forkableSeal()
+    const twins = [origin, origin.replace('http:', 'https:')]
+    for (const grant of [
+      { allowLocalLab: true, allowOrigin: (o: string) => twins.includes(o) },
+      { allowLoopbackOrigin: (o: string) => twins.includes(o) },
+    ]) {
+      const proxy = await defaultEgressBoundary.createLoopbackProxy({
+        ...grant,
+        allowConnectPort: () => true,
+        admitForward: seal(guard).admit,
+      })
+      t.after(() => proxy.close())
+      const tunnel = await rawTunnel(t, proxy, authority)
+      await tunnel.until('200 Connection Established')
+      const cookie = `Cookie: ${app.users.bob.cookie}`
+      tunnel.socket.write(upgradeRequest(authority, LIVEVIEW_V2, cookie))
+      await tunnel.until('101 ')
+      tunnel.socket.write(clientFrame(1, LIVEVIEW_JOIN))
+      await tunnel.until('"status":"ok"')
+      tunnel.socket.write(clientFrame(1, SUBMIT))
+      await tunnel.closed
+      const tls = await rawTunnel(t, proxy, authority)
+      await tls.until('200 Connection Established')
+      tls.socket.write('\x16\x03\x01')
+      await tls.closed
+      assert.deepEqual(app.upgrades.at(-1)?.c2s, [LIVEVIEW_JOIN])
+      assert.deepEqual(refused.splice(0), [`message ${SUBMIT}`, `tunnel ${authority}`])
+    }
+    assert.deepEqual(app.mutations, [])
   })
 
   test('fragments are judged as one message, around an interleaved control frame', async t => {
@@ -347,7 +443,7 @@ describe('plaintext tunnel gate', () => {
       await tunnel.until('200 Connection Established')
       const cookie = `Cookie: ${app.users.bob.cookie}`
       tunnel.socket.write(
-        upgradeRequest(authority, LIVEVIEW_PATH, 'Origin: http://other.test', cookie),
+        upgradeRequest(authority, LIVEVIEW_V2, 'Origin: http://other.test', cookie),
       )
       await tunnel.until('101 ')
       tunnel.socket.write(clientFrame(1, LIVEVIEW_JOIN))
@@ -504,20 +600,55 @@ describe('scoped browser on a real Chromium', () => {
     }
   })
 
-  test('a Dedicated Worker socket: judged by the gate on http:, never opened on https:', async t => {
+  test('a Dedicated Worker opens no socket, on an http: page or an https: one', async t => {
     for (const scheme of schemes(t)) {
       const scoped = await realBrowser(t, scheme.cert ?? null)
       if (scoped === null) return
       const app = await startWorkerSocketApp(t, scheme, ['ping', SUBMIT])
       const { guard, refused } = forkableSeal()
       await visit(scoped, app.origin, guard)
-      const plain = scheme.kind === 'http'
-      assert.deepEqual(
-        app.upgrades.map(u => [u.path, u.c2s]),
-        plain ? [[WORKER_SOCKET_PATH, ['ping']]] : [],
-      )
-      assert.deepEqual(refused, plain ? [`message ${SUBMIT}`] : [])
+      assert.deepEqual([app.upgrades, refused], [[], []], scheme.kind)
     }
+  })
+
+  test('a page script reaches no unjudged way to write to its socket, which stays a standard WebSocket', async t => {
+    const { cert, ...tls } = trustedLoopbackCert(t, 'IP:127.0.0.1')
+    const scoped = await realBrowser(t, cert)
+    if (scoped === null) return
+    const received: string[] = []
+    const script = `
+      const said = []
+      const socket = new WebSocket(location.origin.replace('http', 'ws') + '/s', ['app.v1'])
+      socket.addEventListener('message', event => {
+        said.push(event.target === socket, event.data, socket.protocol, socket.readyState === WebSocket.OPEN)
+        for (const escape of [
+          () => socket._ws.send('escaped'),
+          () => socket._apiSendToServer('escaped'),
+          () => __pwWebSocketDispatch({ id: socket._id, type: 'sendToServer', data: { data: 'escaped' } }),
+          () => { __pwWebSocketDispatch = () => undefined },
+        ]) try { escape() } catch {}
+        socket.send('ping')
+        socket.close(1000)
+      })
+      socket.onclose = function (event) {
+        document.title = JSON.stringify([...said, this === socket, event.code, socket instanceof WebSocket])
+      }`
+    const app = createTlsServer({ cert, ...tls }, (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' }).end(`<script>${script}</script>`)
+    })
+    app.on('upgrade', (req, socket, head) => {
+      acceptWsUpgrade(req, socket, 'app.v1')
+      onWsText(socket, head, text => received.push(text))
+      socket.write(wsFrame(1, Buffer.from('hello')))
+    })
+    app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
+    t.after(() => (app.closeAllConnections(), app.close()))
+    const { guard, refused } = forkableSeal()
+    const origin = `https://127.0.0.1:${(app.address() as AddressInfo).port}`
+    const { title } = await visit(scoped, origin, guard)
+    assert.deepEqual(JSON.parse(title ?? ''), [true, 'hello', 'app.v1', true, true, 1000, true])
+    assert.deepEqual([received, refused], [['ping'], []])
   })
 
   test('a 307 / 308 that repeats a write at a shared account stops at the redirect', async t => {
@@ -557,7 +688,7 @@ describe('scoped browser on a real Chromium', () => {
   test('a render sweep is told of the first message it cannot prove read-only, and sends none of it', async t => {
     const scoped = await realBrowser(t, null)
     if (scoped === null) return
-    const app = await startWorkerSocketApp(t, HTTP, [SUBMIT])
+    const app = await startLiveApp(t, HTTP)
     const events: BrowserWireGuardEvent[] = []
     const sweep: BrowserRequestGuard = {
       kind: 'guarded',
@@ -566,14 +697,14 @@ describe('scoped browser on a real Chromium', () => {
         return isReplaySafeReadMethod(event.method) ? 'proceed' : 'abort'
       },
     }
-    await visit(scoped, app.origin, sweep)
-    assert.deepEqual(
-      app.upgrades.map(u => u.c2s),
-      [[]],
-    )
+    await visit(scoped, app.origin, sweep, [
+      { type: 'wait_for_selector', selector: 'body[data-live]' },
+      { type: 'click', selector: 'button' },
+    ])
+    assert.deepEqual(app.upgrades.find(u => u.path === LIVEVIEW_PATH)?.c2s, [LIVEVIEW_JOIN])
     const unsafe = events.filter(e => !isReplaySafeReadMethod(e.method))
     assert.deepEqual(unsafe, [
-      { method: 'WS', url: `${app.origin}${WORKER_SOCKET_PATH}`, setCookie: false },
+      { method: 'WS', url: `${app.origin}${LIVEVIEW_V2}`, setCookie: false },
     ])
   })
 })

@@ -16,6 +16,8 @@
  * (`framesOmitted`) and never kept.
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
+import { assuredSubprotocolOf } from '../../protocol/ws-client-message-proof.ts'
 import { principalLineage } from '../transport/broker-jar-types.ts'
 import type { PageClientMessage } from './wire-tap-request-guard.ts'
 import type { WsConnectPermits } from './ws-connect-permits.ts'
@@ -54,11 +56,13 @@ export interface BrowserWsFrameTap {
 
 /**
  * How a context's proxy treats the tunnel of a `wss:` socket. `permitted`: it admits only a tunnel the relay holds a
- * permit for, so nothing else in the context may dial one (its `https:` pages lose their Workers, whose sockets no route
- * sees). `open`: the proxy judges tunnels by itself, for the stated reason.
+ * permit for, so nothing else in the context may dial one. `refused`: no `wss:` socket is connected at all, because the
+ * proxy cannot tell its tunnel from a page load's. Under both, the context's pages lose their Workers, whose sockets no
+ * route sees. `open`: the proxy judges tunnels by itself, for the stated reason.
  */
 export type BrowserWsDialCustody =
   | { readonly kind: 'permitted'; readonly permits: WsConnectPermits }
+  | { readonly kind: 'refused'; readonly reason: string }
   | { readonly kind: 'open'; readonly reason: string }
 
 /** How every admitted socket of a context is connected: relayed by the host, each client message judged first. */
@@ -87,14 +91,17 @@ export interface TappableWebSocketRoute {
 
 /** Page-side Playwright `WebSocketRoute`: the only side that can `connectToServer()`. */
 export interface TappablePageWebSocketRoute extends TappableWebSocketRoute {
+  /** The subprotocols the page offers (`new WebSocket(url, protocols)`). */
+  protocols(): string[]
   connectToServer(): TappableWebSocketRoute
 }
 
-/** Whether a routed socket exposes the full relay surface (`onMessage` / `onClose` / `send` / `connectToServer`). */
+/** Whether a routed socket exposes the full relay surface (`protocols` / `onMessage` / `onClose` / `send` / `connectToServer`). */
 export function isTappablePageWebSocketRoute(ws: object): ws is TappablePageWebSocketRoute {
   const route = ws as Partial<Record<keyof TappablePageWebSocketRoute, unknown>>
   return (
     typeof route.url === 'function' &&
+    typeof route.protocols === 'function' &&
     typeof route.send === 'function' &&
     typeof route.onMessage === 'function' &&
     typeof route.onClose === 'function' &&
@@ -116,6 +123,22 @@ export function httpEquivalentOf(socketUrl: URL): URL {
 function socketDisplayUrl(raw: string): string {
   const url = new URL(raw)
   return `${url.origin}${url.pathname}`
+}
+
+/** Take what the socket's dial needs: the result spends it, however the socket ends. Rejects when it may not dial. */
+async function dialCustodyOf(dial: BrowserWsDialCustody, upgradeUrl: URL): Promise<() => void> {
+  // A plaintext socket needs no permit: the proxy reads its tunnel itself.
+  if (upgradeUrl.protocol !== 'https:') return () => undefined
+  switch (dial.kind) {
+    case 'open':
+      return () => undefined
+    case 'refused':
+      throw new Error(`wss: socket refused: ${dial.reason}`)
+    case 'permitted':
+      return dial.permits.take(upgradeUrl)
+    default:
+      return assertNever(dial, 'BrowserWsDialCustody')
+  }
 }
 
 /**
@@ -141,16 +164,12 @@ export async function relayTappedWebSocket(
       )
     }
   }
-  // A plaintext socket needs no permit: the proxy reads its tunnel itself.
-  const spendPermit =
-    dial.kind === 'permitted' && upgradeUrl.protocol === 'https:'
-      ? await dial.permits.take(upgradeUrl)
-      : () => undefined
+  const socket = { upgradeUrl, negotiatedSubprotocol: assuredSubprotocolOf(page.protocols()) }
+  const spendPermit = await dialCustodyOf(dial, upgradeUrl)
   observe(() => tap.open({ connectionId, url }))
   let seq = 0
   let closed = false
   let refused = false
-  const server = page.connectToServer()
   const send = (
     direction: BrowserWsFrameDirection,
     to: TappableWebSocketRoute,
@@ -179,6 +198,14 @@ export async function relayTappedWebSocket(
     const close = { provenance: 'browser_observed', connectionId, closedBy } as const
     observe(() => tap.close({ ...close, code: code ?? null, reason: reason ?? null }))
   }
+  let server: TappableWebSocketRoute
+  try {
+    server = page.connectToServer()
+  } catch (err) {
+    spendPermit()
+    recordClose('host', undefined, undefined)
+    throw err
+  }
   // Close is forwarded on EVERY side's close, exactly like Playwright's default: a page-initiated close completes only
   // when the server's answering close is forwarded back to the page. Only the first close is recorded on the tap.
   const relayClose = (
@@ -195,6 +222,7 @@ export async function relayTappedWebSocket(
   }
   const refuse = async (): Promise<void> => {
     refused = true
+    spendPermit()
     const close = { code: WS_POLICY_VIOLATION, reason: refusedReason }
     recordClose('host', close.code, close.reason)
     // The page may already be gone, which closes both sides by itself.
@@ -204,7 +232,7 @@ export async function relayTappedWebSocket(
     if (refused) return
     try {
       const facts = { opcode: opcodeOf(message), payload: bytesOf(message) }
-      await relay.admitClientMessage({ upgradeUrl, ...facts })
+      await relay.admitClientMessage({ ...socket, ...facts })
     } catch {
       return refuse() // the admission's owner keeps the reason
     }
@@ -223,6 +251,7 @@ export async function relayTappedWebSocket(
     if (!refused) send('s2c', page, message)
   })
   page.onClose((code, reason) => {
+    spendPermit()
     if (refused) return
     if (judging === 0) return relayClose('page', server, code, reason)
     pageEvents = pageEvents.then(() =>

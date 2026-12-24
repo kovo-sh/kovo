@@ -9,7 +9,7 @@ import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SseCaptureSummary } from './gateway-sse.ts'
 import type { ObservedWsHandshake } from './ws-handshake-wire-observer.ts'
 import type { EgressPolicy, EgressRawHttp1Options, LoopbackProxyPolicy } from './gateway.ts'
-import type { WsClientMessage } from '../../protocol/ws-client-message-proof.ts'
+import type { WsSocketMessage } from '../../protocol/ws-client-message-proof.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 // ---------------------------------------------------------------------------
@@ -43,7 +43,7 @@ export type LoopbackForwardHop =
   | { readonly kind: 'request'; readonly method: string; readonly url: URL }
   | { readonly kind: 'tunnel'; readonly url: URL }
   | { readonly kind: 'ws_upgrade'; readonly url: URL }
-  | ({ readonly kind: 'ws_c2s_frame'; readonly upgradeUrl: URL } & WsClientMessage)
+  | ({ readonly kind: 'ws_c2s_frame' } & WsSocketMessage)
 
 export class EgressDeniedError extends Error {
   static {

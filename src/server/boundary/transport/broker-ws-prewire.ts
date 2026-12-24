@@ -10,8 +10,10 @@
 import type { EgressDialTarget, EgressForwardJudge } from '../../core/ports/egress-judge.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import {
+  assuredSubprotocolOf,
   isProvenReadOnlyClientMessage,
   type WsClientMessage,
+  type WsSocketProtocol,
 } from '../../protocol/ws-client-message-proof.ts'
 import { BrokerDenied, routeCircuitKey, routeScopeForHop } from './broker-types.ts'
 import { type EgressRefusal, egressRefusalReasonCode } from './live-egress-judge.ts'
@@ -55,6 +57,8 @@ interface BrokerWsHop {
   readonly custody: RunWsCustody
   readonly url: URL
   readonly dial: EgressDialTarget
+  /** The `Sec-WebSocket-Protocol` values the upgrade offers. */
+  readonly offeredSubprotocols: readonly string[]
   /** Every client message the conversation plans to send. */
   readonly planned: readonly WsClientMessage[]
   readonly now: number
@@ -79,7 +83,11 @@ export async function admitBrokerWsHop(
   signal: AbortSignal,
 ): Promise<WsHopRefusal | null> {
   const { url, dial } = hop
-  const method = hop.planned.every(isProvenReadOnlyClientMessage) ? 'GET' : 'WS'
+  // Nothing is negotiated yet: the plan is read by its own offer, each frame again by the answer.
+  const negotiatedSubprotocol = assuredSubprotocolOf(hop.offeredSubprotocols)
+  const socket = { upgradeUrl: url, negotiatedSubprotocol }
+  const readOnly = hop.planned.every(m => isProvenReadOnlyClientMessage({ ...m, ...socket }))
+  const method = readOnly ? 'GET' : 'WS'
   const denied = custody.preWireDenial(
     {
       runKey: hop.runKey,
@@ -109,7 +117,7 @@ export async function admitBrokerWsHop(
   if (upgrade.kind === 'refuse') return refusalOf(upgrade)
   for (const { opcode, payload } of hop.planned) {
     const verdict = await judge.judge(
-      { kind: 'ws_c2s_frame', plane: 'script_ws', upgradeUrl: url, dial, opcode, payload },
+      { kind: 'ws_c2s_frame', plane: 'script_ws', ...socket, dial, opcode, payload },
       signal,
     )
     if (verdict.kind === 'refuse') return refusalOf(verdict)
@@ -120,7 +128,7 @@ export async function admitBrokerWsHop(
 /** Rejects, with the frame unsent, when the live session may not send it. */
 export async function admitWsFrame(
   judge: EgressForwardJudge,
-  hop: Pick<BrokerWsHop, 'url' | 'dial'>,
+  hop: Pick<BrokerWsHop, 'url' | 'dial'> & Pick<WsSocketProtocol, 'negotiatedSubprotocol'>,
   { opcode, payload }: WsClientMessage,
   signal: AbortSignal,
 ): Promise<void> {
@@ -129,6 +137,7 @@ export async function admitWsFrame(
       kind: 'ws_c2s_frame',
       plane: 'broker_ws_session',
       upgradeUrl: hop.url,
+      negotiatedSubprotocol: hop.negotiatedSubprotocol,
       dial: hop.dial,
       opcode,
       payload,

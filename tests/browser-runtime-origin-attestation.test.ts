@@ -269,7 +269,12 @@ describe('WebSocket egress scope runs on the WHATWG http(s)-equivalent URL', () 
       },
     )
     assert.ok(routed.handler)
-    const side = { send: () => undefined, onMessage: () => undefined, onClose: () => undefined }
+    const side = {
+      protocols: () => [],
+      send: () => undefined,
+      onMessage: () => undefined,
+      onClose: () => undefined,
+    }
     await routed.handler({
       url: () => url,
       close: () => {

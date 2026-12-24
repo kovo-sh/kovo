@@ -69,7 +69,9 @@ async function startApp(t: TestContext): Promise<App> {
   server.on('upgrade', (req, socket: Socket, head: Buffer) => {
     arrived(req)
     if (req.url === BOB_PATH) return void socket.end('HTTP/1.1 404 Not Found\r\n\r\n')
-    acceptWsUpgrade(req, socket, null)
+    // `/generic` ignores the offer: its socket speaks no named protocol.
+    const offer = req.url === '/generic' ? undefined : req.headers['sec-websocket-protocol']
+    acceptWsUpgrade(req, socket, offer ?? null)
     onWsText(socket, head, text => {
       frames.push(text)
       socket.write(wsFrame(1, Buffer.from('{"ok":true}')))
@@ -198,7 +200,21 @@ describe('live egress judge', () => {
     )
     const mutation = { dialect: 'graphql-ws', query: 'mutation { promote(id: 2) { id } }' } as const
     await assert.rejects(run.ws('r1', '/graphql', { graphqlSubscription: mutation }), SEALED)
+    // The same grammar on a socket that offers none, or asks for no Phoenix serializer, proves nothing.
+    for (const message of ['{"type":"stop","id":"vm-7"}', '[null,"1","lv:1","phx_join",{}]'])
+      await assert.rejects(run.ws('r1', '/socket', { sendMessages: [message] }), SEALED)
     assert.deepEqual(run.live.seen, [], 'zero live bytes')
+  })
+
+  test('G1: a frame is judged by the subprotocol the server selected, not by the one offered', async t => {
+    const run = await openRun(t, forkableAtS0)
+    await run.attest()
+    const stop = { subprotocols: ['graphql-ws'], sendMessages: ['{"type":"stop","id":"vm-7"}'] }
+    const res = await run.ws('r1', '/generic', stop)
+    assert.match(res.error ?? '', /cannot prove the message/)
+    assert.deepEqual(run.live.frames, [])
+    assert.equal((await run.ws('r1', '/socket', stop)).error, null)
+    assert.deepEqual(run.live.frames, stop.sendMessages)
   })
 
   test('G1: a followed 307 is judged where it lands, a fork-to-live one included', async t => {
@@ -326,9 +342,13 @@ describe('live egress judge', () => {
       '{"id":"1","type":"subscribe","payload":{"query":"subscription { ticks }"}}',
     ]
     const messages = [...readOnly, '[null,"1","lv:1","phx_join",{}]', 'ping']
-    const sent = await Promise.all(
-      messages.map(message => run.ws('r1', '/socket', { sendMessages: [message] })),
-    )
+    const subprotocols = ['graphql-transport-ws']
+    const sent = await Promise.all([
+      ...readOnly.map(m => run.ws('r1', '/socket', { subprotocols, sendMessages: [m] })),
+      ...messages
+        .slice(readOnly.length)
+        .map(m => run.ws('r1', '/socket?vsn=2.0.0', { sendMessages: [m] })),
+    ])
     assert.deepEqual(
       sent.map(res => res.upgradeStatus),
       messages.map(() => 101),

@@ -5,6 +5,7 @@ import { installBrowserContextEgressGuards } from '../src/server/boundary/browse
 import type { BrowserGuardWebSocketRoute } from '../src/server/boundary/browser/launch.ts'
 import {
   BrowserWsVisitLedger,
+  httpEquivalentOf,
   relayTappedWebSocket,
 } from '../src/server/boundary/browser/scoped-browser-ws-tap.ts'
 import type {
@@ -16,6 +17,8 @@ import type {
   TappablePageWebSocketRoute,
   TappableWebSocketRoute,
 } from '../src/server/boundary/browser/scoped-browser-ws-tap.ts'
+
+import { WsConnectPermits } from '../src/server/boundary/browser/ws-connect-permits.ts'
 
 type MessageHandler = (message: string | Buffer) => unknown
 type CloseHandler = (code: number | undefined, reason: string | undefined) => unknown
@@ -61,7 +64,10 @@ function fakeSide(url: string): FakeSide {
   }
 }
 
-function fakePageRoute(url: string): {
+function fakePageRoute(
+  url: string,
+  offered: string[] = [],
+): {
   page: TappablePageWebSocketRoute & FakeSide
   server: FakeSide
   connects: () => number
@@ -69,6 +75,7 @@ function fakePageRoute(url: string): {
   const server = fakeSide(url)
   let connects = 0
   const page = Object.assign(fakeSide(url), {
+    protocols: () => offered,
     connectToServer: () => {
       connects += 1
       return server
@@ -380,5 +387,90 @@ describe('egress guard wsRelay', () => {
     await sent
     await new Promise(done => setImmediate(done))
     assert.deepEqual([server.sent, server.closes], [['last'], [{ code: 1000, reason: 'bye' }]])
+  })
+})
+
+describe('the dial of a wss: socket', () => {
+  const URL_ = 'wss://app.example/live'
+  const authority = httpEquivalentOf(new URL(URL_))
+  const permitted = (permits: WsConnectPermits): BrowserWsRelay => ({
+    ...admitting(recordingTap()),
+    dial: { kind: 'permitted', permits },
+  })
+  /** Whether the next socket gets its turn at once, i.e. nothing still holds the authority's permit. */
+  const isFree = async (permits: WsConnectPermits): Promise<boolean> => {
+    let taken = false
+    const next = permits.take(authority).then(spend => ((taken = true), spend()))
+    await new Promise(done => setImmediate(done))
+    if (taken) await next
+    return taken
+  }
+
+  test('its permit is spent when the connect throws, either side closes, or a message is refused', async () => {
+    const endings: Record<string, (r: ReturnType<typeof fakePageRoute>) => unknown> = {
+      page: r => r.page.emitClose(1000, 'bye'),
+      server: r => r.server.emitClose(1006, ''),
+      refused: r => r.page.emitMessage('bad'),
+    }
+    for (const [name, end] of Object.entries(endings)) {
+      const permits = new WsConnectPermits()
+      const route = fakePageRoute(URL_)
+      const admitClientMessage = () => Promise.reject(new Error('refused'))
+      await relayTappedWebSocket(route.page, { ...permitted(permits), admitClientMessage }, 'no')
+      assert.equal(await isFree(permits), false, `${name}: held while the socket dials`)
+      await end(route)
+      assert.equal(await isFree(permits), true, name)
+      assert.equal(permits.redeem(authority), null, `${name}: nothing is left for another tunnel`)
+    }
+    const permits = new WsConnectPermits()
+    const { page } = fakePageRoute(URL_)
+    page.connectToServer = () => {
+      throw new Error('page is gone')
+    }
+    await assert.rejects(relayTappedWebSocket(page, permitted(permits), 'no'), /page is gone/)
+    assert.equal(await isFree(permits), true)
+  })
+
+  test('a permit whose socket never dials is withdrawn, and the next socket gets its turn', async t => {
+    const warn = t.mock.method(console, 'warn', () => undefined)
+    const permits = new WsConnectPermits(20)
+    await permits.take(authority)
+    // The withdrawal timer never keeps the process alive by itself.
+    const alive = setInterval(() => undefined, 1_000)
+    t.after(() => clearInterval(alive))
+    const spend = await permits.take(authority)
+    assert.equal(warn.mock.callCount(), 1)
+    assert.notEqual(permits.redeem(authority), null)
+    spend()
+  })
+
+  test('a refused dial never connects a wss: socket, and leaves a ws: one to the proxy', async () => {
+    const relay: BrowserWsRelay = {
+      ...admitting(recordingTap()),
+      dial: { kind: 'refused', reason: 'test' },
+    }
+    const secure = fakePageRoute(URL_)
+    await assert.rejects(relayTappedWebSocket(secure.page, relay, 'no'), /wss: socket refused/)
+    assert.equal(secure.connects(), 0)
+    const plain = fakePageRoute('ws://app.example/live')
+    await relayTappedWebSocket(plain.page, relay, 'no')
+    assert.equal(plain.connects(), 1)
+  })
+
+  test('a message is judged with the subprotocol its open socket is sure to speak', async () => {
+    for (const [offered, assured] of [
+      [[], null],
+      [['graphql-transport-ws'], 'graphql-transport-ws'],
+      [['graphql-transport-ws', 'graphql-ws'], 'graphql-transport-ws'],
+      [['graphql-transport-ws', 'app.v1'], null],
+    ] as const) {
+      const { page } = fakePageRoute(URL_, [...offered])
+      const seen: (string | null)[] = []
+      const admitClientMessage: BrowserWsRelay['admitClientMessage'] = async m =>
+        void seen.push(m.negotiatedSubprotocol)
+      await relayTappedWebSocket(page, { ...admitting(recordingTap()), admitClientMessage }, 'no')
+      await page.emitMessage('x')
+      assert.deepEqual(seen, [assured])
+    }
   })
 })

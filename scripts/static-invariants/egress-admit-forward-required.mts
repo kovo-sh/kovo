@@ -3,6 +3,9 @@
  * proxy skip admission silently), and no `coding-prove` module opens a browser page `unguarded` or behind a guard that
  * admits everything: a proof round's pages carry the round's live principal-write seal (`prove-live-page-write-seal.ts`).
  *
+ * An auth browser's sockets are judged too: under `boundary/auth` the one admit-all guard is the relay of an operator's own
+ * sign-in, declared as {@link SIGN_IN_RELAY}; an unattended refresh never gets one of its own.
+ *
  * An admit-all guard is a function whose whole body answers one constant: a guard verdict (`'proceed'`,
  * `{ kind: 'allow' }`) wherever it stands, or `undefined` / `true` / nothing in a guard's own slot ({@link GUARD_SLOTS}),
  * inline or through a name the same file declares.
@@ -13,6 +16,8 @@ import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const GATEWAY = 'src/server/boundary/egress/gateway.ts'
 const PROVE_DIR = 'src/server/verify/coding-prove'
+const AUTH_DIR = 'src/server/boundary/auth'
+const SIGN_IN_RELAY = 'SIGN_IN_WS_RELAY'
 const UNGUARDED = 'UNGUARDED_REQUESTS'
 /** Textual pre-filter (a superset of both page checks): only a file naming a guard or a verdict is parsed. */
 const GUARD_HINT = /guard|admit|consult|proceed|allow/i
@@ -145,6 +150,13 @@ function admitAllGuards(sf: ts.SourceFile): ReadonlySet<Fn> {
   return out
 }
 
+/** Whether `node` sits inside the declaration of {@link SIGN_IN_RELAY}. */
+function inSignInRelay(node: ts.Node): boolean {
+  for (let at: ts.Node | undefined = node; at !== undefined; at = at.parent)
+    if (ts.isVariableDeclaration(at) && at.name.getText() === SIGN_IN_RELAY) return true
+  return false
+}
+
 const GATEWAY_CLEAN =
   'export interface LoopbackProxyPolicy {\n  admitForward: (hop: Hop) => Promise<void>\n}\n'
 const PAGE_CLEAN =
@@ -166,12 +178,17 @@ const judge = event => (event.method === 'GET' ? 'proceed' : 'abort')
 export const open = (port, seal) => port.visit({ guard: judge, admit: hop => seal.admit(hop) })
 `
 
+const AUTH_RELAY_CLEAN =
+  'export const SIGN_IN_WS_RELAY = Object.freeze({ tap: TAP, admitClientMessage: async () => undefined })\n'
+const AUTH_RELAY_PLANTED =
+  'export const REFRESH_RELAY = { tap: TAP, admitClientMessage: async () => undefined }\n'
+
 const planted = (name: string): string => `${PROVE_DIR}/planted-admit-${name}.ts`
 
 export const invariant: RepoInvariant = {
   id: 'egress-admit-forward-required',
   description:
-    'LoopbackProxyPolicy requires admitForward, and no coding-prove page guard is absent or admits every request',
+    'LoopbackProxyPolicy requires admitForward, no coding-prove page guard is absent or admits every request, and no auth relay but the sign-in one does',
   check(ctx) {
     const out: string[] = []
     const policy = policyViolation(ctx.sourceFile(GATEWAY))
@@ -194,6 +211,16 @@ export const invariant: RepoInvariant = {
             "judge the page's requests with the round's write seal (openLivePageWriteSeal)",
         )
     }
+    for (const file of ctx.files(AUTH_DIR)) {
+      if (!file.endsWith('.ts') || !GUARD_HINT.test(ctx.read(file))) continue
+      const sf = ctx.sourceFile(file)
+      for (const fn of admitAllGuards(sf))
+        if (!inSignInRelay(fn))
+          out.push(
+            `${file}:${sf.getLineAndCharacterOfPosition(fn.getStart(sf)).line + 1}: an auth relay that admits everything; ` +
+              `only ${SIGN_IN_RELAY} may, judge a refresh with authWsRelayOf`,
+          )
+    }
     return out
   },
   fixtures: {
@@ -201,12 +228,14 @@ export const invariant: RepoInvariant = {
       [GATEWAY]: GATEWAY_CLEAN,
       [`${PROVE_DIR}/page.ts`]: PAGE_CLEAN,
       [`${PROVE_DIR}/deciding.ts`]: DECIDING_CLEAN,
+      [`${AUTH_DIR}/relay.ts`]: AUTH_RELAY_CLEAN,
     },
     violating: {
       [GATEWAY]: GATEWAY_CLEAN.replace('admitForward:', 'admitForward?:'),
       [`${PROVE_DIR}/page.ts`]: PAGE_CLEAN,
       [`${PROVE_DIR}/planted.ts`]:
         "import { UNGUARDED_REQUESTS as G } from '../guard.ts'\nexport const open = port => port.openLivePage({ requestGuard: G })\n",
+      [`${AUTH_DIR}/planted-relay.ts`]: AUTH_RELAY_PLANTED,
       ...Object.fromEntries(
         Object.entries(ADMIT_ALL_PLANTED).map(([name, text]) => [planted(name), text]),
       ),

@@ -607,7 +607,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
           judge,
           {
             ...{ runKey: wsScopeRunKey, personaHandle: personaHandle ?? null, custody },
-            ...{ url, dial, planned, now: this.now() },
+            ...{ url, dial, planned, offeredSubprotocols: subprotocols, now: this.now() },
           },
           deadline,
         )
@@ -665,8 +665,9 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
         ctx.hop.release = () => (releaseSlot(), quiesce.release(), channel.close(sentFrames)) // slot: session; quiesce: `101`
         const gate: WsMutationGate = {
           releaseUpgrade: () => quiesce.release(),
-          enterFrame: async (frameSignal, { opcode, data }) => {
-            await admitWsFrame(judge, { url, dial }, { opcode, payload: data }, frameSignal)
+          enterFrame: async (frameSignal, { opcode, data }, negotiatedSubprotocol) => {
+            const socket = { url, dial, negotiatedSubprotocol }
+            await admitWsFrame(judge, socket, { opcode, payload: data }, frameSignal)
             return quiesceHop(
               frameSignal,
               'WebSocket client frame admitted at the origin quiesce barrier',

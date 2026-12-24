@@ -312,26 +312,6 @@ export function isLoopbackOriginGranted(
   )
 }
 
-/** Whether the policy grants the plaintext origin at `secure`'s host and port and not `secure` itself. */
-export function grantsPlaintextTwinAlone(
-  policy: Pick<EgressPolicy, 'allowedOrigins' | 'allowOrigin'>,
-  secure: URL,
-): boolean {
-  // Asked as a `GET`: a rule may admit an `https:` CONNECT on behalf of its `http:` twin.
-  const grants = (url: URL): boolean => {
-    if (
-      policy.allowedOrigins !== undefined &&
-      !matchesOriginList(url.origin, policy.allowedOrigins)
-    )
-      return false
-    const verdict = policy.allowOrigin?.(url.origin, 'GET', url) ?? true
-    return typeof verdict === 'boolean' ? verdict : verdict.allowed
-  }
-  const plaintext = new URL(secure.href)
-  plaintext.protocol = 'http:'
-  return !grants(secure) && grants(plaintext)
-}
-
 export function denyWithAudit(
   policy: EgressPolicy,
   url: string,

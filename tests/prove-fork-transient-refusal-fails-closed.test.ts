@@ -553,6 +553,7 @@ async function openSocket(requestGuard: BrowserRequestGuard, url: string, messag
   }
   const route = {
     url: () => url,
+    protocols: () => [],
     connectToServer: () => ((socket.connected = true), server),
     send: () => undefined,
     onMessage: (handler: (message: string) => unknown) => void pageMessages.push(handler),

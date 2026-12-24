@@ -8,6 +8,8 @@ import { UNRECORDED_WS_TAP, type BrowserWsRelay } from '../browser/scoped-browse
 import { isLoopbackLiteral } from '../egress/gateway.ts'
 import type { EgressLoopbackProxy, EgressPolicy } from '../egress/gateway.ts'
 import type { LoopbackForwardHop } from '../egress/gateway-types.ts'
+import type { WsSocketMessage } from '../../protocol/ws-client-message-proof.ts'
+import { isProvenReadOnlyClientMessage } from '../../protocol/ws-client-message-proof.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import { isLabCredentialOrigin, type AuthOriginPolicy } from './auth-origin-policy.ts'
@@ -20,7 +22,8 @@ export interface AuthPolicyCell {
 
 /**
  * What a sign-in browser's sockets carry is the persona's own sign-in on the origins its policy admits, which must reach
- * the app whatever it writes: each client message is relayed, and none is recorded (a frame may hold a credential).
+ * the app whatever it writes: each client message is relayed, and none is recorded (a frame may hold a credential). Only
+ * the profiles {@link isSignIn} names use it; it is the one admit-all relay `egress-admit-forward-required` allows here.
  */
 export const SIGN_IN_WS_RELAY: BrowserWsRelay = Object.freeze({
   tap: UNRECORDED_WS_TAP,
@@ -28,9 +31,51 @@ export const SIGN_IN_WS_RELAY: BrowserWsRelay = Object.freeze({
   dial: { kind: 'open', reason: 'a tunnel was admitted by the auth policy' },
 } as const)
 
+/** Whether an operator's sign-in, not an unattended visit, drives the profile's browser. */
+function isSignIn({ profile }: AuthOriginPolicy): boolean {
+  switch (profile) {
+    case 'form_login':
+    case 'interactive_capture':
+      return true
+    case 'headless_refresh':
+    case 'credential_fetch':
+      return false
+    default:
+      return assertNever(profile)
+  }
+}
+
 /**
- * A request or a socket's upgrade must still pass the live policy right before it leaves. A tunnel was admitted by
- * `connectAllowed` and is unreadable; a socket's messages are the sign-in's own ({@link SIGN_IN_WS_RELAY}).
+ * An unattended refresh writes only what its policy names. A client message proven read-only is a read of the path its
+ * socket opened on; any other one is a `WS` write there, which passes only by an exact custody-manifest tuple.
+ */
+function admitAuthClientMessage({ current }: AuthPolicyCell, message: WsSocketMessage): void {
+  if (isSignIn(current)) return
+  const { upgradeUrl: url } = message
+  const method = isProvenReadOnlyClientMessage(message) ? 'GET' : 'WS'
+  const verdict = current.evaluateEgress({ origin: url.origin, method, url })
+  if (!verdict.allowed) throw new Error(verdict.reason)
+}
+
+/**
+ * How the browser of `cell`'s profile relays its sockets. A refresh connects no `wss:` socket: its proxy must let the
+ * `https:` tunnels of its page loads through, and cannot tell a socket's tunnel from one of them.
+ */
+export function authWsRelayOf(cell: AuthPolicyCell): BrowserWsRelay {
+  if (isSignIn(cell.current)) return SIGN_IN_WS_RELAY
+  return Object.freeze({
+    tap: UNRECORDED_WS_TAP,
+    admitClientMessage: async (message: WsSocketMessage) => admitAuthClientMessage(cell, message),
+    dial: {
+      kind: 'refused',
+      reason: 'an unattended refresh opens no socket its proxy cannot read',
+    },
+  } as const)
+}
+
+/**
+ * Every hop must still pass the live policy right before it leaves. A tunnel names only a host and port; its own sockets
+ * are the relay's to refuse ({@link authWsRelayOf}).
  */
 async function admitAuthForward(cell: AuthPolicyCell, hop: LoopbackForwardHop): Promise<void> {
   switch (hop.kind) {
@@ -42,9 +87,14 @@ async function admitAuthForward(cell: AuthPolicyCell, hop: LoopbackForwardHop): 
       if (!verdict.allowed) throw new Error(verdict.reason)
       return
     }
-    case 'tunnel':
-    case 'ws_c2s_frame':
+    case 'tunnel': {
+      const { hostname, port } = hop.url
+      if (!cell.current.connectAllowed(hostname, Number(port || 443)))
+        throw new Error(`auth policy refused a tunnel to "${hop.url.host}"`)
       return
+    }
+    case 'ws_c2s_frame':
+      return admitAuthClientMessage(cell, hop)
     default:
       return assertNever(hop, 'LoopbackForwardHop')
   }

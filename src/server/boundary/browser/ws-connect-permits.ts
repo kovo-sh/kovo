@@ -4,8 +4,11 @@
  * permit for the socket's host and port right before Chromium dials, and the proxy redeems it for exactly one tunnel.
  *
  * Permits are serialized per authority: a second socket waits until the first permit is spent, so an unspent permit
- * never lies around for a tunnel nobody judges.
+ * never lies around for a tunnel nobody judges. A permit belongs to one socket: whatever ends that socket spends it, and
+ * one whose socket never dials at all is withdrawn after the proxy's own dial timeout, so the next socket always gets its
+ * turn.
  */
+import { DEFAULT_TIMEOUT_MS } from '../egress/gateway-headers.ts'
 import type { WsConnectPermit } from '../../core/ports/egress-judge.ts'
 
 /** The host and port a socket or tunnel dials (its scheme says nothing about a tunnel). */
@@ -20,8 +23,17 @@ interface HeldPermit {
 export class WsConnectPermits {
   readonly #held = new Map<string, HeldPermit>()
   readonly #turns = new Map<string, Promise<void>>()
+  readonly #unspentMs: number
 
-  /** Hold the one permit of `url`'s authority once every earlier one is spent; the result withdraws it if unspent. */
+  /** `unspentMs`: how long a permit may wait for its tunnel. */
+  constructor(unspentMs: number = DEFAULT_TIMEOUT_MS) {
+    this.#unspentMs = unspentMs
+  }
+
+  /**
+   * Hold the one permit of `url`'s authority once every earlier one is spent. The result spends it (idempotent): the
+   * caller calls it however its socket ends.
+   */
   async take(url: URL): Promise<() => void> {
     const authority = authorityOf(url)
     const earlier = this.#turns.get(authority) ?? Promise.resolve()
@@ -31,10 +43,18 @@ export class WsConnectPermits {
     await earlier
     const permit = { authority } as WsConnectPermit
     const spend = (): void => {
+      clearTimeout(expiry)
       if (this.#held.get(authority)?.permit === permit) this.#held.delete(authority)
       if (this.#turns.get(authority) === turn) this.#turns.delete(authority)
       resolve()
     }
+    const expiry = setTimeout(() => {
+      console.warn(
+        `WARNING: a WebSocket never dialed ${authority}; its CONNECT permit was withdrawn.`,
+      )
+      spend()
+    }, this.#unspentMs)
+    expiry.unref()
     this.#held.set(authority, { permit, spend })
     return spend
   }

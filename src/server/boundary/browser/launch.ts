@@ -11,6 +11,7 @@ import {
   relayTappedWebSocket,
   WS_POLICY_VIOLATION,
 } from './scoped-browser-ws-tap.ts'
+import { ROUTED_SOCKET_SEAL_SCRIPT } from './routed-socket-seal.ts'
 import type { BrowserWsRelay } from './scoped-browser-ws-tap.ts'
 
 /** Playwright launch options produced by Kovo's authoritative Chromium launch builders. */
@@ -318,12 +319,11 @@ const SOCKET_DENY_SCRIPT = `(() => {
 })();`
 
 /**
- * Disables Workers in a document that may dial `wss:`: no route sees a Worker's socket and the proxy cannot read its
- * tunnel. A plaintext page keeps its Workers, whose sockets the proxy reads. `self.origin` also covers an `about:blank`
- * frame, which inherits its opener's origin.
+ * Disables Workers in every document of a context whose `wss:` dials are the relay's to grant: no route sees a Worker's
+ * socket and the proxy cannot read its tunnel. The page's own scheme settles nothing: an `http:` page's Worker may dial
+ * `wss:` too.
  */
 const SECURE_WORKER_DENY_SCRIPT = `(() => {
-  if (self.origin.startsWith('http:')) return;
   const deny = function () { throw new DOMException('Workers are disabled inside Kovo browser sessions.', 'SecurityError'); };
   for (const name of ['Worker', 'SharedWorker']) {
     if (name in window) Object.defineProperty(window, name, { configurable: false, writable: false, value: deny });
@@ -412,13 +412,15 @@ export async function installBrowserContextEgressGuards(
   options: BrowserContextEgressGuardOptions,
 ): Promise<void> {
   await context.addInitScript?.(WEBRTC_GUARD_SCRIPT)
-  if (options.wsRelay.dial.kind === 'permitted') await context.addInitScript?.(SECURE_WORKER_DENY_SCRIPT)
+  if (options.wsRelay.dial.kind !== 'open') await context.addInitScript?.(SECURE_WORKER_DENY_SCRIPT)
   const gate = options.requestGate
   if (gate && typeof context.route === 'function') {
     await context.route('**/*', route => guardBrowserRequest(route, gate))
   }
   if (typeof context.routeWebSocket === 'function') {
     await context.routeWebSocket('**/*', ws => guardBrowserWebSocket(ws, options))
+    // After the routing itself, whose page-side socket it wraps.
+    await context.addInitScript?.(ROUTED_SOCKET_SEAL_SCRIPT)
   } else if (context.addInitScript) {
     await context.addInitScript(SOCKET_DENY_SCRIPT)
   } else {

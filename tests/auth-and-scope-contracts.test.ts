@@ -41,6 +41,22 @@ import type { AdmissionGrant } from '../src/server/boundary/transport/request-ad
 import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { brokerPersonaScopeMismatches } from './helpers/broker-run-state.ts'
+import { authWsRelayOf, SIGN_IN_WS_RELAY } from '../src/server/boundary/auth/auth-loopback-proxy.ts'
+import {
+  installBrowserContextEgressGuards,
+  type BrowserGuardWebSocketRoute,
+} from '../src/server/boundary/browser/launch.ts'
+import type { TappablePageWebSocketRoute } from '../src/server/boundary/browser/scoped-browser-ws-tap.ts'
+import { WebSocketSession } from '../src/server/boundary/transport/transport-websocket.ts'
+import { interactivePolicy, refreshPolicy, refreshProxy } from './helpers/auth-origin-policy-helpers.ts'
+import {
+  GRAPHQL_PATH,
+  GRAPHQL_SUBPROTOCOL,
+  LIVEVIEW_JOIN,
+  LIVEVIEW_PATH,
+  liveViewSubmit,
+  startLiveApp,
+} from './helpers/sealed-egress-lab.ts'
 
 // Consolidated from tests/r2-01-fail-closed.test.ts.
 describe('fail-closed approval judge, breaker, and admission', () => {
@@ -1211,5 +1227,111 @@ describe('persona-scoped request binding', () => {
         origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'ghost' }, grant, AbortSignal.timeout(5_000)),
       BrokerDenied,
     )
+  })
+})
+
+describe('sockets of an unattended session refresh', () => {
+  const APP = 'https://app.northstar.example'
+  const target = { targetUrl: new URL(APP), allowLocalLab: false }
+
+  /** What the refresh browser's guard does with one page socket. */
+  async function pageSocket(url: string) {
+    const scripts: string[] = []
+    const routed: ((ws: BrowserGuardWebSocketRoute) => Promise<void> | void)[] = []
+    await installBrowserContextEgressGuards(
+      {
+        addInitScript: async script => void scripts.push(script),
+        routeWebSocket: async (_pattern, handler) => void routed.push(handler),
+      },
+      {
+        blockedReason: 'blocked',
+        allowWebSocket: () => true,
+        wsRelay: authWsRelayOf({ current: refreshPolicy(target) }),
+      },
+    )
+    const seen = { connected: false, code: 0 }
+    const side = {
+      url: () => url,
+      send: () => undefined,
+      onMessage: () => undefined,
+      onClose: () => undefined,
+      close: (options?: { code?: number }) => void (seen.code = options?.code ?? 0),
+    }
+    const page: TappablePageWebSocketRoute = {
+      ...side,
+      protocols: () => [],
+      connectToServer: () => ((seen.connected = true), side),
+    }
+    await routed[0]!(page)
+    return { ...seen, scripts }
+  }
+
+  test('a live wss: socket is closed unconnected, and no Worker may dial one instead', async () => {
+    const { connected, code, scripts } = await pageSocket(`${APP.replace('https', 'wss')}/live`)
+    assert.deepEqual([connected, code], [false, 1008])
+    assert.ok(scripts.some(script => script.includes('SharedWorker')))
+  })
+
+  test('only a proven read or an exact custody-manifest tuple is relayed; an operator sign-in relays all', async () => {
+    const message = (text: string) => ({
+      opcode: 'text' as const,
+      payload: Buffer.from(text),
+      upgradeUrl: new URL('/session', APP),
+      negotiatedSubprotocol: null,
+    })
+    const relay = authWsRelayOf({ current: refreshPolicy(target) })
+    await relay.admitClientMessage(message('ping'))
+    await assert.rejects(relay.admitClientMessage(message('rotate')), /blocked non-GET/)
+    const custodyManifest = {
+      ...{ v: 1 as const, capturedAt: 0, loginEntryRoutes: [], sessionEndRoutes: [] },
+      ...{ refreshTuples: [{ origin: APP, method: 'WS', path: '/session' }], truncated: false },
+    }
+    const minted = authWsRelayOf({ current: refreshPolicy({ ...target, custodyManifest }) })
+    await minted.admitClientMessage(message('rotate'))
+    const elsewhere = { ...message('rotate'), upgradeUrl: new URL('/other', APP) }
+    await assert.rejects(minted.admitClientMessage(elsewhere), /blocked non-GET/)
+    const signIn = interactivePolicy({ ...target, targetOrigins: [APP], scopePolicy: undefined })
+    assert.equal(authWsRelayOf({ current: signIn }), SIGN_IN_WS_RELAY)
+  })
+
+  test('its proxy judges each ws:// message by the socket protocol: 0 bytes of a write reach the app', async t => {
+    const app = await startLiveApp(t, { kind: 'http' })
+    const proxy = await refreshProxy({ targetUrl: new URL(app.origin), allowLocalLab: true })
+    t.after(() => proxy.close())
+    const { host, port, authorizationHeader: authorization } = proxy
+    const dial = async (path: string, subprotocols: string[]) => {
+      const session = await WebSocketSession.connect(
+        new URL(path, app.origin),
+        { address: '127.0.0.1', family: 4 },
+        {
+          egress: {
+            proxy: { protocol: 'http:', host, port, authorization },
+            mtls: null,
+          },
+          maxBufferedBytes: 64 * 1024,
+          cookie: app.users.bob.cookie,
+          subprotocols,
+        },
+      )
+      t.after(() => session.close())
+      assert.equal(session.handshake.accepted, true)
+      return session
+    }
+    const live = await dial(`${LIVEVIEW_PATH}?vsn=2.0.0`, [])
+    await live.sendText(LIVEVIEW_JOIN)
+    assert.notEqual(await live.nextMessage(2_000), null)
+    await live.sendText(liveViewSubmit('Renamed'))
+    assert.equal(await live.nextMessage(2_000), null)
+    const generic = await dial(LIVEVIEW_PATH, [])
+    await generic.sendText('{"type":"stop","id":"vm-7"}')
+    assert.equal(await generic.nextMessage(2_000), null)
+    const graphql = await dial(GRAPHQL_PATH, [GRAPHQL_SUBPROTOCOL])
+    await graphql.sendText('{"type":"connection_init"}')
+    assert.match((await graphql.nextMessage(2_000))?.text ?? '', /connection_ack/)
+    assert.deepEqual(
+      app.upgrades.map(u => u.c2s),
+      [[LIVEVIEW_JOIN], [], ['{"type":"connection_init"}']],
+    )
+    assert.deepEqual(app.mutations, [])
   })
 })

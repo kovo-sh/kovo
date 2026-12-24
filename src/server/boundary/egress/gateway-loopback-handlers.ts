@@ -15,11 +15,15 @@ import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import {
-  grantsPlaintextTwinAlone,
   isLoopbackOriginGranted,
   matchesOriginList,
   resolveAndValidateHost,
 } from './gateway-address.ts'
+import {
+  relayConnectedTunnel,
+  tunnelCargoOf,
+  type TunnelCargoKind,
+} from './connect-tunnel-cargo.ts'
 import { bindEgressKillSwitchSignal, parseRawHeadersNullProto } from './gateway-headers.ts'
 import { announcePinnedDial, requestPinnedHttp1, resolveEgressDialFloors } from './gateway-http1.ts'
 import { EgressDeniedError } from './gateway-types.ts'
@@ -30,7 +34,6 @@ import {
 import type { VirtualUpstream, VirtualUpstreamDecision } from './gateway-virtual-upstream.ts'
 import type { EgressGatewayHost, LoopbackForwardHop, PinnedAddress } from './gateway-types.ts'
 import type { EgressPolicy, LoopbackProxyPolicy } from './gateway.ts'
-import { openPlaintextWsTunnelGate } from './plaintext-ws-tunnel-gate.ts'
 import type { ConnectTunnelTap } from './ws-handshake-wire-observer.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 
@@ -674,15 +677,13 @@ export async function handleLoopbackConnect(
     return
   }
 
-  // Only the plaintext origin is granted at this host and port, so the tunnel carries a `ws://` socket the gate reads.
-  const plaintext =
-    plaintextLoopbackGranted ||
-    (allowLocalLab && grantsPlaintextTwinAlone(policy, new URL(candidateOrigin)))
+  // Where a plaintext origin is granted, the tunnel may carry a `ws://` socket the gate must read.
+  const kind = tunnelCargoOf(policy, new URL(candidateOrigin))
   const hop = { kind: 'tunnel', url: validated.url } as const
-  if (!plaintext && !(await forwardAdmitted(state, hop, validated, clientSocket))) return
+  if (kind === 'opaque' && !(await forwardAdmitted(state, hop, validated, clientSocket))) return
   const tap = state.tapConnectTunnel?.(parsed.hostHeader) ?? null
   openLoopbackConnectTunnel(tunnel, validated, parsed.port, {
-    kind: plaintext ? 'plaintext_ws' : 'opaque',
+    kind,
     authority: parsed.hostHeader,
     tap,
   })
@@ -699,9 +700,8 @@ interface ConnectTunnelContext {
   readonly head: Buffer
 }
 
-/** What a connected tunnel carries: a plaintext WebSocket the gate reads, or bytes the proxy cannot read. */
 interface TunnelCargo {
-  readonly kind: 'plaintext_ws' | 'opaque'
+  readonly kind: TunnelCargoKind
   readonly authority: string
   readonly tap: ConnectTunnelTap | null
 }
@@ -752,23 +752,14 @@ function openLoopbackConnectTunnel(
       return
     }
     clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
-    if (kind === 'plaintext_ws') {
-      const onRefused = (reason: string): void => {
-        upstream.destroy()
-        clientSocket.destroy()
-        state.onDenied?.({ ...flowTarget, code: 'scope_denied', reason })
-      }
-      const legs = { client: clientSocket, target: upstream, head, authority, tap }
-      return openPlaintextWsTunnelGate({ ...legs, admit: state.admitForward, onRefused })
+    const onRefused = (reason: string): void => {
+      upstream.destroy()
+      clientSocket.destroy()
+      state.onDenied?.({ ...flowTarget, code: 'scope_denied', reason })
     }
-    if (tap !== null) {
-      tap.fromClient(head)
-      clientSocket.on('data', tap.fromClient)
-      upstream.on('data', tap.fromTarget)
-    }
-    if (head && head.length > 0) upstream.write(head)
-    upstream.pipe(clientSocket)
-    clientSocket.pipe(upstream)
+    const legs = { client: clientSocket, target: upstream, head, authority, tap }
+    const judged = { url: validated.url, admit: state.admitForward, onRefused }
+    relayConnectedTunnel(kind, { ...legs, ...judged })
   })
   upstream.on('error', () => {
     if (!established) writeConnectError(clientSocket, 502, 'Bad Gateway', 'upstream_error')

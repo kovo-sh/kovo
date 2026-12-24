@@ -9,7 +9,8 @@
  * - Client bytes sent early are held until the target answers `101` with the `Sec-WebSocket-Accept` of this key; a target
  *   that never upgraded gets no further client byte.
  * - A data message is judged whole, after its fragments are joined, and only then are its frames forwarded unchanged. A
- *   control frame passes at once: page script can send no ping, and a close carries no message.
+ *   control frame passes at once: page script can send no ping, and a close carries no message. Each message carries its
+ *   socket's upgrade URL and the subprotocol the `101` selected, which say what grammar it may be read by.
  *
  * Judgements run one at a time in arrival order. Server bytes are relayed freely. A refusal ends the tunnel for good; its
  * owner severs both legs and reports it.
@@ -17,6 +18,7 @@
 import { createHash } from 'node:crypto'
 import type { Duplex } from 'node:stream'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
+import type { WsSocketProtocol } from '../../protocol/ws-client-message-proof.ts'
 import type { LoopbackForwardHop } from './gateway-types.ts'
 import {
   BLOCK_END,
@@ -108,17 +110,29 @@ const accepts = (block: HeaderBlock, key: string): boolean => {
   return block.wellFormed && answered.length === 1 && answered[0] === expected
 }
 
+/** The target's answer to the upgrade. */
+type UpgradeAnswer =
+  | { readonly kind: 'refused' }
+  | { readonly kind: 'upgraded'; readonly negotiatedSubprotocol: string | null }
+
+const REFUSED: UpgradeAnswer = { kind: 'refused' }
+
 /** Whether the answer at the head of `bytes` upgrades the connection for `key` (`more`: its block is incomplete). */
-function upgradedBy(bytes: Buffer, key: string): boolean | 'more' {
+function upgradedBy(bytes: Buffer, key: string): UpgradeAnswer | 'more' {
   let at = 0
   for (;;) {
     const end = bytes.indexOf(BLOCK_END, at)
-    if (end < 0) return bytes.byteLength > WS_HANDSHAKE_HEADER_MAX_BYTES ? false : 'more'
+    if (end < 0) return bytes.byteLength > WS_HANDSHAKE_HEADER_MAX_BYTES ? REFUSED : 'more'
     const block = parseBlock(bytes.toString('latin1', at, end))
     const status = Number(STATUS_LINE.exec(block.requestLine)?.[1] ?? 0)
-    if (status === 101) return accepts(block, key)
+    if (status === 101) {
+      if (!accepts(block, key)) return REFUSED
+      const selected = valuesOf(block, 'sec-websocket-protocol')
+      const negotiatedSubprotocol = selected.length === 1 ? selected[0]! : null
+      return { kind: 'upgraded', negotiatedSubprotocol }
+    }
     // RFC 9110 §15.2: an interim answer precedes the final one.
-    if (status < 100 || status >= 200) return false
+    if (status < 100 || status >= 200) return REFUSED
     at = end + BLOCK_END.length
   }
 }
@@ -171,13 +185,13 @@ export function openPlaintextWsTunnelGate(tunnel: PlaintextWsTunnel): void {
   let answer = Buffer.alloc(0)
   let fragments: ClientFrame[] = []
   let ended = false
-  const { promise: upgraded, resolve: settleUpgrade } = Promise.withResolvers<boolean>()
+  const { promise: upgraded, resolve: settleUpgrade } = Promise.withResolvers<UpgradeAnswer>()
   let answered = false
 
   const forward = (bytes: Buffer): Promise<void> =>
     new Promise(resolve => void target.write(bytes, () => resolve()))
 
-  const onFrame = async (frame: ClientFrame, upgradeUrl: URL): Promise<void> => {
+  const onFrame = async (frame: ClientFrame, socket: WsSocketProtocol): Promise<void> => {
     if (ended) refuse('a frame follows the close frame')
     if (frame.opcode >= OP.close) {
       ended = frame.opcode === OP.close
@@ -193,7 +207,7 @@ export function openPlaintextWsTunnelGate(tunnel: PlaintextWsTunnel): void {
     fragments = []
     await admit({
       kind: 'ws_c2s_frame',
-      upgradeUrl,
+      ...socket,
       opcode: message[0]!.opcode === OP.text ? 'text' : 'binary',
       payload: Buffer.concat(message.map(({ payload }) => payload)),
     })
@@ -218,10 +232,13 @@ export function openPlaintextWsTunnelGate(tunnel: PlaintextWsTunnel): void {
       await forward(parsed.forwarded)
     }
     if (pending.byteLength === 0) return
-    if (!(await upgraded)) refuse('the target did not accept the upgrade')
+    const handshake = await upgraded
+    if (handshake.kind === 'refused') return refuse('the target did not accept the upgrade')
+    const { negotiatedSubprotocol } = handshake
+    const socket = { upgradeUrl: upgrade.url, negotiatedSubprotocol }
     for (let frame = clientFrameOf(pending); frame !== null; frame = clientFrameOf(pending)) {
       pending = pending.subarray(frame.raw.byteLength)
-      await onFrame(frame, upgrade.url)
+      await onFrame(frame, socket)
     }
   }
 
@@ -240,21 +257,21 @@ export function openPlaintextWsTunnelGate(tunnel: PlaintextWsTunnel): void {
       )
   }
 
-  const settle = (accepted: boolean): void => {
+  const settle = (given: UpgradeAnswer): void => {
     answered = true
     answer = Buffer.alloc(0)
-    settleUpgrade(accepted)
+    settleUpgrade(given)
   }
   target.on('data', (chunk: Buffer) => {
     tap?.fromTarget(chunk)
     if (answered) return
     // Bytes before this tunnel's own upgrade answer nothing.
-    if (upgrade === null) return settle(false)
+    if (upgrade === null) return settle(REFUSED)
     answer = Buffer.concat([answer, chunk])
-    const accepted = upgradedBy(answer, upgrade.key)
-    if (accepted !== 'more') settle(accepted)
+    const given = upgradedBy(answer, upgrade.key)
+    if (given !== 'more') settle(given)
   })
-  target.once('close', () => settle(false))
+  target.once('close', () => settle(REFUSED))
   target.pipe(client)
   client.on('data', feed)
   client.once('end', () => void work.then(() => target.end()))
