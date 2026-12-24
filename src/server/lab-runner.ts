@@ -74,7 +74,9 @@ import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
 import { S0Ledger } from './runtime/lab/lab-s0-forkability.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
 import { noLabForkPort } from './runtime/lab/lab-no-lab-fork-port.ts'
-import type { LabForkPort, LabForkPrimaryLaunch } from './runtime/lab/lab-fork-router.ts'
+import type { LabForkPort } from './runtime/lab/lab-fork-router.ts'
+import { newLabLaunchProfile, plannedLabDbsOf } from './runtime/lab/lab-launch-profile.ts'
+import type { LabLaunchProfile } from './runtime/lab/lab-launch-profile.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
   LAB_HEALTH_PATH_CANDIDATES,
@@ -165,15 +167,7 @@ export {
 
 export class LabRunner extends LabRunnerBase {
   /** Per-run launch profile (FS sentinels + `t=0` boot origins on every service); reused by patch rebuilds. */
-  private readonly launchProfiles = new Map<
-    string,
-    {
-      fsSentinelMount?: LabFsSentinelMount
-      bootOrigins: ReadonlyMap<string, string>
-      primaryData: LabPrimaryData
-      primaryLaunch: LabForkPrimaryLaunch
-    }
-  >()
+  private readonly launchProfiles = new Map<string, LabLaunchProfile>()
 
   /** Host view of the run's out-of-root FS sentinels (`ctx.prove.fileBoundary`); undefined when none was minted. */
   fsSentinelFor(runId: string): LabFsSentinelHostView | undefined {
@@ -247,9 +241,7 @@ export class LabRunner extends LabRunnerBase {
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {
     if (!this.launchProfiles.has(runId)) {
-      this.launchProfiles.set(runId, {
-        fsSentinelMount, bootOrigins: new Map(), primaryData: { kind: 'none' }, primaryLaunch: { kind: 'none' },
-      })
+      this.launchProfiles.set(runId, newLabLaunchProfile({ fsSentinelMount, bootOrigins: new Map() }))
     }
   }
 
@@ -288,7 +280,7 @@ export class LabRunner extends LabRunnerBase {
     universe: this.universePort,
     templateFor: runId => labForkTemplateOf({
       launch: this.launchProfiles.get(runId)?.primaryLaunch,
-      primaryData: this.primaryDataOf(runId),
+      primaryData: this.primaryDataOf(runId), plannedDbs: plannedLabDbsOf(this.launchProfiles.get(runId)),
       target: this.getTarget(runId),
       proxyDir: this.supervisor.getActiveRun(runId)?.proxyDir,
       healthTimeoutMs: this.supervisor.getActiveRun(runId)?.labConfig.healthTimeoutMs ?? LAB_COLD_BOOT_DISCOVERY_MAX_MS,
@@ -419,6 +411,7 @@ export class LabRunner extends LabRunnerBase {
       // A patch swap of the primary mounts the volume rebuildWithPatch re-pointed it at (a fresh baseline clone).
       const carried = isPrimary && profile?.primaryData.kind === 'volume' ? profile.primaryData : undefined
       if (dbKind) {
+        profile?.plannedDbs.set(service.name, dbKind)
         const volumeNonce = carried?.volumeNonce ?? randomBytes(4).toString('hex')
         overlay = buildWritableDataOverlay({
           kind: dbKind,
@@ -597,12 +590,9 @@ export class LabRunner extends LabRunnerBase {
       const origin = `http://127.0.0.1:${proxy.port}`
       const baseUrls: Record<string, string> = Object.assign(Object.create(null), { [primaryService.name]: origin, primary: origin })
 
-      this.launchProfiles.set(params.runId, {
-        ...(params.fsSentinelMount ? { fsSentinelMount: params.fsSentinelMount } : {}),
-        bootOrigins: new Map(Object.entries(baseUrls)),
-        primaryData: { kind: 'none' },
-        primaryLaunch: { kind: 'none' },
-      })
+      this.launchProfiles.set(params.runId, newLabLaunchProfile({
+        fsSentinelMount: params.fsSentinelMount, bootOrigins: new Map(Object.entries(baseUrls)),
+      }))
       const subnetSlot = await createLabNetworkOnSubnetSlot({
         docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length,
         extraLabelArgs: [], signal: params.signal,

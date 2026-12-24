@@ -396,6 +396,7 @@ async function routerHarness(
     primaryContainer: PRIMARY,
     primaryData: { kind: 'none' },
     proxyDir,
+    plannedDbs: [],
     liveOrigin: opts.tls?.liveOrigin ?? 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',
@@ -734,7 +735,8 @@ test('LabRunWireSensors.frontsOf names a started tap only for the DB container i
 })
 
 test('labForkTemplateOf is undefined until the primary launched and the proxy is live', () => {
-  const base = { primaryData: { kind: 'none' }, healthTimeoutMs: 1_000 } as const
+  const plannedDbs = [{ service: 'db', kind: 'postgres' }] as const
+  const base = { primaryData: { kind: 'none' }, plannedDbs, healthTimeoutMs: 1_000 } as const
   const target = { origin: 'http://127.0.0.1:18080', internalPort: 3000, healthPath: '/health' }
   assert.equal(
     labForkTemplateOf({ ...base, launch: { kind: 'none' }, target, proxyDir: '/p' }),
@@ -742,7 +744,9 @@ test('labForkTemplateOf is undefined until the primary launched and the proxy is
   )
   const launch = { kind: 'launched', runArgs: runArgsInput({}), container: PRIMARY } as const
   assert.equal(labForkTemplateOf({ ...base, launch, target: undefined, proxyDir: '/p' }), undefined)
-  assert.equal(labForkTemplateOf({ ...base, launch, target, proxyDir: '/p' })?.internalPort, 3000)
+  const template = labForkTemplateOf({ ...base, launch, target, proxyDir: '/p' })
+  assert.equal(template?.internalPort, 3000)
+  assert.deepEqual(template?.plannedDbs, plannedDbs)
 })
 
 function fakePlaneCaptures(): LabExtPlaneCapturePort {

@@ -123,7 +123,11 @@ import type {
   LabForkMountArgs,
 } from './lab-fork-shared-mounts.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
-import type { LabContainerResolver, LabContainerRunArgsInput } from './lab-proxy-container-args.ts'
+import type {
+  LabContainerResolver,
+  LabContainerRunArgsInput,
+  PlannedLabDb,
+} from './lab-proxy-container-args.ts'
 import {
   createForkLoopbackForwarder,
   removeLabForkTarget,
@@ -158,6 +162,8 @@ export interface LabForkTemplate {
   readonly runArgs: LabContainerRunArgsInput
   readonly primaryContainer: { readonly name: string; readonly id: string }
   readonly primaryData: LabPrimaryData
+  /** Every database service the run launched. */
+  readonly plannedDbs: readonly PlannedLabDb[]
   readonly proxyDir: string
   /** The live primary's own origin: a fork answers under its scheme and host. */
   readonly liveOrigin: string
@@ -255,6 +261,7 @@ export function buildLabForkRunArgs(
 export function labForkTemplateOf(input: {
   readonly launch: LabForkPrimaryLaunch | undefined
   readonly primaryData: LabPrimaryData
+  readonly plannedDbs: readonly PlannedLabDb[]
   readonly target:
     | { readonly origin: string; readonly internalPort: number; readonly healthPath: string }
     | undefined
@@ -268,6 +275,7 @@ export function labForkTemplateOf(input: {
     runArgs: launch.runArgs,
     primaryContainer: launch.container,
     primaryData: input.primaryData,
+    plannedDbs: input.plannedDbs,
     proxyDir,
     liveOrigin: target.origin,
     internalPort: target.internalPort,
@@ -455,7 +463,8 @@ export class LabForkRouter {
     if (selected.kind === 'unavailable') {
       if (selected.reason === 'no_lab_db') {
         const rediscover = () => this.#deps.discover(runId, signal)
-        return noLabDbFinding(exec, { runId, primary, signal, rediscover })
+        const { plannedDbs: planned } = template
+        return noLabDbFinding(exec, { runId, primary, planned, signal, rediscover })
       }
       const holders = discovery.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })

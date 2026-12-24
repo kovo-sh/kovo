@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -20,7 +20,11 @@ import { startRunForkPrewarm } from '../src/server/orchestration/run-fork-prewar
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { readDsn } from '../src/server/runtime/lab/lab-db-anchor.ts'
+import {
+  dsnAliasAnchors,
+  inspectContainerMeta,
+  readDsn,
+} from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import {
@@ -40,9 +44,11 @@ import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import type { S0Reading } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { bootedLabEngine } from './helpers/booted-lab-engine.ts'
 import type { ShimContainer, ShimTopology } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import type { DockerShim } from './helpers/sealed-egress-lab.ts'
+import { withEnv } from './helpers/with-env.ts'
 import {
   canonicalOrigin,
   S0Ledger,
@@ -869,7 +875,10 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
       h.shim.setTopology({ ...full, containers })
       const reading = await h.port.forkability(t.signal)
       assert.equal(faultOf(reading), 'db_discovery_incomplete')
-      assert.match(reading.kind === 'unsettled' ? reading.detail : '', /no attested forkable data/)
+      assert.equal(
+        reading.kind === 'unsettled' && reading.detail,
+        'attached stack has no attested forkable database',
+      )
     }
     assert.deepEqual(await h.port.fork(t.signal), {
       kind: 'unavailable',
@@ -921,6 +930,7 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
         },
         primaryContainer: { name, id },
         primaryData: { kind: 'none' },
+        plannedDbs: [],
         ...{ proxyDir: '/nonexistent', liveOrigin: ORIGIN, internalPort: 3000 },
         ...{ healthPath: '/', healthTimeoutMs: 1_000 },
       }),
@@ -962,13 +972,15 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
       return reading.kind === 'unsettled' ? reading.detail : ''
     }
     for (const state of ['created', 'exited', 'restarting'] as const) {
-      assert.match(await unsettledOver(bootedTopology(web, { ...db, state })), /is not up/, state)
+      const down = { ...db, state, exitCode: 1 }
+      assert.match(await unsettledOver(bootedTopology(web, down)), /is not up/, state)
       assert.match(await unsettledOver(bootedTopology({ ...web, state }, db)), /is not up/, state)
     }
     // Up at both readings, yet another start, or another set of containers, by the second one.
     for (const next of [
       [web, { ...db, startedAt: '2026-01-01T00:00:09Z' }],
       [web, { ...db, restartCount: 1 }],
+      [web, { ...db, state: 'exited' as const }],
       [web, { ...db, id: 'f'.repeat(64) }],
       [web],
       [web, db, bootedContainer('cache')],
@@ -984,6 +996,97 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
       return NO_CONNS
     })
     assert.match(gone, /is no container of the run now/)
+  })
+
+  test('a one-shot container that completed blocks nothing; one that failed does', async t => {
+    const web = bootedContainer('web')
+    const migrate = bootedContainer('migrate', { state: 'exited' })
+    const settled = bootedPort(t, bootedTopology(web, migrate))
+    assert.equal(standingOf(await settled.port.forkability(t.signal)).reason, 'no_lab_db')
+    const failed = bootedPort(t, bootedTopology(web, { ...migrate, exitCode: 1 }))
+    const reading = await failed.port.forkability(t.signal)
+    assert.equal(faultOf(reading), 'db_discovery_incomplete')
+    assert.match(
+      reading.kind === 'unsettled' ? reading.detail : '',
+      /migrate-0a of the run is not up/,
+    )
+  })
+
+  /** A lab a real `LabRunner` boots (`web`, a `migrate` step that exits, and `more`), discovered for real. */
+  async function bootedByRunner(
+    t: TestContext,
+    more: readonly { name: string; image: string; env?: Record<string, string> }[],
+    migrateExit = 0,
+  ): Promise<S0Reading> {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-s0-boot-'))
+    const [repoDir, runId] = [
+      join(dir, 'repo'),
+      `run-s0-boot-${more[0]?.name ?? 'none'}-${migrateExit}`,
+    ]
+    mkdirSync(repoDir)
+    writeFileSync(join(repoDir, 'server.js'), '')
+    const engine = bootedLabEngine(t)
+    const runner = new LabRunner({ docker: engine.docker, stateDir: join(dir, 'state') })
+    t.after(async () => {
+      await runner.stopAll()
+      await disposeRunScope(runId)
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const app = { image: 'node:24-bookworm-slim', command: 'node /app/server.js' }
+    await runner.startLabTarget({
+      ...{ runId, environment: 'local-lab', repoDir },
+      labConfig: {
+        ...{ enabled: true, healthPath: '/health' },
+        services: [
+          { ...app, name: 'web', internalPort: 8080 },
+          { ...app, name: 'migrate' },
+          ...more,
+        ],
+      },
+    })
+    engine.containerOf('migrate').exitCode = migrateExit
+    for (const { name, env = {} } of more)
+      for (const key of Object.keys(env))
+        assert.ok(engine.containerOf(name).env.some(kv => kv.startsWith(`${key}=`)))
+    return runner.forkPortFor(runId, { kind: 'lab' }).forkability(t.signal)
+  }
+
+  test('LabRunner: a database service it launched is never "no database", whatever discovery misses', async t => {
+    const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+    t.after(() => env[Symbol.dispose]())
+    assert.equal(standingOf(await bootedByRunner(t, [])).reason, 'no_lab_db')
+    const crashed = await bootedByRunner(t, [], 1)
+    assert.match(crashed.kind === 'unsettled' ? crashed.detail : '', /is not up/)
+    const login = {
+      POSTGRESQL_USERNAME: 'app',
+      POSTGRESQL_PASSWORD: 'pw',
+      POSTGRESQL_DATABASE: 'app',
+    }
+    for (const [service, kind] of [
+      [{ name: 'store', image: 'bitnami/postgresql:16', env: login }, 'postgres'],
+      [{ name: 'docs', image: 'mongo:7' }, 'mongo'],
+    ] as const) {
+      const reading = await bootedByRunner(t, [service])
+      assert.equal(faultOf(reading), 'db_discovery_incomplete')
+      assert.equal(
+        reading.kind === 'unsettled' && reading.detail,
+        `the run launched database services that discovery did not find: ${service.name} (${kind})`,
+      )
+    }
+  })
+
+  test('a DSN whose query says where it dials is a typed gap, never "no alias"', async t => {
+    const full = stack(['web', 'cache'])
+    const [web, cache] = [serviceOf(full, 'web'), serviceOf(full, 'cache')]
+    for (const query of ['host=db', 'socket=/run/mysqld/mysqld.sock']) {
+      const env = [`DATABASE_URL=mysql://app:s3cret@cache/app?${query}`]
+      const exec = { run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run }
+      const meta = await inspectContainerMeta(exec, web.id, t.signal)
+      const { anchored, gaps } = await dsnAliasAnchors(exec, [meta ?? assert.fail()], t.signal)
+      assert.deepEqual([anchored, gaps.map(g => g.reason)], [[], ['dsn_unread']], query)
+      assert.match(gaps[0]?.detail ?? '', /^DATABASE_URL of /)
+      assert.doesNotMatch(gaps[0]?.detail ?? '', /s3cret/)
+    }
   })
 
   test('a second discovery that finds a database or a gap, or an engine fault, leaves it unsettled', async t => {
@@ -1015,6 +1118,16 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     assert.equal(canonicalOrigin('HTTP://LOCALHOST:80/x'), 'http://localhost')
     for (const origin of ['file:///srv/app', 'data:text/plain,x', 'app-a://127.0.0.1:3000'])
       assert.throws(() => canonicalOrigin(origin), /opaque/, origin)
+  })
+
+  test('a run whose origin names no target is unsettled, never a rejection', async t => {
+    const h = surveyed(t, stack(['web']))
+    for (const origin of ['null', 'file:///srv/app']) {
+      h.template.origin = origin
+      assert.equal(faultOf(await h.port.forkability(t.signal)), 'not_started', origin)
+    }
+    h.template.origin = ORIGIN
+    assert.equal(valueOf(await h.port.forkability(t.signal)).kind, 'forkable')
   })
 
   test('a DB holder named by a short id or a name is the primary it inspects as', async t => {

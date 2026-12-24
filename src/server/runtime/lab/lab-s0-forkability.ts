@@ -26,6 +26,7 @@ import { deferRunCleanup } from '../../run-disposers.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   composeServicesAmong,
+  isCompleted,
   isTransientPrimary,
   isUp,
   labelsOfDoc,
@@ -33,6 +34,7 @@ import {
 } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { containerGone } from './lab-fork-pg-mounts.ts'
+import type { PlannedLabDb } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
@@ -252,12 +254,15 @@ type DbRediscovery =
   | { readonly kind: 'discovered'; readonly conns: readonly DbConnection[] }
   | { readonly kind: 'gaps'; readonly gaps: readonly string[] }
 
-/** One reading of a booted run's own containers: how each one started, or why the run is moving. */
+/** One reading of a booted run's own containers: each one's state and start, or why the run is moving. */
 type RunLiveness =
-  | { readonly kind: 'up'; readonly starts: readonly string[] }
+  | { readonly kind: 'settled'; readonly starts: readonly string[] }
   | { readonly kind: 'moving'; readonly detail: string }
 
-/** Every container labelled as booted by the run, in any state; each must be up, and the primary one of them. */
+/**
+ * Every container labelled as booted by the run, in any state: the primary must be up, and each other one up or, as a
+ * one-shot step, completed with exit code 0. A run with a planned database never gets here ({@link noLabDbFinding}).
+ */
 async function readRunLiveness(
   exec: Pick<DbPlantExecutor, 'run'>,
   { runId, primary, signal }: OnPrimary,
@@ -271,25 +276,38 @@ async function readRunLiveness(
   const starts: string[] = []
   for (const doc of await Promise.all(ids.map(id => inspectContainer(exec, id, signal)))) {
     const { StartedAt } = asRecord(doc.State)
-    if (!isUp(doc) || typeof StartedAt !== 'string' || StartedAt === '')
+    const up = isUp(doc)
+    const settled = up || (doc.Id !== primary.id && isCompleted(doc))
+    if (!settled || typeof StartedAt !== 'string' || StartedAt === '')
       return { kind: 'moving', detail: `container ${String(doc.Name)} of the run is not up` }
-    starts.push(JSON.stringify([doc.Id, StartedAt, doc.RestartCount ?? null]))
+    starts.push(JSON.stringify([doc.Id, up, StartedAt, doc.RestartCount ?? null]))
   }
-  return { kind: 'up', starts: starts.sort() }
+  return { kind: 'settled', starts: starts.sort() }
 }
 
 /**
  * "No database" of a lab Kovo booted itself (never of an attached stack, whose containers no label lists whole): every
  * container of the run carries its label, so a database that is only restarting is listed as not up. Discovery is asked
- * again between two readings of the run: when both saw the same starts of the same containers, every one of them was up
- * while `rediscover` looked.
+ * again between two readings of the run: when both saw the same starts of the same containers, every one of them that
+ * runs at all was up while `rediscover` looked.
+ *
+ * Discovery reads env contracts and files, so it can miss a server; a database service in Kovo's own launch plan
+ * (`planned`) is one all the same. No booted container is a compose service that could prove a standing refusal, so a
+ * planned database discovery did not bind is always `unsettled`, whether or not its engine could be forked.
  */
 export async function noLabDbFinding(
   exec: Pick<DbPlantExecutor, 'run'>,
-  input: OnPrimary & { readonly rediscover: () => Promise<DbRediscovery> },
+  input: OnPrimary & {
+    readonly planned: readonly PlannedLabDb[]
+    readonly rediscover: () => Promise<DbRediscovery>
+  },
 ): Promise<RefusedFinding> {
-  const { signal } = input
+  const { planned, signal } = input
   const incomplete = (detail: string) => unsettled('db_discovery_incomplete', detail)
+  if (planned.length > 0) {
+    const services = planned.map(({ service, kind }) => `${service} (${kind})`).join(', ')
+    return incomplete(`the run launched database services that discovery did not find: ${services}`)
+  }
   try {
     const before = await readRunLiveness(exec, input)
     if (before.kind === 'moving') return incomplete(before.detail)
