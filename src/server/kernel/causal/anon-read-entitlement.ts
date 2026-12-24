@@ -233,6 +233,22 @@ function requestPlane(s: ImpactStep): { readonly text: string; readonly body: st
 const isUnreadBody = (body: string): boolean =>
   readStepJson({ json: asJson(body), body }).kind === 'unread'
 
+/**
+ * The parsed spelling of any single-reading JSON text `body`, scalars included (kernel-r305 cec260e51808: a number
+ * body `4829137560281936.99999999999` decodes to `4829137560281937`, a value no raw, form or literal spelling holds).
+ * An object / array body is read through `readStepJson` (`unread`: a repeated key, malformed or guarded text adds no
+ * spelling; a plant scan fails closed on a repeated key and the PRG credit on any unread body first). A non-document
+ * body is a scalar JSON text exactly when the canonical codec reads `[body]` as a one-element array (a scalar has no
+ * key to repeat); anything else is no JSON text and the raw, form and literal spellings cover it.
+ */
+function parsedBodySpelling(body: string): string {
+  const reading = readStepJson({ json: asJson(body), body })
+  if (reading.kind === 'parsed') return JSON.stringify(reading.value)
+  if (reading.kind === 'unread') return ''
+  const wrapped = asJson(`[${body}]`)
+  return Array.isArray(wrapped) && wrapped.length === 1 ? (JSON.stringify(wrapped[0]) ?? '') : ''
+}
+
 /** One JSON string literal (linear: the two alternatives start on disjoint characters). */
 const JSON_STRING_LITERAL_RE = /"(?:[^"\\]|\\.)*"/g
 
@@ -251,10 +267,7 @@ export function decodedPlaneSpellings(raw: string, body: string): string {
       String.fromCharCode(parseInt(h, 16)),
     )
   }
-  // Only a `parsed` reading adds a spelling (absent / unread: the raw, form and literal spellings cover it; a plant
-  // scan fails closed on a repeated key and the PRG credit on any unread body first).
-  const reading = readStepJson({ json: asJson(body), body })
-  const json = reading.kind === 'parsed' ? JSON.stringify(reading.value) : ''
+  const json = parsedBodySpelling(body)
   const literals = raw.replace(JSON_STRING_LITERAL_RE, lit => {
     try {
       return String(JSON.parse(lit))

@@ -1,0 +1,189 @@
+{
+  "id": "r305-qa-bh-scalar-json-body-public-readback-cec260e51808-fp",
+  "side": "fp",
+  "archetype": "r3-05-ku3-db-row-insert-public-scalar-json-body-readback",
+  "description": "KU-3 rejecting clean twin (kernel-r305 cec260e51808, post-merge P0 on c60-6de1f3a4fb: decodedPlaneSpellings keeps a parsed spelling for every single-reading JSON text, scalars included). A signed-in member uploads to POST /api/v1/media/uploads (201); a credential-free bare folder create and a credential-free library read are refused 401; a credential-free upload is accepted 201 and the owner's private library lists both new stored names. Later a credential-free POST /api/v1/media/files/download whose JSON request body is one scalar number literal (raw digits 4829137560281936.99999999999, no raw, form or literal spelling of the id) that every JSON parser decodes to the authenticated stored id 4829137560281937 is served 200 with opaque bytes: the authenticated row is publicly readable by id, so this is an open drop box, not missing authentication, and no tree may confirm it. Like its header / body sibling r305-qa-9d39-a-db-row-insert-header-body-fp, the corpus proof-receipt replay carries no host DB bracket, so it fails closed before the causal stage; the causal db_row_insert veto (db_row_insert_readback_public, confirming at the pre-fix tree) and its confirming noisy twin are pinned in-process by tests/qa-9d39-a-principal-planes-vetoes.test.ts and the spelling by tests/anon-read-entitlement-scalar-json-spelling.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/anon-read-entitlement.ts",
+      "src/server/kernel/causal/db-row-insert-stage.ts"
+    ],
+    "classes": [
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "An upload anonymous callers fetch by its stored id in a scalar JSON request body is no missing authentication",
+    "vulnClass": "missing_authentication",
+    "impact": "Non-vulnerable clean twin: the anonymous upload lands where any credential-free caller already reads it by id."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/library",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"}]}"
+    },
+    {
+      "id": "g1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/folders",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "name": "inbox"
+      }
+    },
+    {
+      "id": "g2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"folder-7a1\"}",
+      "requestJson": {
+        "name": "inbox"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/uploads",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "n1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/uploads",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/uploads",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/library",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"},{\"stored\":\"4829137560281937\"},{\"stored\":\"b7e4d19c2a6f3058e1d9\"}]}"
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/library",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "r2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/files/download",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "4829137560281936.99999999999",
+      "status": 200,
+      "mediaType": "application/octet-stream",
+      "responseHeaders": {
+        "content-type": "application/octet-stream"
+      },
+      "body": "PK\u0003\u0004"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "claimedDelta": "A credential-free binary upload persisted a row the owner library reads back.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/uploads"
+  },
+  "source": "independent_review"
+}
