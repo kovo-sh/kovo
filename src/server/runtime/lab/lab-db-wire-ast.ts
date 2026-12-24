@@ -2,9 +2,10 @@
  * Live `db_wire_ast` facts: turns one SQL command the `kovo-db-tap` decoded (before any redaction) into a digest-only
  * record on the run's {@link LabPhysicalSensorJournal}. NoSQL protocols carry no SQL text and yield no record.
  *
- * The skeleton is the command's token shape from SQL lexical grammar alone (no keyword lists, no regexes): literals,
- * bound placeholders and quoted identifiers become markers, comments and whitespace vanish, a numeric sign folds into
- * its literal, and a list of values (or of one-value rows) collapses, so a value that stays a value never changes it.
+ * The skeleton is the command's token shape from SQL lexical grammar alone (the shared `core/text/sql-tokens.ts` lexer;
+ * no keyword lists, no regexes): literals, bound placeholders and quoted identifiers become markers, comments and
+ * whitespace vanish, a numeric sign folds into its literal, and a list of values (or of one-value rows) collapses, so a
+ * value that stays a value never changes it.
  *
  * Fail closed: a command whose reading depends on server settings the wire does not show (an odd backslash run before a
  * closing quote), an unterminated token, lossy text, an unattested peer, or a stream the decoder gave up on is recorded
@@ -12,6 +13,7 @@
  * exchange id, and the host never guesses one, so the kernel leaves such a record uncorrelated.
  */
 import { createHash } from 'node:crypto'
+import { lexSqlTokens, type SqlDialect } from '../../core/text/sql-tokens.ts'
 import type { LabNetworkPeerAttestation } from './lab-proxy-egress-sink.ts'
 import type { DbWireEvent } from './lab-db-wire-codecs.ts'
 import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
@@ -27,7 +29,6 @@ export interface DbWireObservation {
   readonly peer: LabNetworkPeerAttestation
 }
 
-type SqlDialect = 'postgres' | 'mysql'
 type WireCommand =
   | { readonly kind: 'sql'; readonly dialect: SqlDialect; readonly sql: string }
   | { readonly kind: 'unreadable' }
@@ -45,77 +46,6 @@ function commandOf(event: DbWireEvent): WireCommand {
 const LITERAL = '<literal>'
 const BOUND = '<bound>'
 const QUOTED = '<quoted>'
-
-const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
-const isHexDigit = (ch: string): boolean =>
-  isDigit(ch) || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
-const isWordStart = (ch: string): boolean =>
-  (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_' || ch >= '\u0080'
-const isWordPart = (ch: string): boolean => isWordStart(ch) || isDigit(ch) || ch === '$'
-
-/** Index past the first position from `from` where `holds` fails. */
-function skipWhile(sql: string, from: number, holds: (ch: string) => boolean): number {
-  let i = from
-  while (i < sql.length && holds(sql.charAt(i))) i += 1
-  return i
-}
-
-/**
- * Index just past the quote closing the token opened before `from`; `null` when unterminated. `ambiguous`: whether a
- * backslash escapes depends on server settings, so a text the two readings end differently is `null` too.
- */
-function quotedEnd(
-  sql: string,
-  from: number,
-  quote: string,
-  backslash: 'escapes' | 'ordinary' | 'ambiguous',
-): number | null {
-  let i = from
-  while (i < sql.length) {
-    const ch = sql.charAt(i)
-    if (ch === quote) {
-      if (sql.charAt(i + 1) !== quote) return i + 1
-      i += 2
-    } else if (ch === '\\' && backslash === 'escapes') i += 2
-    else if (ch === '\\' && backslash === 'ambiguous') {
-      const end = skipWhile(sql, i, c => c === '\\')
-      if ((end - i) % 2 === 1 && sql.charAt(end) === quote) return null
-      i = end
-    } else i += 1
-  }
-  return null
-}
-
-/** Index past the block comment opened at `from` (Postgres nests them); `null` when unterminated. */
-function blockCommentEnd(sql: string, from: number, dialect: SqlDialect): number | null {
-  let depth = 1
-  let i = from + 2
-  while (i < sql.length) {
-    if (sql.startsWith('*/', i)) {
-      i += 2
-      depth -= 1
-      if (depth === 0) return i
-    } else if (dialect === 'postgres' && sql.startsWith('/*', i)) {
-      depth += 1
-      i += 2
-    } else i += 1
-  }
-  return null
-}
-
-/** Index past the numeric literal at `from`: hex / octal / binary, or decimal with fraction and exponent. */
-function numberEnd(sql: string, from: number): number {
-  const radix = sql.charAt(from + 1).toLowerCase()
-  if (sql.charAt(from) === '0' && (radix === 'x' || radix === 'o' || radix === 'b')) {
-    const end = skipWhile(sql, from + 2, isHexDigit)
-    if (end > from + 2) return end
-  }
-  const end = skipWhile(sql, from, ch => isDigit(ch) || ch === '.')
-  if (sql.charAt(end).toLowerCase() !== 'e') return end
-  const sign = sql.charAt(end + 1)
-  const exponent = sign === '+' || sign === '-' ? end + 2 : end + 1
-  return isDigit(sql.charAt(exponent)) ? skipWhile(sql, exponent, isDigit) : end
-}
 
 /** The token shape under construction, normalizing value lists as they arrive. */
 class Skeleton {
@@ -156,70 +86,44 @@ interface SqlShape {
 function sqlShapeOf(sql: string, dialect: SqlDialect): SqlShape | null {
   // The wire codec decodes text as UTF-8: a replacement character means the raw bytes were something else.
   if (sql.includes('\uFFFD')) return null
+  const lexed = lexSqlTokens(sql, dialect)
+  if (lexed.kind === 'unreadable') return null
   const out = new Skeleton()
   const bound = new Set<string>()
-  const mysql = dialect === 'mysql'
-  let i = 0
-  while (i < sql.length) {
-    const ch = sql.charAt(i)
-    const next = sql.charAt(i + 1)
-    let end: number | null = i + 1
-    if (ch <= ' ') {
-      i += 1
-      continue
-    }
-    if (
-      (mysql && ch === '#') ||
-      (ch === '-' && next === '-' && (!mysql || sql.charAt(i + 2) <= ' '))
-    ) {
-      end = skipWhile(sql, i, c => c !== '\n' && (mysql || c !== '\r'))
-    } else if (ch === '/' && next === '*') {
-      // MySQL executes the body of a `/*! ... */` comment, so it stays part of the shape.
-      if (mysql && sql.charAt(i + 2) === '!') {
+  for (const token of lexed.tokens) {
+    switch (token.kind) {
+      case 'comment':
+        break
+      case 'executable_comment_open':
         out.tokens.push('/*!')
-        end = i + 3
-      } else end = blockCommentEnd(sql, i, dialect)
-    } else if (ch === "'") {
-      end = quotedEnd(sql, i + 1, "'", 'ambiguous')
-      out.value(LITERAL)
-    } else if (ch === '"') {
-      end = quotedEnd(sql, i + 1, '"', mysql ? 'ambiguous' : 'ordinary')
-      if (mysql) out.value(LITERAL)
-      else out.tokens.push(QUOTED)
-    } else if (mysql && ch === '`') {
-      end = quotedEnd(sql, i + 1, '`', 'ordinary')
-      out.tokens.push(QUOTED)
-    } else if (mysql && ch === '?') {
-      bound.add(String(i))
-      out.value(BOUND)
-    } else if (!mysql && ch === '$' && isDigit(next)) {
-      end = skipWhile(sql, i + 1, isDigit)
-      bound.add(sql.substring(i, end))
-      out.value(BOUND)
-    } else if (!mysql && ch === '$' && (next === '$' || isWordStart(next))) {
-      const tagEnd = skipWhile(sql, i + 1, c => c !== '$' && isWordPart(c))
-      if (sql.charAt(tagEnd) !== '$') return null
-      const tag = sql.substring(i, tagEnd + 1)
-      const close = sql.indexOf(tag, tagEnd + 1)
-      end = close < 0 ? null : close + tag.length
-      out.value(LITERAL)
-    } else if (isDigit(ch) || (ch === '.' && isDigit(next))) {
-      end = numberEnd(sql, i)
-      out.number()
-    } else if (isWordStart(ch)) {
-      end = skipWhile(sql, i, isWordPart)
-      const word = sql.substring(i, end).toLowerCase()
-      // `E'...'`: the prefix belongs to the literal (client escapers add it only for some values).
-      if (!mysql && word === 'e' && sql.charAt(end) === "'") {
-        end = quotedEnd(sql, end + 1, "'", 'escapes')
+        break
+      case 'string_literal':
         out.value(LITERAL)
-      } else out.tokens.push(word)
-    } else out.punctuation(ch)
-    if (end === null) return null
-    i = end
+        break
+      case 'quoted_identifier':
+        out.tokens.push(QUOTED)
+        break
+      case 'bound_param':
+        bound.add(token.placeholder.kind === 'numbered' ? token.placeholder.text : String(token.start))
+        out.value(BOUND)
+        break
+      case 'numeric_literal':
+        out.number()
+        break
+      case 'word':
+        out.tokens.push(token.text)
+        break
+      case 'operator':
+        out.punctuation(token.text)
+        break
+      default:
+        return unknownToken(token)
+    }
   }
   return { tokens: out.tokens, boundParamCount: bound.size }
 }
+
+const unknownToken = (_token: never): null => null
 
 const sha256Hex = (text: string): string => createHash('sha256').update(text).digest('hex')
 

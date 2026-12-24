@@ -22,6 +22,7 @@ import {
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import {
+  LAB_PHYSICAL_SENSOR_KINDS,
   LabPhysicalSensorJournal,
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
@@ -192,8 +193,11 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
     malformedFrames: 0,
     gapObservations: 0,
   })
-  const envelope = journal.envelope()
-  assert.equal(envelope.status, 'complete')
+  const envelopes = LAB_PHYSICAL_SENSOR_KINDS.map(kind => journal.envelopeFor(kind))
+  assert.ok(envelopes.every(e => e.status === 'complete'))
+  const envelope = {
+    records: envelopes.flatMap(e => e.records).sort((a, b) => a.hostOrder - b.hostOrder),
+  }
   assert.deepEqual(
     envelope.records.map(r => r.kind),
     ['webhook_delivery', 'host_exec_observer', 'vfs_access', 'net_sinkhole', 'webhook_delivery'],
@@ -225,7 +229,7 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
   )
   assert.equal(journal.silenceControl('host_exec_observer', secretDigest).kind, 'observed')
 
-  const sealed = JSON.stringify(journal.seal('k'.repeat(32)))
+  const sealed = JSON.stringify(LAB_PHYSICAL_SENSOR_KINDS.map(kind => journal.seal(kind, 'k'.repeat(32))))
   assert.equal(sealed.includes(secret), false, 'raw secret bytes never enter the journal')
   assert.equal(sealed.includes(b64(canaryBin)), false)
 })
@@ -262,7 +266,7 @@ test('a lost frame, a malformed frame, or a dropped stream truncates the envelop
     const { socket } = await daemon.client
     if (poison === null) socket.destroy()
     else socket.write(poison)
-    await until(() => journal.status() === 'truncated')
+    await until(() => journal.status('host_exec_observer') === 'truncated')
     assert.deepEqual(journal.silenceControl('host_exec_observer', digest), {
       kind: 'inconclusive',
       reason: 'truncated',
@@ -297,7 +301,7 @@ test('an unwatched truncated frame is a gap: the cut tail may have carried the s
       truncated: true,
     }),
   )
-  await until(() => journal.status() === 'truncated')
+  await until(() => journal.status('host_exec_observer') === 'truncated')
   const status = collector.status()
   assert.equal(status.kind === 'streaming' ? status.telemetry.gapObservations : -1, 1)
 })
@@ -326,9 +330,9 @@ test('no daemon socket is bpf_daemon_absent; an unmappable container is cgroup_u
     attachLabEbpfSensors(journal, { ...base, containers: ['app-a'], socketPath: liar.socketPath }),
     /does not name the requested cgroup set/,
   )
-  assert.equal(
-    journal.status(),
-    'complete',
+  assert.deepEqual(
+    LAB_PHYSICAL_SENSOR_KINDS.filter(kind => journal.status(kind) !== 'complete'),
+    [],
     'an unavailable sensor never truncates the shared journal',
   )
 })
@@ -374,5 +378,9 @@ test('LabExternalServicesHost attaches the collector to its shared journal and c
   await host.close()
   const closed = host.ebpfSensorStatus()
   assert.equal(closed.kind, 'closed')
-  assert.equal(host.sensors.status(), 'complete', 'an orderly close is not a gap')
+  assert.deepEqual(
+    LAB_PHYSICAL_SENSOR_KINDS.filter(kind => host.sensors.status(kind) !== 'complete'),
+    [],
+    'an orderly close is not a gap',
+  )
 })

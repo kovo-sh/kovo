@@ -6,8 +6,10 @@
  * - Lab / attach runs whose LabRunner bound the run's ext host (`LabRunner.bindExternalServices`) get a `bound`
  *   binding: the prove host's host-held run secrets are watched by the lab's physical sensor journal
  *   (`watchSecret`, counted as `lab.physical_sensor.secrets_watched`), and at run end the journal's digest-only
- *   envelope is sealed under the run key and admitted through `HostFactLog.admitSensorEnvelope` (HMAC, shared
- *   order epoch, strictly monotonic host order), counted as `coding_prove.p6a.envelope_admitted` / `_rejected`.
+ *   envelope of every sensor kind (`envelopeFor(kind)`: that kind's own status, so one kind's truncation never poisons
+ *   another) is sealed under the run key and admitted through `HostFactLog.admitSensorEnvelope` (HMAC, shared order
+ *   epoch, strictly monotonic host order), counted once per run end as `coding_prove.p6a.envelope_admitted` (every
+ *   kind admitted) or `_rejected` (the first rejecting kind's code).
  * - A lab / attach run with no ext host bound is `unbound_lab`; a remote non-lab target is `unavailable_non_lab`.
  *   Neither fabricates a sensor observation: nothing is watched and nothing is admitted.
  *
@@ -19,6 +21,10 @@ import type { LiveRunGraph } from '../engine/live-bootstrap.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import type { LabExtPlaneCapturePort } from '../runtime/lab/lab-run-ext-services.ts'
+import {
+  LAB_PHYSICAL_SENSOR_KINDS,
+  type LabPhysicalSensorKind,
+} from '../runtime/lab/physical-sensor-envelope.ts'
 import { isAttachableOrigin } from '../runtime/lab/target-log-reader.ts'
 import type { ProvePlaneCapturePort } from '../verify/coding-prove/prove-host-ports.ts'
 
@@ -39,7 +45,7 @@ export interface RunLabSensors {
   readonly binding: LabSensorBinding
   /** The capture planes the prove host reads (`seam.v9PlaneCaptures`); a bound port watches secrets on the journal. */
   readonly planeCaptures: ProvePlaneCapturePort
-  /** Seal the journal's envelope under `signingKey` and admit it into the run's fact log (telemetry only). */
+  /** Seal every sensor kind's own envelope under `signingKey` and admit each into the run's fact log (telemetry only). */
   admit(factLog: Pick<HostFactLog, 'admitSensorEnvelope'>): void
 }
 
@@ -87,7 +93,7 @@ export function bindRunLabSensors(
   let watched = 0
   let disposed = false
   const sensors: LabExtPlaneCapturePort['sensors'] = {
-    envelope: () => raw.sensors.envelope(),
+    envelopeFor: kind => raw.sensors.envelopeFor(kind),
     status: scope => raw.sensors.status(scope),
     telemetry: () => raw.sensors.telemetry(),
     watchSecret: secret => {
@@ -125,31 +131,36 @@ export function bindRunLabSensors(
       port: { smtp: raw.smtp, http: raw.http, sensors, oidc: raw.oidc },
     },
     admit: factLog => {
-      const read = factLog.admitSensorEnvelope(
-        signSensorFactEnvelope(raw.sensors.envelope(), signingKey),
-      )
-      if (read.kind === 'admitted') {
-        graph.trace.count('coding_prove.p6a.envelope_admitted')
-        event(
-          'coding_prove.p6a.envelope_admitted',
-          'Lab sensor envelope admitted into the run fact log.',
-          {
-            trust: read.trust,
-            status: read.envelope.status,
-            records: read.envelope.records.length,
-            secretsWatched: watched,
-          },
+      const sensorsAdmitted: { sensor: LabPhysicalSensorKind; status: string; records: number }[] = []
+      const trusts = new Set<string>()
+      for (const sensor of LAB_PHYSICAL_SENSOR_KINDS) {
+        const read = factLog.admitSensorEnvelope(
+          signSensorFactEnvelope(raw.sensors.envelopeFor(sensor), signingKey),
         )
-      } else {
-        graph.trace.count('coding_prove.p6a.envelope_rejected')
-        event(
-          'coding_prove.p6a.envelope_rejected',
-          'Lab sensor envelope rejected by the run fact log.',
-          {
-            code: read.code,
-          },
-        )
+        if (read.kind === 'rejected') {
+          graph.trace.count('coding_prove.p6a.envelope_rejected')
+          event(
+            'coding_prove.p6a.envelope_rejected',
+            'Lab sensor envelope rejected by the run fact log.',
+            { code: read.code },
+          )
+          return
+        }
+        const { status, records } = read.envelope
+        trusts.add(read.trust)
+        sensorsAdmitted.push({ sensor, status, records: records.length })
       }
+      graph.trace.count('coding_prove.p6a.envelope_admitted')
+      event(
+        'coding_prove.p6a.envelope_admitted',
+        'Lab sensor envelopes admitted into the run fact log (one per sensor kind).',
+        {
+          trust: [...trusts].join(','),
+          sensors: sensorsAdmitted,
+          records: sensorsAdmitted.reduce((n, s) => n + s.records, 0),
+          secretsWatched: watched,
+        },
+      )
     },
   }
 }

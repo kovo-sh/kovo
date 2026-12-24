@@ -628,6 +628,13 @@ export interface SensorFactEnvelope {
   readonly records: readonly LabPhysicalSensorRecord[]
 }
 
+/** C2 M1: one sensor kind's own capture; its `status` never carries another kind's truncation. */
+export interface SensorKindEnvelope<K extends LabPhysicalSensorKind = LabPhysicalSensorKind>
+  extends SensorFactEnvelope {
+  readonly sensor: K
+  readonly records: readonly Extract<LabPhysicalSensorRecord, { readonly kind: K }>[]
+}
+
 export interface SignedSensorFactEnvelope {
   readonly envelope: SensorFactEnvelope
   /** HMAC-SHA256 (hex) over the canonical (sorted-key) JSON of `envelope`. */
@@ -724,7 +731,7 @@ function wellFormedSensorRecord(record: LabPhysicalSensorRecord): boolean {
   }
 }
 
-/** Fail-closed reader: trust, HMAC, one `orderEpochId` on envelope + every record, strictly increasing host order. */
+/** Fail-closed reader: trust, HMAC, one `orderEpochId` on all, strictly increasing host order, a kind envelope's kind. */
 export function readSensorFactEnvelope(
   signed: SignedSensorFactEnvelope,
   expectedEpoch: OrderEpochId,
@@ -752,9 +759,11 @@ export function readSensorFactEnvelope(
   if (envelope.orderEpochId !== expectedEpoch) return reject('order_epoch_mismatch')
   let prevOrder = 0
   let prevNs = -1n
+  const sensor = 'sensor' in envelope ? envelope.sensor : null
   for (const record of envelope.records) {
     if (record.orderEpochId !== expectedEpoch) return reject('order_epoch_mismatch')
-    if (!wellFormedSensorRecord(record)) return reject('malformed_sensor_record')
+    if (!wellFormedSensorRecord(record) || (sensor !== null && record.kind !== sensor))
+      return reject('malformed_sensor_record')
     const ns = monotonicNsOf(record.monotonicNs)
     if (ns === null) return reject('malformed_sensor_record')
     if (record.hostOrder <= prevOrder || ns <= prevNs) return reject('host_order_not_monotonic')
@@ -770,13 +779,12 @@ export type SensorSilenceControl =
   | { readonly kind: 'observed'; readonly hostOrders: readonly number[] }
   | { readonly kind: 'inconclusive'; readonly reason: 'truncated' | 'unread_content' }
 
-/** Did any `sensor` record carry the watched secret? Absence is only `silent` over a complete, fully read capture. */
+/** Did any record of the kind's own capture carry the watched secret? `silent` only over a complete, fully read one. */
 export function sensorSilenceControl(
-  envelope: SensorFactEnvelope,
-  sensor: LabPhysicalSensorKind,
+  envelope: SensorKindEnvelope,
   watchedSecretDigest: string,
 ): SensorSilenceControl {
-  const ofKind = envelope.records.filter(r => r.kind === sensor)
+  const ofKind = envelope.records.filter(r => r.kind === envelope.sensor)
   const hits = ofKind.filter(r => r.watchedSecretDigests.includes(watchedSecretDigest))
   if (hits.length > 0) return { kind: 'observed', hostOrders: hits.map(r => r.hostOrder) }
   if (envelope.status === 'truncated') return { kind: 'inconclusive', reason: 'truncated' }
