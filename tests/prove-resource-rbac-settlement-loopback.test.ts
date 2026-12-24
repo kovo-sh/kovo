@@ -313,14 +313,19 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
   }
 
   test('a refused probe settles as the denial, never premise_unbound (0 FP), premise or not', () => {
-    for (const status of [401, 403, 404])
+    // Only a judgeable denial (a 403) retires the obligation; a 401 / a write 404 is no observed denial: open.
+    for (const [status, code, stage] of [
+      [403, 'probe_not_ok_or_empty_data', 'probe_not_2xx'],
+      [401, 'intra_tenant_rbac_rejected', 'probe_not_denial'],
+      [404, 'intra_tenant_rbac_rejected', 'probe_not_denial'],
+    ] as const)
       for (const withPremise of [true, false]) {
         const { out, counters } = settleDirect(refused(status, CTL, withPremise))
         assert.equal(out.kind, 'settled')
         if (out.kind !== 'settled') return
         assert.equal(out.result.confirmed, false)
-        assert.equal(out.result.reasonCode, 'probe_not_ok_or_empty_data', `${status}`)
-        assert.equal(out.result.failedStage, 'resource_scoped_rbac.probe_not_2xx')
+        assert.equal(out.result.reasonCode, code, `${status}`)
+        assert.equal(out.result.failedStage, `resource_scoped_rbac.${stage}`)
         assert.ok(!counters.includes(RESOURCE_RBAC_KERNEL_EVALUATED))
       }
     // A non-2xx write whose marker landed took effect: it is never settled as a denial.
