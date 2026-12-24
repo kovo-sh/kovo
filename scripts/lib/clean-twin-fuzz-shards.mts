@@ -139,6 +139,9 @@ interface ScopedLane {
  *   peer nested-shell refusal mutator (a same-tenant peer refused beside the target);
  * - `sql-containment`: the SQL Token-Containment TP rounds, rewritten only by the Family AL client-opener mutators (an
  *   SQL quote of the canary's kind in a client plane off the slot's leaf value);
+ * - `browser-exec-peer-denied`: the app-frame `browser_exec` TPs whose control is the peer's denial, rewritten only by
+ *   the Family AN unread-request mutators (an exchange whose request body the view never reads whole, interposed before
+ *   a control re-presenting the peer's rendered token);
  * - `db-frame`: the host DB row brackets, whose planted-row seal a JSON capsule cannot carry (`DB_FRAME_EVALUATORS`
  *   re-seals it).
  * A lane that replayed no mutant checked nothing and throws (the CLI exits 2).
@@ -153,7 +156,12 @@ const FIELD_MASK_CATEGORIES: ReadonlySet<string> = new Set([
 export function fuzzScopedSeeds(
   corpus: Pick<
     CorpusSeeds,
-    'lifecycle' | 'dbCreate' | 'fieldMask' | 'ownerDemotion' | 'sqlContainment'
+    | 'lifecycle'
+    | 'dbCreate'
+    | 'fieldMask'
+    | 'ownerDemotion'
+    | 'sqlContainment'
+    | 'browserExecPeerDenied'
   >,
 ): FuzzReport {
   const lanes: readonly ScopedLane[] = [
@@ -192,6 +200,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.sqlContainment,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_al_sql_client_opener',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'browser-exec-peer-denied',
+      fixtures: corpus.browserExecPeerDenied,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_an_unread_request_before_control',
       ),
       evaluate: evaluateFuzzSubject,
     },
