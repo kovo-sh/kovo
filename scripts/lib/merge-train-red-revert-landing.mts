@@ -65,8 +65,8 @@ const MERGE_BATCH_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '
 
 /**
  * The ONE lock-waiving landing through the normal gate (red-revert and red fix-forward):
- * `merge-batch.mjs <branch> --pin <branch>=<sha> --base <base> --remote-gate auto|off --clear-red-lock-if <lockToken>
- * [--push] --json`, run off-loop through the consumer's process-group spawner (`abortSignal` SIGTERMs the gate's whole
+ * `merge-batch.mjs <branch> --pin <branch>=<sha> --base <base> --remote-gate auto|off [--train-queue <file>]
+ * --clear-red-lock-if <lockToken> [--push] --json`, run off-loop through the consumer's process-group spawner (`abortSignal` SIGTERMs the gate's whole
  * group). `sha` is the head the caller checked: merge-batch gates exactly it, so a push to the branch after that check
  * never lands under the waived lock (a `sha` no longer on the branch: MISSING naming the branch's head, nothing gated;
  * merge-batch-pin.mts). merge-batch waives / clears (on a landing) only the lock whose id is still `lockToken`; any
@@ -78,6 +78,8 @@ export async function runWaivingMergeBatch(
     readonly base: string
     readonly remoteGate: string
     readonly push: boolean
+    /** The claim's merge-train queue (`--train-queue`: a drop mid-gate never publishes); null: an unticketed branch. */
+    readonly trainQueueFile: string | null
     readonly env: Record<string, string | undefined>
     readonly abortSignal: AbortSignal
   },
@@ -88,6 +90,7 @@ export async function runWaivingMergeBatch(
   const gate = o.remoteGate === 'local' ? 'off' : 'auto'
   const args = [MERGE_BATCH_SCRIPT, branch, '--pin', `${branch}=${sha}`, '--base', o.base]
   args.push('--remote-gate', gate)
+  if (o.trainQueueFile !== null) args.push('--train-queue', o.trainQueueFile)
   args.push('--clear-red-lock-if', lockToken, '--json', ...(o.push ? ['--push'] : []))
   const r = await spawnGroup(process.execPath, args, {
     cwd: o.repo,

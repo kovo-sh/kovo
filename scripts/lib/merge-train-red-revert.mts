@@ -681,7 +681,8 @@ export async function defaultRedRevertDeps(
     sha: string,
     lockToken: string,
   ): Promise<LandingRow> => {
-    const io2 = { ...opts, env: io.env, abortSignal: io.abortSignal }
+    // The revert branch is built here, never ticketed: no queue claim to re-read before its publish.
+    const io2 = { ...opts, trainQueueFile: null, env: io.env, abortSignal: io.abortSignal }
     const g = await runWaivingMergeBatch(io2, branch, sha, lockToken)
     if (g.kind === 'reported')
       return { verdict: 'reported', status: g.row.status, sha: g.row.sha, note: g.row.note ?? '' }
