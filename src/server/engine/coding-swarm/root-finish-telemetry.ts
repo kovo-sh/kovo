@@ -30,6 +30,7 @@ import {
   opShapeOf,
   writeSiblingShapesOf,
   templateOf,
+  type WriteFootholdJoin,
 } from './route-write-siblings.ts'
 import type { RouteLedgerCoverage, RouteLedgerTally, RouteStrataGap } from './swarm-route-ledger.ts'
 import type { SwarmBoardEvent } from './swarm-board.ts'
@@ -220,9 +221,8 @@ const routeCoverageOpen = (f: RootFooterFacts): boolean =>
 const isWriteOp = (op: string): boolean => !isReplaySafeReadMethod(op.split(' ', 1)[0])
 
 /** A live-`2xx` GET and its discovered-but-unsent state-changing siblings, one `METHOD /template` per method. */
-export interface NoWriteSiblingRow {
+export interface NoWriteSiblingRow extends WriteFootholdJoin {
   readonly op: string
-  readonly unsentWriteSiblings: readonly string[]
 }
 
 /** `METHOD /template` rows whose method is not a replay-safe read (GET / HEAD / OPTIONS): `unprobed_write_routes`. */
@@ -473,9 +473,11 @@ export const noWriteSiblingOpsOf = (f: RouteLedgerCoverage): string[] =>
 
 /** Every live-`2xx` GET joined with its unsent write siblings (`no_write_sibling` rows, ledger order). */
 export const noWriteSiblingRowsOf = (f: RouteLedgerCoverage): NoWriteSiblingRow[] =>
-  f.routeStrataGaps.flatMap(g =>
-    g.kind === 'no_write_sibling' ? [{ op: g.op, unsentWriteSiblings: g.unsentWriteSiblings }] : [],
-  )
+  f.routeStrataGaps.flatMap(g => {
+    if (g.kind !== 'no_write_sibling') return []
+    const { kind: _kind, ...row } = g
+    return [row]
+  })
 
 /** Spec-less live-`2xx` id GETs no state-changing method was sent on (`observed_read_only_id_route` rows). */
 export const observedReadOnlyIdRoutesOf = (f: RouteLedgerCoverage): string[] =>
