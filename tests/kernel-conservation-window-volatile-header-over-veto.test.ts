@@ -14,7 +14,13 @@ import {
 } from '../src/server/kernel/oracles/family-3.ts'
 
 const BAL = '/api/v1/balance'
-const rec = (id: string, method: string, ts: number, balance: number, requestHeaders: Record<string, string>): HRec => ({
+const rec = (
+  id: string,
+  method: string,
+  ts: number,
+  balance: number,
+  requestHeaders: Record<string, string>,
+): HRec => ({
   id,
   origin: 'http://127.0.0.1',
   method,
@@ -77,6 +83,9 @@ describe('conservation window skips volatile transport headers (recall-beff58274
 
   test('FP pin: a repeated volatile header name has no single reading, fails closed', () => {
     const h = { authorization: 'Bearer tok-a', 'X-Request-Id': 'req-1', 'x-request-id': 'req-1' }
-    assert.equal(checkConservationWindow(window(h, h)), 'baseline_and_final_request_header_mismatch')
+    assert.equal(
+      checkConservationWindow(window(h, h)),
+      'baseline_and_final_request_header_mismatch',
+    )
   })
 })
