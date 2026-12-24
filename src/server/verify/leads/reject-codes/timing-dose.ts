@@ -20,7 +20,7 @@ const KERNEL = {
 } as const satisfies Record<string, NonRefutedRejectClass>
 
 /**
- * Settlement evidence gaps (`prove-timing-dose-settlement.ts`): the round carried no `timingDose` mint, or no exchange
+ * Settlement evidence gaps (`projector/builders/timing-dose.ts`): the round carried no `timingDose` mint, or no exchange
  * sent its handle, so the kernel never judged the claim. `inconclusive`, never `refuted` (bh-proof-9499a8723-12).
  */
 const HOST = {

@@ -64,7 +64,7 @@ test('without a configured login URL the browser login opens the app root', asyn
         ORIGIN,
         'local_lab',
         NO_SIGN_IN,
-        { issuedOn: () => [], withdraw: () => {} },
+        { issuedOn: () => [] },
         { kind: 'no_run' },
       ),
       /stop after the login URL is chosen/,

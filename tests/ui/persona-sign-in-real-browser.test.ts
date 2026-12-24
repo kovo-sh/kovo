@@ -176,7 +176,7 @@ async function signIn(page: string) {
     origin,
     'local_lab',
     SIGN_IN,
-    { issuedOn: () => [], withdraw: () => {} },
+    { issuedOn: () => [] },
     { kind: 'no_run' },
     undefined,
     null,

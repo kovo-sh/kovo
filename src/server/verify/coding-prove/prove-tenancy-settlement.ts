@@ -63,7 +63,11 @@ import { isSeedVictimMint } from './prove-mint-formats.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { rejectedSettlement, withObligationUnsat } from './prove-terminal-evidence.ts'
-import { canaryReflectedNote, secondaryFkModeNote } from './prove-request-targets.ts'
+import {
+  canaryReflectedNote,
+  isProtocolReadOverWriteMethod,
+  secondaryFkModeNote,
+} from './prove-request-targets.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import {
   inferPathTemplate,
@@ -404,7 +408,10 @@ async function settleTenancyCanary(
     const db = await settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled') return db.result
   }
-  // A refused read round whose prober earlier wrote an owner-returned id gets the write-operation FK steer.
+  // A refused read round whose prober earlier wrote an owner-returned id gets the write-operation FK steer. A protocol
+  // read over POST (a GraphQL `query`) is a read round by the decoder, never a write the FK steer misroutes.
+  if (!result.confirmed && mode === 'read' && isProtocolReadOverWriteMethod(probe))
+    core.onCounter?.('coding_prove.tenancy.protocol_read_round')
   const stray =
     result.confirmed || mutationMint
       ? ''

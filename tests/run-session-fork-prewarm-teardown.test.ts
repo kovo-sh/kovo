@@ -82,6 +82,7 @@ if (a[0] === 'inspect' && a.at(-1) === ID) {
   if (fmt === '{{json .}}')
     ok(JSON.stringify({
       Id: ID, Name: '/app-a-web-1', Image: 'sha256:' + 'a'.repeat(64),
+      State: { Status: 'running', Running: true },
       Config: { Env: ENV, Entrypoint: null, Cmd: ['node', 'server.js'], WorkingDir: '/', User: CFG.user },
       Mounts: [],
       NetworkSettings: { Ports: PORTS, Networks: { 'app-a_default': {} } },

@@ -590,6 +590,7 @@ function attachEngine(
       return JSON.stringify({
         Id: PRIMARY.id,
         Name: '/app-a-web-1',
+        State: { Status: 'running', Running: true },
         Image: `sha256:${'c'.repeat(64)}`,
         Config: {
           Env: [`DATABASE_URL=file:${dataDir}/app.db`],

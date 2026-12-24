@@ -24,7 +24,12 @@ import {
   sanitizeHeaders,
   sanitizeHeadersByOrigin,
 } from './vault-bundle.ts'
-import { readVerifiedSecretFile, readVerifiedSessionFile } from './vault-credential-files.ts'
+import {
+  readLegacyIssuedHeaderNeedles,
+  readVerifiedSecretFile,
+  readVerifiedSessionFile,
+} from './vault-credential-files.ts'
+import { rollHeaderCustody, selectorIssuedValues } from './vault-header-custody.ts'
 import { CUSTODY_MANIFEST } from './custody-manifest-schema.ts'
 import {
   bundleSecrets,
@@ -502,12 +507,21 @@ export function writePersonaSessionFile(
     for (const tok of existing.session.scrubTokens ?? []) addToken(tok)
     builder.addBundle('[session]', existing.session.bundle, 'heuristic_derived')
   }
+  // Issued values the overwritten file recorded, unless this sign-in shows them to be selectors.
+  const selectors = new Set(selectorIssuedValues(session))
+  for (const value of readLegacyIssuedHeaderNeedles(sessionPath))
+    if (!selectors.has(value)) builder.addRaw('[session]', value, 'heuristic_derived')
 
   addToken(session.value, session.headerType === 'cookie')
   for (const tok of session.scrubTokens ?? []) addToken(tok)
   const bundle = normalizePersonaBundle(session.bundle)
   builder.addBundle('[session]', bundle, 'heuristic_derived')
   const mergedScrub = builder.values()
+  // Qualified headers keep their tier across rotations: the shape gate above would drop a short retired token.
+  const headerCustody = rollHeaderCustody(existing?.session ?? null, {
+    ...(bundle ? { bundle } : {}),
+    ...(session.headerCustody ? { headerCustody: session.headerCustody } : {}),
+  })
 
   const payload: MintedPersonaSession = {
     headerType: session.headerType,
@@ -520,6 +534,7 @@ export function writePersonaSessionFile(
     // Login-capture custody: `readVerifiedSessionFile` -> `resolveRunPersonas` -> run custody facts read it back.
     ...(session.custodyManifest ? { custodyManifest: session.custodyManifest } : {}),
     ...(session.issuedHeaders ? { issuedHeaders: session.issuedHeaders } : {}),
+    ...(headerCustody ? { headerCustody } : {}),
     updatedAt: Date.now(),
   }
 
@@ -537,7 +552,10 @@ export function recordIssuedHeaders(
 ): void {
   const existing = readVerifiedSessionFile(sessionPath)
   if (existing) {
-    writePersonaSessionFile(sessionPath, { ...existing.session, issuedHeaders })
+    // The held session may have qualified a header on the same origin; that says nothing about these new values.
+    const values = Object.values(issuedHeaders).flatMap(headers => Object.values(headers))
+    const scrubTokens = [...(existing.session.scrubTokens ?? []), ...values]
+    writePersonaSessionFile(sessionPath, { ...existing.session, issuedHeaders, scrubTokens })
     return
   }
   ensureSessionDir(sessionPath)

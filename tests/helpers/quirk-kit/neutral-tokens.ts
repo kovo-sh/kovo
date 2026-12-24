@@ -109,10 +109,15 @@ export const NEUTRAL_TEMPLATE_TOKENS = {
 /** Closed GraphQL operation documents (variables carry every dynamic value). */
 export const NEUTRAL_GRAPHQL_DOCUMENTS = {
   readRecord: 'query ReadRecord($id: ID!) { record(id: $id) { id body } }',
+  readProjectRecord:
+    'query ReadProjectRecord($id: ID!) { project { record(id: $id) { id body } } }',
   updateRecord:
     'mutation UpdateRecord($id: ID!, $body: String!) { updateRecord(id: $id, body: $body) { id } }',
 } as const
 export type NeutralGraphqlDocument = keyof typeof NEUTRAL_GRAPHQL_DOCUMENTS
+
+/** Closed JSON-RPC 2.0 batch call names: the record read, and the public notice call batched beside it. */
+export const NEUTRAL_RPC_METHODS = { read: 'record.get', notice: 'notice.list' } as const
 
 /** Closed role ladder, most privileged first (a role's index is its rank: lower outranks higher). */
 export const NEUTRAL_ROLES = ['admin', 'member', 'viewer'] as const

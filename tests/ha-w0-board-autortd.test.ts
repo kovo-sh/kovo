@@ -195,6 +195,7 @@ describe('worker: auto refused-then-done receipts board like a --prove confirmat
       scratchDir,
       signal: new AbortController().signal,
       admitTurn: () => true,
+      admitsWork: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,

@@ -47,7 +47,7 @@ export const OOB_DIRECT_TARGET: OobTargetScope = { kind: 'direct' }
  * `custody_missing` (no broker custody over the probe token), or `drained` (the closed watch, every round callback in
  * host receipt order, and the round's final settlement).
  */
-type OobRoundDrain<W, S> =
+export type OobRoundDrain<W, S> =
   | {
       readonly kind: 'lab_unrelayed'
       readonly bases: readonly string[]

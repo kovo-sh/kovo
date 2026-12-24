@@ -13,7 +13,6 @@ import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
-  settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import {
@@ -31,7 +30,7 @@ import {
   classifyKernelRejectCode,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
-import { browserExecTestHost } from './helpers/browser-exec-causal-host.ts'
+import { browserExecTestHost, settleBrowserExecRound } from './helpers/browser-exec-causal-host.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const RUN_ID = 'run-host-stored-separation'

@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<5s, $0, council c80 S-A; P2-2B-Pre-1 causal cutover): `blind_exec_sentinel` settles end to end through the
  * REAL runtime (`createSeamScanRuntime` -> `CodingProveHost` -> `kovo.mint('blindExecChallenge')` -> broker -> loopback
- * wire -> `settleBlindExecSentinel` -> `prove-causal-blind-exec-producer.ts` -> `kernel.evaluateCausalProof`
+ * wire -> `preparations/blind-exec-sentinel.ts` -> its builder -> `prove-causal-blind-exec-producer.ts` -> `kernel.evaluateCausalProof`
  * `family: 'blind_exec'`), across both isolated proof rounds.
  *
  * The `127.0.0.1` fixture evaluates one toy template-expression shape (never arbitrary code) and writes the value into
@@ -23,9 +23,9 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { blindExecChallengesOf } from '../src/server/verify/coding-prove/prove-blind-exec-mints.ts'
-import { settleBlindExecSentinel } from '../src/server/verify/coding-prove/prove-blind-exec-settlement.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   nonAuthzMintLedgerOf,
@@ -265,7 +265,7 @@ async function directRound(tweak: { readonly resendA?: true } = {}) {
   send(state, c.exprB)
   if (tweak.resendA) send(state, c.exprA)
   writeFileSync(join(drop, 'k2'), `${B.evaluated}\n`)
-  const out = await settleBlindExecSentinel(core, state, {
+  const out = await settlePrepared(core, state, {
     oracle: 'blind_exec_sentinel',
     script: '',
   })
@@ -293,7 +293,7 @@ describe('direct blind_exec_sentinel settlement over real host mints', () => {
 
   it('an unavailable sentinel port fails closed before any mint is read', async () => {
     const core = hostCore({ kind: 'unavailable', reason: 'no_lab_mount' })
-    const out = await settleBlindExecSentinel(core, roundState(), {
+    const out = await settlePrepared(core, roundState(), {
       oracle: 'blind_exec_sentinel',
       script: '',
     })

@@ -322,7 +322,10 @@ function proberSourceReadOf(
     !owner ||
     probe.actorPersona === ANONYMOUS_PERSONA ||
     probe.actorPersona === owner.actorPersona ||
-    isBodilessReadMethod(probe.method.toUpperCase())
+    isBodilessReadMethod(probe.method.toUpperCase()) ||
+    // A multiplexed endpoint (`POST /graphql`, JSON-RPC) addresses no REST `<collection>/<id>` item: the guessed path
+    // reads nothing of the source, and a catch-all `200` on it would only taint round 2's run-wide handle custody.
+    decodedRequestOf(owner).transport !== 'rest'
   )
     return { kind: 'not_applicable' }
   const path = sourceItemPathOf(probe, owner)

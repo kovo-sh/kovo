@@ -46,13 +46,9 @@ export type UnprovenReason =
   | 'tenant_context'
   | 'identity_unread'
 
-export type SessionHeaderProof = {
-  /** Candidate names shown to be tenant context: no persona's credential on this origin. */
-  readonly context: ReadonlySet<string>
-} & (
+export type SessionHeaderProof =
   | { readonly kind: 'proven'; readonly headers: ReadonlyMap<string, string> }
   | { readonly kind: 'unproven'; readonly reason: UnprovenReason }
-)
 
 /** `401`, or a redirect to a login challenge (never a step-up, denial or picker page). */
 export function isAuthRefusal(status: number, headers: HeaderBag, url: string): boolean {
@@ -181,7 +177,7 @@ export async function proveSessionHeaders(input: {
   const witnesses = new Set([...candidates.witnesses, ...(verifyUrl === null ? [] : [verifyUrl])])
   const entries: readonly Entry[] = [...candidates.headers]
   if (!peers.some(({ headers }) => entries.some(([name]) => headers.has(name))))
-    return { kind: 'unproven', reason: 'no_peer', context }
+    return { kind: 'unproven', reason: 'no_peer' }
   const replayOn =
     (url: string) =>
     async (sent: readonly Entry[]): Promise<Answer> => {
@@ -227,16 +223,13 @@ export async function proveSessionHeaders(input: {
     const { credential, refused } = verdicts
     const admitted =
       credential.length === 0 && (await isBoundCredential(witness, refused)) ? refused : credential
-    // A token leaves the answer unchanged too where the page describes the selected tenant: a header is context only
-    // on a page that follows who is signed in.
-    if (admitted.length > 0) for (const [name] of verdicts.context) context.add(name)
     return admitted.length > 0 ? new Map(admitted) : 'identity_unread'
   }
   let reason: UnprovenReason = 'no_witness'
   for (const url of witnesses) {
     try {
       const decided = await decide(url)
-      if (typeof decided !== 'string') return { kind: 'proven', headers: decided, context }
+      if (typeof decided !== 'string') return { kind: 'proven', headers: decided }
       reason = decided
     } catch (error) {
       // A stopped sign-in stays stopped; any other failed replay proves nothing (the caller logs the reason).
@@ -244,5 +237,5 @@ export async function proveSessionHeaders(input: {
       reason = 'replay_failed'
     }
   }
-  return { kind: 'unproven', reason, context }
+  return { kind: 'unproven', reason }
 }

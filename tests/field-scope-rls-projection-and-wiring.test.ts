@@ -1,7 +1,7 @@
 // @kernel
 /**
  * W3B-1 `field_scope_rls`: alternate-surface projection, hidden-object (404) masks, cross-tenant `p_low`, and the
- * coding-prove wiring (registry route -> `settleRound` -> `prove-field-scope-settlement.ts` -> untouched kernel).
+ * coding-prove wiring (registry route -> `settleRound` -> `projector/builders/field-scope-rls.ts` -> untouched kernel).
  *
  * TP: an objectId-free projection (suggestion list, GraphQL stats) of the host-minted canary `c` on an operation
  * distinct from the canonical read, bracketed by same-media 404 / 403 masks; a named cross-tenant `p_low`.

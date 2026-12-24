@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it, type TestContext } from 'node:test'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import { remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
 import {
@@ -65,7 +66,7 @@ async function prove(t: TestContext, app: App, script: string, oracle = UNIVERSA
   })
   const rt = await createSeamScanRuntimeOnHost(
     { kind: 'shared', host },
-    { target: live.origin, personas: PERSONAS },
+    { target: live.origin, personas: PERSONAS, forkUniverse: remoteForkUniverse() },
   )
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({ oracle, script })
@@ -197,7 +198,7 @@ const RACE_TWINS = `
     after: read,
   })`
 
-/** A `serial_twin_race` proof over the in-process seam, whose run has no lab fork universe. */
+/** A `serial_twin_race` proof of a run bound to no lab ({@link remoteForkUniverse}). */
 const proveRace = (t: TestContext, app: App) => prove(t, app, RACE_TWINS, 'serial_twin_race')
 
 describe('twins without a fork universe', { concurrency: true }, () => {

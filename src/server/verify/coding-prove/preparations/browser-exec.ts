@@ -1,10 +1,11 @@
 /**
- * `browser_exec` route settlement (`layer: verify`): attested browser execution only
- * (`prove-browser-exec-settlement.ts`); an `xss_*` oracle never falls through to a weaker single-hop settlement. An
- * unconfirmed stored round is then re-armed by the stored-sink auto-armer (`auto-armer/families/stored-sink.ts`):
- * a `principal_b` render or a low-privilege replant on an isolated sub-round, adopted only on a kernel confirmation.
+ * Host preparation of `browser_exec` (`layer: verify`): the render sweep, live-witness and twin replays that seal the
+ * round's judged navigations (`prove-browser-exec-settlement.ts`); an `xss_*` oracle never falls through to a weaker
+ * single-hop settlement. A stored round the kernel would refuse is then re-armed by the stored-sink auto-armer
+ * (`auto-armer/families/stored-sink.ts`): a `principal_b` render or a low-privilege replant on an isolated sub-round,
+ * which the builder adopts only on a kernel confirmation.
  */
-import type { RouteSettle } from '../oracle-module-contract.ts'
+import type { ArmPrepare } from '../oracle-module-contract.ts'
 import {
   armStoredSink,
   planStoredSinkArm,
@@ -13,10 +14,11 @@ import {
 import {
   mintBrowserExecNonce,
   roundRenderSweepOf,
-  settleHostBrowserExecRound,
+  sealHostBrowserExecRound,
   sweptNavigationsOf,
 } from '../prove-browser-exec-settlement.ts'
 import { findHandlePlantingWrites } from '../prove-browser-planting-write.ts'
+import { settleSealedBrowserExec } from '../prove-causal-browser-exec-producer.ts'
 import { credentialFingerprintOf } from '../prove-host-core.ts'
 import { dispatchExchange } from '../prove-host-dispatch.ts'
 import { roundPersonasOf } from '../prove-host-persona-sessions.ts'
@@ -35,12 +37,17 @@ function committedNonceWriteOf(state: RoundState): RecordedProveExchange | null 
   return state.exchanges.findLast(e => planted.has(e.exchangeId)) ?? null
 }
 
-export const settle: RouteSettle = async ({ core, state, input }) => {
-  const rejected = await settleHostBrowserExecRound(core, state, input)
+export const prepare: ArmPrepare = async ({ core, state, input }) => {
+  const round = await sealHostBrowserExecRound(core, state, input)
+  // Plans the re-arm only: the pure kernel's reason on the sealed request. The builder's own evaluation is the round's
+  // verdict and its one KIS capture.
+  const expected = settleSealedBrowserExec(round, request =>
+    core.kernel.evaluateCausalProof(request),
+  )
   const write = committedNonceWriteOf(state)
   const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
   const plan = planStoredSinkArm({
-    rejectCode: rejected.confirmed ? null : rejected.reasonCode,
+    rejectCode: expected.confirmed ? null : expected.reasonCode,
     write,
     // Every run persona's seed markers are read (a cross-round persona's planted state is never replanted); only the
     // round's own personas are planned as actors.
@@ -57,19 +64,19 @@ export const settle: RouteSettle = async ({ core, state, input }) => {
       manualProbe: state.browserAttestations.some(r => r.roleTag === 'probe'),
     },
   })
-  return armStoredSink(state, plan, {
-    rejected,
+  const rearmed = await armStoredSink(state, plan, {
     write,
-    sweepAs: async (round, persona) => {
-      const sweep = roundRenderSweepOf(core, round)
+    sweepAs: async (parent, persona) => {
+      const sweep = roundRenderSweepOf(core, parent)
       // `principal_b` pinned to the planned persona; the parent round's pre-write twins pair its renders.
       return sweep.kind === 'bound'
-        ? sweptNavigationsOf(round, { ...sweep, personas: [persona] })
+        ? sweptNavigationsOf(parent, { ...sweep, personas: [persona] })
         : null
     },
-    settle: sub => settleHostBrowserExecRound(core, sub, input),
+    seal: sub => sealHostBrowserExecRound(core, sub, input),
     mintNonce: sub => mintBrowserExecNonce(sub, core.runId, Date.now()),
     dispatch: (sub, persona, req) => dispatchExchange(core, sub, persona, req),
     onCounter: name => core.onCounter?.(name),
   })
+  return { kind: 'browser_exec', round, rearmed }
 }

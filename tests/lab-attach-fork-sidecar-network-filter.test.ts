@@ -48,6 +48,7 @@ function engine(topology: Topology) {
       return JSON.stringify({
         Id: PRIMARY_ID,
         Name: '/app-a-web-1',
+        State: { Status: 'running', Running: true },
         Image: `sha256:${'d'.repeat(64)}`,
         Config: { Env: [], Cmd: ['node', 'server.js'], User: '0:0', WorkingDir: '/srv/app' },
         Mounts: [],

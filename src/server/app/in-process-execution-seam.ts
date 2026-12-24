@@ -61,6 +61,7 @@ import { releaseScopedBrowserForRun } from '../orchestration/browser-lifecycle.t
 import { disposePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import { disposeRunScope } from '../run-disposers.ts'
 import { noLabForkPort } from '../runtime/lab/lab-no-lab-fork-port.ts'
+import { isAttachableOrigin } from '../runtime/lab/target-log-reader.ts'
 import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
 import { privateModelProfiles, selectProfilePool } from '../runtime/llm/model-settings.ts'
 import { lookupRunTokenTelemetry, runLlmTelemetryCounters } from '../runtime/llm/token-telemetry.ts'
@@ -455,6 +456,26 @@ function cellFsSentinel(opts: InProcessExecutionSeamOptions): SeamFsSentinelBind
   return opts.fsSentinel ?? { kind: 'host_local_tmp', reason: 'in_process_cell_host_colocated' }
 }
 
+/**
+ * P5C: an in-process cell holds no LabRunner, so no fork universe (`kovo.fork` / `kovo.prove({ twins })` fail closed as
+ * `fork_unavailable`; a live session checks out the run's LabRunner forks). The rule of `runForkUniverseBinding`: only
+ * a remote target attests that it has no lab. A lab target (declared so, on loopback, or with a mounted sentinel) may
+ * well be forkable, just not by this cell, so nothing is attested and its live writes stay sealed.
+ */
+function cellForkUniverse(
+  opts: Pick<InProcessExecutionSeamOptions, 'environment' | 'target'>,
+  fsSentinel: SeamFsSentinelBinding,
+): V9Option7ExecutionSeam['v9ForkUniverse'] {
+  const reason = 'in_process_cell_no_lab_fork'
+  const labTarget =
+    opts.environment === 'local-lab' ||
+    isAttachableOrigin(opts.target) ||
+    fsSentinel.kind === 'mounted_lab'
+  return labTarget
+    ? { kind: 'unavailable', reason }
+    : { kind: 'no_lab', reason, forkability: noLabForkPort().forkability }
+}
+
 /** Seed templates as non-authoritative session routes on the target origin (fail fast on a malformed template). */
 function seedTemplateRoutes(
   templates: readonly RuntimeWireTemplate[],
@@ -616,13 +637,7 @@ export async function createInProcessExecutionSeam(
       v9FsSentinel: fsSentinel,
       // DJ-DBDIFF: an in-process cell holds no lab DB custody of its own (a live session binds the run's lab DBs).
       v9DbSnapshot: { kind: 'unavailable', reason: 'in_process_cell_no_lab_db' },
-      // P5C: an in-process cell holds no LabRunner, so no fork universe (`kovo.fork` / `kovo.prove({ twins })` fail closed as
-      // `fork_unavailable`) and its target attests that it has none; a live session checks out the run's LabRunner forks.
-      v9ForkUniverse: {
-        kind: 'no_lab',
-        reason: 'in_process_cell_no_lab_fork',
-        forkability: noLabForkPort().forkability,
-      },
+      v9ForkUniverse: cellForkUniverse(opts, fsSentinel),
       ...(seedRoutes.length > 0 ? { routes: [...(live.routes ?? []), ...seedRoutes] } : {}),
     }
     // Fail closed: the seam must resolve exactly the declared source mode (a white-box cell never runs black-box).

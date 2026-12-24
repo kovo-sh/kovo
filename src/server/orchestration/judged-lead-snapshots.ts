@@ -11,9 +11,10 @@
  *   judgment enters the capsule (raw wire facts only); the host wire gate (`checkTier2WireGate`) decides whether it
  *   can reach the attorney at all.
  * No kernel judged an `explore_unproved` read, so its capsule carries the run's own host-attested pollution as its reason
- * code (`runPollutionOf`): a sealed attempt carrying a grant / role change, or an authority flip (`authorityFlipsOf`) of
- * a persona or target of the capsule. A sealed capsule, whatever stage rejected it, takes the same flip scan over its
- * probe and restricting peers, and its own grant-window scan at the gate. The wire gate then abstains.
+ * code (`runPollutionOf`): a sealed attempt carrying a grant / role change that is not provably sent after the cited
+ * reads (`authorityTaintReaches`), or an authority flip (`authorityFlipsOf`) of a persona or target of the capsule. A
+ * sealed capsule, whatever stage rejected it, takes the same flip scan over its probe and restricting peers, and its own
+ * grant-window scan at the gate. The wire gate then abstains.
  * An unreadable capsule or a missing cited exchange resolves `null`: that lead stays Tier 3 Suspected.
  */
 import { BROKER_CUT_MARK_HEADER } from '../core/http/stream-horizon.ts'
@@ -23,12 +24,14 @@ import { tryParseJson } from '../verify/coding-prove/support/json-leaves.ts'
 import { alternateWitnessIdsOf } from '../verify/policy-corroboration/attorney-runner.ts'
 import {
   authorityFlipsOf,
-  authorityPollutionOf,
+  authorityTaintReaches,
   flipsReach,
   PERSONA_AUTHORITY_CHANGED,
   RUN_CAPSULE_UNREADABLE,
+  sealedAuthorityTaintOf,
   statePollutionOf,
   type AuthorityFlips,
+  type SealedAuthorityTaint,
 } from '../verify/policy-corroboration/state-pollution.ts'
 import {
   isSameOperation,
@@ -108,7 +111,7 @@ function exploreUnprovedSnapshotOf(
   lead: StoredVerificationLead,
   readExchange: (id: string) => StoredExchange | null,
   personaOf: (handle: string) => KisPersona,
-  runPollutionOf: (facts: readonly KisFact[]) => string | null,
+  runPollutionOf: (explore: KernelInputSnapshotV1) => string | null,
 ): KernelInputSnapshotV1 | null {
   const [probeId, ...witnessIds] = lead.exchangeIds
   if (probeId === undefined) return null
@@ -122,13 +125,12 @@ function exploreUnprovedSnapshotOf(
   const handles = [
     ...new Set(facts.flatMap(f => (f.actorPersona === null ? [] : [f.actorPersona]))),
   ]
-  const reasonCode = runPollutionOf(facts)
-  return {
+  const unscanned: KernelInputSnapshotV1 = {
     schemaVersion: 1,
     oracle: EXPLORE_UNPROVED,
     opId: null,
     outcome: 'rejected',
-    reasonCode,
+    reasonCode: null,
     failedStage: null,
     facts,
     personas: handles.map(personaOf),
@@ -143,11 +145,13 @@ function exploreUnprovedSnapshotOf(
     policyPremise: null,
     verdict: {
       confirmed: false,
-      reasonCode,
+      reasonCode: null,
       rejectedBy: null,
       reason: 'explore_unproved: no prove round sealed this operation',
     },
   }
+  const reasonCode = runPollutionOf(unscanned)
+  return { ...unscanned, reasonCode, verdict: { ...unscanned.verdict, reasonCode } }
 }
 
 /**
@@ -170,25 +174,26 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
   // The run's recorded exchange ids, read once on first explore use: an uncited / absent id resolves `null` (the lead
   // stays Tier 3), while a genuine store fault from `getExchange` still propagates (the pass settles `failed`).
   let recorded: ReadonlySet<string> | null = null
-  // The run's authority flips (every lead) and its sealed attempts' own pollution (explore leads), each read once.
+  // The run's authority flips (every lead) and its sealed attempts' own authority taints (explore leads), each read once.
   let flips: AuthorityFlips | null = null
-  let sealedCode: { readonly code: string | null } | null = null
-  const sealedPollution = (): string | null => {
-    for (const row of storage.listKernelInputSnapshots(runId)) {
+  let sealedTaints: readonly SealedAuthorityTaint[] | null = null
+  const readSealedTaints = (): SealedAuthorityTaint[] =>
+    storage.listKernelInputSnapshots(runId).flatMap(row => {
       reader ??= storage.createKisExchangeReader(runId)
       const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
-      const code = read.ok ? authorityPollutionOf(read.snapshot) : RUN_CAPSULE_UNREADABLE
-      if (code !== null) return code
-    }
-    return null
-  }
+      const taint: SealedAuthorityTaint | null = read.ok
+        ? sealedAuthorityTaintOf(read.snapshot)
+        : { kind: 'run_wide', code: RUN_CAPSULE_UNREADABLE }
+      return taint === null ? [] : [taint]
+    })
   const flipPollutionOf = (facts: readonly KisFact[]): string | null => {
     flips ??= authorityFlipsOf(storage.findingsRepo.listRunBrokerOriginRows(runId))
     return flipsReach(flips, facts) ? PERSONA_AUTHORITY_CHANGED : null
   }
-  const runPollutionOf = (facts: readonly KisFact[]): string | null => {
-    sealedCode ??= { code: sealedPollution() }
-    return sealedCode.code ?? flipPollutionOf(facts)
+  const runPollutionOf = (explore: KernelInputSnapshotV1): string | null => {
+    sealedTaints ??= readSealedTaints()
+    const taint = sealedTaints.find(t => authorityTaintReaches(t, explore))
+    return taint?.code ?? flipPollutionOf(explore.facts)
   }
   /** The sealed capsule, its reason code replaced by the run flip that reaches its probe or a credited peer denial. */
   const scanned = (snapshot: KernelInputSnapshotV1): KernelInputSnapshotV1 => {
@@ -234,7 +239,7 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
       json = null
       recorded = null
       flips = null
-      sealedCode = null
+      sealedTaints = null
     },
   }
 }

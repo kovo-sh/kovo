@@ -1,11 +1,12 @@
 /**
  * Whether a stack that names no database dials one that is only down for the moment (`layer: runtime`): a restarting or
- * recreated DB container is in no running listing, so "no database" is a standing fact only while every host the
- * stack's env dials is answered.
+ * recreated DB container is in no running listing, so "no database" is a standing fact only while every container of the
+ * primary's compose project is up and every host the stack's env dials is answered on a network its dialer is on.
  */
+import { posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { labelsOfDoc } from './lab-container-lifecycle.ts'
-import { dsnHosts, shortId } from './lab-db-anchor.ts'
+import { isUp, labelsOfDoc } from './lab-container-lifecycle.ts'
+import { readDsn, shortId } from './lab-db-anchor.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { composeProjectsOf } from './target-log-reader.ts'
@@ -17,38 +18,62 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 const asStrings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string' && s !== '') : []
 
+/** Docker's default network: it has no DNS that answers container names. */
+const DEFAULT_BRIDGE = 'bridge'
+
+/** DNS names compare case-insensitively. */
+const folded = (names: readonly string[]): Set<string> => new Set(names.map(n => n.toLowerCase()))
+
 interface ListedContainer {
   readonly id: string
-  /** Stopped, or between two restarts. */
-  readonly down: boolean
-  /** The stacks its labels put it in: its compose projects, and the Kovo run that booted it. */
-  readonly stacks: readonly string[]
-  /** Every name the engine answers for it while it is up: its own, its endpoints' and its compose service's. */
-  readonly names: readonly string[]
+  /** Its own name. */
+  readonly name: string
+  /** Running, and not between two restarts. */
+  readonly up: boolean
+  readonly composeProjects: readonly string[]
+  /** The Kovo run that booted it, if one did. */
+  readonly runs: readonly string[]
+  /** The names the engine attests its DNS answers for it on each network it is on (none on the default bridge). */
+  readonly networks: ReadonlyMap<string, ReadonlySet<string>>
   readonly env: readonly string[]
   /** The names its own `--add-host` entries answer without any container. */
-  readonly extraHosts: readonly string[]
+  readonly extraHosts: ReadonlySet<string>
+  /** Where its mounts are. */
+  readonly mounts: readonly string[]
+  /** Changes whenever it starts again. */
+  readonly incarnation: string
 }
 
 function listedContainer(doc: Record<string, unknown>): ListedContainer {
-  const { Id: id, Name: name } = doc
+  const { Id: id, Name: rawName } = doc
   if (typeof id !== 'string' || id === '')
     throw new Error('container engine: an inspected container has no Id')
-  const state = asRecord(doc.State)
+  const name = typeof rawName === 'string' ? rawName.replace('/', '') : ''
+  const up = isUp(doc)
   const labels = labelsOfDoc(doc)
-  const run = labels[LAB_LABELS.lab] === '1' ? asStrings([labels[LAB_LABELS.run]]) : []
-  const endpoints = Object.values(asRecord(asRecord(doc.NetworkSettings).Networks)).map(asRecord)
-  const own = typeof name === 'string' ? name.replace('/', '') : ''
+  const endpoints = Object.entries(asRecord(asRecord(doc.NetworkSettings).Networks))
   return {
     id,
-    down: state.Running === false || state.Restarting === true,
-    stacks: [...composeProjectsOf(labels).map(p => `compose ${p}`), ...run.map(r => `run ${r}`)],
-    names: [
-      ...asStrings([own, labels['com.docker.compose.service']]),
-      ...endpoints.flatMap(ep => [...asStrings(ep.Aliases), ...asStrings(ep.DNSNames)]),
-    ],
+    name: name === '' ? shortId(id) : name,
+    up,
+    composeProjects: composeProjectsOf(labels),
+    runs: labels[LAB_LABELS.lab] === '1' ? asStrings([labels[LAB_LABELS.run]]) : [],
+    networks: new Map(
+      endpoints.map(([key, raw]) => {
+        const { NetworkID, Aliases, DNSNames } = asRecord(raw)
+        const network = typeof NetworkID === 'string' && NetworkID !== '' ? NetworkID : key
+        const names = [...asStrings(Aliases), ...asStrings(DNSNames)]
+        return [network, folded(key === DEFAULT_BRIDGE ? [] : names)]
+      }),
+    ),
     env: asStrings(asRecord(doc.Config).Env),
-    extraHosts: asStrings(asRecord(doc.HostConfig).ExtraHosts).map(e => e.split(':')[0] ?? ''),
+    extraHosts: folded(
+      asStrings(asRecord(doc.HostConfig).ExtraHosts).map(e => e.split(':')[0] ?? ''),
+    ),
+    mounts: (Array.isArray(doc.Mounts) ? (doc.Mounts as unknown[]) : [])
+      .flatMap(m => asStrings([asRecord(m).Destination]))
+      .map(canonicalPath),
+    incarnation: JSON.stringify([id, up, asRecord(doc.State).StartedAt, doc.RestartCount]),
   }
 }
 
@@ -69,33 +94,80 @@ async function listAll(
     .map(line => listedContainer(asRecord(JSON.parse(line) as unknown)))
 }
 
+const sharesNetwork = (a: ListedContainer, b: ListedContainer): boolean =>
+  [...a.networks.keys()].some(network => b.networks.has(network))
+
+/** Whether a running container answers `host` on a network `dialer` is on. */
+const answers = (dialer: ListedContainer, host: string, listed: readonly ListedContainer[]) =>
+  listed.some(
+    c =>
+      c.up &&
+      [...c.networks].some(([network, names]) => dialer.networks.has(network) && names.has(host)),
+  )
+
+export type DsnHostSurvey =
+  /** The stack is moving: a container of it is down, or an env value may dial a host nothing answers (value-free `detail`). */
+  | { readonly kind: 'unheld'; readonly detail: string }
+  /**
+   * Everything is up and answered. `incarnations` names each start of the stack's containers and of every one beside
+   * them on a network: two equal surveys say that none of them was down in between.
+   */
+  | { readonly kind: 'held'; readonly incarnations: readonly string[] }
+
+/** `path` without a trailing slash, `/var/run` as the `/run` it links to. */
+function canonicalPath(path: string): string {
+  const normal = posix.normalize(path)
+  const bare = normal.length > 1 && normal.endsWith('/') ? normal.slice(0, -1) : normal
+  return bare === '/var/run' || bare.startsWith('/var/run/') ? bare.slice('/var'.length) : bare
+}
+
+/** What env `value` of `dialer` names that no running container is known to answer, or null. */
+function unheldBy(
+  dialer: ListedContainer,
+  value: string,
+  listed: readonly ListedContainer[],
+): string | null {
+  const reading = readDsn(value)
+  if (reading.kind === 'unread') return 'is no value the host can read every dialed host of'
+  if ([...reading.hosts].some(h => !dialer.extraHosts.has(h) && !answers(dialer, h, listed)))
+    return 'names a host no running container answers'
+  const mounted = reading.paths
+    .map(canonicalPath)
+    .some(path => dialer.mounts.some(dir => path === dir || path.startsWith(`${dir}/`)))
+  return mounted ? 'names a mounted path another container may serve a socket in' : null
+}
+
 /**
- * A host the stack of container `primaryId` dials that no running container answers for now, as a value-free detail, or
- * null. An env value names one when a stopped or restarting container goes by its host, or when it is a URL whose
- * authority is a single DNS label nothing goes by (only the engine's own DNS answers such a name, so its container is
- * being recreated). A host with a domain, or one the container's own `--add-host` answers, is no container.
+ * Whether the stack of container `primaryId` is up with every host it dials answered. No env value is presumed
+ * harmless: each host one names must be answered by a running container on a network of the dialer whose DNS answers
+ * names, or by the dialer's own `--add-host`; a path must be the container's own (a mount can hold another container's
+ * socket); and a value that cannot be read whole (`readDsn`) is a gap. So a plain word (`production`) or an external
+ * host leaves the stack `unheld` too: nothing tells it from the name of a database container that was removed.
  */
-export async function unheldDsnHost(
+export async function surveyDsnHosts(
   exec: Pick<DbPlantExecutor, 'run'>,
   primaryId: string,
   signal: AbortSignal,
-): Promise<string | null> {
+): Promise<DsnHostSurvey> {
   const listed = await listAll(exec, signal)
   const primary = listed.find(c => c.id === primaryId)
   if (primary === undefined) throw new Error(`container ${shortId(primaryId)} is not listed`)
-  const up = new Set(listed.flatMap(c => (c.down ? [] : c.names)))
-  const down = new Set(listed.flatMap(c => (c.down ? c.names : [])))
-  const stack = listed.filter(c => c === primary || c.stacks.some(s => primary.stacks.includes(s)))
-  for (const { id, env, extraHosts } of stack)
-    for (const entry of env) {
+  const inProject = (c: ListedContainer): boolean =>
+    c.composeProjects.some(p => primary.composeProjects.includes(p))
+  const stopped = listed.find(c => !c.up && (c === primary || inProject(c)))
+  if (stopped !== undefined)
+    return { kind: 'unheld', detail: `container ${stopped.name} of the stack is not up` }
+  const stack = listed.filter(
+    c => c === primary || inProject(c) || c.runs.some(r => primary.runs.includes(r)),
+  )
+  for (const dialer of stack)
+    for (const entry of dialer.env) {
       const eq = entry.indexOf('=')
-      const value = entry.slice(eq + 1)
-      for (const host of dsnHosts(value)) {
-        if (up.has(host) || extraHosts.includes(host)) continue
-        const engineName = value.includes('://') && !host.includes('.') && host !== 'localhost'
-        if (down.has(host) || engineName)
-          return `${entry.slice(0, eq)} of ${shortId(id)} names a host no running container answers`
-      }
+      const why = unheldBy(dialer, entry.slice(eq + 1), listed)
+      if (why === null) continue
+      const key = eq < 0 ? 'an env entry' : entry.slice(0, eq)
+      return { kind: 'unheld', detail: `${key} of ${shortId(dialer.id)} ${why}` }
     }
-  return null
+  const beside = listed.filter(c => stack.includes(c) || stack.some(s => sharesNetwork(s, c)))
+  return { kind: 'held', incarnations: beside.map(c => c.incarnation).sort() }
 }

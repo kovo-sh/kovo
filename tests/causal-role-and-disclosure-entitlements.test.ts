@@ -30,11 +30,9 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import {
-  SENSITIVE_DISCLOSURE_ORACLE,
-  settleSensitiveDisclosureCausal,
-  settleSensitiveDisclosureRound,
-} from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
+import { settleSensitiveDisclosureCausal } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
+import { SENSITIVE_DISCLOSURE_ORACLE } from '../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
+import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'https://app.example.test'
@@ -464,7 +462,7 @@ describe('@kernel C101 M2 host producer: 2-role disclosure custody', () => {
     const settle = async (steps: readonly Step[], tags: Readonly<Record<string, string>>) => {
       const r = round(steps, tags)
       r.state.bindings.params.set('fieldPath', '/memo')
-      return settleSensitiveDisclosureRound(r.core, r.state, {
+      return settlePrepared(r.core, r.state, {
         oracle: SENSITIVE_DISCLOSURE_ORACLE,
         script: '',
       })

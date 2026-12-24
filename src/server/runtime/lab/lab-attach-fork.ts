@@ -283,6 +283,7 @@ export class LabAttachForkRouter {
       label: 'lab attach fork',
       now: () => performance.now(),
       start: (runId, signal, meter) => this.#startRun(runId, signal, meter),
+      originOf: runId => this.#origins.get(runId),
       s0: deps.s0,
       exec: deps.exec,
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
@@ -372,14 +373,16 @@ export class LabAttachForkRouter {
     if (resolved.kind === 'unresolved') return attachUnresolvedFinding(exec, origin, signal)
     const template = await readAttachForkTemplate(exec, resolved.server, origin, signal)
     const bridgePeerIds = this.#bridgePeers.get(runId) ?? new Set<string>()
-    const discovery = await this.#deps.discover(origin, signal, bridgePeerIds)
+    const discover = () => this.#deps.discover(origin, signal, bridgePeerIds)
+    const discovery = await discover()
     if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
     const { primaryContainer: primary } = template
     const standing = (reason: PrimaryRefusal['reason']): Promise<RefusedFinding> =>
       standingOnPrimary(exec, { runId, primary, refusal: { proof: 'primary', reason }, signal })
     const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') {
-      if (selected.reason === 'no_lab_db') return noLabDbFinding(exec, { runId, primary, signal })
+      if (selected.reason === 'no_lab_db')
+        return noLabDbFinding(exec, { runId, primary, signal, rediscover: discover })
       const holders = discovery.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })
     }

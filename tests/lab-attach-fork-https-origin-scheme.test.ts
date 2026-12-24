@@ -79,6 +79,7 @@ async function forksOverTls(
     if (format === '{{json .}}')
       return JSON.stringify({
         ...{ Id: PRIMARY_ID, Name: '/app-a-web-1', Image: `sha256:${'c'.repeat(64)}`, Mounts: [] },
+        State: { Status: 'running', Running: true },
         Config: { Env: env, Cmd: ['/server'], User: '1000:1000' },
         NetworkSettings: { Ports: portsOn('8443'), Networks: { 'app-a_backend': {} } },
       })

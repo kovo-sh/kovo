@@ -17,8 +17,6 @@ import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
-  settleBrowserExecRound,
-  settleBrowserExecRoundWithRenderSweep,
   type BrowserExecRenderSweep,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { inertMintOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
@@ -32,7 +30,12 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
+import {
+  browserExecTestHost,
+  sealedLoad,
+  settleBrowserExecRoundWithRenderSweep,
+  settleBrowserExecRound,
+} from './helpers/browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 

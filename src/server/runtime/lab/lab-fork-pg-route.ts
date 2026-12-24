@@ -216,7 +216,8 @@ async function surveyForkIsolation(
   if (lost.length === 0) return { kind: 'admitted', peers: here.bridgeable }
   const detail = `its bridge cannot carry ${lost.join(', ')}`
   if (unattested.length > 0) return unsettled('fork_peers_unattested', detail)
-  const refusal = { proof: 'peers', reason: 'fork_peers_unreachable', found: unreachable } as const
+  const claim = { reason: 'fork_peers_unreachable', found: unreachable } as const
+  const refusal = { proof: 'peers', claims: [claim] } as const
   return { kind: 'refused', refusal, detail }
 }
 
@@ -357,19 +358,22 @@ function shareRefusal(share: LiveMountShare): ForkIsolationRefusal | null {
         refusal:
           share.via === 'own_mount'
             ? { proof: 'primary', reason: 'engine_unforkable' }
-            : { proof: 'peers', reason: 'engine_unforkable', found: share.holders },
+            : { proof: 'peers', claims: [{ reason: 'engine_unforkable', found: share.holders }] },
         detail: share.detail,
       }
     case 'shared': {
       const detail = 'it shares a socket dir or a writable mount with a live container'
-      return {
-        kind: 'refused',
-        refusal:
-          share.via === 'socket_dir'
-            ? { proof: 'primary', reason: 'live_mount_shared' }
-            : { proof: 'peers', reason: 'live_mount_shared', found: share.sharers },
-        detail,
-      }
+      if (share.via === 'socket_dir')
+        return {
+          kind: 'refused',
+          refusal: { proof: 'primary', reason: 'live_mount_shared' },
+          detail,
+        }
+      const { sharers, unattestable } = share
+      const shared = { reason: 'live_mount_shared', found: sharers } as const
+      const unplaced = { reason: 'engine_unforkable', found: unattestable } as const
+      const claims = unattestable.length > 0 ? ([shared, unplaced] as const) : ([shared] as const)
+      return { kind: 'refused', refusal: { proof: 'peers', claims }, detail }
     }
     default:
       return assertNever(share)

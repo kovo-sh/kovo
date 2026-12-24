@@ -325,7 +325,6 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
           r.persona, r.config, r.email, r.password, r.targetOrigin, r.plaintext, r.signIn,
           projectSignInPeers({
             storage, projectId, persona: r.persona, identifier: r.email, custody: this.custody,
-            onWithdrawn: (handle, session) => void this.sessions.rotate(handle, session, runId),
           }),
           runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId },
           r.signal, r.tenantId, r.persist, r.afterSignIn,

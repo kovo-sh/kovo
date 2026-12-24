@@ -22,7 +22,7 @@ import {
 
 const PROVE = new URL('../src/server/verify/coding-prove/', import.meta.url)
 const HINT_MODULES = [
-  'prove-field-scope-settlement.ts',
+  'projector/builders/field-scope-rls.ts',
   'prove-secondary-fk-settlement.ts',
   'prove-missing-auth-read-settlement.ts',
   'prove-canaryless-write-settlement.ts',

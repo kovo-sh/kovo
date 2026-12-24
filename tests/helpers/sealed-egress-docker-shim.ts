@@ -43,10 +43,19 @@ export interface ShimContainer {
   readonly lifecycle: ShimLifecycle
   readonly env: readonly string[]
   readonly mounts: readonly ShimMount[]
-  readonly ports: readonly { readonly container: number; readonly host: number }[]
+  /** `hostIp`: the host address it is published on (`127.0.0.1` when omitted). */
+  readonly ports: readonly {
+    readonly container: number
+    readonly host: number
+    readonly hostIp?: string
+  }[]
+  /** The one network it is on instead of the topology's (another project's own). */
+  readonly ownNetwork?: string
+  /** When its current start began; another value is another start. */
+  readonly startedAt?: string
 }
 
-/** The engine's containers, all joined to `network`; each of `moreNetworks` holds the containers it names by id. */
+/** The engine's containers, joined to `network` unless one names its `ownNetwork`; each of `moreNetworks` holds the containers it names by id. */
 export interface ShimTopology {
   readonly network: string
   readonly moreNetworks: readonly { readonly name: string; readonly members: readonly string[] }[]
@@ -105,10 +114,13 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
   const { network } = topology
   const aliases = c.lifecycle.kind === 'one_off' ? [c.name] : [c.name, c.service]
   const bindings = Object.fromEntries(
-    c.ports.map(p => [`${p.container}/tcp`, [{ HostIp: '127.0.0.1', HostPort: String(p.host) }]]),
+    c.ports.map(p => [
+      `${p.container}/tcp`,
+      [{ HostIp: p.hostIp ?? '127.0.0.1', HostPort: String(p.host) }],
+    ]),
   )
   const joined = [
-    network,
+    c.ownNetwork ?? network,
     ...topology.moreNetworks.flatMap(n => (n.members.includes(c.id) ? [n.name] : [])),
   ]
   return {
@@ -117,7 +129,7 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
     Image: `sha256:${c.id}`,
     State: {
       ...{ Status: c.state, Running: running || restarting, Restarting: restarting },
-      ...{ ExitCode: 0, Pid: 0 },
+      ...{ ExitCode: 0, Pid: 0, StartedAt: c.startedAt ?? '2026-01-01T00:00:00Z' },
     },
     Config: { Image: c.image, Env: c.env, Labels: labelsOf(c), User: '1000:1000' },
     HostConfig: {
@@ -150,7 +162,10 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
 /** Network `ref` (a name or an id); only a running container is a member the engine lists. */
 function networkDoc(ref: string, topology: ShimTopology): Doc | undefined {
   const { network, containers, moreNetworks } = topology
-  const networks = [{ name: network, members: containers.map(c => c.id) }, ...moreNetworks]
+  const networks = [
+    { name: network, members: containers.flatMap(c => (c.ownNetwork ? [] : [c.id])) },
+    ...moreNetworks,
+  ]
   const found = networks.find(({ name }) => ref === name || ref === networkIdOf(name))
   if (found === undefined) return undefined
   return {
@@ -212,7 +227,7 @@ function matchesFilter(c: ShimContainer, filter: string, { network }: ShimTopolo
     case 'label':
       return Object.entries(labelsOf(c)).some(([k, v]) => value === k || value === `${k}=${v}`)
     case 'network':
-      return value === network || value === networkIdOf(network)
+      return [c.ownNetwork ?? network].some(on => value === on || value === networkIdOf(on))
     case 'publish':
       return c.ports.some(p => value === String(p.host) || value === `${p.host}/tcp`)
     case 'volume':

@@ -71,6 +71,7 @@ import {
 } from './run-artifacts.ts'
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { SessionShell } from './session-shell.ts'
+import { workerExploreAdmission } from './worker-explore-admission.ts'
 import { WorkerTurnShape } from './worker-turn-shape.ts'
 import { FRESH_ROOT_FOOTER, type RootFooterDeltaState } from './root-finish-telemetry.ts'
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
@@ -176,6 +177,8 @@ export interface MinimalWorkerOptions {
   readonly signal: AbortSignal
   /** Shared turn admission: `false` once the run's USD / turn budget refuses another LLM turn. */
   readonly admitTurn: () => boolean
+  /** The run stop gate's pure admission read (`RunStopGate.admits()`): `false` from its first trip on; never trips. */
+  readonly admitsWork: () => boolean
   /** Resolved model-profile context window in tokens (`resolveProfileContextWindow`); drives the overflow guard. */
   readonly contextWindow: number
   /** Registered window-scaled in-context bound for one tool result (`resolveToolOutputMaxBytes`). */
@@ -596,7 +599,7 @@ class MinimalCodingWorker {
         script,
         archive,
         ...(a.args ? { args: a.args } : {}),
-        autoMatrix: { kind: 'off', reason: 'agent_explore_round' }, // the agent proves itself
+        autoMatrix: workerExploreAdmission(this.o), // each auto-matrix proof row: session abort + run stop gate
       })
     } catch (err) {
       this.counter('kovo_run.error')

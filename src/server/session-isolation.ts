@@ -218,6 +218,13 @@ export function cloneWorkerPersona(
     get scrubTokens(): string[] | undefined {
       return livePoolSession()?.scrubTokens ?? base.scrubTokens
     },
+    // Needle custody of session headers: a clone redacts what its pool session does.
+    get headerCustody(): MintedPersonaSession['headerCustody'] {
+      return (livePoolSession() ?? base).headerCustody
+    },
+    get issuedHeaders(): MintedPersonaSession['issuedHeaders'] {
+      return (livePoolSession() ?? base).issuedHeaders
+    },
     get updatedAt(): number | undefined {
       return livePoolSession()?.updatedAt ?? base.updatedAt
     },

@@ -173,7 +173,8 @@ describe('live projector settlement', () => {
 describe('projector settlement structure', () => {
   it('both arms left the route settlement index and settle synchronously', () => {
     const core = testProveHostCore()
-    for (const [arm, settle] of Object.entries(GENERATED_PROJECTOR_SETTLEMENTS)) {
+    const { file_boundary, signed_url_upload_policy } = GENERATED_PROJECTOR_SETTLEMENTS
+    for (const [arm, settle] of Object.entries({ file_boundary, signed_url_upload_policy })) {
       assert.equal(Object.hasOwn(GENERATED_ROUTE_SETTLEMENTS, arm), false, arm)
       const state = { round: 1, mints: new Map(), exchanges: [], seq: 1 } as unknown as RoundState
       const out = settle({ core, state, input: { oracle: arm, script: '' } })

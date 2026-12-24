@@ -221,6 +221,7 @@ async function runScriptedWorker(
     scratchDir,
     signal: new AbortController().signal,
     admitTurn: () => true,
+    admitsWork: () => true,
     contextWindow: 32_000,
     toolOutputMaxBytes: 16_384,
     budgetUsd: 50,

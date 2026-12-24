@@ -306,6 +306,7 @@ async function admit(input: {
     if (argv[0] === 'inspect' && argv.at(-1) === PRIMARY.id)
       return JSON.stringify({
         ...{ Id: PRIMARY.id, Name: `/${PRIMARY.name}` },
+        State: { Status: 'running', Running: true },
         Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: UPLOADS.target, RW: true }],
       })
     if (argv[0] === 'inspect')

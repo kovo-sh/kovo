@@ -100,10 +100,10 @@ export type ExploreAutoMatrixWitness =
 
 /**
  * Whether the run seam may start the two-round proof of an explore round's pending auto-matrix rows. `gated`: the
- * engine's run stop gate (deadline + USD budget + abort) is consulted before EACH row; a refused row stays `pending`
- * (unswept, replayable). `ungated`: a direct test / harness caller with no engine stop gate. `off`: an agent's own
- * explore round (DJBLH S2a): the seam sweeps nothing and the outcome carries no `autoMatrix` rows at all, so the agent
- * reads only its own round (it proves a differential itself with `kovo-run --prove`).
+ * engine's stop facts (deadline + USD budget + abort) are consulted before EACH row, for the Turn-0 floor's rounds and a
+ * swarm session's own `kovo-run` explore alike; a refused row stays `pending` (unswept, replayable). `ungated`: a direct
+ * test / harness caller with no engine stop gate. `off`: a caller that wants the bare round: the seam sweeps nothing and
+ * the outcome carries no `autoMatrix` rows at all.
  */
 export type ExploreAutoMatrixAdmission =
   | { readonly kind: 'gated'; readonly admit: () => boolean }

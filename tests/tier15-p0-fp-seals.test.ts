@@ -32,6 +32,10 @@ import {
   releaseRepoIntake,
   verifyCitedSpans,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import {
+  authorityTaintReaches,
+  sealedAuthorityTaintOf,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
@@ -578,6 +582,100 @@ test('F8b: an explore read is never argued past a mid-run grant or role change',
     ]),
     'ok',
   )
+})
+
+test('F8c: a sealed attempt taints an explore read unless every write of it was provably sent after the read', () => {
+  const [PROBE_AT, PEER_AT] = [
+    { sentOrder: 1, doneOrder: 4 },
+    { sentOrder: 5, doneOrder: 8 },
+  ]
+  const read = (id: string, who: string, status: number, at: Partial<KisFact>): KisFact =>
+    fact(id, who, 'GET', '/api/projects/7', status, { id: 7 }, at)
+  const explore = capsule(
+    [read('x-probe', 'member_a', 200, {}), read('x-peer', 'member_a2', 403, {})],
+    {
+      oracle: 'explore_unproved',
+      claims: { probe: 'x-probe', controls: ['x-peer'] },
+    },
+  )
+  const READS = [
+    read('x-probe', 'member_a', 200, PROBE_AT),
+    read('x-peer', 'member_a2', 403, PEER_AT),
+  ]
+  const ROUND = fact(
+    'probe',
+    'member_b',
+    'GET',
+    '/api/notes/1',
+    200,
+    { id: 1 },
+    { sentOrder: 90, doneOrder: 92 },
+  )
+  const taints = (
+    facts: readonly KisFact[],
+    reason: string,
+    reasonCode = 'intervening_share_or_grant',
+  ): boolean => {
+    const sealed = capsule([ROUND, ...facts], { reasonCode })
+    const taint = sealedAuthorityTaintOf({ ...sealed, verdict: { ...sealed.verdict, reason } })
+    return taint !== null && authorityTaintReaches(taint, explore)
+  }
+  const write = (
+    method: string,
+    path: string,
+    at: Partial<KisFact>,
+    extra: Partial<KisFact> = {},
+  ): KisFact => fact('w', 'owner_a', method, path, 200, { done: 'yes' }, { ...at, ...extra })
+  const AFTER = { sentOrder: 11, doneOrder: 12 }
+  for (const [method, path] of [
+    ['PATCH', '/api/users/3'],
+    ['POST', '/api/teams'],
+    ['POST', '/users'],
+    ['PUT', '/roles/3/permissions'],
+  ] as const)
+    for (const [code, reason] of [
+      ['intervening_share_or_grant', 'share/grant w'],
+      ['intervening_role_mutation', 'intervening w'],
+    ] as const) {
+      const at = (stamps: Partial<KisFact>, reads = READS): boolean =>
+        taints([...reads, write(method, path, stamps)], reason, code)
+      const name = `${method} ${path} ${code}`
+      assert.equal(at(AFTER), false, `${name}: sent after both reads`)
+      assert.equal(at({ sentOrder: -3, doneOrder: 0 }), true, `${name}: before the probe`)
+      assert.equal(at({ sentOrder: 3, doneOrder: 12 }), true, `${name}: in flight with the probe`)
+      assert.equal(at({ sentOrder: 5, doneOrder: 6 }), true, `${name}: before the peer denial`)
+      assert.equal(at({ seq: 99 }), true, `${name}: completion order proves nothing`)
+      assert.equal(at(AFTER, READS.slice(0, 1)), true, `${name}: a read the attempt never sealed`)
+    }
+  const late = write('POST', '/api/teams', AFTER)
+  const early = { sentOrder: -3, doneOrder: 0 }
+  // The kernel cites its first hit only: another early write beside it still taints, as does a veto citing nothing.
+  const second = { ...write('PATCH', '/api/users/3', early), exchangeId: 'w2' }
+  assert.equal(taints([...READS, late, second], 'share/grant w'), true)
+  assert.equal(taints([...READS, late], 'share/grant'), true)
+  // The host attests one shared state plane: another origin is no isolation.
+  const foreign = write('POST', '/api/teams', early, { origin: 'http://api.app-a.test' })
+  assert.equal(taints([...READS, foreign], 'share/grant w'), true)
+
+  // A handle overlap is about the attempt's own probe, unless its issuer overlaps the explore read or cannot be read.
+  const HANDLE = 'probe carries a victim-issued handle from w'
+  const issuer = (body: unknown, over: Partial<KisFact> = {}): KisFact =>
+    fact('w', 'owner_b', 'GET', '/', 404, body, { ...early, ...over })
+  assert.equal(
+    taints([...READS, issuer({ ref: 'zq81' }), { ...late, exchangeId: 'w2' }], HANDLE),
+    false,
+  )
+  assert.equal(taints([...READS, issuer({ ref: 'zq81' })], 'share/grant w'), true, 'a cited grant')
+  assert.equal(taints([...READS, issuer({ ref: 7 })], HANDLE), true, 'it returns the probed id')
+  assert.equal(taints([...READS, issuer({ to: 'member_a' })], HANDLE), true, 'it names the actor')
+  assert.equal(taints([...READS, issuer(undefined)], HANDLE), true, 'an unread response')
+  assert.equal(
+    taints([...READS, issuer({ ref: 'zq81' }), second], HANDLE),
+    true,
+    'an early role change',
+  )
+  const redeem = issuer({ ref: 'zq81' }, { path: '/invitations/zq81', status: 200 })
+  assert.equal(taints([...READS, redeem], HANDLE), true, 'a redemption read is a grant')
 })
 
 /** A one-commit repo pinned at intake, holding `files`. */

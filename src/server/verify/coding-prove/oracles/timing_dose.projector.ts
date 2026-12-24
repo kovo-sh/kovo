@@ -8,7 +8,12 @@ import { evaluateTimingDose } from '../../../kernel/index.ts'
 import type { TimingDoseInput } from '../../../kernel/oracles/timing-dose.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
-export const projector = defineGraphProjector<'timing_dose', TimingDoseInput>({
+export const projector = defineGraphProjector<
+  'timing_dose',
+  TimingDoseInput,
+  never,
+  ReturnType<typeof evaluateTimingDose>
+>({
   family: 'timing_dose',
   inputs: { mechanism: 'required', baselineCarrier: 'required', trials: 'required' },
   pointers: {},

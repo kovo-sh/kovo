@@ -44,7 +44,6 @@ async function prove(
   return {
     replays,
     headers: proof.kind === 'proven' ? Object.fromEntries(proof.headers) : proof.reason,
-    context: [...proof.context],
   }
 }
 
@@ -85,11 +84,9 @@ test('a vulnerable X-Org-Id swap whose answer names the other account is never a
     const app = vulnerable(describe)
     const org = await prove(app, OWN, PEER, ['/api/org'])
     assert.equal(org.headers, 'identity_unread', name)
-    assert.deepEqual(org.context, [], `${name}: the org page says nothing about the session either`)
     // The page that answers for the caller still decides, after the org page.
     const both = await prove(app, OWN, PEER, ['/api/org', '/api/me'])
     assert.deepEqual(both.headers, { 'x-session': OWN['x-session'] }, name)
-    assert.deepEqual(both.context, ['x-org-id'], name)
     // The selector as the only header the sign-in issued.
     const lone: App = (headers, path) => app({ ...headers, 'x-session': 'tk-ada-5Hq2' }, path)
     const [own, peer] = [{ 'x-org-id': 'org-7f3a' }, { 'x-org-id': 'org-9c1e' }]

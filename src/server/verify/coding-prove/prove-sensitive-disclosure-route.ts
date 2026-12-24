@@ -1,8 +1,8 @@
 /**
  * PGT-E5: the `sensitive_disclosure` prove route (`layer: verify`). It maps a finished round's role-tagged recorded arms
  * and its claimed JSON paths (`kovo.bind({ params })` / `--args`) onto a `SensitiveDisclosureCausalSpec`, records the
- * anonymous control of every exposure through the shared host control spine, and settles through
- * `settleSensitiveDisclosureCausal` -> `kernel.evaluateCausalProof` (the only verdict source; relayed verbatim).
+ * anonymous control of every exposure through the shared host control spine and binds the citation to its custody. The
+ * verdict is `projector/disclosure-settlement.ts` -> `kernel.evaluateCausalProof` (the only source; relayed verbatim).
  *  - `secret_mint`: the first `lowBefore`, `plant` and `exposure` arms; param `fieldPath`; optionally (C101 M2, a
  *    2-role tenant) the first `served` (the owner's) and `withheld` (the viewer's) reads of ONE exact request after
  *    the plant, tagged together or not at all.
@@ -10,42 +10,34 @@
  *    equal counts); params `privilegedEntityPath`, `privilegedFieldPath`, `exposureEntityPath`, `exposureFieldPath`.
  * Every producer miss is a typed host reject naming its unarmed reason; the host never judges a status or a body.
  */
-import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import {
-  visibilityDenialArms,
-  type CausalProofFacadeResult,
-  type SensitiveDisclosureCausalRequest,
-} from '../../kernel/index.ts'
-import { assertNever } from '../../run-status.ts'
+import type { ProjectorSettlementContext } from './oracle-module-contract.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
-import { evaluateCausalProofWithKis } from './prove-causal-authz-settlement.ts'
 import {
   bindSensitiveDisclosureSpec,
-  buildSensitiveDisclosureCausalRequest,
   type DisclosureCodecPath,
   type DisclosureTargetIds,
   type SensitiveDisclosureCausalSpec,
-  type SensitiveDisclosureUnarmedReason,
 } from './prove-causal-disclosure-producer.ts'
-import { causalMissRejection } from './prove-causal-veto.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { roundFactExchanges } from './prove-fact-exchange-views.ts'
-import { oracleModeContractsOf, resolveOracleRoute } from './prove-oracle-routing.ts'
+import { oracleModeContractsOf } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
-import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-types.ts'
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { contractRoleSlotGap } from './prove-role-arity.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
+import {
+  evaluateBoundDisclosure,
+  SENSITIVE_DISCLOSURE_ORACLE,
+  type PreparedDisclosure,
+  type SensitiveDisclosureCausalSettlement,
+} from './projector/disclosure-settlement.ts'
 
-/** The route's canonical name (it rides the `field_scope_rls` settlement kind, dispatched by name). */
-export const SENSITIVE_DISCLOSURE_ORACLE = 'sensitive_disclosure'
 const ORACLE = SENSITIVE_DISCLOSURE_ORACLE
 const SECRET_MINT = 'secret_mint'
 const PROJECTION = 'projection_differential'
@@ -173,130 +165,53 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
   }
 }
 
-/** `sensitive_disclosure` -> `settleSensitiveDisclosureCausal` -> `kernel.evaluateCausalProof`, relayed verbatim. */
-export async function settleSensitiveDisclosureRound(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): Promise<RoundExecutionResult> {
+/**
+ * Everything a `sensitive_disclosure` round needs from the wire before it settles: its claim, the anonymous replay of
+ * every exposure, and the citation's host binding (which may send one third-tenant control).
+ */
+export async function prepareSensitiveDisclosure({
+  core,
+  state,
+  input,
+}: ProjectorSettlementContext): Promise<PreparedDisclosure> {
+  const settled = (result: RoundExecutionResult): PreparedDisclosure => ({
+    kind: 'settled',
+    result,
+  })
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const mode = input.mode ?? SECRET_MINT
   if (mode !== SECRET_MINT && mode !== PROJECTION)
-    return rejectedSettlement(
-      pathTemplate,
-      'missing_disclosure_claim',
-      `Name the mode: ${SECRET_MINT} or ${PROJECTION}.`,
+    return settled(
+      rejectedSettlement(
+        pathTemplate,
+        'missing_disclosure_claim',
+        `Name the mode: ${SECRET_MINT} or ${PROJECTION}.`,
+      ),
     )
   const claim = claimOf(core, state, mode)
   if (claim.kind === 'gap')
-    return withRejectFacts(
-      rejectedSettlement(pathTemplate, claim.reasonCode, claim.hint),
-      claim.reasonCode === 'missing_witness_role'
-        ? contractRoleSlotGap(
-            core.personaMap.keys(),
-            state.exchanges,
-            oracleModeContractsOf(ORACLE, mode),
-            mode === PROJECTION ? PROJECTION_MIN_ARMS : {},
-          )
-        : null,
+    return settled(
+      withRejectFacts(
+        rejectedSettlement(pathTemplate, claim.reasonCode, claim.hint),
+        claim.reasonCode === 'missing_witness_role'
+          ? contractRoleSlotGap(
+              core.personaMap.keys(),
+              state.exchanges,
+              oracleModeContractsOf(ORACLE, mode),
+              mode === PROJECTION ? PROJECTION_MIN_ARMS : {},
+            )
+          : null,
+      ),
     )
   // The producer cites each exposure's latest anonymous replay after the owner arm (the host records it here).
   for (const exposure of claim.exposures) await armPlannedAnonReplay(core, state, input, exposure)
-  const settled = await settleSensitiveDisclosureCausal(core, state, claim.spec)
-  const probePath = normalizePathTemplate(claim.exposures[0]!.path)
-  if (settled.kind === 'unarmed')
-    return withRejectFacts(
-      rejectedSettlement(
-        probePath,
-        'causal_disclosure_unarmed',
-        `Host custody could not arm the disclosure: ${settled.reason.kind}.`,
-        `causal_disclosure_unarmed.${settled.reason.kind}`,
-      ),
-      unarmedControlGapOf(settled.reason),
-    )
-  const { result, request } = settled
-  if (!result.ok) return causalMissRejection(probePath, result)
-  return confirmedSettlement(result.verdict, probePath, result.verdict.reason, {
-    oracle: ORACLE,
+  return {
+    kind: 'claimed',
     mode,
-    vulnClass: resolveOracleRoute(ORACLE)?.kernelVulnClass,
-    exchangeIds: citedArmsOf(request),
-  })
-}
-
-/** Every arm the settled request cites (boundary + disclosure; `otherWrites` are uncited context). */
-export function citedArmsOf(request: SensitiveDisclosureCausalRequest): readonly string[] {
-  const { boundary, disclosure: d } = request
-  const [c, e] = [boundary.control, boundary.entitlement]
-  const parties =
-    e.kind === 'outranked_peer_denied'
-      ? [e.victim, ...visibilityDenialArms(e.peer).all, e.actorScopeTwinDenial]
-      : c.kind === 'same_request_withheld' && e.kind === 'role_withheld_projection'
-        ? [e.victim, c.served, c.withheld]
-        : c.kind === 'peer_denied' && e.kind === 'victim_tenancy'
-          ? [e.victim, c.ctrl]
-          : [boundary.probe]
-  const effect =
-    d.kind === 'secret_mint'
-      ? [d.lowBefore, d.plant, d.exposure, d.anonControl]
-      : d.targets.flatMap(t => [t.privileged, t.lowBefore, t.exposure, t.anonControl])
-  return [...new Set([...parties, ...effect])]
-}
-
-/** Stable counter label of an unarmed reason. */
-function unarmedReasonLabel(r: SensitiveDisclosureUnarmedReason): string {
-  switch (r.kind) {
-    case 'victim_tenancy_unattested':
-    case 'third_tenant_control_missing':
-      return `${r.kind}.${r.reason}`
-    case 'arm_unrecorded':
-    case 'viewer_anonymous':
-    case 'secret_mint_unbound':
-    case 'secret_mint_ambiguous':
-    case 'outranked_peer_denial_missing':
-    case 'withheld_pair_untagged':
-    case 'anon_control_missing':
-      return r.kind
-    default: {
-      const unreachable: never = r
-      throw new TypeError(`unknown disclosure unarmed reason ${JSON.stringify(unreachable)}`)
-    }
+    exposurePath: claim.exposures[0]!.path,
+    bound: await bindSensitiveDisclosureSpec(core, state, claim.spec),
   }
 }
-
-/**
- * The missing control leg behind an unarmed disclosure (`null`: the host could not arm it for another reason): the
- * exposure's anonymous replay, or the boundary's control (outranked-peer denial / served-withheld pair).
- */
-export function unarmedControlGapOf(
-  reason: SensitiveDisclosureUnarmedReason,
-): RoundRejectFacts | null {
-  switch (reason.kind) {
-    case 'anon_control_missing':
-      return { kind: 'control_or_budget_gap', gap: { gap: 'missing_leg', leg: 'anon' } }
-    case 'outranked_peer_denial_missing':
-    case 'withheld_pair_untagged':
-    case 'third_tenant_control_missing':
-      return { kind: 'control_or_budget_gap', gap: { gap: 'missing_leg', leg: 'control' } }
-    case 'arm_unrecorded':
-    case 'viewer_anonymous':
-    case 'secret_mint_unbound':
-    case 'secret_mint_ambiguous':
-    case 'victim_tenancy_unattested':
-      return null
-    default:
-      return assertNever(reason, 'SensitiveDisclosureUnarmedReason')
-  }
-}
-
-/** The causal settlement of an authorized-read disclosure: a typed producer miss, or the kernel's evaluation. */
-type SensitiveDisclosureCausalSettlement =
-  | { readonly kind: 'unarmed'; readonly reason: SensitiveDisclosureUnarmedReason }
-  | {
-      readonly kind: 'evaluated'
-      readonly request: SensitiveDisclosureCausalRequest
-      readonly result: CausalProofFacadeResult
-    }
 
 /**
  * PGT-E2: settle an authorized-read `sensitive_disclosure` (`secret_mint` / `projection_differential` across an
@@ -309,22 +224,5 @@ export async function settleSensitiveDisclosureCausal(
   state: RoundState,
   spec: SensitiveDisclosureCausalSpec,
 ): Promise<SensitiveDisclosureCausalSettlement> {
-  const bound = await bindSensitiveDisclosureSpec(core, state, spec)
-  if (bound.kind === 'unarmed') {
-    core.onCounter?.(
-      `coding_prove.sensitive_disclosure.causal_unarmed.${unarmedReasonLabel(bound.reason)}`,
-    )
-    return bound
-  }
-  const request = buildSensitiveDisclosureCausalRequest(
-    bound.binding,
-    roundFactExchanges(core, state),
-  )
-  const result = evaluateCausalProofWithKis(core, request)
-  core.onCounter?.(
-    result.ok
-      ? 'coding_prove.sensitive_disclosure.causal_confirmed'
-      : `coding_prove.sensitive_disclosure.causal_rejected.${result.rejectCode}`,
-  )
-  return { kind: 'evaluated', request, result }
+  return evaluateBoundDisclosure(core, state, await bindSensitiveDisclosureSpec(core, state, spec))
 }

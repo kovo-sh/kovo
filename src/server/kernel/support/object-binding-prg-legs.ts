@@ -473,6 +473,36 @@ export function prgStartIds(c: PrgSealedCase): readonly string[] {
   return src === null ? [] : [siteId(src.page)]
 }
 
+/**
+ * FL-ANCHOR-ID: the owner readback `x` of the node's page also references ANOTHER object at the node's own path slot
+ * (`/entries/<other>` on the page of `/entries/<node>`): the page lists sibling records, so the canary it renders may
+ * sit on any of them, never provably on the node (an unrelated `303 Location` landing on a board / listing page). Fail
+ * closed: an unreadable body, an undecidable attribute plane, an unparsable reference, or a reference path carrying a
+ * character reference (`&`: its raw and decoded spellings differ) or an undecodable escape.
+ */
+function listsSibling(view: BindingView, x: BindingExchange, page: PrgPage, id: string): boolean {
+  const body = responseTextOf(view, x)
+  const from = URL.parse(x.request.target, x.origin)
+  if (body.kind !== 'text' || from === null) return true
+  const plane = decodeHtmlAttrPlane(body.text)
+  if (plane.kind === 'undecidable') return true
+  const prefix = page.segments.slice(0, page.index)
+  return plane.attrs.some(a => {
+    if (!URL_ATTRS.has(a.name)) return false
+    if (a.value.split('#', 1)[0]!.split('?', 1)[0]!.includes('&')) return true
+    const url = URL.parse(a.value.trim(), from)
+    if (url === null) return true
+    if (url.origin !== from.origin) return false
+    const segs = requestPathSegments(url.pathname)
+    return (
+      segs === null ||
+      (segs.length > page.index &&
+        sameSegments(segs.slice(0, page.index), prefix) &&
+        segs[page.index] !== id)
+    )
+  })
+}
+
 /** The PRG-created node with its owner lineage and anchoring readback (legacy `prgCreatedObject`). */
 function prgCreated(c: PrgLegCase, mint: BindingExchange): CustodiedPrg | PrgRefusal | null {
   const src = prgSource(c, mint)
@@ -484,14 +514,18 @@ function prgCreated(c: PrgLegCase, mint: BindingExchange): CustodiedPrg | PrgRef
   )
     return 'unattested_create'
   const id = siteId(page)
+  const own = (x: BindingExchange): boolean => !listsSibling(c.view, x, page, id)
   const at =
-    src.at ??
-    reads.find(x => idAddressedPage(pathOf(x) ?? [], page, id)) ??
-    reads.find(x => {
-      const segs = pathOf(x)
-      const route = segs !== null && sameSegments(segs, page.segments.slice(0, page.index))
-      return route && selectorKey(pkFact(x), pkFact(x), id, planes) !== null
-    })
+    src.at !== null
+      ? own(src.at)
+        ? src.at
+        : undefined
+      : (reads.find(x => idAddressedPage(pathOf(x) ?? [], page, id) && own(x)) ??
+        reads.find(x => {
+          const segs = pathOf(x)
+          const route = segs !== null && sameSegments(segs, page.segments.slice(0, page.index))
+          return route && selectorKey(pkFact(x), pkFact(x), id, planes) !== null && own(x)
+        }))
   if (at === undefined) return 'no_owner_readback'
   const foreign = c.ledger.some(
     e =>

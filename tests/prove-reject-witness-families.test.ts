@@ -21,7 +21,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
 import { ExploreReplayLedger } from '../src/server/verify/coding-prove/wire-replay-matrix.ts'
-import { settleFieldScopeRls } from '../src/server/verify/coding-prove/prove-field-scope-settlement.ts'
+import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import { settleHandleSquat } from '../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
 import { oracleModeContractsOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { PROTOCOL_STATE_CONTRACTS } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
@@ -46,7 +46,7 @@ import {
   roundRoleSlotGap,
 } from '../src/server/verify/coding-prove/prove-role-arity.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { unarmedControlGapOf } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
+import { unarmedControlGapOf } from '../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
 import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import { settleXffRateLimitRound } from '../src/server/verify/coding-prove/prove-xff-ratelimit-route.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
@@ -175,7 +175,7 @@ describe('role_slot_gap', () => {
     const [mode] = oracleModeContractsOf('field_scope_rls', 'differential_mask')
     assert.deepEqual(mode?.requiredRoles, ['baseline', 'probe'])
     assert.deepEqual(mode?.optionalRoles, ['victimSetup', 'beforeRead', 'afterRead'])
-    const out = await settleFieldScopeRls(core, roundState([ex('probe'), ex('alice')]), {
+    const out = await settlePrepared(core, roundState([ex('probe'), ex('alice')]), {
       oracle: 'field_scope_rls',
       script: '',
     })

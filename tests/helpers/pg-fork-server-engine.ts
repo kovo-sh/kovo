@@ -43,6 +43,7 @@ export interface PgForkEnginePrimary {
 const primaryDoc = ({ id, name, mountArgs }: PgForkEnginePrimary): Record<string, unknown> => ({
   Id: id,
   Name: `/${name}`,
+  State: { Status: 'running', Running: true },
   Mounts: readableMountsOfArgs(mountArgs).map(m => ({
     ...(m.kind === 'volume'
       ? { Type: 'volume', Name: m.name }

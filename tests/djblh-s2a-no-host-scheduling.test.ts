@@ -8,8 +8,8 @@
  *   (b) `spawn_worker` offers no lens and no mode: a bare `{ area, brief }` spawn launches a full Script API worker;
  *   (c) every kernel-settled unconfirmed prove appends one `outcome: 'rejected'` raw fact line beside the
  *       `outcome: 'confirmed'` rows of `/kovo-shared/confirmed-findings.jsonl`;
- *   (d) an agent's own explore round asks the seam for no auto-matrix sweep (`{ kind: 'off' }`) and the seam drops the
- *       rows of such a round.
+ *   (d) an agent's own explore round admits each auto-matrix proof through its live stop facts (`{ kind: 'gated' }`:
+ *       abort, operator deadline, USD budget), and the seam still drops the rows of an `off` round.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -321,10 +321,12 @@ function scriptedLlm(): SwarmLlmPort {
   }
 }
 
-describe('(d) worker-explore auto_matrix is off', () => {
-  it('the worker loop asks the seam for { kind: off } on its own explore round', async () => {
+describe('(d) worker-explore auto_matrix is gated on the session stop facts', () => {
+  it('admits a row only while the session is live and the run stop gate admits new work', async () => {
     const explores: KernelExploreInput[] = []
     const llm = scriptedLlm()
+    const ac = new AbortController()
+    let gateAdmits = true // the run stop gate's pure `admits()` read (any trip, spent USD, passed deadline)
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
       allowedOrigins: [TARGET],
@@ -366,14 +368,24 @@ describe('(d) worker-explore auto_matrix is off', () => {
       target: TARGET,
       sessionId: 's-w1',
       scratchDir: join(tempDir('worker'), 'w1'),
-      signal: new AbortController().signal,
+      signal: ac.signal,
       admitTurn: () => true,
+      admitsWork: () => gateAdmits,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,
+      deadlineMs: () => null,
     })
     assert.equal(explores.length, 1)
-    assert.deepEqual(explores[0]!.autoMatrix, { kind: 'off', reason: 'agent_explore_round' })
+    const admission = explores[0]!.autoMatrix
+    assert.ok(admission.kind === 'gated')
+    assert.equal(admission.admit(), true, 'live session, the run gate admits')
+    gateAdmits = false
+    assert.equal(admission.admit(), false, 'the run stop gate refuses new work')
+    gateAdmits = true
+    assert.equal(admission.admit(), true, 'the gate is re-read per row')
+    ac.abort()
+    assert.equal(admission.admit(), false, 'aborted')
     assert.equal(board.confirmedCount, 0)
     board.dispose()
   })

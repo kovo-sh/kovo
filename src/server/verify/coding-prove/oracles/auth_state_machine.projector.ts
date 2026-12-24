@@ -8,7 +8,12 @@ import { evaluateAuthStateMachineOracle } from '../../../kernel/index.ts'
 import type { AuthStateMachineInput } from '../../../kernel/oracles/auth-state-machine.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
-export const projector = defineGraphProjector<'auth_state_machine', AuthStateMachineInput>({
+export const projector = defineGraphProjector<
+  'auth_state_machine',
+  AuthStateMachineInput,
+  never,
+  ReturnType<typeof evaluateAuthStateMachineOracle>
+>({
   family: 'auth_state_machine',
   inputs: { graph: 'required', claim: 'required' },
   pointers: {},

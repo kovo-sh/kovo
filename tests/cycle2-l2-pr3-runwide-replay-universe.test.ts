@@ -114,6 +114,7 @@ describe('run-wide <worker>:r<N> replay', () => {
       scratchDir: join(dir, workerId),
       signal: new AbortController().signal,
       admitTurn: () => true,
+      admitsWork: () => true,
       contextWindow: 200_000,
       toolOutputMaxBytes: 65_536,
     })

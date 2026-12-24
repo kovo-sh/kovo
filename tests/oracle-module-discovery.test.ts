@@ -47,6 +47,8 @@ import type {
 } from '../src/server/verify/coding-prove/auto-armer/types.ts'
 import type {
   ArmSettlementTable,
+  PreparedSettlementContext,
+  ArmPreparationIndex,
   ProjectorSettlementIndex,
   RouteSettlementContext,
 } from '../src/server/verify/coding-prove/oracle-module-contract.ts'
@@ -61,6 +63,7 @@ const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const GEN = join(REPO, 'scripts', 'gen-oracle-module-index.mts')
 const ORACLES_REL = 'src/server/verify/coding-prove/oracles'
 const BUILDERS_REL = 'src/server/verify/coding-prove/projector/builders'
+const PREPARATIONS_REL = 'src/server/verify/coding-prove/preparations'
 const SPECS_REL = `${ORACLES_REL}/generated-oracle-specs.ts`
 const SETTLEMENTS_REL = `${ORACLES_REL}/generated-oracle-settlements.ts`
 const PROJECTORS_REL = `${ORACLES_REL}/generated-oracle-projectors.ts`
@@ -78,6 +81,7 @@ const ROUTE_ROW_DEPS = [
   // protocol decoder (the probe's read / write semantics) and the kernel's tenant / peer-tier leaves.
   'prove-sealed-round-facts.ts',
   'prove-probe-owners.ts',
+  'prove-exported-artifact-ledger-arms.ts',
   '../../protocol',
   '../../core',
   '../../kernel/support',
@@ -136,7 +140,7 @@ function tempRoot(t: TestContext, extra: readonly string[] = []): string {
   const root = mkdtempSync(join(tmpdir(), 'oracle-modules-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   cpSync(join(REPO, ORACLES_REL), join(root, ORACLES_REL), { recursive: true })
-  for (const rel of [BUILDERS_REL, ...ROUTE_ROW_DEPS, ...extra]) {
+  for (const rel of [BUILDERS_REL, PREPARATIONS_REL, ...ROUTE_ROW_DEPS, ...extra]) {
     mkdirSync(dirname(join(root, rel)), { recursive: true })
     cpSync(join(REPO, rel), join(root, rel), { recursive: true })
   }
@@ -149,7 +153,8 @@ function tempRoot(t: TestContext, extra: readonly string[] = []): string {
  * modules (a real route settlement's runtime closure lives outside the copied oracles tree).
  */
 function stripRouteSettlements(root: string): void {
-  rmSync(join(root, BUILDERS_REL), { recursive: true, force: true })
+  for (const rel of [BUILDERS_REL, PREPARATIONS_REL])
+    rmSync(join(root, rel), { recursive: true, force: true })
   const dir = join(root, ORACLES_REL)
   const flat = (name: string) => name.endsWith('.settle.ts') || name.endsWith('.variant.ts')
   const companions = new Set(
@@ -329,7 +334,8 @@ describe('oracle route index', () => {
     const table: ArmedSettlementTable<Promise<unknown>> = armRouteSettlements<Promise<unknown>>(
       index,
       async () => ({ unrouted: true }),
-      async (settle, plan) => settle({ plan } as unknown as RouteSettlementContext),
+      async (settle, plan) =>
+        settle({ plan } as unknown as RouteSettlementContext & PreparedSettlementContext),
       name => counted.push(name),
     )
     const plan = (arm: SettlementArm) =>
@@ -372,6 +378,34 @@ describe('oracle route index', () => {
       `${BUILDERS_REL}/no_settle.ts: expected exactly one top-level \`export const settle\`, found 0`,
       `${BUILDERS_REL}/notes.md: not a file named`,
       "route settlement key 'timing_dose' is claimed by both timing-dose.settle.ts and timing-dose.ts",
+    ])
+      assert.ok(bad.stderr.includes(want), bad.stderr)
+  })
+
+  it('auto-registers a host preparation; a bad one or one no builder settles fails closed', async t => {
+    const root = tempRoot(t)
+    stripRouteSettlements(root)
+    const put = (dir: string, name: string, text: string): void => {
+      mkdirSync(join(root, dir), { recursive: true })
+      writeFileSync(join(root, dir, name), text)
+    }
+    const prepare = "export const prepare = async () => ({ kind: 'transcript' })\n"
+    put(BUILDERS_REL, 'timing-dose.ts', "export const settle = () => ({ marker: 'pure' })\n")
+    put(PREPARATIONS_REL, 'timing-dose.ts', prepare)
+    assert.equal((await runGen(['--root', root, '--write'])).status, 0)
+    const { GENERATED_ARM_PREPARATIONS: index } = (await import(
+      pathToFileURL(join(root, SETTLEMENTS_REL)).href
+    )) as { GENERATED_ARM_PREPARATIONS: ArmPreparationIndex }
+    assert.deepEqual(Object.keys(index), ['timing_dose'])
+    put(PREPARATIONS_REL, 'timing_dose.ts', prepare)
+    put(PREPARATIONS_REL, 'orphan-arm.ts', prepare)
+    put(PREPARATIONS_REL, 'no_prepare.ts', 'export const x = 1\n')
+    const bad = await runGen(['--root', root, '--check'])
+    assert.equal(bad.status, 1)
+    for (const want of [
+      `${PREPARATIONS_REL}/no_prepare.ts: expected exactly one top-level \`export const prepare\`, found 0`,
+      `${PREPARATIONS_REL}/orphan-arm.ts: no projector builder settles the arm 'orphan_arm'`,
+      "preparation key 'timing_dose' is claimed by both timing-dose.ts and timing_dose.ts",
     ])
       assert.ok(bad.stderr.includes(want), bad.stderr)
   })

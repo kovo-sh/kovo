@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import { settleFieldScopeRls } from '../src/server/verify/coding-prove/prove-field-scope-settlement.ts'
+import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
@@ -62,7 +62,7 @@ const roundState = (cliArgs: Record<string, unknown>): RoundState =>
 
 test('field_scope_rls: a membership witness param never routes to a hollow membership settlement', async () => {
   const args = { witness: { kind: 'membership', objectIds: ['o1', 'o2'] } }
-  const out = await settleFieldScopeRls(core, roundState(args), {
+  const out = await settlePrepared(core, roundState(args), {
     oracle: 'field_scope_rls',
     script: '',
   })
@@ -73,7 +73,7 @@ test('field_scope_rls: a membership witness param never routes to a hollow membe
 })
 
 test('field_scope_rls: a malformed witness param is not advertised as a membership hint', async () => {
-  const out = await settleFieldScopeRls(core, roundState({ witness: 'x' }), {
+  const out = await settlePrepared(core, roundState({ witness: 'x' }), {
     oracle: 'field_scope_rls',
     script: '',
   })

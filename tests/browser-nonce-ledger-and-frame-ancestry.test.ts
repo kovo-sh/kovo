@@ -24,7 +24,6 @@ import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
-  settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -36,7 +35,7 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { callLongBinding, FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
-import { browserExecTestHost } from './helpers/browser-exec-causal-host.ts'
+import { browserExecTestHost, settleBrowserExecRound } from './helpers/browser-exec-causal-host.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const RUN_ID = 'run-nonce-ledger'

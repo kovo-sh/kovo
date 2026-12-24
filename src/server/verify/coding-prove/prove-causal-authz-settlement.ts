@@ -313,7 +313,8 @@ export function otherLedgerWrites(
 export type CausalKisCore = Pick<ProveHostCore, 'kernel' | 'kernelSnapshots' | 'onCounter'>
 
 /**
- * C95-S1E: the ONE live `kernel.evaluateCausalProof` call site. Every evaluation, confirmed AND rejected, hands its exact
+ * C95-S1E: the ONE verdict-bearing live `kernel.evaluateCausalProof` call site (`preparations/browser-exec.ts` reads the
+ * pure kernel once more, only to plan a re-arm). Every evaluation, confirmed AND rejected, hands its exact
  * request + result to the run's KIS tap (a replayable `schemaVersion: 2` capsule); the tap never alters the verdict.
  */
 export function evaluateCausalProofWithKis(

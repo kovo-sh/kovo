@@ -51,7 +51,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S1-11 [core] Call Kovo by its absolute path in this session. «`~/.kovo/bin/kovo`» «`$HOME\.kovo\bin\kovo.cmd`»
 - S1-12 [core] User-terminal lines already fit the user's shell; relay them verbatim. «already fit the user's shell» «relay them verbatim»
 - S1-13 [ref:troubleshooting] What the user sees during install. «"installed Kovo CLI"»
-- S1-14 [core] An install that skipped newer commits is a typed warning; update when the images are out. «`install_behind`»
+- S1-14 [core] An install that skipped newer commits is a typed warning, shown once: mention it once and carry on. «`install_behind`» «mention it to the user once and carry on» «`data.install.updateCommand`»
 
 ## Remote machine (SSH) key
 

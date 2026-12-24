@@ -156,8 +156,9 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/items/' + id }) });
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))
-    assert.match(out.hint ?? '', /sent by persona org_b, not the setup owner org_a/)
+    // FL-ANCHOR-ID: org_b's reads never bind the setup; the host's own org_a `Location` readback
+    // (`prove-prg-owner-readback.ts`) does, so the round reaches the kernel, whose handle veto names org_b's reads.
+    assert.equal(out.reasonCode, 'intervening_share_or_grant', JSON.stringify(out))
     assert.doesNotMatch(out.hint ?? '', /2xx API\/REST\/AJAX/)
   })
 })

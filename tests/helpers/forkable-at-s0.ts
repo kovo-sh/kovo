@@ -7,6 +7,7 @@ import type {
   StandingTopologyByReason,
   StandingUnforkableReason,
 } from '../../src/server/core/ports/target-forkability.ts'
+import { noLabForkPort } from '../../src/server/runtime/lab/lab-no-lab-fork-port.ts'
 import {
   attestS0Forkability,
   checkoutFaultOf,
@@ -31,6 +32,14 @@ const attest = (finding: S0Finding, signal: AbortSignal): Promise<S0Reading> =>
 /** A target attested forkable. */
 export const forkableAtS0 = (signal: AbortSignal): Promise<S0Reading> =>
   attest({ kind: 'forkable' }, signal)
+
+/** The fork universe of a run on a remote target: attested to have no lab, so its twins run live. */
+export const remoteForkUniverse = () =>
+  ({
+    kind: 'no_lab',
+    reason: 'test_remote_target',
+    forkability: noLabForkPort().forkability,
+  }) as const
 
 const service = (composeService: string, digit: string): AttestedStandingContainer => ({
   containerId: digit.repeat(64),

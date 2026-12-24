@@ -34,7 +34,8 @@ import {
   timingDoseSchedulePlan,
   timingDoseUnitFloor,
 } from '../src/server/verify/coding-prove/prove-timing-dose-budget.ts'
-import { settleTimingDose } from '../src/server/verify/coding-prove/prove-timing-dose-settlement.ts'
+import { settle as settleTimingDose } from '../src/server/verify/coding-prove/projector/builders/timing-dose.ts'
+import { collectTimingDoseTrials } from '../src/server/verify/coding-prove/prove-timing-dose-settlement.ts'
 import {
   ProveHttpTransportError,
   settlementTransportRejection,
@@ -208,9 +209,9 @@ async function settle(budgetMs: number, replayFor: (seconds: number) => Promise<
   state.exchanges.push(exchange(state, `abc' AND SLEEP(${handle})-- `, [handle]))
   let sent = 0
   try {
-    const out = await settleTimingDose(
+    const input = { oracle: 'timing_dose', mode: 'mysql_sleep', script: '' } as never
+    const collection = await collectTimingDoseTrials(
       state,
-      { oracle: 'timing_dose', mode: 'mysql_sleep', script: '' } as never,
       async (src, swaps) => {
         sent += 1
         let q = src.query['q']!
@@ -226,6 +227,12 @@ async function settle(budgetMs: number, replayFor: (seconds: number) => Promise<
       budgetMs,
       undefined,
     )
+    const out = settleTimingDose({
+      core,
+      state,
+      input,
+      prepared: { kind: 'timing_dose', collection },
+    })
     return { out, sent }
   } finally {
     for (const cleanup of state.deferred) cleanup()
