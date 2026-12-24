@@ -71,6 +71,7 @@ import {
 } from './verdict.ts'
 import { projectSourceCase, sourceReviewerSystemPromptOf } from './source-only-case.ts'
 import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
+import type { FactScope } from './verdict-facts-shared.ts'
 import {
   settleSourceEvidencedVerdict,
   type SettledSourceEvidence,
@@ -390,11 +391,11 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
         return assertNever(entry, 'ReviewIntake')
     }
   }
-  const system = sourceReviewerSystemPromptOf(network)
   const sources = sourceCases.map((sourceCase): SourceBrief => {
     const offer: VerdictOffer = { labels: labelsOf(draw), ...sourceCase.premise }
     const { caseFile, probe } = projectSourceCase(sourceCase, { secrets, draw, personaLabelOf })
     const leadId = sourceCase.subject.sourceLeadRef
+    const system = sourceReviewerSystemPromptOf(network, offer.scope)
     const verdictTool = submitVerdictTool(offer)
     return {
       kind: 'source_only',
@@ -443,6 +444,7 @@ async function checkSpanClaims(
   pass: Tier2JudgedPass,
   check: Extract<SpanClaimCheck, { kind: 'model' }>,
   review: SpanClaimReview,
+  scope: FactScope,
   reply: DefenseAttorneyReply,
   verified: readonly CitedSpan[],
   probe: SpanClaimProbe | null,
@@ -452,6 +454,7 @@ async function checkSpanClaims(
     return await check.verify(
       {
         review,
+        scope,
         violationCase: reply.violationCase,
         steelmanDefense: reply.steelmanDefense,
         platformGlobalAuthority: reply.platformGlobalAuthority,
@@ -498,7 +501,16 @@ async function judge(
     const review: SpanClaimReview = { kind: 'sealed_effect' }
     const { reply } = outcome
     const spans = settled.citedSpans
-    const finding = await checkSpanClaims(pass, spanClaims, review, reply, spans, probe, postRun)
+    const finding = await checkSpanClaims(
+      pass,
+      spanClaims,
+      review,
+      brief.scope,
+      reply,
+      spans,
+      probe,
+      postRun,
+    )
     count(finding)
     if (finding.kind !== 'consistent')
       verdict = {
@@ -556,7 +568,16 @@ async function reviewSource(
     const review: SpanClaimReview = { kind: 'source_only', operation }
     const { reply } = replied
     const { verified } = gap
-    const finding = await checkSpanClaims(pass, spanClaims, review, reply, verified, probe, postRun)
+    const finding = await checkSpanClaims(
+      pass,
+      spanClaims,
+      review,
+      brief.scope,
+      reply,
+      verified,
+      probe,
+      postRun,
+    )
     count(finding)
     return finding
   }

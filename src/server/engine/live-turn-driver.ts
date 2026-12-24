@@ -20,6 +20,7 @@ import {
   BudgetExceededError, classifyProviderFailure, ProviderFailureError, providerPool,
 } from '../runtime/llm/provider.ts'
 import { defaultTransportRetryBaseMs, noProviderTestSeams, type ProviderTestSeams } from '../runtime/llm/provider-core-options.ts'
+import { toolChoiceOptionOf } from '../runtime/llm/forced-tool-choice.ts'
 import { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
 import type { Run, Store } from '../store.ts'
 import { createKvPrefixGuard, type KvPrefixTelemetry } from './live-turn-kv-prefix.ts'
@@ -341,7 +342,10 @@ async function runCandidateAttempt(
     tally.bump(LLM_REPLAY_PARTS_PRESERVED_COUNTER, replay.partsPreserved)
     tally.bump(LLM_REPLAY_ARGS_WIRE_COERCED_COUNTER, replay.argsWireCoerced)
     const activeTools = option7ActiveTools(req.toolNames, deps.tools)
-    const stream = models.stream(model, { systemPrompt, messages: piMessages, ...(activeTools.length > 0 ? { tools: activeTools } : {}) }, { sessionId: sessionKey, signal: attemptSignal })
+    const stream = models.stream(model, { systemPrompt, messages: piMessages, ...(activeTools.length > 0 ? { tools: activeTools } : {}) }, {
+      sessionId: sessionKey, signal: attemptSignal,
+      ...(activeTools.length > 0 ? toolChoiceOptionOf(candidate.protocol, req.toolChoice ?? 'auto') : {}),
+    })
     for await (const ev of stream) {
       const type = (ev as { type?: unknown }).type
       if (!attempt.live && type !== 'start' && type !== 'error' && type !== 'done') attempt.live = true

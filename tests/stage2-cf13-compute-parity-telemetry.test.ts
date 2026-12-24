@@ -186,7 +186,7 @@ describe('resolveBooleanPairArms selects over every record and the whole respons
 })
 
 describe('span-claim check: retry after an unsettled claim, one live claim at a time', () => {
-  const filed = (verdict: string, contradictions = ''): SwarmLlmResponse => ({
+  const filed = (verdict: string, evidence = ''): SwarmLlmResponse => ({
     ...silent,
     toolCalls: [
       {
@@ -194,7 +194,10 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
         type: 'function',
         function: {
           name: SPAN_CLAIM_TOOL_NAME,
-          arguments: JSON.stringify({ contradictions, verdict }),
+          arguments: JSON.stringify({
+            contradictions: evidence === '' ? [] : [{ claim: 'line 3 is guarded', evidence }],
+            verdict,
+          }),
         },
       },
     ],

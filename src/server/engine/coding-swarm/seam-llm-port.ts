@@ -157,6 +157,7 @@ export function createSeamLlmPort(
         messages: toContextMessages(req.messages),
         toolNames: (req.tools ?? []).map(t => t.function.name),
         expand: false,
+        ...(req.toolChoice ? { toolChoice: req.toolChoice } : {}),
         // The caller's stop signal cancels the in-flight provider stream (the driver settles it as a refused turn).
         ...(req.signal ? { signal: req.signal } : {}),
       }

@@ -406,7 +406,7 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
             calls: [
               {
                 name: 'report_span_check',
-                arguments: { contradictions: '', verdict: 'consistent' },
+                arguments: { contradictions: [], verdict: 'consistent' },
               },
             ],
           }

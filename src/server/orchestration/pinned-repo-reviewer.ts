@@ -6,7 +6,8 @@
  *     fresh plane (`runScratchDir: null`), so the scan's scratch and wire index stay unseen;
  *   - a `live` adjudicator (the scan's broker, disposed by the run close) serves `kovo-run` as `GET` / `HEAD`-only
  *     explore rounds, each sealed as `post_run`; without one the reviewer is repo-only and its prompt says so;
- *   - the conversation ends when the caller's `ReviewSubmissions` accept a verdict call (or on a text-only turn);
+ *   - the conversation ends when the caller's `ReviewSubmissions` accept a verdict call (or on a second text-only
+ *     turn: the first gets ONE `[host notice]` asking for a tool call, and a reply cut at the output ceiling continues);
  *   - once the pass wall enters its wrap-up window ONE `[host notice]` is appended (earlier turns untouched); no turn
  *     or call count is ever capped: the operator budget (`checkRunLimit`) and the pass wall are the only limits.
  * It imports no tier's verdict, gate or store (`scripts/static-invariants/tier3-source-evidence-isolation.mts`): the
@@ -29,7 +30,11 @@ import type { SwarmSandboxPort } from '../engine/coding-swarm/run-artifacts.ts'
 import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-contracts.ts'
 import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
 import { createSeamSandbox } from '../engine/coding-swarm/seam-workspace.ts'
-import type { SwarmLlmMessage, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
+import {
+  LENGTH_CONTINUATION_NOTICE,
+  type SwarmLlmMessage,
+  type SwarmLlmToolDef,
+} from '../engine/coding-swarm/swarm-llm-types.ts'
 import { attorneyBashPiToolOf, attorneyBashToolDefOf } from '../engine/coding-swarm/tool-surface.ts'
 import type { V9LiveMetrics } from '../engine/live-bootstrap.ts'
 import { assertRunLimit, checkRunLimit } from '../engine/live-egress.ts'
@@ -221,6 +226,11 @@ export function reviewWrapUpNoticeOf(f: {
     `unsubmitted verdict is discarded: call ${f.verdictTool} now with the evidence you already have.`
   )
 }
+
+/** The one `[host notice]` after the first turn that called no tool; it names both tools and favors no verdict. */
+const reviewTextOnlyNoticeOf = (bashTool: string, verdictTool: string): string =>
+  `[host notice] That reply called no tool, so nothing was recorded. Call ${bashTool} to keep reading or ${verdictTool} ` +
+  'to submit your verdict. Another reply without a tool call ends this review.'
 
 /**
  * The attorney's model pool: the run's tactical pool, or the operator's pinned profile. Throws
@@ -459,6 +469,7 @@ export function bindPinnedRepoReviewer(
       ]
       const conversationId = `${reviewerId}.${brief.leadId}`
       let wrapUpNoticed = false
+      let textOnlyNoticed = false
       const live = createPostRunRecorder(adjudicator, session.secrets, seal =>
         reviewEvent(session, POST_RUN_SEALED_EVENT, 'Reviewer live round sealed.', { ...seal }),
       )
@@ -488,8 +499,21 @@ export function bindPinnedRepoReviewer(
           tool_calls: res.toolCalls,
           ...(res.reasoning ? { reasoning: res.reasoning } : {}),
         })
-        if (res.toolCalls.length === 0)
-          return { end: submissions.unfinished(), postRun: live.exchanges() }
+        if (res.toolCalls.length === 0) {
+          // Cut at the provider's output ceiling: nothing was concluded, so the reply continues (never a text-only turn).
+          if (res.finishReason === 'length') {
+            messages.push({ role: 'user', content: LENGTH_CONTINUATION_NOTICE })
+            continue
+          }
+          if (textOnlyNoticed)
+            return { end: submissions.unfinished(), postRun: live.exchanges() }
+          messages.push({
+            role: 'user',
+            content: reviewTextOnlyNoticeOf(bashTool.function.name, verdictTool.name),
+          })
+          textOnlyNoticed = true
+          continue
+        }
         for (const call of res.toolCalls) {
           const { name, arguments: raw } = call.function
           let content: string

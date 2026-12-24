@@ -41,7 +41,7 @@ export interface SpanClaimMessages {
 
 /** The check's messages over the attorney's argued facts. */
 export const judgedSpanClaimMessagesOf = (input: SpanClaimCheckInput): SpanClaimMessages => ({
-  system: spanClaimSystemPromptOf(input.review),
+  system: spanClaimSystemPromptOf(input.review, input.scope),
   user: spanClaimUserMessageOf(input),
 })
 

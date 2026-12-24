@@ -80,7 +80,7 @@ import { FRESH_ROOT_FOOTER, type RootFooterDeltaState } from './root-finish-tele
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
 import { SourceLeadEmitter } from './source-leads.ts'
 import { SourceRouteSink } from './source-route-sink.ts'
-import { isContextLengthRejection } from './swarm-llm-types.ts'
+import { isContextLengthRejection, LENGTH_CONTINUATION_NOTICE } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import type { RouteHopTap } from './swarm-hop-tap.ts'
 import { RunReplayStore } from './run-replay-store.ts'
@@ -158,10 +158,6 @@ export interface MinimalConfirmation {
 const provedOperationOf = (o: ProofScriptOutcome, op: string | undefined): string | null =>
   (o.probeMethod && o.pathTemplate ? leadRouteOf(`${o.probeMethod} ${o.pathTemplate}`) : null) ??
   (op === undefined ? null : leadRouteOf(op))
-
-/** The host notice appended after a reply the provider truncated at its output-token ceiling (`finishReason: length`). */
-const LENGTH_CONTINUATION_NOTICE =
-  '[host notice] Your previous reply was cut off at the output-token limit. Continue exactly where it stopped.'
 
 export interface MinimalWorkerOptions {
   readonly rt: MinimalSwarmRuntime

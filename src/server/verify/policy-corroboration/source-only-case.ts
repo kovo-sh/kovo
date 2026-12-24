@@ -18,17 +18,30 @@ import {
 import type { HostDraw } from './host-draw.ts'
 import { spanClaimProbeOf, type SpanClaimProbe } from './span-claim-check.ts'
 import type { RunInterference, SourceOnlyCase } from './unified-intake.ts'
+import type { FactScope } from './verdict-facts-shared.ts'
 
-const SOURCE_ONLY_RULES = `\
+/** What the source must show for the defect to exist, per scope (the rules' one scoped condition). */
+const DEFECT_CONDITION: Readonly<Record<FactScope, string>> = {
+  access_control: `\
+  - executable code shows the rule this path escapes. A handler without a guard is not a violation by itself, and neither
+    a comment, a disabled annotation or middleware, a README, an API description, a test nor the claim itself
+    establishes that a check is needed, however explicit it is;`,
+  not_access_control: `\
+  - executable code on this path carries untrusted input into a dangerous sink, or breaks an invariant that code relies
+    on, and nothing on the path sanitizes, validates, escapes or parameterizes that input first. This class needs no
+    access-control check: a missing caller guard neither proves nor refutes it. Neither a comment, a disabled annotation
+    or middleware, a README, an API description, a test nor the claim itself establishes the defect, however explicit it
+    is;`,
+}
+
+const sourceOnlyRulesOf = (scope: FactScope): string => `\
 THIS REVIEW STARTS WITHOUT A PROVEN EFFECT. Its case file holds either a claim someone raised while reading the source
 (unverified text, possibly wrong about files, lines or behavior; no HTTP exchange was recorded for it) or recorded
 exchanges that show nothing beyond a status. Most such suspicions are wrong: the guard exists somewhere the person who
 raised it did not look, or the code grants the access on purpose. Where the rules above speak of the exchange or its
 executed branch, read the branch a request to the claimed operation executes; when the claim names no operation, find it
 from the claim. EXPLICIT_RESTRICTION_VIOLATED then also requires all of these:
-  - executable code shows the rule this path escapes. A handler without a guard is not a violation by itself, and neither
-    a comment, a disabled annotation or middleware, a README, an API description, a test nor the claim itself
-    establishes that a check is needed, however explicit it is;
+${DEFECT_CONDITION[scope]}
   - no layer on the call path (router mount, middleware, handler, policy, ORM scope) enforces the check, and the unsafe
     branch can run in production: dead code, tests, fixtures, examples and generated files never count;
   - no executable rule grants the access. A verified capability, share or link token lookup (serving a record or summary
@@ -39,9 +52,9 @@ When any of these fails, or in doubt between a violation and anything else, choo
 INTENTIONALLY_OPEN_OR_UNSPECIFIED when the path is guarded, granted, intended or unrestricted, INSUFFICIENT_EVIDENCE when
 the source does not settle it or part of the path is not in the repository.`
 
-/** The system prompt of a source-only review, per network binding. */
-export const sourceReviewerSystemPromptOf = (network: AttorneyNetwork): string =>
-  `${defenseAttorneySystemPromptOf(network)}\n${SOURCE_ONLY_RULES}`
+/** The system prompt of a source-only review, per network binding and fact scope. */
+export const sourceReviewerSystemPromptOf = (network: AttorneyNetwork, scope: FactScope): string =>
+  `${defenseAttorneySystemPromptOf(network)}\n${sourceOnlyRulesOf(scope)}`
 
 export interface SourceCaseContext {
   readonly secrets: readonly NamedSecret[]

@@ -188,23 +188,27 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
   return { summary, input: seen[0]! }
 }
 
-const CONSISTENT = JSON.stringify({ contradictions: '', verdict: 'consistent' })
+const CONSISTENT = JSON.stringify({ contradictions: [], verdict: 'consistent' })
 
 test('F14: a consistent report that names a contradiction verifies nothing', async t => {
-  const decode = (contradictions: string, verdict: string): string =>
+  const naming = (claim: string) => [{ claim, evidence: 'line 2 checks a role' }]
+  const decode = (contradictions: unknown, verdict: string): string =>
     decodeSpanClaimReport(JSON.stringify({ contradictions, verdict })).kind
   assert.equal(
-    decode('claims line 2 checks tenancy; it checks a role', 'consistent'),
+    decode(naming('line 2 checks tenancy'), 'consistent'),
     'unverifiable',
   )
-  assert.equal(decode(' \n', 'consistent'), 'consistent')
-  assert.equal(decode('', 'consistent'), 'consistent')
-  assert.equal(decode('line 2', 'contradicted'), 'contradicted')
+  assert.equal(decode([], 'consistent'), 'consistent')
+  assert.equal(decode('', 'consistent'), 'unverifiable', 'free text is not a report')
+  assert.equal(decode(naming('line 2'), 'contradicted'), 'contradicted')
 
   const dir = scratch(t)
   const repo = await pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
   const submitted = { kind: 'submitted', args: conviction } as const
-  const mixed = JSON.stringify({ contradictions: 'line 2 is a role check', verdict: 'consistent' })
+  const mixed = JSON.stringify({
+    contradictions: naming('line 2 checks tenancy'),
+    verdict: 'consistent',
+  })
   const { summary } = await judgedWith(repo, submitted, mixed)
   assert.equal(summary.judged, 0)
   assert.equal(summary.abstentions[0]!.assessment.reason, 'span_claim_check_failed')

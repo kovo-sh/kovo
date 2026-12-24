@@ -69,6 +69,7 @@ import { SseResponseSignalTracker } from './provider-stream-inbound.ts'
 import { runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
 import { createProviderStreamDeadline } from './provider-stream-deadline.ts'
 import { withParallelToolCalls } from './parallel-tool-calls.ts'
+import { forcedToolChoiceRetryBody, withForcedToolChoiceCapability } from './forced-tool-choice.ts'
 import { reasoningUnsupportedRetryBody, withReasoningCapability } from './reasoning-capability.ts'
 import { hasUnprovenGroupedToolReplay, peekGroupedToolReplay, withGroupedToolReplayCapability } from './responses-grouped-tool-replay.ts'
 import { computeProviderRetryBackoffMs } from './retry-backoff.ts'
@@ -240,7 +241,8 @@ function makeFetch(
     const locallyMutated = scrubbedPayload !== payload
     const outboundPayload = withParallelToolCalls(settings.protocol, scrubbedPayload) // tool-bearing -> parallel_tool_calls: true
     // Known reasoning-unsupported `(endpoint, model)` pairs are stripped before egress (no repeat 400 round-trip).
-    let outboundRaw = withReasoningCapability(settings, outboundPayload !== payload ? JSON.stringify(outboundPayload) : raw)
+    const sendableRaw = outboundPayload !== payload ? JSON.stringify(outboundPayload) : raw
+    let outboundRaw = withForcedToolChoiceCapability(settings, withReasoningCapability(settings, sendableRaw))
     const groupedReplayRaw = withGroupedToolReplayCapability(settings, outboundRaw) // pairs known to reject grouped replays
     if (groupedReplayRaw !== outboundRaw) noteGroupedToolReplayInterleaved()
     outboundRaw = groupedReplayRaw
@@ -347,8 +349,9 @@ function makeFetch(
         if (!response.ok) {
           clearFirstEventTimer()
           const errText = await response.text().catch(() => '')
-          const reasoninglessRaw = reasoningUnsupportedRetryBody(settings, outboundRaw, response.status, errText) // self-bounding: one retry
-          if (reasoninglessRaw !== null) { outboundRaw = reasoninglessRaw; continue }
+          const strippedRaw = reasoningUnsupportedRetryBody(settings, outboundRaw, response.status, errText) // self-bounding: one retry per knob
+            ?? forcedToolChoiceRetryBody(settings, outboundRaw, response.status, errText)
+          if (strippedRaw !== null) { outboundRaw = strippedRaw; continue }
           const hookCooldown429 = response.status === 429 ? runProviderResponseCooldownHooks({ endpoint: settings.endpoint, status: response.status, headers: response.headers }) : null
           const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'), runtime.wallNow()) ?? hookCooldown429?.cooldownMs
           const effectiveStatus = response.status === 429 && isQuotaResponseBody(errText) ? 402 : response.status

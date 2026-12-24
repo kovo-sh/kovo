@@ -307,6 +307,7 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
     'requirementBasis',
     'restrictionBasis',
     'review',
+    'scope',
     'steelmanDefense',
     'violationCase',
   ])

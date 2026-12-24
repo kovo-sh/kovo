@@ -1,0 +1,348 @@
+/**
+ * Rung-1 (<5s, no Docker, no real LLM): the post-loop review's span-claim check and reviewer recovery.
+ *
+ * The span check reads the class's own scope, a refuted steelman, a `#[...]` attribute line and a structured
+ * contradiction list; citations keep the mount prefix `rg` prints; the reviewer survives a cut-off or text-only turn.
+ * The reviewer cases run the real `bindPinnedRepoReviewer` (store, git intake, turn driver, provider transport) against
+ * a loopback `/v1/responses` server: only the model and the container exec boundary are stand-ins.
+ */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { dirname, join } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import { prepareCalls, serverResponseSink, writeSseReply } from '../scripts/lib/synth-llm/wire.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { bindPinnedRepoReviewer } from '../src/server/orchestration/pinned-repo-reviewer.ts'
+import { judgedSpanClaimMessagesOf } from '../src/server/orchestration/run-session-span-claims.ts'
+import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
+import {
+  maskedSpanText,
+  pinRepoIntake,
+  verifyCitedSpans,
+  type PinnedRepo,
+} from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import {
+  decodeSpanClaimReport,
+  SPAN_CLAIM_SYSTEM_PROMPT,
+  spanClaimSystemPromptOf,
+  type SpanClaimCheckInput,
+} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import type { FactScope } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
+import { synthProfile } from './helpers/synth-turn-driver.ts'
+import { withEnv } from './helpers/with-env.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+const flat = (text: string): string => text.replace(/\s+/g, ' ')
+const SEALED = { kind: 'sealed_effect' } as const
+const SOURCE_ONLY = { kind: 'source_only', operation: 'GET /search' } as const
+const ESTABLISHES_CHECK = 'no cited span holds executable code that establishes the check;'
+
+const CONTROLLER = [
+  '<?php',
+  'class KeysController {',
+  "  #[IsGranted('ROLE_OWNER')] // owners only",
+  '  public function rotate($id) { return $this->keys->rotate($id); }',
+  '  /*',
+  "  #[IsGranted('ROLE_ADMIN')]",
+  '  */',
+  '}',
+  '',
+].join('\n')
+
+async function pinned(t: TestContext): Promise<PinnedRepo> {
+  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sa-w1-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, 'repo')
+  for (const [path, text] of Object.entries({
+    'src/Keys.php': CONTROLLER,
+    'repos/src/Keys.php': '// a different file\n',
+    '.env': 'KEY=fixture\n',
+  })) {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), text)
+  }
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-C', repo, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args],
+      { stdio: 'ignore' },
+    )
+  git('init', '-q')
+  git('add', '-f', '.')
+  git('commit', '-qm', 'fixture')
+  const pin = await pinRepoIntake(repo, join(dir, 'pins'), new AbortController().signal)
+  assert.ok(pin.kind === 'pinned', JSON.stringify(pin))
+  return pin.repo
+}
+
+const inputOf = (scope: FactScope): SpanClaimCheckInput => ({
+  review: SOURCE_ONLY,
+  scope,
+  violationCase: 'The query string reaches the raw statement.',
+  steelmanDefense: 'The driver might escape it; the cited call does not.',
+  platformGlobalAuthority: 'not_applicable',
+  executedBranchData: 'not_applicable',
+  executedBranchPolicy: 'not_applicable',
+  restrictionBasis: 'not_applicable',
+  requirementBasis: 'executable_production_code',
+  citedSpans: [],
+  probe: null,
+  postRunExchanges: [],
+})
+
+describe('span-claim prompt', () => {
+  test('F-01: only an access-control class must cite code that establishes the check', () => {
+    assert.equal(spanClaimSystemPromptOf(SEALED, 'access_control'), SPAN_CLAIM_SYSTEM_PROMPT)
+    assert.ok(flat(SPAN_CLAIM_SYSTEM_PROMPT).includes(ESTABLISHES_CHECK))
+    const sink = flat(judgedSpanClaimMessagesOf(inputOf('not_access_control')).system)
+    assert.ok(!sink.includes(ESTABLISHES_CHECK))
+    assert.match(sink, /carries the untrusted input into the sink/)
+    assert.match(sink, /or a cited line sanitizes, validates or parameterizes that input/)
+    // The scoped clause is the ONLY difference between the two prompts.
+    const [head, tail] = flat(SPAN_CLAIM_SYSTEM_PROMPT).split(ESTABLISHES_CHECK)
+    const sealed = flat(spanClaimSystemPromptOf(SEALED, 'not_access_control'))
+    assert.ok(sealed.startsWith(head!) && sealed.endsWith(tail!))
+  })
+
+  test('F-01: the source-only rules ask a sink class for the sink path, not for a guard', () => {
+    const of = (scope: FactScope) => flat(sourceReviewerSystemPromptOf({ kind: 'offline' }, scope))
+    const guard = 'A handler without a guard is not a violation by itself'
+    assert.ok(of('access_control').includes(guard))
+    assert.ok(!of('not_access_control').includes(guard))
+    assert.match(of('not_access_control'), /nothing on the path sanitizes, validates, escapes/)
+  })
+
+  test('F-02: a refuted steelman is no contradiction; a factual concession still is', () => {
+    for (const review of [SEALED, SOURCE_ONLY]) {
+      const prompt = flat(spanClaimSystemPromptOf(review, 'access_control'))
+      assert.match(prompt, /a hypothetical defense it raises and the CITED SPANS refute is NOT a/)
+      assert.match(prompt, /steelmanDefense concedes the executed branch is a deliberate open over/)
+    }
+    const sourceOnly = flat(spanClaimSystemPromptOf(SOURCE_ONLY, 'access_control'))
+    assert.match(sourceOnly, /steelmanDefense concedes as fact that a real guard/)
+  })
+})
+
+test('F-11: a guard attribute is shown tagged, never live; a commented-out one stays masked', async t => {
+  const repo = await pinned(t)
+  const span = { path: 'src/Keys.php', startLine: 3, endLine: 6 }
+  const lines = maskedSpanText(LEXICAL_SPAN_LIVENESS, repo, span).split('\n')
+  assert.equal(lines[0], "  #[IsGranted('ROLE_OWNER')] [attribute or comment] [masked]")
+  assert.deepEqual(lines.slice(2), ['[masked]', '[masked]'])
+  assert.equal(LEXICAL_SPAN_LIVENESS.liveLines('src/Keys.php', CONTROLLER)[2], false)
+  const [alone] = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [{ ...span, endLine: 3 }])
+  assert.ok(alone!.kind === 'rejected' && alone!.reason === 'prose_only')
+  assert.match(flat(SPAN_CLAIM_SYSTEM_PROMPT), /but alone it never establishes a restriction/)
+})
+
+test('F-12: contradictions are a list; any entry beside consistent, or a malformed list, fails closed', () => {
+  const decode = (contradictions: unknown, verdict: string) =>
+    decodeSpanClaimReport(JSON.stringify({ contradictions, verdict }))
+  const entry = { claim: 'line 3 has no guard', evidence: '#[IsGranted]' }
+  assert.deepEqual(decode([], 'consistent'), { kind: 'consistent' })
+  assert.equal(decode([entry], 'consistent').kind, 'unverifiable')
+  assert.deepEqual(decode([entry], 'contradicted'), {
+    kind: 'contradicted',
+    detail: 'line 3 has no guard -> #[IsGranted]',
+  })
+  for (const malformed of ['', 'None', null, ['x'], [{ claim: 'x' }], [{ ...entry, extra: 1 }]])
+    assert.equal(decode(malformed, 'consistent').kind, 'unverifiable', JSON.stringify(malformed))
+})
+
+test('NA-02: one mount prefix is dropped; every escape still fails closed', async t => {
+  const repo = await pinned(t)
+  const check = (path: string) =>
+    verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [{ path, startLine: 4, endLine: 4 }])[0]!
+  for (const path of ['src/Keys.php', '/repos/src/Keys.php', './src/Keys.php']) {
+    const got = check(path)
+    assert.ok(got.kind === 'verified', path)
+    assert.equal(got.span.path, 'src/Keys.php')
+  }
+  for (const path of [
+    '/repos/../etc/passwd',
+    '/repos/',
+    '/repos//etc/passwd',
+    '/repos/repos/../src/Keys.php',
+    '/repos/./src/Keys.php',
+    '/repos/.env',
+    './../etc/passwd',
+    './',
+    './/etc/passwd',
+    '../etc/passwd',
+    '/etc/passwd',
+    'src/../src/Keys.php',
+    'src\\Keys.php',
+    '/repos/src\\Keys.php',
+    '/repos/src/Keys.php\0',
+    '',
+  ]) {
+    const got = check(path)
+    assert.ok(got.kind === 'rejected' && got.reason === 'path_escape', JSON.stringify(path))
+  }
+})
+
+type WireBody = {
+  readonly tool_choice?: unknown
+  readonly input: readonly { readonly role?: string; readonly content?: unknown }[]
+}
+type Reply = { readonly text?: string; readonly call?: string; readonly fault?: Parameters<typeof writeSseReply>[2] }
+type Answer = (body: WireBody, call: number, res: ServerResponse) => Reply | 'answered'
+
+/** The real reviewer over a pinned repo, its model scripted behind a loopback `/v1/responses` server. */
+async function reviewerOver(t: TestContext, answer: Answer) {
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
+  const bodies: WireBody[] = []
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as WireBody
+      const seq = bodies.push(body) - 1
+      const reply = answer(body, seq, res)
+      if (reply === 'answered') return
+      const calls = reply.call === undefined ? [] : [{ name: reply.call, arguments: REPORT }]
+      const wire = {
+        responseId: `resp_${seq}`,
+        model: 'kovo-synth',
+        text: reply.text ?? '',
+        calls: prepareCalls(calls, seq),
+        usage: { input: 10, output: 5, cached: 0 },
+      }
+      void writeSseReply(serverResponseSink(res), wire, reply.fault, {
+        sleep: async () => undefined,
+      })
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`
+  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sa-w1-store-'))
+  const storage = openPrimedStore(dir)
+  const repo = await pinned(t)
+  const { runId } = await setupApprovedRun(storage, { budgetUsd: 10 })
+  const signal = new AbortController().signal
+  const backend: WorkerBackend = {
+    run: async () => assert.fail('a review never runs a verifier job'),
+    openSession: async () => ({
+      shellExec: async () => assert.fail('no scripted reply runs a command'),
+      close: async () => undefined,
+    }),
+  }
+  const profile = synthProfile({ baseUrlFor: () => baseUrl } as never, 's', 'synth', 100)
+  const bound = bindPinnedRepoReviewer(
+    {
+      session: {
+        run: storage.run(runId),
+        assignment: { id: 'w-sa-w1' } as never,
+        secrets: [],
+        turnSource: 'llm',
+        graph: { storage, signal, backend, profiles: [profile], runtime: liveHostRuntime },
+      },
+      config: { kind: 'run_pool' },
+      repo,
+      leadCount: 1,
+      signal,
+      deadlineMs: Date.now() + 600_000,
+      maxWallMs: 600_000,
+      reviewerId: 'tier2-attorney',
+      sandboxCloseFailedEvent: 'policy.tier2_judged.sandbox_close_failed',
+    },
+    { kind: 'unavailable', reason: 'engine_failed' },
+  )
+  assert.ok(bound.kind === 'bound', JSON.stringify(bound))
+  t.after(async () => {
+    await bound.close()
+    server.closeAllConnections()
+    server.close()
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+    env[Symbol.dispose]()
+  })
+  const review = async () =>
+    (
+      await bound.review<'verdict' | 'unfinished'>(
+        {
+          leadId: 'lead-1',
+          system: 'Review the source.',
+          caseFile: 'One case.',
+          verdictTool: {
+            name: 'submit_verdict',
+            description: 'Submit.',
+            parameters: { type: 'object', properties: {} },
+          },
+        },
+        {
+          submit: () => ({ kind: 'accepted', end: 'verdict' }),
+          unfinished: () => 'unfinished',
+        },
+        signal,
+      )
+    ).end
+  return { bodies, review, spanCheck: () => bound.spanClaimsOf(judgedSpanClaimMessagesOf), signal }
+}
+
+const REPORT = { contradictions: [], verdict: 'consistent' }
+/** The host notices one request carries, oldest first. */
+const noticesOf = (body: WireBody): string[] =>
+  body.input
+    .filter(m => m.role === 'user')
+    .map(m => JSON.stringify(m.content))
+    .filter(text => text.includes('[host notice]'))
+
+describe('F-13: the reviewer recovers from a turn without a tool call', () => {
+  test('replies cut at the output ceiling continue, and do not spend the text-only notice', async t => {
+    const cut: Reply = { text: 'The handler', fault: { kind: 'incomplete_truncated' } }
+    const script: Reply[] = [cut, cut, { text: 'I think so.' }, { call: 'submit_verdict' }]
+    const run = await reviewerOver(t, (_body, n) => script[n]!)
+    assert.equal(await run.review(), 'verdict')
+    assert.equal(run.bodies.length, 4)
+    const notices = noticesOf(run.bodies[3]!)
+    assert.equal(notices.length, 3)
+    assert.match(notices[0]!, /cut off at the output-token limit/)
+    assert.match(notices[1]!, /cut off at the output-token limit/)
+    assert.match(notices[2]!, /Call bash to keep reading or submit_verdict/)
+    assert.doesNotMatch(notices[2]!, /VIOLATED|INTENTIONALLY|INSUFFICIENT/)
+  })
+
+  test('the second text-only turn ends the review without a verdict', async t => {
+    const run = await reviewerOver(t, () => ({ text: 'It looks open.' }))
+    assert.equal(await run.review(), 'unfinished')
+    assert.equal(run.bodies.length, 2)
+    assert.equal(noticesOf(run.bodies[1]!).length, 1)
+  })
+})
+
+describe('F-12: the span check asks for a tool call on the wire', () => {
+  test('`required` reaches the provider', async t => {
+    const run = await reviewerOver(t, () => ({ call: 'report_span_check' }))
+    const check = run.spanCheck()
+    const finding = await check.verify(inputOf('not_access_control'), run.signal)
+    assert.deepEqual(finding, { kind: 'consistent' })
+    assert.deepEqual(
+      run.bodies.map(b => b.tool_choice),
+      ['required'],
+    )
+  })
+
+  test('a provider that refuses a forced choice is asked again without it, then never forced', async t => {
+    const refusal = { error: { message: 'Thinking mode does not support this tool_choice' } }
+    const run = await reviewerOver(t, (body, _n, res) => {
+      if (body.tool_choice === undefined) return { call: 'report_span_check' }
+      res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify(refusal))
+      return 'answered'
+    })
+    const check = run.spanCheck()
+    for (const scope of ['not_access_control', 'access_control'] as const)
+      assert.deepEqual(await check.verify(inputOf(scope), run.signal), { kind: 'consistent' })
+    assert.deepEqual(
+      run.bodies.map(b => b.tool_choice),
+      ['required', undefined, undefined],
+    )
+  })
+})
