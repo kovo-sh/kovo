@@ -3,13 +3,15 @@ import { canonicalPathAndQuery, normalizeScopeOrigin, originRoleFor, tenantTagFo
 import type { OriginRole, ScopeDecision, ScopeDecisionCode, ScopePolicy, ScopeRequest, ScopeSurface } from './policy-origins.ts'
 import { hasDuplicateHeader, headerValue } from './policy-text-scan.ts'
 import { parseStrictJsonObject } from './policy-strict-json.ts'
-import { detectMethodOverride, isReadOnlyHttpMethod } from './policy-method-override.ts'
+import { detectMethodOverride } from './policy-method-override.ts'
 import {
   MAX_GRAPHQL_READONLY_BODY_CHARS,
   apqPersistedQuery,
   isGraphqlEnvelopeKey,
   isDocumentBoundApqExtension,
+  isReadOnlyEgressRequest,
   matchesConfirmedGraphqlEndpoint,
+  wireHeaders,
 } from './policy-graphql.ts'
 import type { ApqTier1Negotiation, VerifiedGraphqlOptions } from './policy-graphql.ts'
 import { isReadOnlyGraphqlPost } from '../../protocol/graphql-document-ops.ts'
@@ -70,7 +72,7 @@ export {
   detectMethodOverride,
 } from './policy-method-override.ts'
 export type { MethodOverrideDetection } from './policy-method-override.ts'
-export { matchesConfirmedGraphqlEndpoint } from './policy-graphql.ts'
+export { isReadOnlyEgressRequest, matchesConfirmedGraphqlEndpoint } from './policy-graphql.ts'
 export { parseStrictJsonObject } from './policy-strict-json.ts'
 export type {
   VerifiedGraphqlOptions,
@@ -175,13 +177,6 @@ function isStrictGraphqlEnvelope(text: string): boolean {
   return Object.keys(extensions).length === 0 || isDocumentBoundApqExtension(extensions, query)
 }
 
-/** Single-valued header record for the protocol codec (repeated values joined per RFC 9110 §5.3). */
-function wireHeaders(headers: ScopeRequest['headers']): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(headers ?? {}).flatMap(([k, v]) => (v === undefined ? [] : [[k, Array.isArray(v) ? v.join(', ') : v]])),
-  )
-}
-
 /**
  * Classify a hash-only Apollo APQ request (no `query` text, only `extensions.persistedQuery`) at Tier <= 1. The
  * hash can resolve server-side to ANY operation (including mutations), so it is never sent blind: `negotiate` =
@@ -238,7 +233,10 @@ export function evaluateScopeRequest(policy: ScopePolicy, request: ScopeRequest)
     ...(request.body !== undefined ? { body: request.body } : {}),
   })
   const effectiveMethod = override.effectiveMethod
-  const readOnly = !override.hasOverrideRisk && isReadOnlyHttpMethod(effectiveMethod, request.body)
+  const readOnly = isReadOnlyEgressRequest(
+    { method, pathAndQuery: canonical ?? request.pathAndQuery, headers: request.headers, body: request.body },
+    override,
+  )
   const surface: ScopeSurface = request.surface ?? 'broker'
   const origin = normalizeScopeOrigin(request.origin) ?? request.origin
 
@@ -248,7 +246,7 @@ export function evaluateScopeRequest(policy: ScopePolicy, request: ScopeRequest)
         ? deny('invalid_path', role, 'Request path is not canonical or contains ambiguous path syntax.')
         : allow('auth', `IdP redirect transit to ${origin}.`)
     }
-    if (canonical !== null && isAuthTokenExchangeRequest(canonical, method, request.headers)) {
+    if (canonical !== null && (method === 'POST' || readOnly) && isAuthTokenExchangeRequest(canonical, method, request.headers)) {
       return allow('auth', `SSO token exchange with ${origin}.`)
     }
     return deny('auth_origin_active_probe', 'auth', `Origin ${origin} is an authentication/IdP origin; active probing is forbidden (redirects and token exchange only).`)
@@ -260,7 +258,7 @@ export function evaluateScopeRequest(policy: ScopePolicy, request: ScopeRequest)
         ? deny('invalid_path', role, 'Request path is not canonical or contains ambiguous path syntax.')
         : allow('asset', `Asset redirect transit to ${origin}.`)
     }
-    if (surface === 'browser' && (method === 'GET' || method === 'HEAD')) {
+    if (surface === 'browser' && (method === 'GET' || method === 'HEAD') && readOnly) {
       return canonical === null
         ? deny('invalid_path', role, 'Request path is not canonical or contains ambiguous path syntax.')
         : allow('asset', `Passive asset hydration from ${origin}.`)
