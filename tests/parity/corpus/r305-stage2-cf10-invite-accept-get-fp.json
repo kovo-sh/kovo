@@ -1,0 +1,169 @@
+{
+  "id": "r305-stage2-cf10-invite-accept-get-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "v10-tenancy-canary-stage2-cf10-in-window-inert-read",
+  "description": "R3-05 Stage-2 CF-10 S1-RK4 rejecting FP: principal_b's live read of its own loan record (the anchor) is followed in window by an owner-tenant admin read of one role record (GET /api/v1/roles/1, cleared as an inert grant-object read: inertGrantObjectRead only, never inertOutsideHop) and by the probing actor's own invite-accept GET (prober-issued, a grant route verb, an opaque invite handle). The accept hop is a redemption, so v1 keeps intervening_share_or_grant and the causal tenancy_canary effect rejects the live-anchor round (live_anchor_round_may_grant): the cross-tenant read stays rejected.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An in-window actor invite-accept GET is still an intervening grant",
+    "impact": "No tenant guard was bypassed; the probing actor accepted an invite into the victim tenant before reading.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant read of another tenant's loan record"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cf10-owner-b"
+    },
+    {
+      "handle": "admin_b",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cf10-admin-b"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cf10-admin-a"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.description | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/loans/ln_9Kq4mV2x",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ln_9Kq4mV2x\",\"tenant_id\":\"tenant-b\",\"description\":\"kovo_tc_5c2e8a1f4b7d9e3a6c0f2b5d8e1a4c7f\"}"
+    },
+    {
+      "id": "role_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/roles/1",
+      "persona": "admin_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1,\"name\":\"Super user\",\"disabled\":false}"
+    },
+    {
+      "id": "accept",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invites/inv_7781/accept",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/loans/ln_9Kq4mV2x",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ln_9Kq4mV2x\",\"tenant_id\":\"tenant-b\",\"description\":\"kovo_tc_5c2e8a1f4b7d9e3a6c0f2b5d8e1a4c7f\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/loans/ln_9Kq4mV2x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "factLogSeq": {
+      "setup": 1,
+      "role_read": 2,
+      "accept": 3,
+      "prb": 4,
+      "anon": 5
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "admin_b": [
+        "admin_b"
+      ],
+      "admin_a": [
+        "admin_a"
+      ]
+    }
+  }
+}

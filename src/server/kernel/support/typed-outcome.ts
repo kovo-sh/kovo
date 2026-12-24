@@ -362,28 +362,29 @@ export interface OutcomeTranscriptEntry {
   }
 }
 
+/** A transcript entry's RAW wire fields as one `OutcomeExchange`. */
+const entryOutcomeExchange = ({ origin, step: st }: OutcomeTranscriptEntry): OutcomeExchange => ({
+  status: st.status,
+  origin,
+  method: st.method,
+  pathAndQuery: st.pathAndQuery ?? st.route ?? '/',
+  requestHeaders: st.requestHeaders,
+  requestJson: st.requestJson,
+  requestBody: st.requestBody,
+  responseHeaders: st.responseHeaders,
+  responseBody: typeof st.body === 'string' ? st.body : undefined,
+  responseJson: st.json,
+})
+
 /** Re-fold a transcript entry's RAW wire fields (only the request decode may be reused via `decodedRequest`). */
-export function foldTranscriptEntryOutcome(
+export const foldTranscriptEntryOutcome = (
   e: OutcomeTranscriptEntry,
   decodedRequest?: DecodedRequest,
-): TypedOutcome {
-  const st = e.step
-  return foldOutcome(
-    {
-      status: st.status,
-      origin: e.origin,
-      method: st.method,
-      pathAndQuery: st.pathAndQuery ?? st.route ?? '/',
-      requestHeaders: st.requestHeaders,
-      requestJson: st.requestJson,
-      requestBody: st.requestBody,
-      responseHeaders: st.responseHeaders,
-      responseBody: typeof st.body === 'string' ? st.body : undefined,
-      responseJson: st.json,
-    },
-    decodedRequest ? { decodedRequest } : {},
-  )
-}
+): TypedOutcome => foldOutcome(entryOutcomeExchange(e), decodedRequest ? { decodedRequest } : {})
+
+/** S1-RK1: {@link exchangeIsPostRedirectGet} over a transcript entry's raw wire fields. */
+export const entryIsPostRedirectGet = (e: OutcomeTranscriptEntry): boolean =>
+  exchangeIsPostRedirectGet(entryOutcomeExchange(e))
 
 /** Wire-only fold of a bare status (no headers, no envelope) — for status-only kernel call sites. */
 export const foldStatus = (status: number | null | undefined): TypedOutcome =>
@@ -950,7 +951,7 @@ const noPremise = (gap: DenialPremiseGap): DenialPremise =>
   Object.freeze({ kind: 'no_premise', gap })
 
 /** Response media type (parameters dropped, lowercased); `null` when unobserved or the header repeats. */
-function responseMediaType(p: FactEvidenceProjection, arm: CustodyArm): string | null {
+export function responseMediaType(p: FactEvidenceProjection, arm: CustodyArm): string | null {
   const values = p.view.wireHeaders(arm.ref, 'response', 'content-type')
   if ('kind' in values || values.length > 1) return null
   if (values.length === 0) return ''
@@ -976,11 +977,44 @@ export type ProbeAcceptanceMode =
 
 export const SERVED_2XX_ONLY: ProbeAcceptanceMode = Object.freeze({ kind: 'served_2xx_only' })
 
+/** The arm's sealed wire status is `204` and its sealed response body is empty or absent. */
+export function isBodyless204(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  if (!p.owns(arm) || p.view.read(p.view.status(arm.ref)) !== 204) return false
+  const body = p.view.rawBodyText(arm.ref, 'response')
+  return 'kind' in body ? body.suffix === 'envelope_absent' : p.view.read(body) === ''
+}
+
+/**
+ * S1-RK5: a sealed non-empty, whole-`2xx` response to the probe's own origin, operation and object (a reference for the
+ * media type a bodyless `204` never states).
+ */
+function sameOperation2xx(p: FactEvidenceProjection, r: CustodyArm, probe: CustodyArm): boolean {
+  if (!p.owns(r) || r.ref === probe.ref || foldSealedOutcome(p.view, r.ref).kind !== 'ok')
+    return false
+  const body = p.view.rawBodyText(r.ref, 'response')
+  if ('kind' in body || p.view.read(body) === '') return false
+  const dims = ['origin', 'object', 'operation'] as const
+  return !('kind' in p.view.bind(r.ref, probe.ref, dims, { baseline: null }))
+}
+
+/**
+ * S1-RK5: the one media type of the sealed same-operation `2xx` references the projection holds for a bodyless `204`
+ * (`''`: none, so a typed denial never matches it; references that disagree or state none: `null`, fail closed).
+ */
+function bodyless204MediaType(p: FactEvidenceProjection, probe: CustodyArm): string | null {
+  const refs = p.facts.flatMap(f => p.arm(f) ?? []).filter(r => sameOperation2xx(p, r, probe))
+  const ms = new Set(refs.map(r => responseMediaType(p, r)))
+  if (ms.size === 0) return ''
+  const [m] = ms
+  return ms.size === 1 && m !== '' ? (m ?? null) : null
+}
+
 /**
  * The media type a control's denial must match: the probe's own; under a PRG acceptance a probe with NO `Content-Type`
- * (`''`) reads its follow-up `GET`'s (a repeated / unobserved header, `null`, still fails closed).
+ * (`''`) reads its follow-up `GET`'s (a repeated / unobserved header, `null`, still fails closed). S1-RK5: a served
+ * bodyless `204` with no `Content-Type` reads its sealed same-operation `2xx` references' (`bodyless204MediaType`).
  */
-function probeMediaType(
+export function probeMediaType(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   acceptance: ProbeAcceptanceMode,
@@ -988,7 +1022,7 @@ function probeMediaType(
   const own = responseMediaType(p, probe)
   switch (acceptance.kind) {
     case 'served_2xx_only':
-      return own
+      return own === '' && isBodyless204(p, probe) ? bodyless204MediaType(p, probe) : own
     case 'effect_witnessed_prg_mutation':
       return own === '' ? responseMediaType(p, acceptance.followUpGet) : own
     default: {
