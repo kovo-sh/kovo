@@ -290,8 +290,10 @@ describe('an aborted checkout is recorded as aborted', () => {
     const failed = await explore(t, async () => {
       throw new Error('port 41001 already allocated')
     })
+    // A real failure is re-issued once, and each attempt persists its cause; an aborted one is not.
+    const cause = 'checkout failed: port 41001 already allocated'
     assert.deepEqual(failed, {
-      persisted: ['checkout failed: port 41001 already allocated'],
+      persisted: [cause, cause],
       tokens: ['checkout_failed'],
     })
   })

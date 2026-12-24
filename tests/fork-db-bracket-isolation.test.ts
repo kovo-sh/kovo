@@ -47,9 +47,7 @@ const PLANTED: PersonaPlantedRow = {
   pkCol: 'id',
   markerCol: 'title',
   pk: '5e0b7c21-d9a4-4b6e-8c3f-1a2b3c4d5e6f',
-  fkParents: [
-    { fkCol: 'owner_id', parentTable: 'users', parentPkCol: 'id', parentPk: USER.bob! },
-  ],
+  fkParents: [{ fkCol: 'owner_id', parentTable: 'users', parentPkCol: 'id', parentPk: USER.bob! }],
   ownerFkWalk: 'owned',
 }
 const PERSONAS: readonly LoopbackPersona[] = ['alice', 'bob', 'carol'].map(handle => ({
@@ -227,7 +225,11 @@ describe('DB brackets read only the universe their round dials', () => {
       for (const c of opened) assert.equal(r.count(c), 0, `${c}: ${r.dump}`)
       assert.ok(r.count('db_bracket.fork_unbracketed') >= 1, r.dump)
       // The whole round, probe included, ran on its fork.
-      assert.ok(r.forkHops.length >= 1 && r.forkHops[0]!.some(h => h.startsWith('alice') || h === 'anonymous POST'), r.dump)
+      assert.ok(
+        r.forkHops.length >= 1 &&
+          r.forkHops[0]!.some(h => h.startsWith('alice') || h === 'anonymous POST'),
+        r.dump,
+      )
       assert.deepEqual(r.live.hops, [], r.dump)
     })
   }

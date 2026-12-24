@@ -132,31 +132,37 @@ export async function targetIsForkable(
  * Whether a refusal may pass on its own, so a second checkout can answer differently. A standing topology fact or a
  * disposed run answers the same every time.
  */
-const REFUSAL_MAY_PASS = {
-  fork_engine_locality_unattested: true,
-  fork_mounts_unattested: true,
-  fork_primary_drifted: true,
-  template_retargeting: true,
-  fork_peers_unattested: true,
-  fork_volume_clone_failed: true,
-  pool_exhausted: true,
-  db_discovery_incomplete: true,
-  db_sibling_discovery_gap: true,
-  not_started: true,
-  run_disposed: false,
-  disposed: false,
-  run_has_no_lab: false,
-  attach_target_unresolvable: false,
-  engine_unforkable: false,
-  no_lab_db: false,
-  db_connections_ambiguous: false,
-  db_env_unrewritable: false,
-  live_mount_shared: false,
-  sqlite_tmpfs_unshareable: false,
-  sqlite_root_owned: false,
-  attach_network_ambiguous: false,
-  fork_peers_unreachable: false,
-} as const satisfies Record<ProveForkRefusal, boolean>
+function refusalMayPass(reason: ProveForkRefusal): boolean {
+  switch (reason) {
+    case 'fork_engine_locality_unattested':
+    case 'fork_mounts_unattested':
+    case 'fork_primary_drifted':
+    case 'template_retargeting':
+    case 'fork_peers_unattested':
+    case 'fork_volume_clone_failed':
+    case 'pool_exhausted':
+    case 'db_discovery_incomplete':
+    case 'db_sibling_discovery_gap':
+    case 'not_started':
+      return true
+    case 'run_disposed':
+    case 'disposed':
+    case 'run_has_no_lab':
+    case 'attach_target_unresolvable':
+    case 'engine_unforkable':
+    case 'no_lab_db':
+    case 'db_connections_ambiguous':
+    case 'db_env_unrewritable':
+    case 'live_mount_shared':
+    case 'sqlite_tmpfs_unshareable':
+    case 'sqlite_root_owned':
+    case 'attach_network_ambiguous':
+    case 'fork_peers_unreachable':
+      return false
+    default:
+      return assertNever(reason, 'ProveForkRefusal')
+  }
+}
 
 /** One checkout attempt: its outcome, and for a `failed` one whether the fault may pass on its own. */
 type CheckoutAttempt =
@@ -177,7 +183,7 @@ async function attemptCheckout(
     const outcome = await universe.port.fork(signal)
     if (outcome.kind !== 'forked') {
       const refused = await refusedCheckout(universe, redactedForkReason(outcome.reason), signal)
-      return refused.kind === 'failed' && REFUSAL_MAY_PASS[outcome.reason] && !signal.aborted
+      return refused.kind === 'failed' && refusalMayPass(outcome.reason) && !signal.aborted
         ? { kind: 'transient', checkout: refused }
         : settledAs(refused)
     }
@@ -201,7 +207,8 @@ async function attemptCheckout(
 /**
  * Check out one fresh fork of `S_0` (a failed launch is `failed` with its message, never a bare throw), the round clock
  * paused while it boots ({@link heldForForkWait}); the round's own deadline bounds everything after. A fork whose dial is the live target itself isolates nothing: it is disposed and `failed` (`fork_dials_live_target`).
- * A transient failure is re-issued once under the same signal; the second answer stands.
+ * A transient failure is re-issued once under the same signal; the second answer stands (the recorded port persists each
+ * attempt's own cause).
  */
 export async function checkoutFork(
   core: ForkCheckoutCore,
@@ -212,7 +219,6 @@ export async function checkoutFork(
     const first = await attemptCheckout(core, signal)
     if (first.kind === 'settled') return first.checkout
     core.onCounter?.(`${FORK_COUNTER}.checkout_retried`)
-    console.warn(`[coding-prove] fork checkout re-issued after: ${first.checkout.reason}`)
     return (await attemptCheckout(core, signal)).checkout
   })
 }

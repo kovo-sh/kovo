@@ -70,7 +70,16 @@ export async function brokerHopPreWindow(
     )
   }
   const bracketArms = hostPreProbeArmDispatch(core, state, 'round', inherit)
-  const write = await bracketDbRowPreWindow(core, state, pre, signal, arms, bracketArms, plant, dial)
+  const write = await bracketDbRowPreWindow(
+    core,
+    state,
+    pre,
+    signal,
+    arms,
+    bracketArms,
+    plant,
+    dial,
+  )
   // DB-BINDING S2: last before the wire (after every arm): the owner-create span's pre read or a candidate's `sPreProbe`.
   const createProbe = await bracketDbCreatePreWindow(core, state, pre, signal, plant, dial)
   return { write, createProbe }
