@@ -11,6 +11,7 @@ import { DUR, EASE_CSS, ease, reducedMotion, T } from '../motion.tsx'
 import { useTheme } from '../theme.ts'
 import { allNodes, bounds, edgePath, hotEdges, nodeLineage, onCameraRequest, replaySpans, WF } from './workflow-layout.ts'
 import type { WfLayout, WfNode } from './workflow-layout.ts'
+import { DevGraphOverlayBar, useWorkflowOverlay } from './dev-workflow-overlay.tsx'
 import { PhaseHeads, PhaseNavBar, ReplayBar, ZoomLegend } from './workflow-graph-chrome.tsx'
 import {
   camStore, CAM_INSET, defaultCollapsedPhases, initialCamera, isCompletedPhaseHead, LEGIBILITY_FLOOR_K, nodeInfo, NO_OVERRIDES,
@@ -39,6 +40,7 @@ export function WorkflowGraph({ L: fullL, selId, nomatch, onSelect, onExpand, on
   const runId = detail.run.id
   const runPhase = detail.run.phase
   const { theme } = useTheme()
+  const devOverlay = useWorkflowOverlay(runId)
 
   // ---- collapsed completed phases: defaults + per-run user overrides; the selection's phase always opens
   const [ov, setOv] = useState(() => ({ runId, map: phaseOverrideStore.get(runId) ?? NO_OVERRIDES }))
@@ -626,7 +628,7 @@ export function WorkflowGraph({ L: fullL, selId, nomatch, onSelect, onExpand, on
   // ------------------------------------------------------------ render
   const reportSub = L.report && model.report ? (model.report.partial ? 'Partial report' : 'Final report') + ' · ' + plural(model.findings.length, 'finding') : ''
   const svgW = L.W + 200, svgH = L.H + 200
-  return <div
+  return <><DevGraphOverlayBar overlay={devOverlay} L={fullL} onSelect={onSelect} /><div
     className="group/wf @container/wf relative flex min-h-0 flex-1 flex-col [contain:paint]"
     data-focus={focus ? '' : undefined}
     data-lod={zoomTier === 'compact' ? '' : undefined}
@@ -682,6 +684,7 @@ export function WorkflowGraph({ L: fullL, selId, nomatch, onSelect, onExpand, on
             hist: n.kind === 'worker' && L.history.has(n.id),
           }}
           reportSub={reportSub}
+          devOverlay={devOverlay}
         />)}
       </div>
       {!L.nodes.length && <div className="pointer-events-none absolute inset-0 flex items-center justify-center"><span className="text-[12.5px] text-fg-subtle">No workers match.</span></div>}
@@ -734,7 +737,7 @@ export function WorkflowGraph({ L: fullL, selId, nomatch, onSelect, onExpand, on
       <b />
       <div className="mt-[3px] text-fg-subtle" />
     </div>
-  </div>
+  </div></>
 }
 
 /** Small exported helpers for the inspector. */
