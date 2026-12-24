@@ -394,16 +394,43 @@ function canonicalReadbackState(node: unknown, d = 0): unknown {
   return Object.fromEntries(es.map(([k, v]) => [k, canonicalReadbackState(v, d + 1)]))
 }
 
+/** The response declares one non-JSON `content-type` (not `application/json`, not a `+json` structured suffix). */
+function declaresNonJsonMediaType(responseHeaders: StepJsonSource['responseHeaders']): boolean {
+  const mimes = Object.entries(responseHeaders ?? {})
+    .filter(([k]) => k.trim().toLowerCase() === 'content-type')
+    .map(([, v]) => (typeof v === 'string' ? (v.split(';', 1)[0] ?? '').trim().toLowerCase() : ''))
+  if (mimes.length !== 1 || mimes[0] === '') return false
+  return mimes[0] !== 'application/json' && !mimes[0]!.endsWith('+json')
+}
+
+/**
+ * recall-02f9b5d927: an `unread` body that is whole plain text which merely opens with `[` or `{` (an INI / TOML
+ * section, a Markdown checklist, a bracketed log line): no broker cut mark, a declared non-JSON `content-type` (the
+ * media-type rule state-witness `wireResponse` honors) and a sealed-codec refusal that is `malformed`, never a cut
+ * (`truncated`) or an over-ceiling document. A repeated JSON key is already refused by `readStepJson` upstream; an
+ * absent or JSON media type, a JSONP / XSSI-guarded lead and a cut JSON-shaped text stay `unread` (fail closed).
+ */
+function isDeclaredTextBody(step: StepJsonSource): boolean {
+  const body = step.body
+  if (carriesBrokerCutMark(step.responseHeaders) || typeof body !== 'string') return false
+  if (!declaresNonJsonMediaType(step.responseHeaders) || repeatsJsonKey(body)) return false
+  const doc = trimJsonWs(body)
+  if (doc[0] !== '[' && doc[0] !== '{') return false
+  const wj = parseWireJsonText(doc)
+  return wj.kind === 'invalid_or_truncated' && wj.reason === 'malformed'
+}
+
 /**
  * QA c60-7ffe3e1256: the persisted-state fingerprint of a readback (family-3 structural deltas, state-witness,
  * crypto-forgery, victim-setup-idor, composite receipts) over the sealed reading of its whole response plane (`json`,
  * `body` and `responseHeaders`, so the broker cut mark is seen). `json:` for a decoded document, `text:` for a non-JSON
- * body or a whole repeat-free JSON frame sequence, `null` when empty or `unread` (a cut, a repeated key, a refused
+ * body, a whole repeat-free JSON frame sequence or a declared-text body opening with a bracket, `null` when empty or `unread` (a cut, a repeated key, a refused
  * JSON-shaped body: no one state, never its last-wins fold or its cut text, so it never credits a persisted change).
  */
 export function readbackStateFingerprint(step: StepJsonSource): string | null {
   const reading = readBodyJson(step)
-  if (reading.kind === 'unread' && !isWholeJsonFrameSequence(step)) return null
+  if (reading.kind === 'unread' && !isWholeJsonFrameSequence(step) && !isDeclaredTextBody(step))
+    return null
   if (reading.kind === 'parsed') {
     try {
       return `json:${JSON.stringify(canonicalReadbackState(reading.value))}`
