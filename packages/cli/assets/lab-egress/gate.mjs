@@ -39,6 +39,7 @@ import dgram from 'node:dgram'
 import { lookup } from 'node:dns/promises'
 import http from 'node:http'
 import net from 'node:net'
+import { pipeline } from 'node:stream'
 
 /**
  * @typedef {{ listen: number, host: string, port: number }} GateRelay pipe TCP on `listen` to `host:port`
@@ -405,7 +406,9 @@ export async function startGate(config, log, resolvePublic = publicAddress) {
       reached(host, via)
       openRedirect(target, answer)
       res.writeHead(answer.statusCode ?? 502, answer.headers)
-      answer.pipe(res)
+      // An answer cut off half way has to cut the client off too: pipe() would leave it waiting for the rest forever.
+      // pipeline() destroys the other side when either one fails, so its callback has nothing left to do.
+      pipeline(answer, res, () => {})
     })
     upstream.on('error', unreachable)
     req.pipe(upstream)
