@@ -112,7 +112,7 @@ async function layerFront(t, tlsConfig) {
     proxies.set(service, proxy)
   }
   const logs = []
-  const owners = await front.serviceHosts(['github', 'stripe'])
+  const owners = await front.serviceHosts(['github', 'stripe'], {})
   const started = await front.startHttpsFront({
     config: tlsConfig,
     proxies,
@@ -270,7 +270,7 @@ test('the HTTPS front refuses a host no running service fakes, and a port that i
   const proxies = new Map([
     ['github', createProxy({ service: 'github', upstreamPort: 1, fixes: [], log: () => {} })],
   ])
-  const owners = await front.serviceHosts(['github'])
+  const owners = await front.serviceHosts(['github'], {})
   const start = config =>
     front.startHttpsFront({
       config,
@@ -720,6 +720,7 @@ test('a vendor faked by a sidecar becomes one route per host in its service file
     routes: [],
   })
   const routes = await vendors.fakeVendorRoutes(
+    ROOT,
     [report('stripe', 'fake'), report('github', 'test'), report('slack', 'off')],
     [
       { service: 'stripe', composeService: 'emulate' },
@@ -731,7 +732,7 @@ test('a vendor faked by a sidecar becomes one route per host in its service file
     STRIPE_HOSTS.map(host => ({ ...STRIPE_ROUTE, host })),
   )
   await assert.rejects(
-    vendors.fakeVendorRoutes([report('stripe', 'fake')], []),
+    vendors.fakeVendorRoutes(ROOT, [report('stripe', 'fake')], []),
     /no Emulate sidecar serves/,
   )
 })

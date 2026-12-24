@@ -20,10 +20,11 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    the scan cannot cover.
 2. **Other vendor APIs: Emulate.** [Emulate](https://github.com/vercel-labs/emulate) fakes vendor APIs offline,
    inside the lab. Kovo allows only the Emulate services it can check for accepting bogus credentials: `github` (REST
-   API and OAuth apps), `stripe`, `slack` and `clerk`. For any other vendor, use step 4. Use Emulate only when the
-   app's SDK can be pointed at it with config or env alone (a base URL or host setting); never patch app code.
-3. **Anything else local: a stand-in container**, such as a database or object store, when neither Kovo nor Emulate
-   covers it.
+   API and OAuth apps), `stripe`, `slack`, `clerk` and `aws` (Amazon S3 and S3-compatible object storage only; see "S3
+   object storage" below). For any other vendor, use step 4. Use Emulate only when the app's SDK can be pointed at it
+   with config or env alone (a base URL or host setting); never patch app code.
+3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
+   storage is not one of them: use the `aws` fake.
 4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
    `.kovo/lab.json`. Never use anything a test could damage.
 
@@ -128,7 +129,7 @@ services:
 
 `kovo lab boot` refuses an `emulate` service (or one built from `.kovo/emulate/`) without `--host 0.0.0.0`, without
 `--service`, or not seeded from a read-only `.kovo/emulate.config.json` in which every service sets
-`strict_scopes: true`, or that lists a service other than `github`, `stripe`, `slack` or `clerk` in `--service`.
+`strict_scopes: true`, or that lists a service other than `github`, `stripe`, `slack`, `clerk` or `aws` in `--service`.
 
 Write the seed as JSON in `.kovo/emulate.config.json`. Kovo checks this file; it has no YAML parser, so a YAML seed is
 refused. In it, **every service sets `"strict_scopes": true`**, a pinned `port` and
@@ -230,6 +231,58 @@ Incoming webhooks use another host, `hooks.slack.com`, which Kovo does not route
 the built-in `http://emulate:4003/services/T000000001/B000000001/X000000001`, which posts to `general`. In a lab without
 `github`, the healthcheck above fetches `http://127.0.0.1:4003/` instead.
 
+### S3 object storage
+
+Add `aws` to `--service`, list the app's buckets in the seed, and list what the app uses in `.kovo/lab.json`:
+
+```json
+{
+  "aws": {
+    "port": 4007,
+    "baseUrl": "http://emulate:4007",
+    "strict_scopes": true,
+    "region": "us-east-1",
+    "s3": { "buckets": [{ "name": "app-a-uploads" }] }
+  }
+}
+```
+
+```json
+{ "vendors": { "aws": { "uses": ["s3_objects", "s3_presigned_urls"] } } }
+```
+
+`kovo lab boot` then makes up one access key in `.kovo/.env`, once. Pass it to the `emulate` service, and to the app under
+the names the app reads:
+
+```yaml
+services:
+  emulate:
+    environment:
+      KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}
+      KOVO_S3_SECRET_ACCESS_KEY: ${KOVO_S3_SECRET_ACCESS_KEY}
+  app:
+    environment:
+      AWS_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${KOVO_S3_SECRET_ACCESS_KEY}
+      AWS_REGION: us-east-1
+```
+
+An app that uses Amazon S3 needs no endpoint setting: Kovo routes `s3.amazonaws.com`, the seed region's
+`s3.<region>.amazonaws.com` and each seeded bucket's own host under both to the fake (see "Faked vendor hosts" below). For
+an app that needs an endpoint setting (`AWS_ENDPOINT_URL`, `S3_ENDPOINT`):
+
+- When browsers upload or download with presigned URLs, set it to `https://s3.<region>.amazonaws.com`: the URL the app
+  hands out must open in Kovo's browser too, which reaches the fake by that name.
+- Otherwise `http://emulate:4007` also works, with the app's path-style setting on (`forcePathStyle`,
+  `S3_USE_PATH_STYLE`): `<bucket>.emulate` does not resolve.
+
+The fake checks every signature as S3 does (Signature V4, and boto3's older presigned URLs) and refuses unknown keys,
+expired URLs and unsigned reads. Set `"public_read": true` on a bucket only when the real one is public; an object the app
+uploads with the `public-read` ACL is readable without a signature. Browser uploads pass CORS from any origin. Objects live
+in memory: restarting `emulate` empties the buckets, so seed files through the app. In a lab without `github`, use
+`fetch('http://127.0.0.1:4007/').then(()=>process.exit(0),()=>process.exit(1))` as the healthcheck: an unsigned request
+answers 403.
+
 Never give a lab service a dotted name that looks like a public host: no network alias, `hostname`,
 `container_name` or service name such as `api.stripe.com`, `github.com` or `my-app.clerk.accounts.dev`. Kovo's server
 joins the lab network and would resolve that name to your container too. `kovo lab boot` refuses any dotted name
@@ -239,8 +292,8 @@ hardcoded host with no setting to change it, use step 4 of the ladder for that s
 
 After the app answers, `kovo lab boot` checks every service in `--service` from Kovo's own container on the lab
 network: it sends a random credential Kovo never seeded, shaped like the vendor's keys, to a route that needs one
-(`github` `GET /user`, `stripe` `GET /v1/customers`, `slack` `POST /api/auth.test`, `clerk` `GET /v1/users`). Only a
-401 or 403 (for Slack, `invalid_auth`) passes. A service that answers 2xx accepts any credential, so every
+(`github` `GET /user`, `stripe` `GET /v1/customers`, `slack` `POST /api/auth.test`, `clerk` `GET /v1/users`, `aws`
+`GET /` signed with a made-up key and with the lab's key id and a made-up secret). Only a 401 or 403 (for Slack, `invalid_auth`) passes. A service that answers 2xx accepts any credential, so every
 cross-account finding against it would be made up: the boot fails (`data.stage` `health`) and names the service. Any
 other answer, or no answer, also fails the boot. A service Kovo cannot check is refused before the lab starts.
 
@@ -254,7 +307,7 @@ rebuild or restart it while Kovo is scanning (`docker compose up --build app` re
 
 ## Vendor choice: fake, test mode or off
 
-For each vendor Kovo fakes (`github`, `stripe`, `slack`, `clerk`), list in `.kovo/lab.json` `"vendors"` the features
+For each vendor Kovo fakes (`github`, `stripe`, `slack`, `clerk`, `aws`), list in `.kovo/lab.json` `"vendors"` the features
 the app code calls:
 
 ```json
@@ -267,46 +320,53 @@ records them. When every listed feature works through Kovo's fake, the boot reco
 the ready message says so in one line (`Stripe: using Kovo fake; ask to use your test account instead`), and
 `data.vendors` lists each vendor with the features the lab does not test.
 
-| Vendor   | Feature id               | Covers                                                      | Kovo's fake                                    |
-| -------- | ------------------------ | ----------------------------------------------------------- | ---------------------------------------------- |
-| `github` | `users`                  | User profiles and the signed-in user                        | works                                          |
-| `github` | `repos`                  | Repositories and their contents                             | works                                          |
-| `github` | `issues`                 | Issues, comments and labels                                 | works                                          |
-| `github` | `pulls`                  | Pull requests and reviews                                   | works                                          |
-| `github` | `orgs`                   | Organizations, teams and members                            | works                                          |
-| `github` | `webhooks`               | Repository and organization webhooks                        | works                                          |
-| `github` | `oauth`                  | OAuth app sign-in and token exchange                        | works                                          |
-| `github` | `other`                  | Any other GitHub call                                       | lacks: not checked against the fake            |
-| `stripe` | `customers`              | Create, read, update and list customers                     | works                                          |
-| `stripe` | `payment_intents`        | One-time payments with PaymentIntents                       | works                                          |
-| `stripe` | `checkout_sessions`      | Checkout Sessions and the hosted Checkout page              | works                                          |
-| `stripe` | `one_time_prices`        | Products and one-time prices                                | works                                          |
-| `stripe` | `expand`                 | The `expand` parameter on any call                          | works                                          |
-| `stripe` | `customer_search`        | `/v1/customers/search`                                      | works                                          |
-| `stripe` | `recurring_prices`       | Prices with `recurring` (plans)                             | works                                          |
-| `stripe` | `subscriptions`          | Create, change and cancel subscriptions                     | works                                          |
-| `stripe` | `subscription_schedules` | Planned subscription changes in phases                      | works                                          |
-| `stripe` | `invoices`               | List, finalize, pay and void invoices                       | works                                          |
-| `stripe` | `invoice_payments`       | The payments recorded on an invoice                         | works                                          |
-| `stripe` | `payment_methods`        | Attach, detach, list and set default                        | works                                          |
-| `stripe` | `billing_portal`         | Portal sessions and the hosted portal page                  | works                                          |
-| `stripe` | `webhooks`               | Signed webhook events sent to the app                       | works                                          |
-| `stripe` | `test_clocks`            | Moving billing time forward                                 | works                                          |
-| `stripe` | `account`                | The `/v1/account` lookup                                    | works                                          |
-| `stripe` | `other`                  | Any other Stripe call                                       | lacks: not checked against the fake            |
-| `slack`  | `chat`                   | Post, update and delete messages (`chat.*`)                 | works                                          |
-| `slack`  | `conversations`          | Channels, DMs, members and history                          | works                                          |
-| `slack`  | `users`                  | User lookups and profiles (`users.*`)                       | works                                          |
-| `slack`  | `oauth`                  | "Add to Slack" install (OAuth v2)                           | works                                          |
-| `slack`  | `events_api`             | Events Slack sends to the app                               | lacks: no Events API delivery to a request URL |
-| `slack`  | `other`                  | Any other call, such as incoming webhooks or OpenID sign-in | lacks: not checked against the fake            |
-| `clerk`  | `users`                  | Backend API users                                           | works                                          |
-| `clerk`  | `organizations`          | Organizations, members and invitations                      | works                                          |
-| `clerk`  | `oauth`                  | OAuth sign-in with Clerk as the provider                    | works                                          |
-| `clerk`  | `session_tokens`         | Checking session tokens (`verifyToken`)                     | lacks: minted session tokens fail verifyToken  |
-| `clerk`  | `frontend_api`           | Sign-in widgets and browser SDKs                            | lacks: no Frontend API for the browser widgets |
-| `clerk`  | `webhooks`               | Clerk events sent to the app                                | lacks: no Svix webhook delivery                |
-| `clerk`  | `other`                  | Any other Clerk call                                        | lacks: not checked against the fake            |
+| Vendor   | Feature id               | Covers                                                      | Kovo's fake                                                          |
+| -------- | ------------------------ | ----------------------------------------------------------- | -------------------------------------------------------------------- |
+| `github` | `users`                  | User profiles and the signed-in user                        | works                                                                |
+| `github` | `repos`                  | Repositories and their contents                             | works                                                                |
+| `github` | `issues`                 | Issues, comments and labels                                 | works                                                                |
+| `github` | `pulls`                  | Pull requests and reviews                                   | works                                                                |
+| `github` | `orgs`                   | Organizations, teams and members                            | works                                                                |
+| `github` | `webhooks`               | Repository and organization webhooks                        | works                                                                |
+| `github` | `oauth`                  | OAuth app sign-in and token exchange                        | works                                                                |
+| `github` | `other`                  | Any other GitHub call                                       | lacks: not checked against the fake                                  |
+| `stripe` | `customers`              | Create, read, update and list customers                     | works                                                                |
+| `stripe` | `payment_intents`        | One-time payments with PaymentIntents                       | works                                                                |
+| `stripe` | `checkout_sessions`      | Checkout Sessions and the hosted Checkout page              | works                                                                |
+| `stripe` | `one_time_prices`        | Products and one-time prices                                | works                                                                |
+| `stripe` | `expand`                 | The `expand` parameter on any call                          | works                                                                |
+| `stripe` | `customer_search`        | `/v1/customers/search`                                      | works                                                                |
+| `stripe` | `recurring_prices`       | Prices with `recurring` (plans)                             | works                                                                |
+| `stripe` | `subscriptions`          | Create, change and cancel subscriptions                     | works                                                                |
+| `stripe` | `subscription_schedules` | Planned subscription changes in phases                      | works                                                                |
+| `stripe` | `invoices`               | List, finalize, pay and void invoices                       | works                                                                |
+| `stripe` | `invoice_payments`       | The payments recorded on an invoice                         | works                                                                |
+| `stripe` | `payment_methods`        | Attach, detach, list and set default                        | works                                                                |
+| `stripe` | `billing_portal`         | Portal sessions and the hosted portal page                  | works                                                                |
+| `stripe` | `webhooks`               | Signed webhook events sent to the app                       | works                                                                |
+| `stripe` | `test_clocks`            | Moving billing time forward                                 | works                                                                |
+| `stripe` | `account`                | The `/v1/account` lookup                                    | works                                                                |
+| `stripe` | `other`                  | Any other Stripe call                                       | lacks: not checked against the fake                                  |
+| `slack`  | `chat`                   | Post, update and delete messages (`chat.*`)                 | works                                                                |
+| `slack`  | `conversations`          | Channels, DMs, members and history                          | works                                                                |
+| `slack`  | `users`                  | User lookups and profiles (`users.*`)                       | works                                                                |
+| `slack`  | `oauth`                  | "Add to Slack" install (OAuth v2)                           | works                                                                |
+| `slack`  | `events_api`             | Events Slack sends to the app                               | lacks: no Events API delivery to a request URL                       |
+| `slack`  | `other`                  | Any other call, such as incoming webhooks or OpenID sign-in | lacks: not checked against the fake                                  |
+| `clerk`  | `users`                  | Backend API users                                           | works                                                                |
+| `clerk`  | `organizations`          | Organizations, members and invitations                      | works                                                                |
+| `clerk`  | `oauth`                  | OAuth sign-in with Clerk as the provider                    | works                                                                |
+| `clerk`  | `session_tokens`         | Checking session tokens (`verifyToken`)                     | lacks: minted session tokens fail verifyToken                        |
+| `clerk`  | `frontend_api`           | Sign-in widgets and browser SDKs                            | lacks: no Frontend API for the browser widgets                       |
+| `clerk`  | `webhooks`               | Clerk events sent to the app                                | lacks: no Svix webhook delivery                                      |
+| `clerk`  | `other`                  | Any other Clerk call                                        | lacks: not checked against the fake                                  |
+| `aws`    | `s3_objects`             | S3 objects: put, get, copy, delete, list, ranges, metadata  | works                                                                |
+| `aws`    | `s3_multipart`           | S3 multipart uploads                                        | works                                                                |
+| `aws`    | `s3_presigned_urls`      | Presigned S3 URLs, also from the browser                    | works                                                                |
+| `aws`    | `s3_post_uploads`        | Browser form uploads with a signed policy (presigned POST)  | works                                                                |
+| `aws`    | `s3_versioning`          | S3 object versions                                          | lacks: no object versions                                            |
+| `aws`    | `s3_bucket_settings`     | Bucket policy, CORS, lifecycle and tag calls                | lacks: bucket policy, CORS, lifecycle and tags answer NotImplemented |
+| `aws`    | `other`                  | Any other AWS call, such as SQS, SES or Cognito             | lacks: not checked against the fake                                  |
 
 Kovo's Stripe fake runs subscriptions, invoices, subscription schedules, test clocks, Checkout and the billing portal,
 and signs its webhooks the way Stripe does. If the app verifies Stripe webhooks, set
@@ -377,7 +437,7 @@ claimed app). Clerk cannot deliver webhooks into the lab, so a Clerk webhook han
 ## Faked vendor hosts (transparent mode)
 
 For every vendor whose decision is `"use": "fake"`, the lab's name server answers the vendor's API host
-(`api.stripe.com`, `api.github.com`, `slack.com`, `api.clerk.com`) with `kovo-egress`, which sends HTTPS for it to the
+(`api.stripe.com`, `api.github.com`, `slack.com`, `api.clerk.com`, `s3.amazonaws.com`) with `kovo-egress`, which sends HTTPS for it to the
 `emulate` service. There, Kovo's layer presents a certificate for that host from a certificate authority Kovo created
 for this lab, and hands the request to the matching fake. The app needs no base URL and no code change: an SDK with
 its own HTTP agent and one that honours `HTTPS_PROXY` both reach the fake. The ready message lists each route

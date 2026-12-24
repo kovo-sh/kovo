@@ -154,7 +154,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-01 [ref:external-services] Never call a real service when a fake can answer. «Never let the lab call a real third-party service when a fake can answer.»
 - EX-02 [ref:external-services] Kovo's own OIDC and mail fakes; one fake per service. «issuer `http://mock-idp:8080`» «SMTP `mock-smtp:2525`» «one fake per service»
 - EX-03 [ref:external-services] The fakes exist only during a scan; the app must start without them. «These two names answer only while a Kovo scan runs» «must start without contacting them»
-- EX-04 [ref:external-services] Emulate covers only four vendors; config only, never patch code. «`github` (REST API and OAuth apps), `stripe`, `slack` and `clerk`» «never patch app code»
+- EX-04 [ref:external-services] Emulate covers only five vendors; config only, never patch code. «`github` (REST API and OAuth apps), `stripe`, `slack`, `clerk` and `aws`» «never patch app code»
 - EX-05 [ref:external-services] A stand-in container for other local services. «**Anything else local: a stand-in container**»
 - EX-06 [ref:external-services] Last resort: the real service in test mode. «**Last resort: the real service in test mode.**»
 - EX-07 [ref:external-services] Point the build at the fakes too (build args). «Point the build at the fakes too.» «`NEXT_PUBLIC_*`»
@@ -194,6 +194,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-41 [ref:external-services] Google, Microsoft and OIDC sign-in: `signIn` in the lab file with callback paths and test accounts. «turn on `signIn` in the lab file» «"google": { "redirectUris": ["/auth/google/callback"] }» «set the app's issuer to `https://mock-idp.test`»
 - EX-42 [ref:external-services] The made-up client id and secret come from `.kovo/.env`. «`GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}`»
 - EX-43 [ref:external-services] What the sign-in fake does not cover. «It does not cover Google One Tap»
+- EX-44 [ref:external-services] S3 object storage uses the `aws` fake: seeded buckets, one minted key, endpoint setting or real hosts. «Object storage is not one of them: use the `aws` fake.» «KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}»
 
 ## Lab boot
 

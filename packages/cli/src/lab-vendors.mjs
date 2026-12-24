@@ -6,7 +6,8 @@
 //
 // A faked vendor whose app verifies webhooks also names the variable the app reads the signing secret from
 // (`"webhookSecretEnv": "STRIPE_WEBHOOK_SECRET"`): Kovo mints that secret into `.kovo/.env` once, never printing it,
-// and the fake signs its webhooks with the same value (seed `webhooks[].secret_env`).
+// and the fake signs its webhooks with the same value (seed `webhooks[].secret_env`). Access keys a fake checks requests
+// against (`fakeKeys`, S3) are minted there the same way.
 //
 // The agent fills `uses` from the app code. Feature ids and whether each works through the fake are data in the layer's
 // service files (`assets/emulate-compat/services/<vendor>.mjs` `vendor`), never a list here. At every boot
@@ -30,6 +31,7 @@ import { gitTopLevel } from './app-pick.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { CLERK_ENV } from './lab-clerk.mjs'
 import { keysFromProblem } from './lab-clerk-local-keys.mjs'
+import { readSeed } from './lab-emulate.mjs'
 import { clerkFrontendHost, ensureLabGitignore, liveVendor, readLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labCommand, labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
@@ -48,14 +50,17 @@ import { CliError } from './util.mjs'
  *   recommends test mode when the app uses such a feature the fake lacks)
  * @typedef {{ env: string, prefixes: string[] }} VendorTestKey the `.kovo/.env` variable and the documented test-key
  *   prefixes
- * @typedef {{ label: string, hosts: string[], assetHosts: string[], testKey: VendorTestKey | null, accountless: boolean,
- *   webhookSecret: { prefix: string } | null, features: VendorFeature[], testGaps: VendorTestGap[] }} VendorSpec a layer
+ * @typedef {{ label: string, hosts: string[], seedHosts: (seed: Record<string, any>) => string[], assetHosts: string[],
+ *   testKey: VendorTestKey | null, accountless: boolean,
+ *   webhookSecret: { prefix: string } | null, fakeKeys: { env: string, prefix: string }[], features: VendorFeature[],
+ *   testGaps: VendorTestGap[] }} VendorSpec a layer
  *   service file's `vendor` export; `hosts`: the vendor's API host names (faked: routed to the fake; test: allowed out);
+ *   `seedHosts`: more of them that depend on the vendor's seed entry (an S3 bucket's own host);
  *   `assetHosts`: hosts the vendor's sign-in widget loads subresources from in test mode (the sign-in browser loads
  *   them, never a credential); `testGaps`: used features test mode cannot exercise in the lab; `testKey` is null for a
  *   vendor without test-mode keys; `accountless`: test mode needs no key from the user (`lab-clerk.mjs`);
  *   `webhookSecret`: the prefix of the webhook signing secret Kovo mints for the fake (null: the fake signs no
- *   webhooks)
+ *   webhooks); `fakeKeys`: the variables and prefixes of the keys Kovo mints for the fake
  * @typedef {{ kind: 'undecided' } | { kind: 'decided', use: VendorUse, decidedBy: 'kovo' }
  *   | { kind: 'decided', use: VendorUse, decidedBy: 'user', accepted: string[] }} VendorDecision `accepted`: the used
  *   features the fake lacked when the user picked it (empty for test and off)
@@ -105,18 +110,32 @@ export async function vendorCatalog() {
     const hostsOk = lowercase(hosts) && hosts.length > 0 && lowercase(spec.assetHosts)
     const testGapsOk = Array.isArray(spec?.testGaps)
       && spec.testGaps.every(g => typeof g?.id === 'string' && typeof g.gap === 'string')
+    const keysOk = Array.isArray(spec?.fakeKeys)
+      && spec.fakeKeys.every(k => ENV_NAME.test(k?.env ?? '') && typeof k.prefix === 'string')
     const webhookOk = spec?.webhookSecret === null || typeof spec?.webhookSecret?.prefix === 'string'
     const accountlessOk = typeof spec?.accountless === 'boolean' && (!spec.accountless || spec.testKey !== null)
     const featuresOk = Array.isArray(spec?.features) && spec.features.every(featureOk)
     if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !featuresOk || !hostsOk || !webhookOk || !accountlessOk
-      || !testGapsOk)
+      || !testGapsOk || !keysOk || typeof spec.seedHosts !== 'function')
       throw new Error(
-        `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, assetHosts, accountless, ` +
-          'webhookSecret, features: { id, fake: works } or { id, fake: lacks, gap, signIn }, testGaps: { id, gap })',
+        `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, seedHosts, assetHosts, ` +
+          'accountless, webhookSecret, fakeKeys, features: { id, fake: works } or { id, fake: lacks, gap, signIn }, testGaps: { id, gap })',
       )
     out.set(mod.service, spec)
   }
   return out
+}
+
+/**
+ * {@link vendorCatalog} for one lab: each vendor's `hosts` also name the ones its seed entry adds. An absent or broken
+ * seed adds none here; `checkEmulateLab` refuses the lab for it.
+ * @param {string} repo host path @returns {Promise<Map<string, VendorSpec>>}
+ */
+async function labVendorCatalog(repo) {
+  const read = readSeed(repo)
+  const seed = read.kind === 'seed' ? read.seed : {}
+  const catalog = await vendorCatalog()
+  return new Map([...catalog].map(([name, spec]) => [name, { ...spec, hosts: [...spec.hosts, ...spec.seedHosts(seed[name] ?? {})] }]))
 }
 
 /** One `vendor.features` entry as {@link VendorFeature} types it. @param {any} f */
@@ -371,7 +390,7 @@ function askVendors(questions) {
 async function readLabVendors(repo) {
   const read = readManifestObject(repo)
   if (read.kind === 'invalid') return read
-  const parsed = parseLabVendors(read.value, await vendorCatalog())
+  const parsed = parseLabVendors(read.value, await labVendorCatalog(repo))
   return parsed.kind === 'invalid' ? parsed : { kind: 'vendors', manifest: read.value, vendors: parsed.vendors }
 }
 
@@ -421,7 +440,10 @@ export async function settleLabVendors(repo) {
   const listed = fakedButListed(read.manifest, faked)
   if (listed.kind === 'contradiction') return { kind: 'invalid', reason: listed.reason }
   if (record.length) writeDecisions(repo, read.manifest, record.map(v => ({ vendor: v, use: 'fake', by: 'kovo' })))
-  for (const v of faked) mintWebhookSecret(repo, v)
+  for (const v of faked) {
+    mintWebhookSecret(repo, v)
+    mintFakeKeys(repo, v)
+  }
   return questions.length === 0 ? { kind: 'settled', vendors } : askVendors(questions)
 }
 
@@ -450,10 +472,11 @@ function fakedButListed(manifest, faked) {
 
 /**
  * Every host of every faked vendor (the build gate blocks them all, and a blocked one names its vendor).
- * @param {VendorReport[]} reports @returns {Promise<{ host: string, vendor: string, label: string }[]>}
+ * @param {string} repo host path @param {VendorReport[]} reports
+ * @returns {Promise<{ host: string, vendor: string, label: string }[]>}
  */
-export async function fakedVendorHosts(reports) {
-  const catalog = await vendorCatalog()
+export async function fakedVendorHosts(repo, reports) {
+  const catalog = await labVendorCatalog(repo)
   return reports
     .filter(r => r.use === 'fake')
     .flatMap(r => {
@@ -510,11 +533,12 @@ export async function checkVendorFakes(repo, reports, emulated) {
  * Transparent mode: every host of every faked vendor, with the Emulate sidecar that serves it. Call after
  * `checkVendorFakes`, so each faked vendor runs in a sidecar; `sidecars` are the lab's Emulate probes
  * (`lab-emulate.mjs`), complete once the lab file passed its checks (the first sidecar running a vendor serves it).
- * @param {VendorReport[]} reports @param {{ service: string, composeService: string }[]} sidecars
+ * @param {string} repo host path @param {VendorReport[]} reports
+ * @param {{ service: string, composeService: string }[]} sidecars
  * @returns {Promise<FakeRoute[]>}
  */
-export async function fakeVendorRoutes(reports, sidecars) {
-  const catalog = await vendorCatalog()
+export async function fakeVendorRoutes(repo, reports, sidecars) {
+  const catalog = await labVendorCatalog(repo)
   /** @type {FakeRoute[]} */
   const out = []
   for (const r of reports.filter(r => r.use === 'fake')) {
@@ -574,6 +598,16 @@ function mintWebhookSecret(repo, v) {
   saveLabSecret(repo, v.webhookSecretEnv, `${v.spec.webhookSecret.prefix}${randomBytes(24).toString('hex')}`)
 }
 
+/**
+ * Make sure `.kovo/.env` holds every key the vendor's fake checks requests against (`fakeKeys`), minting a random one
+ * the first time. The app and the `emulate` service read the same variables, so no key sits in a committed file.
+ * @param {string} repo @param {LabVendor} v
+ */
+function mintFakeKeys(repo, v) {
+  const held = new Set(readLabSecrets(repo).map(s => s.name))
+  for (const { env, prefix } of v.spec.fakeKeys) if (!held.has(env)) saveLabSecret(repo, env, `${prefix}${randomBytes(20).toString('hex')}`)
+}
+
 /** Set `NAME=value` in `.kovo/.env` (replacing an earlier line), mode 0600, with `.kovo/.env` git-ignored. */
 export function saveLabSecret(repo, name, value) {
   ensureLabGitignore(repo)
@@ -592,7 +626,7 @@ export function saveLabSecret(repo, name, value) {
 export async function chooseVendor(repo, name, use, promptKey) {
   const read = readManifestObject(repo)
   if (read.kind === 'invalid') return { kind: 'refused', reason: read.reason }
-  const catalog = await vendorCatalog()
+  const catalog = await labVendorCatalog(repo)
   const parsed = parseLabVendors(read.value, catalog)
   if (parsed.kind === 'invalid') return { kind: 'refused', reason: parsed.reason }
   const vendor = parsed.vendors.find(v => v.name === name)

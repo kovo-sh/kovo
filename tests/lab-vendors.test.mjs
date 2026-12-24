@@ -166,7 +166,10 @@ test('lab.json vendors that Kovo cannot fake, or unknown feature ids, are refuse
     repoWith(t, { vendors: { maps: { uses: ['geocode'] } } }),
   )
   assert.equal(unknownVendor.kind, 'invalid')
-  assert.match(unknownVendor.reason, /no fake for "maps" \(it fakes clerk, github, slack, stripe\)/)
+  assert.match(
+    unknownVendor.reason,
+    /no fake for "maps" \(it fakes aws, clerk, github, slack, stripe\)/,
+  )
   const typo = await vendors.settleLabVendors(
     repoWith(t, { vendors: { stripe: { uses: ['subscription'] } } }),
   )
@@ -181,7 +184,7 @@ test('lab.json vendors that Kovo cannot fake, or unknown feature ids, are refuse
 
 test('every layer service file exports feature coverage with a gap for each missing feature', async () => {
   const catalog = await vendors.vendorCatalog()
-  assert.deepEqual([...catalog.keys()], ['clerk', 'github', 'slack', 'stripe'])
+  assert.deepEqual([...catalog.keys()], ['aws', 'clerk', 'github', 'slack', 'stripe'])
   for (const [name, spec] of catalog) {
     const ids = spec.features.map(f => f.id)
     assert.equal(new Set(ids).size, ids.length, `${name} feature ids are unique`)
@@ -483,7 +486,7 @@ test('fakedVendorHosts lists every host of each faked vendor, and none of a test
   })
   const catalog = await vendors.vendorCatalog()
   assert.deepEqual(
-    await vendors.fakedVendorHosts([
+    await vendors.fakedVendorHosts(ROOT, [
       report('stripe', 'fake'),
       report('github', 'test'),
       report('slack', 'off'),

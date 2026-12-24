@@ -7,7 +7,8 @@
 //
 // Kovo mounts the TLS file read-only into the sidecar and names it in KOVO_COMPAT_TLS (`lab-egress.mjs`):
 //   { "port": 9443, "hosts": ["api.stripe.com"], "cert": "<PEM>", "key": "<PEM>" }
-// Which service fakes which host is data in each service file (`services/<name>.mjs` `vendor.hosts`).
+// Which service fakes which host is data in each service file (`services/<name>.mjs` `vendor.hosts`, and
+// `vendor.seedHosts` for host names that depend on the lab's seed, such as an S3 bucket's).
 import { readFileSync } from 'node:fs'
 import tls from 'node:tls'
 
@@ -37,17 +38,18 @@ export function readFrontConfig(path) {
 }
 
 /**
- * The vendor host names each running service fakes, from the service files.
- * @param {string[]} services @returns {Promise<Map<string, string>>} host name to service
+ * The vendor host names each running service fakes, from the service files and the seed.
+ * @param {string[]} services @param {Record<string, any>} seed the whole seed @returns {Promise<Map<string, string>>} host name to service
  */
-export async function serviceHosts(services) {
+export async function serviceHosts(services, seed) {
   /** @type {Map<string, string>} */
   const out = new Map()
   for (const service of services) {
     const mod = await import(new URL(`./services/${service}.mjs`, import.meta.url).href)
-    const hosts = mod.vendor?.hosts
-    if (!Array.isArray(hosts)) throw new Error(`services/${service}.mjs lists no vendor.hosts`)
-    for (const host of hosts) out.set(hostName(host), service)
+    const { hosts, seedHosts } = mod.vendor ?? {}
+    if (!Array.isArray(hosts) || typeof seedHosts !== 'function')
+      throw new Error(`services/${service}.mjs lists no vendor.hosts and vendor.seedHosts`)
+    for (const host of [...hosts, ...seedHosts(seed[service] ?? {})]) out.set(hostName(host), service)
   }
   return out
 }
