@@ -36,7 +36,7 @@ custody and CLI placement rules. Public-safe contributor setup stays in `docs/` 
    `/var/lib/docker`.
 2. **Packages, groups, and linger** (Arch/Omarchy example; adapt for Debian/Ubuntu):
    ```bash
-   sudo pacman -S --needed docker docker-compose qemu-full rsync jq bubblewrap git openssh
+   sudo pacman -S --needed docker docker-compose podman qemu-full rsync jq bubblewrap git openssh
    sudo systemctl enable --now docker
    sudo usermod -aG docker,kvm "$USER"
    sudo loginctl enable-linger "$USER"
@@ -45,7 +45,7 @@ custody and CLI placement rules. Public-safe contributor setup stays in `docs/` 
    On Ubuntu 24.04, apply the AppArmor unprivileged-userns note in `docs/DOCKER.md` if needed.
 3. **Tailscale & Coordinator SSH alias:** Join Tailscale (`sudo tailscale up`), copy SSH key, add a
    `Host kovo-worker-<N>` block with `User <remote-user>` in coordinator `~/.ssh/config`
-   (`scripts/pool-join.sh` forbids `user@` in `<ssh-target>`); `scripts/pool-join.sh` step 1 then re-probes Docker/KVM/QEMU/linger over BatchMode SSH and prints one `REMEDIATE` line per gap.
+   (`scripts/pool-join.sh` forbids `user@` in `<ssh-target>`); `scripts/pool-join.sh` step 1 then re-probes Docker/KVM/QEMU/linger over BatchMode SSH and prints one `REMEDIATE` line per gap. It also prints one advisory `SANDBOX runtime=<...>` line (rootless Podman, cgroup v2 delegation, user namespaces, subuid/subgid) with a `REMEDIATE` line per gap, and pool-join step 3 places rootless Podman in `kovo-bench.slice` (`scripts/lib/kovo-bench-slice.sh`), the `SANDBOX-RULE` runtime for benchmark targets.
 
 ### Phase 1 — User Toolchain, Dev-Safety & Claude Auth (on the worker)
 
@@ -93,7 +93,7 @@ bash scripts/pool-join.sh kovo-worker-<N> --with-creds [--targets <csv>]
 
 ## 3. Track B — Coordinator / Developer Workstation Onboarding (`local`)
 
-`scripts/pool-join.sh` explicitly rejects `local`; bootstrap a coordinator workstation directly:
+`scripts/pool-join.sh` refuses to enroll `local` (`--name local` is reserved); bootstrap a coordinator workstation directly, and after step 3 run `bash scripts/pool-join.sh --setup-bench-slice` once for the local `kovo.slice` weights and rootless Podman bench slice:
 
 1. **OS tools & groups:** Install Git, Node `>=24.13.1`, npm, Docker Engine `>=26.0` + `docker compose`,
    `jq`, `rg`, `rsync`, `bwrap`, `gh`, Tailscale, and (for release/KVM smoke) `qemu-system-x86_64`,

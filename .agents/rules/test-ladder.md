@@ -18,7 +18,7 @@ description: 'Canonical 4-rung verification ladder, 5-hop funnel check, product-
 
 ## Canonical 4-rung verification ladder (never skip a rung)
 
-A live run is never the first test. Climb in order — never jump up a rung to test a fix a lower rung can prove:
+A live run is never the first test; never test on a higher rung what a lower rung can prove:
 
 1. **Rung 1 (`<5s`, `$0`, `worker-gate`):** real-process loopback over real wire seams (`arena-race` → engine → `prove-host` → untouched kernel → `recall-canary-collect`). Every live-run bug fix adds a Rung 1 guard before the next live run. New kernel oracles (`src/server/kernel/**`) and wire-codec or egress PRs (`src/server/engine/live-egress*`, `src/server/protocol/**`) ship at least one unmocked integration test that drives `CodingProveHost` → live egress → sealed host facts → kernel; kernel-only or mock-egress-only tests never sign them off. Every new recall or host-producer PR ships a `<5s` unmocked real-entrypoint test asserting its new activation counter is `> 0` with `0` clean-twin FP.
 2. **Rung 2 (`~3s`, `$0`):** record live runs (`--record-cassettes <dir>` on the persistent warm target farm, `~/foundry/scripts/warm-oss-farm.sh` with `<5s` DB reset) and prove host/engine fixes via wire-level Synth-LLM cassette replay (`scripts/warm-farm-cassette-replay.mjs` / `arena-race.ts --playback-cassettes <dir>`) before spending another live LLM/SSH round. Promote only trimmed, secret-free samples into `tests/sim/cassettes/`.
