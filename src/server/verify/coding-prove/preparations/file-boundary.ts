@@ -6,15 +6,15 @@
  */
 import { evaluateFileBoundaryOracle } from '../../../kernel/index.ts'
 import type { ArmPrepare } from '../oracle-module-contract.ts'
-import { fileBoundaryCustodyOf } from '../projector/builders/file-boundary.ts'
+import { fileBoundaryBlindReadOf } from '../projector/builders/file-boundary.ts'
 import { runVfsReadArms } from '../prove-file-boundary-vfs.ts'
 
 export const prepare: ArmPrepare = async ctx => {
   const { core, state, input } = ctx
   const prepared = { kind: 'transcript' } as const
   if (core.planeCaptures.kind !== 'bound') return prepared
-  const built = fileBoundaryCustodyOf({ core, state, input, prepared })
-  if (built.kind !== 'sealed' || built.blindRead === null) return prepared
+  const built = fileBoundaryBlindReadOf({ core, state, input, prepared })
+  if (built === null) return prepared
   if (evaluateFileBoundaryOracle(built.custody).rejectedBy !== 'sentinel_absent_from_variant')
     return prepared
   const { rec, sources } = built.blindRead

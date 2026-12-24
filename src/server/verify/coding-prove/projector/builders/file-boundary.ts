@@ -151,8 +151,23 @@ const sealed = (
 /** The `file_boundary` arm: the round's custody, dispatched on the validated mode (exhaustive `switch`). */
 export const settle = settleThroughProjector('file_boundary', fileBoundaryCustodyOf)
 
+/**
+ * A sealed blind read round's kernel input and what its host re-run needs; null when the round is settled, is no read,
+ * or has no blind re-run. The preparation reads only this (never the custody's verdict relay), so the round's sealed
+ * input stays the one the settlement reads.
+ */
+export function fileBoundaryBlindReadOf(ctx: PreparedSettlementContext): {
+  readonly custody: FileBoundaryInput
+  readonly blindRead: NonNullable<BlindRead>
+} | null {
+  const built = fileBoundaryCustodyOf(ctx)
+  return built.kind === 'sealed' && built.blindRead !== null
+    ? { custody: built.custody, blindRead: built.blindRead }
+    : null
+}
+
 /** The round's sealed kernel input (pure: the preparation and the settlement read the same). */
-export function fileBoundaryCustodyOf({
+function fileBoundaryCustodyOf({
   core,
   state,
   input,
