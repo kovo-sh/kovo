@@ -236,15 +236,15 @@ function isVictimScopedCollection(
   }
 }
 
-/** The owner-side values a kept query may name; an unwalkable owner body holds none (the prober's veto stays). */
+/** The owner-side values a kept query may name; `null` on an unwalkable owner body (the prober's veto stays). */
 function heldValuesOf(
   exchanges: readonly RecordedRoundExchange[],
   probe: RecordedRoundExchange,
-): ReadonlySet<string> {
+): ReadonlySet<string> | null {
   try {
     return victimSideValues(exchanges, probe)
   } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return new Set()
+    if (err instanceof NonAuthzLeafDepthExceededError) return null
     throw err
   }
 }
@@ -401,12 +401,14 @@ export async function completeTenancyCausalArms(
   for (const [code, d] of tenancyRefutersOf(core, state, probe, plan)) {
     const listing = code === 'prober_listing' && d.kind === 'arm' ? d.arm : null
     // A kept query the wire shows to name the owner's scope: that listing is the victim's, never the prober's own.
+    const held = listing === null ? null : heldValuesOf(state.exchanges, probe)
     const victimScope =
       listing !== null &&
+      held !== null &&
       plan.owner !== undefined &&
       (await isOwnerQueryScope(
         state.exchanges,
-        { listing, probe, owner: plan.owner, held: heldValuesOf(state.exchanges, probe) },
+        { listing, probe, owner: plan.owner, held },
         base,
         dispatch,
       ))
