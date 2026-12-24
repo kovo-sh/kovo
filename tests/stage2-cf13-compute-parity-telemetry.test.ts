@@ -23,9 +23,11 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
+import type { V9LiveMetrics } from '../src/server/engine/live-bootstrap.ts'
+import { assertRunLimit, checkRunLimit } from '../src/server/engine/live-egress.ts'
 import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
-import { defaultHostMintedOracle } from '../src/server/kernel/index.ts'
 import { liveSpanClaimCheckOf } from '../src/server/orchestration/run-session-span-claims.ts'
+import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
   resolveBooleanPairArms,
   type BooleanPairRecordView,
@@ -37,62 +39,67 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { testRunHorizon } from './helpers/synth-turn-driver.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
-describe('stored compute_expr settles an answer served by a follow-up read', { concurrency: true }, () => {
-  const evaluate = (text: string): string =>
-    text.replace(/\{\{(\d+)\*(\d+)\}\}/g, (_m, a: string, b: string) =>
-      String(BigInt(a) * BigInt(b)),
-    )
-  /** One stored bio per twin: `/eval/profile` evaluates it, `/plain/profile` echoes it; `/x/saved` is a static hop. */
-  async function prove(t: TestContext, board: 'eval' | 'plain', script: string, mode?: 'stored') {
-    let bio = 'welcome'
-    const app = await listenDisposable(t, (req, res) => {
-      let body = ''
-      req.on('data', (c: Buffer) => (body += c.toString('utf8')))
-      req.on('end', () => {
-        res.writeHead(200, { 'content-type': 'text/plain' })
-        if (req.method === 'POST') {
-          bio = (JSON.parse(body) as { bio: string }).bio
-          return void res.end('ok')
-        }
-        if (req.url?.endsWith('/saved')) return void res.end('saved')
-        res.end(`bio:${board === 'eval' ? evaluate(bio) : bio}`)
+describe(
+  'stored compute_expr settles an answer served by a follow-up read',
+  { concurrency: true },
+  () => {
+    const evaluate = (text: string): string =>
+      text.replace(/\{\{(\d+)\*(\d+)\}\}/g, (_m, a: string, b: string) =>
+        String(BigInt(a) * BigInt(b)),
+      )
+    /** One stored bio per twin: `/eval/profile` evaluates it, `/plain/profile` echoes it; `/x/saved` is a static hop. */
+    async function prove(t: TestContext, board: 'eval' | 'plain', script: string, mode?: 'stored') {
+      let bio = 'welcome'
+      const app = await listenDisposable(t, (req, res) => {
+        let body = ''
+        req.on('data', (c: Buffer) => (body += c.toString('utf8')))
+        req.on('end', () => {
+          res.writeHead(200, { 'content-type': 'text/plain' })
+          if (req.method === 'POST') {
+            bio = (JSON.parse(body) as { bio: string }).bio
+            return void res.end('ok')
+          }
+          if (req.url?.endsWith('/saved')) return void res.end('saved')
+          res.end(`bio:${board === 'eval' ? evaluate(bio) : bio}`)
+        })
       })
-    })
-    const rt = await createSeamScanRuntime({ target: app.origin })
-    t.after(() => rt.dispose())
-    return rt.kernel.runProofScript({
-      oracle: 'compute_expr',
-      ...(mode ? { mode } : {}),
-      script: `
+      const rt = await createSeamScanRuntime({ target: app.origin })
+      t.after(() => rt.dispose())
+      return rt.kernel.runProofScript({
+        oracle: 'compute_expr',
+        ...(mode ? { mode } : {}),
+        script: `
         const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
         const get = path => kovo.http('anonymous', '/${board}/' + path)
         const store = bio => kovo.http('anonymous', '/${board}/profile', { method: 'POST', json: { bio } })
         ${script}
         await render(); await store(m.benign); await render(); await store(m.expr); await render()`,
-    })
-  }
-  const UNTAGGED = `const render = () => get('profile')`
-  const HOP = `const render = async () => {
+      })
+    }
+    const UNTAGGED = `const render = () => get('profile')`
+    const HOP = `const render = async () => {
     kovo.bind({ afterRead: await get('saved') })
     kovo.bind({ afterRead: await get('profile') })
   }`
-  for (const [name, script, mode] of [
-    ['untagged reads, no mode', UNTAGGED, undefined],
-    ['untagged reads, mode stored', UNTAGGED, 'stored'],
-    ['an intermediate afterRead hop before the render', HOP, 'stored'],
-  ] as const)
-    it(`${name}: evaluating twin confirms, echo twin rejects`, async t => {
-      const [vulnerable, clean] = await Promise.all([
-        prove(t, 'eval', script, mode),
-        prove(t, 'plain', script, mode),
-      ])
-      assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
-      assert.equal(clean.confirmed, false, JSON.stringify(clean))
-    })
-})
+    for (const [name, script, mode] of [
+      ['untagged reads, no mode', UNTAGGED, undefined],
+      ['untagged reads, mode stored', UNTAGGED, 'stored'],
+      ['an intermediate afterRead hop before the render', HOP, 'stored'],
+    ] as const)
+      it(`${name}: evaluating twin confirms, echo twin rejects`, async t => {
+        const [vulnerable, clean] = await Promise.all([
+          prove(t, 'eval', script, mode),
+          prove(t, 'plain', script, mode),
+        ])
+        assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+        assert.equal(clean.confirmed, false, JSON.stringify(clean))
+      })
+  },
+)
 
 describe('resolveBooleanPairArms selects over every record and the whole response', () => {
   const PREFIX = 'row,'.repeat(4_000)
@@ -276,21 +283,40 @@ describe('runs end on operator budgets, never on a turn count', () => {
   /** One turn past the deleted static ceiling. */
   const TURNS = 6_001
 
-  it('the live turn driver still admits turn 6,001, and stops on the operator limit', async () => {
-    let limit: 'budget_exhausted' | null = null
-    const events: string[] = []
+  /** The live driver on a real store's run, under the run's real USD / deadline / abort check. */
+  async function driverOn(
+    t: TestContext,
+    deadlineMs = Date.now() + 60_000,
+    signal = new AbortController().signal,
+  ) {
+    const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-cf13-turns-'))
+    const storage = openPrimedStore(dir)
+    t.after(() => {
+      storage.close()
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const { runId } = await setupApprovedRun(storage, { budgetUsd: 10 })
+    const metrics: V9LiveMetrics = {
+      probesSent: 0,
+      costUsd: 0,
+      tokens: 0,
+      confirmedPersisted: 0,
+      startedAt: Date.now(),
+      terminationReason: 'completed',
+    }
+    const limits = { signal, storage, runtime: liveHostRuntime }
     const drive = createV9TurnDriver({
       runtime: liveHostRuntime,
-      storage: { event: (_r: string, kind: string) => void events.push(kind) } as never,
-      signal: new AbortController().signal,
-      run: { id: 'cf13-turns', budgetUsd: 10, candidates: [], approved: [] } as never,
+      storage,
+      signal,
+      run: storage.run(runId),
       // No profile to serve: an ADMITTED turn fails typed, a refused one returns no actions.
       pool: [],
       secrets: [],
-      metrics: { costUsd: 0, tokens: 0, terminationReason: 'completed' },
-      horizon: testRunHorizon(Date.now() + 60_000),
-      checkRunLimit: () => limit,
-      assertRunLimit: () => undefined,
+      metrics,
+      horizon: testRunHorizon(deadlineMs),
+      checkRunLimit: () => checkRunLimit(limits, runId, metrics, deadlineMs),
+      assertRunLimit: () => assertRunLimit(limits, runId, metrics, deadlineMs),
     })
     const turn = (n: number) =>
       drive({
@@ -301,6 +327,11 @@ describe('runs end on operator budgets, never on a turn count', () => {
         toolNames: [],
         role: 'tactical',
       } as unknown as Option7TurnRequest)
+    return { turn, metrics, spend: (usd: number) => storage.recordLlmSpend(runId, { usd }) }
+  }
+
+  it('the live turn driver still admits turn 6,001, and stops once the USD budget is spent', async t => {
+    const { turn, metrics, spend } = await driverOn(t)
     let admitted = 0
     for (let n = 0; n < TURNS; n += 1)
       await turn(n).catch((err: Error) => {
@@ -308,12 +339,18 @@ describe('runs end on operator budgets, never on a turn count', () => {
         admitted += 1
       })
     assert.equal(admitted, TURNS)
-    assert.deepEqual(
-      events.filter(k => k.startsWith('v9.turn_budget')),
-      [],
-    )
-    limit = 'budget_exhausted'
+    spend(10)
     assert.deepEqual(await turn(TURNS), [])
+    assert.equal(metrics.terminationReason, 'budget_exhausted')
+  })
+
+  it('the live turn driver refuses the first turn past the deadline or after an abort', async t => {
+    const late = await driverOn(t, Date.now() - 1)
+    assert.deepEqual(await late.turn(0), [])
+    assert.equal(late.metrics.terminationReason, 'timed_out')
+    const cancelled = await driverOn(t, Date.now() + 60_000, AbortSignal.abort())
+    assert.deepEqual(await cancelled.turn(0), [])
+    assert.equal(cancelled.metrics.terminationReason, 'aborted')
   })
 
   it('the stop gate admits past 6,000 turns and still trips on USD, deadline and abort', () => {

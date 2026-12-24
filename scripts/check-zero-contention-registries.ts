@@ -137,7 +137,7 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     file: NO_SCRIPT_BLOAT,
     kind: 'array_literal_elements',
     anchor: 'STANDALONE_CHECK_SCRIPTS',
-    ceiling: 69,
+    ceiling: 68,
     remediation:
       'add a small plugin rule in scripts/static-invariants/*.mts instead of a new standalone scripts/check-* script',
   },
@@ -173,7 +173,7 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     file: 'scripts/static-invariants/static-check-findings-cache.mts',
     kind: 'array_literal_elements',
     anchor: 'FINDINGS_CACHE_DEBT',
-    ceiling: 32,
+    ceiling: 31,
     remediation:
       'route the per-file scan through the findings cache (StaticCheckContext.findings) instead of pinning new debt',
   },

@@ -160,7 +160,10 @@ function storedRoundOf(
   if (!benignStore) return gap('missing_benign_control', path)
   if (!state.exchanges.some(e => isRead(e) && e.seq < benignStore.seq))
     return gap('missing_stored_baseline', path)
-  const renderOf = (store: RecordedRoundExchange, wanted: (settled: RecordedRoundExchange) => boolean) => {
+  const renderOf = (
+    store: RecordedRoundExchange,
+    wanted: (settled: RecordedRoundExchange) => boolean,
+  ) => {
     const series = renderSeriesAfter(state.exchanges, store, isRead)
     return series.find(s => wanted(s.settled)) ?? series[0]
   }
