@@ -6,10 +6,17 @@
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
 import assert from 'node:assert/strict'
-import { test, type TestContext } from 'node:test'
+import { before, test, type TestContext } from 'node:test'
+import { chromium } from 'playwright-core'
 import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { listenDisposable } from '../helpers/disposable.ts'
 import { ACCOUNT, FORM, signInAt } from '../helpers/form-login-driver.ts'
+
+// A missing browser fails here, by name, and not as a sign-in that did not work.
+before(async () => {
+  const browser = await chromium.launch({ headless: true })
+  await browser.close()
+})
 
 const jwt = (claims: object) =>
   [{ alg: 'HS256', typ: 'JWT' }, claims, 'lab signature, never verified here']
