@@ -508,7 +508,8 @@ export async function browserLoginStrategy(
     const minted = new Map<string, readonly string[]>()
     for (const [origin, headers] of issuedHeaders) {
       const added = [...headers].filter(([name]) => !declared.has(name.toLowerCase()))
-      if (added.length > 0) minted.set(
+      if (added.length > 0)
+        minted.set(
           origin,
           added.map(([name]) => name),
         )
