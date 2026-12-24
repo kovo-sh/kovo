@@ -40,7 +40,12 @@ function variant(id: string, path: string, tail: readonly Ex[]): CorpusFile {
   const proofReceipt = { ...PIN.proofReceipt, targetPathAndQuery: path }
   return { ...PIN, id, proofReceipt, exchanges: [...head.map(retarget), ...tail] }
 }
-const ownerRead = (id: string, path: string, body: string, headers: Record<string, string> = {}): Ex => ({
+const ownerRead = (
+  id: string,
+  path: string,
+  body: string,
+  headers: Record<string, string> = {},
+): Ex => ({
   id,
   arm: 'control',
   method: 'GET',
@@ -48,7 +53,12 @@ const ownerRead = (id: string, path: string, body: string, headers: Record<strin
   persona: 'owner_a',
   status: 200,
   responseHeaders: { 'content-type': 'application/json', ...headers },
-  body: JSON.stringify({ id: path.split('/').at(-1), tenant_id: 'tenant-a', title: 'vendor contacts', body }),
+  body: JSON.stringify({
+    id: path.split('/').at(-1),
+    tenant_id: 'tenant-a',
+    title: 'vendor contacts',
+    body,
+  }),
 })
 const A7 = '/api/notes/note_a7'
 const bodyRevert = variant('inv4-body-revert-fp', A7, [
@@ -56,7 +66,10 @@ const bodyRevert = variant('inv4-body-revert-fp', A7, [
   ownerRead('again_gone', A7, ''),
   ownerRead('again_served', A7, CANARY),
 ])
-const tpTwin = variant('inv4-quiet-repeat-tp', A7, [ownerRead('after', A7, ''), ownerRead('again_gone', A7, '')])
+const tpTwin = variant('inv4-quiet-repeat-tp', A7, [
+  ownerRead('after', A7, ''),
+  ownerRead('again_gone', A7, ''),
+])
 
 describe('findPersistence: a later owner readback that reverts the credited state rejects laterally', () => {
   test('the sweep reaches every named sibling class', () => {
@@ -137,9 +150,15 @@ describe('findPersistence: later-readback hold rules (direct ImpactStep chains)'
   })
 
   test('a later owner read that is unread (non-JSON 200) or denied fails closed', () => {
-    const html: ImpactStep = { ...st('later', 'control', 'GET', OWNER, 200), body: '<p>quarterly plan</p>' }
+    const html: ImpactStep = {
+      ...st('later', 'control', 'GET', OWNER, 200),
+      body: '<p>quarterly plan</p>',
+    }
     assert.equal(authz([...patch, html]).evidence?.persisted, false)
-    assert.equal(authz([...patch, st('later', 'control', 'GET', OWNER, 500, { e: 1 })]).evidence?.persisted, false)
+    assert.equal(
+      authz([...patch, st('later', 'control', 'GET', OWNER, 500, { e: 1 })]).evidence?.persisted,
+      false,
+    )
   })
 
   test('TP: an owner re-write strictly between the readback and the restoring read excuses it', () => {
