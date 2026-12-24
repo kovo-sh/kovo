@@ -27,8 +27,14 @@ function bootedSetup(t) {
   const compose = join(repo, '.kovo', 'lab.compose.yml')
   writeFileSync(compose, 'services:\n  app:\n    image: app-a\n')
   const done = { kind: 'done', details: {} }
-  for (const step of ['preflight', 'runtime', 'start', 'model_key']) setupState.advance(home, step, done, T0)
-  setupState.advance(home, 'app', { kind: 'done', app: { kind: 'repo', path: repo }, details: {} }, T0)
+  for (const step of ['preflight', 'runtime', 'start', 'model_key'])
+    setupState.advance(home, step, done, T0)
+  setupState.advance(
+    home,
+    'app',
+    { kind: 'done', app: { kind: 'repo', path: repo }, details: {} },
+    T0,
+  )
   setupState.advance(home, 'lab_boot', { kind: 'done', details: { projectId: 'proj-1' } }, T0 + MIN)
   const edited = new Date(T0 + 5 * MIN)
   utimesSync(compose, edited, edited)
@@ -44,7 +50,11 @@ test('files edited after setup booted the lab wait for an explicit boot', t => {
 
 test('a successful explicit `kovo lab boot` makes setup trust exactly those files', t => {
   const { home, repo } = bootedSetup(t)
-  consent.recordLabBoot(home, { kind: 'done', details: { projectId: 'proj-1' } }, () => T0 + 10 * MIN)
+  consent.recordLabBoot(
+    home,
+    { kind: 'done', details: { projectId: 'proj-1' } },
+    () => T0 + 10 * MIN,
+  )
   const state = load(home)
   assert.equal(state.steps.lab_boot.at, new Date(T0 + 10 * MIN).toISOString())
   assert.equal(setupState.labProjectId(state, repo), 'proj-1')
@@ -63,7 +73,11 @@ test('a failed explicit boot keeps the earlier success and the files still wait'
 
 test('a file edited after the explicit boot still waits', t => {
   const { home, repo, compose } = bootedSetup(t)
-  consent.recordLabBoot(home, { kind: 'done', details: { projectId: 'proj-1' } }, () => T0 + 10 * MIN)
+  consent.recordLabBoot(
+    home,
+    { kind: 'done', details: { projectId: 'proj-1' } },
+    () => T0 + 10 * MIN,
+  )
   const later = new Date(T0 + 15 * MIN)
   utimesSync(compose, later, later)
   assert.equal(consent.labBootConsent(load(home), repo).kind, 'ask')
@@ -72,7 +86,11 @@ test('a file edited after the explicit boot still waits', t => {
 test('while setup waits on the lab boot step, any explicit boot outcome settles it', t => {
   const { home, repo } = bootedSetup(t)
   setupState.reset(home, T0, 'lab_boot')
-  consent.recordLabBoot(home, { kind: 'failed', reason: 'app exited', remediation: [] }, () => T0 + 10 * MIN)
+  consent.recordLabBoot(
+    home,
+    { kind: 'failed', reason: 'app exited', remediation: [] },
+    () => T0 + 10 * MIN,
+  )
   assert.equal(load(home).steps.lab_boot.status, 'failed')
   assert.equal(consent.labBootConsent(load(home), repo).kind, 'ask')
 })
