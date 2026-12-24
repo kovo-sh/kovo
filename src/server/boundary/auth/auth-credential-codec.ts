@@ -346,10 +346,7 @@ function readSetCookie(headers: Headers, url: URL): PersonaCookieRecord[] {
     const cookie = parseSetCookieRecord(line, url)
     if (!cookie || (cookie.secure && !isTrustworthyCookieOrigin(url))) continue
     const domain = canonicalCookieDomain(cookie.domain)
-    if (
-      domain !== host &&
-      (!cookieDomainMatchesHost(domain, host) || isPublicSuffixHost(domain))
-    )
+    if (domain !== host && (!cookieDomainMatchesHost(domain, host) || isPublicSuffixHost(domain)))
       continue
     records.push(cookie)
   }

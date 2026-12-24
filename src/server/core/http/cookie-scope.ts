@@ -10,6 +10,7 @@
  *   `Path=/admin` never touches the cookie a `/app` request carried.
  */
 import { isIpLiteralHost, normalizeHostname } from '../../public-suffix.ts'
+import { stripBracketsAndZone } from '../ports/floor-and-load.ts'
 
 /** Canonical cookie scope domain: leading dots dropped, host-normalized (lower-case, ASCII, no trailing dot). */
 export function canonicalCookieDomain(domain: string): string {
@@ -40,7 +41,7 @@ export function recordedCookieDomain(domain: string, hostOnly: boolean): string 
 /** Whether a recorded cookie `domain` ({@link recordedCookieDomain}) admits `host`: a dotless one is host-only. */
 export function recordedCookieAdmitsHost(domain: string, host: string): boolean {
   if (domain.startsWith('.')) return cookieDomainMatchesHost(domain, host)
-  const bare = (raw: string) => normalizeHostname(raw).replace(/^\[|\]$/g, '')
+  const bare = (raw: string) => stripBracketsAndZone(normalizeHostname(raw))
   const cookieHost = bare(domain)
   return cookieHost !== '' && cookieHost === bare(host)
 }

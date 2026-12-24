@@ -224,17 +224,31 @@ describe('wire attestation fails closed', () => {
     status: 200,
     responseHeaders: { 'set-cookie': lines.join('\n') },
   })
-  const attested = (exchanges: CapturedExchange[], prior: Parameters<typeof attestIssuedSameSite>[2] = []) =>
-    attestIssuedSameSite<PersonaCookieRecord>([jar], exchanges, prior)[0]?.issuedSameSite
+  const attested = (
+    exchanges: CapturedExchange[],
+    prior: Parameters<typeof attestIssuedSameSite>[2] = [],
+  ) => attestIssuedSameSite<PersonaCookieRecord>([jar], exchanges, prior)[0]?.issuedSameSite
 
   test('only an exact, unanimous, jar-consistent issue attests', () => {
     assert.equal(attested([issuing('sid=v1; Path=/')]), 'omitted')
     assert.equal(attested([]), undefined)
     assert.equal(attested([issuing('sid=v0; Path=/')]), undefined, 'another value')
     assert.equal(attested([issuing('sid=v1; Path=/admin')]), undefined, 'another slot')
-    assert.equal(attested([issuing('sid=v1; Path=/; Domain=app-a.test')]), undefined, 'another scope')
-    assert.equal(attested([issuing('sid=v1; Path=/', 'sid=v1; Path=/; SameSite=Lax')]), undefined, 'diverging')
-    assert.equal(attested([issuing('sid=v1; Path=/; SameSite=Strict')]), undefined, 'the jar says Lax')
+    assert.equal(
+      attested([issuing('sid=v1; Path=/; Domain=app-a.test')]),
+      undefined,
+      'another scope',
+    )
+    assert.equal(
+      attested([issuing('sid=v1; Path=/', 'sid=v1; Path=/; SameSite=Lax')]),
+      undefined,
+      'diverging',
+    )
+    assert.equal(
+      attested([issuing('sid=v1; Path=/; SameSite=Strict')]),
+      undefined,
+      'the jar says Lax',
+    )
   })
 
   test('a refresh keeps the login attestation of an unchanged cookie only', () => {
@@ -252,8 +266,8 @@ describe('wire attestation fails closed', () => {
       storageState: { cookies: [{ ...jar, expires: -1, issuedSameSite: 'None' }], origins: [] },
     }
     const issuedOf = (bundle: unknown) =>
-      buildSessionFromBrowserBundle(normalizeBrowserStorageBundle(bundle), [origin]).bundle?.cookies?.[0]
-        ?.issuedSameSite
+      buildSessionFromBrowserBundle(normalizeBrowserStorageBundle(bundle), [origin]).bundle
+        ?.cookies?.[0]?.issuedSameSite
     assert.equal(issuedOf(claimed), undefined)
     const custodyManifest = {
       ...{ v: 1, capturedAt: 1, refreshTuples: [], loginEntryRoutes: [], sessionEndRoutes: [] },

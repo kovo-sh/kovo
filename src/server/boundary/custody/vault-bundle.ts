@@ -166,7 +166,9 @@ export function cleanCookieDomain(raw: string): string | null {
   return host === null ? null : recordedCookieDomain(host, !raw.trim().startsWith('.'))
 }
 
-export const isIssuedSameSite = (v: unknown): v is NonNullable<PersonaCookieRecord['issuedSameSite']> =>
+export const isIssuedSameSite = (
+  v: unknown,
+): v is NonNullable<PersonaCookieRecord['issuedSameSite']> =>
   v === 'Strict' || v === 'Lax' || v === 'None' || v === 'omitted'
 
 function sanitizeCookieRecords(input: unknown): PersonaCookieRecord[] {

@@ -683,8 +683,7 @@ export async function openIsolatedLivePage(
             .map(c => ({ value: c.value, placeholder: `[redacted:cookie:${c.name}]` })),
         )
         const seeded = cookies.flatMap(
-          c =>
-            toPlaywrightSeedCookie({ ...c, httpOnly: false }, origin) ?? [],
+          c => toPlaywrightSeedCookie({ ...c, httpOnly: false }, origin) ?? [],
         )
         if (seeded.length > 0) ctx.addCookies(seeded).catch((error: unknown) => latch.record(error))
       })

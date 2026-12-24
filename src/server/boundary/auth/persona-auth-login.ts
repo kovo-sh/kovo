@@ -420,10 +420,7 @@ export async function browserLoginStrategy(
     // Structural completion check (vendor-agnostic): still on the login origin with the sign-in form rendered means
     // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
     const finalUrl = page.url()
-    if (
-      new URL(finalUrl).origin === loginTarget.url.origin &&
-      (await signInFormRendered(page))
-    ) {
+    if (new URL(finalUrl).origin === loginTarget.url.origin && (await signInFormRendered(page))) {
       await assertNoDroppedSecureCookie()
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
