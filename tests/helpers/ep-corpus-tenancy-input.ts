@@ -245,6 +245,12 @@ export function corpusTenancyInput(c: PinnedCorpusCase): WithRunGrantCustody<Ten
           },
         ]
       : []),
+    ...(pin.witnessSeeds ?? []).map(canary => ({
+      canary,
+      ownerPersona: anchor.actorPersona ?? '',
+      ownerTenant: anchor.actorTenant ?? '',
+      purpose: 'victim_seed' as const,
+    })),
     ...(pin.requesterOwnedMint
       ? [
           {

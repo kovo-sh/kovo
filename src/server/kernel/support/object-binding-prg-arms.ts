@@ -50,7 +50,7 @@ export type PrgClaim = PrgEffectClaim & PrgWitnessCustody
  * the victim canary (`victim_seed` records the victim canary's own owner persona and tenant minted, each clearing the
  * seed entropy bar; `tenancy-sealed-run.ts` `prgWitnessCanaries`). Never a model claim: `[]` when the ledger mints none.
  */
-export interface PrgWitnessCustody {
+interface PrgWitnessCustody {
   readonly witnessCanaries: readonly string[]
 }
 

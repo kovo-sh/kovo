@@ -202,7 +202,7 @@ export function factIdsByHostId(
  * custody and never a witness; no victim seed record (a baseline-id read) admits none. Pre-birth custody is the PRG
  * leg's: on the sealed ledger, only the owner's one witness create sends the token before every other sighting of it.
  */
-export function prgWitnessCanaries(input: PrgRunInput): readonly string[] {
+function prgWitnessCanaries(input: PrgRunInput): readonly string[] {
   const ledger = input.hostMintLedger
   const own = ledger.find(m => m.canary === input.victimCanary && m.purpose === 'victim_seed')
   if (own === undefined) return []

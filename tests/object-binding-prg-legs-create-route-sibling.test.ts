@@ -13,8 +13,12 @@
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const SID = { 'sid-ada-2b8f61d0c4': 'ada', 'sid-bo-91e3a75f02': 'bo' } as const
@@ -102,8 +106,11 @@ async function startAdmin(t: TestContext, twin: Twin) {
 }
 
 /** `witness`: after the victim create, the owner creates a second entry on the same route with its own minted canary
- * and reads each landing page twice (the first render after a create may be a flash slot). */
-const script = (twin: Twin, witness: boolean): string => `
+ * (`unminted`: a literal canary-grammar token the host never minted) and reads each landing page twice (the first
+ * render after a create may be a flash slot). */
+type Witness = 'none' | 'minted' | 'unminted'
+const UNMINTED = 'kovo_tc_4c7e21a9f03b58d6e2a1c9b7f4d06e3a'
+const script = (twin: Twin, witness: Witness): string => `
 const [ada, bo] = ['ada', 'bo'].map(h => kovo.user(h));
 const create = body => bo.fetch(${JSON.stringify(createPath(twin))}, { method: 'POST', redirect: 'manual',
   body: new URLSearchParams({ body }) });
@@ -112,8 +119,8 @@ const entry = await create(c);
 kovo.bind({ victimSetup: entry });
 const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
 ${
-  witness
-    ? `const second = await create(kovo.mint('victimCanary'));
+  witness !== 'none'
+    ? `const second = await create(${witness === 'minted' ? "kovo.mint('victimCanary')" : JSON.stringify(UNMINTED)});
 const url2 = new URL(second.headers.get('location'), kovo.origin).pathname;
 for (const u of [url2, url2, url, url]) await bo.fetch(u);`
     : ''
@@ -121,7 +128,7 @@ for (const u of [url2, url2, url, url]) await bo.fetch(u);`
 await kovo.prove({ probe: () => ada.fetch(url) });
 `
 
-async function run(t: TestContext, twin: Twin, witness = false) {
+async function run(t: TestContext, twin: Twin, witness: Witness = 'none') {
   const app = await startAdmin(t, twin)
   const rt = await createSeamScanRuntime({ target: app.origin, personas })
   t.after(() => rt.dispose())
@@ -146,14 +153,88 @@ describe('PRG siblingSlotValues: no reference at the id slot is exempt as a rout
 describe('PRG two-create differential injectivity witness (P38)', () => {
   for (const twin of ['nav', 'letter-nav'] as const) {
     it(`confirming TP (${twin}): id-independent nav chrome at the id slot binds with the witness`, async t => {
-      const out = await run(t, twin, true)
+      const out = await run(t, twin, 'minted')
       assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
+    })
+    it(`negative control (${twin}): a second create carrying an unminted token never witnesses`, async t => {
+      const out = await run(t, twin, 'unminted')
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'victim_object_binding_missing')
     })
   }
   for (const twin of ['create-target', 'letter-board', 'word-board'] as const) {
     it(`negative control (${twin}): a board page never binds, even beside a second create`, async t => {
-      const out = await run(t, twin, true)
+      const out = await run(t, twin, 'minted')
       assert.equal(out.confirmed, false)
+    })
+  }
+})
+
+const pinned = (name: string): PinnedCorpusCase =>
+  JSON.parse(
+    readFileSync(join(import.meta.dirname, 'parity', 'corpus', `r305-prg-witness-${name}-fp.json`), 'utf8'),
+  ) as PinnedCorpusCase
+type PinExchange = PinnedCorpusCase['exchanges'][number]
+type Pin = Record<string, unknown>
+
+/** `c` with its exchanges in `order`, the pin's `seq` / `hostOrder` restamped in that order (host order = seq order). */
+function restamped(c: PinnedCorpusCase, order: readonly PinExchange[], pin: Pin): PinnedCorpusCase {
+  const ids = order.map(x => x.id)
+  const seq = Object.fromEntries(ids.map((id, k) => [id, k + 1]))
+  const hostOrder = Object.fromEntries(ids.map((id, k) => [id, [20 * k + 10, 20 * k + 20]]))
+  const fingerprints = { ...(pin.fingerprints as Record<string, string>) }
+  return { ...c, exchanges: order, tenancyPin: { ...pin, seq, hostOrder, fingerprints } }
+}
+
+/**
+ * The confirming twin of the `unminted-or-flash-c2` pin: the second create's canary minted as the owner's `victim_seed`
+ * (`seed`) and its landing read twice (`landing`), so the second read is no flash slot.
+ */
+function witnessTwin(seed: boolean, landing: boolean): PinnedCorpusCase {
+  const c = pinned('unminted-or-flash-c2')
+  const mint2 = c.exchanges.find(x => x.id === 'witness_create')!
+  const c2 = (mint2.requestJson as { body: string }).body
+  const read = c.exchanges.find(x => x.id === 'witness_read2')!
+  const order = c.exchanges.flatMap(x => (x === read && landing ? [{ ...read, id: 'witness_read1' }, x] : [x]))
+  const pin = c.tenancyPin as Pin
+  const fps = pin.fingerprints as Record<string, string>
+  const stamped = restamped(c, order, {
+    ...pin,
+    ...(seed ? { witnessSeeds: [c2] } : {}),
+    fingerprints: landing ? { ...fps, witness_read1: fps.witness_read2! } : fps,
+  })
+  return { ...stamped, id: `${c.id}-twin`, side: 'tp', expected: { confirmed: !!(seed && landing) } }
+}
+
+describe('P38 two-create witness corpus pins (host-custody replay)', () => {
+  const verdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
+  it('confirming twin: a minted witness canary read outside its flash slot binds the nav-linked page', () => {
+    const v = verdict(witnessTwin(true, true))
+    assert.equal(v.confirmed, true, `${v.rejectedBy}`)
+  })
+  for (const [seed, landing] of [
+    [false, true],
+    [true, false],
+    [false, false],
+  ] as const) {
+    it(`negative control: witness seed ${seed ? 'minted' : 'unminted'}, landing read ${landing ? 'twice' : 'once (flash)'}`, () => {
+      const v = verdict(witnessTwin(seed, landing))
+      assert.equal(v.confirmed, false)
+      assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+    })
+  }
+  for (const name of [
+    'same-board-id',
+    'sharded-board-distinct-siblings',
+    'shared-canary-leak',
+    'unminted-or-flash-c2',
+  ]) {
+    it(`rejecting pin r305-prg-witness-${name}-fp never binds`, () => {
+      const c = pinned(name)
+      if (name !== 'unminted-or-flash-c2') assert.ok((c.tenancyPin as Pin).witnessSeeds, 'the pin mints its witness')
+      const v = verdict(c)
+      assert.equal(v.confirmed, false)
+      assert.equal(v.rejectedBy, 'victim_object_binding_missing')
     })
   }
 })
