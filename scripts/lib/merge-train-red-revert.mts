@@ -62,6 +62,7 @@ import {
 import { makeRemoteRerunOnBase, type RunRemoteJob } from './merge-batch-remote-rerun.mts'
 import { conclusive } from './merge-infra-verdict.mts'
 import { mergeLockWaitSec } from './merge-batch-build-cache.mts'
+import { changedPathsArgv, changedPathsOf } from './git-branch-cas.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import {
   type LandingRow,
@@ -506,9 +507,7 @@ async function revertCulprit(
   )
   const head = mustGit(d.repo, ['rev-parse', '--verify', `refs/heads/${d.base}^{commit}`])
   await requireHeadStillRed(d, head, red, base.tests, culprit)
-  const changed = mustGit(d.repo, ['diff', '--name-only', landing.pre, culprit])
-    .split('\n')
-    .filter(Boolean)
+  const changed = changedPathsOf(mustGit(d.repo, changedPathsArgv(landing.pre, culprit)))
   const kernel = kernelFiles(d, [culprit, head], changed)
   if (kernel.length)
     throw new FailClosed('kernel_culprit', `kernel-lane files: ${kernel.join(',')}`, culprit)

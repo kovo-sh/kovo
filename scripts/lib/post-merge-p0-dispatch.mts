@@ -76,6 +76,7 @@ import {
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { VERBOSE_ENV } from './kovo-dispatch-compact-output.mts'
 import { gitOut } from './merge-infra-git.mts'
+import { isTrainSpecialPath } from './kernel-lane.mts'
 import { safeKillGroupNote } from './merge-infra-safe-kill.mts'
 import { appendMergeLogClock } from './merge-log-clock.mts'
 import {
@@ -260,8 +261,13 @@ export function p0DispatchArgv(
   ]
 }
 
-/** Is `file` in the repo's confirmation-kernel manifest? An unreadable manifest throws (fail closed). */
+/**
+ * Is `file` on the confirmation-kernel lane: the fence `checkKernelManifestGuard` enforces (kernel-lane.mts: every
+ * `src/server/kernel/**` path and the manifest itself, whether listed or not) or a manifest-listed file? An unreadable
+ * manifest throws (fail closed).
+ */
 export function isKernelFile(repo: string, file: string): boolean {
+  if (isTrainSpecialPath(file)) return true
   const manifest = JSON.parse(
     readFileSync(join(repo, 'scripts', 'kernel-manifest.json'), 'utf8'),
   ) as {

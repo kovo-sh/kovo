@@ -98,6 +98,7 @@ import { healHandoffFate } from './lib/ci-heal-train-fate.mts'
 import { REMOTE_UNREACHABLE_EXIT_CODE, WAIT_EXIT_CODE } from './pool-scheduler.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
+import { changedPathsArgv, changedPathsOf } from './lib/git-branch-cas.mts'
 import { generatedBriefRawTerms, rawTermsArgv } from './lib/generated-brief-raw-terms.mts'
 import { buildHealPrompt, buildKernelReviewPrompt } from './lib/ci-heal-prompt.mts'
 import { redact, writeGeneratedBrief } from './lib/log-redact.mts'
@@ -440,9 +441,9 @@ export function detectKernelFiles({ exec, root, base, head }) {
   let manifest
   try { manifest = JSON.parse(readFileSync(join(root, 'scripts', 'kernel-manifest.json'), 'utf8')) } catch { return { ok: false, files: [], reason: 'kernel_manifest_unreadable' } }
   const kernel = new Set(Array.isArray(manifest.files) ? manifest.files : [])
-  const r = exec('git', ['-C', root, 'diff', '--name-only', `${base}...${head}`])
+  const r = exec('git', ['-C', root, ...changedPathsArgv(`${base}...${head}`)])
   if (r.code !== 0) return { ok: false, files: [], reason: 'branch_diff_failed' }
-  return { ok: true, files: r.stdout.split('\n').map((s) => s.trim()).filter((f) => kernel.has(f)) }
+  return { ok: true, files: changedPathsOf(r.stdout).filter((f) => kernel.has(f)) }
 }
 
 function gitLines(exec, root, args) {

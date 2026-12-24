@@ -25,6 +25,7 @@ import { spawnSync as nodeSpawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BranchChangesError, branchOwnChanges } from './dispatch-branch-changes.mts'
+import { changedPathsArgv } from './git-branch-cas.mts'
 import { fileInLease, leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
 import {
   autofixOwnedLeaseRefusal,
@@ -398,7 +399,7 @@ function gitStdout(cwd, args, spawnSync) {
 function worktreeHeldFiles(worktree, targetRef, spawnSync) {
   const base = gitStdout(worktree, ['merge-base', targetRef, 'HEAD'], spawnSync)?.trim()
   if (!base) return null
-  const changed = gitStdout(worktree, ['diff', '--name-only', '-z', base], spawnSync)
+  const changed = gitStdout(worktree, changedPathsArgv(base), spawnSync)
   const untracked = gitStdout(
     worktree,
     ['ls-files', '-z', '--others', '--exclude-standard'],

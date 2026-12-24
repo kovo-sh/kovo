@@ -18,6 +18,7 @@
  * the caller's env with its own resolver (`activeRegistryHolds`, `queuePath(env)`), never from the gate ledger dir.
  * The P0's own streams / branches (`fix-p0-<id>`, `-w`) never hold it: its own ownership is the claim's business.
  */
+import { changedPathsArgv, changedPathsOf } from './git-branch-cas.mts'
 import { gitStepFault, trainGit } from './merge-infra-git.mts'
 import {
   type FoldedCoalesce,
@@ -65,10 +66,10 @@ function ticketFiles(repo: string, sha: string): string[] | string {
   const base = git(['merge-base', 'refs/heads/main', sha])
   const baseFault = gitStepFault(base, `git merge-base main ${sha}`)
   if (baseFault || base.kind !== 'exited') return oneLine(baseFault?.detail ?? 'git merge-base')
-  const diff = git(['diff', '--name-only', '-z', base.stdout.trim(), sha])
+  const diff = git(changedPathsArgv(base.stdout.trim(), sha))
   const diffFault = gitStepFault(diff, `git diff ${sha}`)
   if (diffFault || diff.kind !== 'exited') return oneLine(diffFault?.detail ?? 'git diff')
-  return diff.stdout.split('\0').filter(Boolean)
+  return changedPathsOf(diff.stdout)
 }
 
 /** Production sources: the live worker registry and the merge-train queue of `env` (both read lazily). */

@@ -162,6 +162,47 @@ test('a flake re-arm, a critical ticket and an infra retry after a flake keep ba
   assert.equal(isRearmedAfterGateFailure({}), false, 'a legacy ticket without rows groups')
 })
 
+test('a new-head push over the re-armed ticket keeps the standing until a gate passes', t => {
+  // [GATE_FAILED, new_head]: the push over the still queued / in-flight re-armed head records no verdict.
+  const newHead = (prevState: string) => ({
+    ...enqueueRow('new_head', 'QUEUED'),
+    prevState,
+    prevSettledAt: null,
+  })
+  assert.equal(isRearmedAfterGateFailure({ requeues: [...REARMED, newHead('queued')] }), true)
+  assert.equal(
+    isRearmedAfterGateFailure({
+      requeues: [enqueueRow('gate_failure'), newHead('in_flight'), settleRow('infra_retry')],
+    }),
+    true,
+  )
+  assert.equal(isRearmedAfterGateFailure({ requeues: [newHead('queued')] }), false)
+  // Real queue: enqueue -> GATE_FAILED -> repair head -> a second push while it is queued -> still solo; a pass clears.
+  const f = queueOf(t, [])
+  const enq = (s: string) =>
+    q.enqueueBranch({ branch: 'agents/y', sha: s, nonKernel: true }, { file: f.file, env: f.env })
+  const entryY = () =>
+    q.readQueue(f.file).entries.find((e: { branch: string }) => e.branch === 'agents/y')
+  enq(sha(21))
+  const claimed = q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 })
+  q.applyBatchResults(claimed, [{ branch: 'agents/y', status: 'GATE_FAILED' }], {
+    file: f.file,
+    mainSha: sha(60),
+  })
+  enq(sha(22))
+  enq(sha(23))
+  const kinds = entryY().requeues.map((r: { cause: { kind: string } }) => r.cause.kind)
+  assert.equal(kinds.at(-1), 'new_head')
+  assert.equal(isRearmedAfterGateFailure(entryY()), true, 'no gate passed since the GATE_FAILED')
+  const again = q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 })
+  q.applyBatchResults(again, [{ branch: 'agents/y', status: 'MERGED', sha: sha(23) }], {
+    file: f.file,
+    mainSha: sha(61),
+  })
+  enq(sha(24))
+  assert.equal(isRearmedAfterGateFailure(entryY()), false, 'passing a gate clears it')
+})
+
 test('the real enqueue -> gate failure -> repair re-enqueue records the standing; landing clears it', t => {
   const f = queueOf(t, [])
   const enq = (s: string) =>

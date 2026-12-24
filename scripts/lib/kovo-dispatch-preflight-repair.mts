@@ -27,6 +27,7 @@ import {
   renderBoundedRepairBrief,
 } from './kovo-dispatch-gate-repair.mts'
 import { DEFER_UNWIRED_FLAG } from './dispatch-preflight.mts'
+import { changedPathsArgv, changedPathsOf } from './git-branch-cas.mts'
 import { citedSeamRuleIds, renderSeamReviewerRules } from './seam-rules-contract.mts'
 import { KERNEL_MANIFEST_REL, isTrainSpecialPath, kernelLaneFilesTouched } from './kernel-lane.mts'
 
@@ -244,11 +245,11 @@ function repairDiffProblem(
   to: string,
   repoRoot: string,
 ): string | null {
-  const r = spawnSync('git', ['-C', repoRoot, 'diff', '--name-only', from, to], {
+  const r = spawnSync('git', ['-C', repoRoot, ...changedPathsArgv(from, to)], {
     encoding: 'utf8',
   })
   if (r.status !== 0) return `cannot diff the repair commits: ${String(r.stderr).trim()}`
-  const touched = String(r.stdout).split('\n').filter(Boolean)
+  const touched = changedPathsOf(String(r.stdout))
   const lease = job.lease ?? []
   const outside = touched.filter(f => !admitted.includes(f) && !inLease(lease, f))
   if (outside.length) return `auto-repair touched files outside the lease: ${outside.join(', ')}`
