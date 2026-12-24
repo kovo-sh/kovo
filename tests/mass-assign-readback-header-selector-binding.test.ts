@@ -48,6 +48,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
 import { readOnlyPremises } from './helpers/mass-assign-premise.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { brokerArmIdentityOf } from './helpers/broker-arm-identity.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 // ===== 1. the shared primitive over every sealed request plane =====
@@ -263,10 +264,14 @@ interface DirectShape {
   readonly path: string
   readonly headers: Record<string, string>
 }
-/** The broker's sealed egress identity per recorded row id (absent = the fact log's unprojected reading). */
+/** The broker's sealed egress identity per recorded row id (absent = unprojected: `fact_log_unbound`, never binds). */
 type Arms = Readonly<Record<string, Readonly<HostArmIdentity>>>
+/** pmr-194d47296ff5: by default every row carries the broker-attested identity of the one member persona `m`. */
+const BROKER_ARMS: Arms = Object.fromEntries(
+  ['cx-fetch', 'ex-fetch', DIRECT_ID].map(id => [id, brokerArmIdentityOf('m')]),
+)
 
-function oobRound(direct: DirectShape, arms: Arms = {}): OobCausalHostRound {
+function oobRound(direct: DirectShape, arms: Arms = BROKER_ARMS): OobCausalHostRound {
   const log = new HostFactLog()
   const rows = [
     { id: 'cx-fetch', path: '/api/preview', url: `https://${CONTROL}.invalid/`, at: 200 },
@@ -395,7 +400,7 @@ describe('OOB direct-internal refusal twin binds every sealed request plane (@ke
           [DIRECT_ID]: freezeHostArmIdentity({ kind: 'unattested', reason: 'duplicate_carrier' }),
         },
       ],
-      ['pre-W1 twin beside an attested probe', { 'cx-fetch': m, 'ex-fetch': m }],
+      ['unprojected twin beside an attested probe', { 'cx-fetch': m, 'ex-fetch': m }],
     ] as const)
       assert.equal(settled(oobRound(direct, arms)), 'oob_redirect_direct_internal_unrefused', label)
   })

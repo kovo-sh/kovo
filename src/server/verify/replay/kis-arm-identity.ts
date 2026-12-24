@@ -55,6 +55,17 @@ export const kisCapturedArmIdentityOf = (exchange: object): KisArmIdentityField 
   kisArmIdentityOf(exchange, POST_W1)
 
 /**
+ * The ONE live-arm reading of a run fact's broker egress identity (every live arm builder: the oob causal ledger row,
+ * the step-up arm, `protocolArmOf`): the codec-sealed identity verbatim, else (the broker projected none)
+ * `fact_log_unbound`, exactly what {@link kisCapturedArmIdentityOf} records for that arm, so a live verdict and its
+ * replayed capsule agree. A live fact is post-W1 by construction: it never reads the pre-W1 legacy marker (which would
+ * let two unprojected arms bind on header planes alone).
+ */
+export const liveFactArmIdentityOf = (fact: {
+  readonly armIdentity?: Readonly<HostArmIdentity>
+}): Readonly<HostArmIdentity> => fact.armIdentity ?? absentArmIdentityOf(POST_W1)
+
+/**
  * Hydration side: an arm a KIS read already armed under its capsule's schema keeps the minted `legacy_pre_w1` marker
  * (reference identity only); every other arm reads as a capture, so a recorded / forged legacy marker stays
  * `malformed_record` and an arm with none stays `fact_log_unbound`.

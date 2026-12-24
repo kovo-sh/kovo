@@ -12,7 +12,6 @@
 import { createHash } from 'node:crypto'
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
-import { armIdentityOfRecord } from '../../kernel/support/arm-identity-relation.ts'
 import type {
   ProtocolReadArm,
   ProtocolStateOracleRequest,
@@ -26,6 +25,7 @@ import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { describeOracles, firstRoleArm, resolveOracleRoute } from './prove-oracle-routing.ts'
+import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import type { RaceShape } from './prove-protocol-race-settlement.ts'
 import type { ProtocolParamSubGap } from './prove-protocol-state-witness.ts'
 import {
@@ -227,9 +227,9 @@ export function protocolArmOf(
     responseHeaders: ex.responseHeaders,
     responseBody: ex.responseBody,
     ...protocolArmWireOf(state, ex),
-    // Arm-identity W1 R3 Part B: the broker's sealed egress identity (no fact-log record = `null`, never binds; a fact
-    // the broker projected no identity onto is that record format's explicit pre-W1 record, `armIdentityOfRecord`).
-    armIdentity: fact === undefined ? null : armIdentityOfRecord(fact.armIdentity),
+    // Arm-identity W1 R3 Part B: the broker's sealed egress identity (no fact-log record = `null`, never binds; a live
+    // fact the broker projected none onto reads `fact_log_unbound`, as its KIS capture does; never legacy).
+    armIdentity: fact === undefined ? null : liveFactArmIdentityOf(fact),
   }
 }
 

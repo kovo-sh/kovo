@@ -27,6 +27,7 @@ import {
 } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { writerPrivilegeOf } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import { brokerArmIdentityOf } from './helpers/broker-arm-identity.ts'
 
 const kernel = createKernel()
 /** The prove-host slice the KIS-tapped settlement runs on (no tap bound: the counter records why). */
@@ -125,6 +126,7 @@ function factsOf(exs: readonly Ex[]) {
       rawResponseBody: e.res ?? '{"ok":true}',
       startedAt: e.at,
       durationMs: e.durationMs ?? 10,
+      armIdentity: brokerArmIdentityOf(e.anonymous ? null : e.who),
     })
   return log.orderedExchanges()
 }
@@ -626,6 +628,19 @@ describe('P2-2B-Pre-5k2 derived K4 boundary tier (producer -> kernel), corpus-ro
 
   test('Tier B redirect: a followed 3xx beside a refused same-origin direct twin derives the redirect tier', () => {
     assert.equal(settle(redirectRound({ status: 403 })).ok, true)
+    // pmr-194d47296ff5: the same round on facts the broker projected no identity onto never binds the twin (a live
+    // ledger row reads `fact_log_unbound`, as its KIS capture does, never the pre-W1 legacy marker).
+    const live = redirectRound({ status: 403 })
+    const unprojected: OobCausalHostRound = {
+      ...live,
+      facts: live.facts.map(({ armIdentity: _unprojected, ...f }) => f),
+    }
+    const arming = buildOobCustodyCausalRequest(unprojected)
+    assert.equal(arming.kind, 'armed')
+    if (arming.kind !== 'armed') throw new Error('unreachable')
+    for (const row of arming.request.ledger)
+      assert.deepEqual(row.armIdentity, { kind: 'unattested', reason: 'fact_log_unbound' })
+    assert.equal(settle(unprojected).ok, false)
     // Clean twin: the direct twin was served (a by-design fetcher reaches any URL it is given).
     assert.equal(
       rejectReason(redirectRound({ status: 200 })),

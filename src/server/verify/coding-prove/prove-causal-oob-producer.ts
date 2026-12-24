@@ -13,6 +13,7 @@
  * only OOB verdict (`settleRoundOobCausal`). Every producer miss is a named `unarmed` reason; only the kernel settles.
  */
 import { tokenPattern } from '../../boundary/transport/canary-broker-callback.ts'
+import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type {
@@ -145,8 +146,9 @@ const ledgerRowOf =
     // The hop's broker-attested credential header names and wire-auth custody (never the scrubbed header plane).
     attestedAuthHeaders: attestedAuthHeadersOf(f),
     wireAuthCustody: round.wireAuthCustody(f.exchangeId),
-    // Arm-identity W1 R3 Part B (c60-cd586bcd7f): the broker's sealed egress identity (absent = an unprojected fact).
-    ...(f.armIdentity === undefined ? {} : { armIdentity: f.armIdentity }),
+    // Arm-identity W1 R3 Part B (c60-cd586bcd7f): the broker's sealed egress identity, explicit on every row (a fact
+    // the broker projected none onto reads `fact_log_unbound`, as its KIS capture does; never the pre-W1 legacy marker).
+    armIdentity: liveFactArmIdentityOf(f),
     requestBody: f.rawRequestBody,
     responseHeaders: { ...f.responseHeaders },
     responseBody: f.rawResponseBody,
