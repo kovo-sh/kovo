@@ -132,14 +132,23 @@ export function parsePgCsvlog(text: string, since: number): ForkStatementRead {
     statements.push(statement)
   }
   const cursor = records.length
-  if (rest !== '') return { kind: 'truncated', statements, cursor, cause: 'csvlog_record_unterminated' }
+  if (rest !== '')
+    return { kind: 'truncated', statements, cursor, cause: 'csvlog_record_unterminated' }
   return { kind: 'complete', statements, cursor }
 }
 
-const MYSQL_KINDS: Readonly<Record<string, ForkStatementKind>> = {
-  Query: 'simple',
-  Execute: 'execute',
-  Prepare: 'prepare',
+/** A `general_log` `command_type` (the server's own protocol command) as a statement kind; null for session events. */
+function mysqlKindOf(command: string): ForkStatementKind | null {
+  switch (command) {
+    case 'Query':
+      return 'simple'
+    case 'Execute':
+      return 'execute'
+    case 'Prepare':
+      return 'prepare'
+    default:
+      return null
+  }
 }
 
 /** The `general_log` read: file order (a CSV-engine table), the argument hex-encoded. */
@@ -155,16 +164,19 @@ export function parseMysqlGeneralLog(tsv: string, since: number): ForkStatementR
   if (lines.length < since) return { kind: 'unattested', reason: 'general_log_rotated' }
   const statements: ForkStatement[] = []
   for (let record = since; record < lines.length; record += 1) {
-    const [at = '', session = '', command = '', hex = '', ...extra] = (lines[record] ?? '').split('\t')
+    const [at = '', session = '', command = '', hex = '', ...extra] = (lines[record] ?? '').split(
+      '\t',
+    )
     if (extra.length > 0 || hex.length % 2 !== 0 || [...hex].some(c => !HEX_DIGITS.includes(c)))
       return { kind: 'unattested', reason: 'general_log_row_unreadable' }
-    const kind = MYSQL_KINDS[command]
-    if (kind === undefined) continue
+    const kind = mysqlKindOf(command)
+    if (kind === null) continue
     const sql = Buffer.from(hex, 'hex').toString('utf8')
     statements.push({ record, session, at, kind, sql })
   }
   const cursor = lines.length
-  if (rest !== '') return { kind: 'truncated', statements, cursor, cause: 'general_log_row_unterminated' }
+  if (rest !== '')
+    return { kind: 'truncated', statements, cursor, cause: 'general_log_row_unterminated' }
   return { kind: 'complete', statements, cursor }
 }
 
@@ -177,7 +189,10 @@ export async function readForkStatements(
 ): Promise<ForkStatementRead> {
   switch (source.engine) {
     case 'postgres':
-      return parsePgCsvlog(await run(['exec', source.container, 'cat', source.csvlogFile], signal), since)
+      return parsePgCsvlog(
+        await run(['exec', source.container, 'cat', source.csvlogFile], signal),
+        since,
+      )
     case 'mysql':
     case 'mariadb': {
       const argv = ['exec', source.container, ...source.client, '--batch', '--skip-column-names']

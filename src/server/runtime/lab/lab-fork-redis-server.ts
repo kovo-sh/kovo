@@ -72,7 +72,10 @@ export const REDIS_ADAPTER = {
   /** `docker exec` argv of the live server's attestation reads (`INFO server`, `CONFIG GET requirepass`). */
   attestArgv(container: string): { readonly info: string[]; readonly requirepass: string[] } {
     const cli = ['exec', container, 'redis-cli']
-    return { info: [...cli, 'INFO', 'server'], requirepass: [...cli, 'CONFIG', 'GET', 'requirepass'] }
+    return {
+      info: [...cli, 'INFO', 'server'],
+      requirepass: [...cli, 'CONFIG', 'GET', 'requirepass'],
+    }
   },
   attest: attestRedisLive,
   /** `docker exec` argv of the live server's synchronous `S_0` snapshot (`SAVE`), and its `CONFIG GET dir`. */

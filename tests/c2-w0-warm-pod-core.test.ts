@@ -77,7 +77,10 @@ test('proof rounds always check out a fresh zero-traffic app container (heapEpoc
 })
 
 test('db_reset_dirty_heap is refused on proof rounds: a pod a proof dialed always goes cold', () => {
-  for (const effect of [{ kind: 'read_only' } as const, { kind: 'dirty', reason: 'mutating_hop' } as const])
+  for (const effect of [
+    { kind: 'read_only' } as const,
+    { kind: 'dirty', reason: 'mutating_hop' } as const,
+  ])
     assert.deepEqual(resetOrReuseWarmPod(pod(0), PROOF, effect), {
       kind: 'cold_fork',
       reason: 'proof_round_spent',
@@ -146,7 +149,8 @@ test('resetWarmPod reloads Redis S_0 and re-reads each DB journal; any failure g
 
 test('measured RSS sizes standby depth instead of the cgroup limit, and falls back to the limit when unmeasured', async () => {
   const set = ['kovo-lab-fork-a', 'kovo-relay-a', 'kovo-pgfork-a']
-  const stats = 'kovo-lab-fork-a\t300MiB / 4GiB\nkovo-relay-a\t2.5MiB / 64MiB\nkovo-pgfork-a\t97.5MiB / 7.6GiB\n'
+  const stats =
+    'kovo-lab-fork-a\t300MiB / 4GiB\nkovo-relay-a\t2.5MiB / 64MiB\nkovo-pgfork-a\t97.5MiB / 7.6GiB\n'
   assert.deepEqual(forkSetRssOf(stats, set), { kind: 'measured', bytes: 400 * 1024 ** 2 })
   assert.equal(forkSetRssOf(stats, [...set, 'missing']).kind, 'unmeasured')
   assert.equal(forkSetRssOf('kovo-lab-fork-a\t-- / --\n', ['kovo-lab-fork-a']).kind, 'unmeasured')
@@ -155,7 +159,10 @@ test('measured RSS sizes standby depth instead of the cgroup limit, and falls ba
   const none = { kind: 'none' } as const
   const estimate = ledger.forkMemoryBytes('run-1', '4g', none)
   assert.equal(estimate, 4 * GIB) // limit-only until a fork set is measured
-  assert.equal(resolveLabForkStandbyDepth({ observedBootMs: null, demand: 3, forkMemoryBytes: estimate }), 2)
+  assert.equal(
+    resolveLabForkStandbyDepth({ observedBootMs: null, demand: 3, forkMemoryBytes: estimate }),
+    2,
+  )
 
   const docker = engine([['stats --no-stream --no-trunc --format', stats]])
   ledger.sample('run-1', () => measureForkSetRss(docker.run, set, NO_SIGNAL))
@@ -164,7 +171,10 @@ test('measured RSS sizes standby depth instead of the cgroup limit, and falls ba
   await new Promise(resolve => setImmediate(resolve))
   const measured = ledger.forkMemoryBytes('run-1', '4g', none)
   assert.equal(measured, 400 * 1024 ** 2) // the run's peak, never the lighter later sample
-  assert.equal(resolveLabForkStandbyDepth({ observedBootMs: null, demand: 3, forkMemoryBytes: measured }), 3)
+  assert.equal(
+    resolveLabForkStandbyDepth({ observedBootMs: null, demand: 3, forkMemoryBytes: measured }),
+    3,
+  )
   assertSandboxRuleArgv(docker.calls[0] ?? [], 'lab')
   assert.deepEqual(docker.calls[0]?.slice(-3), set)
 
@@ -217,7 +227,11 @@ test('REDIS_ADAPTER attests a cloneable live server and fails closed on old, gua
 })
 
 /** One PostgreSQL 16 `csvlog` row (26 columns), CSV-quoted as the server writes it. */
-function pgRow(input: { readonly message: string; readonly location: string; readonly severity?: string }) {
+function pgRow(input: {
+  readonly message: string
+  readonly location: string
+  readonly severity?: string
+}) {
   const cols = Array.from({ length: 26 }, () => '')
   cols[0] = '2026-12-24 10:00:00.001 UTC'
   cols[5] = '6763a1.2f'
@@ -229,9 +243,18 @@ function pgRow(input: { readonly message: string; readonly location: string; rea
 
 test('csvlog: only the server statement logger locations yield statements; user-logged text never does', () => {
   const rows = [
-    pgRow({ message: 'connection authorized: user=app', location: 'PerformAuthentication, postinit.c:1' }),
-    pgRow({ message: "statement: SELECT * FROM t\nWHERE a = 'x\"y'", location: 'exec_simple_query, postgres.c:1' }),
-    pgRow({ message: 'execute S_1: SELECT $1::int', location: 'exec_execute_message, postgres.c:2' }),
+    pgRow({
+      message: 'connection authorized: user=app',
+      location: 'PerformAuthentication, postinit.c:1',
+    }),
+    pgRow({
+      message: "statement: SELECT * FROM t\nWHERE a = 'x\"y'",
+      location: 'exec_simple_query, postgres.c:1',
+    }),
+    pgRow({
+      message: 'execute S_1: SELECT $1::int',
+      location: 'exec_execute_message, postgres.c:2',
+    }),
     pgRow({ message: 'statement: DELETE FROM t', location: 'exec_stmt_raise, pl_exec.c:3' }),
     pgRow({ message: 'syntax error', location: 'scanner_yyerror, scan.l:4', severity: 'ERROR' }),
   ]
@@ -269,14 +292,11 @@ test('general_log TABLE: hex arguments decode byte-exact; session events are ski
   ].join('\n')
   const read = parseMysqlGeneralLog(`${tsv}\n`, 0)
   assert.equal(read.kind, 'complete')
-  assert.deepEqual(
-    read.kind === 'complete' ? read.statements.map(s => [s.kind, s.sql]) : read,
-    [
-      ['simple', "SELECT 'a\tb'\nFROM t"],
-      ['prepare', 'SELECT ? FROM t'],
-      ['execute', 'SELECT 7 FROM t'],
-    ],
-  )
+  assert.deepEqual(read.kind === 'complete' ? read.statements.map(s => [s.kind, s.sql]) : read, [
+    ['simple', "SELECT 'a\tb'\nFROM t"],
+    ['prepare', 'SELECT ? FROM t'],
+    ['execute', 'SELECT 7 FROM t'],
+  ])
   assert.equal(parseMysqlGeneralLog(`${tsv}\n`, 4).kind, 'complete')
   assert.equal(parseMysqlGeneralLog(tsv, 0).kind, 'truncated')
   assert.deepEqual(parseMysqlGeneralLog('x\t1\tQuery\tZZ\n', 0), {
@@ -284,7 +304,9 @@ test('general_log TABLE: hex arguments decode byte-exact; session events are ski
     reason: 'general_log_row_unreadable',
   })
 
-  const mysql = engine([['exec kovo-myfork-1 mysql --user=kovo_host --batch --skip-column-names -e', `${tsv}\n`]])
+  const mysql = engine([
+    ['exec kovo-myfork-1 mysql --user=kovo_host --batch --skip-column-names -e', `${tsv}\n`],
+  ])
   const source = {
     engine: 'mysql',
     container: 'kovo-myfork-1',
@@ -301,12 +323,19 @@ function sentinelTree(t: TestContext): LabFsSentinelMount {
   t.after(() => rmSync(hostDir, { recursive: true, force: true }))
   writeFileSync(join(hostDir, 'read'), 'f'.repeat(64))
   mkdirSync(join(hostDir, 'write'))
-  return { hostDir, readPath: '/kovo-sentinel/read', writeDir: '/kovo-sentinel/write', readSecret: 'f'.repeat(64) }
+  return {
+    hostDir,
+    readPath: '/kovo-sentinel/read',
+    writeDir: '/kovo-sentinel/write',
+    readSecret: 'f'.repeat(64),
+  }
 }
 
 test('a fork whose live primary never mounted the sentinel gets its own private out-of-root pair', t => {
   const spec = sentinelTree(t)
-  const appMounts: AttachMount[] = [{ kind: 'volume', name: 'app-a_uploads', target: '/app/uploads', readOnly: false }]
+  const appMounts: AttachMount[] = [
+    { kind: 'volume', name: 'app-a_uploads', target: '/app/uploads', readOnly: false },
+  ]
   const dir = mintForkSentinelWriteDir(spec, appMounts)
   assert.ok(dir !== null)
   assert.deepEqual(dir.own, [])
@@ -319,7 +348,9 @@ test('a fork whose live primary never mounted the sentinel gets its own private 
   assert.deepEqual(args, { shared: [], own: ['--mount', write, '--mount', read] })
 
   // A live mount at (or above) a sentinel target: the fork never shadows it, and mints nothing.
-  const covering: AttachMount[] = [{ kind: 'bind', source: '/srv/x', target: '/kovo-sentinel', readOnly: true }]
+  const covering: AttachMount[] = [
+    { kind: 'bind', source: '/srv/x', target: '/kovo-sentinel', readOnly: true },
+  ]
   const before = readdirSync(spec.hostDir).length
   assert.equal(mintForkSentinelWriteDir(spec, covering), null)
   assert.equal(readdirSync(spec.hostDir).length, before)

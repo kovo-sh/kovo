@@ -610,7 +610,8 @@ const STATS = grammar(
   ],
   true,
   (parsed, _role, fail) => {
-    if (last(parsed, '--no-stream') !== 'true') fail('missing_required', 'stats require --no-stream')
+    if (last(parsed, '--no-stream') !== 'true')
+      fail('missing_required', 'stats require --no-stream')
     requirePositionals(parsed, fail, 1, Number.POSITIVE_INFINITY, 'a container')
   },
 )

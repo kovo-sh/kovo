@@ -132,7 +132,8 @@ export function mintForkSentinelWriteDir(
   if (spec === undefined || read === undefined || write === undefined) return null
   const owned = live === undefined && liveRead === undefined
   if (live === undefined && !owned) return null
-  if (owned && mounts.some(m => occupies(m, spec.readPath) || occupies(m, spec.writeDir))) return null
+  if (owned && mounts.some(m => occupies(m, spec.readPath) || occupies(m, spec.writeDir)))
+    return null
   const valueOf = (target: string, readonly: boolean, source: string): string => {
     const [, value] = toMountArg({ target, readonly }, source, runtimeConfigEnv())
     if (value === undefined)

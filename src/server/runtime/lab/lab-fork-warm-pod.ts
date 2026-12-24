@@ -59,7 +59,11 @@ export type WarmPodRoundEffect =
 
 /** The pod a round checks out: a warm one (explore only), or a fresh zero-traffic app container. */
 export type WarmPodCheckout =
-  | { readonly kind: 'warm'; readonly stateIsolation: 'db_reset_dirty_heap'; readonly heapEpoch: number }
+  | {
+      readonly kind: 'warm'
+      readonly stateIsolation: 'db_reset_dirty_heap'
+      readonly heapEpoch: number
+    }
   | { readonly kind: 'fresh_app'; readonly stateIsolation: 'clean_s0_heap'; readonly heapEpoch: 0 }
 
 const FRESH_APP = { kind: 'fresh_app', stateIsolation: 'clean_s0_heap', heapEpoch: 0 } as const
@@ -80,7 +84,11 @@ export function checkoutWarmPod(round: WarmPodRound, idle: WarmPodView | null): 
 /** What becomes of a drained round's pod. */
 export type WarmPodSettle =
   | { readonly kind: 'reuse'; readonly heapEpoch: number }
-  | { readonly kind: 'reset'; readonly heapEpoch: number; readonly port: Extract<WarmPodResetPort, { kind: 'bound' }> }
+  | {
+      readonly kind: 'reset'
+      readonly heapEpoch: number
+      readonly port: Extract<WarmPodResetPort, { kind: 'bound' }>
+    }
   | { readonly kind: 'cold_fork'; readonly reason: string }
 
 /**
@@ -94,12 +102,14 @@ export function resetOrReuseWarmPod(
 ): WarmPodSettle {
   const heapEpoch = pod.heapEpoch + 1
   if (round.kind === 'proof') return { kind: 'cold_fork', reason: 'proof_round_spent' }
-  if (pod.persistentMounts === 'mutated') return { kind: 'cold_fork', reason: 'persistent_mount_mutated' }
+  if (pod.persistentMounts === 'mutated')
+    return { kind: 'cold_fork', reason: 'persistent_mount_mutated' }
   if (effect.kind === 'read_only') return { kind: 'reuse', heapEpoch }
   const { reset } = pod
   if (reset.kind === 'unbound') return { kind: 'cold_fork', reason: reset.reason }
   const stuck = reset.sidecars.find(s => s.kind === 'unresettable')
-  if (stuck !== undefined) return { kind: 'cold_fork', reason: `sidecar_unresettable:${stuck.name}` }
+  if (stuck !== undefined)
+    return { kind: 'cold_fork', reason: `sidecar_unresettable:${stuck.name}` }
   return { kind: 'reset', heapEpoch, port: reset }
 }
 
@@ -129,7 +139,8 @@ export async function resetWarmPod(
         }
         case 'cloned_redis': {
           const answer = await port.run(REDIS_ADAPTER.resetArgv(sidecar.container), signal)
-          if (!REDIS_ADAPTER.resetDone(answer)) return { kind: 'cold_fork', reason: 'redis_reset_refused' }
+          if (!REDIS_ADAPTER.resetDone(answer))
+            return { kind: 'cold_fork', reason: 'redis_reset_refused' }
           break
         }
         case 'unresettable':

@@ -80,7 +80,9 @@ export function forkSetRssOf(statsOut: string, containers: readonly string[]): L
       return { kind: 'unmeasured', reason: `no single stats line for ${name}` }
     total += bytes
   }
-  return total > 0 ? { kind: 'measured', bytes: total } : { kind: 'unmeasured', reason: 'zero usage' }
+  return total > 0
+    ? { kind: 'measured', bytes: total }
+    : { kind: 'unmeasured', reason: 'zero usage' }
 }
 
 /** One non-streaming `docker stats` read of a fork set (the engine's working-set usage of each container). */

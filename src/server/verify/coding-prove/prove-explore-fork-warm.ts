@@ -107,7 +107,11 @@ export class WarmExploreForks {
     if (owner === null) return null
     const idle = this.#idle.get(owner.workerId)
     if (idle === undefined) return null
-    const pod = { heapEpoch: idle.heapEpoch, reset: RESET_UNBOUND, persistentMounts: 'unmutated' } as const
+    const pod = {
+      heapEpoch: idle.heapEpoch,
+      reset: RESET_UNBOUND,
+      persistentMounts: 'unmutated',
+    } as const
     if (checkoutWarmPod(EXPLORE, pod).kind !== 'warm') return null // stays idle: a fresh checkout serves the round
     this.#idle.delete(owner.workerId)
     idle.unwatch()
@@ -172,7 +176,10 @@ export class WarmExploreForks {
       reset: RESET_UNBOUND,
       persistentMounts: spent === null ? 'unmutated' : 'mutated',
     } as const
-    const effect = spent === null ? ({ kind: 'read_only' } as const) : { kind: 'dirty', reason: spent } as const
+    const effect =
+      spent === null
+        ? ({ kind: 'read_only' } as const)
+        : ({ kind: 'dirty', reason: spent } as const)
     const settled = resetOrReuseWarmPod(pod, EXPLORE, effect)
     switch (settled.kind) {
       case 'reuse':
