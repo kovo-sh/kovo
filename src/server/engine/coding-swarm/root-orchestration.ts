@@ -19,7 +19,8 @@
  *     the run signal are untouched, and the child's report reaches the Root through `wait_for_workers` once it settles.
  *   - `finish_scan({ disposition, summary })` (C87 M2): accepted on the first valid call. The holds are structural
  *     (`FCJ-DISPATCH-3`): while runway remains, sub-workers still running (the live `active_children=N`) or settled
- *     reports `wait_for_workers` has not delivered (`uncollected_reports`) return one raw `[host facts]` line, and so
+ *     reports not delivered yet (`uncollected_reports`) return one raw `[host facts]` line plus the next
+ *     `wait_for_workers` delivery (the held call joins the workers, so re-issuing it never busy-polls), and so
  *     does a `finish_scan` paired with a `wait_for_workers` that delivered new reports / open leads, or with any
  *     non-control tool result (`noteToolResult`), earlier in the SAME Root turn (the model has not read them yet; `acknowledgeDeliveries` clears it once a turn was served with them
  *     in context, so a checkpoint reset in between keeps the hold); a spent budget or window
@@ -583,7 +584,7 @@ export class RootOrchestrator {
    * Accepted unless runway remains and sub-worker results are undelivered or delivered but still unread;
    * every valid call but an unread-delivery hold (its facts spill on the next call) spills its facts.
    */
-  private finishScan(args: ToolArgs): RootToolOutcome {
+  private async finishScan(args: ToolArgs): Promise<RootToolOutcome> {
     const summary = nonEmpty(args.summary)
     if (!isDisposition(args.disposition) || summary === null)
       return output(
@@ -592,7 +593,7 @@ export class RootOrchestrator {
     const { disposition } = args
     const { host } = this.o
     const spent = !this.budgetLeft(host.spendUsd()) || this.secondsLeft() === 0
-    const held = spent ? null : this.childrenInFlight()
+    const held = spent ? null : await this.joinChildrenInFlight()
     const unread = spent || held !== null ? null : this.unreadDelivery()
     if (unread !== null) return output(unread)
     const spill = this.spillFinishFacts(
@@ -709,16 +710,23 @@ export class RootOrchestrator {
     )
   }
 
-  /** Sub-workers still running (the live `active_children`) or settled reports not yet delivered to the Root. */
-  private childrenInFlight(): string | null {
+  /**
+   * Sub-workers still running (the live `active_children`) or settled reports not yet delivered to the Root. The held
+   * call waits like `wait_for_workers` and returns what it delivered: an earlier wait may have woken on a board post, and
+   * a Root that only re-issues `finish_scan` would otherwise spend a turn per poll and never collect the report.
+   */
+  private async joinChildrenInFlight(): Promise<string | null> {
     const { host } = this.o
     const active = host.activeChildren()
     const uncollected = host.uncollectedReports()
     if (active === 0 && uncollected === 0) return null
     host.counter('root.finish.refused_children_in_flight')
+    const delivered = await this.wait({})
     return (
       `[host facts] finish_scan not applied: sub-worker results not delivered yet (active_children=${active} ` +
-      `uncollected_reports=${uncollected}; ${WAIT_FOR_WORKERS_PI_TOOL.name} delivers them): ${this.hostFacts()}`
+      `uncollected_reports=${uncollected}; ${WAIT_FOR_WORKERS_PI_TOOL.name} delivers them): ${this.hostFacts()}\n` +
+      `[host facts] ${WAIT_FOR_WORKERS_PI_TOOL.name} delivery (a finish_scan in a later turn applies once no sub-worker ` +
+      `result is outstanding): ${delivered}`
     )
   }
 }
