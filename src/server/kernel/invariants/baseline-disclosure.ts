@@ -17,7 +17,7 @@ import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { extractWireLeafSet, MAX_WIRE_BODY_CHARS, MAX_WIRE_LEAVES } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
-import { asJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { asJson, readBodyJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import {
   hasOwnTenantTextBaselineDifferential,
   toTextExportView,
@@ -255,18 +255,12 @@ export function isReadOnlyDirectoryOrMetadataImpact(
   const isExplicitDirPath = Boolean(
     cleanPath && EXPLICIT_DIRECTORY_METADATA_PATH_RE.test(cleanPath),
   )
-  // c60-e869c5d418: an `unread` body holds the veto when it repeats a key (no single reading) or the canonical codec
-  // cannot decode it (malformed, cut, guard-prefixed): never a last-wins re-parse nor the non-JSON `isDirPath` fallback
-  // that lifts the veto off a non-directory path. A single-reading JSON document without a recorded `json` decodes once.
-  const reading = readStepJson(termEx.step)
-  const body = termEx.step.body
-  const parsed =
-    reading.kind === 'parsed'
-      ? reading.value
-      : reading.kind === 'unread' && typeof body === 'string' && !repeatsJsonKey(body)
-        ? asJson(body)
-        : undefined
-  if (reading.kind === 'unread' && parsed === undefined) return true
+  // c60-e869c5d418 / c60-967d3f645a: an `unread` body (a repeated key, a broker cut mark, malformed, past the body
+  // ceiling, guard- or JSONP-wrapped) holds the veto: never a last-wins re-parse nor the non-JSON `isDirPath` fallback
+  // that lifts the veto off a non-directory path. A json-less body decodes once through the sealed wire codec.
+  const reading = readBodyJson(termEx.step)
+  if (reading.kind === 'unread') return true
+  const parsed = reading.kind === 'parsed' ? reading.value : undefined
   if (!parsed || typeof parsed !== 'object') return isDirPath && !mutatingVerb
   let hasDirMarker = false
   let hasListing = Array.isArray(parsed) && parsed.length > 0

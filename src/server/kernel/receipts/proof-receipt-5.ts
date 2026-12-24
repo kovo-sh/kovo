@@ -687,13 +687,18 @@ export function verifyConservedBalanceReceipt(
   let serialControlKind: 'serial_debit_exact' | 'serial_rejection' | null = null
   let serialDebitObserved: number | null = null
   const declaredUnitDebit: number | undefined = undefined
-  // c60-10e74620fa: an unread serial 2xx response (repeated key) never falls back to a declared / unit serial debit.
-  if (serial2xx.some(entry => readStepJson(entry.step).kind === 'unread'))
+  // c60-10e74620fa / c60-9115017b76: an unread serial or acked burst 2xx response never falls back to a unit debit.
+  const leg = [serial2xx, ackedBurst].findIndex(l =>
+    l.some(e => readStepJson(e.step).kind === 'unread'),
+  )
+  if (leg >= 0) {
+    const [arm, debit] = leg === 0 ? ['Serial control', 'serial'] : ['Concurrent burst', 'burst']
     return reject(
       receipt,
       rule,
-      'Serial control response JSON has no single host reading; serial debit unproven.',
+      `${arm} response JSON has no single host reading; ${debit} debit unproven.`,
     )
+  }
   if (serialConflictAfter2xx.length > 0 && !serialPostEntry) {
     serialControlKind = 'serial_rejection'
   } else {

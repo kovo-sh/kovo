@@ -97,6 +97,17 @@ describe('readStepJson: parsed | absent | unread, never undefined', () => {
       'while(1);{"a":1}',
       'for(;;);[1]',
       ' \u200bfor(;;);{"a":1}',
+      // c60-c194efc9eb: spaced guards, the quote-less `)]}`, `/**/` comments and JSONP callback wrappers.
+      'while(true);{}',
+      'while (1);{"a":1}',
+      'for ( ; ; );[1]',
+      ')]}\n{"a":1}',
+      'cb({"user":null,"error":"invalid_token"})',
+      "/**/ typeof cb === 'function' && cb({\"a\":1});",
+      '/**/cb({"a":1});',
+      'jQuery_1.cb ( [1] )',
+      'cb("quoted notice")',
+      '\u00a0cb(null)',
     ])
       assert.deepEqual(readStepJson({ body }), { kind: 'unread' }, JSON.stringify(body))
   })
@@ -110,7 +121,8 @@ describe('readStepJson: parsed | absent | unread, never undefined', () => {
       { body: '<!doctype html><html></html>' },
       { body: 'null' },
       { body: '"quoted"' },
-      { body: 'while(true);{}' },
+      { body: 'Hello (world): plain text' },
+      { body: 'note: cb({"a":1})' },
       { body: new Uint8Array([0x7b]) },
       { json: undefined, body: 42 },
     ])
@@ -989,18 +1001,17 @@ describe('effect-typing: an unread response is never typed as a mint and never v
     route: `${ROUTE}/rt-2`,
   }
 
-  test('classifyTerminalEffect: a repeated-key body without a host json fails closed as protected', () => {
+  test('classifyTerminalEffect: an unread body is its own kind, never a mint nor exfiltration credit (c60-9115017b76)', () => {
     assert.equal(classifyTerminalEffect(mint).kind, 'capability_mint_only')
-    for (const body of [repeated, `)]}'\n${mintBody}`, '{"template":']) {
+    for (const body of [repeated, `)]}'\n${mintBody}`, '{"template":', `cb(${mintBody})`]) {
       const c = classifyTerminalEffect(unread(mint, body))
-      assert.equal(c.kind, 'protected_data_exfiltration', body)
+      assert.equal(c.kind, 'unread_response', body)
+      assert.equal(c.isProtectedEffect, false, body)
+      assert.equal(c.signals.protectedPayloadCount, 0, body)
       assert.equal(c.reason, 'unread_json_body_fail_closed', body)
     }
     // A host json beside a repeated-key raw body is one last-wins fold: still unread.
-    assert.equal(
-      classifyTerminalEffect({ ...mint, body: repeated }).kind,
-      'protected_data_exfiltration',
-    )
+    assert.equal(classifyTerminalEffect({ ...mint, body: repeated }).kind, 'unread_response')
   })
 
   test('isCapabilityOrGrantMintResponse: only a parsed reading types as a grant mint', () => {

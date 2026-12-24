@@ -710,6 +710,8 @@ export const isThirdPartyMutation = (
   return (
     Boolean(recId && f) &&
     is2xx(t.step.status) &&
+    // c60-9115017b76: an unread terminal response hides any contradiction (its `null` field is unseen, never absent).
+    readStepJson(t.step).kind !== 'unread' &&
     f!.every(([k, v]) => [null, v].includes(fieldOf(t, k))) &&
     selfLinkOfRecord(t, recId, all, p) === 'unlinked' && // an unread self-identity control may self-link
     pool.some(rb => {

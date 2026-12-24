@@ -53,7 +53,7 @@ import {
   UNREAD_BODY,
 } from '../invariants/impact-step-custody.ts'
 import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
-import { readStepJson } from '../support/json-leaves.ts'
+import { readBodyJson, readStepJson } from '../support/json-leaves.ts'
 import { isCredentialIssuanceSegments } from '../support/conversion-guards.ts'
 import {
   carriesSession,
@@ -179,7 +179,7 @@ const {
   // ABN R8: a custody cookie atom (live seam, `Cookie` stripped) is credential-free only as a proven anonymous session.
   credentialless: e => isCredentiallessEntry(e as CredentiallessEntry) && !sendsCustodyCookie(e),
   transportHeaderName: name => TRANSPORT_HEADERS.has(name),
-  responseJson: parsedJson,
+  responseJson: readBodyJson, // c60-62375a63a5: a json-less body decodes once; a refused one stays unread
   bodyFields: stepBodyFields,
   bodyText: stepBodyText,
   bodyUnread: step => stepBodyJson(step) === UNREAD_BODY,
@@ -227,8 +227,14 @@ function mintedIds(step: ImpactStep): Map<string, string> {
   return out
 }
 
-function stepText(step: ImpactStep): string {
-  const json = parsedJson(step)
+/**
+ * c60-62375a63a5: a prior response's text planes (raw, the decoded reading: a `\/`-escaped id reads unescaped), or
+ * `null` when the body has no single reading (a repeated key, a cut, a guarded body: it may list any id).
+ */
+function stepText(step: ImpactStep): string | null {
+  const reading = readBodyJson(step)
+  if (reading.kind === 'unread') return null
+  const json = reading.kind === 'parsed' ? reading.value : undefined
   return [
     step.body ?? '',
     json !== undefined ? JSON.stringify(json) : '',
@@ -771,8 +777,9 @@ function mintedResourceKey(
       (probeBody.kind === 'observed' ||
         (probeBody.kind === 'hashed' &&
           !binaryUploadMayCarry(probe.binaryUploadCanariesCarried, value))) &&
+      controlText !== null &&
       !containsToken(controlText, value) &&
-      !prior.some(text => containsToken(text, value))
+      !prior.some(text => text === null || containsToken(text, value))
     )
   })?.[0]
 }
