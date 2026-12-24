@@ -32,6 +32,7 @@ import type { PreparedAntiAbuse } from './projector/anti-abuse-settlement.ts'
 import type { PreparedDisclosure } from './projector/disclosure-settlement.ts'
 import type { PreparedExportedArtifact } from './projector/exported-artifact-settlement.ts'
 import type { SealedRound } from './projector/sealed-settlement.ts'
+import type { VfsReadRun } from './prove-file-boundary-vfs.ts'
 import type { SealedBrowserExecRound } from './prove-causal-browser-exec-producer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { PreparedAnonymousCreate } from './prove-missing-auth-settlement.ts'
@@ -80,7 +81,7 @@ export type ProjectorSettlementContext = Pick<RouteSettlementContext, 'core' | '
  *     `sensitive_disclosure` round, the host-timed dose trials, the closed drop-tree watch of a `blind_exec_sentinel`
  *     round, the drained OOB callbacks of an `egress_exfil` round, a `browser_exec` round's sealed navigations and its
  *     stored-sink re-arms, a `compute_expr` round's replayed twins and actor boundary, a `query_differential` round's
- *     differential windows, the browser witness of a `header_contract` round, the OOB attestation of a `terminal` round, and the
+ *     differential windows, the sensor-fenced re-run of a blind `file_boundary` read, the browser witness of a `header_contract` round, the OOB attestation of a `terminal` round, and the
  *     sealed arms of a `missing_authentication` round: its anti-abuse burst, exported artifact or anonymous create, and every
  *     sealed kernel judgment of a `tenancy` or `intra_tenant_rbac` round).
  */
@@ -97,6 +98,7 @@ export type PreparedRound =
     }
   | { readonly kind: 'compute_expr'; readonly replay: ComputeExprReplay }
   | { readonly kind: 'query_differential'; readonly replay: QueryDiffReplay }
+  | { readonly kind: 'file_boundary_vfs'; readonly run: VfsReadRun }
   | { readonly kind: 'header_contract'; readonly witness: HeaderContractWitness }
   | { readonly kind: 'oob_attestation'; readonly attestation: ProveOobRoundAttestation }
   | { readonly kind: 'anti_abuse'; readonly round: PreparedAntiAbuse }

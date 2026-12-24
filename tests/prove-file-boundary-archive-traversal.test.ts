@@ -87,6 +87,7 @@ describe('file_boundary settlement validates the mode exhaustively', () => {
       core: coreOver(fs),
       state: state(),
       input: { oracle: 'file_boundary', script: '', ...(mode ? { mode } : {}) },
+      prepared: { kind: 'transcript' },
     })
 
   test('an unknown mode is refused, never coerced to out_of_root_read', () => {

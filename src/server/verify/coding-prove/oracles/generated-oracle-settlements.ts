@@ -17,6 +17,7 @@ import { prepare as browser_exec_prepare } from '../preparations/browser-exec.ts
 import { prepare as compute_expr_prepare } from '../preparations/compute-expr.ts'
 import { prepare as egress_exfil_prepare } from '../preparations/egress-exfil.ts'
 import { prepare as field_scope_rls_prepare } from '../preparations/field-scope-rls.ts'
+import { prepare as file_boundary_prepare } from '../preparations/file-boundary.ts'
 import { prepare as header_contract_prepare } from '../preparations/header-contract.ts'
 import { prepare as intra_tenant_rbac_prepare } from '../preparations/intra-tenant-rbac.ts'
 import { prepare as missing_authentication_prepare } from '../preparations/missing-authentication.ts'
@@ -76,6 +77,7 @@ const ARM_PREPARATIONS = {
   compute_expr: compute_expr_prepare,
   egress_exfil: egress_exfil_prepare,
   field_scope_rls: field_scope_rls_prepare,
+  file_boundary: file_boundary_prepare,
   header_contract: header_contract_prepare,
   intra_tenant_rbac: intra_tenant_rbac_prepare,
   missing_authentication: missing_authentication_prepare,

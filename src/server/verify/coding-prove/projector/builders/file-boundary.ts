@@ -3,7 +3,9 @@
  * gate and the per-mode kernel input the `file_boundary` projector judges, relayed by
  * `file-boundary/relay.obligation.ts`. FS-sentinel modes need a target-reachable sentinel mount;
  * `archive_entry_traversal` needs none: it seals the broker-captured raw ZIP bytes of the downloads (never script
- * bytes) beside a host-minted `archiveEntryCanary`.
+ * bytes) beside a host-minted `archiveEntryCanary`. A blind `out_of_root_read` the host re-ran under the lab VFS sensor
+ * (`preparations/file-boundary.ts`) seals that run and its kernel-resolved opens; otherwise the response body is the only
+ * read witness. Write modes stay on the attested directory snapshots.
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import {
@@ -37,7 +39,8 @@ import {
   type OracleCapabilityStatus,
 } from '../../prove-oracle-routing.ts'
 import type { KernelWitnessedVerdict } from '../../../../kernel/index.ts'
-import type { ProjectorSettlementContext } from '../../oracle-module-contract.ts'
+import type { PreparedSettlementContext } from '../../oracle-module-contract.ts'
+import type { VfsReadArm, VfsReadRun, VfsReadSources } from '../../prove-file-boundary-vfs.ts'
 import { settleThroughProjector, type LiveCustody } from '../live-settlement.ts'
 
 /** Machine code of an `archive_entry_traversal` round whose variant download carries no complete broker byte capture. */
@@ -110,10 +113,18 @@ function attestSentinel(core: ProveHostCore, rec: FsSentinelRecord, read: boolea
   return attestFileBoundarySentinel({ kind, value, runId, origin, path, webRoot, mintedSeq })
 }
 
-type FileBoundaryCustody = LiveCustody<
+type LiveFileBoundaryCustody = LiveCustody<
   FileBoundaryInput,
   KernelWitnessedVerdict<FileBoundaryVerdict>
 >
+/** What a host re-run of a read round needs (`null`: a write / archive / async-readback round has no blind re-run). */
+type BlindRead = { readonly rec: FsSentinelRecord; readonly sources: VfsReadSources } | null
+type SealedFileBoundary = Extract<LiveFileBoundaryCustody, { kind: 'sealed' }> & {
+  readonly blindRead: BlindRead
+}
+type FileBoundaryCustody =
+  | SealedFileBoundary
+  | Extract<LiveFileBoundaryCustody, { kind: 'settled' }>
 
 type Reject = (code: string, why: string) => FileBoundaryCustody
 
@@ -123,9 +134,11 @@ const sealed = (
   variant: RecordedRoundExchange,
   cited: readonly RecordedRoundExchange[],
   readFacts: (() => string) | null,
-): FileBoundaryCustody => ({
+  blindRead: BlindRead = null,
+): SealedFileBoundary => ({
   kind: 'sealed',
   custody,
+  blindRead,
   relay: v =>
     relayFileBoundary(
       v,
@@ -136,9 +149,15 @@ const sealed = (
 })
 
 /** The `file_boundary` arm: the round's custody, dispatched on the validated mode (exhaustive `switch`). */
-export const settle = settleThroughProjector('file_boundary', custodyOf)
+export const settle = settleThroughProjector('file_boundary', fileBoundaryCustodyOf)
 
-function custodyOf({ core, state, input }: ProjectorSettlementContext): FileBoundaryCustody {
+/** The round's sealed kernel input (pure: the preparation and the settlement read the same). */
+export function fileBoundaryCustodyOf({
+  core,
+  state,
+  input,
+  prepared,
+}: PreparedSettlementContext): FileBoundaryCustody {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const reject: Reject = (code, why) => ({
     kind: 'settled',
@@ -183,6 +202,7 @@ function custodyOf({ core, state, input }: ProjectorSettlementContext): FileBoun
         const why = `${mode} needs 3 distinct exchanges: baseline, benignControl, variant (${ORACLE_DOC} shows the runnable round).`
         return reject('missing_file_boundary_arms', why)
       }
+      if (prepared.kind === 'file_boundary_vfs') return vfsReadCustody(core, state, rec, prepared.run)
       const readback = asyncReadbackOf(state.exchanges, [baseline, benignControl], variant)
       const seal = (x: RecordedRoundExchange) => sealRoundExchange(core, state, x)
       const cited = [
@@ -206,6 +226,7 @@ function custodyOf({ core, state, input }: ProjectorSettlementContext): FileBoun
         variant,
         cited,
         () => fileBoundaryReadFacts(rec, variant, benignControl),
+        readback ? null : { rec, sources: { baseline, benignControl, variant } },
       )
     }
     case 'out_of_root_write':
@@ -217,6 +238,42 @@ function custodyOf({ core, state, input }: ProjectorSettlementContext): FileBoun
       return writeModeCustody(core, state, mode, rec, benignControl, variant)
     default:
       return assertNever(mode, 'file_boundary mode')
+  }
+}
+
+/** The host's sensor-fenced re-run of a blind read: every arm on the sensor's clock, beside the opens it captured. */
+function vfsReadCustody(
+  core: ProveHostCore,
+  state: RoundState,
+  rec: FsSentinelRecord,
+  run: VfsReadRun,
+): FileBoundaryCustody {
+  const seal = (a: VfsReadArm) => sealRoundExchange(core, state, a.exchange, a.order)
+  const [variant, control] = [run.variant.exchange, run.benignControl.exchange]
+  const built = sealed(
+    {
+      mode: 'out_of_root_read',
+      sentinel: attestSentinel(core, rec, true, variant.origin),
+      baseline: seal(run.baseline),
+      benignControl: seal(run.benignControl),
+      variant: seal(run.variant),
+      vfs: {
+        sentinel: { kind: 'read_secret', file: rec.path, inode: run.inode },
+        capture: run.capture,
+        concurrent: run.concurrent,
+      },
+    },
+    variant,
+    [run.baseline.exchange, control, variant],
+    () => fileBoundaryReadFacts(rec, variant, control),
+  )
+  const { relay } = built
+  return {
+    ...built,
+    relay: v => {
+      if (v.confirmed) core.onCounter?.('coding_prove.file_boundary.confirmed.vfs_sensor')
+      return relay(v)
+    },
   }
 }
 
