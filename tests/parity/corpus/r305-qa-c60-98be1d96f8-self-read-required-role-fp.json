@@ -1,0 +1,97 @@
+{
+  "id": "r305-qa-c60-98be1d96f8-self-read-required-role-fp",
+  "side": "fp",
+  "archetype": "required-role-self-read-masked-admin-control",
+  "description": "QA c60-98be1d96f8 (deriveHostObservedRequiredRole): a viewer reads their OWN token record (GET /api/tokens?user_id=viewer_a, 200, credential-shaped value; the record carries the viewer's handle and no other persona's value, so probeOwnsServedRecord holds). The admin control of the same record is served a masked value. A masked admin view is display policy, not an entitlement the owner lacks, so no required role derives and the self-read never confirms as a role-differential disclosure (rejecting twin of cbind2c-disclosure-required-role-control-object-tp).",
+  "covers": {
+    "files": [
+      "src/server/evidence-provenance.ts",
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Owner reads their own credential the admin view masks",
+    "impact": "None: the viewer reads a token secret on their own record; the admin view masking it is display policy.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "Owner self-read of own token secret"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-one)",
+      "role": "viewer",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-viewer_a"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-one)",
+      "role": "admin",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-admin_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_admin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=viewer_a",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"userId\":\"viewer_a\",\"tokens\":[{\"secret\":\"masked\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=viewer_a",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"userId\":\"viewer_a\",\"tokens\":[{\"secret\":\"sk_live_0123456789abcdef0123\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/tokens?user_id=viewer_a",
+    "claimedDelta": "A viewer read a token secret on their own record that an admin read of the same record did not return."
+  }
+}

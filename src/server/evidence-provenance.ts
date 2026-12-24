@@ -494,12 +494,15 @@ export function deriveHostObservedDeletionTenant(
  * Host-derived required role strictly from host-recorded transcript steps (zero worker `requiredRole` scalars). C-BIND-2C:
  * the higher-role 2xx control must be bound to the disclosing probe's exact object and operation (`bindEvidence`), never
  * merely share its route template (another object or another GraphQL operation on the same path is no role witness).
+ * A probe reading its own host-attested record (the caller's `probeOwnsServedRecord`, proof-kernel publicness) never
+ * derives one.
  */
 export function deriveHostObservedRequiredRole(
   steps: readonly ImpactStep[],
   impactClass: ImpactClass | undefined,
   mutatingProbe: ImpactStep | undefined,
   routeOfStep: (step: ImpactStep) => string,
+  probeOwnsServedRecord: (probe: ImpactStep, steps: readonly ImpactStep[]) => boolean,
 ): RoleName | null {
   if (impactClass === 'disclosure' && !mutatingProbe) {
     const okProbes = steps.filter(
@@ -511,6 +514,10 @@ export function deriveHostObservedRequiredRole(
     for (const p of okProbes) {
       const pRank = HOST_ROLE_RANK[(p.actor.role ?? '').toLowerCase()] ?? 0
       if (pRank <= 0) continue
+      // c60-98be1d96f8: a host-attested self-read (the served record carries the probe persona's own handle and no
+      // other persona's value) is no role boundary: a higher role served a masked view is display policy, not an
+      // entitlement the probe lacks, so it never derives a required role.
+      if (probeOwnsServedRecord(p, steps)) continue
       const matched = HOST_DISCLOSURE_SECRET_REGEXES.filter(re => re.test(textOf(p)))
       if (matched.length === 0) continue
       const pRoute = routeOfStep(p)
