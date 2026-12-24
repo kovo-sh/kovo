@@ -86,7 +86,10 @@ function twin(id: string, arms: readonly Exchange[]): CorpusCase {
   const c = pinCase()
   const flip = c.exchanges.find(e => e.id === 'mia_flip')
   assert.ok(flip, 'the pin carries the flipped call')
-  assert.ok(c.exchanges.some(e => e.id === 'ada_flip'), 'the admin mirror stays')
+  assert.ok(
+    c.exchanges.some(e => e.id === 'ada_flip'),
+    'the admin mirror stays',
+  )
   const exchanges = c.exchanges.flatMap(e => (e.id === 'mia_flip' ? arms : [e]))
   return { ...c, id, side: 'tp', expected: { confirmed: true }, exchanges }
 }

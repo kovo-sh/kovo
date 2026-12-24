@@ -199,7 +199,11 @@ function separates(
  * refused call re-sent under a new `id` is the same call). A batch or a non-JSON-RPC body keeps its exact bytes, in a
  * namespace no call identity shares; an unreadable request or JSON-RPC reading is `null` (it counts as a repeat).
  */
-function repeatKey(scope: WireRoleDominanceScope, s: SealedWireDominance, id: string): string | null {
+function repeatKey(
+  scope: WireRoleDominanceScope,
+  s: SealedWireDominance,
+  id: string,
+): string | null {
   const bytes = s.requestBytes(id)
   if (scope.kind !== 'rpc_batch_item' || bytes === null) return bytes
   const r = s.rpcCalls(id)
