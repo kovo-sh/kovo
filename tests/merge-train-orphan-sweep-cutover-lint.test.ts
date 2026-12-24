@@ -82,7 +82,7 @@ function fixture(t: TestContext) {
       file,
       say: l => says.push(l),
       processTable: () => table,
-      acquireClaim: () => ({ release: () => {} }),
+      acquireClaim: () => ({ release: () => {}, handOff: spawn => spawn() }),
       kernelDiff: () => [],
       spawnDispatch: launch => (launches.push(launch), 9000 + launches.length),
     })

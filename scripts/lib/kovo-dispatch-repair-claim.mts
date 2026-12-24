@@ -23,7 +23,7 @@
  * as repairable (no hard stop, no red main). Every other outcome logs AUTO_SALVAGE_REFUSED and keeps today's path.
  */
 import { spawnSync } from 'node:child_process'
-import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -36,6 +36,7 @@ import {
 } from './kovo-dispatch-repair-brief.mts'
 import {
   type InfraVerdict,
+  assertNever,
   conclusive,
   foldInfraVerdict,
   inconclusive,
@@ -114,10 +115,10 @@ export function repairClaimOwner(lockPath: string): string {
  * Never removed on release: a live owner may release and re-take the claim (orphan-sweep spawn, timeout-rescue
  * checkpoint -> executeDispatch), so only a proven-ended holder means the owner is done.
  */
-function recordHolder(lockPath: string, say: Say): void {
+function recordHolder(lockPath: string, say: Say, pid: number = process.pid): void {
   try {
-    const owner = JSON.stringify(bootIdentity(process.pid))
-    writeFileSync(`${lockPath}.holder`, `pid=${process.pid}\nowner=${owner}\n`)
+    const owner = JSON.stringify(bootIdentity(pid))
+    writeFileSync(`${lockPath}.holder`, `pid=${pid}\nowner=${owner}\n`)
   } catch (err) {
     // No record: waiters treat a later release as inconclusive and keep waiting to their deadline (fail closed).
     say(
@@ -262,21 +263,117 @@ function claimHandle(stream: string): RepairClaim {
  * REPAIR_SKIPPED_OWNED) when another live process holds it.
  */
 export function acquireRepairClaim(stream: string, deps: ClaimDeps = {}): RepairClaim | null {
+  const taken = takeClaim(stream, deps)
+  if (taken.kind === 'fresh') recordHolder(taken.path, deps.say ?? (() => {}))
+  return taken.kind === 'refused' ? null : taken.claim
+}
+
+type TakenClaim =
+  | { readonly kind: 'refused' }
+  | { readonly kind: 'reentrant'; readonly claim: RepairClaim }
+  | { readonly kind: 'fresh'; readonly claim: RepairClaim; readonly path: string }
+
+function takeClaim(stream: string, deps: ClaimDeps): TakenClaim {
   const { env = process.env, say = () => {}, acquire = acquireQueueLock } = deps
   const own = held.get(stream)
   if (own) {
     own.count += 1
-    return claimHandle(stream)
+    return { kind: 'reentrant', claim: claimHandle(stream) }
   }
   const path = repairClaimPath(stream, env)
   const lock = acquire(path, 0)
   if (!lock) {
     say(`[kovo-dispatch] REPAIR_SKIPPED_OWNED stream=${stream} owner=${repairClaimOwner(path)}`)
-    return null
+    return { kind: 'refused' }
   }
   held.set(stream, { count: 1, lock })
-  recordHolder(path, say)
-  return claimHandle(stream)
+  return { kind: 'fresh', claim: claimHandle(stream), path }
+}
+
+/**
+ * A long-lived broker's claim (the merge-queue daemon's orphan sweep): the broker never owns the repair, so it is never
+ * recorded as the holder. `release()` (no spawn) leaves the prior holder record untouched, so a waiter whose last owner
+ * ended reads the claim as done. `handOff(spawn)` keeps the hand-off window inconclusive (the broker's own live pid,
+ * recorded just before the flock is released), then records the spawned owner's pid. A failed spawn restores the prior
+ * record. A re-entrant claim (this process already owns the stream) never touches the record.
+ */
+export interface BrokerClaim {
+  readonly stream: string
+  release(): void
+  handOff(spawn: () => number): number
+}
+
+export function acquireBrokerClaim(stream: string, deps: ClaimDeps = {}): BrokerClaim | null {
+  const taken = takeClaim(stream, deps)
+  if (taken.kind === 'refused') return null
+  const { claim } = taken
+  if (taken.kind === 'reentrant')
+    return {
+      stream,
+      release: () => claim.release(),
+      handOff(spawn) {
+        claim.release()
+        return spawn()
+      },
+    }
+  const { path } = taken
+  const say = deps.say ?? (() => {})
+  return {
+    stream,
+    release: () => claim.release(),
+    handOff(spawn) {
+      const prior = holderSnapshot(path)
+      recordHolder(path, say) // the broker is alive: the window until the child's record is inconclusive
+      claim.release() // before spawn: the spawned dispatch takes the claim itself
+      let pid: number
+      try {
+        pid = spawn()
+      } catch (err) {
+        restoreHolder(path, prior, say)
+        throw err
+      }
+      recordHolder(path, say, pid)
+      return pid
+    },
+  }
+}
+
+type HolderSnapshot =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'unreadable'; readonly detail: string }
+
+function holderSnapshot(lockPath: string): HolderSnapshot {
+  try {
+    return { kind: 'text', text: readFileSync(`${lockPath}.holder`, 'utf8') }
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException
+    if (e.code === 'ENOENT') return { kind: 'absent' }
+    return { kind: 'unreadable', detail: e.code ?? e.message }
+  }
+}
+
+function restoreHolder(lockPath: string, prior: HolderSnapshot, say: Say): void {
+  try {
+    switch (prior.kind) {
+      case 'absent':
+        rmSync(`${lockPath}.holder`, { force: true })
+        return
+      case 'text':
+        writeFileSync(`${lockPath}.holder`, prior.text)
+        return
+      case 'unreadable':
+        // The broker's live pid stays recorded: waiters keep waiting to their deadline (fail closed).
+        say(
+          `[kovo-dispatch] notice — repair claim holder not restored: prior record ${prior.detail}`,
+        )
+        return
+      default:
+        return assertNever(prior)
+    }
+  } catch (err) {
+    say(`[kovo-dispatch] notice — repair claim holder not restored: ${(err as Error).message}`)
+  }
 }
 
 /**

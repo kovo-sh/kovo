@@ -117,7 +117,7 @@ function orphanFixture(t: TestContext) {
     file,
     say: l => says.push(l),
     processTable: () => [],
-    acquireClaim: () => ({ release: () => {} }),
+    acquireClaim: () => ({ release: () => {}, handOff: spawn => spawn() }),
     kernelDiff: () => [],
     spawnDispatch: launch => (launches.push(launch), 9001),
   })
