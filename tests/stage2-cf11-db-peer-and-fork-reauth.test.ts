@@ -325,7 +325,7 @@ describe('a session that expires inside a lab fork', () => {
     // The login keeps the canonical authority, as every fork hop does.
     assert.ok(fork.seen.every(s => s.host === new URL(live.origin).host))
 
-    assert.deepEqual(live.seen, [], 'the live target was sent nothing at all')
+    assert.equal(live.seen.length, 0, 'the live target was sent nothing at all')
     assert.deepEqual(live.writes, [])
     assert.deepEqual(custody('alice'), before)
 
@@ -341,7 +341,7 @@ describe('a session that expires inside a lab fork', () => {
   it('keeps a cookie the fork set out of the live jar of the same round', async t => {
     const { live, dial, send } = await forkedRun(t)
     await send('alice', 'GET', '/api/notes/alice', { forkDial: dial })
-    assert.deepEqual(live.seen, [])
+    assert.equal(live.seen.length, 0)
     const inFork = await send('alice', 'GET', '/api/me', { forkDial: dial })
     assert.match(JSON.stringify(inFork.wireCredentialProvenance), /seen/)
     const onLive = await send('alice', 'GET', '/api/me')
@@ -354,7 +354,7 @@ describe('a session that expires inside a lab fork', () => {
     await send('alice', 'GET', '/api/me', { forkDial: dial })
     await send('alice', 'GET', '/api/me', { forkDial: { ...dial, forkId: 'fork-2' } })
     assert.equal(loginsOf(fork.seen), 2)
-    assert.deepEqual(live.seen, [])
+    assert.equal(live.seen.length, 0)
   })
 
   it("clean twin: a denial stays a denial after the fork re-login, and the owner's note is unwritten", async t => {

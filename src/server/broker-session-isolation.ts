@@ -70,7 +70,7 @@ export const loginIn =
   key =>
     mint({ ...key, universe })
 
-export interface IsolatedMintKey {
+interface IsolatedMintKey {
   readonly runId: string
   readonly sessionKey: string
   readonly personaHandle: string
