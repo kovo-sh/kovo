@@ -22,6 +22,7 @@
  * moved on its own is no delta); or, for a `DELETE`, the probed target turning from served to `404` / `410`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
   settleDbEffect,
@@ -95,14 +96,21 @@ const refuse = (reason: ThinWireRefusalReason, detail: string): ThinWireSettleme
 const probeOf = (snapshot: KernelInputSnapshotV1): KisFact | undefined =>
   snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
 
-/** The typed scalars a complete read shows, or `null` when its body is cut, absent or past the leaf ceiling. */
+/**
+ * The typed scalars a complete read shows, or `null` when its body is cut, absent, undecodable or past the leaf
+ * ceiling. A complete JSON body holding no scalar (`[]`, `{"items":[]}`) is a readable empty state: `[]`, not `null`.
+ */
 function stateLeavesOf(f: KisFact): readonly ScalarLeaf[] | null {
   if (carriesBrokerCutMark(f.responseHeaders)) return null
   if (f.responseJson !== undefined) return scalarsWithinCeiling(f.responseJson)
   const leaves = responseLeavesOf(f)
-  return leaves.kind === 'json' || leaves.kind === 'markup'
-    ? [...leaves.leaves].map(([path, value]): ScalarLeaf => [[path], value])
-    : null
+  if (leaves.kind === 'json' || leaves.kind === 'markup')
+    return [...leaves.leaves].map(([path, value]): ScalarLeaf => [[path], value])
+  if (leaves.kind !== 'undecodable' || f.responseBinary !== undefined) return null
+  const parsed = parseJsonSafe(f.responseBody)
+  if (!parsed.ok) return null
+  const scalars = scalarsWithinCeiling(parsed.value)
+  return scalars !== null && scalars.length === 0 ? scalars : null
 }
 
 /** Every scalar of a JSON value (`null` past the registered depth ceiling: a partial body shows no state). */
@@ -183,7 +191,7 @@ function readbackDeltaOf(
     if (!isServedStatus(before.status)) continue
     if (writes.some(w => !precedes(w, before) && !precedes(after, w))) continue
     const was = stateLeavesOf(before)
-    if (was === null || was.length === 0) continue
+    if (was === null) continue
     const gone = after.status === 404 || after.status === 410
     const now = isServedStatus(after.status) ? stateLeavesOf(after) : null
     const changed =
