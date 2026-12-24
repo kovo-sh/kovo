@@ -98,13 +98,21 @@ test('a server-rotated vault session cookie keeps persona_vault custody on the a
 
   await send('/rotate', { persona: 'owner_a' })
   const after = attested((await send('/api/me', { persona: 'owner_a' })).armIdentity)
-  assert.equal(cookies.at(-1), `sid=${ROTATED_SID}`, 'the rotated jar value rode instead of the vault sid')
+  assert.equal(
+    cookies.at(-1),
+    `sid=${ROTATED_SID}`,
+    'the rotated jar value rode instead of the vault sid',
+  )
   assert.deepEqual(
     after.atoms.map(a => ({ carrier: a.carrier, name: a.name, source: a.source })),
     [{ carrier: 'cookie', name: 'sid', source: { kind: 'persona_vault', persona: 'owner_a' } }],
   )
   const [rotated] = after.atoms
-  assert.notEqual(rotated!.valueHmac, before.atoms[0]!.valueHmac, 'the rotation is a new wire value')
+  assert.notEqual(
+    rotated!.valueHmac,
+    before.atoms[0]!.valueHmac,
+    'the rotation is a new wire value',
+  )
   assert.deepEqual(after.principal, {
     kind: 'persona',
     handle: 'owner_a',
@@ -121,8 +129,10 @@ test('a server-rotated vault session cookie keeps persona_vault custody on the a
   assert.deepEqual(swapped.armIdentity, { kind: 'unattested', reason: 'ambiguous_source' })
   // The rotated vault sid is persona vault custody: the host never swaps it.
   await assert.rejects(
-    send('/api/me', { persona: 'owner_a', hostCookieSlotSwap: { name: 'sid', value: 'foreign-7' } }),
+    send('/api/me', {
+      persona: 'owner_a',
+      hostCookieSlotSwap: { name: 'sid', value: 'foreign-7' },
+    }),
     /Host cookie slot swap refused: the cookie is persona vault custody/,
   )
-
 })
