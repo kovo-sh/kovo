@@ -14,7 +14,8 @@
  *     `credential_free`. It still binds every non-credential selector header at the caller: no arm may drop one.
  *  5. Either principal is a caller-supplied credential the host never attested -> `caller_principal_reader`.
  *  6. Two distinct personas -> `other_persona_same_scope` only when both carry the same non-null host-grant tenant,
- *     their (non-empty) vault atom HMAC sets are disjoint, and every non-vault atom matches on
+ *     both vault atom HMAC sets are non-empty (systemic-727fe0d472: an empty set is vacuously disjoint, so it never
+ *     proves a second credential; it reads `unattested`) and disjoint, and every non-vault atom matches on
  *     `(carrier, name, valueHmac)` (a jar's `current_org` selector cookie rides it); else `tenant_unattested`,
  *     `principal_differs` or `atoms_differ`.
  *  7. The same principal with other atoms -> `atoms_differ`; any other principal pair -> `principal_differs`.
@@ -83,14 +84,25 @@ const principalKey = (p: AttestedArmPrincipal): string =>
 
 const unproven = (why: ArmScopeUnprovenReason): ArmRelation => ({ kind: 'scope_unproven', why })
 
+type PersonaPrincipal = Extract<AttestedArmPrincipal, { readonly kind: 'persona' }>
+
+/** The persona carries at least one vault atom (the codec guarantees it; the kernel never relies on that). */
+const hasVault = (p: PersonaPrincipal): boolean => p.vaultAtomHmacs.length > 0
+
+/** Two personas' vault credentials are both present and share no atom HMAC (an empty set never reads as disjoint). */
+function vaultsDisjoint(a: PersonaPrincipal, b: PersonaPrincipal): boolean {
+  if (!hasVault(a) || !hasVault(b)) return false
+  const vault = new Set<string>(a.vaultAtomHmacs)
+  return !b.vaultAtomHmacs.some(h => vault.has(h))
+}
+
 /** Two distinct attested personas (rule 6). */
 function relatePersonas(probe: AttestedIdentity, arm: AttestedIdentity): ArmRelation {
   const [pp, ap] = [probe.principal, arm.principal]
   if (pp.kind !== 'persona' || ap.kind !== 'persona') return unproven('principal_differs')
   if (pp.tenant === null || ap.tenant === null) return unproven('tenant_unattested')
   if (pp.tenant !== ap.tenant) return unproven('principal_differs')
-  const vault = new Set<string>(pp.vaultAtomHmacs)
-  if (ap.vaultAtomHmacs.some(h => vault.has(h))) return unproven('principal_differs')
+  if (!vaultsDisjoint(pp, ap)) return unproven(hasVault(pp) && hasVault(ap) ? 'principal_differs' : 'unattested')
   const context = (x: AttestedIdentity): string[] =>
     x.atoms.filter(a => a.source.kind !== 'persona_vault').map(wireKey)
   return sameMultiset(context(probe), context(arm))
@@ -120,35 +132,89 @@ export function relateArms(
 
 /**
  * How a pairing reads the host identities: `same_principal` (a repeated or same-principal read: `same_wire` only),
- * `same_or_credential_free` (a same-principal or credential-free readback: `same_wire` or `credential_free`).
+ * `same_or_credential_free` (a same-principal or credential-free readback / denied control: `same_wire` or
+ * `credential_free`), `any_principal` (a cross-principal control or reader whose principal the caller binds elsewhere:
+ * {@link anyPrincipalAdmits}).
  */
-export type ArmIdentityPairing = 'same_principal' | 'same_or_credential_free'
-
-/** A recorded arm identity as the kernel reads it: absent / `null` is a legacy snapshot (no egress identity). */
-export type RecordedArmIdentity = Readonly<HostArmIdentity> | null | undefined
-
-const isLegacySnapshot = (x: RecordedArmIdentity): boolean =>
-  x === undefined || x === null || (x.kind === 'unattested' && x.reason === 'legacy_snapshot')
+export type ArmIdentityPairing = 'same_principal' | 'same_or_credential_free' | 'any_principal'
 
 /**
- * Whether two arms' recorded host identities admit `pairing`. Two legacy snapshots carry no egress identity fact, so
- * the caller's header-plane binding alone decides; one legacy arm beside a recorded one, or any other unattested
- * reason (duplicate carrier, ambiguous source, malformed record, unbound fact log), never binds; two attested arms bind
- * only on the pairing's relation ({@link relateArms}). Every caller ANDs this with its own wire-plane binding.
+ * A recorded arm identity as the kernel reads it. Absent (`undefined`) = the record never carried the egress identity
+ * field (a pre-W1 snapshot: every post-W1 producer writes one, attested or `unattested` with its reason, and a stamped
+ * KIS capsule reads a stripped one as `fact_log_unbound`); `null` is never a legacy record (systemic-727fe0d472: it
+ * reads `unattested`, like the KIS codec's `malformed_record`).
+ */
+export type RecordedArmIdentity = Readonly<HostArmIdentity> | null | undefined
+
+/** One arm's recorded identity as an ADT: a pre-W1 legacy record, or a recorded (attested or unattested) identity. */
+type ReadArmIdentity =
+  | { readonly kind: 'legacy' }
+  | { readonly kind: 'recorded'; readonly identity: Readonly<HostArmIdentity> }
+
+function readArmIdentity(x: RecordedArmIdentity): ReadArmIdentity {
+  if (x === undefined) return { kind: 'legacy' }
+  if (x === null) return { kind: 'recorded', identity: { kind: 'unattested', reason: 'malformed_record' } }
+  return x.kind === 'unattested' && x.reason === 'legacy_snapshot'
+    ? { kind: 'legacy' }
+    : { kind: 'recorded', identity: x }
+}
+
+/**
+ * One arm's recorded credential custody: `legacy` (a pre-W1 record: no identity fact, the caller's header plane alone
+ * decides), `credential_free` (an attested credential-free principal with zero wire atoms), or `credentialed` (any other
+ * recorded identity: a persona, a caller credential, jar atoms, or an unattested / `null` record, failing closed).
+ */
+export type ArmCredentialCustody = 'legacy' | 'credential_free' | 'credentialed'
+
+export function armCredentialCustody(x: RecordedArmIdentity): ArmCredentialCustody {
+  const r = readArmIdentity(x)
+  if (r.kind === 'legacy') return 'legacy'
+  const id = r.identity
+  return id.kind === 'attested' && !carriesCredential(id.principal) && id.atoms.length === 0
+    ? 'credential_free'
+    : 'credentialed'
+}
+
+/**
+ * `any_principal`: the arms are two host-attested principals the kernel tells apart or equates exactly: `same_wire`,
+ * a `credential_free` arm, `other_persona_same_scope`, or two personas with non-empty disjoint vault credentials (another
+ * tenant's member). A same principal with other atoms (a swapped `current_org` selector cookie beside one session), a
+ * caller-supplied credential, a credential-free principal still riding jar cookies, an empty vault, two HMAC domains or
+ * an unattested arm never binds.
+ */
+function anyPrincipalAdmits(probe: AttestedIdentity, arm: AttestedIdentity, relation: ArmRelation): boolean {
+  if (relation.kind !== 'scope_unproven') return true
+  if (relation.why !== 'principal_differs' && relation.why !== 'tenant_unattested') return false
+  const [pp, ap] = [probe.principal, arm.principal]
+  if (pp.kind === 'persona' && ap.kind === 'persona') return pp.handle !== ap.handle && vaultsDisjoint(pp, ap)
+  // The probe side is the credential-free one (the arm-side case is `credential_free` above).
+  return !carriesCredential(pp) && probe.atoms.length === 0 && carriesCredential(ap)
+}
+
+/**
+ * Whether two arms' recorded host identities admit `pairing`. Two pre-W1 legacy records carry no egress identity fact,
+ * so the caller's header-plane binding alone decides; one legacy arm beside a recorded one, a `null` record, or any
+ * other unattested reason (duplicate carrier, ambiguous source, malformed record, unbound fact log) never binds; two
+ * attested arms bind only on the pairing's relation ({@link relateArms}). Every caller ANDs this with its own wire-plane
+ * binding.
  */
 export function armIdentitiesAdmit(
   probe: RecordedArmIdentity,
   arm: RecordedArmIdentity,
   pairing: ArmIdentityPairing,
 ): boolean {
-  const [lp, la] = [isLegacySnapshot(probe), isLegacySnapshot(arm)]
-  if (lp || la) return lp && la
-  const relation = relateArms(probe!, arm!)
+  const [rp, ra] = [readArmIdentity(probe), readArmIdentity(arm)]
+  if (rp.kind === 'legacy' || ra.kind === 'legacy') return rp.kind === 'legacy' && ra.kind === 'legacy'
+  const [p, a] = [rp.identity, ra.identity]
+  if (p.kind !== 'attested' || a.kind !== 'attested') return false
+  const relation = relateArms(p, a)
   switch (pairing) {
     case 'same_principal':
       return relation.kind === 'same_wire'
     case 'same_or_credential_free':
       return relation.kind === 'same_wire' || relation.kind === 'credential_free'
+    case 'any_principal':
+      return anyPrincipalAdmits(p, a, relation)
     default:
       return assertNeverPairing(pairing)
   }

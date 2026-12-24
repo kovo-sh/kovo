@@ -15,7 +15,7 @@ import {
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { type BodyNaming, bodyNamesId, responseBodyPlane } from '../support/response-body-names.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import { armIdentitiesAdmit } from '../support/arm-identity-relation.ts'
+import { armIdentitiesAdmit, type ArmIdentityPairing } from '../support/arm-identity-relation.ts'
 import { negotiationLinesOf, negotiationPlanesBind } from '../support/negotiation-binding.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { assessMidTierPeerWitness } from './tenancy-peer-midtier.ts'
@@ -76,23 +76,30 @@ const concreteParent = (x: FactExchange): string => objPath(x).replace(/\/[^/]+$
  * case-variant duplicate could hide a swapped tenant selector).
  */
 export function sameRequestPlane(a: Ex, af: FactExchange, b: Ex, bf: FactExchange): boolean {
+  // systemic-26b15aeae5: an unrecorded request header plane is never an observed empty one: it never binds.
+  const [ah, bh] = [a.requestHeaders, b.requestHeaders]
+  if (ah === null || ah === undefined || bh === null || bh === undefined) return false
   return (
     normStr(af.origin) === normStr(bf.origin) &&
     rawHdr(a, 'host') === rawHdr(b, 'host') &&
-    negotiationPlanesBind(
-      negotiationLinesOf(a.requestHeaders && Object.entries(a.requestHeaders)),
-      negotiationLinesOf(b.requestHeaders && Object.entries(b.requestHeaders)),
-    ).ok &&
-    armIdentitiesAdmit(a.armIdentity, b.armIdentity, 'same_principal') &&
+    armedPlanesBind(a, b, 'same_principal') &&
     !hasQueryConflict(a) &&
     !hasQueryConflict(b) &&
     sameQueryReading(af.pathAndQuery, bf.pathAndQuery) &&
-    !requestPlaneParityGap(
-      { ...af, requestHeaders: a.requestHeaders ?? {} },
-      { ...bf, requestHeaders: b.requestHeaders ?? {} },
-    )
+    !requestPlaneParityGap({ ...af, requestHeaders: ah }, { ...bf, requestHeaders: bh })
   )
 }
+
+/**
+ * systemic-26480daf7e: the one negotiation + arm-relation check of two canary reads: `negotiationPlanesBind` over the
+ * raw recorded lines (an unrecorded plane, a repeated `Accept` or a one-sided negotiation line never binds) and
+ * `armIdentitiesAdmit` under `pairing`.
+ */
+const armedPlanesBind = (a: Ex, b: Ex, pairing: ArmIdentityPairing): boolean =>
+  negotiationPlanesBind(
+    negotiationLinesOf(a.requestHeaders && Object.entries(a.requestHeaders)),
+    negotiationLinesOf(b.requestHeaders && Object.entries(b.requestHeaders)),
+  ).ok && armIdentitiesAdmit(a.armIdentity, b.armIdentity, pairing)
 /**
  * C60: `x` provably sent after `open` completed and completed before `close` was sent, in sealed host custody order
  * (`placeIn` = `inside`; never raw completion `seq`). A straddling, mixed-stamp, self-cited or unsealed arm never credits.
@@ -339,14 +346,16 @@ export function assessSiblingCanaryAbsence(
     normStr(ex.actorPersona) === owner &&
     normStr(ex.actorTenant) === ownerTenant &&
     !isStaleGenerationEvidence(ex)
-  // Cross-principal read binding (DET-M2 `holderConfinesValue` parity): one origin, Host and negotiated representation,
-  // one decoded operation, query and body reading, and the `requestPlane` evidence dimension (every non-credential
-  // header); the credential planes differ by construction.
+  // Cross-principal read binding (DET-M2 `holderConfinesValue` parity): one origin and Host, one negotiated
+  // representation and exactly related attested principals (systemic-26480daf7e `armedPlanesBind` / `any_principal`:
+  // a repeated `Accept` or a swapped selector atom never binds), one decoded operation, query and body reading, and the
+  // `requestPlane` evidence dimension (every non-credential header); the credential planes differ by construction.
   const sameRead = (a: (typeof all)[number], b: (typeof all)[number]): boolean =>
     a.f.isReadOperation &&
     b.f.isReadOperation &&
     normStr(a.f.origin) === normStr(b.f.origin) &&
-    ['host', 'accept', 'accept-language'].every(h => rawHdr(a.ex, h) === rawHdr(b.ex, h)) &&
+    rawHdr(a.ex, 'host') === rawHdr(b.ex, 'host') &&
+    armedPlanesBind(a.ex, b.ex, 'any_principal') &&
     !hasQueryConflict(a.ex) &&
     !hasQueryConflict(b.ex) &&
     sameQueryReading(a.f.pathAndQuery, b.f.pathAndQuery) &&

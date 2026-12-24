@@ -22,6 +22,7 @@ import {
   proberScopeReject,
   type AdmittedBoundaryRelation,
 } from '../src/server/kernel/support/tenant-boundary-relation.ts'
+import { freezeHostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 const ORIGIN = 'http://127.0.0.1:4466'
@@ -359,7 +360,23 @@ interface SibOpts {
   readonly proberSees?: boolean
   readonly proberStatus?: number
   readonly mutateInWindow?: boolean
+  /** Raw request header lines merged onto the owner reads (`own_t1`, `own_t3`) / the prober read (`peer_t2`). */
+  readonly ownerHeaders?: Readonly<Record<string, string>>
+  readonly peerHeaders?: Readonly<Record<string, string>>
+  /** The broker's sealed egress identity of the owner reads / the prober read (absent = a pre-W1 record). */
+  readonly ownerArm?: unknown
+  readonly peerArm?: unknown
 }
+/** `x` with extra raw request header lines and (when given) a sealed egress arm identity. */
+const readAs = (
+  x: TenancyCanaryExchange,
+  headers: Readonly<Record<string, string>> = {},
+  armIdentity?: unknown,
+): TenancyCanaryExchange =>
+  Object.assign(
+    { ...x, requestHeaders: { ...x.requestHeaders, ...headers } },
+    armIdentity === undefined ? {} : { armIdentity },
+  )
 function siblingWrite(o: SibOpts = {}) {
   const ex = exOf(people('editor'))
   const { older = true, newer = true } = o
@@ -377,20 +394,24 @@ function siblingWrite(o: SibOpts = {}) {
     ...(newer
       ? [ex('mk_new', 3, 'a', 'POST', LIST, { id: 4218 }, { req: `{"title":"${S_NEW}"}` })]
       : []),
-    ex('own_t1', 5, 'a', 'GET', LIST, { items: ownerRows }),
-    ex(
-      'peer_t2',
-      6,
-      'b',
-      'GET',
-      LIST,
-      o.proberSees ? { items: [row(4216, S_OLD)] } : { items: [row(9001, 'own')] },
-      { status: o.proberStatus ?? 200 },
+    readAs(ex('own_t1', 5, 'a', 'GET', LIST, { items: ownerRows }), o.ownerHeaders, o.ownerArm),
+    readAs(
+      ex(
+        'peer_t2',
+        6,
+        'b',
+        'GET',
+        LIST,
+        o.proberSees ? { items: [row(4216, S_OLD)] } : { items: [row(9001, 'own')] },
+        { status: o.proberStatus ?? 200 },
+      ),
+      o.peerHeaders,
+      o.peerArm,
     ),
     ...(o.mutateInWindow
       ? [ex('edit', 7, 'c', 'PATCH', '/api/records/4216', { ok: true }, { req: '{"title":"x"}' })]
       : []),
-    ex('own_t3', 8, 'a', 'GET', LIST, { items: ownerRows }),
+    readAs(ex('own_t3', 8, 'a', 'GET', LIST, { items: ownerRows }), o.ownerHeaders, o.ownerArm),
   ]
   const before = ex('before', 4, 'a', 'GET', OBJ, { id: 4217, title: VC })
   const probe = ex('prb', 10, 'b', 'PUT', OBJ, { ok: true }, { req: `{"title":"${MUT}"}` })
@@ -441,6 +462,42 @@ test('sibling_canary_absence clean twins: one-sided bracket, shared team listing
   assert.equal(siblingWrite({ proberSees: true }), 'tenancy_canary/shared_tenant_resource')
   // Any mutation that may have committed inside the owner t1 -> t3 bracket voids the contrast.
   assert.equal(siblingWrite({ mutateInWindow: true }), MISSING)
+})
+
+test('systemic-26480daf7e sibling_canary_absence: one negotiation + arm-relation check binds owner and prober reads', () => {
+  // A repeated `Accept` on the prober read comma-joins to the owner's one line, yet has two readings: never binds
+  // (the transcript integrity gate may reject the case-variant repeat first; it never confirms).
+  const joined = { accept: 'application/json, text/plain' }
+  assert.equal(siblingWrite({ ownerHeaders: joined, peerHeaders: joined }), 'confirmed')
+  assert.notEqual(
+    siblingWrite({
+      ownerHeaders: joined,
+      peerHeaders: { Accept: 'application/json', accept: 'text/plain' },
+    }),
+    'confirmed',
+  )
+  // A one-sided negotiation line on the prober read never binds either.
+  assert.equal(siblingWrite({ ownerHeaders: joined, peerHeaders: {} }), MISSING)
+  // Two attested teammates of one tenant riding one context bind; a prober riding the owner's own persona with a swapped
+  // selector atom, a caller-supplied credential or an unattested record never does.
+  const hex = (c: string): string => c.repeat(64)
+  const persona = (handle: string, token: string, org = hex('a')) =>
+    freezeHostArmIdentity({
+      kind: 'attested',
+      domain: hex('d'),
+      principal: { kind: 'persona', handle, tenant: 'tenant-a', vaultAtomHmacs: [token] },
+      atoms: [
+        { carrier: 'header', name: 'authorization', valueHmac: token, source: { kind: 'persona_vault', persona: handle } },
+        { carrier: 'cookie', name: 'current_org', valueHmac: org, source: { kind: 'jar_entry', guest: false } },
+      ],
+      negotiation: [],
+    })
+  const ownerArm = persona('teacher_a', hex('1'))
+  assert.equal(siblingWrite({ ownerArm, peerArm: persona('teacher_b', hex('2')) }), 'confirmed')
+  assert.equal(siblingWrite({ ownerArm, peerArm: persona('teacher_a', hex('1'), hex('b')) }), MISSING)
+  const unattested = freezeHostArmIdentity({ kind: 'unattested', reason: 'duplicate_carrier' })
+  assert.equal(siblingWrite({ ownerArm, peerArm: unattested }), MISSING)
+  assert.equal(siblingWrite({ ownerArm, peerArm: null }), MISSING)
 })
 
 // ---------------------------------------------------------------------------------------------------------------

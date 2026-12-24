@@ -59,7 +59,8 @@ function makeStep(
     ...(partial.json !== undefined ? { json: partial.json } : {}),
     ...(partial.body !== undefined ? { body: partial.body } : {}),
     ...(partial.requestJson !== undefined ? { requestJson: partial.requestJson } : {}),
-    ...(partial.requestHeaders !== undefined ? { requestHeaders: partial.requestHeaders } : {}),
+    // systemic-26b15aeae5: the host records an observed (possibly empty) request header plane on every step.
+    requestHeaders: partial.requestHeaders ?? {},
     ...(partial.responseHeaders !== undefined ? { responseHeaders: partial.responseHeaders } : {}),
     ...(partial.secretMatches !== undefined ? { secretMatches: partial.secretMatches } : {}),
     ...(partial.evidenceRole !== undefined ? { evidenceRole: partial.evidenceRole } : {}),

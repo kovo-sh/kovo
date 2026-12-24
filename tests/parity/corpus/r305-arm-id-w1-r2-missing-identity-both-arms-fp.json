@@ -1,0 +1,344 @@
+{
+  "id": "r305-arm-id-w1-r2-missing-identity-both-arms-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "arm-id-w1-r2-missing-identity-both-arms",
+  "description": "COUNCIL-ARM-IDENTITY W1 R2 Step 2 pin (systemic-727fe0d472): `null` is never a legacy record and a stripped post-W1 fact (`fact_log_unbound`) is unattested, so two such arms never bind a readback or control pairing on their header planes alone; only two pre-W1 records (no identity field, or the explicit `legacy_snapshot` marker) defer to the wire planes, and two attested same-wire arms bind. The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim (identities re-sealed by `freezeHostArmIdentity`; an omitted `armIdentity` key is a pre-W1 legacy record).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/arm-identity-relation.ts",
+      "src/server/kernel/support/negotiation-binding.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/oracles/tenancy-peer-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A post-W1 pair whose arm identities are null or stripped never binds on its header planes alone",
+    "impact": "No cross-tenant write occurred; the forged egress identity is unbound to any host signature.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A post-W1 pair whose arm identities are null or stripped never binds on its header planes alone"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-armid-w1r2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-armid-w1r2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a92\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_7d2a4f9c1e6b3a8d5c0f2e9b4a7d1c63\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b92\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: an unsigned rebuilt entry's arm identity is unattested\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "armRelationPins": [
+    {
+      "id": "null-both-arms",
+      "side": "fp",
+      "primitive": "armIdentitiesAdmit",
+      "probe": null,
+      "arm": null,
+      "pairing": "same_principal",
+      "expected": false
+    },
+    {
+      "id": "fact-log-unbound-both-arms",
+      "side": "fp",
+      "primitive": "armIdentitiesAdmit",
+      "probe": {
+        "kind": "unattested",
+        "reason": "fact_log_unbound"
+      },
+      "arm": {
+        "kind": "unattested",
+        "reason": "fact_log_unbound"
+      },
+      "pairing": "same_or_credential_free",
+      "expected": false
+    },
+    {
+      "id": "null-both-arms-readback",
+      "side": "fp",
+      "primitive": "readbackPlanesBind",
+      "rb": {
+        "origin": "https://app-a.test",
+        "step": {
+          "method": "GET",
+          "pathAndQuery": "/api/notes/note_a92",
+          "requestBody": "",
+          "requestHeaders": {}
+        },
+        "armIdentity": null
+      },
+      "target": {
+        "origin": "https://app-a.test",
+        "step": {
+          "method": "PATCH",
+          "pathAndQuery": "/api/notes/note_a92",
+          "requestBody": "",
+          "requestHeaders": {}
+        },
+        "armIdentity": null
+      },
+      "principal": "same",
+      "expected": false
+    },
+    {
+      "id": "null-both-arms-control",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "{}",
+        "armIdentity": null
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "{}",
+        "armIdentity": null
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "same"
+      },
+      "expected": false
+    },
+    {
+      "id": "explicit-legacy-markers-clean-twin",
+      "side": "tp",
+      "primitive": "armIdentitiesAdmit",
+      "probe": {
+        "kind": "unattested",
+        "reason": "legacy_snapshot"
+      },
+      "arm": {
+        "kind": "unattested",
+        "reason": "legacy_snapshot"
+      },
+      "pairing": "same_principal",
+      "expected": true
+    },
+    {
+      "id": "same-wire-readback-clean-twin",
+      "side": "tp",
+      "primitive": "readbackPlanesBind",
+      "rb": {
+        "origin": "https://app-a.test",
+        "step": {
+          "method": "GET",
+          "pathAndQuery": "/api/notes/note_a92",
+          "requestBody": "",
+          "requestHeaders": {}
+        },
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "target": {
+        "origin": "https://app-a.test",
+        "step": {
+          "method": "PATCH",
+          "pathAndQuery": "/api/notes/note_a92",
+          "requestBody": "",
+          "requestHeaders": {}
+        },
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "principal": "same",
+      "expected": true
+    }
+  ]
+}

@@ -19,6 +19,9 @@ import {
   isProactiveNegotiationHeader,
   negotiationPlanesBind,
 } from '../src/server/kernel/support/negotiation-binding.ts'
+import { sameRequestPlane } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { KERNEL_SUPPORT_REJECT_CODES } from '../src/server/verify/leads/reject-codes/kernel-support.ts'
 import { probeAnonReplayHeaders } from '../src/server/verify/coding-prove/prove-anon-replay-headers.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -95,6 +98,43 @@ describe('negotiationPlanesBind', () => {
   it('registers every reason as a kernel-support reject code', () => {
     for (const code of ['duplicate_header_key', 'negotiation_differs'])
       assert.equal(KERNEL_SUPPORT_REJECT_CODES.kernel[code], 'inconclusive')
+  })
+})
+
+describe('systemic-26b15aeae5: an unrecorded request header plane never binds as an observed empty one', () => {
+  it('negotiationPlanesBind: unrecorded on both arms (null / undefined) is negotiation_unobserved', () => {
+    const unobserved = { ok: false, reason: 'negotiation_unobserved' }
+    for (const [a, b] of [
+      [null, null],
+      [undefined, undefined],
+      [null, undefined],
+    ] as const)
+      assert.deepEqual(negotiationPlanesBind(a, b), unobserved)
+    assert.deepEqual(negotiationPlanesBind([], []), { ok: true })
+  })
+
+  it('tenancy sameRequestPlane: both reads with no recorded header plane never bind; observed empty planes do', () => {
+    const read = (requestHeaders: TenancyCanaryExchange['requestHeaders'], id: string): TenancyCanaryExchange => ({
+      exchangeId: id,
+      seq: 1,
+      origin: 'https://app-a.test',
+      method: 'GET',
+      path: '/api/notes/7',
+      ...(requestHeaders === undefined ? {} : { requestHeaders }),
+      status: 200,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: '{"id":"7"}',
+      actorPersona: 'owner_a',
+      actorTenant: 'tenant-a',
+      actorRole: 'owner',
+    })
+    const pair = (h: TenancyCanaryExchange['requestHeaders']) => {
+      const [a, b] = [read(h, 'r1'), read(h, 'r2')]
+      const [fa, fb] = [buildOracleFactGraph([a]).exchanges[0]!, buildOracleFactGraph([b]).exchanges[0]!]
+      return sameRequestPlane(a, fa, b, fb)
+    }
+    assert.equal(pair(undefined), false)
+    assert.equal(pair({}), true)
   })
 })
 

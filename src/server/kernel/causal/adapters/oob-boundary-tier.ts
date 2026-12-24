@@ -220,6 +220,8 @@ function sealedPlanesOf(p: FactEvidenceProjection, arm: CustodyArm | null): Seal
     pathAndQuery: f.pathAndQuery,
     headers: { requestHeaders: f.requestHeaders, attestedAuthHeaders: f.attestedAuthHeaders },
     body: req,
+    // The sealed fact records no broker egress identity field (a pre-W1 record, `arm-identity-relation`).
+    armIdentity: undefined,
   }
   return { arm, sent: o.startedAtMs, done: o.endedAtMs, request, response: res, planes }
 }

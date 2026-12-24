@@ -49,6 +49,7 @@ const planes = (contentType: string, body: string): SealedRequestPlanes => ({
     attestedAuthHeaders: [],
   },
   body,
+  armIdentity: undefined,
 })
 
 describe('sameTargetExceptValue: the body plane reads through its declared codec (@kernel)', () => {

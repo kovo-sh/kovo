@@ -59,7 +59,8 @@ type S = Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' | 'method' | 'statu
 type Extra = Partial<HostTranscriptEntry>
 const ex = (s: S, seq: number, extra: Extra = {}): HostTranscriptEntry => ({
   exchangeId: s.id,
-  step: { actor: MEMBER, ...s } as ImpactStep,
+  // systemic-26b15aeae5: the host records an observed (possibly empty) request header plane on every step.
+  step: { actor: MEMBER, requestHeaders: {}, ...s } as ImpactStep,
   actorPersona: MEMBER.handle,
   cleanSession: true,
   timestampMs: 1000 + seq * 100,
@@ -335,6 +336,7 @@ describe('different-method pre-chain control body (c60-d0952c460f)', () => {
       pathAndQuery: ROLES,
       headers: { requestHeaders: { authorization: 'Bearer a' }, attestedAuthHeaders: [] },
       body,
+      armIdentity: undefined,
     })
     const denied = { kind: 'any_operation', principal: 'denied', body: 'same_method' } as const
     const probe = planes('POST', BODY)
@@ -364,6 +366,7 @@ describe('pre-chain principal & cross-principal readbacks (c60-d0952c460f)', () 
       pathAndQuery: '/api/settings',
       headers: { requestHeaders: { cookie }, attestedAuthHeaders: [] },
       body: method === 'GET' ? '' : BODY,
+      armIdentity: undefined,
     })
     const other = { kind: 'any_operation', principal: 'other', body: 'free' } as const
     const probe = p('sid=s1; current_org=org-a')
@@ -601,6 +604,7 @@ describe('rk2 G9 content negotiation binds (c60-f5e7249f93)', () => {
       pathAndQuery: ROLES,
       headers: { requestHeaders: h, attestedAuthHeaders: [] },
       body,
+      armIdentity: undefined,
     })
     const a = planes({ accept: 'application/vnd.org-a+json', 'content-type': 'application/json' })
     const denied = { kind: 'denied_control', principal: 'same' } as const
@@ -647,6 +651,7 @@ describe('rk2 G9 read pairings: negotiation binds exactly, one-sided or differin
     pathAndQuery: ROLES,
     headers: { requestHeaders: h, attestedAuthHeaders: [] },
     body: '',
+    armIdentity: undefined,
   })
   const none = { kind: 'none' } as const
   const readback = { kind: 'any_operation', principal: 'other', body: 'free' } as const

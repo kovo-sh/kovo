@@ -32,7 +32,7 @@ const OTHER = {
 type S = Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' | 'method' | 'status'>
 const ex = (s: S, extra: Partial<HostTranscriptEntry>): HostTranscriptEntry => ({
   exchangeId: s.id,
-  step: { actor: MEMBER, ...s } as ImpactStep,
+  step: { actor: MEMBER, requestHeaders: {}, ...s } as ImpactStep,
   actorPersona: (s.actor ?? MEMBER).handle,
   cleanSession: true,
   timestampMs: 0,

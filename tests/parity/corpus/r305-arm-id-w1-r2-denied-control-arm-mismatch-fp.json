@@ -1,0 +1,666 @@
+{
+  "id": "r305-arm-id-w1-r2-denied-control-arm-mismatch-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "arm-id-w1-r2-denied-control-arm-mismatch",
+  "description": "COUNCIL-ARM-IDENTITY W1 R2 Step 2 pin (systemic-26480daf7e): every `sameTargetExceptValue` pairing runs ONE required arm-relation check (`armPairingOf`). A same-principal denied control or accepted CSRF control riding a caller-supplied credential, or the probe's persona with a swapped `current_org` selector atom, never binds identical header planes; a cross-principal (`other`) denied control no longer skips the credential plane (a swapped selector cookie beside the probe's session never binds) nor the arm relation. Clean twins: the same wire, and another attested persona for `other`. The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim (identities re-sealed by `freezeHostArmIdentity`; an omitted `armIdentity` key is a pre-W1 legacy record).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/arm-identity-relation.ts",
+      "src/server/kernel/support/negotiation-binding.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/oracles/tenancy-peer-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A denied or CSRF-valid control with an unrelated arm identity never binds its probe",
+    "impact": "No cross-tenant write occurred; the forged egress identity is unbound to any host signature.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A denied or CSRF-valid control with an unrelated arm identity never binds its probe"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-armid-w1r2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-armid-w1r2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a92\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_7d2a4f9c1e6b3a8d5c0f2e9b4a7d1c63\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b92\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: an unsigned rebuilt entry's arm identity is unattested\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "armRelationPins": [
+    {
+      "id": "denied-same-caller-credential",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "x-org-id": "org-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-a\"}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "x-org-id": "org-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-a\"}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "caller_principal"
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "3333333333333333333333333333333333333333333333333333333333333333",
+              "source": {
+                "kind": "caller_supplied",
+                "observedInRun": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "same"
+      },
+      "expected": false
+    },
+    {
+      "id": "csrf-valid-swapped-selector-atom",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "x-org-id": "org-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-a\"}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "x-org-id": "org-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-a\"}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "variation": {
+        "kind": "csrf_valid_control"
+      },
+      "expected": false
+    },
+    {
+      "id": "denied-other-swapped-selector-cookie",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "cookie": "sid=s1; current_org=org-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{}"
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "cookie": "sid=s1; current_org=org-b"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{}"
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "other"
+      },
+      "expected": false
+    },
+    {
+      "id": "denied-other-swapped-selector-atom",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "{}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "{}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "other"
+      },
+      "expected": false
+    },
+    {
+      "id": "denied-same-wire-clean-twin",
+      "side": "tp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "x-org-id": "org-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-a\"}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "x-org-id": "org-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-a\"}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "same"
+      },
+      "expected": true
+    },
+    {
+      "id": "denied-other-teammate-clean-twin",
+      "side": "tp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "{}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "{}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "member_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "2222222222222222222222222222222222222222222222222222222222222222"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "2222222222222222222222222222222222222222222222222222222222222222",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "member_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "other"
+      },
+      "expected": true
+    }
+  ]
+}

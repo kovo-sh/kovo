@@ -26,6 +26,7 @@ const entry = (
     method: 'GET',
     pathAndQuery,
     body,
+    requestHeaders: {},
     actor: { handle: 'mallory', role: 'member', tenant: 'org_a' },
     ...s,
   },

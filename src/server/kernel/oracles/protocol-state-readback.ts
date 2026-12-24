@@ -227,6 +227,8 @@ function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
             attestedAuthHeaders: ex.attestedFactorHeaders ?? [],
           },
     body,
+    // A protocol-state arm projection records no broker egress identity field (a pre-W1 record, `arm-identity-relation`).
+    armIdentity: undefined,
   }
 }
 

@@ -1,0 +1,389 @@
+{
+  "id": "r305-arm-id-w1-r2-rest-denied-body-selector-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "arm-id-w1-r2-rest-denied-body-selector",
+  "description": "COUNCIL-ARM-IDENTITY W1 R2 Step 2 pin (systemic-26480daf7e): a REST `denied_control` pair no longer binds on its planes alone. A credentialed control carries every probe body field (`jsonShapeCovers`): a refused `PATCH` with `''` or `{}` never binds a successful `PATCH` with `{\"org\":\"org-b\"}`, and when the control's sealed egress identity attests the credential every field binds by value, so a refused `{\"org\":\"org-a\"}` never binds it either (a pre-W1 record keeps values free: a CSRF control writes its own value). Clean twins: the probe's own fields plus a wrong factor the control adds, and a credential-free (unauth) control sending no body, whose refusal is its missing credential's. The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim (identities re-sealed by `freezeHostArmIdentity`; an omitted `armIdentity` key is a pre-W1 legacy record).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/arm-identity-relation.ts",
+      "src/server/kernel/support/negotiation-binding.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/oracles/tenancy-peer-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A refused REST PATCH addressing another body selector never binds the successful PATCH",
+    "impact": "No cross-tenant write occurred; the forged egress identity is unbound to any host signature.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A refused REST PATCH addressing another body selector never binds the successful PATCH"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-armid-w1r2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-armid-w1r2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a92\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_7d2a4f9c1e6b3a8d5c0f2e9b4a7d1c63\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b92\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: an unsigned rebuilt entry's arm identity is unattested\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "armRelationPins": [
+    {
+      "id": "refused-empty-body",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-b\"}"
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": ""
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "same"
+      },
+      "expected": false
+    },
+    {
+      "id": "refused-empty-object",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-b\"}"
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{}"
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "same"
+      },
+      "expected": false
+    },
+    {
+      "id": "refused-other-org-selector",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-b\"}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-a\"}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "same"
+      },
+      "expected": false
+    },
+    {
+      "id": "wrong-factor-added-clean-twin",
+      "side": "tp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-b\"}"
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-b\",\"otp\":\"000000\"}"
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "same"
+      },
+      "expected": true
+    },
+    {
+      "id": "unauth-no-body-clean-twin",
+      "side": "tp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-b\"}"
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": ""
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "same"
+      },
+      "expected": true
+    }
+  ]
+}

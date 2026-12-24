@@ -177,7 +177,7 @@ const entry = (
     json: { ok: true },
     actor: { handle: 'buyer', role: 'member', tenant: 'org_a' },
     ...(o.requestJson === undefined
-      ? {}
+      ? { requestHeaders: {} }
       : { requestJson: o.requestJson, requestHeaders: { 'content-type': 'application/json' } }),
     ...(o.requestBody === undefined ? {} : { requestBody: o.requestBody }),
   } as HydratableEntry['step'],

@@ -56,6 +56,7 @@ const planes = (over: Partial<SealedRequestPlanes> = {}): SealedRequestPlanes =>
     attestedAuthHeaders: [],
   },
   body: '{"url":"https://a.example.test/x","mode":"fetch"}',
+  armIdentity: undefined,
   ...over,
 })
 const hdr = (h: Record<string, string>): SealedRequestPlanes['headers'] => ({
@@ -374,7 +375,7 @@ const VAULT = '/api/audit/vault'
 type S = Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' | 'method' | 'status'>
 const ex = (s: S, ts: number, extra: Partial<HostTranscriptEntry> = {}): HostTranscriptEntry => ({
   exchangeId: s.id,
-  step: { actor: MEMBER, ...s } as ImpactStep,
+  step: { actor: MEMBER, requestHeaders: {}, ...s } as ImpactStep,
   actorPersona: MEMBER.handle,
   cleanSession: true,
   timestampMs: ts,

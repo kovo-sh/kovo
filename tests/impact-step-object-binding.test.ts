@@ -190,6 +190,8 @@ describe('post-mutation readback must be bound to the terminal object', () => {
       arm: 'control',
       status: 200,
       actor: { handle: 'mallory', role: 'member', tenant: 'org_a' },
+      // systemic-26b15aeae5: the host records an observed (possibly empty) request header plane on every step.
+      requestHeaders: {},
       ...s,
     },
   })

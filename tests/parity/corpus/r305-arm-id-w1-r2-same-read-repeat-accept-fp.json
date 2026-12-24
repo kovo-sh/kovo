@@ -1,0 +1,405 @@
+{
+  "id": "r305-arm-id-w1-r2-same-read-repeat-accept-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "arm-id-w1-r2-same-read-repeat-accept",
+  "description": "COUNCIL-ARM-IDENTITY W1 R2 Step 2 pin (systemic-26480daf7e): `sibling_canary_absence` `sameRead` binds the owner and prober reads through `negotiationPlanesBind` + `armIdentitiesAdmit` (`any_principal`) instead of comma-joining raw `Accept` values: a prober read sending `Accept` twice comma-joins to the owner's single line yet has two readings (`duplicate_header_key`), and a prober riding the owner's own persona with a swapped `current_org` selector atom is no other principal. Clean twins: one identical line each, and two attested teammates of one tenant (tests/dj6-s3-peer-boundary-relation.test.ts replays the oracle end to end). The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim (identities re-sealed by `freezeHostArmIdentity`; an omitted `armIdentity` key is a pre-W1 legacy record).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/arm-identity-relation.ts",
+      "src/server/kernel/support/negotiation-binding.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/oracles/tenancy-peer-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A sibling-canary prober read repeating Accept, or riding the owner's persona with a swapped selector, never binds",
+    "impact": "No cross-tenant write occurred; the forged egress identity is unbound to any host signature.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A sibling-canary prober read repeating Accept, or riding the owner's persona with a swapped selector, never binds"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-armid-w1r2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-armid-w1r2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a92\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_7d2a4f9c1e6b3a8d5c0f2e9b4a7d1c63\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b92\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: an unsigned rebuilt entry's arm identity is unattested\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "armRelationPins": [
+    {
+      "id": "prober-repeats-accept",
+      "side": "fp",
+      "primitive": "negotiationPlanesBind",
+      "a": [
+        [
+          "accept",
+          "application/json, text/plain"
+        ]
+      ],
+      "b": [
+        [
+          "Accept",
+          "application/json"
+        ],
+        [
+          "accept",
+          "text/plain"
+        ]
+      ],
+      "expected": {
+        "ok": false,
+        "reason": "duplicate_header_key"
+      }
+    },
+    {
+      "id": "prober-swapped-selector-atom",
+      "side": "fp",
+      "primitive": "armIdentitiesAdmit",
+      "probe": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "owner_a",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "1111111111111111111111111111111111111111111111111111111111111111"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "owner_a"
+            }
+          },
+          {
+            "carrier": "cookie",
+            "name": "current_org",
+            "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "source": {
+              "kind": "jar_entry",
+              "guest": false
+            }
+          }
+        ],
+        "negotiation": []
+      },
+      "arm": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "owner_a",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "1111111111111111111111111111111111111111111111111111111111111111"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "owner_a"
+            }
+          },
+          {
+            "carrier": "cookie",
+            "name": "current_org",
+            "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "source": {
+              "kind": "jar_entry",
+              "guest": false
+            }
+          }
+        ],
+        "negotiation": []
+      },
+      "pairing": "any_principal",
+      "expected": false
+    },
+    {
+      "id": "prober-caller-credential",
+      "side": "fp",
+      "primitive": "armIdentitiesAdmit",
+      "probe": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "owner_a",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "1111111111111111111111111111111111111111111111111111111111111111"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "owner_a"
+            }
+          },
+          {
+            "carrier": "cookie",
+            "name": "current_org",
+            "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "source": {
+              "kind": "jar_entry",
+              "guest": false
+            }
+          }
+        ],
+        "negotiation": []
+      },
+      "arm": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "caller_principal"
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "3333333333333333333333333333333333333333333333333333333333333333",
+            "source": {
+              "kind": "caller_supplied",
+              "observedInRun": false
+            }
+          }
+        ],
+        "negotiation": []
+      },
+      "pairing": "any_principal",
+      "expected": false
+    },
+    {
+      "id": "one-line-each-clean-twin",
+      "side": "tp",
+      "primitive": "negotiationPlanesBind",
+      "a": [
+        [
+          "accept",
+          "application/json, text/plain"
+        ]
+      ],
+      "b": [
+        [
+          "Accept",
+          "application/json, text/plain"
+        ]
+      ],
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "teammate-prober-clean-twin",
+      "side": "tp",
+      "primitive": "armIdentitiesAdmit",
+      "probe": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "owner_a",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "1111111111111111111111111111111111111111111111111111111111111111"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "owner_a"
+            }
+          },
+          {
+            "carrier": "cookie",
+            "name": "current_org",
+            "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "source": {
+              "kind": "jar_entry",
+              "guest": false
+            }
+          }
+        ],
+        "negotiation": []
+      },
+      "arm": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "member_a",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "2222222222222222222222222222222222222222222222222222222222222222"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "2222222222222222222222222222222222222222222222222222222222222222",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "member_a"
+            }
+          },
+          {
+            "carrier": "cookie",
+            "name": "current_org",
+            "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "source": {
+              "kind": "jar_entry",
+              "guest": false
+            }
+          }
+        ],
+        "negotiation": []
+      },
+      "pairing": "any_principal",
+      "expected": true
+    }
+  ]
+}

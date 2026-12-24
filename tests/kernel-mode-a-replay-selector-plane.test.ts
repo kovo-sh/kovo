@@ -135,6 +135,7 @@ const planes = (
   pathAndQuery: '/api/org/roles',
   headers: h === null ? null : plane(h),
   body: '{"inviteCode":"inv-7f3a91c2"}',
+  armIdentity: undefined,
 })
 const DENIED = { kind: 'any_operation', principal: 'denied', body: 'same_method' } as const
 const SAME_OR_ANON = {

@@ -34,6 +34,7 @@ const entry = (
     pathAndQuery,
     responseHeaders: { 'content-type': 'application/json' },
     body,
+    requestHeaders: {},
     actor: { handle: 'mallory', role: 'member', tenant: 'org_a' },
     ...s,
   },
