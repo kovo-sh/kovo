@@ -89,7 +89,6 @@ export {
 export {
   resolvePersonaForBrowserRequest,
   isAssetOriginAllowed,
-  isReadOnlyGraphqlOperation,
   classifyBrowserHttpRequest,
 } from './scoped-browser-request-policy.ts'
 export { formatChromiumSandboxError, isChromiumSandboxFailure, isInsecureNoSandboxEnabled }
