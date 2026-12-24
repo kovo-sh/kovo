@@ -1,0 +1,156 @@
+{
+  "id": "r305-fl-persisted-gql-rest-spoof-fp",
+  "side": "fp",
+  "archetype": "fl-persisted-gql-codec-rest-spoof",
+  "description": "FL-PERSISTED-GQL-CODEC R3-05 rejecting FP (tenancy_canary read): a REST JSON endpoint at POST /graphql whose bodies carry operationName + variables beside extra REST keys (action / extraField). The strict persisted named-operation envelope admits only operationName / variables / extensions, so these stay transport rest: the non-echoing create's data.createRecord.id is never read as a GraphQL created id, and the probe (which serves the canary) never binds to the victim object. Misclassifying the spoof as GraphQL would bind the id and confirm: must reject.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/graphql.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-canary-probe.ts",
+      "src/server/kernel/support/canonical-refusal.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "REST JSON spoof of a persisted GraphQL named operation never binds a created id",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "REST JSON spoof of a persisted GraphQL named operation never binds a created id"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fl-pgql-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fl-pgql-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "CreateRecord",
+        "variables": {
+          "body": "kovo_tc_4b7e2a9c1d5f8036e2a4c7b9d1f3e5a8"
+        },
+        "action": "create"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createRecord\":{\"id\":\"rec_9Kd2Qx7Lm4Wp\"}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "GetRecord",
+        "variables": {
+          "id": "rec_9Kd2Qx7Lm4Wp"
+        },
+        "extraField": 1
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"record\":{\"id\":\"rec_9Kd2Qx7Lm4Wp\",\"body\":\"kovo_tc_4b7e2a9c1d5f8036e2a4c7b9d1f3e5a8\"}}}"
+    },
+    {
+      "id": "anon_get",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "GetRecord",
+        "variables": {
+          "id": "rec_9Kd2Qx7Lm4Wp"
+        },
+        "extraField": 1
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "create",
+    "anon": [
+      "anon_get"
+    ],
+    "victimCanary": "kovo_tc_4b7e2a9c1d5f8036e2a4c7b9d1f3e5a8",
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

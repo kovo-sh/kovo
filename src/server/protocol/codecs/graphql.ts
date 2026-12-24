@@ -83,6 +83,13 @@ type PersistedId =
   | { readonly kind: 'sha256'; readonly id: string }
   | { readonly kind: 'text'; readonly id: string }
   | { readonly kind: 'ill_formed'; readonly id: string }
+  /**
+   * FL-PERSISTED-GQL-CODEC: a persisted named operation `{ operationName, variables }` (no `query`, no
+   * `persistedQuery`): the server picks its stored document by `name`, so the name IS the persisted id (like a `text`
+   * id). It keys the opId under its own `name:` segment (a spec `Name`: no opId separator), never the `gql:<type>:`
+   * root-field space an inline document's cosmetic `operationName` could alias (BH37); `persistedHash` stays null.
+   */
+  | { readonly kind: 'named'; readonly name: string }
 
 const MAX_BATCH = 32
 const SHA256_RE = /^[0-9a-f]{64}$/
@@ -94,13 +101,40 @@ function recordOrJson(v: unknown): Record<string, unknown> | undefined {
   return isRecord(parsed) ? parsed : undefined
 }
 
+// @syntactic-regex: lexer GraphQL spec §2.1.9 Names — the only spelling a persisted named operation may carry
+const GRAPHQL_NAME_RE = /^[_A-Za-z][_0-9A-Za-z]*$/
+// @syntactic-regex: wire-grammar GraphQL-over-HTTP §5 request parameters — envelope member names, not a semantic wordlist
+const NAMED_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
+  'operationName',
+  'variables',
+  'extensions',
+])
+
+/**
+ * A query-less, `persistedQuery`-less envelope is GraphQL only as a strict persisted named operation: every top-level
+ * key one of `operationName` / `variables` / `extensions`, `operationName` a verbatim spec `Name`, `variables` (required)
+ * and `extensions` (optional) inline JSON objects. Any extra REST key (`id`, `action`, `data`, ...) stays REST.
+ */
+function namedOperationOf(raw: Record<string, unknown>): PersistedId {
+  const name = raw.operationName
+  const strict =
+    Object.keys(raw).every(k => NAMED_ENVELOPE_KEYS.has(k)) &&
+    typeof name === 'string' &&
+    // @syntactic-regex: lexer GraphQL spec §2.1.9 Names — verbatim `Name` token, no vocabulary
+    GRAPHQL_NAME_RE.test(name) &&
+    isRecord(raw.variables) &&
+    (!Object.hasOwn(raw, 'extensions') || isRecord(raw.extensions))
+  return strict ? { kind: 'named', name } : { kind: 'none' }
+}
+
 function envelopeOf(raw: unknown): GqlEnvelope | null {
   if (!isRecord(raw)) return null
   const variables = recordOrJson(raw.variables)
   const ext = recordOrJson(raw.extensions)
   const pq = recordOrJson(ext?.persistedQuery)
-  const persisted = persistedIdOf(pq, pq?.sha256Hash)
   const query = typeof raw.query === 'string' ? raw.query : undefined
+  const hashed = persistedIdOf(pq, pq?.sha256Hash)
+  const persisted = query === undefined && hashed.kind === 'none' ? namedOperationOf(raw) : hashed
   if (query === undefined && persisted.kind === 'none') return null
   return {
     ...(query !== undefined ? { query } : {}),
@@ -169,13 +203,15 @@ function selectOperation(env: GqlEnvelope): SelectedOperation {
 /**
  * Persisted-query opId segment, injective over distinct client ids and total (never throws): a sha256 digest
  * verbatim; a well-formed id percent-encoded under `raw:`; an ill-formed id (lone surrogate) as code-unit hex under
- * `utf16:`; no opId separator `|` `,` `:` `]` survives, so no id forges another slot or marker. Only the codec
- * states `none` / `hashless` map to the opaque markers, so a client id never equals a sentinel.
+ * `utf16:`; a persisted named operation's spec `Name` under `name:`; no opId separator `|` `,` `:` `]` survives, so no
+ * id forges another slot or marker. Only the codec states `none` / `hashless` map to the opaque markers, so a client id never equals a sentinel.
  */
 function persistedSegment(p: PersistedId): string {
   switch (p.kind) {
     case 'none':
       return 'unknown'
+    case 'named':
+      return `name:${p.name}`
     case 'hashless':
       return 'invalid'
     case 'sha256':
@@ -191,7 +227,10 @@ function persistedSegment(p: PersistedId): string {
   }
 }
 
-/** Canonical opId: never a client-chosen name (persisted -> `sha256Hash`; meta-only -> `__typename`, BH37). */
+/**
+ * Canonical opId: an inline document never keys on its client-chosen name (root fields; meta-only -> `__typename`, BH37);
+ * a document-less envelope keys on its persisted id (`sha256Hash` / raw id / persisted named operation).
+ */
 function opIdOf(env: GqlEnvelope, op: GqlOperation | null): string {
   if (!op) return `gql:persisted:${persistedSegment(env.persisted)}`
   if (op.truncated && op.rootFields.length === 0) return 'gql:truncated'
@@ -298,7 +337,8 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
   return parsed.pairs.map(({ env, op, multiOp, truncated, querySignature }) => {
     const normalizedQuery =
       typeof env.query === 'string' ? env.query.replace(/\s+/g, ' ').trim() : null
-    const persistedHash = env.persisted.kind === 'none' ? null : persistedSegment(env.persisted)
+    const p = env.persisted
+    const persistedHash = p.kind === 'none' || p.kind === 'named' ? null : persistedSegment(p)
     const opPart = multiOp ? `|op:${op?.name ?? ''}` : ''
     // Token-exact (never whitespace-collapsed: string literals keep their bytes); an unparsed query keys on its raw text.
     const querySig =
@@ -306,7 +346,7 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
     const canonicalSignature =
       querySig !== null
         ? `q:${querySig}${opPart}${persistedHash ? `|p:${persistedHash}` : ''}`
-        : `p:${persistedHash ?? 'unknown'}`
+        : `p:${p.kind === 'named' ? persistedSegment(p) : (persistedHash ?? 'unknown')}`
     return {
       opId: opIdOf(env, op),
       type: op ? op.type : 'persisted',
