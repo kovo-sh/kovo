@@ -177,7 +177,12 @@ describe('projector settlement structure', () => {
     for (const [arm, settle] of Object.entries({ file_boundary, signed_url_upload_policy })) {
       assert.equal(Object.hasOwn(GENERATED_ROUTE_SETTLEMENTS, arm), false, arm)
       const state = { round: 1, mints: new Map(), exchanges: [], seq: 1 } as unknown as RoundState
-      const out = settle({ core, state, prepared: { kind: 'transcript' }, input: { oracle: arm, script: '' } })
+      const out = settle({
+        core,
+        state,
+        prepared: { kind: 'transcript' },
+        input: { oracle: arm, script: '' },
+      })
       assert.equal(out instanceof Promise, false)
       assert.equal(out.confirmed, false, 'an empty round proves nothing')
     }
