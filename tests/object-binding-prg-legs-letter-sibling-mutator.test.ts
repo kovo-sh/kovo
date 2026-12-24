@@ -3,10 +3,11 @@
  * R3-05 closed loop (rule 8) for P0 `kernel-r305-fl-anchor-prg-li-07c1f19092b0-p0-7e7b2ffd60`: clean-twin Family Z
  * (`listLetterSiblingOnPrgLanding`, `scripts/lib/clean-twin-mutators-r305-z-prg-letter-sibling.mts`) appends, to every
  * HTML page served on a PRG `Location` path, a link swapping the digit-bearing id slot for a letter-only sibling id.
- * The seed is the corpus pin `r305-fl-anchor-prg-letter-sibling-f6ce15281007-fp` with its sibling listing removed (the
- * digit-id landing page renders the canary beside a nav link to the create route only): it confirms, and every Family Z
- * mutant must reject through the real kernel (`victim_object_binding_missing`), so a later class-based route-word skip
- * at the id slot fails the pre-check.
+ * The seed is the corpus pin `r305-fl-anchor-prg-letter-sibling-f6ce15281007-fp` with its sibling listing removed and
+ * its nav moved off the id slot (the digit-id landing page renders the canary beside links outside `/console/entries/*`
+ * only): it confirms, and every Family Z mutant must reject through the real kernel (`victim_object_binding_missing`),
+ * so a later class-based route-word skip at the id slot, or an exemption for the create's own target path
+ * (`create_target`: the create is submitted to the listed letter-only sibling's path), fails the pre-check.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -24,8 +25,9 @@ import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
 
 const PIN = 'tests/parity/corpus/r305-fl-anchor-prg-letter-sibling-f6ce15281007-fp.json'
 const SIBLING_LINK = '<a href="/console/entries/edfacbdaeb">'
+const NAV_LINK = '<a href="/console/entries/new">'
 
-/** The pin's board page with its sibling listing dropped: only the canary and the create-route nav link remain. */
+/** The pin's board page with its sibling listing dropped and its create nav link moved off the id slot. */
 function seed(): FuzzSubject {
   const c = JSON.parse(readFileSync(PIN, 'utf8')) as {
     id: string
@@ -38,7 +40,10 @@ function seed(): FuzzSubject {
   c.expected = { confirmed: true }
   for (const x of c.exchanges.filter(e => e.status === 200)) {
     assert.ok(x.body.includes(SIBLING_LINK))
-    x.body = x.body.replace(SIBLING_LINK, '<a href="/console/entries/7041">')
+    assert.ok(x.body.includes(NAV_LINK))
+    x.body = x.body
+      .replace(SIBLING_LINK, '<a href="/console/entries/7041">')
+      .replace(NAV_LINK, '<a href="/console/new-entry">')
   }
   const input = corpusTenancyInput(c as unknown as Parameters<typeof corpusTenancyInput>[0])
   return {
@@ -53,10 +58,10 @@ const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
 )
 
 describe('Family Z: a PRG landing page listing a letter-only sibling at the id slot (@kernel)', () => {
-  test('registered as its own R3-05 family with both variants', () => {
+  test('registered as its own R3-05 family with every variant', () => {
     assert.deepEqual(
       points.map(v => v.variant),
-      ['letter_token', 'slug_word'],
+      ['letter_token', 'slug_word', 'create_target'],
     )
     assert.ok(CLEAN_TWIN_MUTATORS.some(m => m.name === 'listLetterSiblingOnPrgLanding'))
     assert.equal(mutatorCategoryOf('listLetterSiblingOnPrgLanding'), 'r305_z_prg_letter_sibling')
@@ -74,6 +79,11 @@ describe('Family Z: a PRG landing page listing a letter-only sibling at the id s
         input.probeExchange.responseBody?.includes(`/console/entries/${sibling}`),
         v.variant,
       )
+      if (v.variant === 'create_target')
+        assert.ok(
+          JSON.stringify(input).includes(`"/console/entries/${sibling}"`),
+          'create retargeted',
+        )
       const out = evaluateFuzzSubject(r.mutated)
       assert.equal(out.confirmed, false, v.variant)
       assert.equal(out.rejectedBy, 'victim_object_binding_missing', v.variant)

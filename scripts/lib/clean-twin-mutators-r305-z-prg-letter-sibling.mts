@@ -10,6 +10,9 @@
  * node's slot, so the canary it renders is never provably the node's.
  *   - `letter_token`: the sibling id is a digit-free hex token.
  *   - `slug_word`: the sibling id is a plain word.
+ *   - `create_target`: the redirecting create is also submitted to that letter-only sibling's own path (`POST
+ *     /entries/<letters>` -> `303 /entries/<digits>`), so the listed sibling is exactly the create's target: a create
+ *     target is attested only as where the canary was sent, never as a route (R3-05 residual of the create-route skip).
  * Every mutant must reject (`victim_object_binding_missing`: the PRG owner readback lists a sibling).
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
@@ -27,7 +30,7 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_Z_VARIANTS = {
-  listLetterSiblingOnPrgLanding: ['letter_token', 'slug_word'],
+  listLetterSiblingOnPrgLanding: ['letter_token', 'slug_word', 'create_target'],
 } as const
 export type R305ZMutatorName = keyof typeof R305_Z_VARIANTS
 type V = (typeof R305_Z_VARIANTS)['listLetterSiblingOnPrgLanding'][number]
@@ -36,6 +39,7 @@ type Mutate = (s: FuzzSubject) => MutationResult
 export const R305_Z_SIBLING: { readonly [K in V]: string } = {
   letter_token: 'edfacbdaeb',
   slug_word: 'archive',
+  create_target: 'fdbecaefdb',
 }
 const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 const BASE = 'http://clean-twin.invalid'
@@ -69,14 +73,24 @@ function landings(root: unknown): Set<string> {
   return out
 }
 
-/** `path` with each digit-bearing segment swapped for `sibling`, one link per swap. */
-function siblingLinks(path: string, sibling: string): string[] {
+const hasDigit = (s: string): boolean => [...s].some(ch => ch >= '0' && ch <= '9')
+
+/** `path` with each digit-bearing segment swapped for `sibling`, one path per swap. */
+function siblingPaths(path: string, sibling: string): string[] {
   const segs = path.split('/')
   return segs.flatMap((s, i) =>
-    [...s].some(ch => ch >= '0' && ch <= '9')
-      ? [`<a href="${segs.map((x, j) => (j === i ? sibling : x)).join('/')}">x</a>`]
-      : [],
+    hasDigit(s) ? [segs.map((x, j) => (j === i ? sibling : x)).join('/')] : [],
   )
+}
+
+/** `create_target`: each landing's ONE sibling path (a landing with several digit-bearing segments is skipped). */
+function createTargets(pages: ReadonlySet<string>, sibling: string): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const p of pages) {
+    const paths = siblingPaths(p, sibling)
+    if (paths.length === 1) out.set(p, paths[0]!)
+  }
+  return out
 }
 
 function list(s: FuzzSubject, variant: V): MutationResult {
@@ -86,19 +100,32 @@ function list(s: FuzzSubject, variant: V): MutationResult {
   const root = subjectRoot(s)
   const pages = landings(root)
   if (pages.size === 0) return skip('no 3xx Location landing')
-  let hits = 0
+  const sibling = R305_Z_SIBLING[variant]
+  const targets = variant === 'create_target' ? createTargets(pages, sibling) : null
+  let [hits, retargets] = [0, 0]
   const next = patchExchanges(root, ex => {
     const key = typeof ex.path === 'string' ? 'path' : 'pathAndQuery'
+    const loc = REDIRECTS.has(ex.status as number) ? locationOf(ex) : null
+    const landing = loc === null ? null : pathOfRef(loc)
+    const retarget = targets === null || landing === null ? undefined : targets.get(landing)
+    if (retarget !== undefined) {
+      retargets++
+      return { ...ex, [key]: retarget }
+    }
     const target = str(ex[key])
     const body = str(ex.responseBody)
     const path = target === null ? null : pathOfRef(target)
     if (path === null || body === null || !pages.has(path) || !body.includes('<')) return null
-    const links = siblingLinks(path, R305_Z_SIBLING[variant])
+    const links = targets === null ? siblingPaths(path, sibling) : [targets.get(path) ?? []].flat()
     if (links.length === 0) return null
     hits++
-    return { ...ex, responseBody: `${body}<ul><li>${links.join('</li><li>')}</li></ul>` }
+    const list = links.map(l => `<li><a href="${l}">x</a></li>`).join('')
+    return { ...ex, responseBody: `${body}<ul>${list}</ul>` }
   })
-  return hits === 0 ? skip('no HTML page on a digit-bearing landing path') : done(s, next)
+  if (hits === 0) return skip('no HTML page on a digit-bearing landing path')
+  return targets !== null && retargets === 0
+    ? skip('no create redirecting to a one-id landing')
+    : done(s, next)
 }
 
 const listLetterSiblingOnPrgLanding =

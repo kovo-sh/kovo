@@ -480,32 +480,17 @@ export function prgStartIds(c: PrgSealedCase): readonly string[] {
  * closed: an unreadable body, an undecidable attribute plane, an unparsable reference, or a reference path carrying a
  * character reference (`&`: its raw and decoded spellings differ) or an undecodable escape.
  *
- * The ONE reference skipped is the create's own route (`/entries/add/` in the page's nav, the very path the owner's
- * `POST /entries/add/` minted the node through), host-attested by the mint, and only for a non-route-word id: a
- * character class never separates a route from a record (a letter-only hex token or slug at the slot is a sibling,
- * fail closed), and a route-word id (`namespace_label` custody) keeps every other segment a sibling.
+ * No reference at the slot is exempt as a "route": a character class never separates a route word from a record id (a
+ * minted hex token without a digit, a slug), and a create's own target path is attested only as where the canary was
+ * sent (a record path accepts POSTs too), so a static nav link at the slot is a sibling as well (fail closed).
  */
-function listsSibling(
-  view: BindingView,
-  x: BindingExchange,
-  page: PrgPage,
-  id: string,
-  mint: BindingExchange,
-): boolean {
+function listsSibling(view: BindingView, x: BindingExchange, page: PrgPage, id: string): boolean {
   const body = responseTextOf(view, x)
   const from = URL.parse(x.request.target, x.origin)
   if (body.kind !== 'text' || from === null) return true
   const plane = decodeHtmlAttrPlane(body.text)
   if (plane.kind === 'undecidable') return true
   const prefix = page.segments.slice(0, page.index)
-  const create = requestPathSegments(mint.request.target)
-  const createRoute = (segs: readonly string[]): boolean =>
-    !isRouteWord(id) &&
-    create !== null &&
-    mint.origin === from.origin &&
-    create.length === page.index + 1 &&
-    isStaticWord(create[page.index]!) &&
-    sameSegments(segs, create)
   return plane.attrs.some(a => {
     if (!URL_ATTRS.has(a.name)) return false
     if (a.value.split('#', 1)[0]!.split('?', 1)[0]!.includes('&')) return true
@@ -517,8 +502,7 @@ function listsSibling(
       segs === null ||
       (segs.length > page.index &&
         sameSegments(segs.slice(0, page.index), prefix) &&
-        segs[page.index] !== id &&
-        !createRoute(segs))
+        segs[page.index] !== id)
     )
   })
 }
@@ -534,7 +518,7 @@ function prgCreated(c: PrgLegCase, mint: BindingExchange): CustodiedPrg | PrgRef
   )
     return 'unattested_create'
   const id = siteId(page)
-  const own = (x: BindingExchange): boolean => !listsSibling(c.view, x, page, id, mint)
+  const own = (x: BindingExchange): boolean => !listsSibling(c.view, x, page, id)
   const at =
     src.at !== null
       ? own(src.at)

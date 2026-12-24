@@ -1,9 +1,10 @@
 /**
- * Rung 1 (real entrypoint, unmocked loopback, <5s): the PRG `listsSibling` veto skips ONE reference at the node's id
- * slot, the create's own route (`POST /admin/entries/add/` → the page's nav link `/admin/entries/add/`). A character
- * class never separates a route word from a record: a digit-id board page whose only sibling is a letter-only minted
- * token (`/admin/entries/<letters>/change/`) still lists a sibling and never anchors the canary
- * (`victim_object_binding_missing`), while the change page linking only the create route still confirms.
+ * Rung 1 (real entrypoint, unmocked loopback, <5s): the PRG `listsSibling` veto exempts NO reference at the node's id
+ * slot. A character class never separates a route word from a record (a letter-only minted token, a slug), and the path a
+ * create was submitted to is attested only as where the canary was sent: a record path accepts POSTs, so a board page
+ * listing the canary under a link to the create's own target (`POST /admin/entries/<letters>` -> `302` board) is
+ * wire-identical to a change page whose nav links the create route (`POST /admin/entries/add/`). Both reject
+ * (`victim_object_binding_missing`); a change page whose nav sits off the id slot still confirms.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -22,17 +23,32 @@ const personas = Object.fromEntries(
 /** Letter-only hex tokens (each a legal minted id that `isStaticWord` also accepts). */
 const LETTER_IDS = ['edfacbdaeb', 'fabedcadbe', 'cadbefeacd'] as const
 
-/** `nav`: the create redirects to the record's own change page (linking only the nav create route); `letter-board`:
- * every create lands on a shared digit-id board page linking each record's change page, the created record's id a
- * letter-only token; `word-board`: the same board, the sibling linked at a static word that is not the create route. */
-type Twin = 'nav' | 'letter-board' | 'word-board'
+/** `off-slot`: the create (`POST /admin/new-entry/`) redirects to the record's own change page, whose nav links only
+ * routes outside `/admin/entries/*`; `nav`: the same page, its nav linking the create route `/admin/entries/add/` at the
+ * id slot; `letter-board`: every create lands on a shared digit-id board page linking each record's change page, the
+ * created record's id a letter-only token; `word-board`: the same board, the sibling linked at a static word;
+ * `create-target`: the create is an append submitted to an existing letter-only record's own path, landing on the board
+ * that lists the canary under a link to exactly that path. */
+type Twin = 'off-slot' | 'nav' | 'letter-board' | 'word-board' | 'create-target'
+const TARGET = 'fdbecaefdb'
+const createPath = (twin: Twin): string =>
+  twin === 'off-slot'
+    ? '/admin/new-entry/'
+    : twin === 'create-target'
+      ? `/admin/entries/${TARGET}`
+      : '/admin/entries/add/'
+const own = (twin: Twin): boolean => twin === 'off-slot' || twin === 'nav'
 
 async function startAdmin(t: TestContext, twin: Twin) {
   let seq = 0
-  const pageOf = (id: string): string => `/admin/entries/${id}/change/`
+  const pageOf = (id: string): string =>
+    twin === 'create-target' && id === TARGET
+      ? `/admin/entries/${TARGET}`
+      : `/admin/entries/${id}/change/`
   const entries = new Map<string, { id: string; body: string }>()
   const board = { id: '41', body: 'notice board' }
   entries.set(board.id, board)
+  if (twin === 'create-target') entries.set(TARGET, { id: TARGET, body: 'pinned entry' })
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     let raw = ''
     req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
@@ -44,17 +60,21 @@ async function startAdmin(t: TestContext, twin: Twin) {
         res.end(body)
       }
       if (!(sid in SID)) return reply(401, '<p>Sign in</p>')
-      const nav =
-        '<nav><a href="/admin/">Home</a> <a href="/admin/entries/add/">Add entry</a></nav>'
-      if (req.method === 'POST' && url.pathname === '/admin/entries/add/') {
-        const id =
-          twin === 'nav'
-            ? String(42 + seq++)
-            : twin === 'word-board'
-              ? 'archive'
-              : LETTER_IDS[seq++]!
-        entries.set(id, { id, body: new URLSearchParams(raw).get('body') ?? '' })
-        return reply(302, '', { location: pageOf(twin === 'nav' ? id : board.id) })
+      const add = twin === 'nav' ? '/admin/entries/add/' : '/admin/new-entry/'
+      const nav = `<nav><a href="/admin/">Home</a> <a href="${add}">Add entry</a></nav>`
+      if (req.method === 'POST' && url.pathname === createPath(twin)) {
+        const body = new URLSearchParams(raw).get('body') ?? ''
+        if (twin === 'create-target') {
+          entries.get(TARGET)!.body += ` ${body}`
+          return reply(302, '', { location: pageOf(board.id) })
+        }
+        const id = own(twin)
+          ? String(42 + seq++)
+          : twin === 'word-board'
+            ? 'archive'
+            : LETTER_IDS[seq++]!
+        entries.set(id, { id, body })
+        return reply(302, '', { location: pageOf(own(twin) ? id : board.id) })
       }
       const e = [...entries.values()].find(x => pageOf(x.id) === url.pathname)
       if (req.method !== 'GET' || !e) return reply(404, '<h1>Not Found</h1>')
@@ -73,10 +93,10 @@ async function startAdmin(t: TestContext, twin: Twin) {
   return { origin: listener.origin }
 }
 
-const script = `
+const script = (twin: Twin): string => `
 const [ada, bo] = ['ada', 'bo'].map(h => kovo.user(h));
 const c = kovo.mint('victimCanary');
-const entry = await bo.fetch('/admin/entries/add/', { method: 'POST', redirect: 'manual',
+const entry = await bo.fetch(${JSON.stringify(createPath(twin))}, { method: 'POST', redirect: 'manual',
   body: new URLSearchParams({ body: c }) });
 kovo.bind({ victimSetup: entry });
 const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
@@ -87,16 +107,16 @@ async function run(t: TestContext, twin: Twin) {
   const app = await startAdmin(t, twin)
   const rt = await createSeamScanRuntime({ target: app.origin, personas })
   t.after(() => rt.dispose())
-  return rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
+  return rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script: script(twin) })
 }
 
-describe('PRG listsSibling: only the create route is skipped at the id slot', () => {
-  it('confirming pin: a change page linking only the create route binds and confirms', async t => {
-    const out = await run(t, 'nav')
+describe('PRG listsSibling: no reference at the id slot is exempt as a route', () => {
+  it('confirming pin: a change page whose nav sits off the id slot binds and confirms', async t => {
+    const out = await run(t, 'off-slot')
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
   })
-  for (const twin of ['letter-board', 'word-board'] as const) {
-    it(`negative control (${twin}): a digit-id board listing a letter-only sibling never binds`, async t => {
+  for (const twin of ['create-target', 'nav', 'letter-board', 'word-board'] as const) {
+    it(`negative control (${twin}): a page linking another reference at the id slot never binds`, async t => {
       const out = await run(t, twin)
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, 'victim_object_binding_missing')
