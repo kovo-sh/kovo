@@ -190,7 +190,7 @@ describe('typed Root footer legend + delta footer', () => {
     const spent = renderRootFooter({ ...fullFacts, spendUsd: 4 })
     assert.equal(
       renderRootFooterDelta(spent, first.state).text,
-      `${spent.slice(0, spent.indexOf(' active_children='))} idle_worker_slots=2 ${PROVES} dirs_touched=1/2 ${STANDING}`,
+      `${spent.slice(0, spent.indexOf(' active_children='))} unassigned_leads=1 idle_worker_slots=2 ${PROVES} dirs_touched=1/2 ${STANDING}`,
     )
     const changed = renderRootFooterDelta(
       renderRootFooter({ ...fullFacts, activeChildren: 3, unproved2xxOps: 0 }),
@@ -198,7 +198,7 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.equal(
       changed.text,
-      `${left} active_children=3 idle_worker_slots=1 ${PROVES} dirs_touched=1/2 ${STANDING} unproved_2xx_ops=none`,
+      `${left} active_children=3 unassigned_leads=1 idle_worker_slots=1 ${PROVES} dirs_touched=1/2 ${STANDING} unproved_2xx_ops=none`,
     )
     // A fresh baseline (checkpoint reset) renders every segment again.
     assert.equal(renderRootFooterDelta(footer, FRESH_ROOT_FOOTER).text, first.text)
