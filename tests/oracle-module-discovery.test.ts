@@ -81,6 +81,7 @@ const ROUTE_ROW_DEPS = [
   // protocol decoder (the probe's read / write semantics) and the kernel's tenant / peer-tier leaves.
   'prove-sealed-round-facts.ts',
   'prove-probe-owners.ts',
+  'prove-exported-artifact-ledger-arms.ts',
   '../../protocol',
   '../../core',
   '../../kernel/support',
