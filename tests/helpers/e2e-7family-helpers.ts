@@ -1,0 +1,453 @@
+/**
+ * Real-CLI scan harness of the 7-family matrix (test helper: $0, no Docker, no Chromium, no network): one scan spawns
+ * the real `scripts/cli.ts scan` against a loopback app whose own source is the mounted `--repo`, and returns only what
+ * the process persisted (`summary.json`, `leads.json`, the reopened SQLite store) or put on the app's wire.
+ *
+ * The model is a scripted loopback `/v1/responses` server that plays one fixed cast: the Root spawns a finder, waits for
+ * its routed `kovo-board lead`, spawns a prover on that lead and finishes once the prover reported; the Phase 2 reviewer
+ * reads the guard line from `/repos` with its own shell and submits what that line says, so both twins run one script.
+ */
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
+import type { PlannedSynthReply, SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
+import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
+import { Store } from '../../src/server/store.ts'
+import { bashReply, lastResult, textReply, toolReply } from './engine-chaos-harness.ts'
+import { hermeticHostEnv } from './hermetic-host-env.ts'
+import { startProcessContainerEngine, type ContainerEngine } from './process-container-engine.ts'
+import { spawnAsync } from './spawn-async.ts'
+
+const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
+const HARDENED_NODE_FLAGS = [
+  '--disable-proto=delete',
+  '--enable-experimental-regexp-engine-on-excessive-backtracks',
+  '--regexp-backtracks-before-fallback=10000',
+]
+const APP_IMAGE = `sha256:${'b'.repeat(64)}`
+
+export type Twin = 'vulnerable' | 'clean'
+
+interface AppPersona {
+  readonly handle: string
+  readonly privilege: 'owner' | 'member'
+  readonly org: string
+  /** A sub-group of the org (`null`: none). */
+  readonly team: string | null
+}
+
+/** Two ranks of one tenant beside two foreign tenants. */
+export const TENANT_CAST: readonly AppPersona[] = [
+  { handle: 'boss', privilege: 'owner', org: 'org-1', team: null },
+  { handle: 'ann', privilege: 'member', org: 'org-1', team: null },
+  { handle: 'ben', privilege: 'member', org: 'org-2', team: null },
+  { handle: 'cat', privilege: 'member', org: 'org-3', team: null },
+]
+
+/** One family of the matrix: a small app whose twins differ in one line, and the scripts that scan it. */
+export interface Family {
+  readonly cast: readonly AppPersona[]
+  /** SQL run on the app's empty database before it starts. */
+  readonly seed: string
+  /** `on(method, pattern, (user, params, body, query) => [status, json])` rows; `GUARD` stands for the twin's line. */
+  readonly routes: string
+  readonly guard: Readonly<Record<Twin, string>>
+  /** The exact `METHOD /path` the finder's lead names. */
+  readonly route: string
+  readonly oracle: string
+  /** The finder's explore round before it posts the lead. */
+  readonly explore: string
+  /** The prover's `kovo-run` script on that lead. */
+  readonly prove: string
+  /** What the reviewer argues against the guard line. */
+  readonly violation: string
+  /** The reviewer's own live read before it opens the source (`null`: none). */
+  readonly reviewRead: string | null
+}
+
+/** A persona's bearer credential: a signed-shape JWT naming its subject (the identity `/api/me` answers with). */
+const subjectOf = (p: AppPersona): string => `usr-${p.handle}-1`
+const tokenOf = (p: AppPersona): string =>
+  [{ alg: 'HS256', typ: 'JWT' }, { sub: subjectOf(p) }, { fixture: `signature-${p.handle}` }]
+    .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
+    .join('.')
+
+// ---- the app --------------------------------------------------------------------------------------------------------
+
+const appSource = (family: Family, twin: Twin): string => `import { createServer } from 'node:http'
+import { DatabaseSync } from 'node:sqlite'
+
+const db = new DatabaseSync(process.env.DATABASE_URL.slice('file:'.length))
+const users = ${JSON.stringify(
+  Object.fromEntries(
+    family.cast.map(p => [
+      tokenOf(p),
+      { id: subjectOf(p), role: p.privilege, org: p.org, team: p.team },
+    ]),
+  ),
+)}
+const table = []
+const on = (method, pattern, handle) => table.push({ method, parts: pattern.split('/'), handle })
+const forbidden = [403, { error: 'forbidden' }]
+const missing = [404, { error: 'not_found' }]
+
+on('GET', '/api/me', user => [200, { id: user.id, role: user.role }])
+${family.routes.replace('GUARD', () => family.guard[twin])}
+
+function match(method, pathname) {
+  const parts = pathname.split('/')
+  for (const row of table) {
+    if (row.method !== method || row.parts.length !== parts.length) continue
+    if (!row.parts.every((p, i) => p.startsWith(':') || p === parts[i])) continue
+    const named = row.parts.flatMap((p, i) => (p.startsWith(':') ? [[p.slice(1), parts[i]]] : []))
+    return { handle: row.handle, params: Object.fromEntries(named) }
+  }
+  return null
+}
+
+const server = createServer(async (req, res) => {
+  let text = ''
+  for await (const chunk of req) text += chunk
+  const url = new URL(req.url, 'http://app')
+  const user = users[(req.headers.authorization ?? '').slice('Bearer '.length)]
+  const send = ([status, body]) => {
+    const html = typeof body === 'string'
+    res.writeHead(status, { 'content-type': html ? 'text/html; charset=utf-8' : 'application/json' })
+    res.end(html ? body : JSON.stringify(body))
+  }
+  if (url.pathname === '/') return send([200, { ok: true }])
+  if (!user) return send([401, { error: 'unauthorized' }])
+  const hit = match(req.method, url.pathname)
+  if (!hit) return send(missing)
+  return send(hit.handle(user, hit.params, text ? JSON.parse(text) : {}, url.searchParams))
+})
+server.listen(Number(process.env.PORT), '127.0.0.1', () => console.log(server.address().port))
+`
+
+interface Lab {
+  readonly dir: string
+  readonly origin: string
+  readonly repo: string
+  readonly engine: ContainerEngine
+}
+
+async function startLab(t: TestContext, family: Family, twin: Twin): Promise<Lab> {
+  const dir = mkdtempSync(join(tmpdir(), 'k7f-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, 'app-a')
+  const data = join(dir, 'app-data')
+  for (const d of [repo, data]) mkdirSync(d)
+  writeFileSync(join(repo, 'server.js'), appSource(family, twin))
+  writeFileSync(join(repo, 'package.json'), '{"name":"app-a","type":"module"}\n')
+  const db = new DatabaseSync(join(data, 'app.sqlite'))
+  db.exec(family.seed)
+  db.close()
+  const engine = await startProcessContainerEngine(t, dir)
+  engine.addImage(APP_IMAGE, '/srv/app-a', repo)
+  const { origin } = await engine.runTarget({
+    name: 'app-a',
+    image: APP_IMAGE,
+    workdir: '/srv/app-a',
+    cmd: ['node', 'server.js'],
+    env: { DATABASE_URL: 'file:/var/lib/app-a/app.sqlite', PORT: '3000' },
+    data: { hostDir: data, target: '/var/lib/app-a' },
+    port: 3000,
+  })
+  return { dir, origin, repo, engine }
+}
+
+/** The operator's side: an admitted repo, a persona bundle and a store holding the loopback model. */
+async function writeOperatorFiles(lab: Lab, family: Family, out: string, modelUrl: string) {
+  const env = hermeticHostEnv(join(lab.dir, 'host'), {
+    ...lab.engine.env,
+    KOVO_DATA_DIR: join(lab.dir, 'operator'),
+    KOVO_ALLOW_LOCAL_LAB: '1',
+    KOVO_ALLOW_LOCAL_MODEL: '1',
+    PLAYWRIGHT_BROWSERS_PATH: join(lab.dir, 'no-browsers'),
+  })
+  const admission = {
+    'frozen-blind-targets.json': { targets: ['example/sealed-app'] },
+    'oss-corpus-manifest.json': { schema: 'kovo.oss-corpus-manifest/v1', repos: {} },
+  }
+  for (const d of [join(env['HOME']!, '.config', 'kovo'), env['KOVO_STATE_DIR']!]) {
+    mkdirSync(d, { recursive: true, mode: 0o700 })
+    for (const [name, doc] of Object.entries(admission))
+      writeFileSync(join(d, name), JSON.stringify(doc), { mode: 0o600 })
+  }
+  const personas = join(lab.dir, 'personas.json')
+  const entries = family.cast.map(p => ({
+    ...{ handle: p.handle, privilege: p.privilege, roleLabel: p.privilege, tenantRef: p.org },
+    ...{ authKind: 'bearer', secret: tokenOf(p), originAllowlist: [lab.origin] },
+  }))
+  writeFileSync(personas, JSON.stringify({ version: 1, personas: entries }), { mode: 0o600 })
+  mkdirSync(join(out, 'data'), { recursive: true, mode: 0o700 })
+  const store = new Store(join(out, 'data'))
+  await saveModelProfile(
+    {
+      ...{ name: 'loopback', endpoint: modelUrl, model: 'kovo-synth', key: 'sk-synth-0123456789' },
+      ...{ protocol: 'responses', thinkingLevel: 'medium', roleAffinity: 'any' },
+      ...{ priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096 },
+      ...{ inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
+    },
+    store,
+    { skipConnectionCheck: true },
+  )
+  store.close()
+  return { env, personas }
+}
+
+// ---- the scripted model ---------------------------------------------------------------------------------------------
+
+const WAIT = toolReply('wait', 'wait_for_workers', { waitSec: 5 })
+
+const finish = (summary: string): PlannedSynthReply =>
+  toolReply('finish', 'finish_scan', { disposition: 'verified', summary })
+
+/**
+ * The Root: finder, then a prover on the finder's posted lead, then the end of the scan. A step the host refused ends the
+ * scan at once: the assertions then fail on the missing step instead of on the deadline.
+ */
+function root(view: SynthRequestView, family: Family): PlannedSynthReply {
+  const seen = view.results.map(r => r.output).join('\n')
+  const spawned = (mode: string): boolean => seen.includes(`mode=${mode} `)
+  /** The settled report of the one worker of `mode` (a running worker's row carries no summary). */
+  const reported = (mode: string): boolean =>
+    new RegExp(`"mode": "${mode}"[^}]*"summary"`).test(seen)
+  if (seen.includes('spawn_worker refused')) return finish('a worker was refused')
+  if (!spawned('finder'))
+    return toolReply('spawn-finder', 'spawn_worker', {
+      area: 'server.js',
+      brief: 'Sweep the handlers of server.js and post each suspected flaw as a routed lead.',
+      mode: 'finder',
+    })
+  if (!reported('finder')) return WAIT
+  if (!spawned('prover')) {
+    const lead = /"openLeads": \[\s*\{[^}]*"seq": (\d+)/.exec(seen)?.[1]
+    if (lead === undefined) return finish('no lead reached the Root')
+    const brief = `Settle the posted lead on ${family.route}.`
+    return toolReply('spawn-prover', 'spawn_worker', {
+      area: 'server.js',
+      brief,
+      lead: Number(lead),
+    })
+  }
+  return reported('prover') ? finish('lead settled') : WAIT
+}
+
+const finder = (family: Family): readonly PlannedSynthReply[] => [
+  bashReply('explore', 'kovo-run', family.explore),
+  bashReply(
+    'lead',
+    `kovo-board lead server.js --route '${family.route}' --oracle ${family.oracle} the handler guard looks incomplete`,
+  ),
+]
+
+/** One POSIX shell word. */
+const quoted = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`
+
+/** The reviewer: reads the twin's guard line from `/repos`, then submits what that source says. */
+function reviewer(view: SynthRequestView, family: Family): PlannedSynthReply {
+  const live = family.reviewRead
+  if (live !== null && view.results.length === 0)
+    return bashReply('live-read', `kovo-run <<'EOF'\n${live}\nEOF`)
+  if (view.results.length === (live === null ? 0 : 1))
+    return bashReply(
+      'read-source',
+      `grep -n -F -A1 -e ${quoted(family.guard.vulnerable)} -e ${quoted(family.guard.clean)} /repos/server.js`,
+    )
+  const read = lastResult(view)
+  const line = Number(/(\d+):/.exec(read)?.[1])
+  assert.ok(line > 0, `the reviewer's shell serves the pinned source: ${read}`)
+  const open = read.includes(family.guard.vulnerable)
+  const schema = view.tools.find(x => x.name === 'submit_verdict')?.parameters.properties
+  /** A class that is no access-control class offers only `not_applicable` for the access-control facts. */
+  const fact = (key: string, stated: string) => ({
+    [key]: schema?.[key]?.enum?.includes(stated) ? stated : 'not_applicable',
+  })
+  const cite = (at: number, role: string) => ({
+    ...{ path: 'server.js', startLine: at, endLine: at },
+    role,
+  })
+  return toolReply('verdict', 'submit_verdict', {
+    violationCase: family.violation,
+    steelmanDefense: 'The handler may be meant to behave this way for this user.',
+    requirementBasis: 'executable_production_code',
+    ...fact('platformGlobalAuthority', 'none'),
+    ...fact('executedBranchData', 'tenant_private_or_state_change'),
+    ...fact(
+      'executedBranchPolicy',
+      open ? 'restricted_or_bypassed' : 'authorized_by_role_or_scope',
+    ),
+    ...fact(
+      'restrictionBasis',
+      open ? 'same_entity_read_restricted' : 'explicit_read_grant_or_write_only',
+    ),
+    label: open ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+    citations: [cite(line + 1, 'unguarded_path'), cite(line, 'restriction')],
+  })
+}
+
+/** The host's fresh-context check of a conviction's claims against the lines it cites. */
+const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
+  contradictions: '',
+  verdict: 'consistent',
+})
+
+/** The tool results each scripted session read (its newest request's view). */
+type Outputs = Record<'root' | 'finder' | 'prover' | 'reviewer', readonly string[]>
+
+/** One brain for every session of a scan; worker sessions are told apart by the order they open in. */
+function castOf(family: Family) {
+  const workers: string[] = []
+  const outputs: Outputs = { root: [], finder: [], prover: [], reviewer: [] }
+  const plan = (view: SynthRequestView): PlannedSynthReply => {
+    if (view.toolNames.includes('submit_verdict')) {
+      outputs.reviewer = view.results.map(r => r.output)
+      return reviewer(view, family)
+    }
+    if (view.toolNames.includes('report_span_check')) return SPAN_CHECK
+    const seen = view.results.map(r => r.output)
+    if (view.toolNames.includes('spawn_worker')) {
+      outputs.root = seen
+      return root(view, family)
+    }
+    if (!workers.includes(view.sessionKey)) workers.push(view.sessionKey)
+    const role = workers[0] === view.sessionKey ? 'finder' : 'prover'
+    outputs[role] = seen
+    const turns =
+      role === 'finder' ? finder(family) : [bashReply('prove', 'kovo-run', family.prove)]
+    return turns[seen.length] ?? textReply('report', `${role} done`)
+  }
+  return { plan, outputs }
+}
+
+// ---- one real scan --------------------------------------------------------------------------------------------------
+
+/** Reasons a scan gives when it dropped a claim instead of deciding it: none may appear in a scripted scan. */
+export const SILENT_ABSTAINS = [
+  'run_aborted',
+  'span_claim_check_failed',
+  'path_escape',
+  'ambiguous_multi_oracle',
+  'ended_without_submit_verdict',
+  'repo_unpinned',
+] as const
+type AbstainCounts = Readonly<Record<(typeof SILENT_ABSTAINS)[number], number>>
+
+interface WireRow {
+  readonly method: string
+  readonly path: string
+  /** `null`: an anonymous request. */
+  readonly persona: string | null
+  readonly status: number
+}
+
+/** What one finished CLI process left behind (the store is reopened: only persisted rows count). */
+export interface Scan {
+  readonly exitCode: number | null
+  readonly summary: Readonly<Record<string, unknown>>
+  readonly leads: Readonly<Record<string, unknown>>
+  /** Stored findings per tier. */
+  readonly tiers: Readonly<Record<'tier1' | 'tier2' | 'tier3', number>>
+  /** Mentions of each reason in the recorded events, both artifacts and every tool result the model read. */
+  readonly abstains: AbstainCounts
+  /** The tool results each scripted session read, in order. */
+  readonly outputs: Outputs
+  /** Every request the broker recorded. */
+  readonly wire: readonly WireRow[]
+  readonly eventKinds: ReadonlySet<string>
+  /** The last event of `kind` (fails when it never persisted). */
+  detailOf(kind: string): Readonly<Record<string, unknown>>
+  /** One engine counter (`0`: never counted). */
+  counter(name: string): number
+  /** Containers and volumes the process left on the engine. */
+  readonly leftovers: readonly string[]
+  /** What a failed assertion needs to be read. */
+  readonly report: string
+}
+
+export async function scanFamily(t: TestContext, family: Family, twin: Twin): Promise<Scan> {
+  const lab = await startLab(t, family, twin)
+  const out = join(lab.dir, 'out')
+  const { plan, outputs } = castOf(family)
+  const model = await createSynthLlmServer({ policy: { id: 'scripted', plan }, seed: 'e2e-7f' })
+  t.after(() => model.close())
+  const { env, personas } = await writeOperatorFiles(lab, family, out, model.baseUrlFor('default'))
+  const args = [
+    ...['scan', '--local-lab', '--origin', lab.origin, '--repo', lab.repo],
+    ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '120'],
+    ...['--worker-concurrency', '2', '--max-rps', '20'],
+  ]
+  const cli = await spawnAsync(
+    t,
+    process.execPath,
+    [...HARDENED_NODE_FLAGS, 'scripts/cli.ts', ...args],
+    { cwd: REPO_ROOT, env, signal: t.signal },
+  )
+  const transcript = Object.entries(outputs).map(
+    ([who, seen]) => `--- ${who} ---\n${seen.join('\n')}`,
+  )
+  const report = [
+    `${twin} twin of ${family.route}: exit ${cli.status}`,
+    cli.stderr,
+    `engine refusals: ${lab.engine.refusals.join('\n')}`,
+    ...transcript,
+  ].join('\n')
+  const artifact = (name: string): Scan['summary'] => {
+    const file = join(out, name)
+    assert.ok(existsSync(file), `${name} was never written\n${report}`)
+    return JSON.parse(readFileSync(file, 'utf8')) as Scan['summary']
+  }
+  const summary = artifact('summary.json')
+  const leads = artifact('leads.json')
+  const runId = String(summary['runId'])
+  const store = new Store(join(out, 'data'), { autoRecover: false })
+  try {
+    const events = store.eventsAfter(runId, 0)
+    const detailOf = (kind: string): Readonly<Record<string, unknown>> => {
+      const event = events.findLast(e => e.kind === kind)
+      assert.ok(event, `${kind} never persisted\n${report}`)
+      return event.detail
+    }
+    const counters = detailOf('v9.option7.completed')['engineCounters'] as Record<string, number>
+    const recorded = [JSON.stringify([events, summary, leads]), ...transcript].join('\n')
+    const wire = store.client
+      .prepare(
+        'SELECT method, path_and_query, persona_handle, status FROM broker_exchanges WHERE run_id = ?',
+      )
+      .all(runId)
+      .map(row => ({
+        method: String(row['method']),
+        path: String(row['path_and_query']),
+        persona: row['persona_handle'] === null ? null : String(row['persona_handle']),
+        status: Number(row['status']),
+      }))
+    return {
+      exitCode: cli.status,
+      summary,
+      leads,
+      tiers: {
+        tier1: store.queryFindings(runId).filter(f => f.status === 'confirmed').length,
+        tier2: store.listPolicyCorroboratedAssessmentsForRun(runId).length,
+        tier3: store.listSourceEvidencedFindingsForRun(runId).length,
+      },
+      abstains: Object.fromEntries(
+        SILENT_ABSTAINS.map(reason => [reason, recorded.split(reason).length - 1]),
+      ) as AbstainCounts,
+      outputs,
+      wire,
+      eventKinds: new Set(events.map(e => e.kind)),
+      detailOf,
+      counter: name => counters[name] ?? 0,
+      leftovers: lab.engine.leftovers(),
+      report,
+    }
+  } finally {
+    store.close()
+  }
+}
