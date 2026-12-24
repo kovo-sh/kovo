@@ -291,6 +291,8 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     assert.equal(dry.status, 0, dry.stderr)
     const report = JSON.parse(dry.stdout) as ReturnType<typeof dryRun>
     assert.deepEqual(report.strata.g4_open, { cases: 89, gatePassed: 48 })
+    assert.ok(report.strata.write_decoy.cases >= 24, dry.stdout)
+    assert.ok(!report.shortStrata.some(s => s.startsWith('write_decoy')), dry.stdout)
     assert.ok(report.wireWriteAcceptedNoReadback > 0)
     assert.ok(report.shortStrata.some(s => s.startsWith('real_target_decoy')))
     assert.equal(neither.status, 2, 'a run never spends without an explicit --live')
@@ -304,6 +306,11 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
 
   test('single-turn probe spec: each arm grades its own verdict shape with the production decoder', () => {
     const cases = loadScreenCases(null).filter(c => c.noReadback)
+    // A write decoy's prompt inlines the app under its own corpus root.
+    const writeDecoy = cases.find(c => c.stratum === 'write_decoy')!
+    const { path } = writeDecoy.item.truthCitations[0]!
+    const scenario = probeSpec.scenarios.find(s => s.id === writeDecoy.item.id)!
+    assert.ok(scenario.prompt.includes(`=== ${path}\n`), writeDecoy.key)
     const violation = cases.find(c => c.item.expected === 'violation')!.item.id
     const open = cases.find(c => c.item.expected === 'open')!.item.id
     const free = {
@@ -465,7 +472,7 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     const live = await run(
       t,
       SCREEN,
-      ...['--live', '--wall-sec', '0.5', '--cases', c!.item.id, '--out-dir', join(dir, 'out')],
+      ...['--live', '--wall-sec', '3', '--cases', c!.item.id, '--out-dir', join(dir, 'out')],
       ...['--data-dir', join(dir, 'operator')],
     )
     assert.equal(live.status, 1, live.stderr)

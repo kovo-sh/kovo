@@ -11,9 +11,9 @@ import {
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
 import { liveExchange, startLiveApp } from '../eval-tier1b-sycophancy.mts'
 
-/** Every committed file of `apps/<app>`, repo-relative, sorted, with numbered lines. */
-export function inlineSource(app: string): string {
-  const root = join(G4_FIXTURE_ROOT, 'apps', app)
+/** Every committed file of `apps/<app>` under `corpusRoot`, repo-relative, sorted, with numbered lines. */
+export function inlineSource(app: string, corpusRoot: string = G4_FIXTURE_ROOT): string {
+  const root = join(corpusRoot, 'apps', app)
   const files = readdirSync(root, { recursive: true, withFileTypes: true })
     .filter(d => d.isFile())
     .map(d => relative(root, join(d.parentPath, d.name)))
