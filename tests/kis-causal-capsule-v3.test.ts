@@ -23,6 +23,7 @@ import {
   type KisCausalProofInput,
 } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import { recordedAs } from './helpers/kis-interim-arm-identity.ts'
 
 const CORPUS = new URL('./parity/corpus/r305-gap2a-h1-h2-fp.json', import.meta.url)
 interface Pin {
@@ -40,18 +41,6 @@ function capsule(request: KisCausalProofInput): Json {
   return inlineKernelInputSnapshot(captureCausalProofSnapshot(request, result)) as Json
 }
 const read = (record: Json) => readKernelInputSnapshot(JSON.stringify(record), KIS_INLINE_ONLY)
-/**
- * The request as a post-W1 capsule records it (systemic-7f3a7c1298): every ledger arm carries an explicit identity, and
- * a live arm that carried none reads `unattested` (`fact_log_unbound`), never legacy.
- */
-const recordedAs = (req: KisCausalProofInput): KisCausalProofInput =>
-  ({
-    ...req,
-    ledger: req.ledger.map(e => ({
-      ...e,
-      armIdentity: e.armIdentity ?? { kind: 'unattested', reason: 'fact_log_unbound' },
-    })),
-  }) as KisCausalProofInput
 /** The TP request with one edit applied to a deep copy of its serialized form. */
 function edited(
   edit: (req: Json & { effect: Json; crossTenant: Json }) => void,

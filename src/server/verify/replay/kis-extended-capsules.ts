@@ -139,7 +139,11 @@ export function remintedWitness(w: KisWireWitness): HostVerifiedExchangeWitness 
   if (minted === null) throw new TypeError('kis: host witness is not re-mintable')
   return minted
 }
-export const resealWireExchange = (e: KisWireExchange): WitnessedWireExchange =>
+/**
+ * The kernel's witnessed wire exchange carries no arm identity (the seal never reads one): the capsule records it
+ * version-gated, and the re-sealed kernel exchange is exactly the live one.
+ */
+export const resealWireExchange = ({ armIdentity: _recorded, ...e }: KisWireExchange): WitnessedWireExchange =>
   sealWitnessedWireExchange({ ...e, hostWitness: remintedWitness(e.hostWitness) })
 
 // ------------------------------------------------------------------------------------------------

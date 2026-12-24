@@ -11,6 +11,7 @@ import { KIS_SNAPSHOT_JSON_CEILING } from '../src/server/run-safety-budgets.ts'
 import type { KernelInputSnapshotRow } from '../src/server/store.ts'
 import {
   type KernelInputSnapshotV1,
+  KIS_ARM_IDENTITY_SCHEMA_VERSION,
   KIS_RECORD_CODEC,
   type KisStoreLike,
   readKernelInputSnapshot,
@@ -28,6 +29,8 @@ const ORIGIN = 'https://app.kis-cas-ceiling.example'
 function capsule(bodies: readonly string[]): KernelInputSnapshotV1 {
   return {
     schemaVersion: 1,
+    // A post-W1 capture: every fact records its arm identity (none minted here: `fact_log_unbound`).
+    armIdentitySchemaVersion: KIS_ARM_IDENTITY_SCHEMA_VERSION,
     oracle: 'kis_cas_ceiling_fixture',
     opId: 'op-0',
     outcome: 'rejected',
@@ -40,6 +43,7 @@ function capsule(bodies: readonly string[]): KernelInputSnapshotV1 {
       method: 'GET',
       status: 200,
       body,
+      armIdentity: { kind: 'unattested', reason: 'fact_log_unbound' },
     })),
     personas: [],
     claims: { probe: 'ex-0' },

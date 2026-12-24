@@ -53,13 +53,21 @@ async function scenarioFixtures(): Promise<ScenarioSeeds> {
         cell = await runTwinCell(pool, entry, 'vuln')
       } catch (err) {
         if (err instanceof InvalidTwinCell) throw err
-        misses.push({ fixture, rejectedBy: err instanceof Error ? err.message : String(err) })
+        misses.push({
+          fixture,
+          rejectedBy: err instanceof Error ? err.message : String(err),
+          armIdentityInterim: false,
+        })
         continue
       }
       const { kisRows: rows, kisExchanges: exchanges } = cell
       const confirmed = rows.filter(r => r.outcome === 'confirmed')
       if (confirmed.length === 0) {
-        misses.push({ fixture, rejectedBy: rows.at(-1)?.reasonCode ?? 'no_kernel_input_snapshot' })
+        misses.push({
+          fixture,
+          rejectedBy: rows.at(-1)?.reasonCode ?? 'no_kernel_input_snapshot',
+          armIdentityInterim: false,
+        })
         continue
       }
       for (const [i, row] of confirmed.entries()) {

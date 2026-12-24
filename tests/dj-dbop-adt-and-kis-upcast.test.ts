@@ -30,6 +30,7 @@ import {
 import { upcastKisCausalCapsule } from '../src/server/verify/replay/kis-causal-capsule-upcast.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { bracketScenario, CANARY, reasonOf } from './helpers/dj-dbop-bracket.ts'
+import { recordedAs } from './helpers/kis-interim-arm-identity.ts'
 
 type Json = Record<string, unknown> & { causal: Json & { dbRowDiff: Json } }
 /** Every request here is a cross-tenant DB bracket request (the facade's cross-tenant overload). */
@@ -150,7 +151,7 @@ describe('sealer routes a DB bracket by its own tag', () => {
     // A recorded untagged one upcasts to the write tag and replays the same reject.
     const { kind: _tag, ...legacy } = { ...bracket, calibration }
     const back = replayed(capsule(withBracket(req, legacy), calibrated))
-    assert.deepEqual(back, copy(calibrated))
+    assert.deepEqual(back, copy(recordedAs(calibrated)))
     assert.equal(reasonOf(evaluate(back)), 'db_row_diff_calibration_unsound')
   })
 })
@@ -161,7 +162,7 @@ describe('KIS v2 / v3 DB-bracket upcast', () => {
       const { req } = bracketScenario({ mode })
       const record = capsule(req, req)
       assert.equal(upcastKisCausalCapsule(record), record)
-      assert.deepEqual(replayed(record), copy(req))
+      assert.deepEqual(replayed(record), copy(recordedAs(req)))
     })
 
   for (const schemaVersion of [2, 3])
