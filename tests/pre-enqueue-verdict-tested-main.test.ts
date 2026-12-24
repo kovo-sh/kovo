@@ -11,8 +11,12 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { preEnqueueCheckJob } from '../scripts/lib/pre-enqueue-check.mts'
-import { preEnqueueStanding } from '../scripts/lib/pre-enqueue-deferral.mts'
+import { preEnqueueCheckJob, type PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
+import {
+  preEnqueueStanding,
+  recordFlakeRecheckOutcome,
+  recordPreEnqueueVerdict,
+} from '../scripts/lib/pre-enqueue-deferral.mts'
 
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'pre-enqueue-tested-main-'))
@@ -91,7 +95,16 @@ function fixture(t: TestContext) {
       verdict: { kind: string; reason?: string }
     }
   }
-  return { queueDir, head, m1, m2, check, row, mainNow: () => git('rev-parse', 'refs/heads/main') }
+  return {
+    queueDir,
+    head,
+    m1,
+    m2,
+    check,
+    row,
+    mainNow: () => git('rev-parse', 'refs/heads/main'),
+    land: () => git('update-ref', 'refs/heads/main', m2, m1),
+  }
 }
 
 test('a FAIL computed while main moved is anchored to the tested main and re-arms on the new main', t => {
@@ -120,3 +133,48 @@ test('control: a FAIL against an unmoved main stands', t => {
   assert.equal(standing.kind, 'refused')
   assert.equal(standing.kind === 'refused' && standing.cause, 'failed')
 })
+
+/**
+ * systemic-883fe5cd5a P2-2: the $0 flake recheck of a first-try `fast-test` FAIL (anchored to tested main M1) is
+ * compared against that row's tested main, never the live train main: the train landing M2 during the minutes-long
+ * recheck no longer discards the recovered / load-flake outcome, which is ledgered against M1.
+ */
+const FLAKY = 'tests/flaky.test.ts'
+const fastTestFail = (testedMain: string): PreEnqueueResult => ({
+  ok: false,
+  reason: 'fast-test',
+  detail: `FAIL ${FLAKY}`,
+  failedFiles: [FLAKY],
+  firstError: `FAIL ${FLAKY}`,
+  elapsedMs: 1,
+  selected: 1,
+  deferredBuild: 0,
+  selection: 'scoped: 1 file(s)',
+  testedMain,
+})
+
+for (const [label, final, fact] of [
+  ['recovered', { kind: 'passed' }, { kind: 'verified' }],
+  [
+    'load-flake',
+    { kind: 'inconclusive', diagnostic: 'load flake' },
+    { kind: 'unverified', diagnostic: 'load flake' },
+  ],
+] as const)
+  test(`a ${label} flake recheck is ledgered against the tested main after main moved`, t => {
+    const fx = fixture(t)
+    const head = { branch: 'feature', sha: fx.head }
+    recordPreEnqueueVerdict(fx.queueDir, { ...head, result: fastTestFail(fx.m1) })
+    assert.equal(preEnqueueStanding(fx.queueDir, head.branch, head.sha).kind, 'refused')
+    fx.land()
+    assert.equal(fx.mainNow(), fx.m2, 'the train landed M2 during the recheck')
+    assert.deepEqual(recordFlakeRecheckOutcome(fx.queueDir, head, { files: [FLAKY] }, final), {
+      kind: 'ledgered',
+    })
+    assert.deepEqual(fx.row().main, { kind: 'main', sha: fx.m1 })
+    assert.equal(fx.row().verdict.kind, final.kind)
+    assert.deepEqual(preEnqueueStanding(fx.queueDir, head.branch, head.sha), {
+      kind: 'admitted',
+      fact,
+    })
+  })

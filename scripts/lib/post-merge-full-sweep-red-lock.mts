@@ -6,7 +6,8 @@
  * (recovery only re-checks on the next enqueue). Right before stamping, the base heads are re-read: the lock is written
  * only while S is still a base head (local `<base>` or `origin/<base>`). A moved base records the confirmed red result
  * on S WITHOUT a lock (`not_locked`): the newer head is still owed its own sweep, which locks it if it is red too. A
- * base-head read fault is no fact about the current head: never a lock either (`not_locked`, the fault named).
+ * base-head read fault is no fact that main moved: it fails closed and locks S (tested, confirmed red), logging the
+ * fault; a read error never decides "not red".
  */
 import { writeMainRedLock } from './merge-batch-main-red.mts'
 import type { SweepRedLock } from './post-merge-full-sweep-ledger.mts'
@@ -22,13 +23,26 @@ export function stampSweptRedLock(o: {
   readonly heads: () => readonly string[]
   readonly say: (line: string) => void
 }): SweepRedLock {
+  const lock = (): SweepRedLock => {
+    writeMainRedLock(o.lockFile, {
+      base: o.base,
+      baseSha: o.sha,
+      tests: o.tests,
+      checks: o.checks,
+      at: new Date().toISOString(),
+    })
+    return { kind: 'locked', file: o.lockFile }
+  }
   let heads: readonly string[]
   try {
     heads = o.heads()
   } catch (err) {
     const reason = `base_heads_unreadable: ${(err as Error).message}`
-    o.say(`POST_MERGE_FULL_SWEEP_RED_NOT_LOCKED sha=${o.sha} reason=${JSON.stringify(reason)}`)
-    return { kind: 'not_locked', reason, heads: [] }
+    o.say(
+      `POST_MERGE_FULL_SWEEP_RED_LOCK_ON_READ_FAULT sha=${o.sha} reason=${JSON.stringify(reason)} ` +
+        '(fail closed: the swept head is tested and confirmed red)',
+    )
+    return lock()
   }
   if (!heads.includes(o.sha)) {
     o.say(
@@ -37,13 +51,5 @@ export function stampSweptRedLock(o: {
     )
     return { kind: 'not_locked', reason: 'base_moved', heads }
   }
-  const at = new Date().toISOString()
-  writeMainRedLock(o.lockFile, {
-    base: o.base,
-    baseSha: o.sha,
-    tests: o.tests,
-    checks: o.checks,
-    at,
-  })
-  return { kind: 'locked', file: o.lockFile }
+  return lock()
 }
