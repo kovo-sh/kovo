@@ -268,3 +268,63 @@ describe('P38 two-create witness corpus pins (host-custody replay)', () => {
     })
   }
 })
+
+/**
+ * P38 slice 1a: the witness create's id `id2` is vetted for non-owner sightings in two windows. Every exchange not surely
+ * after `mint2` falls to `freshPrgMint` under `mint2`'s own id scope (as `id1` is, under its create's); a non-owner
+ * exchange not surely before `mint2` and not surely after `r2` falls to the full `namedBetween` veto. So a non-owner page
+ * that read a bare numeral `7042` (a `<select>` option) before the witness create was submitted no longer vetoes the
+ * sequential witness id, while that numeral sighted between `mint2` and `r2`, or a link to the record before `mint2`,
+ * still refuses the bind.
+ */
+function withNonOwnerPage(
+  window: 'before_mint2' | 'between',
+  body: string,
+  id = 'p38_non_owner_page',
+): PinnedCorpusCase {
+  const c = witnessTwin(true, true)
+  const page: PinExchange = {
+    ...c.exchanges.find(x => x.id === 'prb')!,
+    id,
+    arm: 'control',
+    role: 'control',
+    pathAndQuery: '/console/groups',
+    body: `<html><body><form>${body}</form></body></html>`,
+  } as PinExchange
+  const anchor = window === 'before_mint2' ? 'witness_create' : 'witness_read1'
+  const order = c.exchanges.flatMap(x => (x.id === anchor ? [page, x] : [x]))
+  const pin = c.tenancyPin as Pin
+  const fingerprints = { ...(pin.fingerprints as Record<string, string>), [id]: 'fp-a0' }
+  return { ...restamped(c, order, { ...pin, fingerprints }), id: `${c.id}-p38-${window}` }
+}
+
+const OPTION = '<select name="group"><option value="7042">Group</option></select>'
+
+describe('P38 slice 1a: the witness id is vetted under its own mint scope, then between mint2 and r2', () => {
+  const verdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
+  it('noisy TP: a non-owner page listing the bare numeral before the witness create never vetoes it', () => {
+    const v = verdict(withNonOwnerPage('before_mint2', OPTION))
+    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+  })
+  it('negative control: a non-owner page listing the numeral between mint2 and r2 vetoes (namedBetween)', () => {
+    const v = verdict(withNonOwnerPage('between', OPTION))
+    assert.equal(v.confirmed, false)
+    assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+  })
+  it('negative control: a non-owner page linking the record before mint2 still vetoes (freshPrgMint)', () => {
+    const v = verdict(withNonOwnerPage('before_mint2', '<a href="/console/entries/7042">Entry</a>'))
+    assert.equal(v.confirmed, false)
+    assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+  })
+  it('rejecting pin r305-p38-prg-witness-named-between-fp never binds', () => {
+    const id = 'r305-p38-prg-witness-named-between-fp'
+    const read = (dir: string) =>
+      JSON.parse(readFileSync(join(import.meta.dirname, 'parity', dir, `${id}.json`), 'utf8')) as Pin
+    const c = read('corpus') as unknown as PinnedCorpusCase
+    assert.deepEqual(read('pin-signatures'), { id, signature: 'tenancy_canary/victim_object_binding_missing' })
+    assert.ok((c.tenancyPin as Pin).witnessSeeds, 'the pin mints its witness')
+    const v = verdict(c)
+    assert.equal(v.confirmed, false)
+    assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+  })
+})
