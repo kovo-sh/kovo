@@ -656,13 +656,24 @@ describe('rk2 G9 read pairings: negotiation binds exactly, one-sided or differin
   })
   const none = { kind: 'none' } as const
   const readback = { kind: 'any_operation', principal: 'other', body: 'free' } as const
-  it('@kernel FP: a reader adding its own Accept never binds (COUNCIL-ARM-IDENTITY W1-KERNEL strict negotiation)', () => {
+  it('@kernel FP: a repeated reader adding its own Accept never binds (COUNCIL-ARM-IDENTITY W1-KERNEL strict negotiation)', () => {
     // Absent binds only absent: host controls carry the probe's recorded wire negotiation (`withRecordedNegotiation`).
     assert.equal(sameTargetExceptValue(read({}), read({ accept: 'application/json' }), none), false)
     assert.equal(
-      sameTargetExceptValue(read({}), read({ accept: 'application/json' }), readback),
+      sameTargetExceptValue(read({}), read({ accept: 'application/vnd.org-b+json' }), readback),
       false,
     )
+  })
+  it('@kernel TP twin: a readback adding its own lone generic Accept binds (recall-0e2d272afe)', () => {
+    assert.equal(
+      sameTargetExceptValue(read({}), read({ accept: 'application/json' }), readback),
+      true,
+    )
+  })
+  it('@kernel TP twin: a write sending generic Accept confirms beside a readback that omits it (recall-0e2d272afe)', () => {
+    const probe = withHeaders({ ...PROBE_HEADERS, accept: 'application/json' })
+    const r = modeB({ probe, preCtl: probe, rb: withHeaders({}) })
+    assert.equal(r.confirmed, true, r.reason)
   })
   it('@kernel clean twins: the same recorded Accept (or none on both) binds (repeated read and readback)', () => {
     const json = { accept: 'application/json' }
