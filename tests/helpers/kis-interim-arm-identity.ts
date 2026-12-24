@@ -6,12 +6,15 @@
  * carries such an arm; it never confirms a live rejection. Parity checks use this one predicate to admit exactly that
  * fail-closed direction.
  */
+import {
+  inlineKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+} from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { KisCausalProofInput } from '../../src/server/verify/replay/kis-causal-capsule.ts'
+import { parseKernelInputSnapshot } from './kis-inline-read.ts'
 
-const INTERIM_ARMS = new Set([
-  JSON.stringify({ kind: 'unattested', reason: 'fact_log_unbound' }),
-  JSON.stringify({ kind: 'legacy_pre_w1' }),
-])
+const UNBOUND_ARM = JSON.stringify({ kind: 'unattested', reason: 'fact_log_unbound' })
+const INTERIM_ARMS = new Set([UNBOUND_ARM, JSON.stringify({ kind: 'legacy_pre_w1' })])
 
 /**
  * The causal request as a post-W1 capsule records it (systemic-7f3a7c1298): every ledger arm carries an explicit
@@ -48,4 +51,29 @@ export function replayAdmitsLive(
   liveConfirmed: boolean,
 ): boolean {
   return replayConfirmed === liveConfirmed || (liveConfirmed && carriesInterimArm(snapshot))
+}
+
+const armOf = (fact: object): unknown => ('armIdentity' in fact ? fact.armIdentity : undefined)
+
+/**
+ * The exchange-fact capsule as the live kernel judged it: when EVERY fact is the interim producer's `fact_log_unbound`
+ * stamp, the copy without the stamps, read back by the production reader (hydration re-stamps a merely stripped arm;
+ * only an unstamped capsule's decode mints the `legacy_pre_w1` marker). Any other capsule, including one that mixes
+ * interim arms with an attested or otherwise unattested one, is returned as is and replays fail-closed.
+ */
+export function asLiveInterimCapsule(s: KernelInputSnapshotV1): KernelInputSnapshotV1 {
+  const interim =
+    s.armIdentitySchemaVersion !== undefined &&
+    s.facts.length > 0 &&
+    s.facts.every(f => JSON.stringify(armOf(f)) === UNBOUND_ARM)
+  if (!interim) return s
+  const { armIdentitySchemaVersion: _stamp, ...unstamped } = s
+  const facts = s.facts.map(f => {
+    const { armIdentity: _arm, ...fact } = f as typeof f & { armIdentity?: unknown }
+    return fact
+  })
+  const preW1 = { ...unstamped, facts } as KernelInputSnapshotV1
+  const read = parseKernelInputSnapshot(JSON.stringify(inlineKernelInputSnapshot(preW1)))
+  if (read === null) throw new Error('KIS: the unstamped interim capsule does not read back')
+  return read
 }
