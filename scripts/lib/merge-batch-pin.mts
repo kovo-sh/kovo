@@ -24,11 +24,7 @@ interface PinGit {
 }
 
 /** Resolve `branch` to the head merge-batch gates: `pin` when given (and still on the branch), else its tip. */
-function resolveBranchHead(
-  io: PinGit,
-  branch: string,
-  pin: string | undefined,
-): ResolvedHead {
+function resolveBranchHead(io: PinGit, branch: string, pin: string | undefined): ResolvedHead {
   if (pin === undefined) {
     const sha = io.revParse(branch)
     return sha ? { kind: 'resolved', sha } : { kind: 'missing' }
@@ -38,8 +34,7 @@ function resolveBranchHead(
   const head = io.revParse(branch)
   if (!head) return { kind: 'off_branch', pin: sha, head: '' }
   const on = io.ancestry(sha, head)
-  if (on === null)
-    return { kind: 'fault', detail: `is-ancestor ${sha} ${branch} named no verdict` }
+  if (on === null) return { kind: 'fault', detail: `is-ancestor ${sha} ${branch} named no verdict` }
   return on ? { kind: 'resolved', sha } : { kind: 'off_branch', pin: sha, head }
 }
 
@@ -80,7 +75,8 @@ export function resolvePending(
         io.fault([{ name, sha: '' }], 'claim_reread', 'setup', h.detail)
         break
       case 'resolved':
-        if (io.ancestry(h.sha, base.sha) === true) io.set(name, 'NOOP', h.sha, `already in ${base.ref}`)
+        if (io.ancestry(h.sha, base.sha) === true)
+          io.set(name, 'NOOP', h.sha, `already in ${base.ref}`)
         else pending.push({ name, sha: h.sha })
         break
       default:

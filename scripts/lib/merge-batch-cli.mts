@@ -163,7 +163,7 @@ export function parseArgs(argv: readonly string[]): MergeBatchArgs {
     else if (a === '--pin') {
       const [branch, sha] = parsePinArg(val())
       o.pins[branch] = sha
-    }    else if (a === '--push') o.push = true
+    } else if (a === '--push') o.push = true
     else if (a === '--sync-warm-farm') o.syncWarmFarm = true
     else if (a === '--dry-run') o.dryRun = true
     else if (a === '--no-opus-review') o.opusReview = false
@@ -182,6 +182,7 @@ export function parseArgs(argv: readonly string[]): MergeBatchArgs {
     throw new Error('--clear-red-lock and --clear-red-lock-if are mutually exclusive')
   if (!o.help && !o.branches.length) throw new Error('at least one branch is required')
   const unnamed = Object.keys(o.pins).filter(b => !o.branches.includes(b))
-  if (unnamed.length) throw new Error(`--pin names a branch not in the batch: ${unnamed.join(', ')}`)
+  if (unnamed.length)
+    throw new Error(`--pin names a branch not in the batch: ${unnamed.join(', ')}`)
   return o
 }

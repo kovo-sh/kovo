@@ -780,7 +780,8 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
     recordCriticalLane: (rec) => { if (!o.dryRun) writeCriticalLaneRecord(stateDir, rec) } }, landing)
   const picker = soloHostPicker(deps, o.remoteGate || 'auto'), configured = picker === defaultSoloFanoutHosts ? probeGatePool : null
   const soloSlots = await ceilingSoloSlots({ configured, soloHosts: picker, localGate: localGateState(), log: settle.log }) // ceiling
-  const s = await runSpeculativeBatches({ ...o, repo, base, trainQueueFile: queueOpts.file || queuePath() }, deps, { ...queueOpts, soloSlots }, io)
+  const trainQueueFile = queueOpts.file || queuePath() // the claims liveTickets re-reads before a publish
+  const s = await runSpeculativeBatches({ ...o, repo, base, trainQueueFile }, deps, { ...queueOpts, soloSlots }, io)
   return s || { base, dryRun: !!o.dryRun, gateCalls: 0, landings: 0, elapsedMs: 0, results: [], merged: [], failed: [],
     queue: { dequeued: 0, settled: null } }
 }

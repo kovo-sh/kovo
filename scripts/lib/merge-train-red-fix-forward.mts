@@ -249,42 +249,44 @@ type RowHead =
   | { readonly kind: 'fault'; readonly detail: string }
 
 /**
- * Whether a reported row is the claimed head's: a MERGED row's `sha` is the landed tip and must contain the claim; any
- * other row names the head merge-batch resolved (merge-batch-pin.mts `rowHeadMismatch`, the queue's own check).
+ * Whether a reported row is the claimed head's: a MERGED row's `sha` is the landing tip, so the claimed head itself
+ * must be on `<base>` (`observeBase`, as a rowless gate is read); any other row names the head merge-batch resolved
+ * (merge-batch-pin.mts `rowHeadMismatch`, the queue's own check).
  */
 function rowHead(d: RedFixForwardDeps, claim: Claim, row: MergeBatchRow): RowHead {
   if (row.status !== MERGE_STATUS.MERGED) {
     const detail = rowHeadMismatch(claim.sha, row)
     return detail === null ? { kind: 'claimed' } : { kind: 'mismatch', detail }
   }
-  const tip = short(row.sha) || '(none)'
-  const args = ['merge-base', '--is-ancestor', claim.sha, row.sha]
-  const v = row.sha
-    ? gitVerdict(trainGit(d.repo, args, process.env), `is-ancestor ${tip}`, [0, 1])
-    : null
-  if (v?.kind === 'infra_fault') return { kind: 'fault', detail: v.detail }
-  if (v?.code === 0) return { kind: 'claimed' }
-  return {
-    kind: 'mismatch',
-    detail: `HEAD_MISMATCH: landed tip ${tip} does not contain the claimed ${short(claim.sha)}`,
+  const seen = observeBase(d.repo, d.base, d.push, claim.sha)
+  switch (seen.kind) {
+    case 'landed':
+      return { kind: 'claimed' }
+    case 'absent': {
+      const tip = short(row.sha) || '(none)'
+      const detail = `HEAD_MISMATCH: MERGED tip ${tip}, but the claimed ${short(claim.sha)} is not on ${d.base}`
+      return { kind: 'mismatch', detail }
+    }
+    case 'unknown':
+      return { kind: 'fault', detail: `MERGED, but ${d.base} could not be read (${seen.detail})` }
+    default:
+      return assertNever(seen)
   }
 }
 
 /**
  * A reported row of another head than the claim never lands the ticket: a mismatch fails it (`head_moved`, as a head
- * that moved before the gate does), an unreadable landed tip returns the claim uncharged; null: the claim's own row.
+ * that moved before the gate does), an unreadable base returns the claim uncharged; null: the claim's own row.
  */
-function settleOtherHead(
-  d: RedFixForwardDeps,
-  claim: Claim,
-  row: MergeBatchRow,
-): Settled | null {
+function settleOtherHead(d: RedFixForwardDeps, claim: Claim, row: MergeBatchRow): Settled | null {
   const head = rowHead(d, claim, row)
   switch (head.kind) {
     case 'claimed':
       return null
     case 'mismatch':
-      d.log(`RED_FIX_FORWARD_HEAD_MISMATCH branch=${claim.branch} status=${row.status} ${head.detail}`)
+      d.log(
+        `RED_FIX_FORWARD_HEAD_MISMATCH branch=${claim.branch} status=${row.status} ${head.detail}`,
+      )
       markFailed(claim.branch, claim.sha, {
         file: d.queueFile,
         status: 'FAILED',
@@ -477,7 +479,8 @@ export function defaultRedFixForwardDeps(
     stateDir: io.stateDir,
     queueFile: io.queueFile,
     acquireLock: io.acquireLock,
-    runMergeBatch: (branch, sha, lockToken) => runWaivingMergeBatch(gateOpts, branch, sha, lockToken),
+    runMergeBatch: (branch, sha, lockToken) =>
+      runWaivingMergeBatch(gateOpts, branch, sha, lockToken),
     abortSignal: io.abortSignal,
     log: io.log,
     now: () => new Date().toISOString(),
