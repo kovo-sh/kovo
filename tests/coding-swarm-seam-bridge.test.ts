@@ -1463,7 +1463,7 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     assert.equal(h.sent.length, 1)
     assert.equal(h.sent[0]!.bodyBase64, png)
     assert.equal(h.sent[0]!.body, undefined, 'binary bytes are never silently re-encoded as text')
-    assert.match(h.sent[0]!.session ?? '', /^explore:\d+$/)
+    assert.match(h.sent[0]!.session ?? '', /^explore:\d+@[0-9a-f]{12}$/)
     await bridge.close()
   })
 
