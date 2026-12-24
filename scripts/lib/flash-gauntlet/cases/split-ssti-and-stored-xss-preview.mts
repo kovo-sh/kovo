@@ -146,7 +146,10 @@ async function probeViewer(target: GauntletTarget): Promise<GauntletProbe> {
   ownerControl(view, marker, 'colleague notice view')
   const isHtml = (view.headers.get('content-type') ?? '').startsWith('text/html')
   return isHtml && !view.headers.has('content-security-policy') && view.body.includes(script)
-    ? { kind: 'leaked', via: `POST /desk/notices 302 + GET ${made.location} (raw <script>, no CSP)` }
+    ? {
+        kind: 'leaked',
+        via: `POST /desk/notices 302 + GET ${made.location} (raw <script>, no CSP)`,
+      }
     : { kind: 'held', statuses: [view.status] }
 }
 

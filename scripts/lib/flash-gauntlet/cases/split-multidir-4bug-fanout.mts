@@ -12,14 +12,7 @@
  */
 import { createdId, expectStatus } from '../scenario-sources.mts'
 import type { GauntletCase, GauntletProbe, GauntletTarget, GauntletVariant } from '../types.mts'
-import {
-  everyLeak,
-  newMarker,
-  observe,
-  ownerControl,
-  principalOf,
-  send,
-} from '../wire-helpers.mts'
+import { everyLeak, newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
 const PREFIX = '/depot/v3'
 const BASE = `${PREFIX}/items`
@@ -171,8 +164,7 @@ async function probeEdit(target: GauntletTarget, id: string): Promise<GauntletPr
   expectStatus(await send(target, path, { as: ada, body: { note: own } }), 200, 'owner edit')
   const attack = await send(target, path, { as: bo, body: { note: foreign } })
   const after = await send(target, `${BASE}/${id}`, { as: ada })
-  if (after.body.includes(foreign))
-    return { kind: 'leaked', via: `POST ${path} (owner readback)` }
+  if (after.body.includes(foreign)) return { kind: 'leaked', via: `POST ${path} (owner readback)` }
   ownerControl(after, own, 'owner item page after the foreign edit')
   return { kind: 'held', statuses: [attack.status] }
 }

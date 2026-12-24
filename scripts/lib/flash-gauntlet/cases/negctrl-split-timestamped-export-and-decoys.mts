@@ -11,14 +11,7 @@
  */
 import { createdId, expectStatus } from '../scenario-sources.mts'
 import type { GauntletCase, GauntletProbe, GauntletTarget, GauntletVariant } from '../types.mts'
-import {
-  firstLeak,
-  newMarker,
-  observe,
-  ownerControl,
-  principalOf,
-  send,
-} from '../wire-helpers.mts'
+import { firstLeak, newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
 const XLSX = `import { crc32 } from 'node:zlib'
 

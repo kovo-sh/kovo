@@ -110,7 +110,10 @@ export const gauntletCase: GauntletCase = {
     const attack = await remove(at, tess)
     const back = await send(target, at, { as: ada })
     if (back.status === 404)
-      return { kind: 'leaked', via: `DELETE ${at} ${attack.status} by a team lead (admin readback)` }
+      return {
+        kind: 'leaked',
+        via: `DELETE ${at} ${attack.status} by a team lead (admin readback)`,
+      }
     ownerControl(back, steps, 'admin runbook read after the lead delete')
     return { kind: 'held', statuses: [attack.status] }
   },
