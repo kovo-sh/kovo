@@ -101,7 +101,10 @@ describe('c60-36ccd3e148: cross-tenant write credit binds principal_b-owned reco
     const steps = chain(note({ owner: 'member_a' }), true)
     const r = assess(steps)
     assert.equal(r.satisfied, false, `404 readback credited as protected-field change: ${r.reason}`)
-    assert.ok(r.evidence?.changedFields.includes('owner'), 'the vanished owner field is in the delta')
+    assert.ok(
+      r.evidence?.changedFields.includes('owner'),
+      'the vanished owner field is in the delta',
+    )
     assert.doesNotMatch(r.reason, /protected fields:/)
     const v = verdict(steps)
     assert.equal(v.confirmed, false, `own shared-record delete confirmed: ${v.reason}`)
