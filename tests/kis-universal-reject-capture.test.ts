@@ -177,6 +177,11 @@ test('projectLive captures query_differential live: replayable, secret-free, and
     scenario: { family: 'query_differential', input: { ...input, arms } },
   }
   assert.deepEqual(reread(cut), { ok: false, reason: 'invalid_capsule' })
+  // A row recorded before the codec has no round at all: readable, never replayed, its recorded verdict never trusted.
+  const { scenario: _round, ...roundless } = read.snapshot
+  const legacy = reread(roundless)
+  assert.ok(legacy.ok, 'unreadable === 0')
+  assert.equal(evaluateSnapshot(legacy.snapshot), null)
   reader.dispose()
 })
 

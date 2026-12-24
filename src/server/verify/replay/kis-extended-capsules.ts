@@ -338,6 +338,9 @@ const isTwin = (t: unknown): boolean =>
 export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boolean {
   if (!isKisScenarioFamily(String(v.oracle))) return v.scenario === undefined
   const c = v.scenario
+  // A `query_differential` row older than its codec carries no round: readable, but `evaluateSnapshot` has nothing to
+  // replay (`null`), so its recorded verdict is never trusted. Refusing it would fail the whole run's leads closed.
+  if (v.oracle === 'query_differential' && c === undefined) return true
   if (!isRec(c) || c.family !== v.oracle || !isRec(c.input)) return false
   const i = c.input
   if (c.family === 'query_differential') return queryDiffRoundParses(i)
