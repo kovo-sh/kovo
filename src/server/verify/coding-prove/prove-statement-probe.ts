@@ -136,7 +136,8 @@ async function openJournal(j: ProveStatementJournal, signal: AbortSignal): Promi
     }
     case 'wire_tap': {
       const bracket = j.log.open()
-      return { engine, kind: j.kind, close: async () => bracket.close() }
+      // `close` drains the tap streams first: the probe's response can land before its statement is decoded.
+      return { engine, kind: j.kind, close: s => bracket.close(s) }
     }
     default:
       return assertNever(j, 'ProveStatementJournal')

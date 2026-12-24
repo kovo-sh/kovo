@@ -14,6 +14,11 @@
  *     `stream_truncated`, a `COM_QUERY` with attributes) or a statement from a peer the host could not attest makes the
  *     bracket `truncated`: a statement the host could not read may be the one the probe caused.
  * MongoDB / Redis carry no SQL statement and never enter a log; session events (startup, bind, execute) are skipped.
+ *
+ * Drain fence: the taps stream statements to the host asynchronously, so the probe's HTTP response can land before the
+ * host has decoded a statement the probe caused. A bracket closes only after the log's {@link TapDrainFence} settled
+ * (the tee hands a frame to the host stream before it forwards the bytes to the DB, and the fence waits until every
+ * byte already on a host stream is decoded); a fence that cannot settle makes the bracket `truncated`.
  */
 import type { DbWireEvent } from './lab-db-wire-codecs.ts'
 import type { DbWireObservation } from './lab-db-wire-ast.ts'
@@ -60,18 +65,28 @@ interface OpenBracket {
   cause: string | null
 }
 
-/** One bracket of a tap statement log; `close` ends retention and returns what the bracket saw. */
+/** Whether every tap stream feeding a log was decoded up to the fence (`undrained`: the bracket fails closed). */
+export type TapDrain =
+  | { readonly kind: 'drained' }
+  | { readonly kind: 'undrained'; readonly cause: string }
+
+/** Resolves once every statement the log's taps had handed the host before the call is observed. */
+export type TapDrainFence = (signal: AbortSignal) => Promise<TapDrain>
+
+/** One bracket of a tap statement log; `close` drains the log's taps, ends retention and returns what it saw. */
 export interface LabTapStatementBracket {
-  close(): ForkStatementRead
+  close(signal: AbortSignal): Promise<ForkStatementRead>
 }
 
 /** One run's tap statements of one SQL dialect, retained only inside open brackets. */
 export class LabTapStatementLog {
   readonly engine: TapStatementEngine
   readonly #open = new Set<OpenBracket>()
+  readonly #fence: TapDrainFence
 
-  constructor(engine: TapStatementEngine) {
+  constructor(engine: TapStatementEngine, fence: TapDrainFence) {
     this.engine = engine
+    this.#fence = fence
   }
 
   /** Feed one decoded tap event of the run (any protocol; only this log's dialect is kept, and only while open). */
@@ -99,17 +114,15 @@ export class LabTapStatementLog {
   open(): LabTapStatementBracket {
     const bracket: OpenBracket = { statements: [], records: 0, cause: null }
     this.#open.add(bracket)
-    let read: ForkStatementRead | null = null
-    return {
-      close: () => {
-        this.#open.delete(bracket)
-        const { statements, records: cursor, cause } = bracket
-        read ??=
-          cause === null
-            ? { kind: 'complete', statements, cursor }
-            : { kind: 'truncated', statements, cursor, cause }
-        return read
-      },
+    let read: Promise<ForkStatementRead> | null = null
+    const settle = async (signal: AbortSignal): Promise<ForkStatementRead> => {
+      const drain = await this.#fence(signal).finally(() => this.#open.delete(bracket))
+      if (drain.kind === 'undrained') bracket.cause ??= drain.cause
+      const { statements, records: cursor, cause } = bracket
+      return cause === null
+        ? { kind: 'complete', statements, cursor }
+        : { kind: 'truncated', statements, cursor, cause }
     }
+    return { close: signal => (read ??= settle(signal)) }
   }
 }
