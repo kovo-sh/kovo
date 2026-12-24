@@ -469,7 +469,7 @@ function racedChild(f: F, move: (branch: string, sha: string) => void) {
       KOVO_MERGE_NO_PUSH: '1',
       KOVO_NO_OPUS_REVIEW: '1',
     }
-    const o = { repo: f.repo, base: 'main', remoteGate: 'local', push: false, env }
+    const o = { repo: f.repo, base: 'main', remoteGate: 'local', push: false, trainQueueFile: f.file, env }
     return runWaivingMergeBatch(
       { ...o, abortSignal: new AbortController().signal },
       branch,

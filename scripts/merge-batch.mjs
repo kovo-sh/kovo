@@ -54,7 +54,7 @@ import { reviewCandidateRange } from './lib/merge-train-kernel-review.mts'
 import { landingReviewDecision } from './lib/merge-batch-kernel-isolation.mts'
 import { assertNever, blameVerdict, faultOutcome, foldInfraVerdict, gateResultOutcome, infraFaultLine, reviewOutcome }
   from './lib/merge-infra-verdict.mts'
-import { liveClaimBranches } from './lib/merge-train-operator.mts'
+import { publishLiveness, unpublishableTickets } from './lib/merge-batch-live-tickets.mts'
 import { settlePreflightViolation } from './lib/merge-batch-preflight-review.mts'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { clearOwnedRedLock, clearRedLockById, readRedLock } from './lib/main-red-lock-ownership.mts'
@@ -315,13 +315,10 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     say(infraFaultLine({ site, branches: group.map((b) => b.name), fault: f, detail }))
     for (const b of group) row('infra_fault', f)(b.name, status, namesHead ? b.sha : '', note, logPath, mainRed)
   }
-  /** Merge-train run: the members still claimed at their pinned SHA (null: the queue re-read faulted, nothing lands). */
-  const liveTickets = (tickets) => {
-    if (!rawOpts.trainQueueFile) return tickets // a queue consumer's claims only (CLI --pin heads are no tickets)
-    try {
-      const live = withQueue(rawOpts.trainQueueFile, (q) => liveClaimBranches(q, opts.pins))
-      return tickets.filter((b) => live.has(b.name))
-    } catch (err) {
+  /** Members whose queue ticket changed mid-gate (lib/merge-batch-live-tickets.mts): name -> why (null: re-read faulted). */
+  const liveness = publishLiveness(rawOpts)
+  const goneTickets = (tickets) => {
+    try { return unpublishableTickets(liveness, opts.pins, tickets.map((b) => b.name), withQueue) } catch (err) {
       fault(tickets, 'claim_reread', 'setup', `queue claim re-read before publish failed: ${err?.message ?? err}`)
       return null
     }
@@ -552,15 +549,15 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     // Flocked prepare (red lock / CAS / ff-feasibility / stamp) -> push -> local follow: origin never moves on a refusal.
     const tickets = res.group.filter((b) => !b.carry)
     // A ticket dropped / superseded while its batch gated never lands: re-read the claims under the queue lock.
-    const live = liveTickets(tickets)
-    if (live === null) return
-    if (live.length < tickets.length) {
-      const liveNames = new Set(live.map((b) => b.name))
-      for (const b of tickets.filter((t) => !liveNames.has(t.name))) {
-        say(`PUBLISH_SKIPPED_DROPPED branch=${b.name} sha=${short(b.sha)} tip=${short(res.tip)} (ticket no longer claimed)`)
-        set(b.name, 'DROPPED', b.sha, `ticket dropped or superseded while gating tip ${short(res.tip)}; not published`)
+    const gone = goneTickets(tickets)
+    if (gone === null) return
+    if (gone.size) {
+      for (const b of tickets.filter((t) => gone.has(t.name))) {
+        say(`PUBLISH_SKIPPED_DROPPED branch=${b.name} sha=${short(b.sha)} tip=${short(res.tip)} (${gone.get(b.name)})`)
+        set(b.name, 'DROPPED', b.sha, `${gone.get(b.name)} while gating tip ${short(res.tip)}; not published`)
       }
-      return live.length ? solve(res.group.filter((b) => b.carry || liveNames.has(b.name)), externalRetries) : undefined
+      const rest = res.group.filter((b) => b.carry || !gone.has(b.name))
+      return rest.some((b) => !b.carry) ? solve(rest, externalRetries) : undefined
     }
     const landing = { group: landings + 1, sha: res.tip, branches: tickets.map((b) => b.name), passedAt: res.passedAt }
     publishing = rec

@@ -47,6 +47,16 @@ export interface MergeBatchArgs {
    * closed (MISSING, naming the branch's head) when `sha` is no longer on it (merge-batch-pin.mts).
    */
   pins: Record<string, string>
+  /**
+   * `--train-queue <file>`: the merge-train queue whose claims (`in_flight` at the pin) merge-batch re-reads before
+   * a publish; a ticket dropped / superseded mid-gate is never published (red fix-forward runs).
+   */
+  trainQueueFile?: string
+  /**
+   * `--admission-queue <file>`: the queue whose operator admission (holds, drops, re-headed tickets) merge-batch
+   * re-checks before a publish, for unclaimed tickets (the operator fast lane; merge-batch-live-tickets.mts).
+   */
+  admissionQueueFile?: string
   push: boolean
   dryRun: boolean
   json: boolean
@@ -60,7 +70,7 @@ const short = (sha: string) => (sha ? sha.slice(0, 8) : '-')
 
 export const USAGE = `Usage: node scripts/merge-batch.mjs <branch1> [branch2 ...] [--base main]
          [--remote-gate auto|force|off] [--clear-red-lock | --clear-red-lock-if <lockId>] [--push]
-         [--pin <branch>=<sha> ...] [--sync-warm-farm] [--dry-run] [--no-opus-review] [--integration] [--json]
+         [--pin <branch>=<sha> ...] [--train-queue <file> | --admission-queue <file>] [--sync-warm-farm] [--dry-run] [--no-opus-review] [--integration] [--json]
 
 Speculative batch merge train: combines N disjoint ready branches into ONE ephemeral merge tip,
 runs ONE gate, fast-forwards <base> on PASS, and on FAIL gates every member solo in parallel
@@ -76,6 +86,11 @@ in rolling groups as slots free up (binary bisect over a group's passers if that
                         other / no lock: BLOCKED_RED_MAIN, the on-disk lock is kept
   --pin <branch>=<sha>  gate exactly <sha> for <branch> even if the branch moved since (red-revert / red
                         fix-forward claims); <sha> no longer on <branch>: MISSING (naming its head), nothing gated
+  --train-queue <file>  re-read the merge-train claims in <file> before publishing: a member whose ticket is no
+                        longer in flight at its pin (operator drop / superseded mid-gate) is DROPPED, not published
+  --admission-queue <file>
+                        re-check the operator admission in <file> before publishing (unclaimed tickets: the fast
+                        lane): a hold, a drop or a re-headed ticket issued mid-gate is DROPPED, not published
   --push                push every landing to origin <base> right as it lands (also KOVO_MERGE_AUTO_PUSH=1;
                         origin moved -> re-gate on its tip; other push failures warn, end-of-run push retries)
   --sync-warm-farm      bash scripts/sync-warm-farm.sh --ref <base> after a PASS landing (also
@@ -163,7 +178,9 @@ export function parseArgs(argv: readonly string[]): MergeBatchArgs {
     else if (a === '--pin') {
       const [branch, sha] = parsePinArg(val())
       o.pins[branch] = sha
-    } else if (a === '--push') o.push = true
+    } else if (a === '--train-queue') o.trainQueueFile = val()
+    else if (a === '--admission-queue') o.admissionQueueFile = val()
+    else if (a === '--push') o.push = true
     else if (a === '--sync-warm-farm') o.syncWarmFarm = true
     else if (a === '--dry-run') o.dryRun = true
     else if (a === '--no-opus-review') o.opusReview = false
@@ -180,6 +197,8 @@ export function parseArgs(argv: readonly string[]): MergeBatchArgs {
     )
   if (o.clearRedLock && o.clearRedLockIf !== undefined)
     throw new Error('--clear-red-lock and --clear-red-lock-if are mutually exclusive')
+  if (o.trainQueueFile !== undefined && o.admissionQueueFile !== undefined)
+    throw new Error('--train-queue and --admission-queue are mutually exclusive')
   if (!o.help && !o.branches.length) throw new Error('at least one branch is required')
   const unnamed = Object.keys(o.pins).filter(b => !o.branches.includes(b))
   if (unnamed.length)

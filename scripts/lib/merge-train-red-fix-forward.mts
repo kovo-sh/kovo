@@ -470,7 +470,8 @@ export function defaultRedFixForwardDeps(
     readonly abortSignal: AbortSignal
   },
 ): RedFixForwardDeps {
-  const gateOpts = { ...opts, env: io.env, abortSignal: io.abortSignal }
+  // The claimed ticket's queue: an operator drop mid-gate skips the publish (PUBLISH_SKIPPED_DROPPED), keeping the lock.
+  const gateOpts = { ...opts, trainQueueFile: io.queueFile, env: io.env, abortSignal: io.abortSignal }
   return {
     repo: opts.repo,
     base: opts.base,

@@ -579,6 +579,9 @@ export function defaultFastLaneDeps(
         opts.base,
         '--remote-gate',
         gate,
+        // Holds / drops issued while this gate runs are re-checked before the publish (not only in fastLaneSkip).
+        '--admission-queue',
+        queuePath(process.env),
         '--json',
       ]
       if (opts.push === true) args.push('--push')
