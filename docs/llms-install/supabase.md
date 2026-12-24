@@ -16,7 +16,11 @@ at the user's hosted Supabase project.
   "supabase": {
     "auth": { "redirectPaths": ["/auth/callback"] },
     "accounts": [
-      { "email": "ada@app-a.test", "password": "lab-ada", "id": "11111111-1111-4111-8111-111111111111" },
+      {
+        "email": "ada@app-a.test",
+        "password": "lab-ada",
+        "id": "11111111-1111-4111-8111-111111111111"
+      },
       { "email": "bob@app-a.test", "password": "lab-bob", "appMetadata": { "role": "admin" } }
     ]
   }
@@ -34,21 +38,21 @@ Read `supabase/config.toml` and copy what it sets. A setting you leave out is th
 result lists each setting with `from` (`app` or `cli-default`) in the `supabase` entry of `data.vendors`. Without a
 `config.toml`, leave them all out.
 
-| `config.toml` | `supabase` in `.kovo/lab.json` |
-|---|---|
-| `db.major_version` | `postgres`: 17 (the default) or 15 |
-| `db.seed.sql_paths` | `seed`: the files themselves, relative to the `supabase` folder, no patterns (default `["seed.sql"]` when it exists) |
-| `api.schemas`, `extra_search_path`, `max_rows`, `auto_expose_new_tables` | `api.schemas`, `extraSearchPath`, `maxRows`, `autoExposeNewTables` |
-| `auth.additional_redirect_urls` | `auth.redirectPaths`: only the paths on the app; drop `localhost` |
-| `auth.jwt_expiry`, `enable_signup`, `enable_anonymous_sign_ins`, `enable_manual_linking` | `auth.jwtExpiry`, `enableSignup`, `anonymousSignIns`, `manualLinking` |
-| `auth.enable_refresh_token_rotation`, `refresh_token_reuse_interval` | `auth.refreshTokenRotation`, `refreshTokenReuseInterval` |
-| `auth.minimum_password_length`, `password_requirements` | `auth.minimumPasswordLength`, `passwordRequirements` |
+| `config.toml`                                                                                                                                       | `supabase` in `.kovo/lab.json`                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `db.major_version`                                                                                                                                  | `postgres`: 17 (the default) or 15                                                                                             |
+| `db.seed.sql_paths`                                                                                                                                 | `seed`: the files themselves, relative to the `supabase` folder, no patterns (default `["seed.sql"]` when it exists)           |
+| `api.schemas`, `extra_search_path`, `max_rows`, `auto_expose_new_tables`                                                                            | `api.schemas`, `extraSearchPath`, `maxRows`, `autoExposeNewTables`                                                             |
+| `auth.additional_redirect_urls`                                                                                                                     | `auth.redirectPaths`: only the paths on the app; drop `localhost`                                                              |
+| `auth.jwt_expiry`, `enable_signup`, `enable_anonymous_sign_ins`, `enable_manual_linking`                                                            | `auth.jwtExpiry`, `enableSignup`, `anonymousSignIns`, `manualLinking`                                                          |
+| `auth.enable_refresh_token_rotation`, `refresh_token_reuse_interval`                                                                                | `auth.refreshTokenRotation`, `refreshTokenReuseInterval`                                                                       |
+| `auth.minimum_password_length`, `password_requirements`                                                                                             | `auth.minimumPasswordLength`, `passwordRequirements`                                                                           |
 | `auth.email.enable_signup`, `enable_confirmations`, `double_confirm_changes`, `secure_password_change`, `max_frequency`, `otp_length`, `otp_expiry` | `auth.email.enableSignup`, `confirm`, `doubleConfirmChanges`, `securePasswordChange`, `maxFrequency`, `otpLength`, `otpExpiry` |
-| `auth.email.smtp.admin_email` | `auth.email.adminEmail` (the rest of `smtp` is replaced by Kovo's mail catcher) |
-| `auth.mfa.max_enrolled_factors`, `auth.mfa.totp.enroll_enabled`, `verify_enabled` | `auth.mfa.maxEnrolledFactors`, `totpEnroll`, `totpVerify` |
-| `auth.rate_limit.anonymous_users`, `token_refresh`, `sign_in_sign_ups`, `token_verifications` | `auth.rateLimit.anonymousUsers`, `tokenRefresh`, `signInSignUps`, `tokenVerifications` |
-| `auth.hook.<name>.uri` that starts with `pg-functions://` | `auth.hooks`: `customAccessToken`, `beforeUserCreated`, `passwordVerificationAttempt` or `mfaVerificationAttempt` |
-| `auth.external.google`, `auth.external.azure` | `auth.external`: `["google", "azure"]`, see below |
+| `auth.email.smtp.admin_email`                                                                                                                       | `auth.email.adminEmail` (the rest of `smtp` is replaced by Kovo's mail catcher)                                                |
+| `auth.mfa.max_enrolled_factors`, `auth.mfa.totp.enroll_enabled`, `verify_enabled`                                                                   | `auth.mfa.maxEnrolledFactors`, `totpEnroll`, `totpVerify`                                                                      |
+| `auth.rate_limit.anonymous_users`, `token_refresh`, `sign_in_sign_ups`, `token_verifications`                                                       | `auth.rateLimit.anonymousUsers`, `tokenRefresh`, `signInSignUps`, `tokenVerifications`                                         |
+| `auth.hook.<name>.uri` that starts with `pg-functions://`                                                                                           | `auth.hooks`: `customAccessToken`, `beforeUserCreated`, `passwordVerificationAttempt` or `mfaVerificationAttempt`              |
+| `auth.external.google`, `auth.external.azure`                                                                                                       | `auth.external`: `["google", "azure"]`, see below                                                                              |
 
 If the folder is not `supabase` at the repo root (a monorepo), set `dir`, such as `"dir": "packages/db/supabase"`.
 
