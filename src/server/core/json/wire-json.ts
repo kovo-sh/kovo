@@ -59,6 +59,17 @@ export function parseWireJsonText(rawText: string): WireJson {
   }
 }
 
+/**
+ * The one value of a canonical JSON text: a `unique` reading with no exact-numeral spelling that re-serializes
+ * byte-identically (`JSON.stringify`), so re-serializing any member subset keeps every surviving spelling; else `null`.
+ */
+export function canonicalJsonValue(rawText: string): { readonly value: unknown } | null {
+  const wj = parseWireJsonText(rawText)
+  return wj.kind === 'unique' && wj.exactNumerals.size === 0 && JSON.stringify(wj.value) === rawText
+    ? { value: wj.value }
+    : null
+}
+
 /** The reading that may earn credit: only an unambiguous, complete document (fail closed `null` otherwise). */
 export function creditReading(wj: WireJson): { readonly value: unknown } | null {
   return wj.kind === 'unique' ? { value: wj.value } : null

@@ -3,10 +3,13 @@
  * sub-operations, and error envelopes (`data.code` / numeric codes / `httpStatus`) -> semantic outcomes, so a
  * `200`/`207` batch carrying `UNAUTHORIZED` is never a success. Pure, sync, zero I/O, static regex literals only.
  */
+import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
+import { canonicalJsonValue } from '../../core/json/wire-json.ts'
 import type {
   ArgSlot,
   CodecRequestMatch,
   CodecResponseDecode,
+  FailedCallInputScrub,
   ProtocolRequestView,
   ProtocolResponseView,
   SemanticOutcome,
@@ -245,4 +248,79 @@ export function decodeTrpcResponse(
     hasSubstantiveData: decoded.some(d => d.substantive),
     ...(payload !== undefined ? { dataPayload: payload } : {}),
   }
+}
+
+/** Failed positions of an exactly positional batch reply (`{ result }` / `{ error }` items); `null`: any other shape. */
+function trpcFailedPositions(reply: unknown, procedures: number): Set<number> | null {
+  if (!Array.isArray(reply) || reply.length !== procedures) return null
+  const failed = new Set<number>()
+  for (const [i, item] of reply.entries()) {
+    if (!isRecord(item) || Object.keys(item).length !== 1) return null
+    if (isRecord(item.error)) failed.add(i)
+    else if (!isRecord(item.result)) return null
+  }
+  return failed
+}
+
+/** The canonical batch input with its failed members removed (`null`: not the canonical index-keyed batch input). */
+function inputWithoutFailed(text: string, failed: ReadonlySet<number>, n: number): string | null {
+  const input = canonicalJsonValue(text)?.value
+  if (!isRecord(input)) return null
+  const keys = Object.keys(input)
+  if (!keys.every(k => /^(?:0|[1-9]\d*)$/.test(k) && Number(k) < n)) return null
+  return JSON.stringify(
+    Object.fromEntries(keys.filter(k => !failed.has(Number(k))).map(k => [k, input[k]])),
+  )
+}
+
+/**
+ * GET: rewrite the one `input` query member, only when its raw segment is exactly the canonical
+ * `input=${encodeURIComponent(value)}` spelling (`null` when absent, repeated, malformed or spelled any other way), so
+ * the rewrite keeps every other byte of the path, query and fragment.
+ */
+function queryWithoutFailed(
+  pathAndQuery: string,
+  failed: ReadonlySet<number>,
+  n: number,
+): string | null {
+  const hash = pathAndQuery.indexOf('#'),
+    pq = hash < 0 ? pathAndQuery : pathAndQuery.slice(0, hash),
+    at = pq.indexOf('?')
+  const plane = at < 0 ? null : parseDecodedQueryPlane(pq.slice(at + 1))
+  if (plane?.kind !== 'unique') return null
+  const value = plane.entries.find(([k]) => k === 'input')?.[1]
+  if (value === undefined) return null
+  const parts = pq.slice(at + 1).split('&'),
+    hits = parts.flatMap((p, i) => (p === `input=${encodeURIComponent(value)}` ? [i] : []))
+  const scrubbed = hits.length === 1 ? inputWithoutFailed(value, failed, n) : null
+  if (scrubbed === null) return null
+  parts[hits[0]!] = `input=${encodeURIComponent(scrubbed)}`
+  return `${pq.slice(0, at + 1)}${parts.join('&')}${hash < 0 ? '' : pathAndQuery.slice(hash)}`
+}
+
+/**
+ * recall-992d87b2df (public-veto links only): the batch request with every failed member's input removed; a failed
+ * call served nothing, so its own input is no public sighting. `reply` is the caller's one lossless reply reading and
+ * `procedures` the decoded batch member count. `null` (keep the whole request) unless the reply pairs every procedure
+ * by position, >= 1 member failed, and the input (GET `input` query member, else the raw body) is a canonical JSON
+ * text ({@link canonicalJsonValue}) keyed by canonical batch indices below `procedures`.
+ */
+export function trpcRequestWithoutFailedInputs(
+  req: {
+    readonly method: string
+    readonly pathAndQuery: string
+    readonly requestBody: string | null
+  },
+  reply: unknown,
+  procedures: number,
+): FailedCallInputScrub | null {
+  const failed = trpcFailedPositions(reply, procedures)
+  if (failed === null || failed.size === 0) return null
+  if (req.method === 'GET') {
+    const q = queryWithoutFailed(req.pathAndQuery, failed, procedures)
+    return q === null ? null : { kind: 'query', pathAndQuery: q }
+  }
+  const body =
+    req.requestBody === null ? null : inputWithoutFailed(req.requestBody, failed, procedures)
+  return body === null ? null : { kind: 'body', requestBody: body }
 }

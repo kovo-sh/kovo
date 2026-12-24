@@ -155,7 +155,6 @@
     "src/server/kernel/evidence-view/wire-leaf-primitives.ts",
     "src/server/kernel/fact-graph/bounded-json-walk.ts",
     "src/server/kernel/fact-graph/builder.ts",
-    "src/server/kernel/fact-graph/failed-batch-call-scrub.ts",
     "src/server/kernel/fact-graph/index.ts",
     "src/server/kernel/fact-graph/jsonrpc-batch-veto-scope.ts",
     "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
@@ -2805,22 +2804,6 @@
       ],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
-        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
-      ]
-    },
-    {
-      "file": "src/server/kernel/fact-graph/failed-batch-call-scrub.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",

@@ -79,7 +79,10 @@ import {
 } from '../support/evidence-binding-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
-import { scrubFailedBatchCalls, type FailedCallScrub } from './failed-batch-call-scrub.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { jsonRpcRequestWithoutErroredCalls as jsonRpcScrub } from '../../protocol/codecs/jsonrpc-reply-ids.ts'
+import { trpcRequestWithoutFailedInputs as trpcScrub } from '../../protocol/codecs/trpc.ts'
+import type { FailedCallInputScrub } from '../../protocol/operation-types.ts'
 import { armIdentityOfRecord } from '../support/arm-identity-relation.ts'
 import { readBodyJson } from '../support/json-leaves.ts'
 
@@ -427,22 +430,29 @@ function sealedPersonaCredentialOnWire(c: SealedWireAuthCustody): boolean {
     guest = new Set<string>(c.guestAtomHmacs ?? [])
   return c.wireCredentialAtoms.some(a => persona.has(a.valueHmac) && !guest.has(a.valueHmac))
 }
-/** The reading the public-veto links come from: the exchange, or its failed-call-scrubbed twin. */
-interface VetoLinkReading {
-  readonly fact: FactExchange
-  readonly roots: readonly unknown[]
-}
+type VetoLinkReading = { readonly fact: FactExchange; readonly roots: readonly unknown[] }
 /**
- * recall-992d87b2df (VETO links only): a batch's failed calls served nothing, so their own inputs are no public sighting;
- * the links read the request with those inputs removed when the scrub is exact ({@link scrubFailedBatchCalls}).
+ * recall-992d87b2df (VETO links only): a tRPC / JSON-RPC batch's failed calls served nothing, so their own inputs are no
+ * public sighting; the links read the request with them removed, only over one lossless reply (the wire text's unique
+ * reading, every sealed reading equal to it) and an exact codec scrub.
  */
+function failedCallScrub(f: FactExchange, procedures: number): FailedCallInputScrub | null {
+  const text = f.isBatch ? f.responseBody : null,
+    reply = text === null ? null : parseWireJsonText(text),
+    sealed = reply?.kind === 'unique' ? sealedResponseJsonReadings(f) : null
+  if (text === null || reply?.kind !== 'unique' || sealed?.kind !== 'read') return null
+  if (!sealed.readings.every(r => JSON.stringify(r) === JSON.stringify(reply.value))) return null
+  if (f.transport === 'trpc') return trpcScrub(f, reply.value, procedures)
+  return f.transport === 'jsonrpc' ? jsonRpcScrub(f.requestBody, text) : null
+}
 function vetoLinkReading(
   raw: RawFactExchangeInput,
   fact: FactExchange,
   roots: readonly unknown[],
   requestWire: RequestWireBody,
-  scrub: FailedCallScrub | null,
+  procedures: number,
 ): VetoLinkReading {
+  const scrub = failedCallScrub(fact, procedures)
   if (scrub === null) return { fact, roots }
   const pathAndQuery = scrub.kind === 'query' ? scrub.pathAndQuery : fact.pathAndQuery,
     requestBody = scrub.kind === 'body' ? scrub.requestBody : fact.requestBody,
@@ -617,13 +627,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     (!isMasked && servedBesideBatchFailure(fact, dRes.hasSubstantiveData)) ||
     payload === 'truncated' ||
     (!isMasked && vetoTextSub)
-  const vetoLinks = vetoLinkReading(
-    raw,
-    fact,
-    roots,
-    requestWire,
-    scrubFailedBatchCalls(fact, dReq.subOperations),
-  )
+  const vetoLinks = vetoLinkReading(raw, fact, roots, requestWire, dReq.subOperations?.length ?? 0)
   return { fact, vetoSub, oversizedJson, repeatedHeaders, vetoLinks }
 }
 /**
