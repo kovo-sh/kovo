@@ -227,7 +227,8 @@ export function counterpartyWitnessOf(
     const them = principalOf(snapshot, f)
     if (actor.tenant === null || them.tenant === null) return false
     const isPeer = them.tenant === actor.tenant
-    if (isPeer && !(drawsRoleLine && rankRelationOf(them.role, actor.role) === 'higher')) return false
+    if (isPeer && !(drawsRoleLine && rankRelationOf(them.role, actor.role) === 'higher'))
+      return false
     if (!isPeer && ignorableSelector && baselines.length === 0) return false
     if (!decodedRequestOf(f).isReadOperation || !namesProbedObject(snapshot, f, probe)) return false
     const served = wholeLeavesOf(f)
@@ -264,9 +265,7 @@ export function counterpartyWitnessOf(
           baselines.some(
             b =>
               precedes(w, b.fact) &&
-              actorSideWrites.every(
-                i => !mayFallBetween(i, b.fact, probe) || statesField(i, path),
-              ),
+              actorSideWrites.every(i => !mayFallBetween(i, b.fact, probe) || statesField(i, path)),
           ),
       ),
   )

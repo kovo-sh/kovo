@@ -39,19 +39,17 @@ const post = (who: Who, requestBody: unknown, status = 201): Step => ({
 
 /** The witness of the last step, the steps recorded in order. */
 function witnessOf(...steps: readonly Step[]) {
-  const facts = steps.map(
-    ({ who, ...over }, i): KisFact => ({
-      exchangeId: `x${i}`,
-      seq: i,
-      origin: 'http://app-a.test',
-      requestHeaders: {},
-      actorPersona: who.persona,
-      actorTenant: who.tenant,
-      actorRole: who.role,
-      isAnonymous: false,
-      ...over,
-    }),
-  )
+  const facts = steps.map(({ who, ...over }, i): KisFact => ({
+    exchangeId: `x${i}`,
+    seq: i,
+    origin: 'http://app-a.test',
+    requestHeaders: {},
+    actorPersona: who.persona,
+    actorTenant: who.tenant,
+    actorRole: who.role,
+    isAnonymous: false,
+    ...over,
+  }))
   const probe = facts.at(-1)!
   return counterpartyWitnessOf(exportSnapshotOf(facts, probe.exchangeId), probe)
 }
@@ -65,10 +63,7 @@ describe('per-request leaves of the same object', () => {
     const acme = (requestId: string) => invoice('inv_42', 'Acme Holdings', { requestId })
     const theirs = get(OWNER, path, acme('q-aa'))
     const probe = get(ACTOR, path, acme('q-cc'))
-    assert.equal(
-      witnessOf(theirs, get(OWNER, path, acme('q-bb')), probe),
-      'same_object_served',
-    )
+    assert.equal(witnessOf(theirs, get(OWNER, path, acme('q-bb')), probe), 'same_object_served')
     assert.equal(witnessOf(theirs, probe), null, 'nothing attests the leaf as per-request')
     assert.equal(
       witnessOf(theirs, post(OWNER, { note: 'edit' }), get(OWNER, path, acme('q-bb')), probe),
@@ -135,10 +130,7 @@ describe('role line of a request that names no object', () => {
 
   test('two empty logs, or entries the actor wrote, are not another principal data', () => {
     const empty = { entries: [], total: 0 }
-    assert.equal(
-      witnessOf(get(ADMIN, path, empty), refused(VIEWER), get(ACTOR, path, empty)),
-      null,
-    )
+    assert.equal(witnessOf(get(ADMIN, path, empty), refused(VIEWER), get(ACTOR, path, empty)), null)
     const mine = { entries: [{ title: 'Lunch menu' }] }
     assert.equal(
       witnessOf(
