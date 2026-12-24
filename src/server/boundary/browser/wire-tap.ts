@@ -45,7 +45,7 @@ import {
   brokerBodyFieldsOf, browserForwardedHeaders, isImmutableCacheControl, isStaticResourceType, tappedBodyOf, tappedBodyText,
   variesOnCredentials, type TappedBody, type TappedBodySource,
 } from './wire-tap-resource-types.ts'
-import { alignSeedCookieDomain, toPlaywrightSeedCookie } from './session-seed.ts'
+import { toPlaywrightSeedCookie } from './session-seed.ts'
 import {
   admitCutResponse, admitVisitSecrets, BrowserResponseTruncated, pageResponseOf, type PageResponse, type RawUpstreamResponse,
 } from './wire-tap-page-response.ts'
@@ -340,7 +340,7 @@ async function mirrorJarCookies(
     if (cookies.length === 0 || !context.addCookies) return
     const mirrored = cookies.filter(c => c.value && c.value.length >= 6)
     admitVisitSecrets(site.secrets, mirrored.map(c => ({ value: c.value, placeholder: `[redacted:cookie:${c.name}]` })))
-    const seeded = cookies.flatMap(cookie => toPlaywrightSeedCookie({ ...alignSeedCookieDomain(cookie, origin), httpOnly: false }, origin) ?? [])
+    const seeded = cookies.flatMap(cookie => toPlaywrightSeedCookie({ ...cookie, httpOnly: false }, origin) ?? [])
     if (seeded.length) await context.addCookies(seeded)
   } catch {
     // Best-effort mirroring: a cookie that Playwright rejects must never fail a visit.

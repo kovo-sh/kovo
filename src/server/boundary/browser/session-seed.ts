@@ -5,10 +5,10 @@
  *   pooled context created with a pre-refresh token / pre-rotation auth epoch is retired instead of reused.
  * - Cookie normalization for Playwright `context.addCookies`: epoch-ms `expires` -> Unix seconds,
  *   `SameSite=None` without `Secure` repaired (Chromium otherwise rejects the WHOLE batch): marked `Secure` on a
- *   trustworthy origin (`https:` / loopback), downgraded to `Lax` elsewhere, and vault
- *   domain cookies (leading `.` stripped) re-dotted only for strict subdomains of the cookie domain.
+ *   trustworthy origin (`https:` / loopback), downgraded to `Lax` elsewhere. A cookie's recorded domain is
+ *   seeded as is: a leading `.` is a `Domain` cookie, a bare host a host-only one.
  */
-import { isIpLiteralHost } from '../../public-suffix.ts'
+import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 import type { BrowserSeedCookie, BrowserSessionBundle } from './scoped-browser.ts'
 
@@ -63,38 +63,13 @@ export function filterCookiesForOrigin(
   } catch {
     return []
   }
-  const targetHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
   const trustworthy = isTrustworthyCookieOrigin(parsed)
-  const targetIsIp = isIpLiteralHost(targetHost)
-
-  return cookies.filter(cookie => {
-    if (!cookie.name || !cookie.domain) return false
-    if (cookie.secure && !trustworthy) return false
-    const rawDomain = cookie.domain.trim().toLowerCase().replace(/^\[|\]$/g, '')
-    if (!rawDomain) return false
-    if (rawDomain.startsWith('.')) {
-      const base = rawDomain.slice(1)
-      if (!base || targetIsIp || isIpLiteralHost(base)) {
-        return targetHost === base
-      }
-      return targetHost === base || targetHost.endsWith(`.${base}`)
-    }
-    return targetHost === rawDomain
-  })
-}
-
-/**
- * Vault cookie records store domains without the leading dot and apply them to subdomains. When the
- * target host is a strict subdomain of such a domain, restore the dot so Playwright treats it as a
- * domain cookie; an exact-host match stays host-only so it never leaks to unrelated sibling subdomains.
- */
-export function alignSeedCookieDomain<T extends { domain: string }>(cookie: T, origin: string): T {
-  const domain = cookie.domain.trim().toLowerCase()
-  if (!domain || domain.startsWith('.')) return cookie
-  let host: string
-  try { host = new URL(origin).hostname.toLowerCase().replace(/^\[|\]$/g, '') } catch { return cookie }
-  if (host === domain || isIpLiteralHost(host) || isIpLiteralHost(domain) || !domain.includes('.')) return cookie
-  return host.endsWith(`.${domain}`) ? { ...cookie, domain: `.${domain}` } : cookie
+  return cookies.filter(
+    cookie =>
+      cookie.name !== '' &&
+      !(cookie.secure && !trustworthy) &&
+      recordedCookieAdmitsHost(cookie.domain.trim(), parsed.hostname),
+  )
 }
 
 /**

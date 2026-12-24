@@ -27,6 +27,7 @@ import {
 } from './browser-login-session.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type { MintedPersonaSession } from '../custody/vault.ts'
+import { cookieAppliesToOrigin } from '../custody/vault-bundle.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import { openLabVendorRelay } from '../browser/lab-vendor-relay.ts'
 import type { LabVendorRelay } from '../browser/lab-vendor-relay.ts'
@@ -53,6 +54,7 @@ import { isLabCredentialOrigin, resolveAuthOriginPolicy } from './auth-origin-po
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
 import type { SignInPass } from './issued-session-custody.ts'
+import { attestIssuedSameSite } from './issued-same-site.ts'
 import { issuedSessionHeaders } from './issued-session-headers.ts'
 import {
   candidateHeaders,
@@ -183,6 +185,14 @@ export async function browserLoginStrategy(
   }
   const emailField = loginFieldSelector(config.emailField, LOGIN_AFFORDANCES.identifier)
   const passwordField = loginFieldSelector(config.passwordField, LOGIN_AFFORDANCES.password)
+  // A signed-in page may keep a hidden password input (a change-password dialog); a sign-in form that hid its password
+  // input again still renders its identifier.
+  const signInFormRendered = async (p: PlaywrightFormPage): Promise<boolean> => {
+    const passwords = p.locator(passwordField.selector)
+    if ((await passwords.count()) === 0) return false
+    if ((await passwords.filter({ visible: true }).count()) > 0) return true
+    return (await p.locator(emailField.selector).filter({ visible: true }).count()) > 0
+  }
   // The step a failure happens on (set as each step starts) and the sign-in page's status (`SignInObservation`).
   let step: SignInStep = 'open_sign_in'
   let navStatus: number | null = null
@@ -407,13 +417,10 @@ export async function browserLoginStrategy(
     const limited = signInRateLimit({ exchanges: seen.exchanges, typed, responderOf })
     if (limited?.stoppedSignIn)
       throw new PersonaRateLimitedError(limited.message, limited.retryAfterSec)
-    // Structural completion check (vendor-agnostic): still on the login origin with a password field rendered means
+    // Structural completion check (vendor-agnostic): still on the login origin with the sign-in form rendered means
     // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
     const finalUrl = page.url()
-    if (
-      new URL(finalUrl).origin === loginTarget.url.origin &&
-      (await page.locator(passwordSelector).first().count()) > 0
-    ) {
+    if (new URL(finalUrl).origin === loginTarget.url.origin && (await signInFormRendered(page))) {
       await assertNoDroppedSecureCookie()
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
@@ -423,7 +430,14 @@ export async function browserLoginStrategy(
       )
     }
 
-    const cookieRecords = personaCookieRecords(await context.cookies([...persona.originAllowlist]))
+    // Every path's cookies: a `urls` argument would also path-match and drop `Path=/app` ones. Identity-provider
+    // cookies stay out, so they never pass for this app's session.
+    const cookieRecords = personaCookieRecords(await context.cookies()).filter(cookie =>
+      persona.originAllowlist.some(entry => {
+        const origin = URL.parse(entry)
+        return origin !== null && cookieAppliesToOrigin(cookie, origin)
+      }),
+    )
     const candidates = candidatesIn(seen.exchanges)
     const settled = await settleSessionHeaders({
       ...{ deps, persona: persona.handle, identifier: email, candidates, pass, signal, tenantId },
@@ -483,7 +497,8 @@ export async function browserLoginStrategy(
       }),
     )
     const session = browserLoginSession({
-      ...{ settled, cookies: cookieRecords, bearers: loginBearers, storageTokens, storageByOrigin },
+      ...{ settled, bearers: loginBearers, storageTokens, storageByOrigin },
+      cookies: attestIssuedSameSite(cookieRecords, capture.exchanges, []),
       interceptedBearers: observer.snapshot().interceptedBearers,
       allowlist: persona.originAllowlist,
       fallbackOrigin: loginTarget.url.origin,
