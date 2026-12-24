@@ -255,6 +255,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
       if (control?.kind === 'recorded' && control.ex.exchangeId === probe.ex.exchangeId)
         throw misuse('control and probe are the same exchange')
       // An `after` thunk runs now, after the recorded probe; it is attributed (or refused) before any slot binds.
+      if (after?.kind === 'thunk') await deps.diff.gate(() => deps.diff.afterProbe(probe.ex))
       const afterEx =
         after === null
           ? null

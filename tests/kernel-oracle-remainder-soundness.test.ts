@@ -367,10 +367,22 @@ test('signed-URL unauth_write_mint: probe-only query api_key / x-api-key rejects
     assert.equal(v.confirmed, false, label)
     assert.equal(v.rejectedBy, 'signed_url_control_request_plane_mismatch', label)
   }
-  // A transport-plane header difference is not a credential carrier (handler-selecting Accept stays equal: c60-6970849678).
-  const transport = mintPair(
+  // c60-9e0b6c170a: every non-exempt header binds, so a probe-only User-Agent rejects (a bot / login gate may have
+  // answered the control); the same User-Agent on both arms plus Date / Content-Length drift still confirms.
+  const uaDrift = mintPair(
     { requestHeaders: { 'user-agent': 'probe/1', accept: '*/*' } },
     { requestHeaders: { accept: '*/*' } },
+  )
+  assert.equal(uaDrift.rejectedBy, 'signed_url_control_request_plane_mismatch')
+  const transport = mintPair(
+    { requestHeaders: { 'user-agent': 'probe/1', accept: '*/*', 'content-length': '27' } },
+    {
+      requestHeaders: {
+        'User-Agent': 'probe/1',
+        accept: '*/*',
+        date: 'Mon, 21 Dec 2026 10:00:00 GMT',
+      },
+    },
   )
   assert.equal(transport.confirmed, true, transport.reason)
 })

@@ -14,8 +14,8 @@
  *     starts cleanly again (pause / resume).
  *   - Frozen forkability: the run's `S_0` attestation (`lab-s0-forkability.ts`) runs once its universe started and before
  *     any fork launches, single-flight on the run's lifetime. An attested value lives in the ledger both routers share,
- *     not in a run: `disposeRun`, `disposeAll` and a resume keep it, and only the end of the run (`run-disposers.ts`)
- *     drops it. Whichever router attests a run first settles it for the other.
+ *     not in a run: `disposeRun` and `disposeAll` keep it; the end of the run (`run-disposers.ts`) or another boot of
+ *     its lab drops it. Whichever router attests a run first settles it for the other.
  *     `permanently_unforkable` answers every later call without starting anything. An `unsettled` one freezes nothing:
  *     its caller gets the fault and the next caller asks again (a start it refused is dropped and started again, and so
  *     is one whose primary was replaced since: `fork_primary_drifted`). A reading is frozen for the origin it was
@@ -56,6 +56,7 @@ import type {
   S0Finding,
   S0Ledger,
   S0Reading,
+  UnsettledFinding,
 } from './lab-s0-forkability.ts'
 import type {
   LaunchedFork,
@@ -158,6 +159,12 @@ type RunEntry<S extends LabForkStarted, K> =
       readonly refusal: LabForkCheckoutRefusal
     }
 
+/** What the run's current origin names. */
+type CurrentTarget =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'named'; readonly origin: string }
+  | { readonly kind: 'nameless'; readonly finding: UnsettledFinding }
+
 const REFILL_ENABLED = { kind: 'enabled' } as const
 const READY = { kind: 'ready' } as const
 const ABORTED = { kind: 'aborted' } as const
@@ -206,12 +213,14 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
    */
   async forkability(runId: string, signal: AbortSignal): Promise<S0Reading> {
     signal.throwIfAborted()
-    const frozen = this.#frozen(runId)
-    if (frozen !== undefined) return frozen
-    const entry = this.#runs.get(runId)
-    if (entry?.kind === 'disposing')
-      return unsettled(entry.refusal.reason, `run ${runId} is being disposed`)
+    const target = this.#targetOf(runId)
+    if (target.kind === 'nameless') return target.finding
     try {
+      const frozen = this.#frozen(runId)
+      if (frozen !== undefined) return frozen
+      const entry = this.#runs.get(runId)
+      if (entry?.kind === 'disposing')
+        return unsettled(entry.refusal.reason, `run ${runId} is being disposed`)
       return await untilAborted(this.#attest(runId, this.#ensureRun(runId)), signal)
     } catch (error) {
       signal.throwIfAborted()
@@ -219,10 +228,29 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     }
   }
 
-  /** The canonical origin of the run's current target, if it has one. */
-  #originOf(runId: string): string | undefined {
+  /** The run's current target; an origin that names none (`nameless`) is a fault of every call, never a rejection. */
+  #targetOf(runId: string): CurrentTarget {
     const origin = this.#engine.originOf(runId)
-    return origin === undefined ? undefined : canonicalOrigin(origin)
+    if (origin === undefined) return { kind: 'none' }
+    try {
+      return { kind: 'named', origin: canonicalOrigin(origin) }
+    } catch (error) {
+      return { kind: 'nameless', finding: unsettled('not_started', errDetail(error)) }
+    }
+  }
+
+  /** The canonical origin of the run's current target, if it has one that names it. */
+  #originOf(runId: string): string | undefined {
+    const target = this.#targetOf(runId)
+    return target.kind === 'named' ? target.origin : undefined
+  }
+
+  /** Why no fork can be asked for now, whatever the run does: its origin names no target, or its target is unforkable. */
+  #refusal(runId: string): LabForkUnavailable | null {
+    const target = this.#targetOf(runId)
+    return target.kind === 'nameless'
+      ? { kind: 'unavailable', reason: target.finding.fault }
+      : this.#standing(runId)
   }
 
   /** The reading frozen for the run's current target, if any. */
@@ -399,8 +427,8 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
    */
   async prewarm(runId: string, standbySignal: AbortSignal): Promise<LabForkPrewarmOutcome> {
     if (standbySignal.aborted) return ABORTED
-    const standing = this.#standing(runId)
-    if (standing !== null) return standing
+    const refusal = this.#refusal(runId)
+    if (refusal !== null) return refusal
     const entry = this.#runs.get(runId)
     if (entry?.kind === 'disposing') return entry.refusal
     const run = this.#ensureRun(runId)
@@ -447,8 +475,8 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
   }
 
   async fork(runId: string, signal: AbortSignal): Promise<LabForkOutcome> {
-    const standing = this.#standing(runId)
-    if (standing !== null) return standing
+    const refusal = this.#refusal(runId)
+    if (refusal !== null) return refusal
     const entry = this.#runs.get(runId)
     if (entry?.kind === 'disposing') return entry.refusal
     const run = this.#ensureRun(runId)

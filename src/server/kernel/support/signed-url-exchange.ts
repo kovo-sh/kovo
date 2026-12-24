@@ -325,30 +325,50 @@ export function requestPlaneParityGap(
 }
 
 /**
- * Handler / virtual-host selecting request headers (`isTransportHeaderKey` members that still route or re-shape a request):
- * `Host` picks the virtual host, `Accept` / `Accept-Language` the negotiated handler or locale, `Content-Type` the body
- * parser. `requestPlaneParityGap` drops them as transport noise, so the `unauth_write_mint` negative control binds them
- * separately (c60-6970849678, mirroring the tenancy `sameRequestPlane` raw-header binding): a 401 from another vhost or
- * handler says nothing about the probe's route.
+ * Request headers exempt from the `unauth_write_mint` raw header parity (c60-9e0b6c170a): the credential carriers
+ * `isUnauthenticatedExchange` already screens on both arms, and the derived / volatile transport fields a client or the
+ * host rotates per request (`Date`, `Content-Length` (the bodies are already bound), W3C trace context, host-injected
+ * `x-kovo-*`). Every OTHER header — `Host`, `Accept*`, `Content-Type`, `User-Agent`, custom app headers — can select a
+ * handler, vhost or bot/login gate, so it must match byte-for-byte. (`requestPlaneParityGap`, run first, still binds the
+ * non-transport members of this set; this list only keeps them out of the raw-header comparison.)
  */
-// @syntactic-regex: rfc RFC 9110 §7.2 Host, §12.5.1 Accept, §12.5.4 Accept-Language, §8.3 Content-Type field names
-const HANDLER_SELECTING_HEADERS = ['host', 'accept', 'accept-language', 'content-type'] as const
+// @syntactic-regex: rfc RFC 9110 §11.6.2 Authorization, §11.7.2 Proxy-Authorization, §6.6.1 Date, §8.6 Content-Length; RFC 6265 Cookie; W3C Trace Context
+const PARITY_EXEMPT_HEADERS: ReadonlySet<string> = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'date',
+  'content-length',
+  'traceparent',
+  'tracestate',
+])
+const isParityExemptHeader = (name: string): boolean =>
+  PARITY_EXEMPT_HEADERS.has(name) || name.startsWith('x-kovo-')
 
 /**
- * The first handler-selecting header whose raw wire values (every case-variant field, trimmed, in wire order; `''` when
- * absent) differ between the two arms, or `null` when they agree byte-for-byte. Absent vs present always differs.
+ * The first (sorted lower-cased name) non-exempt request header whose raw wire values (every case-variant field,
+ * trimmed, in wire order; `[]` when absent) differ between the two arms, or `null` when every non-exempt header agrees
+ * byte-for-byte. Absent vs present always differs. Replaces the closed handler-selecting name list (c60-6970849678):
+ * a 401 control sent with another `User-Agent` (or any other header) may have hit a bot / login gate the probe skipped.
  */
-export function handlerHeaderParityGap(
+export function rawHeaderParityGap(
   control: SignedUrlMintExchange,
   probe: SignedUrlMintExchange,
-): (typeof HANDLER_SELECTING_HEADERS)[number] | null {
+): string | null {
+  const names = (ex: SignedUrlMintExchange): string[] =>
+    Object.keys(ex.requestHeaders ?? {}).map(k => k.trim().toLowerCase())
   const raw = (ex: SignedUrlMintExchange, name: string): string =>
     JSON.stringify(
       Object.entries(ex.requestHeaders ?? {})
         .filter(([k]) => k.trim().toLowerCase() === name)
         .map(([, v]) => String(v).trim()),
     )
-  return HANDLER_SELECTING_HEADERS.find(h => raw(control, h) !== raw(probe, h)) ?? null
+  return (
+    [...new Set([...names(control), ...names(probe)])]
+      .filter(n => !isParityExemptHeader(n))
+      .sort()
+      .find(h => raw(control, h) !== raw(probe, h)) ?? null
+  )
 }
 
 export function normalizedPersonaHandle(value: string | null | undefined): string | null {

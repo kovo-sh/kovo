@@ -17,8 +17,6 @@ import type {
 } from './request-admission-types.ts'
 import type { MultipartBodyPart } from './approval-judge.ts'
 import { MAX_KEYWORD_SCAN_CHARS } from './approval-judge-request-shape.ts'
-import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
-import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { hasDestructiveActionToken } from '../../approval-pattern.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { jsonRpcCallMethods } from '../../protocol/codecs/jsonrpc-ws.ts'
@@ -106,21 +104,22 @@ export function inspectJsonRpcPayloadWith(
 }
 
 /**
- * True when the body carries an executable GraphQL document per the single spec parser: a raw `application/graphql`
- * document, or a JSON `{ query }` envelope / batch. The URL path is never consulted (labels only; always state-changing).
+ * True when the protocol codec decodes the whole request (URL carriers + headers + body) as GraphQL. A label only: every
+ * caller is already state-changing, and an over-cap body is a structural mutation that is never decoded.
  */
-function carriesGraphqlDocument(body: string | null | undefined, mediaType: string): boolean {
-  const trimmed = (body ?? '').trim()
-  if (!trimmed || trimmed.length > MAX_KEYWORD_SCAN_CHARS) return false
-  if (mediaType === 'application/graphql') return parseGraphqlExecutableDocument(trimmed, null).ok
-  const parsed = safeJsonParse<unknown>(trimmed, null)
-  return (Array.isArray(parsed) ? parsed : [parsed]).some(
-    item =>
-      typeof item === 'object' &&
-      item !== null &&
-      typeof (item as { query?: unknown }).query === 'string' &&
-      parseGraphqlExecutableDocument((item as { query: string }).query, null).ok,
-  )
+function carriesGraphqlOperation(input: {
+  pathAndQuery: string
+  body?: string | null | undefined
+  headers?: HeaderBag
+}): boolean {
+  if ((input.body?.length ?? 0) > MAX_KEYWORD_SCAN_CHARS) return false
+  const { transport } = decodeProtocolRequest({
+    method: 'POST',
+    path: input.pathAndQuery,
+    headers: input.headers ?? undefined,
+    body: input.body ?? undefined,
+  })
+  return transport === 'graphql'
 }
 
 export function classifyRequestMutationWith(
@@ -244,7 +243,7 @@ export function classifyRequestMutationWith(
     }
   }
 
-  if (method === 'POST' && carriesGraphqlDocument(input.body, representation.mediaType)) {
+  if (method === 'POST' && carriesGraphqlOperation(input)) {
     return {
       kind: 'graphql_mutation_or_unverified',
       ...overrideMeta,

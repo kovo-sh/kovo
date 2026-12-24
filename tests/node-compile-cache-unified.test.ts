@@ -7,7 +7,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +25,7 @@ import {
   nodeCompileCacheShellLines,
 } from '../scripts/lib/node-compile-cache.mts'
 import { remoteGateCacheLines } from '../scripts/lib/pool-remote-run.mts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 const { REMOTE_COMPILE_CACHE } = (await import('../scripts/pool-scheduler.mjs' as string)) as {
   REMOTE_COMPILE_CACHE: string
 }
@@ -82,4 +92,59 @@ test('opt-out, explicit dir and an unwritable home keep their semantics', t => {
   const res = ensureNodeCompileCacheEnv({ HOME: home })
   assert.equal(res.status.kind, 'unwritable')
   assert.equal(res.env.NODE_COMPILE_CACHE, undefined)
+})
+
+test('run-fast-tests.sh prunes a large backlog oldest-first in batched rm calls, never one fork per file', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'ncc-prune-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const cache = join(root, 'cache')
+  const entries = join(cache, 'v26')
+  const bin = join(root, 'bin')
+  const suites = join(root, 'tests')
+  const rmLog = join(root, 'rm.log')
+  for (const d of [entries, bin, suites]) mkdirSync(d, { recursive: true })
+  // 512 entries of 4 KiB = twice the 1 MiB cap; entry i was last read at second i, so low names are the LRU victims.
+  const names = Array.from({ length: 512 }, (_, i) => i.toString(16).padStart(8, '0'))
+  names.forEach((name, i) => {
+    writeFileSync(join(entries, name), Buffer.alloc(4096, 1))
+    utimesSync(join(entries, name), 1_000_000 + i, 1_000_000 + i)
+  })
+  writeFileSync(
+    join(suites, 'one.test.ts'),
+    "import { test } from 'node:test'\ntest('ok', () => {})\n",
+  )
+  const quarantine = join(root, 'q.json')
+  writeFileSync(quarantine, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
+  // PATH shim: logs the cache entries each real `rm` process was handed (one line per fork).
+  const realRm = execFileSync('sh', ['-c', 'command -v rm'], { encoding: 'utf8' }).trim()
+  const shim = `#!/bin/sh\ncase "$*" in *"$RM_SHIM_DIR"*) echo "$#" >>"$RM_SHIM_LOG";; esac\nexec ${realRm} "$@"\n`
+  writeFileSync(join(bin, 'rm'), shim, { mode: 0o755 })
+  const args = ['--suites-only', '--jobs', '1', '--tests-dir', suites, '--quarantine', quarantine]
+  const res = await spawnAsync(t, 'bash', [join(ROOT, 'scripts/run-fast-tests.sh'), ...args], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+      RM_SHIM_DIR: entries,
+      RM_SHIM_LOG: rmLog,
+      KOVO_CACHE_DIR: join(root, 'kovo-cache'),
+      KOVO_FAST_TEST_TIMINGS: '0',
+      KOVO_FAST_TEST_COMPILE_CACHE: cache,
+      KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB: '1',
+      KOVO_FAST_TEST_COMPILE_CACHE_FLOOR_MB: '0',
+    },
+    signal: t.signal,
+  })
+  assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+  const kept = readdirSync(entries)
+    .filter(n => names.includes(n))
+    .sort()
+  assert.ok(kept.length > 0 && kept.length <= 256, `pruned down to the cap: ${kept.length} kept`)
+  assert.deepEqual(kept, names.slice(-kept.length), 'the least recently read entries went first')
+  const forks = readFileSync(rmLog, 'utf8').trim().split('\n')
+  assert.equal(
+    forks.length,
+    1,
+    `${names.length - kept.length} victims took ${forks.length} rm process(es)`,
+  )
 })

@@ -1,4 +1,4 @@
-// @kernel @fixes c60-79ae91156f
+// @kernel @fixes c60-79ae91156f c60-c0c7d377c8
 /**
  * QA c60-79ae91156f guard suite (< 1s): the kernel read-only GraphQL predicate (`isReadOnlyGraphqlRequest`, and through
  * it `stepReadsState` / `stepMutatesState`) reads the whole wire request through the shared protocol verdict
@@ -6,11 +6,14 @@
  * whose read-only JSON body rides beside a conflicting URL `?query=` / `?extensions=` / `?operationName=` carrier (or a
  * repeated URL `query` key) is never a read: a URL-first server may run the URL document. Clean twins (no URL carrier,
  * an unrelated URL parameter, or a URL `?query=` repeating the body document byte-for-byte) stay reads.
+ * c60-c0c7d377c8: a read verb whose URL carries a GraphQL mutation (`GET /graphql?query=mutation{...}`) is no read, and a raw
+ * `application/graphql` body beside a URL `?extensions=` / `?operationName=` carrier is a carrier conflict.
  * Defensive QA framing: pure in-memory differential verification fixtures only.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import {
   isReadOnlyGraphqlRequest,
   stepMutatesState,
@@ -83,6 +86,59 @@ test('every conflicting URL GraphQL carrier beside a read-only body fails closed
   )
 })
 
+// c60-c0c7d377c8 (kept): a step with no recorded target stays classified by its body. `stepReadsState` has callers of
+// BOTH polarities (e.g. the export-readback veto, where a read is the strict reading), so `false` is no universal
+// fail-closed answer; `tests/hos-restore.test.ts` pins the same body-only reads.
+test('a step with no recorded request target is classified by its body alone', () => {
+  assertRead(post(undefined), true, 'no recorded request target')
+})
+
+test('c60-c0c7d377c8: a read verb carrying a URL GraphQL mutation is no read', () => {
+  for (const method of ['GET', 'HEAD']) {
+    for (const doc of [MUTATION_DOC, 'subscription S { noteChanged { id } }']) {
+      const step: GraphqlStepView = { method, pathAndQuery: `/graphql?query=${enc(doc)}` }
+      assert.equal(stepReadsState(step), false, `${method} ${doc}`)
+      assert.equal(isReadOnlyGraphqlRequest(step), false, `${method} ${doc}`)
+    }
+  }
+  // Clean twins: a URL-carried read query, a plain REST GET, and an unrelated parameter stay reads.
+  assert.equal(
+    stepReadsState({ method: 'GET', pathAndQuery: `/graphql?query=${enc(READ_DOC)}` }),
+    true,
+  )
+  assert.equal(stepReadsState({ method: 'GET', pathAndQuery: '/api/notes/note_1?locale=en' }), true)
+  assert.equal(stepReadsState({ method: 'GET', pathAndQuery: '/graphql' }), true)
+  assert.equal(stepReadsState({ method: 'GET' }), true)
+})
+
+test('c60-c0c7d377c8: raw application/graphql body + URL ?extensions= / ?operationName= is a carrier conflict', () => {
+  const persisted = enc(
+    JSON.stringify({ persistedQuery: { version: 1, sha256Hash: 'b'.repeat(64) } }),
+  )
+  const raw = { requestBody: READ_DOC, requestHeaders: { 'content-type': 'application/graphql' } }
+  for (const [label, path] of [
+    ['URL extensions', `/graphql?extensions=${persisted}`],
+    ['URL operationName', '/graphql?operationName=NoteMeta'],
+    ['URL operationName naming another op', '/graphql?operationName=Other'],
+  ] as const) {
+    const d = decodeProtocolRequest({
+      method: 'POST',
+      path,
+      headers: { 'content-type': 'application/graphql' },
+      body: READ_DOC,
+    })
+    assert.equal(d.isReadOperation, false, `codec: ${label}`)
+    assertRead(post(path, raw), false, label)
+  }
+  // Clean twin: the raw read document with no URL carrier (or an unrelated parameter) stays a read.
+  assertRead(post('/graphql', raw), true, 'raw application/graphql read')
+  assertRead(
+    post('/graphql?locale=en', raw),
+    true,
+    'raw application/graphql read + unrelated param',
+  )
+})
+
 test('clean twins: no conflicting URL carrier keeps the read-only GraphQL POST a read', () => {
   assertRead(post('/graphql'), true, 'no URL carrier')
   assertRead(post('/graphql?locale=en'), true, 'unrelated URL parameter')
@@ -92,7 +148,6 @@ test('clean twins: no conflicting URL carrier keeps the read-only GraphQL POST a
     true,
     'URL operationName repeating the body selector',
   )
-  assertRead(post(undefined), true, 'no recorded request target')
   const rawDoc = { requestBody: READ_DOC, requestHeaders: { 'content-type': 'text/plain' } }
   assertRead(post('/graphql', rawDoc), true, 'raw document read body')
   // The method still decides first: a GET or PUT is never a body-carried GraphQL read.

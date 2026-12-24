@@ -39,6 +39,8 @@ describe('P28-H3 kovo.diff before/after refusal', () => {
     view: recorded => recorded.exchangeId,
     isOwnerCanary: () => false,
     afterControl: async () => void calls.push('afterControl'),
+    observesBeforeProbe: () => true,
+    afterProbe: async () => {},
     record: () => void calls.push('record'),
     crossSite: { kind: 'none' },
   }

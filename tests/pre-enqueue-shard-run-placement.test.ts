@@ -52,6 +52,12 @@ function fakeLib(state: { gateDemand: unknown; leases: { node: string; jobKind: 
       cpuPsi: null,
       verdict: 'clean',
     }),
+    shardForeignLoadCheck: (n: { name: string }) => ({
+      node: n.name,
+      foreignCores: null,
+      withShardPerCore: null,
+      verdict: 'unknown',
+    }),
     withContainerReservations: (nodes: Row[]) => nodes,
     selectShardFloorNode: (nodes: { name: string; host: string }[]) =>
       nodes.length

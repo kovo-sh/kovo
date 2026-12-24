@@ -47,6 +47,10 @@
  * Hook 1: once the `control` phase resolved its attributed exchange, the host's {@link KovoDiffDeps.afterControl} legs
  * run before the first `observe` (a `step_up_bypass` round's anonymous control, `prove-protocol-state-diff-synthesis.ts`).
  *
+ * Hook 1b: once the probe is attributed and bound, {@link KovoDiffDeps.afterProbe} sends a tenancy read's anonymous
+ * control BEFORE the post-probe `observe`, so a `POST` readback never lies between the probe and its control. A proof
+ * the kernel rejected over a non-read pre-probe `observe` is replayed without that one phase (`prove-read-observe.ts`).
+ *
  * `control` is optional: without one, the round's negative controls are the host-synthesized ones alone (anonymous /
  * third-tenant controls armed before the probe, the post-probe anonymous control) and the call returns
  * `control: null`; its `DiffCallRecord.control` is `null`, which auto-settlement never promotes.
@@ -293,6 +297,13 @@ export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScrip
    * the round's host legs that must precede `beforeRead` (`protocolStateDiffAfterControl`; a no-op elsewhere).
    */
   readonly afterControl: (control: RecordedProveExchange) => Promise<void>
+  /** Whether this round runs its owner readback before the probe (`prove-read-observe.ts`: an ablated proof does not). */
+  readonly observesBeforeProbe: () => boolean
+  /**
+   * Hook 1b, awaited between the attributed probe and a post-probe `observe`: the host control that must follow the probe
+   * with no owner request in between (`armPostProbeReadControl`; a no-op elsewhere).
+   */
+  readonly afterProbe: (probe: RecordedProveExchange) => Promise<void>
   /** Cross-site diff arm bridge (`NO_CROSS_SITE_DIFF` in unit harnesses with no cross-site origin). */
   readonly crossSite: DiffCrossSitePort
 }
@@ -514,7 +525,8 @@ export function runDiffReadback(
 
 /** Run one differential's phases in host order (module doc), binding each attributed exchange. */
 export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise<DiffResult> {
-  const { setup, control, before, after, probe } = arms
+  const { setup, control, after, probe } = arms
+  const before = arms.before !== null && deps.observesBeforeProbe() ? arms.before : null
   let setupValue: unknown = undefined
   const call = (fn: ScriptCallback) => () => deps.callScript(fn, [setupValue])
   const runPhase = (...args: Parameters<typeof runDiffPhase>): Promise<DiffPhaseRun> =>
@@ -607,6 +619,7 @@ export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise
     if (claimable !== undefined && claimable !== probeEx) throw misuse(PROBE_NOT_FIRST)
     staged['probe'] = probeEx.exchangeId
     bindStaged()
+    if (after !== null) await deps.afterProbe(probeEx)
     const afterEx = after !== null ? await runObserve('afterRead') : null
     if (afterEx !== null) staged['afterRead'] = afterEx.exchangeId
     bindStaged()

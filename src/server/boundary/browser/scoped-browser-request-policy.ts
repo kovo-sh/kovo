@@ -402,6 +402,7 @@ export function classifyBrowserHttpRequest(input: {
       method,
       pathAndQuery: `${parsed.pathname}${parsed.search}`,
       body: input.body ?? null,
+      ...(input.headers ? { headers: input.headers } : {}),
       redirectHop: true,
     })
     return {

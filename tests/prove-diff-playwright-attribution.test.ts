@@ -178,6 +178,8 @@ function diffOf(state: RoundState) {
     view: recorded => `${recorded.method} ${recorded.path} ${recorded.status}`,
     isOwnerCanary: () => false,
     afterControl: async () => {},
+    observesBeforeProbe: () => true,
+    afterProbe: async () => {},
     record: c => void calls.push(c),
     crossSite: { kind: 'none' },
   })

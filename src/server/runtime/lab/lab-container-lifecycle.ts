@@ -49,6 +49,12 @@ export function isUp(doc: InspectDoc): boolean {
   return state.Running === true && state.Restarting !== true
 }
 
+/** Whether an inspected container ran to its end and succeeded (a migration, an init step): nothing in it runs now. */
+export function isCompleted(doc: InspectDoc): boolean {
+  const { Status, Running, ExitCode, OOMKilled } = asRecord(doc.State)
+  return Status === 'exited' && Running === false && ExitCode === 0 && OOMKilled !== true
+}
+
 /** Inspected container `doc` as a compose service that is up now, or null. */
 export const standingServiceOf = (doc: InspectDoc): AttestedStandingContainer | null =>
   typeof doc.Id === 'string' && doc.Id !== '' && isUp(doc)

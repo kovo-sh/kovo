@@ -1,10 +1,9 @@
 /**
- * GraphQL confirmed-endpoint matching and the read-only operation classifier (over the ONE spec parser in
- * `core/graphql/lexer.ts`), plus APQ extension helpers. Split out of `policy.ts`, which re-exports the public surface.
+ * GraphQL confirmed-endpoint matching and APQ extension helpers. Split out of `policy.ts`, which re-exports the public
+ * surface; read-ness itself is the protocol codec's (`protocol/graphql-document-ops.ts`).
  */
 import { createHash } from 'node:crypto'
 import { ABSOLUTE_URL_RE, canonicalPathAndQuery, normalizeScopeOrigin } from './policy-origins.ts'
-import { parseGraphqlExecutableDocument } from '../graphql/lexer.ts'
 
 // kovo-cap: physical:GRAPHQL_BODY_PARSE_DOS_GUARD — caller-controlled GraphQL body length tokenized per request.
 export const MAX_GRAPHQL_READONLY_BODY_CHARS = 64 * 1024
@@ -62,23 +61,6 @@ export function matchesConfirmedGraphqlEndpoint(
     }
   }
   return false
-}
-
-/**
- * Read-only GraphQL document: it parses under the single spec parser, `operationName` (exactly as sent; `null` when
- * absent) selects a `query`, and NO operation in the document is a mutation/subscription. Malformed, over-budget, SDL,
- * or ambiguous documents (multi-op without `operationName`, unknown name) fail closed. Aliases are ordinary fields.
- */
-export function isStrictReadOnlyGraphqlDocument(
-  source: string,
-  operationName: string | null,
-): boolean {
-  const parsed = parseGraphqlExecutableDocument(source, operationName)
-  return (
-    parsed.ok &&
-    parsed.selected.kind === 'query' &&
-    parsed.operations.every(op => op.type === 'query')
-  )
 }
 
 export interface VerifiedGraphqlOptions {

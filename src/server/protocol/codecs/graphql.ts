@@ -275,13 +275,13 @@ function urlCarrierConflicts(req: ProtocolRequestView, raws: unknown[], merged: 
   const q = req.query.query
   const only = raws.length === 1 && isRecord(raws[0]) ? raws[0] : null
   if (typeof q === 'string' && only?.query !== q) return true
-  if (merged) return false
-  // URL-first servers pick the operation by the URL `?operationName=`: it must repeat the body's own selector.
+  // A URL `?extensions=` (persisted-query hash) beside a body document is a second document carrier.
+  if (typeof req.query.extensions === 'string') return true
+  // URL-first servers pick the operation by the URL `?operationName=`: it must repeat the body's own selector. A raw
+  // `application/graphql` body has no selector of its own (`merged` copied the URL one in), and servers disagree on
+  // whether URL params apply to a POST body at all, so any URL selector beside it fails closed (c60-c0c7d377c8).
   const name = req.query.operationName
-  return (
-    typeof req.query.extensions === 'string' ||
-    (typeof name === 'string' && only?.operationName !== name)
-  )
+  return typeof name === 'string' && (merged || only?.operationName !== name)
 }
 
 const TRUNCATED_PAIR = {

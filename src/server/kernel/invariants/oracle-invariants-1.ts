@@ -1,4 +1,5 @@
 import { isReadOnlyGraphqlPost } from '../../protocol/graphql-document-ops.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
 import {
@@ -398,9 +399,25 @@ export function stepMutatesState(step: GraphqlStepView): boolean {
   return isMutatingMethod(step.method) && !isReadOnlyGraphqlRequest(step)
 }
 
+/**
+ * A read verb whose URL carries a GraphQL document the codec decodes as a non-read operation (`GET
+ * /graphql?query=mutation{...}`, a subscription): servers that execute GET mutations change state, so it is no read
+ * (c60-c0c7d377c8). The codec verdict over the recorded target + headers decides; no target means no URL carrier.
+ */
+function isUrlCarriedGraphqlWrite(step: GraphqlStepView): boolean {
+  if (step.pathAndQuery === undefined) return false
+  const decoded = decodeProtocolRequest({
+    method: (step.method ?? '').toUpperCase(),
+    path: step.pathAndQuery,
+    ...(step.requestHeaders ? { headers: step.requestHeaders } : {}),
+  })
+  return decoded.transport === 'graphql' && !decoded.isReadOperation
+}
+
 /** True when this step reads target state (an explicit read verb or a read-only GraphQL query). */
 export function stepReadsState(step: GraphqlStepView): boolean {
-  return isReadMethod(step.method) || isReadOnlyGraphqlRequest(step)
+  if (isReadMethod(step.method)) return !isUrlCarriedGraphqlWrite(step)
+  return isReadOnlyGraphqlRequest(step)
 }
 
 export const isSuccess = (status: number | null): boolean => outcomeIsOk(foldStatus(status))

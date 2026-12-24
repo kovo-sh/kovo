@@ -23,7 +23,12 @@ import type {
   HostSignableRecord,
   HostTranscriptEntry,
 } from '../../composite-receipt.ts'
-import { isReadMethod, routeFamily, stepReadsState } from '../../oracle-invariants.ts'
+import {
+  isMutatingMethod,
+  isReadMethod,
+  routeFamily,
+  stepReadsState,
+} from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
 import {
   entryRefsEntity,
@@ -44,7 +49,11 @@ import { isProtocolSucceedingEntry, protocolOperationsAgree } from './victim-set
 import { nonCredHeadersMatch, type HeaderPlane } from '../support/request-credentials.ts'
 import { hasDuplicateJsonKeyInRaw, stepRequestBody } from '../support/v8-family-evidence.ts'
 import * as HO from '../support/host-order.ts'
-import { foldStatus, outcomeIsDeniedOrNotFound } from '../support/typed-outcome.ts'
+import {
+  entryIsPostRedirectGet,
+  foldStatus,
+  outcomeIsDeniedOrNotFound,
+} from '../support/typed-outcome.ts'
 import { actorOfEntry } from '../support/hydrate-1.ts'
 import { observedOrAbsent, persistedDeltaOf } from '../support/typed-baseline.ts'
 
@@ -114,8 +123,20 @@ export const edgeTargetEntries = (
     )
 
 /**
+ * S1-RK1 shape only: a `POST` / `PUT` / `PATCH` / `DELETE` write answered by a Post-Redirect-Get (`302` / `303`,
+ * `entryIsPostRedirectGet`: same origin, never a login sink or path canonicalization) or a `500`: it may have committed
+ * without serving a 2xx. It credits nothing alone: `state-witness.ts` admits it as a terminal only through its strict
+ * readback (`nonzero` delta, pre-write baselines, sole writer), and composite-receipt-6 requires that readback.
+ */
+export const isCommittedNonSuccessShape = (e: HydratableEntry): boolean =>
+  isMutatingMethod(e.step.method) &&
+  !stepReadsState(e.step) &&
+  (e.step.status === 500 || entryIsPostRedirectGet(e))
+/**
  * The composite confirmation context's terminal exchange, the one authoritative resolver: the declared
  * `terminalExchangeId`, else the terminal hop's last protocol-succeeding probe (2xx semantic denials never qualify).
+ * S1-RK1: the fallback never resolves a committed non-success write (`isCommittedNonSuccessShape`): only a declared
+ * one, inside its terminal hop and with the strict readback, is admitted (composite-receipt-6).
  */
 export const receiptTerminalExchange = (
   ti: Pick<CompositeProofReceipt['terminalImpact'], 'terminalExchangeId'>,

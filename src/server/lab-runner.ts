@@ -62,19 +62,18 @@ import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo }
 import { createLabNetworkOnSubnetSlot, labServiceNetworkAliases } from './runtime/lab/lab-proxy-container-args.ts'
 import { LabRunWireSensors } from './runtime/lab/lab-run-wire-sensors.ts'
 import { labForkRelayImage } from './runtime/lab/lab-fork-pg-route.ts'
-import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
-import type { LabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
+import { bindLabProxyEgressSink, type LabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
 import type { LabExtPlaneCaptures, LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
-import { LabForkRouter, labForkTemplateOf } from './runtime/lab/lab-fork-router.ts'
+import { LabForkRouter, type LabForkPort } from './runtime/lab/lab-fork-router.ts'
 import { discoverLabForkLiveDbs } from './runtime/lab/lab-fork-universe-discovery.ts'
 import { LabAttachForkRouter, discoverAttachLiveDbs, labSensorContainers, type LabRunAttachScope } from './runtime/lab/lab-attach-fork.ts'
 import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
 import { S0Ledger } from './runtime/lab/lab-s0-forkability.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
 import { noLabForkPort } from './runtime/lab/lab-no-lab-fork-port.ts'
-import type { LabForkPort, LabForkPrimaryLaunch } from './runtime/lab/lab-fork-router.ts'
+import { labForkTemplateOf, newLabLaunchProfile, recordLabServiceLaunch, type LabLaunchProfile } from './runtime/lab/lab-launch-profile.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
   LAB_HEALTH_PATH_CANDIDATES,
@@ -165,15 +164,7 @@ export {
 
 export class LabRunner extends LabRunnerBase {
   /** Per-run launch profile (FS sentinels + `t=0` boot origins on every service); reused by patch rebuilds. */
-  private readonly launchProfiles = new Map<
-    string,
-    {
-      fsSentinelMount?: LabFsSentinelMount
-      bootOrigins: ReadonlyMap<string, string>
-      primaryData: LabPrimaryData
-      primaryLaunch: LabForkPrimaryLaunch
-    }
-  >()
+  protected readonly launchProfiles = new Map<string, LabLaunchProfile>()
 
   /** Host view of the run's out-of-root FS sentinels (`ctx.prove.fileBoundary`); undefined when none was minted. */
   fsSentinelFor(runId: string): LabFsSentinelHostView | undefined {
@@ -247,9 +238,7 @@ export class LabRunner extends LabRunnerBase {
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {
     if (!this.launchProfiles.has(runId)) {
-      this.launchProfiles.set(runId, {
-        fsSentinelMount, bootOrigins: new Map(), primaryData: { kind: 'none' }, primaryLaunch: { kind: 'none' },
-      })
+      this.launchProfiles.set(runId, newLabLaunchProfile({ fsSentinelMount, bootOrigins: new Map() }))
     }
   }
 
@@ -277,7 +266,7 @@ export class LabRunner extends LabRunnerBase {
 
   /** Per-run fork universes (isolated primary + DB fork behind the run's proxy `fork.sock`); torn down on stop/stopAll. */
   private readonly forkExec: DbPlantExecutor = { run: (argv, signal) => this.docker([...argv], signal) }
-  /** Each run's one frozen `S_0`, whichever of the two routers attests it. */
+  /** Each boot's one frozen `S_0`, whichever of the two routers attests it. */
   private readonly s0 = new S0Ledger()
   private readonly forks = new LabForkRouter({
     docker: this.docker, s0: this.s0,
@@ -287,8 +276,7 @@ export class LabRunner extends LabRunnerBase {
     supervisor: this.supervisor,
     universe: this.universePort,
     templateFor: runId => labForkTemplateOf({
-      launch: this.launchProfiles.get(runId)?.primaryLaunch,
-      primaryData: this.primaryDataOf(runId),
+      profile: this.launchProfiles.get(runId),
       target: this.getTarget(runId),
       proxyDir: this.supervisor.getActiveRun(runId)?.proxyDir,
       healthTimeoutMs: this.supervisor.getActiveRun(runId)?.labConfig.healthTimeoutMs ?? LAB_COLD_BOOT_DISCOVERY_MAX_MS,
@@ -383,6 +371,7 @@ export class LabRunner extends LabRunnerBase {
   protected async launchServiceContainer(params: LaunchLabServiceParams): Promise<LaunchedLabService> {
     const { runId, networkName, sanitizedRepoDir, service, labConfig, isPrimary, storage, signal } = params
     const profile = this.launchProfiles.get(runId)
+    if (!profile) throw new Error(`Lab run ${runId} has no launch profile to launch service ${service.name} from.`)
     const shortId = createHash('sha256').update(`${runId}:${service.name}:${randomUUID()}`).digest('hex').slice(0, 10)
     const safeSvc = service.name.replace(/[^a-z0-9_-]/g, '').slice(0, 20) || 'svc'
     const containerName = `kovo-lab-${safeSvc}-${shortId}`
@@ -393,7 +382,7 @@ export class LabRunner extends LabRunnerBase {
     // Boot env resolves (or fails closed) before any image build, so a refused slot never leaves a built image.
     const mergedEnv = resolveLabBootEnv(
       { ...(isPrimary ? labConfig.env : undefined), ...(service.env ?? {}) },
-      profile?.bootOrigins ?? new Map(),
+      profile.bootOrigins,
     )
     const imageTag = assertSafeLabImageReference(`kovo-lab-img-${safeSvc}-${shortId}:local`, `lab build "${service.name}"`)
     const buildTimeoutMs = labConfig.buildTimeoutMs ?? DEFAULT_LAB_BUILD_TIMEOUT_MS
@@ -417,7 +406,7 @@ export class LabRunner extends LabRunnerBase {
       const extraInternalEnv: Record<string, string> = {}
       let overlay: LabWritableOverlay | null = null
       // A patch swap of the primary mounts the volume rebuildWithPatch re-pointed it at (a fresh baseline clone).
-      const carried = isPrimary && profile?.primaryData.kind === 'volume' ? profile.primaryData : undefined
+      const carried = isPrimary && profile.primaryData.kind === 'volume' ? profile.primaryData : undefined
       if (dbKind) {
         const volumeNonce = carried?.volumeNonce ?? randomBytes(4).toString('hex')
         overlay = buildWritableDataOverlay({
@@ -430,7 +419,7 @@ export class LabRunner extends LabRunnerBase {
         })
         mountArgs.push(...overlay.mountArgs)
         Object.assign(extraInternalEnv, overlay.env)
-        if (isPrimary && profile) {
+        if (isPrimary) {
           profile.primaryData = overlay.volumeName
             ? {
               kind: 'volume',
@@ -459,7 +448,7 @@ export class LabRunner extends LabRunnerBase {
       const overlayTargets = overlay ? [overlay.dataDir] : []
       mountArgs.push(...await provisionLabNamedVolumes(this.docker, { runId, service, containerUser, overlayTargets, volumes, signal }))
 
-      if (profile?.fsSentinelMount) mountArgs.push(...buildLabFsSentinelMountArgs(profile.fsSentinelMount)) // on every service
+      if (profile.fsSentinelMount) mountArgs.push(...buildLabFsSentinelMountArgs(profile.fsSentinelMount)) // on every service
 
       const dbDefaultPort = dbKind ? defaultLabDatabasePort(dbKind) : undefined
       const internalPort = service.internalPort
@@ -514,10 +503,8 @@ export class LabRunner extends LabRunnerBase {
         port: internalPort, upstreamContainer: containerName, ownerLabels: this.supervisor.ownerExtraLabels(), signal,
         onContainerNamed: name => { writeAheadLabContainer(this.supervisor, runId, name); sensorContainers.push(name) },
       })
-      if (isPrimary && profile) {
-        profile.primaryLaunch = { kind: 'launched', runArgs: runInput, container: { name: containerName, id: containerId } }
-      }
-      return { containerName, containerId, containerIp: rawIp, imageName, builtImage, volumes }
+      recordLabServiceLaunch(profile, runInput, { name: containerName, id: containerId }, isPrimary)
+      return { containerName, containerId, containerIp: rawIp, imageName, builtImage, volumes, dbKind }
     } catch (err) {
       // A boot failure after `docker run` folds the container State in BEFORE the container is reaped.
       const failure = named && !signal?.aborted ? await withLabContainerExitDiagnostics(this.docker, containerName, err) : err
@@ -597,12 +584,10 @@ export class LabRunner extends LabRunnerBase {
       const origin = `http://127.0.0.1:${proxy.port}`
       const baseUrls: Record<string, string> = Object.assign(Object.create(null), { [primaryService.name]: origin, primary: origin })
 
-      this.launchProfiles.set(params.runId, {
-        ...(params.fsSentinelMount ? { fsSentinelMount: params.fsSentinelMount } : {}),
-        bootOrigins: new Map(Object.entries(baseUrls)),
-        primaryData: { kind: 'none' },
-        primaryLaunch: { kind: 'none' },
-      })
+      this.s0.forget(params.runId) // another boot is another target, even on a reused port
+      this.launchProfiles.set(params.runId, newLabLaunchProfile({
+        fsSentinelMount: params.fsSentinelMount, bootOrigins: new Map(Object.entries(baseUrls)),
+      }))
       const subnetSlot = await createLabNetworkOnSubnetSlot({
         docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length,
         extraLabelArgs: [], signal: params.signal,
@@ -637,7 +622,7 @@ export class LabRunner extends LabRunnerBase {
         containerIds.push(launched.containerId)
         volumes.push(...launched.volumes)
         if (launched.builtImage) builtImages.push(launched.imageName)
-        const sidecarKind = detectLabDatabaseKind({ image: sidecar.image, env: sidecar.env })
+        const sidecarKind = launched.dbKind // as launched: the port wait and the launch never disagree
         const sidecarPort = sidecar.internalPort ?? defaultLabDatabasePort(sidecarKind ?? 'sqlite')
         if (sidecarPort) {
           if (!sidecarKind) baseUrls[sidecar.name] = `http://${sidecar.name}:${sidecarPort}`
