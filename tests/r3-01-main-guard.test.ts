@@ -394,7 +394,8 @@ test('R3-01.4: check-tsc-budget parses extendedDiagnostics, enforces ceilings, a
   // No size row: the real CLI fails closed even though memory and time are fine.
   const unsizedFile = join(dir, 'unsized.txt')
   writeFileSync(unsizedFile, sampleDiag.replace(/^Lines:.*\n/m, ''))
-  const cliUnsized = spawnSync(process.execPath, [CHECK_TSC_BUDGET_TS, '--from-file', unsizedFile, '--checkers', '25'], { encoding: 'utf8' })
+  const unsizedArgs = [CHECK_TSC_BUDGET_TS, '--from-file', unsizedFile, '--checkers', '25']
+  const cliUnsized = spawnSync(process.execPath, unsizedArgs, { encoding: 'utf8' })
   assert.equal(cliUnsized.status, 1)
   assert.match(cliUnsized.stderr, /check-tsc-budget: FAIL — missing program size: no "Lines: <N>" line/)
 

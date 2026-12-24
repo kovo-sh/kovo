@@ -34,7 +34,10 @@ function probe(name: string, replayExit: number): MainAloneVerdict {
     writeFileSync(join(repo, rel), text)
   }
   write('tsconfig.json', '{}\n')
-  write(TSC_BIN, "process.stdout.write('Files: 1\\nLines: 1000\\nMemory used: 1000K\\nTotal time: 1s\\n')\n")
+  write(
+    TSC_BIN,
+    "process.stdout.write('Files: 1\\nLines: 1000\\nMemory used: 1000K\\nTotal time: 1s\\n')\n",
+  )
   write('node_modules/typescript/package.json', JSON.stringify({ version: '5.0.0' }))
   write(
     'scripts/kernel-manifest.json',
