@@ -357,7 +357,7 @@ export async function jsonLoginStrategy(
     )
     // kovo-cap: physical:CSRF_PREFETCH_BODY_OOM_GUARD — bytes of the CSRF pre-fetch body scanned for a token.
     const csrfText = (await csrfRes.text()).slice(0, 100_000)
-    rejectRateLimitedResponse(csrfRes, 'GET', config.csrfPrefetchUrl)
+    rejectRateLimitedResponse(csrfRes, csrfText, 'GET', config.csrfPrefetchUrl)
     rejectBlockedCredentialResponse(
       csrfRes.status,
       csrfText,
@@ -411,7 +411,7 @@ export async function jsonLoginStrategy(
 
   const rawText = await res.text()
   rejectUnexpectedRedirect(res, 'JSON login')
-  rejectRateLimitedResponse(res, 'POST', loginUrl)
+  rejectRateLimitedResponse(res, rawText, 'POST', loginUrl)
   rejectBlockedCredentialResponse(res.status, rawText, loginUrl, email, deps.mfaAbortMessage)
 
   let body: unknown = null

@@ -43,7 +43,7 @@ function errorObject(body: unknown): Record<string, unknown> | null {
   return isRecord(body.error) ? body.error : body
 }
 
-function parseJson(text: string | undefined): unknown {
+export function parseJson(text: string | undefined): unknown {
   const trimmed = text?.trimStart() ?? ''
   if (trimmed[0] !== '{' && trimmed[0] !== '[') return undefined
   try {
@@ -64,7 +64,7 @@ function identifiersOf(record: Record<string, unknown>): string[] {
   })
 }
 
-function providerWords(body: unknown): { codes: string[]; message: string | null } {
+export function providerWords(body: unknown): { codes: string[]; message: string | null } {
   const error = errorObject(body)
   if (error === null) return { codes: [], message: null }
   const nested = Object.values(error).filter(isRecord)
@@ -73,6 +73,13 @@ function providerWords(body: unknown): { codes: string[]; message: string | null
     (value): value is string => typeof value === 'string' && value.length > 0,
   )
   return { codes, message: message ?? null }
+}
+
+/** The app's or provider's words with every one of `secrets` redacted. */
+export function withoutSecrets(text: string, secrets: readonly string[]): string {
+  return secrets
+    .filter(secret => secret.length > 0)
+    .reduce((out, secret) => out.replaceAll(secret, '[redacted]'), text)
 }
 
 /**
@@ -86,9 +93,7 @@ export function signInErrorResponses(input: {
   readonly secrets: readonly string[]
 }): SignInErrorResponse[] {
   const typed = new Set(input.typed.filter(value => value.length > 0))
-  const secrets = input.secrets.filter(secret => secret.length > 0)
-  const redact = (text: string): string =>
-    secrets.reduce((out, secret) => out.replaceAll(secret, '[redacted]'), text)
+  const redact = (text: string): string => withoutSecrets(text, input.secrets)
   const out: SignInErrorResponse[] = []
   for (const exchange of input.exchanges) {
     if (exchange.status === undefined || exchange.status < 400) continue

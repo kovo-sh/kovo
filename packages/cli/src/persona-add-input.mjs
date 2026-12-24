@@ -45,16 +45,32 @@ export const PROCESS_IO = {
   fetch: (url, init) => fetch(url, init),
 }
 
-/** The same `persona add` the agent ran, with `--secret-prompt`, for the user to run in their own terminal. */
-export function userPromptCommand(ctx, flags, project) {
+/** The arguments of the same `persona add`, without a secret source, quoted for the user's shell. @returns {string} */
+function sameAdd(ctx, flags, project) {
   const parts = ['persona', 'add', '--project', project.projectId]
   for (const name of ['handle', 'kind', 'email', 'username', 'login-url', 'sign-in-via', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
     'verify-path']) {
     if (flags[name] !== undefined) parts.push(`--${name}`, userShellQuote(ctx, String(flags[name])))
   }
   for (const origin of flags.origin ?? []) parts.push('--origin', userShellQuote(ctx, origin))
-  parts.push('--secret-prompt')
-  return userKovoCommand(ctx, parts.join(' ')).command
+  return parts.join(' ')
+}
+
+/** The same `persona add` the agent ran, with `--secret-prompt`, for the user to run in their own terminal. */
+export const userPromptCommand = (ctx, flags, project) =>
+  userKovoCommand(ctx, `${sameAdd(ctx, flags, project)} --secret-prompt`).command
+
+/**
+ * The same `persona add` for an account without a password, which the agent runs itself: the app mails a link or a code to
+ * the lab's mail catcher. None for an account that cannot sign in that way. @param {Record<string, any>} flags
+ * @returns {import('./persona-test-output.mjs').Fix[]}
+ */
+export function mailSignInFixes(ctx, flags, project) {
+  if (flags.kind !== 'login' || flags.email === undefined || flags['sign-in-via'] !== undefined || flags.adapter === 'json') return []
+  return MAIL_SIGN_INS.map(via => ({
+    text: `If the app has no passwords and mails a sign-in ${via === 'mail-link' ? 'link' : 'code'}, run this instead: there is no secret`,
+    command: `kovo ${sameAdd(ctx, flags, project)} --sign-in-via ${via}`,
+  }))
 }
 
 /**
@@ -87,11 +103,7 @@ export async function readSecret(flags, io) {
     return { kind: 'secret', value }
   }
   if (!flags['secret-prompt']) {
-    const mailed = flags.kind === 'login'
-      ? ' If the app has no passwords and mails a sign-in link or code instead, there is nothing to type: run the command again with '
-        + '--sign-in-via mail-link or --sign-in-via mail-code.'
-      : ''
-    return { kind: 'missing', reason: `This persona needs its secret (password, cookie or token).${mailed}` }
+    return { kind: 'missing', reason: 'This persona needs its secret (password, cookie or token).' }
   }
   const read = await io.prompt(PROMPT_LABEL[flags.kind])
   switch (read.kind) {

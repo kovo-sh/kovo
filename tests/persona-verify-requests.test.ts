@@ -122,7 +122,9 @@ test('a POST-only app confirms an account against the identical signed-out reque
     checked.authHint,
   )
   const sent = app.asked.filter(({ path }) => path === info.path)
-  const [signedIn, signedOut] = [sent.at(-2)!, sent.at(-1)!]
+  // The held session, then two signed-out controls.
+  const [signedIn, signedOut, control] = [sent.at(-3)!, sent.at(-2)!, sent.at(-1)!]
+  assert.deepEqual(control, signedOut)
   assert.match(String(signedIn.headers.cookie), /sid=session_ada/)
   assert.equal(signedOut.headers.cookie, undefined)
   const { cookie: _session, ...rest } = signedIn.headers

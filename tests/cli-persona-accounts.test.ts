@@ -391,6 +391,25 @@ test('persona add without a secret source stops with needs_human and the user co
       command,
       `~/.kovo/bin/kovo persona add --project ${PROJECT_ID} --handle dave --kind login --email dave@app-a.test --secret-prompt`,
     )
+    // The lab's mail catcher lets an account without a password sign in too, with nobody typing anything.
+    assert.deepEqual(
+      env.remediation.slice(1).map((fix: { command: string }) => fix.command),
+      ['mail-link', 'mail-code'].map(
+        via =>
+          `kovo persona add --project ${PROJECT_ID} --handle dave --kind login --email dave@app-a.test ` +
+          `--sign-in-via ${via} --json`,
+      ),
+    )
+  }
+  // No mail sign-in for an account that has another way in.
+  for (const flags of [
+    { kind: 'login', email: 'dave@app-a.test', 'sign-in-via': 'form' },
+    { kind: 'login', username: 'dave' },
+    { kind: 'bearer' },
+  ]) {
+    const base = { dir: home, url: fake.url, token: TOKEN, handle: 'dave' }
+    const env = JSON.parse((await add(repo, { ...base, ...flags }, noPrompt)).stdout)
+    assert.deepEqual([env.status, env.remediation.length], ['needs_human', 1], JSON.stringify(flags))
   }
   assert.equal(fake.calls.filter(c => c.name === 'registerPersona').length, 0)
 })

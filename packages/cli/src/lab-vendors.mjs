@@ -300,7 +300,7 @@ function vendorReport(name, spec, uses, use, by) {
  */
 function vendorOptions(v, fakeText) {
   const { label, testKey } = v.spec
-  const command = use => `kovo lab vendor ${v.name} --use ${use}`
+  const command = use => `kovo lab vendor ${v.name} --use ${use} --json`
   /** @type {VendorOption[]} */
   const options = [{ use: 'fake', text: fakeText, command: command('fake') }]
   if (testKey !== null)

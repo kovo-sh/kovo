@@ -11,13 +11,13 @@ import { shellQuote } from './user-command.mjs'
  * @typedef {{ id: string, handle: string, roleLabel: string, tenantRef: string | null, privilege: string | null,
  *   entitlement: PersonaEntitlement | null, authKind: string, adapter: string | null, originAllowlist: string[],
  *   signInWith: 'email' | 'username' | null, accountKey: string | null, verifyPath: string | null,
- *   verifyPost: string | null, signIn: PersonaSignIn }} PersonaView
+ *   verifyPost: string | null, signInVia: string | null, signIn: PersonaSignIn }} PersonaView
  *   `adapter` is the stored login adapter (`browser_session`, `json`, `imported`), null for cookie/bearer/header;
  *   `signInWith` is the name a login persona types into the sign-in field; `accountKey` is a SHA-256 digest of the account
  *   it signs in as (its normalized sign-in email, or its exact username); both are null when the
  *   server holds no sign-in identity for it (cookie, bearer, header and captured-session personas); `verifyPath` is the
  *   path the server checks it on at its first origin, null for the app root; `verifyPost` is the path of the POST saved with it,
- *   which every plain check sends instead (null for none)
+ *   which every plain check sends instead (null for none); `signInVia` is `--sign-in-via` as stored (null for the app's own form)
  * @typedef {{ state: 'untested' } | { state: 'working', path: string, accountKeys: string[] }
  *   | { state: 'failing', outcome: string, path: string, status: number | null }} PersonaSignIn the last `kovo persona test` the server
  *   recorded since the persona was added or edited; `accountKeys` are digests of who it signed in as
@@ -59,6 +59,7 @@ export function personaView(p) {
     ...signInNameOf(p),
     verifyPath: verifyPathOf(p),
     verifyPost: typeof p?.verifyRequest?.path === 'string' ? p.verifyRequest.path : null,
+    signInVia: typeof p?.loginConfig?.signInVia === 'string' ? p.loginConfig.signInVia : null,
     signIn: signInOf(p?.signInCheck),
   }
 }

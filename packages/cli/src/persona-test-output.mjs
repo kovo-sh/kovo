@@ -72,6 +72,12 @@ export function personaTestReport(tested, projectId, reader) {
   const groups = groupsOf(failed)
   const noted = tested.filter(({ note }) => note.message !== '')
   const working = tested.length - failed.length
+  const usedSession = (/** @type {'reused' | 'signed_in'} */ session, /** @type {string} */ lead) => {
+    const handles = tested.filter(({ status, check }) => status === 'ok' && check.session === session).map(({ persona }) => persona.handle)
+    return handles.length === 0 ? '' : ` ${lead}: ${handles.join(', ')}.`
+  }
+  const sessions = usedSession('signed_in', 'Kovo signed in for this check')
+    + usedSession('reused', 'Kovo reused the session it already held, with no new sign-in')
   const count = failed.length === 0
     ? `All ${tested.length} personas sign in.`
     : `${working} of ${tested.length} personas sign in`
@@ -81,7 +87,7 @@ export function personaTestReport(tested, projectId, reader) {
     : ` Same account as another persona: ${noted.map(({ persona }) => persona.handle).join(', ')}.`
       + (reader === 'envelope' ? ' Read their message in data.checks.' : '')
   const notes = noted.map(({ note }) => note.message.trim())
-  const lines = [count + same, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : [])]
+  const lines = [count + sessions + same, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : [])]
   return {
     status: failed.length === 0 ? 'ok' : failed.some(({ status }) => status === 'error') ? 'error' : 'inconclusive',
     message: lines.join(reader === 'terminal' ? '\n' : ' '),

@@ -223,14 +223,16 @@ function asker(input: SessionHeaderProofInput, signal: AbortSignal): Ask {
       undefined,
       tenantId,
     )
-    await response.body?.cancel()
     const { status } = response
     const limit = rateLimitAnswer(status, response.headers, Date.now())
-    if (limit !== null)
+    if (limit !== null) {
+      const request = `GET ${sanitizedOriginPath(url) ?? 'a page'}`
       throw new PersonaRateLimitedError(
-        describeRateLimit('The app', `GET ${sanitizedOriginPath(url) ?? 'a page'}`, limit),
+        describeRateLimit('The app', request, limit, await response.text()),
         limit.retryAfterSec,
       )
+    }
+    await response.body?.cancel()
     const answer = {
       status,
       ok: isHttp2xxStatus(status),

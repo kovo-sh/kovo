@@ -4,6 +4,7 @@
 // Bodies stream through untouched unless a fix asks to read one. A fix that throws answers 502 (fail closed). Response
 // fixes chain: a fix that replaces Emulate's answer hands the replacement to the next fix, and the last one is sent.
 import http from 'node:http'
+import net from 'node:net'
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
 
 /**
@@ -46,6 +47,24 @@ const HOP_BY_HOP = new Set([
   'transfer-encoding',
   'upgrade',
 ])
+
+/**
+ * The healthcheck path of every seed port: 200 while Emulate accepts connections, else 503. Compose asks every few seconds,
+ * so it is never logged. No vendor has the path (an S3 bucket name cannot start with `_`).
+ */
+const HEALTH_PATH = '/_kovo/health'
+
+/** Whether something accepts TCP connections on 127.0.0.1:port. @param {number} port */
+export function accepts(port) {
+  return new Promise(resolve => {
+    const socket = net.connect({ host: '127.0.0.1', port })
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.once('error', () => resolve(false))
+  })
+}
 
 /** @param {never} value */
 function assertNever(value) {
@@ -167,6 +186,12 @@ export function createProxy({ service, upstreamPort, fixes, log }) {
     const url = parseTarget(incoming.url ?? '')
     if (url === null) {
       sendFailure(res, 'kovo_compat_bad_target', 'The Kovo compatibility layer cannot forward this request target.')
+      return
+    }
+    // A connection of the HTTPS front is the app calling the vendor's own host, where any path is the vendor's.
+    const ownPort = !('encrypted' in incoming.socket)
+    if (ownPort && incoming.method === 'GET' && url.pathname === HEALTH_PATH) {
+      res.writeHead((await accepts(upstreamPort)) ? 200 : 503, { 'content-length': '0' }).end()
       return
     }
     let target = url

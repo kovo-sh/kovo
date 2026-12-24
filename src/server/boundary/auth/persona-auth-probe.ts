@@ -1,13 +1,14 @@
 /**
  * Persona sign-in probe (`testPersonaAuth`): replays one persona's custody against an allowlisted origin through the
- * request broker, follows at most one same-origin non-login redirect, and diffs the authenticated response against an
- * anonymous one so identical public shells are reported `inconclusive` instead of a false-green sign-in. When nobody named
- * a check page, a `GET` the signed-in page sent itself that the app refuses signed out replaces it. Every verdict is
- * recorded on the persona (`PersonaSignInCheck`): account coverage counts only accounts whose last check was `ok`.
+ * request broker, follows at most one same-origin non-login redirect, and compares the answer with repeated signed-out
+ * ones (`signed-out-differential.ts`), so a public shell, or a page whose every answer differs, is `inconclusive` instead
+ * of a false-green sign-in. When nobody named a check page, a `GET` the signed-in page sent itself that the app refuses
+ * signed out replaces it. Every verdict is recorded on the persona (`PersonaSignInCheck`): account coverage counts only
+ * accounts whose last check was `ok`.
  */
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaVerifyRequest } from '../../../domain.ts'
-import type { RequestBroker } from '../transport/broker.ts'
+import type { BrokerExchangeResult, RequestBroker } from '../transport/broker.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from '../transport/persona-auth-custody.ts'
 import {
   recordPersonaSignInCheck,
@@ -27,11 +28,13 @@ import {
 } from './persona-auth.ts'
 import { PersonaRateLimitedError } from './persona-auth-types.ts'
 import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
-import { calibrationForRequest, stableAuthDocument } from './session-liveness.ts'
+import { calibrationForRequest } from './session-liveness.ts'
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import { isAuthRefusal } from './issued-session-header-proof.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
 import { witnessPathsOn } from './signed-in-page-gets.ts'
+import { compareSignedOut, describeDifferential } from './signed-out-differential.ts'
+import type { CheckAnswer, SignedOutDifferential } from './signed-out-differential.ts'
 import { personaCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
@@ -101,7 +104,16 @@ interface PersonaAuthTestResult {
   signIn: SignInObservation | null
   /** Seconds the server asked to wait on a `rate_limited` outcome; null when it named none, and on every other one. */
   retryAfterSec: number | null
+  /** The session the check used: one Kovo already held, or a new sign-in's; null for a stored credential or no session. */
+  session: Exclude<CheckedSession['kind'], 'stored'> | null
+  /** How the signed-out answers compare; null when they were not asked for or could not be read. */
+  signedOut: Exclude<SignedOutDifferential['kind'], 'unreadable'> | null
 }
+
+/** What a check sends: the persona's stored credential, or a sign-in's session (`hint` says how Kovo got it). */
+type CheckedSession =
+  | { readonly kind: 'stored' }
+  | { readonly kind: 'reused' | 'signed_in'; readonly hint: string }
 
 /** What the running check has learned so far, so a check that throws is still recorded with the request it sent. */
 interface PendingCheck {
@@ -135,6 +147,9 @@ type FreshSignIn =
       readonly pageGets: readonly string[]
     }
   | { readonly kind: 'verdict'; readonly result: PersonaAuthTestResult }
+
+/** What a check that never opened its page says of a session and the signed-out answers. */
+const NOTHING_CHECKED = { session: null, signedOut: null } as const
 
 /**
  * How every request of a check is sent: as a session liveness probe whose rejection is the answer the check asked for.
@@ -220,7 +235,7 @@ async function probePersonaAuth(
   if (request.method === 'POST' && !allowsLocalLab(project))
     return {
       ...{ ok: false, outcome: 'refused', origin, path: request.path, method: request.method },
-      ...{ status: null, durationMs: 0, signIn: null, retryAfterSec: null },
+      ...{ status: null, durationMs: 0, signIn: null, retryAfterSec: null, ...NOTHING_CHECKED },
       authHint: 'Kovo sends a POST sign-in check only to an app in a local lab: name a page here',
     }
 
@@ -236,7 +251,7 @@ async function probePersonaAuth(
     signal: ksBound.signal,
   }
   try {
-    if (persona.authKind !== 'login') return await checkSession(scope, null)
+    if (persona.authKind !== 'login') return await checkSession(scope, { kind: 'stored' })
     const held = await checkHeldSession(scope)
     if (held !== null) return held
     const signIn = await signInAgain(
@@ -244,9 +259,9 @@ async function probePersonaAuth(
       personaAuth ?? new PersonaAuthManager({ killSwitch: ks }),
     )
     if (signIn.kind === 'verdict') return signIn.result
-    const result = await checkSession(scope, signIn.hint)
+    const result = await checkSession(scope, signIn)
     return result.outcome === 'inconclusive' && scope.checkPage === 'default'
-      ? ((await checkOnPageGet(scope, signIn)) ?? result)
+      ? ((await checkOnPageGet(scope, signIn, result.signedOut)) ?? result)
       : result
   } finally {
     ksBound.release()
@@ -257,14 +272,17 @@ async function probePersonaAuth(
 /**
  * Check the session Kovo already holds before any new sign-in (each one counts against the app's own sign-in limits).
  * Only the app's answer decides: `ok` is the verdict, and so is a throttled page, where signing in again would only add
- * to the limit; null for no held session, or one the app did not accept.
+ * to the limit; null for no held session, or one the app did not provably accept (an `inconclusive` one may be dead).
  */
 async function checkHeldSession(scope: CheckScope): Promise<PersonaAuthTestResult | null> {
   const { broker, persona, project, resolved, signal } = scope
   const session = refreshPersonaSession(persona)
   if (session === null) return null
   try {
-    const result = await checkSession(scope, describeHeldSession(session.adapterUsed))
+    const result = await checkSession(scope, {
+      kind: 'reused',
+      hint: describeHeldSession(session.adapterUsed),
+    })
     return result.outcome === 'ok' || result.outcome === 'rate_limited' ? result : null
   } catch (err) {
     broker.getKillSwitch().assertAllowed(project.tenantId ?? null)
@@ -290,7 +308,9 @@ async function signInAgain(
   const { storage, broker, project, resolved, persona, origin, request, signal } = scope
   const tenantId = project.tenantId ?? null
   const ks = broker.getKillSwitch()
-  const verdict = (result: PersonaAuthTestResult): FreshSignIn => ({ kind: 'verdict', result })
+  const verdict = (
+    result: Omit<PersonaAuthTestResult, keyof typeof NOTHING_CHECKED>,
+  ): FreshSignIn => ({ kind: 'verdict', result: { ...result, ...NOTHING_CHECKED } })
   try {
     ks.assertAllowed(tenantId)
     const custodyBefore = authManager.custodyTelemetry()
@@ -403,13 +423,15 @@ function checkGrant({ project, resolved, persona, origin }: CheckScope) {
 }
 
 /**
- * The verdict of an unnamed check whose default page looks the same signed out, from the signed-in page's own `GET`s: the
- * first one the app refuses without the session (`401` or a login redirect, never a `400` or `403`) and answers `2xx`
- * with it is the check page. Null when none does, the app throttles, or the check ran out of time.
+ * The verdict of an unnamed check whose default page cannot tell signed in from signed out (`signedOut`: why), from the
+ * signed-in page's own `GET`s: the first one the app refuses without the session (`401` or a login redirect, never a
+ * `400` or `403`) and answers `2xx` with it is the check page. Null when none does, the app throttles, or the check ran
+ * out of time.
  */
 async function checkOnPageGet(
   scope: CheckScope,
   signIn: Extract<FreshSignIn, { kind: 'signed_in' }>,
+  signedOut: PersonaAuthTestResult['signedOut'],
 ): Promise<PersonaAuthTestResult | null> {
   const { broker, project, persona, origin, signal, check } = scope
   const initialPath = scope.request.path
@@ -423,21 +445,23 @@ async function checkOnPageGet(
   for (const path of paths) {
     const request: PersonaCheckRequest = { method: 'GET', path }
     try {
-      const signedOut = await broker.executeHttp(
+      const refusal = await broker.executeHttp(
         { origin, ...checkWire(request, new URL(origin), companions(scope)), ...CHECK_REQUEST },
         grant,
         signal,
       )
-      const { status, respHeaders } = signedOut
+      const { status, respHeaders } = refusal
       if (rateLimitAnswer(status, Object.entries(respHeaders), Date.now()) !== null) return null
       if (!isAuthRefusal(status, respHeaders, `${origin}${path}`)) continue
-      const result = await checkSession({ ...scope, request }, signIn.hint)
+      const result = await checkSession({ ...scope, request }, signIn)
       if (result.outcome === 'rate_limited') return null
       // A redirect the check followed is another page's answer, not this one's.
       if (result.outcome !== 'ok' || result.path !== path) continue
       check.request = request
       check.save = request
-      const why = `GET ${initialPath} looks the same signed out, so Kovo checked GET ${path}, which the signed-in page sent`
+      const looks =
+        signedOut === 'varies' ? 'answers every request differently' : 'looks the same signed out'
+      const why = `GET ${initialPath} ${looks}, so Kovo checked GET ${path}, which the signed-in page sent`
       return { ...result, authHint: `${why} · ${result.authHint}` }
     } catch (err) {
       broker.getKillSwitch().assertAllowed(project.tenantId ?? null)
@@ -457,13 +481,53 @@ async function checkOnPageGet(
   return null
 }
 
-/** Open the check page with the persona's current session and compare it with a signed-out request. */
+const isThrottled = ({ status, respHeaders }: BrokerExchangeResult) =>
+  rateLimitAnswer(status, Object.entries(respHeaders), Date.now()) !== null
+
+/**
+ * Ask for the check page once more, with the session (`persona`) or signed out, following a redirect only where the first
+ * answer's led (`followed`).
+ */
+async function askAgain(
+  scope: CheckScope,
+  as: { readonly persona?: string },
+  followed: string | null,
+): Promise<CheckAnswer> {
+  const { broker, origin, request, signal } = scope
+  const send = (sent: PersonaCheckRequest) =>
+    broker.executeHttp(
+      { origin, ...checkWire(sent, new URL(origin), companions(scope)), ...as, ...CHECK_REQUEST },
+      checkGrant(scope),
+      signal,
+    )
+  let res = await send(request)
+  const location = lowercaseHeaders(res.respHeaders)['location']
+  const redirectPath =
+    request.method === 'GET' && res.status >= 300 && res.status < 400 && location
+      ? resolveSameOriginRedirectPath(origin, location)
+      : null
+  if (redirectPath !== null && redirectPath === followed)
+    res = await send({ method: 'GET', path: redirectPath })
+  return checkAnswer(res, redirectPath)
+}
+
+const checkAnswer = (res: BrokerExchangeResult, redirectPath: string | null): CheckAnswer => ({
+  status: res.status,
+  redirectPath,
+  body: res.body,
+  bodySha256: res.bodySha256,
+  bodyTruncated: res.bodyTruncated,
+  throttled: isThrottled(res),
+})
+
+/** Open the check page with the persona's current session and compare it with signed-out requests. */
 async function checkSession(
   scope: CheckScope,
-  loginAdapterHint: string | null,
+  session: CheckedSession,
 ): Promise<PersonaAuthTestResult> {
   const { storage, broker, project, persona, origin, request, signal, check } = scope
   const { method, path: initialPath } = request
+  const loginAdapterHint = session.kind === 'stored' ? null : session.hint
   const sent = checkWire(request, new URL(origin), companions(scope))
   const tenantId = project.tenantId ?? null
   const ks = broker.getKillSwitch()
@@ -567,7 +631,9 @@ async function checkSession(
   const limited = rateLimitAnswer(res.status, Object.entries(res.respHeaders), Date.now())
   const hints: string[] = []
   if (limited !== null)
-    hints.push(describeRateLimit('The app', `${method} ${origin}${effectivePath}`, limited))
+    hints.push(
+      describeRateLimit('The app', `${method} ${origin}${effectivePath}`, limited, res.body),
+    )
   if (authRedirectPath) {
     hints.push(`redirect -> ${redact(authRedirectPath, secrets).slice(0, 80)}`)
   }
@@ -597,89 +663,27 @@ async function checkSession(
   let ok = successfulStatus && !finalExpiry.expired && !finalExpiry.blocked && !inconclusive
   if (inconclusive) hints.push(`Session verification inconclusive (${finalExpiry.inconclusive})`)
 
-  // Diff the authenticated answer against the identical anonymous request, so identical public 200 SPA shells are flagged
+  // Compare the answer with the identical signed-out request, so a public shell or an always-different page is flagged
   // inconclusive instead of returning a false-green sign-in verification. A target-supplied
   // `signed-in` status header is untrusted and never skips the differential.
+  let signedOut: PersonaAuthTestResult['signedOut'] = null
   if (ok) {
     try {
-      const firstAnonRes = await broker.executeHttp(
-        {
-          origin,
-          ...sent,
-          ...CHECK_REQUEST,
-        },
-        grant,
-        signal,
+      const compared = await compareSignedOut(checkAnswer(res, authRedirectPath), {
+        signedIn: () => askAgain(scope, { persona: persona.handle }, authRedirectPath),
+        signedOut: () => askAgain(scope, {}, authRedirectPath),
+      })
+      ok = compared.kind === 'differs'
+      inconclusive = !ok
+      signedOut = compared.kind === 'unreadable' ? null : compared.kind
+      hints.push(
+        describeDifferential(compared, {
+          ...{ method, initialPath, effectivePath, status: res.status },
+          mediaType: res.mediaType,
+          signedInHere: session.kind !== 'stored',
+          scrub: text => redact(text, secrets),
+        }),
       )
-      let anonRes = firstAnonRes
-      let anonHeadersLower = lowercaseHeaders(anonRes.respHeaders)
-      let anonRedirectPath: string | null = null
-
-      if (
-        method === 'GET' &&
-        anonRes.status >= 300 &&
-        anonRes.status < 400 &&
-        anonHeadersLower['location']
-      ) {
-        const anonSameOriginNext = resolveSameOriginRedirectPath(
-          origin,
-          anonHeadersLower['location'],
-        )
-        if (anonSameOriginNext) {
-          anonRedirectPath = anonSameOriginNext
-          if (anonSameOriginNext === authRedirectPath) {
-            anonRes = await broker.executeHttp(
-              {
-                origin,
-                ...checkWire(
-                  { method, path: anonSameOriginNext },
-                  new URL(origin),
-                  companions(scope),
-                ),
-                ...CHECK_REQUEST,
-              },
-              grant,
-              signal,
-            )
-            anonHeadersLower = lowercaseHeaders(anonRes.respHeaders)
-          }
-        }
-      }
-
-      const redirectDiverged = authRedirectPath !== anonRedirectPath
-      const statusDiverged = res.status !== anonRes.status
-      const bodyIdentical =
-        !redirectDiverged &&
-        !statusDiverged &&
-        (res.bodySha256 === anonRes.bodySha256 ||
-          stableAuthDocument(res.body, 'diff') === stableAuthDocument(anonRes.body, 'diff'))
-
-      if (!redirectDiverged && !statusDiverged && anonRes.bodyTruncated) {
-        ok = false
-        inconclusive = true
-        hints.push('Inconclusive: the anonymous response body was truncated')
-      } else if (bodyIdentical) {
-        ok = false
-        inconclusive = true
-        hints.push(
-          `Inconclusive: authenticated and anonymous ${method} ${effectivePath} returned identical HTTP ${res.status} ` +
-            `(${res.mediaType || 'response'}) — test against a protected path such as /api/me or /dashboard`,
-        )
-      } else if (statusDiverged) {
-        hints.push(`diff vs anonymous (HTTP ${anonRes.status})`)
-      } else if (redirectDiverged) {
-        hints.push(
-          anonRedirectPath
-            ? `diff vs anonymous (redirect -> ${redact(anonRedirectPath, secrets).slice(0, 60)})`
-            : `diff vs anonymous (HTTP ${anonRes.status} on ${initialPath})`,
-        )
-      } else {
-        hints.push(
-          loginAdapterHint
-            ? 'signed-in (differs from anonymous)'
-            : `Authenticated ${method} differs from anonymous (${res.mediaType || 'ok'})`,
-        )
-      }
     } catch (err) {
       if (err instanceof KillSwitchTrippedError || ks.isActive(tenantId)) {
         ks.assertAllowed(tenantId)
@@ -735,5 +739,7 @@ async function checkSession(
     authHint: redact(hints.join(' · '), secrets),
     signIn: null,
     retryAfterSec: outcome === 'rate_limited' ? (limited?.retryAfterSec ?? null) : null,
+    session: session.kind === 'stored' ? null : session.kind,
+    signedOut,
   }
 }
