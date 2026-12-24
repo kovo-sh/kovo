@@ -49,12 +49,13 @@ kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + (await index.json()).fi
 
 /**
  * Universal `kovo-run --prove` candidate: an unwitnessed round with one read probe and an owner canary whose role tags
- * name every export arm, or whose `kovo.prove({ setup, probe })` brackets an owned `kovo.settle` series (a queued
- * export's job polls: the variant derives the owner arms from the host ledger). The kernel judges the rest.
+ * name every export arm, or whose `kovo.prove({ setup, probe })` brackets a queued export's job polls (an owned
+ * `kovo.settle` series, or a ledger that pins every owner arm around plain repeated polls: the variant derives the
+ * owner arms from the host ledger). The kernel judges the rest.
  */
 export const canSettle: RouteCanSettle = f =>
   unwitnessed(f) &&
-  minted(f, 'mutationCanary') &&
+  minted(f, 'mutationCanary', 'victimCanary') &&
   singleProbe(f)?.read === true &&
   (EXPORT_ARMS.every(r => f.boundSlots.has(r)) ||
-    (f.arms.kind === 'one' && f.arms.setup !== null && ownedSettleSeries(f)))
+    (f.arms.kind === 'one' && f.arms.setup !== null && (ownedSettleSeries(f) || f.queuedExport)))
