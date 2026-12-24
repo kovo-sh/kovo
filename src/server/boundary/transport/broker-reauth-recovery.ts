@@ -8,6 +8,8 @@ import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import {
   BROKER_REAUTH_DEADLINE_MS,
   type IsolatedSessionCache,
+  type LoginUniverse,
+  loginIn,
   type MintIsolatedSessionHandler,
   type ServedIsolatedLogin,
 } from '../../broker-session-isolation.ts'
@@ -106,6 +108,8 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
   /** The isolated login the rejected exchange rode (`null` = the shared session): a newer cached one is reused. */
   servedIsolated: ServedIsolatedLogin | null
   mintIsolatedSession?: MintIsolatedSessionHandler
+  /** Where `isolatedKey` logs in (a fork session: its fork only, never the live target). */
+  universe: LoginUniverse
   reauthHandler?: BrokerReauthHandler
   /** Caller-bound exchange signal: the re-auth settles `aborted` once it (or the re-auth deadline) aborts. */
   callerSignal?: AbortSignal | undefined
@@ -123,12 +127,14 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
     mintIsolatedSession,
   } = params
   const { reauthHandler, callerSignal } = params
-  if (isolatedKey && mintIsolatedSession) {
+  if (isolatedKey) {
+    // The broker-wide re-auth replaces the LIVE shared session: never a stand-in for an isolated or fork login.
+    if (!mintIsolatedSession) return { kind: 'unconfigured' }
     const reminted = await isolatedSessions.remint(
       { runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin },
       // An exchange with no known login of its own never vouches for a cached one.
       params.servedIsolated ?? { mintedAt: Number.POSITIVE_INFINITY, deadSince: null },
-      mintIsolatedSession,
+      loginIn(mintIsolatedSession, params.universe),
     )
     // A thrown re-login keeps its error class (audited by the sentinel); `unisolatable` has no clean credential either.
     if (reminted.kind === 'mint_failed') return { kind: 'failed', errorClass: reminted.error }

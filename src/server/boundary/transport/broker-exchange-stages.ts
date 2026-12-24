@@ -8,11 +8,8 @@
 import { randomUUID } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { headerCI } from '../../core/http/header-read.ts'
-import {
-  attestVaultCookieSameSite,
-  personaSessionKeeperKey,
-  VaultCookieReissueLedger,
-} from '../../broker-session-isolation.ts'
+import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
+import { attestVaultCookieSameSite, VaultCookieReissueLedger } from './broker-vault-cookie-samesite.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import { classifyTargetClass } from '../../target-load-policy.ts'
@@ -35,6 +32,7 @@ import { vaultCarried } from './persona-caller-carrier.ts'
 import { PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
 import { sharedPrincipalAddressedAmong } from './persona-principal-vetoes.ts'
 import { runPersonaSessionSentinel } from './persona-session-sentinel.ts'
+import { runForkSessionSentinel } from './broker-fork-session.ts'
 import { PersonaSessionKeeper } from '../auth/session-liveness.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { ExchangeCtx } from './spi.ts'
@@ -137,8 +135,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     s.telemetryRunId = scopeRunKey === 'default' ? null : scopeRunKey
     const personaHandle = s.includePersona ? (s.personaHandle ?? null) : null
     const isolatedKey = s.effectivePersona.isolatedKey
-    // A persona hop riding a run-isolated round login holds that round's lease (released with its round session jar).
-    if (personaHandle !== null && isolatedKey !== null)
+    // A persona hop on a live run-isolated round login holds its lease (released with its jar); a fork login holds none.
+    if (personaHandle !== null && isolatedKey !== null && req.forkDial === undefined)
       s.personaLease ??= this.authCustody.leases.acquire({
         ...{ runKey: scopeRunKey, lane: req.lane ?? 'prove', handle: personaHandle },
         ...{ assignmentId: req.assignmentId?.trim() ?? '', roundKey: req.session?.trim() ?? '' },
@@ -241,6 +239,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       ...(req.runId !== undefined ? { runId: req.runId } : {}),
       ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
       ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),
+      ...(req.forkDial !== undefined ? { forkDial: req.forkDial } : {}), // read back where the write goes
     }
     try {
       await this.executePreparedHttp(null, readBack, grant, signal, { bypassConcurrency: true })
@@ -343,7 +342,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     if (!s.includePersona || !personaHandle || s.deadline.aborted) return null
     if (!wire || wire.protocol === 'ws') return null
     const runKey = this.resolveScopeRunKey(req, grant)
-    const isolatedKey = s.effectivePersona.isolatedKey
+    const isolatedKey = s.effectivePersona.recoveryKey
     const persona = grant.personas?.get(personaHandle)
     const method = ctx.hop.method ?? req.method
     const classified = classifyBrokerSession(wire, s.response, method, persona)
@@ -387,7 +386,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     const signal = forced ? SESSION_END_EXPIRY : classified
     if (signal.expired && shared && this.authCustody.supersedingGeneration(exchange) !== null)
       s.evidenceInvalid = 'stale_generation'
-    const recovery = await runPersonaSessionSentinel({
+    const sentinel = req.forkDial === undefined ? runPersonaSessionSentinel : runForkSessionSentinel
+    const recovery = await sentinel({
       ...{ keeper: this.personaSessionKeeper(), custody: this.authCustody, exchange, signal },
       // The current lease (a later fixed-pair pin is visible); a disposed run's late hop keeps its acquired lease.
       lease:
@@ -432,6 +432,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       initialOrigin: s.initialOrigin,
       clearJoinedJar: rebuilt => this.clearRefreshedJarCookies(s.jar, rebuilt),
     })
+    // A dead fork login nobody could replace: its signed-out answer is no access-control evidence.
+    if (req.forkDial && recovery?.kind === 'failed' && recovery.errorClass !== null)
+      s.evidenceInvalid = 'stale_generation'
     // A custody recovery (escrow adoption, re-mint) whose credential postdates the session end heals the dead jar too.
     const deadSince = this.sessionEnds.deadSince(runKey, loginKey)
     const supersedes = (since: number) =>

@@ -39,6 +39,8 @@ import { runSignInPair } from './sign-in-pair.ts'
 import { collectRunModifiedPaths } from './run-modified-paths.ts'
 import { browserSessionLoginStrategy } from './persona-auth-browser.ts'
 import { PersonaAuthManagerBase } from './persona-auth-manager-base.ts'
+import { forkLoginEgress } from './fork-login-egress.ts'
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import { jsonLoginStrategy } from './persona-auth-json.ts'
 import { importedLoginStrategy } from './persona-auth-imported.ts'
 import { custodyTelemetrySnapshot } from './observed-custody-manifest.ts'
@@ -237,8 +239,26 @@ export function describeHeldSession(adapterUsed: string): string {
 type StrategyArgs<F> = F extends (deps: PersonaAuthStrategyDeps, ...args: infer A) => unknown ? A : never
 
 export class PersonaAuthManager extends PersonaAuthManagerBase {
+  private readonly options: PersonaAuthManagerOptions
+
   constructor(options: PersonaAuthManagerOptions = {}) {
     super(withLabHosts(options), mfaAbortMessage)
+    this.options = options
+  }
+
+  protected loginHostIn(universe: LoginUniverse): Pick<PersonaAuthManager, 'authenticatePersona'> {
+    switch (universe.kind) {
+      case 'canonical':
+        return this
+      case 'fork': {
+        // The fork serves neither the lab's external parties nor an embedder's own transport: both stay out of it.
+        const { fetchImpl: _transport, labHosts: _parties, egressBoundary, ...rest } = this.options
+        const egress = forkLoginEgress(egressBoundary ?? defaultEgressBoundary, universe.dial)
+        return new ForkPersonaAuthManager({ ...rest, egressBoundary: egress })
+      }
+      default:
+        return assertNever(universe, 'LoginUniverse')
+    }
   }
 
   /**
@@ -389,7 +409,7 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
     return { scopePolicy, modifiedPaths: collectRunModifiedPaths(writeRows) }
   }
 
-  private async authenticateBrowserSession(...args: StrategyArgs<typeof browserSessionLoginStrategy>): Promise<AuthenticateResult> {
+  protected async authenticateBrowserSession(...args: StrategyArgs<typeof browserSessionLoginStrategy>): Promise<AuthenticateResult> {
     return await browserSessionLoginStrategy(this.strategyDeps, ...args)
   }
 
@@ -413,5 +433,14 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
       return { secret, sessionPath: current.sessionPath }
     }
     return await importedLoginStrategy(this.strategyDeps, persona, config, readCustody, targetOrigin, signal, tenantId, persist)
+  }
+}
+
+/** The login host of ONE lab fork (`loginHostIn`): every sign-in transport it owns is confined to the fork's egress. */
+class ForkPersonaAuthManager extends PersonaAuthManager {
+  /** A captured browser session refreshes through a pooled browser context whose egress no fork confines. */
+  protected override authenticateBrowserSession(): Promise<AuthenticateResult> {
+    const reason = 'A captured browser session cannot be refreshed inside a lab fork.'
+    return Promise.reject(new PersonaAuthError('UNSUPPORTED_ADAPTER', reason))
   }
 }
