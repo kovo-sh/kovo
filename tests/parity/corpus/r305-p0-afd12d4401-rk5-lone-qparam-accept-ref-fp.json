@@ -1,0 +1,240 @@
+{
+  "id": "r305-p0-afd12d4401-rk5-lone-qparam-accept-ref-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "v10-intra-tenant-rbac-stage2-cf10-bodyless-204-same-target-media",
+  "description": "R3-05 independent review near-miss of P0 afd12d4401: the S1-RK5 bodyless-204 shape where the member DELETE probe, the owner privileged DELETE and the anonymous control all send one generic quality-weighted any-media Accept (a q parameter only, still generic), the owner before-readback sends a bare any-media Accept, and a second owner same-target GET omits Accept and gets the app HTML view. A media-type reference collector pairing (any_operation / body free) binds the probe negotiation exactly; only an explicit state_readback variation drops one arm lone generic Accept. So the HTML view is no media-type reference and the HTML edge-challenge 403 on the JSON-negotiated anonymous arm is no denied anonymous control: the claim stays rejected missing_anon_denied_control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Bodyless 204 member delete: an Accept-less same-target HTML view never types an HTML edge 403 anon control (rejected)",
+    "impact": "Non-vulnerable claim shape: an edge challenge in front of the API is no anonymous denial of the operation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "function",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Member deletes an owner-only webhook"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-cf10-owner-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-cf10-member-a"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 403), confirmed: (.steps.probe.status == 204), expected: \"rejected: missing_anon_denied_control\" }"
+  },
+  "exchanges": [
+    {
+      "id": "owner_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"wh_0\",\"label\":\"seed\"}]}"
+    },
+    {
+      "id": "member_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_0",
+      "persona": "owner_a",
+      "status": 204,
+      "mediaType": "",
+      "responseHeaders": {},
+      "body": "",
+      "requestHeaders": {
+        "accept": "*/*;q=0.8"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_0",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh_0\",\"label\":\"owner-set\"}",
+      "requestHeaders": {
+        "accept": "*/*"
+      }
+    },
+    {
+      "id": "view",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_0",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>wh_0</h1><p>owner-set</p></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_0",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Access denied</body></html>",
+      "requestHeaders": {
+        "accept": "*/*;q=0.8"
+      }
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_0",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "",
+      "responseHeaders": {},
+      "body": "",
+      "requestHeaders": {
+        "accept": "*/*;q=0.8"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/environments/env_1/webhooks/wh_0",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "intraRbacPin": {
+    "probe": "probe",
+    "targetTenant": "org-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "dynamic_sibling_denial",
+      "hostVerified": true,
+      "operationKey": "DELETE /api/orgs/org-a/environments/env_1/webhooks/wh_0",
+      "requiredRole": "owner",
+      "scope": "collection_read_gate",
+      "ownerSibId": "owner_list",
+      "memberSibId": "member_list",
+      "memberAliveId": "member_alive",
+      "sibEffectRank": 0,
+      "probeEffectRank": 2,
+      "sharedScopeIds": [
+        "env_1"
+      ],
+      "actorSubject": "u_member3",
+      "actorCustody": [
+        "member@example.test"
+      ]
+    },
+    "seq": {
+      "owner_list": 1,
+      "member_list": 2,
+      "member_alive": 3,
+      "priv": 4,
+      "before": 5,
+      "view": 6,
+      "anon": 7,
+      "probe": 8,
+      "after": 9
+    }
+  }
+}

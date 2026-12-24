@@ -664,10 +664,17 @@ describe('rk2 G9 read pairings: negotiation binds exactly, one-sided or differin
       false,
     )
   })
-  it('@kernel TP twin: a readback adding its own lone generic Accept binds (recall-0e2d272afe)', () => {
+  it('@kernel TP twin: a state readback adding its own lone generic Accept binds (recall-0e2d272afe)', () => {
+    const stateReadback = { ...readback, body: 'state_readback' } as const
+    assert.equal(
+      sameTargetExceptValue(read({}), read({ accept: 'application/json' }), stateReadback),
+      true,
+    )
+  })
+  it('@kernel FP: a free readback (a media-type reference) binds a lone generic Accept exactly (P0 afd12d4401)', () => {
     assert.equal(
       sameTargetExceptValue(read({}), read({ accept: 'application/json' }), readback),
-      true,
+      false,
     )
   })
   it('@kernel TP twin: a write sending generic Accept confirms beside a readback that omits it (recall-0e2d272afe)', () => {
