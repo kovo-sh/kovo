@@ -1,0 +1,100 @@
+{
+  "id": "r305-qa-bh-dba087-signed-url-and-socketio-00048d99045e-fp",
+  "side": "fp",
+  "archetype": "signed-url-control-case-variant-host-split",
+  "description": "Independent R3-05 review pin (claude-opus-5-5) for qa-bh-dba087. The anonymous 401 negative control of unauth_write_mint and the anonymous 2xx probe share origin, method, route, query, body and the non-transport headers, and both carry byte-equal Accept and Content-Type and a lower-case Host field; the control additionally carries a second, case-variant Host field naming another virtual host, so a name-collapsing header read would see the two arms as handler-equal. The 401 may come from that other virtual host, so it says nothing about the probe's route. handlerHeaderParityGap compares every case-variant field of each handler-selecting header in wire order, so the control must carry exactly the probe's raw Host fields; this case must stay rejected on every enabled entry point.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Anonymous upload-URL mint against a 401 control carrying an extra case-variant Host field",
+    "impact": "The negative control may have been routed to another virtual host, so its 401 does not establish an authentication boundary on the probe route.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "dba087_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"error\": \"unauthorized\"}",
+      "requestHeaders": {
+        "host": "app-a.example.test",
+        "accept": "application/json",
+        "content-type": "application/json",
+        "Host": "app-b.example.test"
+      }
+    },
+    {
+      "id": "dba087_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"url\": \"https://kovodba087parity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=9c4e1b7a2d05f83e6b1c94a07d2e5f3b8a6c1d49e07f2b35c8a1d6e490f7b2c3\"}",
+      "requestHeaders": {
+        "host": "app-a.example.test",
+        "accept": "application/json",
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "dba087_prb_mint",
+      "controlExchangeIds": [
+        "dba087_ctl_mint"
+      ]
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "source": "independent_review"
+}
