@@ -34,6 +34,7 @@ import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { tappedHop } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 const TARGET = 'http://app-a.test'
@@ -195,6 +196,51 @@ describe('kovo-board route', () => {
     assert.equal(rows().length, 2)
     assert.equal(h.board.head, 0)
     assert.deepEqual(h.boardMessages(), [])
+  })
+})
+
+describe('registered routes in the route ledger', () => {
+  const at = `${VIEW}:1`
+  const rowsOf = (ops: readonly string[]) => ops.map(op => `${op} ${at}`).join('\n')
+  const senderOf = (h: ReturnType<typeof harness>) => {
+    let n = 0
+    return (method: string, path: string, status: number) =>
+      h.routeLedger.recordHop(
+        tappedHop({
+          exchangeId: `x${++n}`,
+          persona: 'alice',
+          method,
+          url: `${TARGET}${path}`,
+          status,
+        }),
+      )
+  }
+  const unprobed = (h: ReturnType<typeof harness>) => [
+    ...h.routeLedger.probeCoverage().unprobedRoutes,
+  ]
+
+  it('a route the wire only answered 404 drains until a sibling method answers live', t => {
+    const h = harness(t)
+    const send = senderOf(h)
+    assert.equal(h.run(['route', '-'], rowsOf(['DELETE /docs/{docId}', 'PUT /new'])).exitCode, 0)
+    send('DELETE', '/docs/7', 404)
+    assert.deepEqual(unprobed(h), ['PUT /new'])
+    send('GET', '/docs/1', 200)
+    assert.deepEqual(unprobed(h), ['DELETE /docs/{docId}', 'PUT /new'])
+  })
+
+  it('never attests a mount: the declared spec is not projected under source-read paths', t => {
+    const h = harness(t)
+    const declared = ['GET /api/items', 'GET /api/users', 'DELETE /api/items/{id}']
+    h.routeLedger.seedDeclaredRoutes(
+      declared.map(op => {
+        const [method = '', pathTemplate = ''] = op.split(' ')
+        return { method, pathTemplate }
+      }),
+    )
+    const mounted = ['GET /ctx/api/items', 'GET /ctx/api/users']
+    assert.equal(h.run(['route', '-'], rowsOf(mounted)).exitCode, 0)
+    assert.deepEqual(unprobed(h), [...declared, ...mounted])
   })
 })
 
