@@ -30,15 +30,19 @@ function slowBroker() {
   const sent: string[] = []
   let inFlight = 0
   let maxInFlight = 0
+  let reachedThird: () => void = () => {}
+  /** Resolves on the third GET: the walk is demonstrably mid-plan, whatever the host's timer latency. */
+  const thirdSend = new Promise<void>(r => (reachedThird = r))
   const send: MountSpecProbePort['send'] = async (_persona, req) => {
     sent.push(new URL(req.url).pathname)
+    if (sent.length === 3) reachedThird()
     inFlight += 1
     maxInFlight = Math.max(maxInFlight, inFlight)
     await new Promise(r => setTimeout(r, GET_LATENCY_MS))
     inFlight -= 1
     return { status: 404, headers: {}, body: 'not found' }
   }
-  return { sent, send, maxInFlight: () => maxInFlight }
+  return { sent, send, thirdSend, maxInFlight: () => maxInFlight }
 }
 
 describe('P1-8: explore-round mount-spec probe vs. a stopped worker', () => {
@@ -78,7 +82,8 @@ describe('P1-8: explore-round mount-spec probe vs. a stopped worker', () => {
     let settledAt: number | null = null
     const round = ledger.probeMountSpecs(port, plane).then(() => (settledAt = Date.now()))
 
-    await new Promise(r => setTimeout(r, GET_LATENCY_MS * 2.5))
+    // A walk that settles early ends the wait too, so a too-short plan fails the assertions instead of hanging.
+    await Promise.race([broker.thirdSend, round])
     const sentAtStop = broker.sent.length
     worker.abort('stop_worker')
     const stoppedAt = Date.now()
