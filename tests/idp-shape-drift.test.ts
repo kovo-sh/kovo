@@ -3,14 +3,15 @@
  * 2026-12-23 (key material shortened): what stops a release, and what is only reported.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
-const SCRIPT = resolve(import.meta.dirname, '..', 'scripts', 'idp-shape-drift.mts')
+const REPO = resolve(import.meta.dirname, '..')
+const SCRIPT = resolve(REPO, 'scripts', 'idp-shape-drift.mts')
 const GOOGLE = 'accounts.google.com/.well-known/openid-configuration'
 const GOOGLE_KEYS = 'www.googleapis.com/oauth2/v3/certs'
 const MICROSOFT = 'login.microsoftonline.com/common/v2.0/.well-known/openid-configuration'
@@ -82,12 +83,11 @@ async function drift(t: TestContext, documents: Partial<Documents>) {
     server.close()
   })
   const mirror = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const child = spawn(process.execPath, [SCRIPT, '--mirror', mirror])
-  t.after(() => child.kill())
-  let [stdout, stderr] = ['', '']
-  child.stdout.on('data', chunk => (stdout += String(chunk)))
-  child.stderr.on('data', chunk => (stderr += String(chunk)))
-  const code = await new Promise(r => child.on('close', r))
+  const run = await spawnAsync(t, process.execPath, [SCRIPT, '--mirror', mirror], {
+    cwd: REPO,
+    signal: t.signal,
+  })
+  const { status: code, stdout, stderr } = run
   const findings: any[] = stdout === '' ? [] : JSON.parse(stdout).findings
   return { code, stdout, stderr, findings, breaking: findings.filter(f => f.breaking) }
 }
