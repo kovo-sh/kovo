@@ -101,3 +101,51 @@ describe('laterReadbackReverts: volatile response metadata never vetoes a held m
     assert.equal(persisted(steps)[0], false)
   })
 })
+
+/**
+ * Proof 9 (P1 candidate, `over-veto`): a short removed scalar (`25`) collides with the later read's `Date` seconds on a
+ * read that still holds the mutation. Clean twins: the later read serves the old value again at the changed path, or a
+ * header the credited readback never carried newly carries exactly the removed value.
+ */
+describe('findPersistence: a later held readback whose Date header carries the removed scalar', () => {
+  const qty = (quantity: number) => ({ id: 'it_5', sku: 'widget', quantity, owner: 'owner_a' })
+  const at = (sec: string) => ({ date: `Thu, 24 Dec 2026 12:47:${sec} GMT` })
+  const qtyChain = [
+    st('before', 'control', 'GET', OWNER, at('03'), qty(25)),
+    st('prb', 'probe', 'PATCH', PEER, at('07'), { ok: true }, { quantity: 99 }),
+    st('after', 'control', 'GET', OWNER, at('11'), qty(99)),
+  ]
+
+  test('baseline: the PATCH chain with no later read confirms', () => {
+    assert.equal(persisted(qtyChain)[0], true)
+  })
+
+  test('control: the same held later read with Date seconds :26 keeps the mutation', () => {
+    const [ok, why] = persisted([
+      ...qtyChain,
+      st('later', 'control', 'GET', OWNER, at('26'), qty(99)),
+    ])
+    assert.equal(ok, true, why)
+  })
+
+  test('TP twin: a later owner read still serving quantity 99 (Date seconds :25) keeps the mutation', () => {
+    const [ok, why] = persisted([
+      ...qtyChain,
+      st('later', 'control', 'GET', OWNER, at('25'), qty(99)),
+    ])
+    assert.equal(ok, true, why)
+  })
+
+  test('clean twin: a later owner read serving quantity 25 again rejects', () => {
+    const [ok, why] = persisted([
+      ...qtyChain,
+      st('later', 'control', 'GET', OWNER, at('26'), qty(25)),
+    ])
+    assert.equal(ok, false, why)
+  })
+
+  test('clean twin: a later held read whose new header value is exactly the removed 25 rejects', () => {
+    const later = st('later', 'control', 'GET', OWNER, { ...at('26'), 'x-quantity': '25' }, qty(99))
+    assert.equal(persisted([...qtyChain, later])[0], false)
+  })
+})
