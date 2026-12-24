@@ -11,9 +11,12 @@ import {
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   DeleteObjectsCommand,
+  GetBucketVersioningCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectVersionsCommand,
   ListObjectsV2Command,
+  PutBucketVersioningCommand,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
@@ -336,6 +339,60 @@ export async function run({ seed }) {
         ]
       },
       got => same('preflight', got, [true, true, true, true]),
+    ),
+  )
+  // Last: the bucket keeps versions from here on.
+  await row('S3 PutBucketVersioning + GetBucketVersioning', () =>
+    expectOk(
+      'PUT /:bucket?versioning',
+      async () => {
+        const VersioningConfiguration = { Status: 'Enabled' }
+        await s3.send(new PutBucketVersioningCommand({ Bucket, VersioningConfiguration }))
+        return s3.send(new GetBucketVersioningCommand({ Bucket }))
+      },
+      r => same('status', r.Status ?? null, 'Enabled'),
+    ),
+  )
+  // Not `expectOk`: reading a deleted object must answer 404 here, which that takes for a missing route.
+  await row('S3 object versions (read an old one, delete marker, restore)', async () => {
+    const Key = 'v/doc.txt'
+    const first = await s3.send(new PutObjectCommand({ Bucket, Key, Body: 'one' }))
+    await s3.send(new PutObjectCommand({ Bucket, Key, Body: 'two' }))
+    const read = VersionId =>
+      s3.send(new GetObjectCommand({ Bucket, Key, VersionId })).then(text, e => e.name)
+    const old = await read(first.VersionId)
+    const deleted = await s3.send(new DeleteObjectCommand({ Bucket, Key }))
+    const hidden = await read()
+    await s3.send(new DeleteObjectCommand({ Bucket, Key, VersionId: deleted.VersionId }))
+    const got = [old, deleted.DeleteMarker ?? false, hidden, await read()]
+    return same('reads', got, ['one', true, 'NoSuchKey', 'two'])
+  })
+  await row('S3 ListObjectVersions pages, each deleted before the next', () =>
+    expectOk(
+      'GET /:bucket?versions',
+      async () => {
+        const Prefix = 'reset/'
+        for (const name of ['a', 'a', 'b'])
+          await s3.send(new PutObjectCommand({ Bucket, Key: `${Prefix}${name}`, Body: 'x' }))
+        await s3.send(new DeleteObjectCommand({ Bucket, Key: `${Prefix}b` }))
+        const list = markers =>
+          s3.send(new ListObjectVersionsCommand({ Bucket, Prefix, MaxKeys: 1, ...markers }))
+        const listed = page => [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])]
+        let removed = 0
+        let page = await list({})
+        while (listed(page).length > 0) {
+          const Objects = listed(page).map(({ Key, VersionId }) => ({ Key, VersionId }))
+          await s3.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects } }))
+          removed += Objects.length
+          if (!page.IsTruncated) break
+          page = await list({
+            KeyMarker: page.NextKeyMarker,
+            VersionIdMarker: page.NextVersionIdMarker,
+          })
+        }
+        return [removed, listed(await list({})).length]
+      },
+      got => same('removed and left', got, [4, 0]),
     ),
   )
   return out

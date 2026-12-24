@@ -236,6 +236,33 @@
     },
     {
       "service": "aws",
+      "call": "S3 PutBucketVersioning + GetBucketVersioning",
+      "result": {
+        "kind": "differs",
+        "detail": "PUT /:bucket?versioning: HTTP 409 BucketAlreadyOwnedByYou: Your previous request to create the named bucket succeeded and you already own it.",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 object versions (read an old one, delete marker, restore)",
+      "result": {
+        "kind": "differs",
+        "detail": "reads=[\"two\",false,\"NoSuchKey\",\"NoSuchKey\"], not [\"one\",true,\"NoSuchKey\",\"two\"]",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 ListObjectVersions pages, each deleted before the next",
+      "result": {
+        "kind": "differs",
+        "detail": "removed and left=[0,0], not [4,0]",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
       "call": "auth: made-up access key refused (S3 ListBuckets)",
       "result": {
         "kind": "unsafe",
@@ -1109,7 +1136,7 @@
       "call": "expand[] on retrieve (prices.retrieve expand product)",
       "result": {
         "kind": "differs",
-        "detail": "expand: ['product'] ignored: product is \"prod_1ihcRNxQ0d1FuSyV\" (the SDK sends expand[0]=product)",
+        "detail": "expand: ['product'] ignored: product is \"prod_hqsGyu1YyfEBYBaR\" (the SDK sends expand[0]=product)",
         "fixable": "yes"
       }
     },
@@ -1118,7 +1145,7 @@
       "call": "expand[] on create (POST body expand)",
       "result": {
         "kind": "differs",
-        "detail": "expand in the POST body ignored: customer is \"cus_XdM8JVd_LpyMIcXM\"",
+        "detail": "expand in the POST body ignored: customer is \"cus_hoNoQcWWCsWSjcs9\"",
         "fixable": "yes"
       }
     },
@@ -1127,7 +1154,7 @@
       "call": "expand data.* on list",
       "result": {
         "kind": "differs",
-        "detail": "expand: ['data.product'] ignored on list: product is \"prod_1ihcRNxQ0d1FuSyV\"",
+        "detail": "expand: ['data.product'] ignored on list: product is \"prod_hqsGyu1YyfEBYBaR\"",
         "fixable": "yes"
       }
     },
@@ -1544,7 +1571,7 @@
       "call": "ids: <prefix>_ + alphanumerics (customers, products, prices, checkout sessions)",
       "result": {
         "kind": "differs",
-        "detail": "9 of 12 ids are not <prefix>_ + alphanumerics: cus_xrmWx_lEG8YNiKSx",
+        "detail": "2 of 12 ids are not <prefix>_ + alphanumerics: cus_Qz7MB_clLysLyUay",
         "fixable": "yes"
       }
     },

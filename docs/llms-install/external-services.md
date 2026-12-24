@@ -366,7 +366,7 @@ the ready message says so in one line (`Stripe: using Kovo fake; ask to use your
 | `aws`    | `s3_multipart`           | S3 multipart uploads                                        | works                                                                |
 | `aws`    | `s3_presigned_urls`      | Presigned S3 URLs, also from the browser                    | works                                                                |
 | `aws`    | `s3_post_uploads`        | Browser form uploads with a signed policy (presigned POST)  | works                                                                |
-| `aws`    | `s3_versioning`          | S3 object versions                                          | lacks: no object versions                                            |
+| `aws`    | `s3_versioning`          | S3 bucket versioning: object versions and delete markers    | works                                                                |
 | `aws`    | `s3_bucket_settings`     | Bucket policy, CORS, lifecycle and tag calls                | lacks: bucket policy, CORS, lifecycle and tags answer NotImplemented |
 | `aws`    | `other`                  | Any other AWS call, such as SQS, SES or Cognito             | lacks: not checked against the fake                                  |
 
