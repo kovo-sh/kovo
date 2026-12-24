@@ -160,6 +160,15 @@ describe('c60-0702bc9c75 self existence absence served before the probe (@kernel
     assert.equal(r.confirmed, false)
     assert.equal(verdictOf(r), 'causal_effect_unwitnessed:effect_precedes_probe')
   })
+  // c60-172660d814: an uncredited absence (`410 Gone`) on the owner's exact readback request may already show it.
+  test("clean twin: the owner's exact readback request already read 410 Gone before the probe", () => {
+    const r = settle(existence([['early', readItem(410)]]))
+    assert.equal(r.confirmed, false)
+    assert.equal(verdictOf(r), 'causal_effect_unwitnessed:effect_precedes_probe')
+  })
+  test('TP: an early owner read still serving the item confirms', () => {
+    assert.equal(verdictOf(settle(existence([['early', readItem()]]))), 'confirmed')
+  })
 })
 
 const A5A9 = [

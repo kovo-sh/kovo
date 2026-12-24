@@ -611,6 +611,10 @@ function earlyAfterRead(
       const { binding } = judged
       return at(arm => {
         const read = ownerRead(p, arm)
+        // `c60-172660d814`: a read that may be served on the readback's exact request with no decidable document
+        // (truncated, duplicate key) may already show the after leaf (fail closed, as `html_dom_text`).
+        if (read.kind === 'unsettled')
+          return mayServe(p, arm) && mayRelate(relates(p, 'same_round', e.ownerAfter, arm))
         if (read.kind !== 'served' || !entityBoundAt(binding, read.document).ok) return false
         const leaf = readCodecPath(read.document, t.fieldPath)
         return leaf.ok && sameLeaf(leaf.leaf, flipped.leaf)
@@ -638,7 +642,11 @@ function earlyAfterRead(
         const arms = { read: arm.fact.exchangeId, readback: e.ownerAfter.fact.exchangeId }
         const r = evaluateObligationTree(SAME_READ, p.view, { arms, groups: {} })
         const rel = sealedRelation(p, r, { a: arm, b: e.ownerAfter, axis: ROUND_REQUEST })
-        return vetoOnRequest(rel, () => ownerRead(p, arm).kind === 'absent')
+        // `c60-172660d814`: an unsettled read that may be a `404` (unsealed, ambiguous, `gone`) may show it (fail closed).
+        const mayBeAbsent = () =>
+          ownerRead(p, arm).kind !== 'served' &&
+          outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'not_found', 'veto')
+        return vetoOnRequest(rel, mayBeAbsent)
       })
     case 'rehome':
       return rehomeAfterShown(p, e, t.move, anchor)
