@@ -10,7 +10,7 @@
  *   - strict 0 FP on the clean twin (the nested resolver keeps the parent tenant scope).
  *
  * FL-ANCHOR-ID: a NON-echoing GraphQL create (`{data:{createRecord:{id}}}`) names its created id under
- * `data.<rootField>` (`tenancy-created-id-graphql.ts`), so the vulnerable twin confirms (both anchors).
+ * `data.<rootField>` (`tenancy-created-id.ts` `graphqlCreatedId`), so the vulnerable twin confirms (both anchors).
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'

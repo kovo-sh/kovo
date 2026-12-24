@@ -83,7 +83,6 @@ import {
   timelineSightedValue,
 } from './tenancy-context-swap.ts'
 import type { TenancyCanaryInput } from '../support/tenancy-types.ts'
-import { graphqlCreatedIdCandidates } from './tenancy-created-id-graphql.ts'
 import {
   canaryMayBeListed,
   subtreeContainsCanary,
@@ -169,8 +168,7 @@ function createdIdCandidates(
   priorExchanges: readonly FactExchange[],
   generic: boolean,
 ): string[] {
-  if (anchorFact.transport === 'graphql') // FL-ANCHOR-ID: the create names its record under `data.<rootField>`
-    return graphqlCreatedIdCandidates(anchorFact, victimCanary, priorExchanges)
+  if (anchorFact.transport === 'graphql') return graphqlCreatedId(anchorFact, victimCanary, priorExchanges)
   if (isNonJsonCreate(anchorFact)) {
     if (responseMayCarry(anchorFact, victimCanary)) return []
     const id = extractServerMintedLocationId(anchorFact, priorExchanges)
@@ -206,6 +204,24 @@ function createdIdCandidates(
     v => ![anchorFact.pathAndQuery, body?.text ?? ''].some(t => boundedContains(t, v)),
   )
   return new Set(fresh).size === 1 ? fresh : []
+}
+/**
+ * FL-ANCHOR-ID: a non-echoing GraphQL create names its record under `data.<rootField>`, e.g. `createRecord(body: <canary>)
+ * { id }` -> `{"data":{"createRecord":{"id":"r1"}}}`. Empty on any doubt: a batch or non-2xx exchange, a response other
+ * than exactly `{data}` (an `errors` / `extensions` sibling: a partial result), several root fields, a canary anywhere
+ * (echoing creates bind via `echoedCreateBinding`), not exactly ONE plain `id|uid|uuid|pk` scalar on the record, or an id
+ * not server-minted on first sight (a parent / context id the create SENT, e.g. `createRecord(workspaceId: $w) { id: $w }`).
+ */
+function graphqlCreatedId(f: FactExchange, canary: string, prior: readonly FactExchange[]): string[] {
+  const root = responseLeaf(f)
+  if (f.isBatch || !isHttp2xx(f.status) || !isRec(root) || Object.keys(root).length !== 1) return []
+  const fields = isRec(root.data) && !subtreeContainsCanary(root, canary) ? Object.values(root.data) : []
+  const rec = fields.length === 1 ? fields[0] : undefined
+  const ids = isRec(rec) ? Object.entries(rec).filter(([k]) => ID_SUFFIXES.includes(normKey(k))) : []
+  const v = ids.length === 1 ? ids[0]![1] : undefined
+  const id = isIdScalar(v) ? String(v) : ''
+  const minted = id !== '' && id.trim() === id && serverMintedOnFirstSight(f, id, () => true, prior)
+  return minted ? [id] : []
 }
 /**
  * The created id of a non-echoing create the probe addresses by path segment, else null (`priorExchanges`: `Location` custody).

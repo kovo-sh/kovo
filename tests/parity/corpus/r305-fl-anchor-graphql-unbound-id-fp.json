@@ -3,10 +3,9 @@
   "side": "fp",
   "source": "independent_review",
   "archetype": "r305-fl-anchor-graphql-unbound-id",
-  "description": "FL-ANCHOR-ID R3-05 rejecting counterexample (GraphQL). `owner_b` creates its workspace (`createWorkspace` -> `{id: <ws_b>}`), then sends `createRecord(workspaceId: <ws_b>, body: <canary>)`, whose non-echoing response `{\"data\":{\"createRecord\":{\"id\":<ws_b>}}}` names only the parent workspace id the request itself SENT (and an earlier response already served), never a server-minted record id. `member_a` queries its own workspace's `record(id: <ws_b>)` and the resolver returns a record holding the canary under a different, fresh id. A nested `data.<rootField>.id` binds only when it is server-minted on first sight (`graphqlCreatedIdCandidates`: never sent by the create, never seen before it), so the echoed parent id never binds as principal_b's created object: `victim_object_binding_missing`.",
+  "description": "FL-ANCHOR-ID R3-05 rejecting counterexample (GraphQL). `owner_b` creates its workspace (`createWorkspace` -> `{id: <ws_b>}`), then sends `createRecord(workspaceId: <ws_b>, body: <canary>)`, whose non-echoing response `{\"data\":{\"createRecord\":{\"id\":<ws_b>}}}` names only the parent workspace id the request itself SENT (and an earlier response already served), never a server-minted record id. `member_a` queries its own workspace's `record(id: <ws_b>)` and the resolver returns a record holding the canary under a different, fresh id. A nested `data.<rootField>.id` binds only when it is server-minted on first sight (`graphqlCreatedId`: never sent by the create, never seen before it), so the echoed parent id never binds as principal_b's created object: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-graphql.ts",
       "src/server/kernel/oracles/tenancy-created-id.ts"
     ],
     "classes": [
