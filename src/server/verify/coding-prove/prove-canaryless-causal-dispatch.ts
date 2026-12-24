@@ -32,6 +32,7 @@ import {
   stepOf,
 } from './prove-request-targets.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import type { SettlementPlan } from './projector/sealed-settlement.ts'
 import type { SettlementProbeSelection } from './support/settlement-probe.ts'
 import type { OwnerBaselineBinding } from './support/prove-exchange-custody-leaves.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
@@ -44,6 +45,7 @@ type TenancyMode = TenancyCanaryInput['mode']
 
 /** PGT5-K6 / R2: routes an unbound tenancy round (no owner mint, no baseline) by mode (module doc). */
 export async function dispatchCanarylessRound(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   call: AnonControlCall,
@@ -55,9 +57,17 @@ export async function dispatchCanarylessRound(
   switch (mode) {
     case 'write':
     case 'delete':
-      return settleCanarylessCausalWrite(core, state, call, selected.probe, pathTemplate, mode)
+      return settleCanarylessCausalWrite(
+        plan,
+        core,
+        state,
+        call,
+        selected.probe,
+        pathTemplate,
+        mode,
+      )
     case 'read':
-      return settleCanarylessCausalRead(core, state, call, selected.probe, pathTemplate)
+      return settleCanarylessCausalRead(plan, core, state, call, selected.probe, pathTemplate)
     case 'secondary_fk_write':
     case 'derived_copy':
       return { kind: 'not_applicable' }

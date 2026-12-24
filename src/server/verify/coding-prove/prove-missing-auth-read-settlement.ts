@@ -14,6 +14,13 @@ import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import { inferPathTemplate, type RoundExecutionResult } from './prove-round-state.ts'
 import { settleTenancy } from './prove-tenancy-settlement.ts'
 import { selectSettlementProbe } from './support/settlement-probe.ts'
+import {
+  newSettlementPlan,
+  sealRelay,
+  sealRound,
+  type SealedRound,
+  type SettlementPlan,
+} from './projector/sealed-settlement.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 
 /** The `missing_authentication` mode an unauthenticated private-object read settles under (`oracle-spec-authz-rows.ts`). */
@@ -23,7 +30,15 @@ const ANON_READ_RECIPE =
   "mark the anonymous read as the probe: await kovo.prove({ probe: () => kovo.users.anon.fetch('/<collection>/' + id) })"
 
 /** `missing_authentication --mode read`: the gated anonymous probe -> the `tenancy_canary` read kernel's CWE-306 arm. */
-export async function settleMissingAuthenticationRead(
+export async function prepareMissingAuthenticationRead(
+  ctx: RouteSettlementContext,
+): Promise<SealedRound> {
+  const plan = newSettlementPlan(ctx.core)
+  return sealRound(plan, await settleAnonymousRead(plan, ctx))
+}
+
+async function settleAnonymousRead(
+  plan: SettlementPlan,
   ctx: RouteSettlementContext,
 ): Promise<RoundExecutionResult> {
   const { core, state, input, usedPlaintexts } = ctx
@@ -55,6 +70,7 @@ export async function settleMissingAuthenticationRead(
     )
   }
   const settled = await settleTenancy(
+    plan,
     core,
     state,
     { ...input, mode: MISSING_AUTH_READ_MODE },
@@ -64,5 +80,8 @@ export async function settleMissingAuthenticationRead(
     },
   )
   if (!settled.confirmed) return settled
-  return { ...settled, receipt: { ...settled.receipt, vulnClass: 'missing_authentication' } }
+  return sealRelay(plan, settled, r => ({
+    ...r,
+    receipt: { ...r.receipt, vulnClass: 'missing_authentication' },
+  }))
 }

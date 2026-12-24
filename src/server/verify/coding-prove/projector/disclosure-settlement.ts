@@ -19,6 +19,7 @@ import {
   type SensitiveDisclosureCausalSpec,
   type SensitiveDisclosureUnarmedReason,
 } from '../prove-causal-disclosure-producer.ts'
+import type { CausalKisCore } from '../prove-causal-authz-settlement.ts'
 import { causalMissRejection } from '../prove-causal-veto.ts'
 import { roundFactExchanges } from '../prove-fact-exchange-views.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
@@ -49,7 +50,7 @@ export function settlePreparedDisclosure(
 ): RoundExecutionResult {
   if (prepared.kind === 'settled') return prepared.result
   const probePath = normalizePathTemplate(prepared.exposurePath)
-  const settled = evaluateBoundDisclosure(core, state, prepared.bound)
+  const settled = judgeDisclosure(core, sealDisclosure(core, state, prepared.bound))
   if (settled.kind === 'unarmed')
     return withRejectFacts(
       rejectedSettlement(
@@ -144,22 +145,39 @@ export type SensitiveDisclosureCausalSettlement =
       readonly result: CausalProofFacadeResult
     }
 
-/** Evaluate a host-bound disclosure citation over the round's raw ledger (an unarmed one never reaches the kernel). */
-export function evaluateBoundDisclosure(
+/** A host-bound citation with the round's raw ledger sealed into its request (an unarmed one has none). */
+export type SealedDisclosure =
+  | Extract<SensitiveDisclosureBindResult, { readonly kind: 'unarmed' }>
+  | { readonly kind: 'sealed'; readonly request: SensitiveDisclosureCausalRequest }
+
+/** Seal a host-bound disclosure citation over the round's raw ledger as it stands. */
+export const sealDisclosure = (
   core: ProveHostCore,
   state: RoundState,
   bound: SensitiveDisclosureBindResult,
+): SealedDisclosure =>
+  bound.kind === 'unarmed'
+    ? bound
+    : {
+        kind: 'sealed',
+        request: buildSensitiveDisclosureCausalRequest(
+          bound.binding,
+          roundFactExchanges(core, state),
+        ),
+      }
+
+/** Evaluate a sealed disclosure citation (an unarmed one never reaches the kernel). */
+export function judgeDisclosure(
+  core: CausalKisCore,
+  sealed: SealedDisclosure,
 ): SensitiveDisclosureCausalSettlement {
-  if (bound.kind === 'unarmed') {
+  if (sealed.kind === 'unarmed') {
     core.onCounter?.(
-      `coding_prove.sensitive_disclosure.causal_unarmed.${unarmedReasonLabel(bound.reason)}`,
+      `coding_prove.sensitive_disclosure.causal_unarmed.${unarmedReasonLabel(sealed.reason)}`,
     )
-    return bound
+    return sealed
   }
-  const { ledger, ...custody } = buildSensitiveDisclosureCausalRequest(
-    bound.binding,
-    roundFactExchanges(core, state),
-  )
+  const { ledger, ...custody } = sealed.request
   const { sensitive_disclosure: projector } = GENERATED_ORACLE_PROJECTORS
   const facts = ledger.map(exchange => ({ exchange, arms: [] }))
   const { request, result } = evaluateIdSlotRequest(core, projector, facts, custody)

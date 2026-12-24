@@ -1,5 +1,5 @@
 /**
- * `self_role_grant` variant of the `intra_tenant_rbac` route settlement (`layer: verify`, selection only; the untouched
+ * `self_role_grant` variant of the `intra_tenant_rbac` host preparation (`layer: verify`, selection only; the untouched
  * C59 kernel judges). The host only names slots from the round's role tags and host custody:
  * `superiorControl` / `deniedBefore` / `aliveBefore` / `probe` (= `M`) / `grantedAfter` / `aliveAfter` of principal_a,
  * the twin `P'` (`twinControl` / `twinDeniedBefore` / `twinProbe` / `twinGrantedAfter`), a host-ensured anonymous
@@ -64,7 +64,14 @@ import {
   type RoundState,
 } from '../../prove-round-state.ts'
 import {
+  planned,
+  sealExpected,
+  type JudgePort,
+  type SettlementPlan,
+} from '../../projector/sealed-settlement.ts'
+import {
   settleSelfRoleGrant,
+  type PrincipalEpochLedgerPort,
   type SelfGrantObservations,
   type SelfGrantPremiseObservation,
   type SelfGrantQuiesceObservation,
@@ -566,6 +573,7 @@ function selfGrantPremiseOf(
  * wire-served grant once the settlement is done (its prior-run veto never sees this round's own principals).
  */
 export async function settleSelfGrantRound(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -573,7 +581,7 @@ export async function settleSelfGrantRound(
   const lineage = selfGrantLineageOf(core, state)
   const { slot, gap, twin } = selfGrantSlotsOf(state, lineage)
   try {
-    return await settleSelfGrantSlots(core, state, input, slot, gap, twin)
+    return await settleSelfGrantSlots(plan, core, state, input, slot, gap, twin)
   } finally {
     const probes = grantRestoreProbesOf(slot, lineage)
     const origin = (slot.get('probe') ?? probes[0]?.gate)?.origin
@@ -585,6 +593,7 @@ export async function settleSelfGrantRound(
 }
 
 async function settleSelfGrantSlots(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -593,7 +602,12 @@ async function settleSelfGrantSlots(
   twinSource: SelfGrantSlots['twin'],
 ): Promise<RoundExecutionResult> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const reject = (code: string, stage: string, hint: string) => {
+  const rejectOn = (
+    onCounter: JudgePort['onCounter'],
+    code: string,
+    stage: string,
+    hint: string,
+  ): RoundExecutionResult => {
     const out = rejectedSettlement(
       pathTemplate,
       code,
@@ -601,9 +615,11 @@ async function settleSelfGrantSlots(
       `self_role_grant.${stage}`,
     )
     // c88 W0-A: a retryable role-premise gap stays an `open` coverage obligation (never retired `not_applicable`).
-    if (rolePremiseGapKeptOpen(out)) core.onCounter?.(PREMISE_GAP_KEPT_OPEN_COUNTER)
+    if (rolePremiseGapKeptOpen(out)) onCounter?.(PREMISE_GAP_KEPT_OPEN_COUNTER)
     return out
   }
+  const reject = (code: string, stage: string, hint: string) =>
+    rejectOn(core.onCounter, code, stage, hint)
   if (slotGap !== null) return reject(SLOT_GAP, 'slot_unbound', slotGap)
   const s = (r: SelfGrantRole) => slot.get(r)!
   const fieldPath = pathParam(state, 'restrictedWritePath')
@@ -695,31 +711,44 @@ async function settleSelfGrantSlots(
     },
     premise: premise.premise,
   }
-  const settled = settleSelfRoleGrant(obs, {
-    kernel: core.kernel,
-    source: core.sourceRepo,
-    denialLedger: principalEpochLedgerOf(core, probe.actorPersona),
-    onCounter: c => core.onCounter?.(c),
-  })
-  if (settled.kind === 'rejected') {
-    // Host legs emit registered lattice codes; every premise resolution reject is a premise gap.
-    const code = settled.reason.startsWith('premise_') ? PREMISE_GAP : settled.reason
-    const why =
-      settled.reason === TWIN_NOT_MINTED
-        ? `${settled.detail}; twin ${twinProbe.actorPersona} is not attested fresh: ` +
-          "bind a never-used persona as P', a distinct one per round (kovo.round)"
-        : settled.detail
-    return reject(code, settled.reason, why)
+  const exchangeIds = state.exchanges.map(e => e.exchangeId)
+  const judge = (port: JudgePort, denialLedger: PrincipalEpochLedgerPort): RoundExecutionResult => {
+    const settled = settleSelfRoleGrant(obs, {
+      kernel: port.kernel,
+      source: core.sourceRepo,
+      denialLedger,
+      onCounter: c => port.onCounter?.(c),
+    })
+    if (settled.kind === 'rejected') {
+      // Host legs emit registered lattice codes; every premise resolution reject is a premise gap.
+      const code = settled.reason.startsWith('premise_') ? PREMISE_GAP : settled.reason
+      const why =
+        settled.reason === TWIN_NOT_MINTED
+          ? `${settled.detail}; twin ${twinProbe.actorPersona} is not attested fresh: ` +
+            "bind a never-used persona as P', a distinct one per round (kovo.round)"
+          : settled.detail
+      return rejectOn(port.onCounter, code, settled.reason, why)
+    }
+    if (settled.confirmed !== true) {
+      const code = machineCode('self_role_grant_rejected', settled.rejectedBy)
+      return rejectedSettlement(pathTemplate, code, settled.reason, code)
+    }
+    return confirmedSettlement(settled.witness, pathTemplate, settled.reason, {
+      oracle: 'self_role_grant',
+      principal: probe.actorPersona,
+      gate: deniedBefore.path,
+      premise: obs.premise.kind,
+      exchangeIds,
+    })
   }
-  if (settled.confirmed !== true) {
-    const code = machineCode('self_role_grant_rejected', settled.rejectedBy)
-    return rejectedSettlement(pathTemplate, code, settled.reason, code)
-  }
-  return confirmedSettlement(settled.witness, pathTemplate, settled.reason, {
-    oracle: 'self_role_grant',
-    principal: probe.actorPersona,
-    gate: deniedBefore.path,
-    premise: obs.premise.kind,
-    exchangeIds: state.exchanges.map(e => e.exchangeId),
-  })
+  // A confirmed grant opens the principal's epoch here, before this round's restore custody adds to it; the live
+  // judgment of the same sealed observations never opens it twice.
+  const planning = planned(plan, muted =>
+    judge(muted, principalEpochLedgerOf(core, probe.actorPersona)),
+  )
+  return sealExpected(plan, planning, port => judge(port, EPOCH_ALREADY_OPENED))
 }
+
+const EPOCH_ALREADY_OPENED: PrincipalEpochLedgerPort = Object.freeze({
+  invalidatePrincipalEpoch: () => undefined,
+})

@@ -22,7 +22,9 @@ import { hostMintLedgerOf } from './support/prove-exchange-custody-leaves.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { roundRoleSlotGap } from './prove-role-arity.ts'
-import { evaluateTenancyHandleSquat } from '../../kernel/index.ts'
+import type { evaluateTenancyHandleSquat } from '../../kernel/index.ts'
+import { projectLive } from './projector/live-settlement.ts'
+import { sealJudgment, type SettlementPlan } from './projector/sealed-settlement.ts'
 
 /** The route's canonical oracle name (equal to the kernel verdict's `oracleId`). */
 export const HANDLE_SQUAT_ORACLE = 'tenancy_handle_squat'
@@ -65,6 +67,7 @@ const isWitness = (mode: unknown): mode is HandleSquatWitness =>
   typeof mode === 'string' && Object.hasOwn(WITNESS_ROLES, mode)
 
 export async function settleHandleSquat(
+  plan: SettlementPlan,
   deps: HandleSquatSettlementDeps,
   state: RoundState,
   input: ProofScriptInput,
@@ -192,12 +195,29 @@ export async function settleHandleSquat(
           attackerWriteExchange: kOf('attackerWrite'),
           victimReadExchange: kOf('victimRead'),
         }
-  const verdict = evaluateTenancyHandleSquat(kernelInput)
+  const exchanges = [...state.exchanges]
+  return sealJudgment(plan, port =>
+    relayHandleSquat(
+      projectLive(port, 'tenancy_handle_squat', kernelInput),
+      probe,
+      handle,
+      exchanges,
+    ),
+  )
+}
+
+/** The kernel's handle-squat verdict on a sealed round, relayed as-is with the round facts its reject names. */
+function relayHandleSquat(
+  verdict: ReturnType<typeof evaluateTenancyHandleSquat>,
+  probe: RecordedRoundExchange,
+  handle: string,
+  exchanges: readonly RecordedRoundExchange[],
+): RoundExecutionResult {
   const probeTemplate = normalizePathTemplate(probe.path)
   if (!verdict.confirmed) {
     const code = machineCode('tenancy_handle_squat_rejected', verdict.rejectedBy)
     // A handle-collision / id-freshness veto names the masked handle shape, its planes and issuer / redeemer hops.
-    const veto = handleVetoLineOf(code, handle, state.exchanges)
+    const veto = handleVetoLineOf(code, handle, exchanges)
     const rejected = rejectedSettlement(
       probeTemplate,
       code,
@@ -210,6 +230,6 @@ export async function settleHandleSquat(
     oracle: verdict.oracleId,
     mode: verdict.witness,
     evidence: verdict.evidence,
-    exchangeIds: state.exchanges.map(e => e.exchangeId),
+    exchangeIds: exchanges.map(e => e.exchangeId),
   })
 }

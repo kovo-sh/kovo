@@ -14,6 +14,7 @@
  */
 import { GENERATED_ORACLE_PROJECTORS } from './oracles/generated-oracle-projectors.ts'
 import { liveInputOf, slotFactsOf } from './projector/live-slot-facts.ts'
+import { planned, type JudgePort, type SettlementPlan } from './projector/sealed-settlement.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
@@ -60,7 +61,11 @@ import type { ProveKernelSnapshotPort } from './prove-host-core.ts'
 import { RETIRED_GUARD_ANCHOR, settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import type { CausalDeltaClaim, RbacSmallDomainK6 } from './prove-causal-authz-settlement.ts'
+import {
+  evaluateCausalProofWithKis,
+  type CausalDeltaClaim,
+  type RbacSmallDomainK6,
+} from './prove-causal-authz-settlement.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
 import {
   refusalFactOf,
@@ -117,8 +122,8 @@ export interface ProveRbacSettlementDeps extends RbacArmBrokerDeps {
    */
   readonly wireAuthCustodyOf: (exchangeId: string) => WireAuthCustodyPlane
   /**
-   * Gap 2A W2 (M4c): the round's K6 `small_domain_transition` of a served write, settled by the causal kernel on its
-   * outranked-peer `bound_denial` role-differential custody (`settleRbacSmallDomainK6`).
+   * Gap 2A W2 (M4c): the round's K6 `small_domain_transition` of a served write, armed for the causal kernel on its
+   * outranked-peer `bound_denial` role-differential custody (`armRbacSmallDomainK6`).
    */
   readonly smallDomainK6: (claim: CausalDeltaClaim) => Promise<RbacSmallDomainK6>
 }
@@ -139,6 +144,30 @@ export interface ProveRbacSettlementResult {
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
   /** c88 W0-C: a premise gap's observed allow as an `inconclusive` access review cell (never a finding). */
   readonly intentReview?: IntentReviewOutcome | undefined
+}
+
+/** A sealed RBAC round's verdict: a synchronous function of the port (`projector/sealed-settlement.ts`), zero sends. */
+export type RbacJudge = (port: JudgePort) => ProveRbacSettlementResult
+
+/** The settlement deps as a judge reads them: the kernel, the KIS tap and the counters are the port's. */
+const depsOn = (deps: ProveRbacSettlementDeps, port: JudgePort): ProveRbacSettlementDeps => ({
+  ...deps,
+  kernel: port.kernel,
+  kernelSnapshots: port.kernelSnapshots,
+  onCounter: (name, delta) => port.onCounter?.(name, delta),
+})
+
+/** The origin quiescence of each proof window, read (and counted) once however often a judge asks for it. */
+function quiesceOnce(
+  read: ProveRbacSettlementDeps['originQuiesce'],
+): ProveRbacSettlementDeps['originQuiesce'] {
+  const held = new Map<string, ProveQuiesceWindow>()
+  return (window, mode) => {
+    const key = JSON.stringify([mode, ...window.map(e => e.exchangeId)])
+    const quiesce = held.get(key) ?? read(window, mode)
+    held.set(key, quiesce)
+    return quiesce
+  }
 }
 
 const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
@@ -405,7 +434,7 @@ async function smallDomainK6Verdict(
   probe: RecordedProveExchange,
   beforeRead: RecordedProveExchange | undefined,
   afterRead: RecordedProveExchange | undefined,
-): Promise<ProveRbacSettlementResult | null> {
+): Promise<RbacJudge | null> {
   if (decodedRequestOf(probe).isReadOperation || !beforeRead || !afterRead) return null
   const setups = exchanges.filter(
     e =>
@@ -419,21 +448,20 @@ async function smallDomainK6Verdict(
   const k6 = await deps.smallDomainK6({ probe, create, baseline: beforeRead, readback: afterRead })
   if (k6.kind === 'unarmed')
     deps.onCounter(`coding_prove.rbac.small_domain_k6_unarmed.${k6.reason}`)
-  if (k6.kind !== 'settled') return null
+  if (k6.kind !== 'armed') return null
   const pathTemplate = normalizePathTemplate(probe.path)
-  const { result } = k6
-  if (result.ok)
+  const { request, exchangeIds } = k6
+  return port => {
+    const result = evaluateCausalProofWithKis(port, request)
+    port.onCounter?.('coding_prove.rbac.small_domain_k6_settled')
+    if (!result.ok) return causalMissRejection(pathTemplate, result)
     return {
       confirmed: result.verdict.confirmed,
       pathTemplate,
       reasonCode: machineCode('kernel_confirmed', result.verdict.reason),
-      receipt: {
-        oracle: 'intra_tenant_rbac',
-        causalFamily: result.family,
-        exchangeIds: k6.exchangeIds,
-      },
+      receipt: { oracle: 'intra_tenant_rbac', causalFamily: result.family, exchangeIds },
     }
-  return causalMissRejection(pathTemplate, result)
+  }
 }
 
 /**
@@ -477,10 +505,22 @@ const plantedOwnerLedgerOf = (
       )
     : []
 
+/** Whether an equal-rank peer of the probe persona took part in the round (its premise gap carries the tenancy pivot). */
+function peerBesideProbe(
+  deps: ProveRbacSettlementDeps,
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+): boolean {
+  const { isReadOperation } = decodedRequestOf(probe)
+  const senders = exchanges.map(e => e.actorPersona)
+  const op = { ...probe, isReadOperation }
+  return peerWritePivotOf(op, senders, probe.actorTenant, deps.personaInfoOf) !== null
+}
+
 /**
  * A round whose only control is misordered (`misorderedControlOf`) settles before any premise arm is brokered: the kernel
  * confirms no RBAC claim without a privileged control. Two routes need no such control and still run: a refused-then-done
- * choreography beside the probe, and a round an equal-rank peer took part in (its premise gap carries the tenancy pivot).
+ * choreography beside the probe, and a round an equal-rank peer took part in ({@link peerBesideProbe}).
  */
 function misorderedControlRejection(
   deps: ProveRbacSettlementDeps,
@@ -488,13 +528,7 @@ function misorderedControlRejection(
   probe: RecordedProveExchange,
   mutationMarker: string | undefined,
   hint: string,
-): ProveRbacSettlementResult | null {
-  const { isReadOperation } = decodedRequestOf(probe)
-  const senders = exchanges.map(e => e.actorPersona)
-  if (
-    peerWritePivotOf({ ...probe, isReadOperation }, senders, probe.actorTenant, deps.personaInfoOf)
-  )
-    return null
+): ProveRbacSettlementResult {
   const rtd = refusedBesideProbe(deps, exchanges, probe, mutationMarker)
   if (rtd.kind === 'confirmed') return refusedThenDoneConfirmed(rtd)
   deps.onCounter('coding_prove.rbac.misordered_control_refused')
@@ -505,16 +539,21 @@ function misorderedControlRejection(
   )
 }
 
-/** The tenant-wide RBAC verdict (`retargetPeerTenancy` closes it into the settlement outcome ADT). */
-export async function settleProveIntraTenantRbac(
-  deps: ProveRbacSettlementDeps,
+/**
+ * Send every control the tenant-wide RBAC round still needs, then seal its verdict (`retargetPeerTenancy` closes it into
+ * the settlement outcome ADT). A verdict that decides whether the host sends more is read on the plan's muted port first.
+ */
+export async function sealProveIntraTenantRbac(
+  plan: SettlementPlan,
+  host: ProveRbacSettlementDeps,
   exchanges: RecordedProveExchange[],
   input: ProofScriptInput,
   pathTemplate: string | undefined,
   markerMint: ProveCanaryMint | undefined,
   /** Every canary the round minted: a read probe's ledger names the owner canaries planted among them. */
   canaries: readonly ProveCanaryMint[],
-): Promise<ProveRbacSettlementResult> {
+): Promise<RbacJudge> {
+  const deps = { ...host, originQuiesce: quiesceOnce(host.originQuiesce) }
   const mutationMarker = markerMint?.plaintext
   const order = settlementPersonaOrder(deps)
   const outranked = (e: RecordedProveExchange): boolean =>
@@ -523,10 +562,12 @@ export async function settleProveIntraTenantRbac(
       p => p.tenant === e.actorTenant && order.outranks(p.id, e.actorPersona, e.actorTenant),
     )
   const selected = selectSettlementProbe(exchanges, outranked)
-  if (selected.kind === 'ambiguous_probe_tag')
-    return ambiguousProbeTagRejection(selected, pathTemplate)
+  if (selected.kind === 'ambiguous_probe_tag') {
+    const ambiguous = ambiguousProbeTagRejection(selected, pathTemplate)
+    return () => ambiguous
+  }
   if (selected.kind === 'missing_probe_tag') {
-    return {
+    const missing: ProveRbacSettlementResult = {
       confirmed: false,
       pathTemplate,
       failedStage: 'missing_member_probe',
@@ -537,16 +578,31 @@ export async function settleProveIntraTenantRbac(
         'outranked same-tenant (declared role order or a recorded denial witness)',
       ),
     }
+    return () => missing
   }
   const probe = selected.probe
 
   // The kernel's probe gate is the one refusal verdict (no host status short-circuit); a refused write only routes to
   // the refused-then-done kernel first, which judges its own refusal / replay / readback.
   const served = probeServedFactOf(probe)
-  const probeRtd = refusalFactOf(probe)
-    ? settleRefusedThenDone(deps, exchanges, probe, mutationMarker)
-    : null
-  if (probeRtd?.kind === 'confirmed') return refusedThenDoneConfirmed(probeRtd)
+  const refused = refusalFactOf(probe) !== null
+  const scripted = [...exchanges]
+  const probeRtdOf = (port: JudgePort): RbacRefusedThenDone | null =>
+    refused ? settleRefusedThenDone(depsOn(deps, port), scripted, probe, mutationMarker) : null
+  /** The probe's own refused-then-done verdict when it confirms, else what `next` makes of the round beside it. */
+  const besideProbeRtd =
+    (
+      next: (port: JudgePort, rtd: RbacRefusedThenDone | null) => ProveRbacSettlementResult,
+    ): RbacJudge =>
+    port => {
+      const rtd = probeRtdOf(port)
+      return rtd?.kind === 'confirmed' ? refusedThenDoneConfirmed(rtd) : next(port, rtd)
+    }
+  const expectedRtd = planned(plan, probeRtdOf)
+  if (expectedRtd?.kind === 'confirmed')
+    return besideProbeRtd(() => {
+      throw new Error('refused-then-done judgment diverged from its expected confirmation')
+    })
 
   await deps.ensureAnonControl(probe)
 
@@ -555,12 +611,15 @@ export async function settleProveIntraTenantRbac(
   let beforeRead = exchanges.find(e => e.roleTag === 'beforeRead')
   let afterRead = exchanges.find(e => e.roleTag === 'afterRead')
   const k6 = await smallDomainK6Verdict(deps, exchanges, probe, beforeRead, afterRead)
-  if (k6 !== null) return k6
+  if (k6 !== null) return besideProbeRtd(k6)
   const misordered = privControl ? null : misorderedControlOf(exchanges, probe, order.outranks)
   const controlHint = misordered ? misorderedControlHint(misordered, probe) : null
   if (controlHint !== null) {
-    const refused = misorderedControlRejection(deps, exchanges, probe, mutationMarker, controlHint)
-    if (refused !== null) return refused
+    const settled = [...exchanges]
+    if (!peerBesideProbe(deps, settled, probe))
+      return besideProbeRtd(port =>
+        misorderedControlRejection(depsOn(deps, port), settled, probe, mutationMarker, controlHint),
+      )
   }
   const anonExchanges = exchanges.filter(e => e.actorPersona === 'anonymous')
   const controlExchanges = exchanges.filter(
@@ -650,7 +709,6 @@ export async function settleProveIntraTenantRbac(
     anonControls: { kind: 'explicit' },
   })
   const rbacInput: IntraTenantRbacInput = liveInputOf(projector.family, assembled)
-  deps.onCounter('coding_prove.projector.pure_settled.intra_tenant_rbac')
   // C93 M4: read vs write by the shared decoder's decoded operation (a POST-carried read is a read), never the verb.
   const probeOp = { ...probe, isReadOperation: decodedRequestOf(probe).isReadOperation }
   const quiesceMode = probeOp.isReadOperation ? 'read' : 'write'
@@ -658,104 +716,114 @@ export async function settleProveIntraTenantRbac(
     (e): e is RecordedProveExchange => e !== undefined,
   )
   const quiesceReject = quiesceWindowReject(deps.originQuiesce(window, quiesceMode), quiesceMode)
-  if (quiesceReject) {
-    const code = machineCode('intra_tenant_rbac_rejected', quiesceReject)
-    return {
-      confirmed: false,
-      pathTemplate: normalizePathTemplate(probe.path),
-      failedStage: code,
-      reasonCode: code,
-      hint: `${quiesceReject}: origin not quiesced over the proof window (a sibling worker mutated it)`,
+  const recorded = [...exchanges]
+  return besideProbeRtd((port, probeRtd) => {
+    const { kernel, kernelSnapshots, onCounter } = depsOn(deps, port)
+    onCounter('coding_prove.projector.pure_settled.intra_tenant_rbac')
+    if (quiesceReject) {
+      const code = machineCode('intra_tenant_rbac_rejected', quiesceReject)
+      return {
+        confirmed: false,
+        pathTemplate: normalizePathTemplate(probe.path),
+        failedStage: code,
+        reasonCode: code,
+        hint: `${quiesceReject}: origin not quiesced over the proof window (a sibling worker mutated it)`,
+      }
     }
-  }
-  const verdict = deps.kernel.evaluateIntraTenantRbac(rbacInput)
-  if (deps.kernelSnapshots.kind === 'bound') deps.kernelSnapshots.onRbacKernel(rbacInput, verdict)
-  else deps.onCounter(`coding_prove.kis_unavailable.${deps.kernelSnapshots.reason}`)
-  const resolvedPath = normalizePathTemplate(probe.path)
-  if (!verdict.confirmed) {
-    const code = machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy)
-    // DET-REPLAYS a: the probe persona's host-witnessed wire refusal is the restriction premise the gap lacks. A probe
-    // the target did not serve is no observed allow: no premise gap facts, intent-review cell or peer pivot.
-    const allowGap = code === MISSING_ROLE_PREMISE_CODE && served.served
-    if (!served.served) deps.onCounter('coding_prove.rbac.probe_not_served')
-    const rtd = allowGap ? refusedBesideProbe(deps, exchanges, probe, mutationMarker) : null
-    if (rtd?.kind === 'confirmed') return refusedThenDoneConfirmed(rtd)
-    const pivot = allowGap
-      ? peerWritePivotOf(
-          probeOp,
-          probeOp.isReadOperation
-            ? [...pairedPersonas, ...deps.personas.map(p => p.id)]
-            : pairedPersonas,
-          tenant,
-          deps.personaInfoOf,
-        )
-      : null
-    if (pivot) deps.onCounter('coding_prove.rbac.peer_write_pivot')
-    // The premise gap's typed facts: the hint renders exactly these, the rejection facts carry them (never the prose).
-    const gap: RolePremiseGapFacts | null = allowGap
-      ? {
-          kind: 'role_premise_gap',
-          probeMethod: probe.method,
-          probePath: resolvedPath,
-          probePersona: probe.actorPersona,
-          denialWitnessCount,
-          unresolved,
-          ...writeDenial,
-          autoGuardUnresolved: null,
-          peerPivot: pivot ? { route: pivot.route, mode: pivot.mode, peers: pivot.peers } : null,
-          aliveProbe,
-        }
-      : null
-    const topology =
-      code === CROSS_TENANT_DENIAL_CODE
-        ? tenancyTopologyGapOf(exchanges, probe, crossTenantPivotOf(probeOp))
+    const verdict = kernel.evaluateIntraTenantRbac(rbacInput)
+    if (kernelSnapshots.kind === 'bound') kernelSnapshots.onRbacKernel(rbacInput, verdict)
+    else onCounter(`coding_prove.kis_unavailable.${kernelSnapshots.reason}`)
+    const resolvedPath = normalizePathTemplate(probe.path)
+    if (!verdict.confirmed) {
+      const code = machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy)
+      // DET-REPLAYS a: the probe persona's host-witnessed wire refusal is the restriction premise the gap lacks. A probe
+      // the target did not serve is no observed allow: no premise gap facts, intent-review cell or peer pivot.
+      const allowGap = code === MISSING_ROLE_PREMISE_CODE && served.served
+      if (!served.served) onCounter('coding_prove.rbac.probe_not_served')
+      const rtd = allowGap
+        ? refusedBesideProbe(depsOn(deps, port), recorded, probe, mutationMarker)
         : null
-    if (topology) deps.onCounter(`coding_prove.rbac.topology_pivot.${topology.pivot.oracle}`)
-    return {
-      confirmed: false,
-      pathTemplate: resolvedPath,
-      failedStage: code === MISSING_ROLE_PREMISE_CODE && advisory ? advisory.failedStage : code,
-      reasonCode: code,
-      ...(gap
-        ? { facts: gap, intentReview: recordIntentReviewCell(probe, resolvedPath, deps.onCounter) }
-        : topology
-          ? { facts: topology }
-          : {}),
-      ...(verdict.citations ? { citations: verdict.citations } : {}),
-      // W0C: the kernel's typed missing control (role-denial witness + member-alive, or the afterRead).
-      ...(verdict.obligationUnsat ? { obligationUnsat: verdict.obligationUnsat } : {}),
-      hint:
-        (gap
-          ? missingPremiseHint(
-              verdict.reason,
-              { method: probe.method, template: resolvedPath, status: probe.status },
-              gap.denialWitnessCount,
-              gap.unresolved,
-              gap.aliveProbe,
-            ) +
-            writeDenialFactsNote(gap) +
-            transcriptMiss
-          : verdict.reason) +
-        (served.served ? '' : ` ${probeOutcomeFacts(probe, resolvedPath, served)}`) +
-        (verdict.windowMutation === true ? '' : interveningRoleMutationNote(code)) +
-        interveningExchangeNote(code, verdict, exchanges, probe) +
-        kernelSubReasonNote(code, verdict, exchanges) +
-        (advisory ? anchorFallthroughNote() : '') +
-        (controlHint !== null ? ` ${controlHint}` : '') +
-        (rtd ? refusedRerouteNote(rtd) : '') +
-        (probeRtd ? refusedThenDoneNote(probeRtd) : ''),
+      if (rtd?.kind === 'confirmed') return refusedThenDoneConfirmed(rtd)
+      const pivot = allowGap
+        ? peerWritePivotOf(
+            probeOp,
+            probeOp.isReadOperation
+              ? [...pairedPersonas, ...deps.personas.map(p => p.id)]
+              : pairedPersonas,
+            tenant,
+            deps.personaInfoOf,
+          )
+        : null
+      if (pivot) onCounter('coding_prove.rbac.peer_write_pivot')
+      // The premise gap's typed facts: the hint renders exactly these, the rejection facts carry them (never the prose).
+      const gap: RolePremiseGapFacts | null = allowGap
+        ? {
+            kind: 'role_premise_gap',
+            probeMethod: probe.method,
+            probePath: resolvedPath,
+            probePersona: probe.actorPersona,
+            denialWitnessCount,
+            unresolved,
+            ...writeDenial,
+            autoGuardUnresolved: null,
+            peerPivot: pivot ? { route: pivot.route, mode: pivot.mode, peers: pivot.peers } : null,
+            aliveProbe,
+          }
+        : null
+      const topology =
+        code === CROSS_TENANT_DENIAL_CODE
+          ? tenancyTopologyGapOf(recorded, probe, crossTenantPivotOf(probeOp))
+          : null
+      if (topology) onCounter(`coding_prove.rbac.topology_pivot.${topology.pivot.oracle}`)
+      return {
+        confirmed: false,
+        pathTemplate: resolvedPath,
+        failedStage: code === MISSING_ROLE_PREMISE_CODE && advisory ? advisory.failedStage : code,
+        reasonCode: code,
+        ...(gap
+          ? {
+              facts: gap,
+              intentReview: recordIntentReviewCell(probe, resolvedPath, onCounter),
+            }
+          : topology
+            ? { facts: topology }
+            : {}),
+        ...(verdict.citations ? { citations: verdict.citations } : {}),
+        // W0C: the kernel's typed missing control (role-denial witness + member-alive, or the afterRead).
+        ...(verdict.obligationUnsat ? { obligationUnsat: verdict.obligationUnsat } : {}),
+        hint:
+          (gap
+            ? missingPremiseHint(
+                verdict.reason,
+                { method: probe.method, template: resolvedPath, status: probe.status },
+                gap.denialWitnessCount,
+                gap.unresolved,
+                gap.aliveProbe,
+              ) +
+              writeDenialFactsNote(gap) +
+              transcriptMiss
+            : verdict.reason) +
+          (served.served ? '' : ` ${probeOutcomeFacts(probe, resolvedPath, served)}`) +
+          (verdict.windowMutation === true ? '' : interveningRoleMutationNote(code)) +
+          interveningExchangeNote(code, verdict, recorded, probe) +
+          kernelSubReasonNote(code, verdict, recorded) +
+          (advisory ? anchorFallthroughNote() : '') +
+          (controlHint !== null ? ` ${controlHint}` : '') +
+          (rtd ? refusedRerouteNote(rtd) : '') +
+          (probeRtd ? refusedThenDoneNote(probeRtd) : ''),
+      }
     }
-  }
-  return {
-    confirmed: verdict.confirmed,
-    pathTemplate: resolvedPath,
-    ...(advisory ? { hint: anchorFallthroughNote().trim() } : {}),
-    reasonCode: machineCode('kernel_confirmed', verdict.reason),
-    receipt: {
-      oracle: verdict.oracleId,
-      operationKey: verdict.operationKey,
-      evidence: verdict.evidence,
-      exchangeIds: exchanges.map(e => e.exchangeId),
-    },
-  }
+    return {
+      confirmed: verdict.confirmed,
+      pathTemplate: resolvedPath,
+      ...(advisory ? { hint: anchorFallthroughNote().trim() } : {}),
+      reasonCode: machineCode('kernel_confirmed', verdict.reason),
+      receipt: {
+        oracle: verdict.oracleId,
+        operationKey: verdict.operationKey,
+        evidence: verdict.evidence,
+        exchangeIds: recorded.map(e => e.exchangeId),
+      },
+    }
+  })
 }
