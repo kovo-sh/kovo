@@ -41,14 +41,13 @@ import {
   createProveHostFactLog,
   createProveHostKernel,
   NO_ROLE_DENIAL_WITNESSES,
-  NO_SESSION_JARS,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   bindBrokerOobCustody,
   PROVE_OOB_DRAIN_WINDOW,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { NO_SESSION_JARS, attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 type TargetMode = 'uncontained' | 'contained' | 'no_preamble' | 'in_band_too'
 

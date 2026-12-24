@@ -124,7 +124,11 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
     tunnel.socket.write('after')
     await within(200, tunnel.closed, 'client tunnel close')
     await new Promise(r => setTimeout(r, 20))
-    assert.deepEqual(echo.received, [`${TLS}before`], 'upstream must receive zero bytes after the trip')
+    assert.deepEqual(
+      echo.received,
+      [`${TLS}before`],
+      'upstream must receive zero bytes after the trip',
+    )
     assert.ok(
       denials.some(d => d.code === 'kill_switch_active'),
       'trip recorded as kill_switch_active',
@@ -242,7 +246,11 @@ describe('loopback proxy per-binding socket isolation', () => {
     a.severAll()
     await within(100, tunnelA.closed, 'binding A tunnel close')
     tunnelB.socket.write(`${TLS}b1`)
-    assert.equal(await tunnelB.next(), `ECHO:${TLS}b1`, 'binding B tunnel unaffected by A.severAll()')
+    assert.equal(
+      await tunnelB.next(),
+      `ECHO:${TLS}b1`,
+      'binding B tunnel unaffected by A.severAll()',
+    )
 
     // A stays registered after severAll(): a fresh tunnel still authenticates.
     const tunnelA2 = await openTunnel(proxy.port, `app.local:${echo.port}`, a.authorizationHeader)

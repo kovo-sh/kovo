@@ -176,7 +176,7 @@ export interface CodingProveHostOptions {
   readonly onOutcome?: (outcome: ProofScriptOutcome, probeExchangeId: string | null) => void
   /** Brokered WebSocket port (runtime `sendWebsocket`); `unavailable` => `kovo.ws` fails closed. */
   readonly sendWebsocket: ProveWebsocketPort
-  /** Round-end session-jar disposal (`NO_SESSION_JARS` when the transport owns every jar). */
+  /** Round-end session-jar disposal. */
   readonly endSession: ProveSessionEnd
   /** The run broker's session-ending shared-principal shield (`unavailable` => no broker: counted per round). */
   readonly sessionEndingRounds: ProveSessionEndingRoundPort

@@ -512,7 +512,11 @@ describe('what a connected tunnel carries', () => {
     const cargo = (...origins: string[]) => tunnelCargoOf(grants(...origins), secure)
     assert.equal(cargo('http://app-a.test:443'), 'plaintext_ws')
     assert.equal(cargo('http://app-a.test:443', 'https://app-a.test'), 'by_first_byte')
-    assert.equal(cargo('http://app-a.test', 'https://app-a.test'), 'opaque', 'port 80 is another host')
+    assert.equal(
+      cargo('http://app-a.test', 'https://app-a.test'),
+      'opaque',
+      'port 80 is another host',
+    )
   })
 
   /** One relayed tunnel over in-memory legs: `client` and `target` are the far ends. */

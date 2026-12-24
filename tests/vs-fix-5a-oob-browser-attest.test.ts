@@ -36,13 +36,12 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { NO_SESSION_JARS, attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
   bindRecordedEvidence,
   createProveHostFactLog,
   createProveHostKernel,
   NO_ROLE_DENIAL_WITNESSES,
-  NO_SESSION_JARS,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   bindBrokerOobCustody,

@@ -36,7 +36,6 @@ import {
   createProveHostFactLog,
   createProveHostKernel,
   NO_ROLE_DENIAL_WITNESSES,
-  NO_SESSION_JARS,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   bindBrokerOobCustody,
@@ -47,7 +46,7 @@ import {
   settleTerminalOracle,
   type TerminalEvidenceExchange,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
-import {
+import { NO_SESSION_JARS,
   attestedPersonas,
   proveHostTestPorts,
   boundRoleWitnessTestPort,

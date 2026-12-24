@@ -38,7 +38,6 @@ import {
   createProveHostFactLog,
   createProveHostKernel,
   NO_ROLE_DENIAL_WITNESSES,
-  NO_SESSION_JARS,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   bindBrokerOobCustody,
@@ -49,7 +48,7 @@ import {
   routeSettlesNonAuthz,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { quietWindowHoldOf } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { NO_SESSION_JARS, attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
   OOB_DIRECT_TARGET,
   type OobTargetScope,
