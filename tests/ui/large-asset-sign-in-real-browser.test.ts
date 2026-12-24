@@ -46,6 +46,7 @@ const NO_VENDOR: PersonaSignIn = {
   assetOrigins: [],
   emailCode: { kind: 'none' },
   vendorRoutes: { kind: 'none' },
+  publicHeaders: [],
 }
 
 /** Closed in this file's own `after`, so a listener outlives the hook that opened it. */
@@ -162,7 +163,7 @@ test('a script the proxy refused is recorded and said before the missing form', 
   assert.equal(error.code, 'AUTH_FAILED')
   assert.match(
     error.message,
-    /^Kovo blocked a script the sign-in page needs \(\/app\.js: .+\): this is a Kovo problem, not your URL\. Could not locate/,
+    /^Kovo blocked a script the sign-in page needs, \/app\.js \(.+\)\. This is a Kovo problem, not your URL\. Could not locate/,
   )
   const blocked = error.observation?.blockedRequests ?? []
   assert.deepEqual(

@@ -123,6 +123,7 @@ function applyKnownSchemaDriftRepairs(
   if (ctx.tableExists('projects')) {
     ctx.ensureColumn('projects', 'lab_sign_in_providers', "TEXT NOT NULL DEFAULT '[]'")
     ctx.ensureColumn('projects', 'lab_vendor_routes', `TEXT NOT NULL DEFAULT '{"kind":"none"}'`)
+    ctx.ensureColumn('projects', 'lab_gateway', `TEXT NOT NULL DEFAULT '{"kind":"none"}'`)
   }
   if (ctx.tableExists('personas')) {
     ctx.ensureColumn('personas', 'tenant_ref', 'TEXT')

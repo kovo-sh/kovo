@@ -9,10 +9,10 @@ import {
 } from './persona-add-input.mjs'
 import { clerkUserNote, createClerkUserForPersona, labClerk, scrub, viaSignInProvider } from './persona-add-provider.mjs'
 import {
-  checkVerifyPath, connect, noPositionals, personaProject, personaRef, pickPersona, textEmit, usage,
+  checkVerifyPath, connect, labAppOrigin, noPositionals, personaProject, personaRef, pickPersona, textEmit, usage,
 } from './persona-context.mjs'
 import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, sentCredentialKey } from './persona-duplicates.mjs'
-import { personaCoverage, personaViews } from './persona-scan.mjs'
+import { personaCoverage, personaOrigins, personaViews } from './persona-scan.mjs'
 import { checkInTurn, checkSignIn, knownRepeat, markDuplicates } from './persona-sign-in-check.mjs'
 import { personaTestReport } from './persona-test-output.mjs'
 import { resolveHome, rpcCall } from './rpc.mjs'
@@ -90,9 +90,8 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const project = await personaProject(ctx, flags)
     const conn = connect(ctx, flags)
     const detail = await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId })
-    const origins = flags.origin?.length
-      ? [...new Set(flags.origin.map(o => normalizeOrigin(o)))]
-      : (detail?.assets ?? []).filter(a => !a?.thirdParty && typeof a?.origin === 'string').map(a => a.origin)
+    const app = await labAppOrigin(ctx, resolveHome(ctx, flags.dir), project)
+    const origins = personaOrigins(detail, (flags.origin ?? []).map(o => normalizeOrigin(o)), app)
     if (!origins.length) throw usage(`Project ${project.projectId} has no origins yet: pass --origin <url>.`, 'kovo persona add --help')
     checkLoginUrlOrigin(flags['login-url'], origins)
     const clerk = await labClerk(ctx, resolveHome(ctx, flags.dir), project)

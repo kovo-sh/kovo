@@ -503,10 +503,13 @@ test('a stack that does not start is explained by its first broken service', asy
     healthy('supabase-auth'),
     healthy('supabase-storage'),
   ]
-  const diagnose = (states, tail = []) => diagnoseSupabaseStart(states, async () => tail)
+  const diagnose = (states, tail = []) => diagnoseSupabaseStart(states, async () => tail, () => [])
   const migration = await diagnose(
     [...begun, done('supabase-migrate', 1)],
-    ['ERROR: 42P01', 'kovo error: migration 004_x.sql failed'],
+    [
+      'ERROR:  42P01: relation "realtime.messages" does not exist',
+      'kovo error: migration 004_x.sql failed',
+    ],
   )
   assert.deepEqual([migration.service, migration.fixBy], ['supabase-migrate', 'compose_file'])
   assert.match(migration.hint, /migration 004_x\.sql failed.*`supabase\.skipMigrations`/)

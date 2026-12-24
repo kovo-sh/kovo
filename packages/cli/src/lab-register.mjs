@@ -6,6 +6,9 @@ import { redactText } from './fix-prompt.mjs'
 
 /**
  * @typedef {(name: string, data: unknown) => Promise<any>} LabRpc
+ * @typedef {{ kind: 'none' } | { kind: 'gateway', origin: string, publicHeaders: { name: string, value: string }[] }} LabGateway
+ *   the lab's second first-party origin (its Supabase gateway), which serves the app's API and no page, and the header lines
+ *   every signed-out visitor sends it (`src/domain/lab-gateway.ts`)
  * @typedef {{ kind: 'registered', projectId: string } | { kind: 'failed', reason: string }} LabRegistration
  */
 
@@ -34,12 +37,14 @@ export function seededLabProject(projects, origin) {
  * already seeded with the origin, else create a local-lab project seeded with the origin (seeds are approved in its
  * default scope).
  * @param {LabRpc} rpc @param {string | null} knownId the lab record's (or setup's) project, null when none
- * @param {string} origin @param {string} repoName @param {string[]} alsoOwn the lab's other first-party origins (its
- *   Supabase gateway), approved the same way @returns {Promise<LabRegistration>}
+ * @param {string} origin the app's @param {string} repoName @param {LabGateway} gateway approved like the app's origin, and
+ *   registered as what it is, so no account is ever signed in or checked there @returns {Promise<LabRegistration>}
  */
-export async function registerLabProject(rpc, knownId, origin, repoName, alsoOwn) {
+export async function registerLabProject(rpc, knownId, origin, repoName, gateway) {
+  const alsoOwn = gateway.kind === 'gateway' ? [gateway.origin] : []
   const own = (projectId, asset) =>
     rpc('addProjectAsset', { requestId: randomUUID(), projectId, origin: asset, source: 'kovo lab boot', thirdParty: false })
+  const registerGateway = projectId => rpc('registerLabGateway', { requestId: randomUUID(), projectId, gateway })
   try {
     const ws = await rpc('workspaceData', undefined)
     const projects = Array.isArray(ws?.projects) ? ws.projects : []
@@ -49,6 +54,8 @@ export async function registerLabProject(rpc, knownId, origin, repoName, alsoOwn
       const detail = await rpc('projectData', { projectId: existing })
       const known = (detail?.assets ?? []).map(a => a?.origin)
       for (const asset of [origin, ...alsoOwn].filter(o => !known.includes(o))) await own(existing, asset)
+      // A lab that no longer runs a gateway forgets the last boot's.
+      if (gateway.kind === 'gateway' || detail?.project?.labGateway?.kind === 'gateway') await registerGateway(existing)
       return { kind: 'registered', projectId: existing }
     }
     const project = await rpc('createProject', {
@@ -59,6 +66,7 @@ export async function registerLabProject(rpc, knownId, origin, repoName, alsoOwn
     })
     if (!isProjectId(project?.id)) return { kind: 'failed', reason: 'The Kovo server returned no usable project id.' }
     for (const asset of alsoOwn) await own(project.id, asset)
+    if (gateway.kind === 'gateway') await registerGateway(project.id)
     return { kind: 'registered', projectId: project.id }
   } catch (error) {
     const line =

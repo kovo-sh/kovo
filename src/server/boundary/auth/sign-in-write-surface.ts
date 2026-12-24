@@ -8,6 +8,7 @@ import {
   type LosslessHeaderList,
   type RawCallerHeaders,
 } from '../../core/http/header-planes.ts'
+import type { LabPublicHeader } from '../../../domain.ts'
 import { credentialRemainder } from '../../core/http/auth-credentials.ts'
 import { CREDENTIAL_HEADERS, isRfcShapingHeader } from '../../core/http/credential-headers.ts'
 import { jsonLeaves } from './issued-session-headers.ts'
@@ -31,12 +32,33 @@ export interface SignInRequest {
   readonly url: URL
   readonly destination: SignInDestination
   readonly target: SignInRequestTarget
-  /** Names in lower case; headers the operator declared for this app are left out, they are no page's. */
+  /** Names in lower case; headers Kovo was told of ({@link DeclaredSignInHeaders}) are left out, they are no page's. */
   readonly headers: LosslessHeaderList
   /** Values of the query and the body. */
   readonly carried: ReadonlySet<string>
   readonly body: SignInRequestBody['kind']
 }
+
+/** Header lines that are no session the page came by. Only the exact line is: nothing here asks what a value looks like. */
+export interface DeclaredSignInHeaders {
+  /** The operator's own `loginConfig.headers`, on every origin of the app. */
+  readonly operator: RawCallerHeaders
+  /** What `kovo lab boot` minted for the lab's gateway, on that origin alone. */
+  readonly lab: readonly LabPublicHeader[]
+}
+
+/** Whether a header line is one the lab's own public client sends to `origin`. */
+export const isLabPublicHeader = (
+  lab: readonly LabPublicHeader[],
+  origin: string,
+  [name, value]: readonly [string, string],
+): boolean =>
+  lab.some(
+    line =>
+      line.origin === origin &&
+      line.name.toLowerCase() === name.toLowerCase() &&
+      line.value === value.trim(),
+  )
 
 const lower = (headers: RawCallerHeaders): [string, string][] =>
   Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value.trim()])
@@ -71,13 +93,16 @@ export async function readSignInRequest(input: {
   readonly target: SignInRequestTarget
   readonly headers: RawCallerHeaders
   readonly body: SignInRequestBody
-  readonly declaredHeaders: RawCallerHeaders
+  readonly declaredHeaders: DeclaredSignInHeaders
 }): Promise<SignInRequest> {
   const { id, method, url, destination, target, body } = input
   const all = lower(input.headers)
-  const declared = lower(input.declaredHeaders)
+  const { operator, lab } = input.declaredHeaders
+  const declared = lower(operator)
   const headers = all.filter(
-    ([name, value]) => !declared.some(d => d[0] === name && d[1] === value),
+    line =>
+      !declared.some(d => d[0] === line[0] && d[1] === line[1]) &&
+      !isLabPublicHeader(lab, url.origin, line),
   )
   const contentType = all.find(([name]) => name === 'content-type')?.[1] ?? ''
   const carried = new Set([...url.searchParams.values()])

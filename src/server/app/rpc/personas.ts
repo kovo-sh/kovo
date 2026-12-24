@@ -4,6 +4,7 @@ import {
   deleteProjectPersona,
   updateProjectPersona,
 } from '../../boundary/custody/vault.ts'
+import { registerLabGateway as registerGateway } from '../../boundary/custody/lab-gateway.ts'
 import { registerLabSignInProvider as registerProvider } from '../../boundary/custody/lab-sign-in-providers.ts'
 import { registerLabVendorRoutes as registerRoutes } from '../../boundary/custody/lab-vendor-routes.ts'
 import { recordPersonaEntitlement as recordEntitlement } from '../../boundary/custody/persona-entitlement.ts'
@@ -31,6 +32,10 @@ function registerLabVendorRoutes({ store }: ActionContext, data: Parameters<type
   return registerRoutes(store(), data)
 }
 
+function registerLabGateway({ store }: ActionContext, data: Parameters<typeof registerGateway>[1]) {
+  return registerGateway(store(), data)
+}
+
 function checkPersonaAuth({ store, execution }: ActionContext, data: Parameters<typeof testPersonaAuth>[2]) {
   return testPersonaAuth(store(), execution().broker, data, execution().personaAuth)
 }
@@ -50,6 +55,7 @@ export const personasRpc = Object.freeze({
   removePersona,
   registerLabSignInProvider,
   registerLabVendorRoutes,
+  registerLabGateway,
   checkPersonaAuth,
   recordPersonaEntitlement,
   payPersonaCheckout,

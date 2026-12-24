@@ -1,5 +1,6 @@
 /**
- * The requests of a sign-in browser that Kovo's own egress proxy refused. A sign-in page whose script Kovo refused
+ * The requests of a sign-in browser that Kovo itself refused: its egress proxy, the judge of the page's writes
+ * (`form-login-write-guard.ts`) and the limit on the origins an account signs in at. A sign-in page whose script Kovo refused
  * renders no form, which looks exactly like a wrong sign-in URL: naming the refused request tells the two apart.
  * Secret-free: `origin + pathname` only, and every vault secret is redacted out of the proxy's reason.
  */
@@ -19,8 +20,25 @@ export interface SignInBlockedRequest {
   readonly url: string | null
   readonly code: EgressDenyCode
   readonly reason: string
-  /** Losing it can stop the sign-in (a script or an API call), not only change how the page looks. */
+  /**
+   * Losing it can stop the sign-in (a script or an API call), not only change how the page looks. Of what an origin limit
+   * refused, only the request that handed over the secret: a page calls many outside hosts it signs in well without.
+   */
   readonly needed: boolean
+  readonly refusedBy: SignInRefuser
+}
+
+/** `origin_limit`: the request went to no origin this account may use, which its owner can change. */
+export type SignInRefuser = 'kovo' | 'origin_limit'
+
+/** A request the sign-in browser's own router stopped before it reached the proxy. */
+export interface RefusedHop {
+  readonly url: URL
+  readonly resourceType: string
+  readonly reason: string
+  readonly refusedBy: SignInRefuser
+  /** It carried the password or the code Kovo had just typed. */
+  readonly carriesSecret: boolean
 }
 
 interface ProxyDenial {
@@ -34,6 +52,7 @@ interface ProxyDenial {
 export interface SignInBlockRecorder {
   attach(page: PlaywrightPageLike): void
   onDenied(denial: ProxyDenial): void
+  onRefusedHop(hop: RefusedHop): void
   /** Returns a call that forgets every refusal recorded since: those of a control the sign-in did not go through. */
   checkpoint(): () => void
   blockedRequests(secrets: readonly string[]): SignInBlockedRequest[]
@@ -89,6 +108,8 @@ function coveredRequests(
 export function createSignInBlockRecorder(): SignInBlockRecorder {
   const resourceTypes = new Map<string, string>()
   const denials = new Map<string, ProxyDenial>()
+  /** By `origin + pathname`: a page asks an outside host again and again. */
+  const hops = new Map<string, RefusedHop>()
   return {
     attach(page) {
       page.on?.('request', (raw: unknown) => {
@@ -104,16 +125,32 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
       if (code === 'proxy_auth_required') return
       denials.set(`${code} ${url}`, { url, origin, code, reason })
     },
+    onRefusedHop(hop) {
+      const key = `${hop.url.origin}${hop.url.pathname}`
+      if (hop.carriesSecret || !hops.has(key)) hops.set(key, hop)
+    },
     checkpoint() {
       const kept = [...denials]
+      const keptHops = [...hops]
       return () => {
         denials.clear()
         for (const [key, denial] of kept) denials.set(key, denial)
+        hops.clear()
+        for (const [key, hop] of keptHops) hops.set(key, hop)
       }
     },
     blockedRequests(secrets) {
       const present = secrets.filter(secret => secret.length > 0)
-      return [...denials.values()].map(denial => {
+      const redacted = (reason: string): string =>
+        present.reduce((out, secret) => out.replaceAll(secret, '[redacted]'), reason)
+      const stopped = [...hops.values()].map((hop): SignInBlockedRequest => {
+        const { url, resourceType, reason, refusedBy, carriesSecret } = hop
+        return {
+          ...{ resourceType, url: sanitizedOriginPath(url.href), code: 'scope_denied' },
+          ...{ reason: redacted(reason), needed: carriesSecret, refusedBy },
+        }
+      })
+      const denied = [...denials.values()].map((denial): SignInBlockedRequest => {
         // Fail closed: only a request the page announced can attest that the refusal took something it needed.
         const [first] = coveredRequests(refusalScope(denial), resourceTypes)
         const resourceType = first?.resourceType ?? null
@@ -121,13 +158,13 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
           resourceType,
           url: sanitizedOriginPath(first?.url ?? denial.url),
           code: denial.code,
-          reason: present.reduce(
-            (out, secret) => out.replaceAll(secret, '[redacted]'),
-            denial.reason,
-          ),
+          reason: redacted(denial.reason),
           needed: resourceType !== null && canStopSignIn(resourceType),
+          refusedBy: 'kovo',
         }
       })
+      // The request that handed over the secret is the sign-in itself, so it is said first.
+      return [...stopped.filter(b => b.needed), ...denied, ...stopped.filter(b => !b.needed)]
     },
   }
 }
@@ -147,7 +184,8 @@ function canStopSignIn(resourceType: string): boolean {
 
 /**
  * Why the sign-in failed when Kovo itself refused a request the page needs, or null when it did not. An error answer
- * from the app or its identity provider is the cause instead: the sign-in got that far.
+ * from the app or its identity provider is the cause instead: the sign-in got that far. The address never stands right
+ * before a colon: `token: …` reads as a credential to every redactor downstream, which would then hide the path.
  */
 export function blockedSignInReason(
   blocked: readonly SignInBlockedRequest[],
@@ -157,9 +195,20 @@ export function blockedSignInReason(
   const needed = blocked.filter(b => b.needed)
   const [first] = needed
   if (first === undefined) return null
-  const what = first.resourceType === 'script' ? 'a script' : 'a request'
-  const path = first.url === null ? 'unknown address' : new URL(first.url).pathname
-  const more = needed.length > 1 ? `, and ${needed.length - 1} more` : ''
-  const reason = first.reason.endsWith('.') ? first.reason.slice(0, -1) : first.reason
-  return `Kovo blocked ${what} the sign-in page needs (${path}: ${reason}${more}): this is a Kovo problem, not your URL.`
+  switch (first.refusedBy) {
+    case 'origin_limit':
+      return (
+        `Kovo did not let the sign-in page send the credentials to ${first.url ?? 'an unknown address'} because this ` +
+        'account may not sign in at that origin. The app never got them.'
+      )
+    case 'kovo': {
+      const what = first.resourceType === 'script' ? 'a script' : 'a request'
+      const path = first.url === null ? 'an unknown address' : new URL(first.url).pathname
+      const more = needed.length > 1 ? `, and ${needed.length - 1} more` : ''
+      const reason = first.reason.endsWith('.') ? first.reason.slice(0, -1) : first.reason
+      return `Kovo blocked ${what} the sign-in page needs, ${path} (${reason}${more}). This is a Kovo problem, not your URL.`
+    }
+    default:
+      return assertNever(first.refusedBy)
+  }
 }

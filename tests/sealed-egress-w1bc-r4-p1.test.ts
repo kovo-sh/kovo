@@ -76,6 +76,7 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
   const observer = createAuthWireObserver({
     ...{ policy, exactOriginHeadersOnly: false, recordCustody: true },
     onNavigationOrigin: undefined,
+    publicHeaders: [],
   })
   const did: string[] = []
   const replies = new Map<string, (what: string) => void>()
@@ -112,7 +113,8 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
     context,
     {
       ...{ policy, observer, pinnedHosts: new Map(), onRefusedWrite: blocks.onDenied },
-      declaredHeaders: asRawCallerHeaders({}),
+      declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
+      onRefusedHop: blocks.onRefusedHop,
       vendor: { routes, session: new LabVendorSession(), secrets: [] },
     },
   )
@@ -264,7 +266,7 @@ describe('a form login in a page that writes in the background', () => {
     assert.equal(blocked?.code, 'redirect_blocked')
     assert.match(
       blockedSignInReason(blocks.blockedRequests([]), []) ?? '',
-      /^Kovo blocked a request .*\/login: a 307 would have repeated the write at .*\/api\/mutate\)/,
+      /^Kovo blocked a request .*\/login \(a 307 would have repeated the write at .*\/api\/mutate\)/,
     )
   })
 
@@ -330,11 +332,14 @@ describe('a form login in a page that writes in the background', () => {
         route: async (_url: string, handler: typeof onRoute) => void (onRoute = handler),
       } as unknown as PlaywrightFormContext,
       {
-        ...{ policy, pinnedHosts: new Map(), declaredHeaders: asRawCallerHeaders({}) },
+        ...{ policy, pinnedHosts: new Map() },
+        declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
+        onRefusedHop: () => assert.fail('no hop is refused'),
         onRefusedWrite: ({ reason }) => void denied.push(reason),
         observer: createAuthWireObserver({
           ...{ policy, exactOriginHeadersOnly: false, recordCustody: false },
           onNavigationOrigin: undefined,
+          publicHeaders: [],
         }),
         vendor: { routes: NO_VENDOR, session: new LabVendorSession(), secrets: [] },
       },
@@ -388,7 +393,7 @@ describe('a form login in a page that writes in the background', () => {
     await writes.withSubmit(SIGN_IN, 5, async () => void (await ask(keyed)))
     assert.match(
       reason() ?? '',
-      /^Kovo blocked a request .*\/login: it was signed with a credential/,
+      /^Kovo blocked a request .*\/login \(it was signed with a credential/,
     )
   })
 

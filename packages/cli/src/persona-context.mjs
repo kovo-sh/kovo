@@ -1,6 +1,7 @@
 // What every `kovo persona` command starts from: its usage errors and human output, the server connection, the project it
 // acts on (and that project's lab), and the persona it names.
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
+import { readLabRecord } from './lab-boot.mjs'
 import { personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { resolveProject } from './project-resolve.mjs'
 import { resolveConnection, resolveHome } from './rpc.mjs'
@@ -94,4 +95,13 @@ export function checkVerifyPath(path, hint) {
 export async function personaLab(ctx, home, project) {
   const found = await resolveProject(ctx, home)
   return found.kind === 'lab' && found.projectId === project.projectId ? found.lab : null
+}
+
+/**
+ * The app's own origin in that lab, as its last boot recorded it (`data.origin`), or null.
+ * @param {Parameters<typeof personaLab>[0]} ctx @param {string} home @param {PersonaProject} project
+ */
+export async function labAppOrigin(ctx, home, project) {
+  const lab = await personaLab(ctx, home, project)
+  return lab === null ? null : readLabRecord(home, lab.name)?.origin ?? null
 }

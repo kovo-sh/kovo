@@ -21,10 +21,11 @@ import { containment } from './path-containment.mjs'
  * @typedef {{ email: string, password: string, id: string | null, appMetadata: Record<string, unknown> }} SupabaseAccount
  * @typedef {{ kind: 'none' } | { kind: 'folder', dir: string }} SupabaseFolder the app's `supabase` folder, repo-relative
  * @typedef {{ kind: 'on', url: string, alias: string, postgres: 15 | 17, folder: SupabaseFolder, migrations: Migration[],
- *   seeds: string[], settings: SettingReport[], env: Record<SettingTarget, Record<string, string>>, redirectPaths: string[],
+ *   skipped: Migration[], seeds: string[], settings: SettingReport[], env: Record<SettingTarget, Record<string, string>>, redirectPaths: string[],
  *   adminEmail: string, external: ExternalProvider[], hooks: { env: string, uri: string }[], accounts: SupabaseAccount[],
  *   buckets: StorageBucket[], untested: string[] }} SupabaseOn `env`: the settings as each service reads them; `hooks`: `env`, the prefix
- *   of its variables; `untested`: what the lab leaves out
+ *   of its variables; `skipped`: the migrations `skipMigrations` leaves out; `untested`:
+ *   what the lab leaves out
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string } | SupabaseOn} LabSupabase
  * @typedef {'auth' | 'rest' | 'migrate' | 'storage'} SettingTarget
  * @typedef {{ kind: 'sign_in_fake', name: keyof typeof SUPABASE_PROVIDERS }
@@ -258,7 +259,8 @@ export function readLabSupabase(repo, signIn, alias) {
   /** @type {SupabaseFolder} */
   const folder = isFolder(root) ? { kind: 'folder', dir: posix.normalize(dir.replaceAll('\\', '/')) } : { kind: 'none' }
   return {
-    kind: 'on', url: supabaseOrigin(alias), alias, postgres, folder, migrations: sql.migrations, seeds: sql.seeds,
+    kind: 'on', url: supabaseOrigin(alias), alias, postgres, folder, migrations: sql.migrations,
+    skipped: sql.skipped, seeds: sql.seeds,
     settings, env, redirectPaths, adminEmail, external, hooks, accounts: accounts.accounts, buckets: buckets.buckets,
     untested: [...new Set([...NOT_RUN, ...unmapped, ...sql.untested])],
   }
@@ -345,7 +347,7 @@ function readAccounts(raw) {
  * The app's migrations in the CLI's order (by version, as text) and its seed files.
  * @param {string} root the `supabase` folder on the host @param {unknown} seed `supabase.seed`, undefined for the CLI's
  *   default @param {unknown} skip `supabase.skipMigrations`
- * @returns {{ kind: 'sql', migrations: Migration[], seeds: string[], untested: string[] } | { kind: 'invalid', why: string }}
+ * @returns {{ kind: 'sql', migrations: Migration[], skipped: Migration[], seeds: string[], untested: string[] } | { kind: 'invalid', why: string }}
  */
 function readSql(root, seed, skip) {
   const invalid = why => ({ kind: /** @type {const} */ ('invalid'), why })
@@ -367,14 +369,15 @@ function readSql(root, seed, skip) {
   const missing = skip.find(v => !all.some(m => m.version === v))
   if (missing !== undefined) return invalid(`.skipMigrations has ${missing}, and no migration has that version`)
   const migrations = all.filter(m => !skip.includes(m.version))
+  const skipped = all.filter(m => skip.includes(m.version))
   const untested = [
-    ...all.filter(m => skip.includes(m.version)).map(m => `skipped migration ${m.file}`),
+    ...skipped.map(m => `skipped migration ${m.file}`),
     ...files.filter(f => !MIGRATION_FILE.test(f)).map(f => `migration ${f} (its name is not <digits>_<name>.sql)`),
     ...(isFile(join(root, 'roles.sql')) ? ['roles.sql'] : []),
   ]
   if (seed === undefined) {
     const seeds = migrations.length > 0 && isFile(join(root, 'seed.sql')) ? ['seed.sql'] : []
-    return { kind: 'sql', migrations, seeds, untested }
+    return { kind: 'sql', migrations, skipped, seeds, untested }
   }
   if (!isTextList(seed)) return invalid('.seed must list SQL files in the supabase folder')
   const seeds = seed.map(s => posix.normalize(s))
@@ -387,5 +390,5 @@ function readSql(root, seed, skip) {
     return invalid(
       ".seed needs migrations to create the tables it fills. Seed from the service that runs the app's own migrations instead",
     )
-  return { kind: 'sql', migrations, seeds, untested }
+  return { kind: 'sql', migrations, skipped, seeds, untested }
 }

@@ -6,7 +6,7 @@ import type {
   CodeLocation, DnsSource, DynamicRetestVerdict, EndpointSource, EvidenceSummary, FailureTaxonomyBucket, Finding, InlineVerifyFeedback, LabConfig,
   LabSignInProvider, OwaspCategory, ParamLocation, PatchProposalStatus,
   PersonaAuthKind, PersonaEntitlement, PersonaLoginConfig, PersonaPrivilege, PersonaSignInCheck, Phase,
-  LabVendorRoutes,
+  LabGateway, LabVendorRoutes,
   PreparedObservation, ProviderProtocol, ReportBody, ReviewPlan, RoleAffinity, RunStatus, SecondOrderCanaryStatus, SpecialistProfile, ThinkingLevel, ThreatModelSummary,
   VerificationTier, WorkerPhase, WorkerStatus,
 } from '../../domain.ts'
@@ -84,6 +84,8 @@ export const projects = sqliteTable('projects', {
   labSignInProviders: text('lab_sign_in_providers', { mode: 'json' }).$type<LabSignInProvider[]>().default([]).notNull(),
   /** Faked vendor routes `kovo lab boot` registered (`domain/lab-vendor-routes.ts`); `{kind:'none'}` until then. */
   labVendorRoutes: text('lab_vendor_routes', { mode: 'json' }).$type<LabVendorRoutes>().default({ kind: 'none' }).notNull(),
+  /** The lab's API gateway `kovo lab boot` registered (`domain/lab-gateway.ts`); `{kind:'none'}` until then. */
+  labGateway: text('lab_gateway', { mode: 'json' }).$type<LabGateway>().default({ kind: 'none' }).notNull(),
   createdAt: integer('created_at').notNull(),
 }, table => [index('projects_tenant').on(table.tenantId)])
 

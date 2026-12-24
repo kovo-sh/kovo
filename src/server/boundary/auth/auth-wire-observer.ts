@@ -11,6 +11,7 @@
  */
 import { CREDENTIAL_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
+import type { LabPublicHeader } from '../../../domain.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { earliestJwtExpMs } from './auth-credential-codec.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
@@ -20,6 +21,7 @@ import type { PlaywrightPageLike } from './browser-session-auth-types.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { createCustodyExchangeRecorder } from './observed-custody-manifest.ts'
 import { observeWireBearer } from './session-wire-truth.ts'
+import { isLabPublicHeader } from './sign-in-write-surface.ts'
 
 type HeaderMap = Record<string, string>
 type HeadersByOrigin = Record<string, HeaderMap>
@@ -87,6 +89,8 @@ export function createAuthWireObserver(p: {
   readonly exactOriginHeadersOnly: boolean
   readonly recordCustody: boolean
   readonly onNavigationOrigin: ((origin: string) => void) | undefined
+  /** Lines every signed-out visitor sends (`domain/lab-gateway.ts`): never kept as this account's session. */
+  readonly publicHeaders: readonly LabPublicHeader[]
 }): AuthWireObserver {
   const { policy, onNavigationOrigin } = p
   const inCaptureScope = p.exactOriginHeadersOnly
@@ -103,8 +107,12 @@ export function createAuthWireObserver(p: {
 
   const observe = (req: AuthPwRequest): void => {
     const rawUrl = req.url()
-    const headers = sanitizeCaptureHeaders(
+    const sentTo = URL.parse(rawUrl)?.origin ?? ''
+    const sent = sanitizeCaptureHeaders(
       typeof req.headers === 'function' ? req.headers() : undefined,
+    )
+    const headers = Object.fromEntries(
+      Object.entries(sent).filter(line => !isLabPublicHeader(p.publicHeaders, sentTo, line)),
     )
     const bearer = observeWireBearer(wireBearers, rawUrl, headers, inCaptureScope)
     if (bearer) interceptedBearers.add(bearer)

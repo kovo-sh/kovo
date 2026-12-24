@@ -1,0 +1,108 @@
+// Why an app's migration failed in the lab's Supabase, from Postgres's own error line and the SQL of the migrations the lab
+// skips: a skipped one that creates what the error misses, a part of Supabase the lab does not run, or the app's own SQL.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+/**
+ * @typedef {import('./lab-supabase-config.mjs').SupabaseOn} SupabaseOn
+ * @typedef {{ file: string, sql: string }} SkippedMigration
+ * @typedef {{ kind: 'relation' | 'column' | 'function' | 'object' | 'schema', schema: string | null, name: string,
+ *   relation: string | null }} MissingObject `relation`: the table a missing column was looked for in, null when not told
+ */
+
+/** The SQL of every migration `supabase.skipMigrations` leaves out. @param {string} repo @param {SupabaseOn} supabase */
+export function skippedMigrations(repo, supabase) {
+  const { folder, skipped } = supabase
+  if (folder.kind === 'none') return []
+  return skipped.map(({ file }) => ({ file, sql: readFileSync(join(repo, folder.dir, 'migrations', file), 'utf8') }))
+}
+
+/** `ERROR:  42P01: relation "public.a" does not exist`, as psql prints it with VERBOSITY=verbose. */
+const ERROR_LINE = /ERROR:\s+([0-9A-Z]{5}):\s+(.*)$/
+/** What each SQLSTATE says is not there (PostgreSQL appendix A). */
+const UNDEFINED = Object.freeze({
+  '42P01': 'relation', 42703: 'column', 42883: 'function', 42704: 'object', '3F000': 'schema',
+})
+const IDENTIFIER = '(?:"(?:[^"]|"")+"|[A-Za-z_][\\w$]*)'
+const QUALIFIED = `${IDENTIFIER}(?:\\.${IDENTIFIER})*`
+
+/** The parts of a dotted name, as Postgres stores them. @param {string} text */
+const partsOf = text =>
+  (text.match(new RegExp(IDENTIFIER, 'g')) ?? []).map(p => (p.startsWith('"') ? p.slice(1, -1).replaceAll('""', '"') : p.toLowerCase()))
+
+const MISSING = new RegExp(`^(?:\\w+ )*?(?:"([^"]+)"|(${QUALIFIED}))(?:\\(.*\\))?(?: (?:of|for) \\w+ "([^"]+)")? does not exist`)
+
+/** What the last error of a psql log says is missing, or null. @param {string[]} tail @returns {MissingObject | null} */
+export function missingObject(tail) {
+  const [, code, message] = tail.findLast(line => ERROR_LINE.test(line))?.match(ERROR_LINE) ?? []
+  const kind = code === undefined ? undefined : UNDEFINED[code]
+  if (kind === undefined) return null
+  // Postgres quotes a whole dotted name as one (`relation "public.a"`), and leaves a function's or an alias's bare.
+  const named = MISSING.exec(message)
+  if (named === null) return null
+  const [, quoted, bare, table] = named
+  const parts = quoted === undefined ? partsOf(bare) : quoted.split('.')
+  const name = parts.at(-1)
+  if (name === undefined) return null
+  const of = table?.split('.').at(-1) ?? null
+  // `column b.plan`: what stands before the dot is a table or its alias, no schema.
+  return { kind, schema: kind === 'column' ? null : parts.at(-2) ?? null, name, relation: of }
+}
+
+const CREATES = Object.freeze({
+  relation: 'table|view|sequence',
+  function: 'function|procedure|aggregate',
+  schema: 'schema',
+  object: 'type|domain|role|policy|trigger|index|publication|extension|collation|operator class',
+})
+
+/** Whether one SQL statement creates `missing`. @param {string} statement @param {MissingObject} missing */
+function creates(statement, missing) {
+  const escaped = missing.name.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const own = `(?:"${escaped}"|${escaped})(?![\\w$"])`
+  const has = pattern => new RegExp(pattern, 'i').test(statement)
+  if (missing.kind === 'column') {
+    const table = /\b(?:create|alter)\s+(?:\w+\s+)*?table\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?([\w$".]+)/i.exec(statement)
+    if (table === null || (missing.relation !== null && partsOf(table[1]).at(-1) !== missing.relation)) return false
+    return has(`\\bcreate\\b[^(]*\\((?:[^]*,)?\\s*${own}\\s+\\w`) ||
+      has(`\\badd\\s+(?:column\\s+)?(?:if\\s+not\\s+exists\\s+)?${own}\\s+\\w`) || has(`\\brename\\s+(?:column\\s+)?[\\w$"]+\\s+to\\s+${own}`)
+  }
+  const what = `(?:or\\s+replace\\s+)?(?:(?:unlogged|materialized|foreign|recursive|unique|constraint)\\s+)*(?:${CREATES[missing.kind]})`
+  return has(`\\bcreate\\s+${what}\\s+(?:concurrently\\s+)?(?:if\\s+not\\s+exists\\s+)?(?:${IDENTIFIER}\\.)?${own}`)
+}
+
+/** Statements without their comments. One in a `do` block's body counts too: it runs. */
+const statements = sql =>
+  sql.replaceAll(/\/\*[^]*?\*\/|--[^\n]*/g, ' ').split(';').map(s => s.trim())
+
+/** Schemas of Supabase's own services, and what the lab does with each. */
+const SERVICE_SCHEMAS = Object.freeze(['realtime', 'storage'])
+/** The publication Realtime reads, which no app creates. */
+const REALTIME_PUBLICATION = 'supabase_realtime'
+
+/**
+ * The advice for a failed migration. @param {string} what the one-shot's own words, such as "migration 055_b.sql failed"
+ * @param {string[]} tail its log @param {SkippedMigration[]} skipped @returns {string}
+ */
+export function migrationFailureHint(what, tail, skipped) {
+  const lead = `The lab's Supabase could not apply the app's migrations: ${what}. The log tail has the SQL error. Do not edit the app's SQL.`
+  const missing = missingObject(tail)
+  const failed = /migration (\S+\.sql) failed/.exec(what)?.[1]
+  const maker = missing === null ? undefined : skipped.find(({ sql }) => statements(sql).some(s => creates(s, missing)))
+  if (missing !== null && maker !== undefined && failed !== undefined) {
+    return `${lead} ${failed} depends on skipped migration ${maker.file}, which creates the missing ${missing.kind} "${missing.name}". ` +
+      `Take that version out of \`supabase.skipMigrations\` in .kovo/lab.json if you can: the lab runs Supabase Storage, so a migration ` +
+      'that creates buckets or file policies needs no skipping. Otherwise skip this one too: Kovo then reports both as ' +
+      'untested. Run `kovo lab boot --json` again.'
+  }
+  const service = missing !== null && (missing.name === REALTIME_PUBLICATION ? 'realtime'
+    : SERVICE_SCHEMAS.find(s => s === (missing.kind === 'schema' ? missing.name : missing.schema)))
+  if (service) {
+    const why = service === 'realtime' ? 'The lab has no Supabase Realtime service yet.' : "The lab's Supabase Storage does not have what it needs."
+    return `${lead} ${why} To go on without that migration, add its version to \`supabase.skipMigrations\` in .kovo/lab.json: Kovo ` +
+      'then reports it as untested. Then retry.'
+  }
+  return `${lead} The error is not about a part of Supabase the lab lacks, so skipping the migration would only hide it, with any ` +
+    'access rules it adds. Find what it needs in the repo (a migration in another folder, `supabase/roles.sql`, a setting of ' +
+    '`config.toml` left out of .kovo/lab.json) and add it to the lab, then retry.'
+}

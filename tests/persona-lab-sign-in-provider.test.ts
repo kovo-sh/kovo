@@ -287,6 +287,7 @@ test('kovo persona add --create-in-clerk against the real server: provider regis
       assetOrigins: [`https://${CLERK_ASSETS}`],
       emailCode: { kind: 'vendor_test_code', code: '424242' },
       vendorRoutes: { kind: 'none' },
+      publicHeaders: [],
     },
   )
   for (const secret of [SK, PK]) assert.ok(!r.stdout.includes(secret) && !r.stderr.includes(secret))

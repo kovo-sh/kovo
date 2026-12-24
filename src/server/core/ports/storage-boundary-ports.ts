@@ -15,6 +15,7 @@
  *   no type-level import from the consuming layer.
  */
 import type {
+  LabGateway,
   LabSignInProvider,
   LabVendorRoutes,
   PersonaAuthKind,
@@ -120,6 +121,10 @@ export interface BoundaryRowsPort {
   projectLabVendorRoutes(projectId: string): LabVendorRoutes
   /** Replace the project's faked vendor routes (the caller admitted them). */
   setProjectLabVendorRoutes(projectId: string, routes: LabVendorRoutes): void
+  /** The API gateway `kovo lab boot` registered for the project (`domain/lab-gateway.ts`). */
+  projectLabGateway(projectId: string): LabGateway
+  /** Replace the project's API gateway (the caller admitted it). */
+  setProjectLabGateway(projectId: string, gateway: LabGateway): void
   /** `(origin, thirdParty)` for every asset of the project. */
   projectAssetOrigins(projectId: string): Array<{ origin: string; thirdParty: boolean }>
   /** `runId` when it belongs to the project in this workspace, else `null`. */

@@ -76,6 +76,7 @@ const MIGRATIONS = {
     create policy own_files on storage.objects for select using (bucket_id = 'private' and owner_id = auth.uid()::text);
     create policy add_own_files on storage.objects for insert to authenticated
       with check (bucket_id in ('private', 'open') and owner_id = auth.uid()::text);
+    create policy signed_in_buckets on storage.buckets for select to authenticated using (true);
     create policy every_open_file on storage.objects for select using (bucket_id = 'open');
     insert into storage.buckets (id, name) values ('open', 'open');`,
   // Postgres refuses this one in a transaction.
@@ -201,7 +202,8 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
     assert.equal(res.code, 0, res.stderr)
     return JSON.parse(res.stdout) as { status: number; headers: [string, string][]; body: string }
   }
-  return { write, boot, supabase, keys: probe.keys, prove, ask }
+  const { publicHeaders } = stack.supabaseGateway(repo, supabase)
+  return { write, boot, supabase, keys: probe.keys, publicHeaders, prove, ask }
 }
 
 for (const postgres of [17, 15])
@@ -225,7 +227,7 @@ for (const postgres of [17, 15])
       ])
       const files = { ...Object.fromEntries(migrations), 'supabase/seed.sql': SEED }
       const manifest = { supabase: block }
-      const { write, boot, keys, prove, ask } = await supabaseLab(t, () => ({
+      const { write, boot, keys, publicHeaders, prove, ask } = await supabaseLab(t, () => ({
         manifest,
         files,
         services: {},
@@ -251,6 +253,18 @@ for (const postgres of [17, 15])
       assert.equal(ada.user.app_metadata.role, 'admin')
       const claims = JSON.parse(Buffer.from(ada.access_token.split('.')[1], 'base64url').toString())
       assert.equal(claims.plan, 'pro', "the app's own hook ran")
+      // As `supabase-js` signs a visitor in: the public key is the bearer too. Kovo's sign-in browser lets out these lines.
+      for (const bearer of publicHeaders.filter((h: any) => h.name === 'authorization')) {
+        const apikey = bearer.value.slice('Bearer '.length)
+        assert.ok(publicHeaders.some((h: any) => h.name === 'apikey' && h.value === apikey))
+        const res = await ask('/auth/v1/token?grant_type=password', {
+          method: 'POST',
+          headers: { apikey, authorization: bearer.value, 'content-type': 'application/json' },
+          body: JSON.stringify({ ...ADA, id: undefined, gotrue_meta_security: {} }),
+        })
+        assert.equal(res.status, 200, res.body)
+        assert.equal(JSON.parse(res.body).user.id, ADA.id)
+      }
       const read = async (table: string, token: string) => {
         const res = await ask(`/rest/v1/${table}?select=owner,body&order=id`, {
           headers: { apikey: keys.anonKey, authorization: `Bearer ${token}` },

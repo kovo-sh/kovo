@@ -358,6 +358,7 @@ export async function runInteractiveLoginCapture(
     exactOriginHeadersOnly: false,
     recordCustody: true,
     onNavigationOrigin: origin => visitedDocOrigins.add(origin),
+    publicHeaders: [],
   })
 
   const resources = await openInteractiveCaptureResources(host, options, geometry, cell, observer)

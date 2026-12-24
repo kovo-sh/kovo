@@ -112,7 +112,8 @@ lab's data). An app that creates its tables another way (Drizzle, Prisma) runs i
 
 When a migration fails, `message` names it and `data.logs` has the SQL error. Do not edit the app's SQL. If it needs a part
 the lab does not run (such as a `realtime` table), add its version to `supabase.skipMigrations` (`["005"]`). Kovo lists each
-skipped migration as untested: tell the user.
+skipped migration as untested: tell the user. Skip nothing else: a later migration may build on a skipped one, and then
+`message` says which. Migrations that create buckets or policies on `storage.objects` run as they are.
 
 ## Sign-in and email
 

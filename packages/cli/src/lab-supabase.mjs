@@ -25,6 +25,7 @@ import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import { readLabSecrets } from './lab-repo-config.mjs'
 import { issuedClaims, PUBLIC_CLI_DEFAULTS, signJwt, SUPABASE_DB, verifiedClaims } from './lab-supabase-checks.mjs'
 import { authCallback, GATEWAY_PORT } from './lab-supabase-config.mjs'
+import { migrationFailureHint } from './lab-supabase-migrations.mjs'
 import { saveLabSecret } from './lab-vendors.mjs'
 
 /**
@@ -33,6 +34,7 @@ import { saveLabSecret } from './lab-vendors.mjs'
  * @typedef {import('./lab-supabase-config.mjs').LabSupabase} LabSupabase
  * @typedef {import('./lab-supabase-config.mjs').SupabaseOn} SupabaseOn
  * @typedef {import('./lab-supabase-config.mjs').SettingReport} SettingReport
+ * @typedef {import('./lab-register.mjs').LabGateway} LabGateway
  * @typedef {{ kind: 'pulled' } | { kind: 'failed', fixBy: 'network' | 'kovo', logTail: string[], hint: string }} SupabasePull
  * @typedef {{ kind: 'none' } | { kind: 'failed', service: string, fixBy: 'compose_file' | 'kovo', hint: string,
  *   fixes: import('./lab-network.mjs').KovoFix[], logTail: string[] }} SupabaseStartDiagnosis
@@ -147,7 +149,7 @@ export function mintLabSupabase(repo, supabase, now) {
   hex(VAR.s3SecretAccessKey, 32, PUBLIC_CLI_DEFAULTS.s3SecretAccessKey)
 }
 
-/** The lab's keys, for the checks. @param {string} repo @returns {import('./lab-supabase-checks.mjs').SupabaseKeys} */
+/** The lab's keys. @param {string} repo @returns {import('./lab-supabase-checks.mjs').SupabaseKeys & { publishableKey: string }} */
 function supabaseKeys(repo) {
   const have = new Map(readLabSecrets(repo).map(s => [s.name, s.value]))
   const read = name => {
@@ -157,8 +159,24 @@ function supabaseKeys(repo) {
   }
   return {
     jwtSecret: read(VAR.jwtSecret), anonKey: read(VAR.anonKey), serviceRoleKey: read(VAR.serviceRoleKey),
+    publishableKey: read(VAR.publishableKey),
     s3AccessKeyId: read(VAR.s3AccessKeyId), s3SecretAccessKey: read(VAR.s3SecretAccessKey),
   }
+}
+
+/**
+ * The gateway as the Kovo server registers it, with the headers `supabase-js` sends for a signed-out visitor: the lab's anon
+ * and publishable keys, which every browser bundle carries. Never the `service_role` or secret key.
+ * @param {string} repo @param {LabSupabase} supabase @returns {LabGateway}
+ */
+export function supabaseGateway(repo, supabase) {
+  if (supabase.kind !== 'on') return { kind: 'none' }
+  const { anonKey, publishableKey } = supabaseKeys(repo)
+  const publicHeaders = [anonKey, publishableKey].flatMap(key => [
+    { name: 'authorization', value: `Bearer ${key}` },
+    { name: 'apikey', value: key },
+  ])
+  return { kind: 'gateway', origin: supabase.url, publicHeaders }
 }
 
 /** What `probeLabSupabase` needs to know of this lab. @param {string} repo @param {SupabaseOn} supabase */
@@ -204,6 +222,8 @@ const dbImage = ({ postgres }) => (postgres === 17 ? SUPABASE_IMAGES.postgres17 
 
 /** What a one-shot's own error line starts with. */
 const ERROR_MARK = 'kovo error: '
+/** Healthy means Storage has run its own migrations (`depends_on`), so this is Kovo's fault and no migration's. */
+const NO_STORAGE_TABLES = 'Supabase Storage has not created its tables'
 /** psql that stops at the first error; the connection comes from the libpq variables. */
 const PSQL = 'psql -X -q -v ON_ERROR_STOP=1'
 /** The roles the services sign in as, which the image creates without a password. Not logged: `log_statement` is `ddl`. */
@@ -217,8 +237,13 @@ SQL`
 /**
  * Apply each migration the database has not recorded, in the CLI's own history table. One transaction per file, like the
  * CLI; a file Postgres refuses to run in one (SQLSTATE 25001, such as CREATE INDEX CONCURRENTLY) runs again without.
+ * First it makes sure Storage has created its tables: apps put policies on them, and every later migration may build on those.
  */
 const MIGRATE_SCRIPT = `set -eu
+if [ "$(${PSQL} -At -c "select count(*) from pg_tables where schemaname = 'storage' and tablename in ('buckets', 'objects')")" != 2 ]; then
+  echo "${ERROR_MARK}${NO_STORAGE_TABLES}" >&2
+  exit 1
+fi
 ${PSQL} <<'SQL'
 create schema if not exists supabase_migrations;
 create table if not exists supabase_migrations.schema_migrations (version text not null primary key);
@@ -635,9 +660,10 @@ export function recordsSupabase(override, supabase, origin) {
  * Why the lab's Supabase did not start, when that is what stopped `compose up`: the first of its services, in start order,
  * that failed or never got ready. @param {ReturnType<typeof import('./stack.mjs').parseComposePs>} states `compose ps --all`
  * @param {(service: string) => Promise<string[]>} logTail
+ * @param {() => import('./lab-supabase-migrations.mjs').SkippedMigration[]} skipped `skippedMigrations`, read only when needed
  * @returns {Promise<SupabaseStartDiagnosis>}
  */
-export async function diagnoseSupabaseStart(states, logTail) {
+export async function diagnoseSupabaseStart(states, logTail, skipped) {
   const of = name => states.find(s => s.service === name)
   const broke = SERVICES.find(({ name, oneShot }) => {
     const s = of(name)
@@ -656,6 +682,12 @@ export async function diagnoseSupabaseStart(states, logTail) {
   const state = `${service} ${broke === undefined ? 'was not ready in time' : 'failed'}`
   const what = said === undefined ? state : said.slice(said.indexOf(ERROR_MARK) + ERROR_MARK.length)
   const report = (fixBy, hint, fixes = []) => ({ kind: /** @type {const} */ ('failed'), service, fixBy, hint, fixes, logTail: tail })
+  const kovoFault = () =>
+    report(
+      'kovo',
+      `The lab's Supabase did not start: ${what}. This is a Kovo problem, not your lab file: update Kovo with ` +
+        '`kovo setup --json`, then retry.',
+    )
   if (tail.some(line => line.includes('password authentication failed')))
     return report(
       'kovo',
@@ -665,11 +697,10 @@ export async function diagnoseSupabaseStart(states, logTail) {
     )
   switch (service) {
     case MIGRATE:
+      if (what === NO_STORAGE_TABLES) return kovoFault()
       return report(
         'compose_file',
-        `The lab's Supabase could not apply the app's migrations: ${what}. The log tail has the SQL error. Do not edit the app's SQL. ` +
-          'The lab has no Supabase Realtime service yet. To go on without that migration, add its version to ' +
-          '`supabase.skipMigrations` in .kovo/lab.json: Kovo then reports it as untested. Then retry.',
+        migrationFailureHint(what, tail, skipped()),
       )
     case SEED:
       return report(
@@ -696,11 +727,7 @@ export async function diagnoseSupabaseStart(states, logTail) {
           '.kovo/lab.json must exist once the migrations ran: check it against the log tail, then retry.',
       )
     default:
-      return report(
-        'kovo',
-        `The lab's Supabase did not start: ${what}. This is a Kovo problem, not your lab file: update Kovo with ` +
-          '`kovo setup --json`, then retry.',
-      )
+      return kovoFault()
   }
 }
 

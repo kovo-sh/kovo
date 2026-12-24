@@ -137,6 +137,7 @@ test('a request Kovo refused owns the fix, unless the app answered an error', ()
         code: 'scope_denied',
         reason: 'denied',
         needed: true,
+        refusedBy: 'kovo',
       },
     ],
   }

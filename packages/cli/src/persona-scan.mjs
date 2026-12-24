@@ -68,6 +68,20 @@ function verifyPathOf(p) {
   return [verifyPath, p?.verifyPath].find(path => typeof path === 'string' && path !== '') ?? null
 }
 
+/**
+ * A new persona's origins, the one it signs in and is checked at first: the server takes the first for both. That is the
+ * lab app's own (`app`), and never the lab's API gateway, which shows no page, however the project lists them.
+ * @param {any} detail `projectData()` result @param {string[]} named `--origin`, in the user's own order; empty for the
+ *   project's first-party origins @param {string | null} app the lab's `data.origin`, null when no lab is at hand
+ * @returns {string[]}
+ */
+export function personaOrigins(detail, named, app) {
+  const own = (detail?.assets ?? []).filter(a => !a?.thirdParty && typeof a?.origin === 'string').map(a => a.origin)
+  const gateway = detail?.project?.labGateway?.origin
+  const rank = origin => (origin === gateway ? 2 : named.length === 0 && origin === app ? 0 : 1)
+  return [...new Set(named.length === 0 ? own : named)].sort((a, b) => rank(a) - rank(b))
+}
+
 /** The recorded sign-in check (`PersonaSignInCheck`), or `untested`. @param {any} check @returns {PersonaSignIn} */
 function signInOf(check) {
   if (typeof check?.outcome !== 'string') return { state: 'untested' }

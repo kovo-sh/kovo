@@ -210,7 +210,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - SB-07 [ref:supabase] Never the CLI's local keys; no `depends_on`. «Never paste the Supabase CLI's local keys» «Do not add `depends_on` for Supabase.»
 - SB-08 [ref:supabase] Migrations once each, seed once; an app with its own migrations. «A later boot applies only new migrations.» «`DATABASE_URL: ${KOVO_SUPABASE_DB_URL}`»
 - SB-09 [ref:supabase] A failing migration: never edit the SQL; skip it and report it. «Do not edit the app's SQL.» «`supabase.skipMigrations`»
-- SB-10 [cli:lab-supabase.mjs] The boot failure that names the migration and the way on. «could not apply the app's migrations»
+- SB-10 [cli:lab-supabase-migrations.mjs] The boot failure that names the migration and the way on. «could not apply the app's migrations»
 - SB-11 [ref:supabase] Google and Microsoft through Supabase. «Supabase's name for Microsoft is `azure`; its `signIn` name is `microsoft`.»
 - SB-12 [ref:supabase] The forged-credential checks at every boot. «Any that is accepted fails the boot.»
 - SB-13 [ref:lab-file] The stack's names are reserved. «a service, alias or volume named `supabase` or `supabase-…`»
@@ -274,6 +274,7 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - PA-25 [ref:test-accounts] Token accounts for an API that ignores cookies: seed a made-up token, name its header and a verify path. «have the lab seed store a made-up token for each user» «--header-name X-Api-Key --verify-path /api/me»
 - PA-26 [ref:test-accounts] Coverage counts only accounts whose last test was `ok`, and one user once. «`data.coverage.accounts.notWorking`» «whose `--verify-path` answered the same user id»
 - PA-27 [ref:test-accounts] A request Kovo blocked is a Kovo problem, not the URL or the secret. «says Kovo blocked a request the sign-in page needs»
+- PA-34 [ref:test-accounts] An account added without an origin its sign-in uses: add it again without `--origin`. «says Kovo did not let the page send the credentials to an origin»
 - PA-28 [ref:test-accounts] An account that repeats another needs a different user, not a fresh secret. «`data.duplicateOf`»
 - PA-31 [ref:test-accounts] Accounts of a Google, Microsoft or OIDC app come from `signIn.accounts`, with roles and groups, and sign in from the URL that starts it. «`signIn.accounts`» «with `--login-url` set to the app's own URL that starts that sign-in»
 - PA-32 [ref:test-accounts] A sign-in page with both a password form and a provider control: a listed account follows the control. «Kovo follows that control, whatever its label»

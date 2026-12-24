@@ -12,8 +12,9 @@ import { removeEach } from './persona-test-output.mjs'
  * @typedef {{ responder: 'app' | 'identity_provider', method: string, url: string | null, status: number,
  *   codes: string[], message: string | null }} SignInErrorResponse
  * @typedef {{ resourceType: string | null, url: string | null, code: string, reason: string,
- *   needed: boolean }} SignInBlockedRequest a request of the sign-in browser that Kovo's own proxy refused; the server's
- *   message leads with it when it is `needed` (its loss can stop the sign-in)
+ *   needed: boolean, refusedBy: 'kovo' | 'origin_limit' }} SignInBlockedRequest a request of the sign-in browser that Kovo
+ *   itself refused; the server's message leads with it when it is `needed` (its loss can stop the sign-in). `origin_limit`:
+ *   it went to an origin the persona was not added with
  * @typedef {{ step: SignInStep, url: string | null, httpStatus: number | null, inputs: SignInInputs | null,
  *   errorResponses: SignInErrorResponse[], blockedRequests: SignInBlockedRequest[],
  *   providerControl: string | null }} SignInObservation `inputs`: null when the page could no longer be read;
@@ -54,6 +55,7 @@ function parseBlockedRequest(raw) {
     resourceType: typeof r.resourceType === 'string' ? r.resourceType : null,
     url: typeof r.url === 'string' ? r.url : null, code: r.code, reason: r.reason,
     needed: r.needed === true,
+    refusedBy: /** @type {const} */ (r.refusedBy === 'origin_limit' ? 'origin_limit' : 'kovo'),
   }
 }
 
@@ -185,8 +187,17 @@ export function signInObservationFix(o, handles, projectId) {
   // The last error answer is the one the sign-in stopped on; it names its owner's fix at any step.
   const answer = o.errorResponses.at(-1)
   if (answer !== undefined) return errorResponseFix(answer, `kovo persona test ${handles.join(' ')} --project ${projectId}`)
+  // The first needed one is the cause the message names.
+  const stopped = o.blockedRequests.find(blocked => blocked.needed)
+  if (stopped?.refusedBy === 'origin_limit') {
+    const at = stopped.url !== null && URL.canParse(stopped.url) ? new URL(stopped.url).origin : 'that origin'
+    return removeEach(handles, projectId,
+      `The secret is not the problem: the persona was added without ${at}, where the app sends it. Remove the persona, then add `
+        + 'it again without --origin (Kovo then uses every origin of the project), or with --origin for the app first and another '
+        + `--origin ${at}`)
+  }
   // Kovo's own proxy refused a request of the page, and the app answered no error: nothing in the persona can fix that.
-  if (o.blockedRequests.some(blocked => blocked.needed)) {
+  if (stopped !== undefined) {
     return [{
       text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret: '
         + 'update Kovo and test again. Until it signs in, add the account with --storage-state <file> or --kind cookie',
