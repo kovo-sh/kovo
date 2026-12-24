@@ -66,6 +66,7 @@ import {
   recordLabServiceLaunch,
 } from '../src/server/runtime/lab/lab-launch-profile.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 
 const LIVE_PG = {
   engine: 'postgres',
@@ -404,6 +405,7 @@ async function routerHarness(
     healthTimeoutMs: 3_000,
   }
   const router = new LabForkRouter({
+    watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
     exec: {
@@ -800,7 +802,7 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
       endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
       canonical: [],
       planeCaptures,
-      attachSensors: async () => undefined,
+      sensorJournal: testRunSensorJournal(),
       close: async () => {
         closes += 1
       },

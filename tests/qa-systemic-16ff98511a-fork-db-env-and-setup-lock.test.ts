@@ -199,6 +199,7 @@ async function routerHarness(
     healthTimeoutMs: 3_000,
   }
   const router = new LabForkRouter({
+    watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
     exec: {

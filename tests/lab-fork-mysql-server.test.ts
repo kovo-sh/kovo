@@ -268,6 +268,8 @@ test('MySQL 8.4: mysql* ladder, mysqlx socket, caching_sha2 hex hashes, role hol
   assert.deepEqual(args, [
     '--no-defaults',
     '--loose-group-replication-start-on-boot=OFF',
+    '--general-log=ON',
+    '--log-output=TABLE',
     '--init-file=/var/lib/mysql/kovo-running.sql',
     '--datadir=/var/lib/mysql',
     '--lower-case-table-names=0',

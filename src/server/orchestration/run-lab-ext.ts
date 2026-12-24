@@ -50,7 +50,10 @@ export async function borrowRunLabExt(
     // The server cannot inspect the lab's containers (docker-proxy), so no container sensor is attached: `no_lab`.
     await runner.bindExternalServices(run.id, lease.binding, { kind: 'no_lab' }, signal)
     event("The run uses the lab's own mail catcher and sign-in provider.", { lease: 'leased' })
-    return () => runner.releaseExternalServices(run.id)
+    return async () => {
+      const sensors = await runner.releaseExternalServices(run.id)
+      event("The lab's borrowed records were released.", { ebpf: sensors?.ebpf.kind ?? 'detached' })
+    }
   } catch (err) {
     signal.throwIfAborted()
     failed(err)

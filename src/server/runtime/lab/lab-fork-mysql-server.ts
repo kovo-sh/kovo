@@ -162,7 +162,11 @@ const CLONE_OWNED_FLAGS = new Set([
   'init-file',
   'tmpdir',
   'log-error',
+  // The clone's statement journal (`STATEMENT_JOURNAL_ARGS`): never the live server's logging.
+  'general-log',
   'general-log-file',
+  'log-output',
+  'sql-log-off',
   'slow-query-log-file',
   'no-defaults',
   'defaults-file',
@@ -196,6 +200,13 @@ const GROUP_MEMBER_NAMESPACE = 'group-replication-'
  * told not to. No other replication setting needs one: a fresh data dir holds no replication channel to start.
  */
 const STANDALONE_ARGS = ['--loose-group-replication-start-on-boot=OFF'] as const
+
+/**
+ * The clone's statement journal (`lab-fork-statement-journal.ts`): the server's own `mysql.general_log` TABLE. Every
+ * logging option is clone-owned (the live spelling is dropped) and these follow the live arguments, so the last value
+ * wins whatever `skip-` / `enable-` spelling a live flag used; no account holds a per-user default of either.
+ */
+const STATEMENT_JOURNAL_ARGS = ['--general-log=ON', '--log-output=TABLE'] as const
 
 /**
  * The `S_0` restore server takes writes whatever the live one refuses: these follow the live arguments, and the last
@@ -533,6 +544,7 @@ function mysqlFamilyAdapter(
         '--no-defaults',
         ...spec.passthroughArgs,
         ...STANDALONE_ARGS,
+        ...STATEMENT_JOURNAL_ARGS,
         `--init-file=${spec.dataDirectory}/${RUNNING_SQL}`,
         `--datadir=${spec.dataDirectory}`,
         `--lower-case-table-names=${spec.lowerCaseTableNames}`,

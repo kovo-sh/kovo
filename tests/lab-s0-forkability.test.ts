@@ -674,6 +674,7 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     const shim = dockerShim(t, stack(['web']))
     let asked = 0
     const router = new LabForkRouter({
+      watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
       exec: { run: shim.run },
@@ -706,6 +707,7 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
   ) {
     const shim = dockerShim(t, topology)
     const router = new LabAttachForkRouter({
+      watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       exec: { run: shim.run },
       discover: async () => {
@@ -941,6 +943,7 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     const [{ name, id }] = topology.containers as [ShimContainer]
     let discoveries = 0
     const router = new LabForkRouter({
+      watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
       exec: { run: shim.run },

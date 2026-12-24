@@ -207,6 +207,7 @@ async function booted(
     healthTimeoutMs: 3_000,
   }
   const router = new LabForkRouter({
+    watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
     exec,
@@ -345,6 +346,7 @@ async function attached(t: TestContext, opts: AttachedOptions) {
   t.after(() => universe.disposeAll())
   const conn = opts.mysql ? LIVE_MYSQL : LIVE_SQLITE
   const router = new LabAttachForkRouter({
+    watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     exec: { run },
     discover: async () => ({ kind: 'discovered', conns: [conn] }),
