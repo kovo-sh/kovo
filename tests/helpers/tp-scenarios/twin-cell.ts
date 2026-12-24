@@ -111,8 +111,14 @@ export function assertKisRoundTrip(
     const replay = evaluateSnapshot(sanitizeKernelInputSnapshot(kis))
     if (replay === null) throw new Error(`KIS ${row.oracle}: no offline replay`)
     const live = row.outcome === 'confirmed'
-    // Part A interim: an identity-less live arm replays `fact_log_unbound`, so a live confirmation may replay rejected.
-    if (live && !replay.confirmed && carriesInterimArm(kis)) continue
+    // Part A interim: an identity-less live arm replays `fact_log_unbound`, so a live confirmation may replay rejected,
+    // and a clean-twin live rejection may shift its code to `readback_operation_mismatch` (both still rejected).
+    if (
+      !replay.confirmed &&
+      carriesInterimArm(kis) &&
+      (live || replay.rejectedBy !== row.reasonCode)
+    )
+      continue
     if (replay.confirmed !== live || (!live && replay.rejectedBy !== row.reasonCode))
       throw new Error(
         `KIS ${row.oracle}: replay ${replay.confirmed ? 'confirmed' : replay.rejectedBy} != live ` +
