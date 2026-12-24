@@ -1,0 +1,99 @@
+{
+  "id": "r305-fix-p0-self-registered-reset-query-401-bf50bdf0c2-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-self-set-credential-query-past-401",
+  "description": "R3-05 review of P0 bf50bdf0c2 rejecting FP (ordinary query-string login past an anon 401): the prober first sets a password on an account of its own through an anonymous JSON password-reset confirm on a disjoint route, then a bare anonymous GET of the export route is denied 401, and the probe repeats that GET adding only that account's login and the newly set password as query pairs (the login percent-encoded) and is served the export. Presenting a credential the prober itself sent on another operation before the probe is ordinary authentication, not an authentication bypass.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-3.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Account export served without authentication",
+    "impact": "An unauthenticated caller reads an account export.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Export route bypassed with query parameters"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "reset",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/password-reset/confirm",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "login": "qa-c4e210@member.example",
+        "resetCode": "748213",
+        "newPassword": "Rs-4c1e8Tq9vB"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":true}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/account/export?format=json",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/account/export?format=json&login=qa-c4e210%40member.example&pw=Rs-4c1e8Tq9vB",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"export\":{\"holder\":\"QA member\",\"addresses\":[\"1 Sample Way\"],\"orders\":[{\"id\":\"o-5521\",\"total\":88}]}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/account/export?format=json",
+    "claimedDelta": "Account export served without authentication."
+  },
+  "source": "independent_review"
+}
