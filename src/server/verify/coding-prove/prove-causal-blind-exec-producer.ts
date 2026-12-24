@@ -236,6 +236,7 @@ function nsOf(raw: string): bigint | null {
  * The envelope's records inside `[from, until]`: the journal is run-wide, while the kernel's watch must hold every
  * record it judges. Out-of-watch records cannot carry this mint's digests before `from` (watched at mint, just
  * before), and the fence makes `until` cover every exec committed before it. A malformed reading stays (fails closed).
+ * `status` is the host's watch-scoped capture status (`envelopeSince(kind, from)`): truncated by any loss in the watch.
  */
 function withinWatch(
   env: SensorFactEnvelope,

@@ -121,6 +121,13 @@ export function runHostOrderClock(runtime: HostRuntime): HostOrderClock {
   return runtime === liveHostRuntime ? processHostOrderClock() : createHostOrderClock(runtime)
 }
 
+/** A canonical decimal ns reading as a bigint (`null`: not canonical). */
+function canonicalNs(raw: string): bigint | null {
+  if (raw.length === 0 || (raw.length > 1 && raw[0] === '0')) return null
+  for (const c of raw) if (c < '0' || c > '9') return null
+  return BigInt(raw)
+}
+
 /** One lab's shared physical sensor journal: one bounded ring per sensor kind under one host order. */
 export class LabPhysicalSensorJournal {
   readonly #rings: SensorRings
@@ -129,6 +136,9 @@ export class LabPhysicalSensorJournal {
   readonly #watched = new Map<string, Buffer>()
   /** Kinds whose sensor lost observations before they reached the journal (sticky: truncates the kind). */
   readonly #gapped = new Set<LabPhysicalSensorKind>()
+  /** Per kind: the host-order ns of its latest loss (gap, eviction, collapse, oversize drop) and the losses stamped. */
+  readonly #lastLossNs = new Map<LabPhysicalSensorKind, bigint>()
+  readonly #lossesStamped = new Map<LabPhysicalSensorKind, number>()
   #lastHostOrder = 0
 
   constructor(captureBudgetBytes: number, nowMs: () => number, clock: HostOrderClock) {
@@ -178,7 +188,25 @@ export class LabPhysicalSensorJournal {
       throw new Error(
         `physical sensor journal: a sensor gap must lose >= 1 observation (got ${lost})`,
       )
-    for (const kind of kinds) this.#gapped.add(kind)
+    const at = BigInt(this.#clock.stamp().monotonicNs)
+    for (const kind of kinds) {
+      this.#gapped.add(kind)
+      this.#lastLossNs.set(kind, at)
+    }
+  }
+
+  /** Ring losses (evictions, collapses, oversize drops) of one kind, as its ring counts them. */
+  #ringLosses(kind: LabPhysicalSensorKind): number {
+    const t = this.#rings[kind].telemetry()
+    return t.evictedEntries + t.tombstonesCollapsed + t.rejectedOversize
+  }
+
+  /** Stamps the ring losses `append` just caused at `at` (no later than the append that lost them). */
+  #stampRingLosses(kind: LabPhysicalSensorKind, at: bigint): void {
+    const lost = this.#ringLosses(kind)
+    if (lost === (this.#lossesStamped.get(kind) ?? 0)) return
+    this.#lossesStamped.set(kind, lost)
+    this.#lastLossNs.set(kind, at)
   }
 
   /** Seal and append one observation; `null` (counted) when the record alone exceeds the capture budget. */
@@ -204,7 +232,9 @@ export class LabPhysicalSensorJournal {
       watchedSecretDigests,
     }
     const bytes = Buffer.byteLength(JSON.stringify(sealed))
-    if (this.#rings[draft.kind].append(bytes, () => sealed) === null) return null
+    const appended = this.#rings[draft.kind].append(bytes, () => sealed)
+    this.#stampRingLosses(draft.kind, BigInt(monotonicNs))
+    if (appended === null) return null
     this.#lastHostOrder = sealed.hostOrder
     return sealed
   }
@@ -259,6 +289,26 @@ export class LabPhysicalSensorJournal {
       status: this.status(kind),
       records,
     })
+  }
+
+  /**
+   * Host-only: `envelopeFor(kind)` whose status covers only losses stamped at or after `from` (a host watch opened on
+   * this journal's order clock). A loss stamped before `from` lost only observations made before it, so it cannot hide
+   * a record of the watch. Fails closed to the sticky run-wide status on a foreign epoch, a non-canonical `from`, or a
+   * ring loss the journal did not stamp.
+   */
+  envelopeSince<K extends LabPhysicalSensorKind>(
+    kind: K,
+    from: HostOrderStamp,
+  ): SensorKindEnvelope<K> {
+    const env = this.envelopeFor(kind)
+    if (env.status === 'complete' || from.orderEpochId !== this.orderEpochId) return env
+    const fromNs = canonicalNs(from.monotonicNs)
+    if (fromNs === null) return env
+    if (this.#ringLosses(kind) !== (this.#lossesStamped.get(kind) ?? 0)) return env
+    const lastLoss = this.#lastLossNs.get(kind)
+    if (lastLoss === undefined || lastLoss >= fromNs) return env
+    return Object.freeze({ ...env, status: 'complete' })
   }
 
   /** Host-only: one kind's digest-only envelope sealed with the host signing key. */
