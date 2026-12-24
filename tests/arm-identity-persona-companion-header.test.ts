@@ -22,7 +22,10 @@ const RUN = 'run-arm-identity-companion'
 test('a broker-injected persona companion header is persona custody, not a caller credential', async t => {
   const seen: Record<string, string | undefined>[] = []
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
-    seen.push({ authorization: req.headers.authorization, apiKey: req.headers['x-api-key'] as string })
+    seen.push({
+      authorization: req.headers.authorization,
+      apiKey: req.headers['x-api-key'] as string,
+    })
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end('{"ok":true}')
   })
@@ -65,7 +68,10 @@ test('a broker-injected persona companion header is persona custody, not a calle
   })
   const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => broker.closeTransport())
-  const send = (companion: boolean, headers: Record<string, string> = {}): Promise<BrokerExchangeResult> =>
+  const send = (
+    companion: boolean,
+    headers: Record<string, string> = {},
+  ): Promise<BrokerExchangeResult> =>
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
@@ -83,16 +89,17 @@ test('a broker-injected persona companion header is persona custody, not a calle
 
   // The broker injects the companion beside the vault credential: the hop still attests as the persona.
   const withCompanion = (await send(true)).armIdentity
-  assert.deepEqual(seen.at(-1), { authorization: TOKEN, apiKey: STATIC_KEY }, 'the broker sent the companion')
+  assert.deepEqual(
+    seen.at(-1),
+    { authorization: TOKEN, apiKey: STATIC_KEY },
+    'the broker sent the companion',
+  )
   assert.ok(withCompanion?.kind === 'attested', JSON.stringify(withCompanion))
   assert.equal(withCompanion.principal.kind, 'persona')
-  assert.deepEqual(
-    withCompanion.atoms.map(a => [a.name, a.source.kind]).sort(),
-    [
-      ['authorization', 'persona_vault'],
-      ['x-api-key', 'persona_vault'],
-    ],
-  )
+  assert.deepEqual(withCompanion.atoms.map(a => [a.name, a.source.kind]).sort(), [
+    ['authorization', 'persona_vault'],
+    ['x-api-key', 'persona_vault'],
+  ])
 
   // A caller's own value under the companion's name is a caller credential: fail closed.
   const callerKey = (await send(true, { 'x-api-key': 'caller-key-3d1a' })).armIdentity
