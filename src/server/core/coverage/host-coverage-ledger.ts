@@ -96,6 +96,9 @@ export { paramShapeHash }
 const EMPTY_SHAPE = paramShapeHash([])
 /** Reason code of a seed retired because a parameterized attempt exercised its operation. */
 const SHAPE_BOUND_REASON = 'operation_shape_bound_by_attempt'
+/** A seed retired without any attempt of its own: bookkeeping, not a witness, so its first real outcome replaces it. */
+const isRetiredSeed = (o: LedgerObligation): boolean =>
+  o.outcome === 'not_applicable' && o.lastReasonCode === SHAPE_BOUND_REASON && o.attempts === 0
 /** Exact key of the shapeless seed of a signature's operation (same origin, method, path, actor and family). */
 const shapelessKey = (sig: CoverageObligationSignature): string | null =>
   coverageObligationKey({ ...sig, paramOrBodyShapeHash: EMPTY_SHAPE })
@@ -322,7 +325,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
 
   /**
    * Settle one classified attempt against exactly one key. Terminal outcomes are sticky witnesses (only an upgrade to
-   * `confirmed` replaces one); `confirmed` requires a host receipt id and triggers post-confirm expansion (progress).
+   * `confirmed` replaces one; a retired, never-attempted seed is no witness); `confirmed` requires a host receipt id and
+   * triggers post-confirm expansion (progress).
    * A non-terminal settle parks the key at the current epoch: it is not re-dispatched until the ledger progresses.
    */
   settle(
@@ -336,7 +340,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     if (outcome === 'confirmed' && (receiptId === null || receiptId.length === 0)) {
       throw new Error('confirmed coverage outcome requires a host-minted receipt id')
     }
-    const keepCurrent = isTerminalOutcome(current.outcome) && outcome !== 'confirmed'
+    const keepCurrent =
+      isTerminalOutcome(current.outcome) && !isRetiredSeed(current) && outcome !== 'confirmed'
     const nextOutcome = current.outcome === 'confirmed' || keepCurrent ? current.outcome : outcome
     const next: LedgerObligation = {
       ...current,
@@ -365,7 +370,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   /**
    * An attempt with parameters shows the real shape of an operation seeded shapeless: the seed, if never attempted
    * itself, stops being owed (`not_applicable`, zero attempts) and the attempt's own row, open or settled, carries the
-   * work. Same actor and oracle family only; an attempted parameterless row keeps its own outcome.
+   * work. Same actor and oracle family only; an attempted parameterless row keeps its own outcome,
+   * and a later parameterless attempt settles the retired seed with its real outcome.
    */
   private retireShapelessSeed(attempted: LedgerObligation): void {
     const key = shapelessKey(attempted)
