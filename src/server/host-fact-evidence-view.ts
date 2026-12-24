@@ -182,7 +182,8 @@ export function sealHostFactEvidence(
     // pre-fix projection of an observed empty map (a cut entry always carries the broker cut mark), so body credit and
     // framing are unchanged. Sealing it unrecorded too is a follow-up that migrates json-only transcript fixtures.
     const responseHeaders = wireHeaderLines(
-      (source !== null ? source.step.responseHeaders : fact.responseHeaders) ?? OMITTED_RESPONSE_PLANE,
+      (source !== null ? source.step.responseHeaders : fact.responseHeaders) ??
+        OMITTED_RESPONSE_PLANE,
     )
     const target =
       source !== null ? (source.step.pathAndQuery ?? source.step.route ?? '/') : fact.pathAndQuery
