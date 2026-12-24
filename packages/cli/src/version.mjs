@@ -1,6 +1,7 @@
 // Single source of truth for the CLI version and the container image tags it pins.
 import { readFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { CliError } from './util.mjs'
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
@@ -160,18 +161,21 @@ export function serverPin(source) {
   }
 }
 
-function readBeside(name) {
+/** The CLI's own directory, which the installers replace on every run (it holds `install.json`). */
+export const INSTALL_DIR = fileURLToPath(new URL('..', import.meta.url))
+
+function readBeside(dir, name) {
   try {
-    return readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
+    return readFileSync(join(dir, name), 'utf8')
   } catch (error) {
     if (error?.code === 'ENOENT') return null
     throw error
   }
 }
 
-/** @returns {InstallSource} */
-export function installSource() {
-  return parseInstallMetadata({ json: readBeside('install.json'), ref: readBeside('.install-ref') })
+/** @param {string} [dir] @returns {InstallSource} */
+export function installSource(dir = INSTALL_DIR) {
+  return parseInstallMetadata({ json: readBeside(dir, 'install.json'), ref: readBeside(dir, '.install-ref') })
 }
 
 /**
