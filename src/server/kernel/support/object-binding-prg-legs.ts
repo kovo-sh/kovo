@@ -489,7 +489,7 @@ function listsSibling(view: BindingView, x: BindingExchange, page: PrgPage, id: 
   const prefix = page.segments.slice(0, page.index)
   return plane.attrs.some(a => {
     if (!URL_ATTRS.has(a.name)) return false
-    if (a.value.split(/[?#]/, 1)[0]!.includes('&')) return true
+    if (a.value.split('#', 1)[0]!.split('?', 1)[0]!.includes('&')) return true
     const url = URL.parse(a.value.trim(), from)
     if (url === null) return true
     if (url.origin !== from.origin) return false
