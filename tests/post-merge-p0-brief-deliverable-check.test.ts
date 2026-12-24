@@ -257,7 +257,10 @@ test('a kernel-touching target-sync resolver always takes the kernel review lane
   assert.deepEqual(kernel.req.kernelFiles, ['src/k.ts'])
   assert.ok(kernel.req.argv.includes('--allow-kernel'), kernel.req.argv.join(' '))
   assert.ok(kernel.req.argv.includes('--kernel-review'), kernel.req.argv.join(' '))
-  assert.ok(kernel.lines.some(l => l.includes('kernel_lane=review')), kernel.lines.join('\n'))
+  assert.ok(
+    kernel.lines.some(l => l.includes('kernel_lane=review')),
+    kernel.lines.join('\n'),
+  )
   // The dispatcher accepts --kernel-review beside --target-branch / --no-target-sync / --auto-repair 0 / --no-auto-escalate.
   const parsed = parseDispatchArgs(kernel.req.argv.slice(1))
   assert.equal(parsed.allowKernel, true)
