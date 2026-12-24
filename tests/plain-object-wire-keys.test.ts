@@ -1,8 +1,9 @@
 /**
  * Plain-object wire keys: a sealed entry's header fields named after `Object.prototype` members round-trip
- * byte-exact through `fulfillHeaders`, and the `check-plain-object-wire-keys` ratchet (spawned as a real process
- * against temp fixture roots) fails a new plain-`{}` runtime-keyed accumulator and passes `Map` /
- * `Object.create(null)`; its one ledger pins each fold exactly and can never pin a confirmation-kernel file.
+ * byte-exact through `fulfillHeaders`, and the `check-plain-object-wire-keys` ratchet (spawned as a real process for
+ * one failing temp root and the live repo; the other temp roots drive the same exported `runCli` in-process) fails a
+ * new plain-`{}` runtime-keyed accumulator and passes `Map` / `Object.create(null)`; its one ledger pins each fold
+ * exactly and can never pin a confirmation-kernel file.
  * Kernel key folds (`canonicalJson`, `canonicalPayload`, `lowerHeaders`, `canonicalRequestHeaderMap`) keep an own
  * `__proto__` / `constructor` / `toString` key as data instead of re-parenting (dropping) it, and so do the non-kernel
  * query / form decoders (`rbacPremiseQuery`, `parsePathAndQuery`, `formRecordOf`).
@@ -14,7 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { FoldPin } from '../scripts/check-plain-object-wire-keys.mts'
+import { runCli, type FoldPin } from '../scripts/check-plain-object-wire-keys.mts'
 import { openLiveEntryCustody } from '../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
 import { bindRootDocumentPage } from '../src/server/boundary/browser/wire-tap-document-load.ts'
 import type { WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
@@ -127,7 +128,19 @@ function fixture(files: Record<string, string>, folds: Record<string, PinBody[]>
   return root
 }
 
-const run = (root: string, ...extra: string[]) =>
+/** The check's `runCli` in-process, its streams captured (a cold spawn reloads the TypeScript parser). */
+const run = (root: string, ...extra: string[]) => {
+  let stdout = ''
+  let stderr = ''
+  const status = runCli(['--root', root, ...extra], {
+    stdout: text => void (stdout += text),
+    stderr: text => void (stderr += text),
+  })
+  return { status, stdout, stderr }
+}
+
+/** The real check process (exit code and streams across the process boundary). */
+const spawnRun = (root: string, ...extra: string[]) =>
   spawnSync(process.execPath, [SCRIPT, '--root', root, ...extra], {
     encoding: 'utf8',
     timeout: 20_000,
@@ -339,9 +352,9 @@ describe('non-kernel query / form decoders keep Object.prototype-named keys', ()
   })
 })
 
-describe('check-plain-object-wire-keys ratchet (real process)', () => {
-  test('a planted plain-{} runtime-keyed accumulator fails closed', () => {
-    const r = run(fixture({ 'a/plain.ts': PLAIN }, {}), '--json')
+describe('check-plain-object-wire-keys ratchet', () => {
+  test('a planted plain-{} runtime-keyed accumulator fails closed (real process)', () => {
+    const r = spawnRun(fixture({ 'a/plain.ts': PLAIN }, {}), '--json')
     assert.equal(r.status, 1, r.stdout + r.stderr)
     const report = JSON.parse(r.stdout) as { grown: unknown[] }
     assert.deepEqual(report.grown, [
@@ -430,7 +443,7 @@ describe('check-plain-object-wire-keys ratchet (real process)', () => {
     assert.equal(run(fixture({ 'a/safe.ts': SAFE }, null)).status, 2)
   })
 
-  test('the live repo is at or below its pins, none on a kernel file', () => {
+  test('the live repo is at or below its pins, none on a kernel file (real process)', () => {
     const r = spawnSync(process.execPath, [SCRIPT, '--json'], {
       cwd: REPO_ROOT,
       encoding: 'utf8',

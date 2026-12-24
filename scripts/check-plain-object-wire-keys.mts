@@ -348,56 +348,67 @@ function parseArgs(argv: readonly string[]): {
   return out
 }
 
-export function main(argv: readonly string[] = process.argv.slice(2)): void {
+interface CheckIo {
+  readonly stdout: (text: string) => void
+  readonly stderr: (text: string) => void
+}
+
+const PROCESS_IO: CheckIo = {
+  stdout: text => void process.stdout.write(text),
+  stderr: text => void process.stderr.write(text),
+}
+
+/** Exit code: 0 pass, 1 failed ratchet, 2 usage or missing baseline. */
+export function runCli(argv: readonly string[], io: CheckIo): number {
   let opts: ReturnType<typeof parseArgs>
   try {
     opts = parseArgs(argv)
   } catch (err) {
-    process.stderr.write(`${TAG}: ${(err as Error).message}\n`)
-    process.stderr.write(
-      `Usage: node scripts/${TAG}.mts [--json] [--root <dir>] [--write-baseline]\n`,
-    )
-    process.exit(2)
+    io.stderr(`${TAG}: ${(err as Error).message}\n`)
+    io.stderr(`Usage: node scripts/${TAG}.mts [--json] [--root <dir>] [--write-baseline]\n`)
+    return 2
   }
   const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
   let report: PlainObjectKeysReport
   try {
     report = runCheck({ rootDir: opts.root ?? repoRoot, writeBaseline: opts.writeBaseline })
   } catch (err) {
-    process.stderr.write(`${TAG}: FAIL ${(err as Error).message}\n`)
-    process.exit(err instanceof BaselineMissing ? 2 : 1)
+    io.stderr(`${TAG}: FAIL ${(err as Error).message}\n`)
+    return err instanceof BaselineMissing ? 2 : 1
   }
-  if (opts.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
+  if (opts.json) io.stdout(`${JSON.stringify(report, null, 2)}\n`)
   else {
     for (const s of report.grown)
-      process.stderr.write(
+      io.stderr(
         `FAIL [${TAG}] ${s.file}:${s.line} plain {} \`${s.binding}\` in ${s.symbol} indexed by a runtime key ` +
           `(${s.uses.join('; ')}), held by no exact pin — ${GUIDANCE}\n`,
       )
     if (!report.wroteBaseline)
       for (const p of report.kernelPins)
-        process.stderr.write(
+        io.stderr(
           `FAIL [${TAG}] ${BASELINE_REL} pins kernel file ${p.file} (${p.symbol}: ${p.binding}) — ` +
             'kernel folds are fixed, never baselined\n',
         )
     if (report.shrunk.length > 0 && !report.wroteBaseline)
-      process.stdout.write(
+      io.stdout(
         `NOTE: ${report.shrunk.length} pin(s) retired or narrowed — shrink via: node scripts/${TAG}.mts --write-baseline\n`,
       )
     if (report.wroteBaseline)
-      process.stdout.write(
-        `${TAG}: baseline written (${report.current} site(s)) to ${report.wroteBaseline}\n`,
-      )
+      io.stdout(`${TAG}: baseline written (${report.current} site(s)) to ${report.wroteBaseline}\n`)
     if (report.ok)
-      process.stdout.write(
+      io.stdout(
         `${TAG}: OK ${report.current} baselined site(s) across ${report.scannedFiles} files, 0 new\n`,
       )
   }
   if (opts.writeBaseline && !report.ok)
-    process.stderr.write(
-      `${TAG}: --write-baseline refused: it can only drop pins, never admit new sites\n`,
-    )
-  process.exit(report.ok ? 0 : 1)
+    io.stderr(`${TAG}: --write-baseline refused: it can only drop pins, never admit new sites\n`)
+  return report.ok ? 0 : 1
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main()
+/** The CLI on this process's streams (`run-static-checks.ts` calls `main(argv, ctx)`, so the sink is not a parameter). */
+export function main(argv: readonly string[]): number {
+  return runCli(argv, PROCESS_IO)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
+  process.exitCode = main(process.argv.slice(2))
