@@ -89,7 +89,7 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
       },
     }
     const found = await discoverSqliteFiles(
-      { id: 'ctr-app', workdir: app, mounts: [] },
+      { id: 'ctr-app', workdir: app, mounts: [], ram: { tmpfs: [], shm: 'absent' } },
       exec,
       signal,
     )
@@ -127,7 +127,7 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
       },
     }
     const found = await discoverSqliteFiles(
-      { id: 'ctr-app', workdir: root, mounts: [] },
+      { id: 'ctr-app', workdir: root, mounts: [], ram: { tmpfs: [], shm: 'absent' } },
       exec,
       signal,
     )
@@ -157,7 +157,7 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
       },
     }
     const found = await discoverSqliteFiles(
-      { id: 'ctr-app', workdir: app, mounts: [] },
+      { id: 'ctr-app', workdir: app, mounts: [], ram: { tmpfs: [], shm: 'absent' } },
       exec,
       signal,
     )
@@ -177,7 +177,7 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
       },
     }
     const found = await discoverSqliteFiles(
-      { id: 'ctr-app', workdir: '/srv/app', mounts: [] },
+      { id: 'ctr-app', workdir: '/srv/app', mounts: [], ram: { tmpfs: [], shm: 'absent' } },
       exec,
       signal,
     )

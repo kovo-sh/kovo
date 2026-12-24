@@ -285,6 +285,7 @@ export class LabAttachForkRouter {
       now: () => performance.now(),
       start: (runId, signal, meter) => this.#startRun(runId, signal, meter),
       originOf: runId => this.#origins.get(runId),
+      primaryIdOf: () => undefined, // Kovo launched no primary of an attached stack
       s0: deps.s0,
       exec: deps.exec,
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),

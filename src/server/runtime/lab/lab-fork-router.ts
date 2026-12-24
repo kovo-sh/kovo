@@ -364,6 +364,7 @@ export class LabForkRouter {
       now: () => performance.now(),
       start: (runId, signal, meter) => this.#startUniverse(runId, signal, meter),
       originOf: runId => this.#deps.templateFor(runId)?.liveOrigin,
+      primaryIdOf: runId => this.#deps.templateFor(runId)?.primaryContainer.id,
       s0: deps.s0,
       exec: deps.exec,
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),

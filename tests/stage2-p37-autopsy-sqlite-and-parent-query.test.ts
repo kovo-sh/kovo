@@ -62,6 +62,7 @@ describe('(1) SQLite discovery ignores the fork pool scratch copies', () => {
     id: 'ctr-app',
     workdir: '/data',
     mounts: [{ destination: '/data', writable: true }],
+    ram: { tmpfs: [], shm: 'absent' } as const,
   }
 
   it('lists the app databases only', async () => {

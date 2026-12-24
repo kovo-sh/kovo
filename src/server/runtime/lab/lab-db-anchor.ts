@@ -1,7 +1,7 @@
 /**
  * Lab DB anchor (`layer: runtime`, `lab-db-plant-startup.ts` sibling): which containers hold the lab's databases and
  * how the host logs in to each, from engine-attested container metadata only (no app, table or path wordlists):
- *   - `inspectContainerMeta`: one container's env, working directory, `.Mounts` and network endpoints (each endpoint's
+ *   - `inspectContainerMeta`: one container's env, working directory, `.Mounts`, RAM mounts and network endpoints (each endpoint's
  *     engine-attested DNS names: `Aliases` / `DNSNames`);
  *   - `dsnAliasAnchors`: a DB container outside the compose project (a separate stack, an external network) that a
  *     project container's env names by one of its DNS aliases on a network both are attached to. An env value names a
@@ -25,7 +25,12 @@
  */
 import { posix } from 'node:path'
 import type { DbClientAuth, DbConnection, DbPlantExecutor } from './db-plant.ts'
-import { type ContainerMount, parseMounts } from './lab-db-discovery.ts'
+import {
+  type ContainerMount,
+  type ContainerRamMounts,
+  parseMounts,
+  parseRamMounts,
+} from './lab-db-discovery.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /**
@@ -59,6 +64,7 @@ export interface ContainerMeta {
   readonly env: ReadonlyMap<string, string>
   readonly workdir: string
   readonly mounts: readonly ContainerMount[]
+  readonly ram: ContainerRamMounts
   readonly endpoints: readonly NetworkEndpoint[]
 }
 
@@ -94,12 +100,12 @@ export async function inspectContainerMeta(
 ): Promise<ContainerMeta | null> {
   const format =
     '[{{json .Name}},{{json .Config.Env}},{{json .Config.WorkingDir}},{{json .Mounts}},' +
-    '{{json .NetworkSettings.Networks}}]'
+    '{{json .NetworkSettings.Networks}},{{json .HostConfig.Tmpfs}},{{json .HostConfig.IpcMode}}]'
   const raw = JSON.parse(
     (await run(exec, ['inspect', '--type', 'container', '--format', format, id], signal)).trim(),
   ) as unknown
   if (!Array.isArray(raw)) return null
-  const [name, envList, workdir, mounts, networks] = raw as unknown[]
+  const [name, envList, workdir, mounts, networks, tmpfs, ipcMode] = raw as unknown[]
   const env = new Map<string, string>()
   for (const kv of Array.isArray(envList) ? envList : []) {
     if (typeof kv !== 'string' || !kv.includes('=')) continue
@@ -111,6 +117,7 @@ export async function inspectContainerMeta(
     env,
     workdir: typeof workdir === 'string' && workdir.startsWith('/') ? workdir : '/',
     mounts: parseMounts(mounts),
+    ram: parseRamMounts(tmpfs, ipcMode),
     endpoints: parseEndpoints(networks),
   }
 }

@@ -38,6 +38,7 @@ function harness(t: TestContext) {
   const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
     s0: new S0Ledger(),
     originOf: () => 'http://127.0.0.1:3000',
+    primaryIdOf: () => undefined,
     label: 'lab fork',
     now: () => clock,
     start: async () => ({ kind: 'ready' }),

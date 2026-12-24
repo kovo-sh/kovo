@@ -426,6 +426,7 @@ export abstract class LabRunnerBase {
             })
             throw err
           }
+          next.recordLaunch()
           launched = next
         }
 

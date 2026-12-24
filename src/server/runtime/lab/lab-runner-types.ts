@@ -121,6 +121,8 @@ export interface LaunchedLabService {
   volumes: string[]
   /** The database engine it was launched as (`null`: none), from its resolved image and boot env. */
   dbKind: LabDatabaseKind | null
+  /** Make it the run's current container of its service in the launch profile (a patch swap: only once it is healthy). */
+  recordLaunch: () => void
 }
 
 /**

@@ -278,8 +278,9 @@ type RunLiveness =
 /**
  * Every container labelled as booted by the run, in any state. The primary must be up. Every other service must be a
  * one-shot step that completed with exit code 0: one that still runs may serve a database, whatever its image is
- * called. No service may hold a writable mount its launch does not show (an image `VOLUME`). A container without a
- * service label is Kovo's own (the lab proxy, the sinkhole): the launch argv stamps that label on every service.
+ * called. No service may hold a writable mount its launch does not show (an image `VOLUME`), nor a rootfs the engine
+ * mounts otherwise than its launch recorded. A container without a service label is Kovo's own (the lab proxy, the
+ * sinkhole): the launch argv stamps that label on every service.
  */
 async function readRunLiveness(
   exec: Pick<DbPlantExecutor, 'run'>,
@@ -305,6 +306,8 @@ async function readRunLiveness(
     if (launch !== undefined) {
       if (up && doc.Id !== primary.id)
         return unproven(`service ${launch.service} is a long-running sidecar`)
+      if (asRecord(doc.HostConfig).ReadonlyRootfs !== launch.readOnlyRootfs)
+        return unproven(`service ${launch.service} has another rootfs mode than it was launched with`)
       const held = parseMounts(doc.Mounts).find(
         mount => mount.writable && !launch.sentinelWriteDirs.includes(mount.destination),
       )
@@ -326,6 +329,10 @@ async function readRunLiveness(
  * Discovery reads env contracts and files, so it can miss a server: finding none proves nothing by itself. What does is
  * how Kovo launched the run (`services`): no service has a writable rootfs or mount, and the primary is the only one
  * still running. Anything else may hold a database, so it is `unsettled`; no image or env name is ever consulted.
+ *
+ * Accepted: what the primary keeps in RAM. A SQLite file on a tmpfs or `/dev/shm` is found by discovery, but state in
+ * the process's own memory (a map, `sqlite::memory:`) or in any other tmpfs file is invisible to the engine and no
+ * fork could copy it, so `no_lab_db` says "no database a fork could isolate", never "the app is stateless".
  */
 export async function noLabDbFinding(
   exec: Pick<DbPlantExecutor, 'run'>,
@@ -483,9 +490,10 @@ export interface S0Target {
 
 /**
  * The frozen `S_0` reading of each run's target, shared by every router that serves it. The first attested reading of a
- * run's origin is the only one until the run ends (`run-disposers.ts`) or its lab boots again ({@link S0Ledger.forget}):
- * no disposal of its forks and no second router replaces it. A run that is re-attached to another origin finds nothing
- * here: that is another target.
+ * run's origin is the only one until the run ends (`run-disposers.ts`) or its lab boots again ({@link S0Ledger.forget}),
+ * or, for `no_lab_db`, until a patch swap replaces the primary it is about ({@link S0Ledger.release}): no disposal of
+ * its forks and no second router replaces it. A run that is re-attached to another origin finds nothing here: that is
+ * another target.
  */
 export class S0Ledger {
   readonly #frozen = new Map<string, Map<string, AttestedS0>>()
@@ -498,6 +506,11 @@ export class S0Ledger {
   /** Drop every reading of the run: its lab boots again, and a new boot may listen on a port an earlier one had. */
   forget(runId: string): void {
     this.#frozen.delete(runId)
+  }
+
+  /** Drop the one reading of `target`: a patch swap replaced the primary it was attested of. */
+  release({ runId, origin }: S0Target): void {
+    this.#frozen.get(runId)?.delete(canonicalOrigin(origin))
   }
 
   /** `reading`, frozen for the target, or the one another router froze first. */

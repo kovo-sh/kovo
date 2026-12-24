@@ -15,7 +15,8 @@
  *   - Frozen forkability: the run's `S_0` attestation (`lab-s0-forkability.ts`) runs once its universe started and before
  *     any fork launches, single-flight on the run's lifetime. An attested value lives in the ledger both routers share,
  *     not in a run: `disposeRun` and `disposeAll` keep it; the end of the run (`run-disposers.ts`) or another boot of
- *     its lab drops it. Whichever router attests a run first settles it for the other.
+ *     its lab drops it, and so does a patch swap of the primary for `no_lab_db`: the patched container is launched from
+ *     other code, so it is surveyed itself. Whichever router attests a run first settles it for the other.
  *     `permanently_unforkable` answers every later call without starting anything. An `unsettled` one freezes nothing:
  *     its caller gets the fault and the next caller asks again (a start it refused is dropped and started again, and so
  *     is one whose primary was replaced since: `fork_primary_drifted`). A reading is frozen for the origin it was
@@ -106,6 +107,8 @@ export interface LabForkRunEngine<S extends LabForkStarted, K extends LabForkSta
   readonly s0: S0Ledger
   /** The origin of the run's current target, or `undefined` while it has none: a frozen reading is of one origin. */
   originOf(runId: string): string | undefined
+  /** The container id of the primary Kovo launched for the run, or `undefined` while it has none. */
+  primaryIdOf(runId: string): string | undefined
   /** The executor the `S_0` survey reads the engine through. */
   readonly exec: Pick<DbPlantExecutor, 'run'>
   /** Whether the started universe can be forked, read through `exec` alone (no container is started). */
@@ -253,10 +256,25 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
       : this.#standing(runId)
   }
 
-  /** The reading frozen for the run's current target, if any. */
+  /** The reading frozen for the run's current target, if any; one a patch swap superseded is dropped with its start. */
   #frozen(runId: string): S0Reading | undefined {
     const origin = this.#originOf(runId)
-    return origin === undefined ? undefined : this.#engine.s0.get({ runId, origin })
+    if (origin === undefined) return undefined
+    const frozen = this.#engine.s0.get({ runId, origin })
+    if (frozen === undefined || !this.#superseded(runId, frozen)) return frozen
+    this.#engine.s0.release({ runId, origin })
+    const entry = this.#runs.get(runId)
+    if (entry?.kind === 'live') this.#forget(runId, entry) // its start answered of the replaced primary
+    return undefined
+  }
+
+  /** Whether `reading` is a "no database" of a primary the run has since replaced (away for a moment replaces nothing). */
+  #superseded(runId: string, reading: S0Reading): boolean {
+    if (reading.kind !== 'attested' || reading.value.kind !== 'permanently_unforkable') return false
+    const { standingReason, topology } = reading.value
+    if (standingReason !== 'no_lab_db') return false
+    const current = this.#engine.primaryIdOf(runId)
+    return current !== undefined && current !== topology.primary.containerId
   }
 
   /** The refusal a permanently unforkable target answers every call with, or null. */
@@ -314,10 +332,12 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
       if (!signal.aborted) throw error
       return unsettled('run_disposed', `run ${runId} is being disposed`)
     }
-    if (reading.kind === 'attested')
-      return this.#originOf(runId) === origin
-        ? engine.s0.freeze({ runId, origin }, reading)
-        : moved()
+    if (reading.kind === 'attested') {
+      if (this.#originOf(runId) !== origin) return moved()
+      if (!this.#superseded(runId, reading)) return engine.s0.freeze({ runId, origin }, reading)
+      this.#forget(runId, run)
+      return unsettled('fork_primary_drifted', `the primary of run ${runId} was replaced`)
+    }
     // The start read a primary that is gone: every later survey of it would answer the same.
     if (reading.fault === 'fork_primary_drifted' && ready !== null)
       await this.#retire(runId, run, ready, PRIMARY_DRIFTED)
