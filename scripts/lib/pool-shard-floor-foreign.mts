@@ -58,7 +58,8 @@ export function foreignLoadCheck(
     cpuLoad >= 0 &&
     typeof nproc === 'number' &&
     nproc > 0
-  if (!known) return { node: node.name, foreignCores: null, withShardPerCore: null, verdict: 'unknown' }
+  if (!known)
+    return { node: node.name, foreignCores: null, withShardPerCore: null, verdict: 'unknown' }
   const foreignCores = cpuLoad * (1 - share)
   const withShardPerCore = (foreignCores + shardCores) / nproc
   return {

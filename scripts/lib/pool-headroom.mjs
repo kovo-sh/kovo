@@ -489,12 +489,12 @@ export function selectShardFloorNode(
     const reason = foreignSkips.length
       ? 'foreign_load'
       : rejected.some(r => r.reason === 'gates_saturated')
-      ? 'gates_saturated'
-      : rejected.some(r => r.reason === 'insufficient_ram')
-        ? 'insufficient_ram'
-        : rejected.some(r => r.reason === 'straggler_floor')
-          ? 'straggler_floor'
-          : 'no_eligible_node'
+        ? 'gates_saturated'
+        : rejected.some(r => r.reason === 'insufficient_ram')
+          ? 'insufficient_ram'
+          : rejected.some(r => r.reason === 'straggler_floor')
+            ? 'straggler_floor'
+            : 'no_eligible_node'
     const wait = { action: 'wait', reason, bestHeadroom: null, bestNode: null, rejected }
     return { ...wait, floorChecks, foreignSkips }
   }
