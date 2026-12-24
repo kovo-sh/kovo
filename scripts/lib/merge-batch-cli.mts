@@ -3,6 +3,7 @@
  * and the human summary table. merge-batch.mjs re-exports all three.
  */
 import { isRedLockToken } from './main-red-lock-ownership.mts'
+import { parsePinArg } from './merge-batch-pin.mts'
 
 interface Row {
   readonly branch: string
@@ -41,6 +42,11 @@ export interface MergeBatchArgs {
   clearRedLock: boolean
   /** `--clear-red-lock-if <lockId>`: waive / clear main-red.lock only while it carries this id (redLockToken). */
   clearRedLockIf?: string
+  /**
+   * `--pin <branch>=<sha>` (repeatable): gate exactly `sha` for `branch` even if the branch moved since, and fail
+   * closed (MISSING, naming the branch's head) when `sha` is no longer on it (merge-batch-pin.mts).
+   */
+  pins: Record<string, string>
   push: boolean
   dryRun: boolean
   json: boolean
@@ -54,7 +60,7 @@ const short = (sha: string) => (sha ? sha.slice(0, 8) : '-')
 
 export const USAGE = `Usage: node scripts/merge-batch.mjs <branch1> [branch2 ...] [--base main]
          [--remote-gate auto|force|off] [--clear-red-lock | --clear-red-lock-if <lockId>] [--push]
-         [--sync-warm-farm] [--dry-run] [--no-opus-review] [--integration] [--json]
+         [--pin <branch>=<sha> ...] [--sync-warm-farm] [--dry-run] [--no-opus-review] [--integration] [--json]
 
 Speculative batch merge train: combines N disjoint ready branches into ONE ephemeral merge tip,
 runs ONE gate, fast-forwards <base> on PASS, and on FAIL gates every member solo in parallel
@@ -68,6 +74,8 @@ in rolling groups as slots free up (binary bisect over a group's passers if that
                         as --clear-red-lock, but only for the lock with this id (red-revert; rl-<24 hex>, or the
                         sha256 of a legacy id-less lock): a same-writer rewrite keeps the id and stays waived; any
                         other / no lock: BLOCKED_RED_MAIN, the on-disk lock is kept
+  --pin <branch>=<sha>  gate exactly <sha> for <branch> even if the branch moved since (red-revert / red
+                        fix-forward claims); <sha> no longer on <branch>: MISSING (naming its head), nothing gated
   --push                push every landing to origin <base> right as it lands (also KOVO_MERGE_AUTO_PUSH=1;
                         origin moved -> re-gate on its tip; other push failures warn, end-of-run push retries)
   --sync-warm-farm      bash scripts/sync-warm-farm.sh --ref <base> after a PASS landing (also
@@ -132,6 +140,7 @@ export function parseArgs(argv: readonly string[]): MergeBatchArgs {
     base: 'main',
     remoteGate: 'auto',
     clearRedLock: false,
+    pins: {},
     push: false,
     dryRun: false,
     json: false,
@@ -151,7 +160,10 @@ export function parseArgs(argv: readonly string[]): MergeBatchArgs {
     else if (a.startsWith('--remote-gate=')) o.remoteGate = a.slice(14)
     else if (a === '--clear-red-lock') o.clearRedLock = true
     else if (a === '--clear-red-lock-if') o.clearRedLockIf = val()
-    else if (a === '--push') o.push = true
+    else if (a === '--pin') {
+      const [branch, sha] = parsePinArg(val())
+      o.pins[branch] = sha
+    } else if (a === '--push') o.push = true
     else if (a === '--sync-warm-farm') o.syncWarmFarm = true
     else if (a === '--dry-run') o.dryRun = true
     else if (a === '--no-opus-review') o.opusReview = false
@@ -169,5 +181,8 @@ export function parseArgs(argv: readonly string[]): MergeBatchArgs {
   if (o.clearRedLock && o.clearRedLockIf !== undefined)
     throw new Error('--clear-red-lock and --clear-red-lock-if are mutually exclusive')
   if (!o.help && !o.branches.length) throw new Error('at least one branch is required')
+  const unnamed = Object.keys(o.pins).filter(b => !o.branches.includes(b))
+  if (unnamed.length)
+    throw new Error(`--pin names a branch not in the batch: ${unnamed.join(', ')}`)
   return o
 }

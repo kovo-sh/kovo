@@ -32,6 +32,30 @@ export function commitCheckout(
   return { sha: git(dir, 'rev-parse', 'HEAD'), tree: git(dir, 'rev-parse', 'HEAD^{tree}') }
 }
 
+/**
+ * Point `HOME` at `<scratch>/latched-home`, whose default custody dir holds a regression consult latch: a session env
+ * that names no custody dir of its own then never consults. Returns the latch path and the `HOME` restore.
+ */
+export function plantLatchedHome(scratch: string): {
+  readonly latch: string
+  readonly restore: () => void
+} {
+  const home = join(scratch, 'latched-home')
+  const custody = join(home, '.config', 'kovo', 'gate-unit-cache')
+  mkdirSync(custody, { recursive: true })
+  const latch = join(custody, 'consult-latch.json')
+  writeFileSync(latch, JSON.stringify({ reason: 'full_sweep_regression', sha: 'a'.repeat(40) }))
+  const prior = process.env.HOME
+  process.env.HOME = home
+  return {
+    latch,
+    restore: () => {
+      if (prior === undefined) delete process.env.HOME
+      else process.env.HOME = prior
+    },
+  }
+}
+
 /** A dispatched gate's PASS body on `repo` at `sha` (JSON text), with `over` applied last. */
 export function pulledBody(
   repo: string,

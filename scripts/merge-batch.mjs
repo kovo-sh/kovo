@@ -104,6 +104,7 @@ import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-ga
 import { regenStaleMergeDetached, resolveManifestConflict } from './lib/merge-train-manifest-conflict.mts'
 import { composeMergeStep, preflightMergeStep } from './lib/merge-batch-git-verdict.mts'
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
+import { resolvePending } from './lib/merge-batch-pin.mts'
 import { findStaleReverts, formatStaleRevert } from './lib/stale-revert-guard.mts'
 import { normalizeGeneratedTip } from './lib/merge-train-generated-reset.mts'
 import { blameBranchDefect } from './lib/merge-batch-defect-blame.mts'
@@ -251,7 +252,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     clearRedLockIf: rawOpts.clearRedLockIf || null,
     push: (!!rawOpts.push || envHooks.push) && process.env.KOVO_MERGE_NO_PUSH !== '1',
     syncWarmFarm: !!rawOpts.syncWarmFarm || envHooks.syncWarmFarm,
-    dryRun: !!rawOpts.dryRun,
+    dryRun: !!rawOpts.dryRun, pins: rawOpts.pins || {}, // branch -> claimed SHA (queue claim / CLI --pin)
     stateDir: rawOpts.stateDir || resolveKovoStatePath('gate'), // --state-dir, else the ONE merge-train state resolver
     queueDir: rawOpts.stateDir || resolveMergeTrainQueueDir(), // landing bus + flake ledger dir; --state-dir is both
     opusReview: rawOpts.opusReview !== false && process.env.KOVO_NO_OPUS_REVIEW !== '1', integration: !!rawOpts.integration,
@@ -320,9 +321,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   }
   /** Merge-train run: the members still claimed at their pinned SHA (null: the queue re-read faulted, nothing lands). */
   const liveTickets = (tickets) => {
-    if (!rawOpts.pins) return tickets
+    if (!rawOpts.trainQueueFile) return tickets // a queue consumer's claims only (CLI --pin heads are no tickets)
     try {
-      const live = withQueue(rawOpts.trainQueueFile || queuePath(), (q) => liveClaimBranches(q, rawOpts.pins))
+      const live = withQueue(rawOpts.trainQueueFile, (q) => liveClaimBranches(q, opts.pins))
       return tickets.filter((b) => live.has(b.name))
     } catch (err) {
       fault(tickets, 'claim_reread', 'setup', `queue claim re-read before publish failed: ${err?.message ?? err}`)
@@ -371,13 +372,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   }
   const startBase = revParse(repo, opts.base)
   if (!startBase) throw new Error(`base ref '${opts.base}' does not resolve to a commit`)
-  const pending = []
-  for (const name of branchNames) {
-    const sha = revParse(repo, rawOpts.pins?.[name] || name) // --from-queue: exactly the claimed SHA
-    if (!sha) set(name, 'MISSING', '', 'branch does not resolve')
-    else if (isAncestor(repo, sha, startBase)) set(name, 'NOOP', sha, `already in ${opts.base}`)
-    else pending.push({ name, sha })
-  }
+  const pending = resolvePending(branchNames, opts.pins, { ref: opts.base, sha: startBase }, { set, fault, // pins: claimed SHAs
+    revParse: (ref) => revParse(repo, ref), ancestry: (a, b) => ancestry(repo, a, b) })
   // Superseded-content reverts (stale-revert-guard.mts): blamed before any gate; a git fault never lands nor blames.
   function staleRevertClear(b) {
     return foldInfraVerdict(findStaleReverts({ repo, target: startBase, tip: b.sha }), {
@@ -784,7 +780,8 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
     recordCriticalLane: (rec) => { if (!o.dryRun) writeCriticalLaneRecord(stateDir, rec) } }, landing)
   const picker = soloHostPicker(deps, o.remoteGate || 'auto'), configured = picker === defaultSoloFanoutHosts ? probeGatePool : null
   const soloSlots = await ceilingSoloSlots({ configured, soloHosts: picker, localGate: localGateState(), log: settle.log }) // ceiling
-  const s = await runSpeculativeBatches({ ...o, repo, base, trainQueueFile: queueOpts.file }, deps, { ...queueOpts, soloSlots }, io)
+  const trainQueueFile = queueOpts.file || queuePath() // the claims liveTickets re-reads before a publish
+  const s = await runSpeculativeBatches({ ...o, repo, base, trainQueueFile }, deps, { ...queueOpts, soloSlots }, io)
   return s || { base, dryRun: !!o.dryRun, gateCalls: 0, landings: 0, elapsedMs: 0, results: [], merged: [], failed: [],
     queue: { dequeued: 0, settled: null } }
 }
