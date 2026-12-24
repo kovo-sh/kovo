@@ -106,10 +106,7 @@ const mayCarryCapability = (value: string): boolean =>
  * RFC request-shaping name, so an owner capability under an app-chosen name never reaches a probe (dropping framing only
  * loses the row's admission, never adds a claim). The anonymous control replays the same framing.
  */
-function replayFramingOf(
-  core: ProveHostCore,
-  e: PlantedReadbackExchange,
-): RawCallerHeaders {
+function replayFramingOf(core: ProveHostCore, e: PlantedReadbackExchange): RawCallerHeaders {
   const { routingHeaders } = personaInfoOf(core, e.actorPersona)
   const routing = new Set(Object.keys(routingHeaders).map(k => k.toLowerCase()))
   const kept = Object.entries(probeAnonReplayHeaders(core, e).headers).filter(([name, value]) => {
